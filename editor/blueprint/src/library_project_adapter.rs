@@ -350,7 +350,7 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
             for node in &mut snapshot.nodes {
                 if node
                     .properties
-                    .contains_key(&"behavior.public_state".parse().unwrap())
+                    .contains_key(&"behavior.public_state".parse::<cell_semantics::SemanticName>().unwrap())
                 {
                     node.properties.insert(
                         "behavior.public_state".parse().unwrap(),

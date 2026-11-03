@@ -24,7 +24,7 @@ struct Body {
 }
 
 fn value(request: &SemanticActionRequest) -> u64 {
-    let SemanticValue::Integer(value) = request.arguments[&"test.value".parse().unwrap()] else {
+    let SemanticValue::Integer(value) = request.arguments[&"test.value".parse::<cell_semantics::SemanticName>().unwrap()] else {
         panic!("integer counter action")
     };
     u64::try_from(value).unwrap()

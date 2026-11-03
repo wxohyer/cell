@@ -206,7 +206,7 @@ impl Storage for GateStorage {
 }
 
 fn action_value(request: &SemanticActionRequest) -> u64 {
-    match request.arguments.get(&"test.value".parse().unwrap()) {
+    match request.arguments.get(&"test.value".parse::<cell_semantics::SemanticName>().unwrap()) {
         Some(SemanticValue::Integer(value)) => u64::try_from(*value).unwrap(),
         _ => panic!("counter action requires an integer"),
     }

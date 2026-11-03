@@ -165,7 +165,7 @@ struct Counts {
     transition_bound: AtomicUsize,
 }
 fn value(request: &SemanticActionRequest) -> i64 {
-    match request.arguments.get(&"test.value".parse().unwrap()) {
+    match request.arguments.get(&"test.value".parse::<cell_semantics::SemanticName>().unwrap()) {
         Some(SemanticValue::Integer(v)) => *v,
         _ => panic!("missing value"),
     }

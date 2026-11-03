@@ -34,8 +34,8 @@ class LiveSourceBindingTests(unittest.TestCase):
                     root, ROWS, {'formats': ROWS, 'non_envelope_version_types': []})
 
             self.assertEqual(errors(), [])
-            self.assertEqual(len(CHECKER._EPH_METHOD_PROFILE), 23)
-            self.assertTrue({'decode_envelope', 'read_with_context', 'Budget.note_decode'}.issubset(CHECKER._EPH_METHOD_PROFILE))
+            self.assertEqual(len(CHECKER._EPH_METHOD_PROFILE), 24)
+            self.assertTrue({'decode', 'decode_envelope', 'read_with_context', 'Budget.note_decode'}.issubset(CHECKER._EPH_METHOD_PROFILE))
             cases = [
                 (edge, ''),
                 (edge, edge + '\n' + edge),

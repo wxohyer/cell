@@ -1543,7 +1543,7 @@ pub(crate) fn apply_behavior_request_with_sources_and_pin_identity<
         let mut normalized = request.clone();
         if let Some(SemanticValue::Text(payload)) = normalized
             .arguments
-            .get_mut(&"blueprint.payload".parse().unwrap())
+            .get_mut(&"blueprint.payload".parse::<cell_semantics::SemanticName>().unwrap())
         {
             *payload = crate::fragment::package_context_payload(payload, descriptors.project())?;
         }

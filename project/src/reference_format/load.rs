@@ -12,6 +12,8 @@ mod domain_full;
 mod entry_reuse;
 #[path = "load_full_open.rs"]
 mod full_open;
+#[path = "load_saved_baseline.rs"]
+mod saved_baseline;
 #[path = "load_transition_reuse.rs"]
 mod transition_reuse;
 #[cfg(test)]
@@ -33,6 +35,9 @@ pub(crate) fn reset_saved_image_reuse_probe() {
 #[cfg(test)]
 #[path = "load_future_budget_tests.rs"]
 mod future_budget_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "load_image_inventory_tests.rs"]
+mod image_inventory_tests;
 mod results_delta;
 #[path = "load_save.rs"]
 mod save;
@@ -138,6 +143,66 @@ impl<S: AsyncStorage> Images<'_, S> {
             .get(&id.to_string(), b)?
             .cloned()
             .ok_or_else(|| invalid("missing image index entry"))
+    }
+    async fn verify_declared_image(
+        &mut self,
+        key: &str,
+        reference: &ObjectRef,
+        catalog: &db::ResourceCatalog,
+        b: &mut Budget,
+    ) -> Result<()> {
+        let id: ImageId = key.parse().map_err(io)?;
+        require(
+            self.cold_index()?.get(key, b)? == Some(reference),
+            "image inventory exact current Index binding",
+        )?;
+        let already_resolved = if let Some(found) = self.resolved.get(&id) {
+            require(
+                found.record.id == id
+                    && (catalog.assets.contains_key(&found.record.owner)
+                        || catalog.retired_assets.contains_key(&found.record.owner)),
+                "image index identity/owner",
+            )?;
+            true
+        } else {
+            false
+        };
+        let exact_resolved = if already_resolved {
+            // Typed IDs accept alternate UUID spellings. get(id) always uses
+            // the canonical key, so the loop's own key alone cannot bind a
+            // cached record to this complete Ref. Pay the existing bounded
+            // key cost before formatting; other aliases keep the old path.
+            let canonical = super::warm_image_lookup::image_key(id, b)?;
+            self.cold_index()?.get(&canonical, b)? == Some(reference)
+        } else {
+            false
+        };
+        if exact_resolved {
+            // This resolver keeps one immutable current Index. Every resolved
+            // insertion came from get's exact current mapping, or from an
+            // EntryReuse match of that complete Ref followed by fresh reads.
+            // get_exact writes a separate map and cannot lend this authority.
+            // Keep this scan's real read/length/hash check: only the repeated
+            // envelope parse and temporary Image allocation are unnecessary.
+            codec::read_raw(self.storage, reference, self.project, Role::Image, b).await?;
+            return Ok(());
+        }
+        let owner = {
+            let image: Image =
+                codec::read(self.storage, reference, self.project, Role::Image, b).await?;
+            require(
+                image.id == id
+                    && (catalog.assets.contains_key(&image.owner)
+                        || catalog.retired_assets.contains_key(&image.owner)),
+                "image index identity/owner",
+            )?;
+            image.owner
+        };
+        // Unresolved extra declarations still take the original complete
+        // lineage, Domain, dependency and Pin validation path. Drop the scanned
+        // temporary record before constructing that independent get future.
+        self.get(id, owner, b).await?;
+        Ok(())
     }
     async fn canonical_bytes(
         &self,
@@ -474,29 +539,33 @@ impl<S: AsyncStorage> Images<'_, S> {
             domain.as_ref(),
             b,
         )?;
+        // Keep only this allocation-free decision across the fresh read. The
+        // synchronous helper rechecks the exact Full baseline before borrowing.
+        let borrow_baseline = self.warm_images.is_none()
+            && self.index.is_some()
+            && saved_baseline::can_borrow(&image, &reference, b)?;
         let metadata = (12 * std::mem::size_of::<((AssetId, db::AssetRevisionId), ResolvedSaved)>()
             + 128) as u64;
         b.work(metadata)?;
         b.stage(metadata)?;
-        b.resident(
+        let retained = if borrow_baseline {
+            metadata
+        } else {
             reference
                 .length
                 .checked_add(metadata)
-                .ok_or_else(|| budget("Saved anchor retained overflow"))?,
-        )?;
+                .ok_or_else(|| budget("Saved anchor retained overflow"))?
+        };
+        b.resident(retained)?;
         let bytes =
             codec::read_raw(self.storage, &reference, self.project, Role::RawBody, b).await?;
         // 完整RawBody哈希与已验证canonical语义digest相同，复用同一typed语义root；
         // baseline确切采用此revision的实际content，不重编码或借当前表示取地址。
-        let body = image
-            .body
-            .working_state()
-            .ok_or_else(|| invalid("Saved typed semantic root absent"))?
-            .clone();
+        let body = saved_baseline::finish(&image, &reference, bytes, borrow_baseline, b)?;
         let resolved = ResolvedSaved {
             selection: selection.clone(),
             reference: reference.clone(),
-            body: ProjectDocumentBytes::with_baseline(body, bytes),
+            body,
         };
         self.ledger.ledger_leaf(&reference);
         self.saved
@@ -1752,9 +1821,10 @@ async fn load_history<S: AsyncStorage>(
                     // 先结束持有images/b借用的Future临时值，再进入原fallback。
                     // 返回值是owned ChangeSet，不把任何borrow带出此scope。
                     let reused = {
-                        let future =
-                            boxed_cold_state_future(b, |b| images.try_reuse_entry(&entry, b))?;
-                        future.await?
+                        match retained_entry_future(images, &entry, b)? {
+                            Some(future) => future.await?,
+                            None => None,
+                        }
                     };
                     let operation = match reused {
                         Some(retained) => retained,
@@ -1888,6 +1958,28 @@ struct ValidatedState {
     save_receipts: Arc<SavedReceipts>,
     receipts: Vec<Arc<AuthorReceipt>>,
 }
+/// Construct a retained-entry future only when a verified prior state exists.
+fn retained_entry_future<'a, 's: 'a, S: AsyncStorage + 'a>(
+    images: &'a mut Images<'s, S>,
+    reference: &'a ObjectRef,
+    b: &'a mut Budget,
+) -> Result<
+    Option<
+        std::pin::Pin<
+            Box<impl std::future::Future<Output = Result<Option<crate::ProjectChangeSet>>> + 'a>,
+        >,
+    >,
+> {
+    if images.entry_reuse.is_none() {
+        // These are exactly the original async function's first checks. With
+        // no verified prior state, it can only return None: no reuse future or
+        // Box needs to be created. The real entry fallback remains unchanged.
+        reference.check(images.project, Role::HistoryEntry)?;
+        return Ok(None);
+    }
+    boxed_cold_state_future(b, move |b| images.try_reuse_entry(reference, b)).map(Some)
+}
+
 /// 冷验证 future 的受控容器；先核固定上限并从原预算收费，再构造/分配一次。
 /// 容器只改变持有位置，不改变 validator、实际读取、来源或错误语义。
 fn boxed_cold_state_future<'a, F: std::future::Future>(
@@ -2345,18 +2437,9 @@ async fn state_with_prior<S: AsyncStorage>(
     // Every declared image is part of this bounded, verified closure; extra
     // unresolved declarations cannot hide malformed ownership or over-budget IO.
     for (key, reference) in image_index.entries(b)? {
-        let id: ImageId = key.parse().map_err(io)?;
-        let image: Image = codec::read(storage, reference, project, Role::Image, b).await?;
-        require(
-            image.id == id
-                && (author_state.catalog.assets.contains_key(&image.owner)
-                    || author_state
-                        .catalog
-                        .retired_assets
-                        .contains_key(&image.owner)),
-            "image index identity/owner",
-        )?;
-        images.get(id, image.owner, b).await?;
+        images
+            .verify_declared_image(key, reference, &author_state.catalog, b)
+            .await?;
     }
     let publication_record: PublishedCommit =
         codec::read(storage, publication, project, Role::PublishedCommit, b).await?;

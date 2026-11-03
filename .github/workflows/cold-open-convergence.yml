@@ -73,6 +73,23 @@ jobs:
           check_status=0
           python3 -m unittest discover -s scripts -p 'test_blueprint_storage_s0_report.py' -v > "$CELL_COLD_EVIDENCE/python-tests.stdout.log" 2> "$CELL_COLD_EVIDENCE/python-tests.stderr.log" || check_status=1
           python3 scripts/check_docs.py > "$CELL_COLD_EVIDENCE/docs-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/docs-check.stderr.log" || check_status=1
+          python3 scripts/check_format_baseline.py --check > "$CELL_COLD_EVIDENCE/format-baseline.stdout.log" 2> "$CELL_COLD_EVIDENCE/format-baseline.stderr.log" || check_status=1
+          python3 scripts/tests/format_enum_parameter/run_tests.py \
+            --root "$GITHUB_WORKSPACE" --output "$CELL_COLD_EVIDENCE/format-enum-parameter.json" \
+            > "$CELL_COLD_EVIDENCE/format-enum-parameter.stdout.log" 2> "$CELL_COLD_EVIDENCE/format-enum-parameter.stderr.log" || check_status=1
+          python3 scripts/tests/format_enum_parameter/test_s1_budget_constants.py \
+            --root "$GITHUB_WORKSPACE" --temp-root "$RUNNER_TEMP/cell-format-s1-tests" \
+            --output "$CELL_COLD_EVIDENCE/format-s1-budget.json" \
+            > "$CELL_COLD_EVIDENCE/format-s1-budget.stdout.log" 2> "$CELL_COLD_EVIDENCE/format-s1-budget.stderr.log" || check_status=1
+          python3 - "$CELL_COLD_EVIDENCE" <<'PY_FORMAT_TESTS' || check_status=1
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          for name, expected in [("format-enum-parameter.json", 43), ("format-s1-budget.json", 6)]:
+              result = json.loads((root / name).read_text())
+              assert result["status"] == "PASS", result
+              assert result["test_groups"] == expected, result
+              assert result["failures"] == 0 and result["errors"] == 0, result
+          PY_FORMAT_TESTS
           git diff --check HEAD^ HEAD > "$CELL_COLD_EVIDENCE/diff-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/diff-check.stderr.log" || check_status=1
           rust_files=(
             semantics/src/name.rs
@@ -80,6 +97,9 @@ jobs:
             editor/blueprint/src/action_schema_source.rs
             editor/blueprint/src/node_row_source.rs
             editor/blueprint/src/project_adapter.rs
+            editor/blueprint/src/behavior.rs
+            editor/blueprint/src/function_library.rs
+            editor/blueprint/src/library_project_adapter.rs
             editor/blueprint/src/incremental_adapter/node_budget.rs
             editor/blueprint/src/incremental_adapter/node_budget/move_budget.rs
             editor/blueprint/src/incremental_adapter/node_budget/move_budget_allocation_tests.rs
@@ -89,11 +109,16 @@ jobs:
             editor/blueprint/src/incremental_adapter/pin_shape_allocation_tests.rs
             project/src/domain.rs
             project/src/reference_domain_full.rs
+            project/src/reference_resources.rs
             project/src/reference_format.rs
             project/src/reference_format/codec.rs
             project/src/reference_format/load.rs
             project/src/reference_format/load_save.rs
             project/src/reference_format/load_full_open_tests.rs
+            project/src/reference_format/load_future_budget_tests.rs
+            project/src/reference_format/load_image_inventory_tests.rs
+            project/src/reference_format/load_saved_baseline.rs
+            project/src/reference_format/load_saved_baseline_tests.rs
             project/src/reference_format/load_entry_reuse_boundary_tests.rs
             project/src/reference_format/load_entry_reuse.rs
             project/src/reference_format/load_entry_reuse_integration_tests.rs
@@ -103,6 +128,20 @@ jobs:
             project/src/reference_format/load_transition_reuse_tests.rs
             project/src/reference_format/load_transition_reuse_integration_tests.rs
             project/src/reference_pending_projection_tests.rs
+            project/src/reference_format/history_ledger/real_catalog_tests.rs
+            project/src/domain_query/projected_tests.rs
+            project/src/reference_deferred_projection_tests.rs
+            project/src/reference_history_byte_trim_tests.rs
+            project/tests/support/domain_resource.rs
+            project/src/session_import_accept_tests.rs
+            project/src/session_catalog_tests.rs
+            project/src/session_history_body_tests.rs
+            project/src/session_publication_state_tests.rs
+            project/src/session_review_tests.rs
+            project/src/session_save_concurrency_tests.rs
+            project/src/session_document_save_tests.rs
+            project/src/entry_origin_session_tests.rs
+            project/src/reference_save_projection_port_tests.rs
           )
           # Format a disposable copy. The binary must still be built from the
           # exact clean commit, and any suggestions remain reviewable artifacts.
@@ -249,8 +288,10 @@ jobs:
             'history::reference_domain_full::native_retained_cause_tests::'
             'history::reference_pending_projection_tests::reference_domain_full_tests::cold_reuse_integration_tests::'
             'reference_format::load::entry_reuse::boundary_tests::exact_image_mapping_subset_prepays_each_allocation_axis_before_any_tree_visit'
+            'history::reference_resources::record_subset_budget_tests::affected_record_subset_pays_long_paths_custom_names_and_tags_before_clone'
+            'reference_format::load::image_inventory_tests::'
           )
-          minimum_counts=(6 2 4 4 10 30 1)
+          minimum_counts=(6 2 4 10 10 30 1 1 5)
           for index in "${!filters[@]}"; do
             test_filter="${filters[$index]}"
             log_stem="cold-regression-$index"

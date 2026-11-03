@@ -154,7 +154,7 @@ impl ProjectDomainWorkingState for Body {
         {
             return Err(bad());
         }
-        let scalar = |key: &str| match request.arguments.get(&key.parse().unwrap()) {
+        let scalar = |key: &str| match request.arguments.get(&key.parse::<cell_semantics::SemanticName>().unwrap()) {
             Some(SemanticValue::Integer(n)) => u64::try_from(*n)
                 .ok()
                 .filter(|n| *n <= 1000)

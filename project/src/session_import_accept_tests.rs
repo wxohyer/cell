@@ -391,7 +391,7 @@ impl ProjectDomainAdapter for CounterAdapter {
             return Err(invalid("counter identity/revision mismatch"));
         }
         let Some(SemanticValue::Integer(value)) =
-            request.arguments.get(&"test.value".parse().unwrap())
+            request.arguments.get(&"test.value".parse::<cell_semantics::SemanticName>().unwrap())
         else {
             return Err(invalid("counter requires an integer"));
         };

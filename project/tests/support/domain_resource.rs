@@ -88,7 +88,7 @@ fn next(
     {
         return Err(invalid("neutral exact action"));
     }
-    let Some(SemanticValue::Text(json)) = action.arguments.get(&"body.after".parse().unwrap())
+    let Some(SemanticValue::Text(json)) = action.arguments.get(&"body.after".parse::<cell_semantics::SemanticName>().unwrap())
     else {
         return Err(invalid("neutral action body"));
     };
@@ -276,7 +276,7 @@ impl ProjectDomainAdapter for Adapter {
         _: &dyn ProjectDomainWorkingState,
         request: &SemanticActionRequest,
     ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
-        let Some(SemanticValue::Text(json)) = request.arguments.get(&"body.after".parse().unwrap())
+        let Some(SemanticValue::Text(json)) = request.arguments.get(&"body.after".parse::<cell_semantics::SemanticName>().unwrap())
         else {
             return Err(invalid("neutral source plan"));
         };

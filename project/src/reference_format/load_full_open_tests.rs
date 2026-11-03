@@ -507,3 +507,38 @@ fn cold_full_resolver_fresh_image_and_raw_cas_are_required_even_with_a_matching_
         );
     });
 }
+
+#[test]
+fn absent_prior_state_checks_entry_identity_without_allocating_a_reuse_future() {
+    let fixture = Fixture::new(false);
+    let mut images = fixture.images();
+    assert!(images.entry_reuse.is_none());
+    let mut reference = fixture.raw.clone();
+    reference.role = Role::HistoryEntry;
+    let mut owner = Budget::cold();
+    let mut zero = owner.take_allowance(0, 0, 0, 0, 0).unwrap();
+    let before = zero.remaining_allowance();
+    let pending = retained_entry_future(&mut images, &reference, &mut zero).unwrap();
+    assert!(pending.is_none());
+    drop(pending);
+    assert_eq!(zero.remaining_allowance(), before);
+    for field in 0..5 {
+        let mut invalid_reference = reference.clone();
+        match field {
+            0 => invalid_reference.role = Role::RawBody,
+            1 => invalid_reference.version += 1,
+            2 => invalid_reference.project = SequenceIdGenerator::new(0xf0e2).generate(),
+            3 => invalid_reference.length = 0,
+            _ => invalid_reference.length = Role::HistoryEntry.cap() + 1,
+        }
+        match retained_entry_future(&mut images, &invalid_reference, &mut zero) {
+            Err(error) => assert_eq!(error.code, crate::ProjectErrorCode::InvalidRequest),
+            Ok(_) => panic!("absent prior must still reject invalid entry field {field}"),
+        }
+        assert_eq!(zero.remaining_allowance(), before);
+    }
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+}
+
+#[path = "load_saved_baseline_tests.rs"]
+mod saved_baseline_tests;

@@ -87,6 +87,27 @@ Image 索引和完整 Catalog；最终物理组装还要求 Catalog、Settings�
 这只省去同一 Full／Delta 已验证结果的重复构造；不继承 coverage、改变 Cold 总预算、
 清除历史，或扩大单 resolver 的 Delta 证明范围。
 
+单个冷恢复解析器还避免三类实际重复分配。Image 库存扫描只在当前不可变 Index 的
+遍历 key 与 canonical ImageId key 都绑定同一完整 ObjectRef、且本解析器已经完成
+该 Image 的解析时，借用已解析 record；仍鲜读同一对象并核长度、身份与 hash。
+非 canonical 别名指向其它 Ref、额外未解析声明及独立 `get_exact` 表均不获得此信用。
+canonical key 自身的分配照常预付，未命中继续原完整 decode／领域与 lineage 校验。
+
+Saved 内容仍执行原 revision／auxiliary／codec／当前 profile 绑定并鲜读 RawBody。
+只有当前 Full 的完整正文 Ref 相同、已有不可变 baseline 已物化，且预付比较后实际
+字节完全相等时，才共享该 baseline 的 Arc，避免把新读出的 Vec 再保存为第二份正文。
+读取缓冲的 I/O、Work、Stage 和新 metadata 继续收费；少收的 Resident 只对应未发生
+的第二份 owning baseline。资格或比较失败明确拒绝，不能少付预算后退到留存新正文。
+实现见 [Saved baseline 复用](src/reference_format/load_saved_baseline.rs)。
+
+无已验证 prior state 的历史叶任务先执行原 ObjectRef 检查，直接进入原 entry 解析，
+不分配一个必定立即返回 `None` 的 reuse Future。存在 prior 时仍使用原受控容器，
+完整 Work／Stage／Resident 预付和 32 KiB 上限不变。上述计费节省不等同于 RSS，
+不减少鲜读验证、重置预算、删减历史或改变恢复结果。定向验证见
+[Image 库存测试](src/reference_format/load_image_inventory_tests.rs)、
+[Saved baseline 测试](src/reference_format/load_saved_baseline_tests.rs)及
+[冷 future 门](src/reference_format/load_future_budget_tests.rs)。
+
 各类资源创建仍经唯一 `CreateAsset` 和已注册 Domain Adapter 的确定性小工厂、
 canonical codec、typed working root。`query_effective_capabilities` 可由 Host 在
 `create_kinds` 中请求最多 16 种类型，返回去重后的 `asset_creation` 明细：分别表示

@@ -43,7 +43,7 @@ pub fn request_package_source(
 ) -> Result<Option<LibraryPackageSource>, ProjectCommandError> {
     match request
         .arguments
-        .get(&"blueprint.package_source".parse().unwrap())
+        .get(&"blueprint.package_source".parse::<cell_semantics::SemanticName>().unwrap())
     {
         None | Some(SemanticValue::Null) => Ok(None),
         Some(SemanticValue::Text(value)) if value.len() <= 512 => serde_json::from_str(value)
@@ -129,7 +129,7 @@ pub fn request_source_requirements(
     descriptors: &cell_project::ProjectDomainDescriptors,
 ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
     if request.operation.as_str() == "blueprint.fragment_paste" {
-        return match request.arguments.get(&"blueprint.payload".parse().unwrap()) {
+        return match request.arguments.get(&"blueprint.payload".parse::<cell_semantics::SemanticName>().unwrap()) {
             Some(SemanticValue::Text(payload)) => {
                 crate::fragment::package_source_requirements(payload, descriptors)
             }
@@ -185,7 +185,7 @@ pub fn validate_request_source(
     };
     let document = source_document(source, descriptors)?
         .ok_or_else(|| fail("authorized exact function package descriptor is unavailable"))?;
-    let text = |name: &str, max| match request.arguments.get(&name.parse().unwrap()) {
+    let text = |name: &str, max| match request.arguments.get(&name.parse::<cell_semantics::SemanticName>().unwrap()) {
         Some(SemanticValue::Text(s)) if s.len() <= max => Ok(s.as_str()),
         _ => Err(fail("bounded library JSON required")),
     };
@@ -261,7 +261,7 @@ pub(crate) fn rebind_from_request(
     request: &SemanticActionRequest,
     descriptors: &cell_project::ProjectDomainDescriptors,
 ) -> Result<(), ProjectCommandError> {
-    let text = |name: &str, max: usize| match request.arguments.get(&name.parse().unwrap()) {
+    let text = |name: &str, max: usize| match request.arguments.get(&name.parse::<cell_semantics::SemanticName>().unwrap()) {
         Some(SemanticValue::Text(value)) if value.len() <= max => Ok(value.as_str()),
         _ => Err(fail(format!("bounded {name} text is required"))),
     };
@@ -462,7 +462,7 @@ pub(crate) fn creation_request(
     request: &SemanticActionRequest,
 ) -> Result<(LibraryCatalogEntry, [f32; 2]), ProjectCommandError> {
     let text = |name: &str, max: usize| -> Result<&str, ProjectCommandError> {
-        match request.arguments.get(&name.parse().unwrap()) {
+        match request.arguments.get(&name.parse::<cell_semantics::SemanticName>().unwrap()) {
             Some(SemanticValue::Text(value)) if value.len() <= max => Ok(value),
             _ => Err(fail(format!("bounded {name} text required"))),
         }
@@ -476,7 +476,7 @@ pub(crate) fn creation_request(
         reference: serde_json::from_str(text("blueprint.callable_ref", 4096)?)
             .map_err(|e| fail(format!("invalid callable reference: {e}")))?,
     };
-    let coordinate = |key: &str| match request.arguments.get(&key.parse().unwrap()) {
+    let coordinate = |key: &str| match request.arguments.get(&key.parse::<cell_semantics::SemanticName>().unwrap()) {
         Some(SemanticValue::Number(v)) if v.is_finite() && v.abs() <= 10_000_000. => Ok(*v as f32),
         _ => Err(fail("library node requires finite layout coordinates")),
     };
@@ -766,7 +766,7 @@ pub fn apply_context(
 pub(crate) fn is_override_request(request: &SemanticActionRequest) -> bool {
     request.operation.as_str() == "blueprint.property_set"
         && request.target.kind.as_str() == "blueprint.node"
-        && matches!(request.arguments.get(&"blueprint.property_name".parse().unwrap()),
+        && matches!(request.arguments.get(&"blueprint.property_name".parse::<cell_semantics::SemanticName>().unwrap()),
             Some(SemanticValue::Text(name)) if matches!(name.as_str(),
                 "blueprint.library_input" | "blueprint.library_parameter"))
 }
@@ -774,7 +774,7 @@ pub(crate) fn is_override_request(request: &SemanticActionRequest) -> bool {
 pub fn is_context_request(request: &SemanticActionRequest) -> bool {
     request.operation.as_str() == "blueprint.property_set"
         && request.target.kind.as_str() == "blueprint.node"
-        && matches!(request.arguments.get(&"blueprint.property_name".parse().unwrap()),
+        && matches!(request.arguments.get(&"blueprint.property_name".parse::<cell_semantics::SemanticName>().unwrap()),
             Some(SemanticValue::Text(name)) if name == "blueprint.library_context")
 }
 pub(crate) fn validate_context_edit_target(
@@ -800,7 +800,7 @@ pub fn parse_context_target(
     Ok(match value {
         SemanticValue::Null => None,
         SemanticValue::Object(fields) if fields.len() == 1 => {
-            if let Some(SemanticValue::Text(id)) = fields.get(&"library.binding".parse().unwrap()) {
+            if let Some(SemanticValue::Text(id)) = fields.get(&"library.binding".parse::<cell_semantics::SemanticName>().unwrap()) {
                 if id.len() > 128 {
                     return Err(fail("library context BindingId exceeds budget"));
                 }
@@ -810,7 +810,7 @@ pub fn parse_context_target(
                         .map_err(|_| fail("library context requires BindingId"))?,
                 })
             } else if let Some(SemanticValue::Text(id)) =
-                fields.get(&"library.import".parse().unwrap())
+                fields.get(&"library.import".parse::<cell_semantics::SemanticName>().unwrap())
             {
                 if id.len() > 128 {
                     return Err(fail("library context ImportId exceeds budget"));
@@ -900,11 +900,11 @@ fn apply_override_inner(
     if values.len() != 2 {
         return Err(fail("library field edit requires exactly field and value"));
     }
-    let Some(SemanticValue::Text(field)) = values.get(&"library.field".parse().unwrap()) else {
+    let Some(SemanticValue::Text(field)) = values.get(&"library.field".parse::<cell_semantics::SemanticName>().unwrap()) else {
         return Err(fail("stable library field ID required"));
     };
     let value = values
-        .get(&"library.value".parse().unwrap())
+        .get(&"library.value".parse::<cell_semantics::SemanticName>().unwrap())
         .ok_or_else(|| fail("library field value required"))?;
     match name {
         "blueprint.library_input" => {

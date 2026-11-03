@@ -2141,7 +2141,23 @@ mod record_subset_budget_tests {
         let error = reserve_asset_record_payload_copies(std::iter::once(&record), 4, &mut tiny)
             .unwrap_err();
         assert_eq!(error.code, ProjectErrorCode::BudgetExceeded);
-        assert_eq!(error.message, "decoded resident");
+        let detail = error
+            .message
+            .strip_prefix("decoded resident; requested=")
+            .expect("payload prepayment must retain its original resident error prefix");
+        let (requested, detail) = detail.split_once("; remaining=").unwrap();
+        let (remaining, caller) = detail.split_once("; caller=").unwrap();
+        let requested = requested.parse::<u64>().unwrap();
+        let remaining = remaining.parse::<u64>().unwrap();
+        assert!(requested >= floor && requested > remaining);
+        let slots = (refs::MAX_ACTIVE_AUTHORS * std::mem::size_of::<&db::AssetRecord>()) as u64;
+        assert_eq!(remaining, 128 - slots);
+        assert_eq!(remaining, tiny.remaining_allowance().resident);
+        let (file_and_line, column) = caller.rsplit_once(':').unwrap();
+        let (file, line) = file_and_line.rsplit_once(':').unwrap();
+        assert!(!file.is_empty());
+        assert!(line.parse::<u32>().unwrap() > 0);
+        assert!(column.parse::<u32>().unwrap() > 0);
         assert!(
             reserve_asset_record_payload_copies(
                 std::iter::repeat_n(&record, 17),

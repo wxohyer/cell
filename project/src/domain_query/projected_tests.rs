@@ -240,12 +240,12 @@ fn projected_fields_match_full_source_and_scope_uses_omitted_relations() {
             assert_eq!(node.state, source.state);
             assert_eq!(node.properties.len(), 1);
             assert_eq!(
-                node.properties[&"test.value".parse().unwrap()],
-                source.properties[&"test.value".parse().unwrap()]
+                node.properties[&"test.value".parse::<cell_semantics::SemanticName>().unwrap()],
+                source.properties[&"test.value".parse::<cell_semantics::SemanticName>().unwrap()]
             );
             assert_eq!(
-                node.source_omissions[&"test.omitted".parse().unwrap()],
-                source.properties[&"test.omitted".parse().unwrap()]
+                node.source_omissions[&"test.omitted".parse::<cell_semantics::SemanticName>().unwrap()],
+                source.properties[&"test.omitted".parse::<cell_semantics::SemanticName>().unwrap()]
             );
             assert!(node.relations.is_none());
             assert!(node.description.is_none());

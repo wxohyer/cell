@@ -162,7 +162,7 @@ fn bad() -> ProjectCommandError {
 }
 fn value(r: &SemanticActionRequest) -> Result<u64, ProjectCommandError> {
     r.arguments
-        .get(&"origin.value".parse().unwrap())
+        .get(&"origin.value".parse::<cell_semantics::SemanticName>().unwrap())
         .and_then(|v| {
             if let SemanticValue::Integer(n) = v {
                 u64::try_from(*n).ok()
@@ -296,7 +296,7 @@ impl crate::ProjectDomainAdapter for Adapter {
         let next = value(r)?;
         let pad = r
             .arguments
-            .get(&"origin.padding".parse().unwrap())
+            .get(&"origin.padding".parse::<cell_semantics::SemanticName>().unwrap())
             .and_then(|v| {
                 if let SemanticValue::Integer(n) = v {
                     usize::try_from(*n).ok()

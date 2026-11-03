@@ -394,7 +394,10 @@ fn exact_profile_metadata_keeps_full_reference_and_current_image_identity() {
             3 => Arc::make_mut(&mut exact.record).id = ImageId::from_raw(id(23)),
             4 => Arc::make_mut(&mut exact.record).owner = AssetId::from_raw(id(23)),
             5 => Arc::make_mut(&mut exact.record).author_revision += 1,
-            6 => Arc::make_mut(&mut exact.record).codec.working_schema.push_str(".changed"),
+            6 => Arc::make_mut(&mut exact.record)
+                .codec
+                .working_schema
+                .push_str(".changed"),
             _ => unreachable!(),
         }
         if field >= 3 {
@@ -439,8 +442,7 @@ fn exact_profile_metadata_rechecks_current_body_canonical_raw_and_delta_limits()
     exact.canonical_len = Some(33);
     assert!(!allowed(&exact, &adapter));
     exact.canonical_len = Some(32);
-    let Representation::Full { body, .. } =
-        &mut Arc::make_mut(&mut exact.record).representation
+    let Representation::Full { body, .. } = &mut Arc::make_mut(&mut exact.record).representation
     else {
         unreachable!()
     };

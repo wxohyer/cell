@@ -301,8 +301,7 @@ fn shared_image_record_charges_all_axes_and_moves_existing_payload_without_deep_
         let after = b.remaining_allowance();
         let charge = before.resident - after.resident;
         assert!(
-            charge
-                >= (std::mem::size_of::<Image>() + 2 * std::mem::size_of::<usize>() + 64) as u64,
+            charge >= (std::mem::size_of::<Image>() + 2 * std::mem::size_of::<usize>() + 64) as u64,
             "the first Arc pays its Image carrier, control counters and original guard"
         );
         assert_eq!(before.work - after.work, charge);
@@ -328,7 +327,10 @@ fn shared_image_record_charges_all_axes_and_moves_existing_payload_without_deep_
             "moving the record does not deep-clone either Vec"
         );
         assert_eq!(
-            [shared.pinned_content.capacity(), shared.auxiliary.capacity()],
+            [
+                shared.pinned_content.capacity(),
+                shared.auxiliary.capacity()
+            ],
             capacities
         );
 
@@ -345,14 +347,14 @@ fn shared_image_record_charges_all_axes_and_moves_existing_payload_without_deep_
             let error = image_record::retain(owned, &mut limited).unwrap_err();
             assert_eq!(error.code, crate::ProjectErrorCode::BudgetExceeded);
             let expected = ["object pass work", "staging", "decoded resident"][axis];
-            assert!(
-                error.message.contains(expected),
-                "axis {axis}: {error:?}"
-            );
+            assert!(error.message.contains(expected), "axis {axis}: {error:?}");
             let left = limited.remaining_allowance();
             let actual = [left.work, left.stage, left.resident];
             for index in 0..3 {
-                assert_eq!(actual[index], if index < axis { 0 } else { available[index] });
+                assert_eq!(
+                    actual[index],
+                    if index < axis { 0 } else { available[index] }
+                );
             }
             assert_eq!((left.visits, left.logical_io), (7, 11));
         }
@@ -396,7 +398,13 @@ fn current_resolved_inventory_keeps_fresh_io_and_eliminates_exact_repeated_decod
             );
             let left = cached_budget.remaining_allowance();
             assert_eq!(
-                (left.visits, left.logical_io, left.work, left.stage, left.resident),
+                (
+                    left.visits,
+                    left.logical_io,
+                    left.work,
+                    left.stage,
+                    left.resident
+                ),
                 (0, 0, 0, 0, 0),
                 "actual cached get returns the shared record without new budget charges"
             );
@@ -764,7 +772,10 @@ fn exact_delta_alias_never_substitutes_for_current_full_declaration_or_its_fresh
             &historical.record,
             &images.exact[&exact.digest].1.record
         ));
-        assert!(!Arc::ptr_eq(&historical.record, &images.resolved[id].record));
+        assert!(!Arc::ptr_eq(
+            &historical.record,
+            &images.resolved[id].record
+        ));
         let repeated = images
             .get_exact(&exact, *id, f.owner, &mut Budget::cold())
             .await

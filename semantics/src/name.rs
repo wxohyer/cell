@@ -1,4 +1,4 @@
-use std::{fmt, str::FromStr};
+use std::{borrow::Borrow, fmt, str::FromStr};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use thiserror::Error;
@@ -16,6 +16,12 @@ impl SemanticName {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+}
+
+impl Borrow<str> for SemanticName {
+    fn borrow(&self) -> &str {
+        self.as_str()
     }
 }
 
@@ -92,6 +98,31 @@ mod tests {
     fn accepts_namespaced_stable_names() {
         let name = SemanticName::new("blueprint.node_create").unwrap();
         assert_eq!(name.as_str(), "blueprint.node_create");
+    }
+
+    #[test]
+    fn borrowed_map_lookup_preserves_complete_names() {
+        let names = std::collections::BTreeMap::from([
+            (SemanticName::new("blueprint.title").unwrap(), 1),
+            (SemanticName::new("project.title").unwrap(), 2),
+        ]);
+        let hashed: std::collections::HashMap<_, _> = names.clone().into_iter().collect();
+        for (name, value) in &names {
+            assert_eq!(names.get(name.as_str()), Some(value));
+            assert_eq!(names.get(name), names.get(name.as_str()));
+            assert_eq!(hashed.get(name.as_str()), Some(value));
+        }
+        assert_eq!(names.get("blueprint.title"), Some(&1));
+        assert_eq!(names.get("project.title"), Some(&2));
+        for missing in [
+            "blueprint.missing",
+            "title",
+            "blueprint.Title",
+            "blueprint..title",
+        ] {
+            assert_eq!(names.get(missing), None);
+            assert_eq!(hashed.get(missing), None);
+        }
     }
 
     #[test]

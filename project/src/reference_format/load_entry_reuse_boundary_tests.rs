@@ -649,10 +649,27 @@ fn exact_image_mapping_subset_prepays_each_allocation_axis_before_any_tree_visit
         let mut b = owner.take_allowance(0, 0, work, stage, resident).unwrap();
         let error = retains_exact_image_mappings(&before, &current, &mut b).unwrap_err();
         assert_eq!(error.code, crate::ProjectErrorCode::BudgetExceeded);
-        assert_eq!(
-            error.message, message,
-            "prepayment must precede tree traversal"
-        );
+        if resident == 0 {
+            let detail = error
+                .message
+                .strip_prefix("decoded resident; requested=")
+                .expect("resident prepayment must retain its original error prefix");
+            let (requested, caller) = detail
+                .split_once("; remaining=0; caller=")
+                .expect("resident failure must report the actual zero remaining allowance");
+            assert!(requested.parse::<u64>().unwrap() > 0);
+            let (file_and_line, column) = caller.rsplit_once(':').unwrap();
+            let (file, line) = file_and_line.rsplit_once(':').unwrap();
+            assert!(!file.is_empty());
+            assert!(line.parse::<u32>().unwrap() > 0);
+            assert!(column.parse::<u32>().unwrap() > 0);
+            assert_eq!(b.remaining_allowance().resident, 0);
+        } else {
+            assert_eq!(
+                error.message, message,
+                "prepayment must precede tree traversal"
+            );
+        }
         assert_eq!(b.remaining_allowance().visits, 0);
         assert_eq!(
             before.entries(&mut Budget::cold()).unwrap(),

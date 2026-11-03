@@ -2532,8 +2532,10 @@ mod tests {
                         "behavior.node_property",
                         serde_json::to_string(&serde_json::to_value(&image.node.property).unwrap())
                             .unwrap(),
-                        serde_json::to_string(&serde_json::to_value(&expected_node.property).unwrap())
-                            .unwrap(),
+                        serde_json::to_string(
+                            &serde_json::to_value(&expected_node.property).unwrap(),
+                        )
+                        .unwrap(),
                     )
                 }
                 _ => unreachable!("the original five property fixtures"),

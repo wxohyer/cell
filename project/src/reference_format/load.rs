@@ -4514,6 +4514,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             }
             WalKind::Save => None,
         };
+        let state_resident = b.remaining_allowance().resident;
         let mut after = state_with_prior(
             storage,
             project,
@@ -4528,7 +4529,16 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             &mut b,
         )
         .await
-        .map_err(|error| exact_context(error, "cold WAL state validation: "))?;
+        .map_err(|mut error| {
+            error.message.insert_str(
+                0,
+                &format!(
+                    "cold WAL state validation: sequence={} from={} to={} state={} resident_before={state_resident}: ",
+                    frame.sequence, frame.from.seq, frame.to.seq, frame.state.digest,
+                ),
+            );
+            error
+        })?;
         require(
             after.root.expired_result_snapshots_through <= frame.sequence
                 && after

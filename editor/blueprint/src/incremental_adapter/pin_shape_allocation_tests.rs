@@ -1,10 +1,10 @@
 //! Real producer allocations, using the original PinShape fixtures and the
 //! independent author-record Diff interpreter from the parent test module.
-use super::*;
-use cell_project::{ProjectDomainAdapter, ProjectDomainTypedActionUpperBound};
 use super::super::super::wire_patch::tests::noalloc_wire_hooks::{
     measured, measured_peak_retained_bytes,
 };
+use super::*;
+use cell_project::{ProjectDomainAdapter, ProjectDomainTypedActionUpperBound};
 
 fn graph_mut(document: &mut BlueprintProgramDocument) -> &mut GraphData {
     let graph = document.main_graph;
@@ -19,7 +19,9 @@ fn graph_mut(document: &mut BlueprintProgramDocument) -> &mut GraphData {
         .data
 }
 
-fn scaled_fixture(count: usize) -> (
+fn scaled_fixture(
+    count: usize,
+) -> (
     AssetId,
     Arc<dyn ProjectDomainWorkingState>,
     SemanticActionRequest,
@@ -49,9 +51,18 @@ fn set_arguments(request: &mut SemanticActionRequest, revision: u64, count: i64)
 }
 
 fn check_upper(label: &str, upper: ProjectDomainTypedActionUpperBound) {
-    assert!(upper.work_units <= 256 << 20, "{label}: original Hot work cap");
-    assert!(upper.staged_bytes <= 64 << 20, "{label}: original Hot stage cap");
-    assert!(upper.resident_bytes <= 64 << 20, "{label}: original Hot resident cap");
+    assert!(
+        upper.work_units <= 256 << 20,
+        "{label}: original Hot work cap"
+    );
+    assert!(
+        upper.staged_bytes <= 64 << 20,
+        "{label}: original Hot stage cap"
+    );
+    assert!(
+        upper.resident_bytes <= 64 << 20,
+        "{label}: original Hot resident cap"
+    );
 }
 
 fn prepare(
@@ -72,8 +83,11 @@ fn prepare(
     assert_eq!(allocations, 0, "{label}: borrowed typed budget hook");
     check_upper(label, upper);
     let shell = cell_project::project_domain_delta_shell_upper_bound(
-        "cell.blueprint", PROGRAM_SCHEMA, 4096,
-    ).unwrap();
+        "cell.blueprint",
+        PROGRAM_SCHEMA,
+        4096,
+    )
+    .unwrap();
     // Both the source and original context predate the window. The returned
     // Delta/Diffs remain alive while is_noop_action may repeat preparation.
     let (result, peak, cumulative, retained) = measured_peak_retained_bytes(|| {
@@ -87,10 +101,22 @@ fn prepare(
     println!(
         "PIN_SHAPE_ALLOCATION {label} peak={peak} cumulative={cumulative} retained={retained} shell={shell} noop={noop} upper={upper:?}"
     );
-    assert!(peak > 0 && retained > 0, "{label}: actual allocator observation");
-    assert!(peak as u64 + shell <= upper.staged_bytes, "{label}: actual peak plus Core shell");
-    assert!(retained as u64 + shell <= upper.resident_bytes, "{label}: live output plus Core shell");
-    assert_eq!(noop, expected_noop, "{label}: exact producer no-op decision");
+    assert!(
+        peak > 0 && retained > 0,
+        "{label}: actual allocator observation"
+    );
+    assert!(
+        peak as u64 + shell <= upper.staged_bytes,
+        "{label}: actual peak plus Core shell"
+    );
+    assert!(
+        retained as u64 + shell <= upper.resident_bytes,
+        "{label}: live output plus Core shell"
+    );
+    assert_eq!(
+        noop, expected_noop,
+        "{label}: exact producer no-op decision"
+    );
     assert!(json_len(&prepared.delta) <= MAX_MOVE_DELTA_BYTES);
     assert!(json_len(&prepared.diff) + json_len(&prepared.reverse_diff) <= MAX_MOVE_DIFF_BYTES);
     if noop {
@@ -124,8 +150,14 @@ fn transition(
         "PIN_SHAPE_TRANSITION {label} reverse={reverse} peak={peak} cumulative={cumulative} retained={retained} upper={upper:?}"
     );
     assert!(peak > 0 && retained > 0);
-    assert!(peak as u64 <= upper.staged_bytes, "{label}: transition peak");
-    assert!(retained as u64 <= upper.resident_bytes, "{label}: transition live root");
+    assert!(
+        peak as u64 <= upper.staged_bytes,
+        "{label}: transition peak"
+    );
+    assert!(
+        retained as u64 <= upper.resident_bytes,
+        "{label}: transition live root"
+    );
     result
 }
 
@@ -145,16 +177,44 @@ fn changed(
     // Delta, as the full adapter's independent Pin-identity authority.
     let birth = context.map(|value| PropertyPinBirth::from_context(asset, value).unwrap());
     let full = crate::program_adapter::apply_with_pin_identity(
-        asset, &before, revision, request, &Default::default(),
+        asset,
+        &before,
+        revision,
+        request,
+        &Default::default(),
         PinIdentitySource::ProgramConfirmed(birth.as_ref()),
-    ).unwrap();
-    assert_eq!(after, full.bytes, "{label}: independent full author reducer");
-    assert_eq!(apply_pin_records(&before, &prepared.diff), after, "{label}: complete forward author Diff");
-    assert_eq!(apply_pin_records(&after, &prepared.reverse_diff), before, "{label}: complete reverse author Diff");
+    )
+    .unwrap();
+    assert_eq!(
+        after, full.bytes,
+        "{label}: independent full author reducer"
+    );
+    assert_eq!(
+        apply_pin_records(&before, &prepared.diff),
+        after,
+        "{label}: complete forward author Diff"
+    );
+    assert_eq!(
+        apply_pin_records(&after, &prepared.reverse_diff),
+        before,
+        "{label}: complete reverse author Diff"
+    );
     let inverse = transition(label, &next, &prepared.delta, true);
-    assert_eq!(inverse.encode(), before, "{label}: exact inverse author bytes");
-    assert_eq!(inverse.transition(&prepared.delta, false).unwrap().encode(), after, "{label}: exact redo");
-    assert_eq!(body.encode(), before, "{label}: borrowed source remains immutable");
+    assert_eq!(
+        inverse.encode(),
+        before,
+        "{label}: exact inverse author bytes"
+    );
+    assert_eq!(
+        inverse.transition(&prepared.delta, false).unwrap().encode(),
+        after,
+        "{label}: exact redo"
+    );
+    assert_eq!(
+        body.encode(),
+        before,
+        "{label}: borrowed source remains immutable"
+    );
     // The trait promises a conservative encoding upper; complete author bytes
     // are checked independently above against the full reducer and both Diffs.
     assert!(next.encoded_size_upper_bound() >= after.len());
@@ -170,13 +230,27 @@ fn format_grow_and_shrink_fit_actual_allocations_at_100_600_800() {
         assert_eq!(old.len(), 3);
         set_arguments(&mut request, 0, 2);
         assert!(body.prepare_action(asset, 0, &request).is_err());
-        let next = changed(&format!("FormatText {count} grow 1->2"), asset, &body, 0, &request, Some(&context));
+        let next = changed(
+            &format!("FormatText {count} grow 1->2"),
+            asset,
+            &body,
+            0,
+            &request,
+            Some(&context),
+        );
         let grown = pins(next.as_ref(), node);
         assert_eq!(grown.len(), 4);
         assert_eq!(&grown[..2], &old[..2]);
         assert_eq!(grown[3], old[2]);
         set_arguments(&mut request, 1, 1);
-        let shrunk = changed(&format!("FormatText {count} shrink 2->1"), asset, &next, 1, &request, None);
+        let shrunk = changed(
+            &format!("FormatText {count} shrink 2->1"),
+            asset,
+            &next,
+            1,
+            &request,
+            None,
+        );
         assert_eq!(pins(shrunk.as_ref(), node), old);
         assert_eq!(shrunk.encode(), before);
     }
@@ -186,23 +260,57 @@ fn format_grow_and_shrink_fit_actual_allocations_at_100_600_800() {
 fn maximum_format_pins_long_payload_and_exact_noop_keep_real_outputs_bounded() {
     let (asset, body, mut request, context, node) = scaled_fixture(800);
     let mut document = decode_program(&body.encode()).unwrap();
-    let selected = graph_mut(&mut document).nodes.iter_mut().find(|n| n.id == node).unwrap();
+    let selected = graph_mut(&mut document)
+        .nodes
+        .iter_mut()
+        .find(|n| n.id == node)
+        .unwrap();
     selected.title = "T".repeat(30 * 1024);
     selected.property = NodeProperty::Text(format!("Value: {{0}} {}", "v".repeat(30 * 1024)));
     let before = encode_program(&document).unwrap();
     let body = open_program(asset, &before).unwrap().unwrap();
     set_arguments(&mut request, 0, 8);
-    let grown = changed("FormatText long grow 1->8", asset, &body, 0, &request, Some(&context));
+    let grown = changed(
+        "FormatText long grow 1->8",
+        asset,
+        &body,
+        0,
+        &request,
+        Some(&context),
+    );
     assert_eq!(pins(grown.as_ref(), node).len(), 10);
     let grown_bytes = grown.encode();
     set_arguments(&mut request, u64::MAX, 8);
-    prepare("FormatText long 8 noop at revision ceiling", asset, &grown, u64::MAX, &request, None, true);
+    prepare(
+        "FormatText long 8 noop at revision ceiling",
+        asset,
+        &grown,
+        u64::MAX,
+        &request,
+        None,
+        true,
+    );
     assert_eq!(grown.encode(), grown_bytes);
     set_arguments(&mut request, 1, 1);
-    let shrunk = changed("FormatText long shrink 8->1", asset, &grown, 1, &request, None);
+    let shrunk = changed(
+        "FormatText long shrink 8->1",
+        asset,
+        &grown,
+        1,
+        &request,
+        None,
+    );
     assert_eq!(shrunk.encode(), before);
     set_arguments(&mut request, 2, 1);
-    prepare("FormatText long 1 noop", asset, &shrunk, 2, &request, None, true);
+    prepare(
+        "FormatText long 1 noop",
+        asset,
+        &shrunk,
+        2,
+        &request,
+        None,
+        true,
+    );
     assert_eq!(shrunk.encode(), before);
 }
 
@@ -222,40 +330,71 @@ fn retired_edges_routes_and_group_pins_are_metered_and_independently_reversible(
     for slot in [2usize, 1, 3] {
         let source = NodeData::new(ids.generate(), NodeTemplate::Float);
         edges.push(ConnectionData {
-            from_node: source.id, from_pin: source.pins[0],
-            to_node: target, to_pin: old_pins[slot],
+            from_node: source.id,
+            from_pin: source.pins[0],
+            to_node: target,
+            to_pin: old_pins[slot],
         });
         data.push_node(source, [0., 0.]);
     }
     data.connections = edges.clone();
     let route = ids.generate();
-    data.presentation.routes.insert(route, WireRoute {
-        id: route, connection: edges[0].clone(),
-        points: vec![[-0., 0.], [8., -0.]], name: Some("retired route".into()),
-    });
+    data.presentation.routes.insert(
+        route,
+        WireRoute {
+            id: route,
+            connection: edges[0].clone(),
+            points: vec![[-0., 0.], [8., -0.]],
+            name: Some("retired route".into()),
+        },
+    );
     let parent = ids.generate();
     let child = ids.generate();
     for (id, owner) in [(parent, None), (child, Some(parent))] {
-        data.presentation.groups.insert(id, CollapsedGroup {
-            id, title: "retired interface".into(), members: vec![target], parent: owner,
-            position: [0., 0.], size: [500., 300.],
-        });
+        data.presentation.groups.insert(
+            id,
+            CollapsedGroup {
+                id,
+                title: "retired interface".into(),
+                members: vec![target],
+                parent: owner,
+                position: [0., 0.],
+                size: [500., 300.],
+            },
+        );
     }
     let exposed = |pin| blueprint_definition::GroupPin { node: target, pin };
-    data.presentation.group_pins.insert(parent, vec![exposed(old_pins[2]), exposed(old_pins[1])]);
-    data.presentation.group_pins.insert(child, vec![exposed(old_pins[3])]);
+    data.presentation
+        .group_pins
+        .insert(parent, vec![exposed(old_pins[2]), exposed(old_pins[1])]);
+    data.presentation
+        .group_pins
+        .insert(child, vec![exposed(old_pins[3])]);
     let before = encode_program(&document).unwrap();
     let body = open_program(asset, &before).unwrap().unwrap();
     set_arguments(&mut request, 0, 1);
-    let next = changed("FormatText 800 retired attachment closure", asset, &body, 0, &request, None);
+    let next = changed(
+        "FormatText 800 retired attachment closure",
+        asset,
+        &body,
+        0,
+        &request,
+        None,
+    );
     let mut after = decode_program(&next.encode()).unwrap();
     let data = graph_mut(&mut after);
     assert_eq!(data.nodes.len(), 800);
     assert_eq!(data.connections, vec![edges[1].clone()]);
     assert!(!data.presentation.routes.contains_key(&route));
-    assert_eq!(data.presentation.group_pins[&parent], vec![exposed(old_pins[1])]);
+    assert_eq!(
+        data.presentation.group_pins[&parent],
+        vec![exposed(old_pins[1])]
+    );
     assert!(!data.presentation.group_pins.contains_key(&child));
-    assert_eq!(pins(next.as_ref(), target), vec![old_pins[0], old_pins[1], output]);
+    assert_eq!(
+        pins(next.as_ref(), target),
+        vec![old_pins[0], old_pins[1], output]
+    );
 }
 
 #[test]
@@ -265,33 +404,76 @@ fn real_sdk_error_mode_growth_shrink_and_noop_include_current_context_allocation
         let mut document = decode_program(&body.encode()).unwrap();
         let graph = document.main_graph;
         let definition = document.attachment.inline_definition_mut().unwrap();
-        let node = crate::function_library::create_call(definition, graph, error_sdk::entry(), [0., 0.]).unwrap();
-        let target = GraphTarget::Definition { definition: definition.id, graph };
+        let node =
+            crate::function_library::create_call(definition, graph, error_sdk::entry(), [0., 0.])
+                .unwrap();
+        let target = GraphTarget::Definition {
+            definition: definition.id,
+            graph,
+        };
         let mut ids = SequenceIdGenerator::new(0x5049_4e41_3000);
         let before = encode_program(&document).unwrap();
         let body = open_program(asset, &before).unwrap().unwrap();
         let old = pins(body.as_ref(), node);
         let mut request = SemanticActionRequest {
-            request_id: ids.generate(), target: node_semantic_ref(asset.into_raw(), target, node),
+            request_id: ids.generate(),
+            target: node_semantic_ref(asset.into_raw(), target, node),
             operation: name("blueprint.library_error_mode"),
-            arguments: BTreeMap::from([(name("blueprint.error_mode"), SemanticValue::Text("capture_business".into()))]),
-            expected_revision: Some(0), dry_run: false,
+            arguments: BTreeMap::from([(
+                name("blueprint.error_mode"),
+                SemanticValue::Text("capture_business".into()),
+            )]),
+            expected_revision: Some(0),
+            dry_run: false,
         };
         assert!(body.prepare_action(asset, 0, &request).is_err());
-        let grown = changed(&format!("SDK {count} capture_business"), asset, &body, 0, &request, Some(&context));
+        let grown = changed(
+            &format!("SDK {count} capture_business"),
+            asset,
+            &body,
+            0,
+            &request,
+            Some(&context),
+        );
         let new = pins(grown.as_ref(), node);
         assert!(new.len() > old.len());
         assert!(old.iter().all(|pin| new.contains(pin)));
         request.expected_revision = Some(1);
         let grown_bytes = grown.encode();
-        prepare(&format!("SDK {count} exact capture noop"), asset, &grown, 1, &request, None, true);
+        prepare(
+            &format!("SDK {count} exact capture noop"),
+            asset,
+            &grown,
+            1,
+            &request,
+            None,
+            true,
+        );
         assert_eq!(grown.encode(), grown_bytes);
-        request.arguments.insert(name("blueprint.error_mode"), SemanticValue::Text("propagate".into()));
-        let shrunk = changed(&format!("SDK {count} propagate"), asset, &grown, 1, &request, None);
+        request.arguments.insert(
+            name("blueprint.error_mode"),
+            SemanticValue::Text("propagate".into()),
+        );
+        let shrunk = changed(
+            &format!("SDK {count} propagate"),
+            asset,
+            &grown,
+            1,
+            &request,
+            None,
+        );
         assert_eq!(pins(shrunk.as_ref(), node), old);
         assert_eq!(shrunk.encode(), before);
         request.expected_revision = Some(2);
-        prepare(&format!("SDK {count} exact propagate noop"), asset, &shrunk, 2, &request, None, true);
+        prepare(
+            &format!("SDK {count} exact propagate noop"),
+            asset,
+            &shrunk,
+            2,
+            &request,
+            None,
+            true,
+        );
         assert_eq!(shrunk.encode(), before);
     }
 }

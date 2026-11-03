@@ -75,6 +75,7 @@ jobs:
           python3 scripts/check_docs.py > "$CELL_COLD_EVIDENCE/docs-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/docs-check.stderr.log" || check_status=1
           git diff --check HEAD^ HEAD > "$CELL_COLD_EVIDENCE/diff-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/diff-check.stderr.log" || check_status=1
           rust_files=(
+            semantics/src/name.rs
             editor/blueprint/tests/blueprint_storage_s0.rs
             editor/blueprint/src/action_schema_source.rs
             editor/blueprint/src/node_row_source.rs
@@ -89,6 +90,7 @@ jobs:
             project/src/domain.rs
             project/src/reference_domain_full.rs
             project/src/reference_format.rs
+            project/src/reference_format/codec.rs
             project/src/reference_format/load.rs
             project/src/reference_format/load_save.rs
             project/src/reference_format/load_full_open_tests.rs
@@ -167,7 +169,23 @@ jobs:
           retention-days: 14
           compression-level: 6
 
-      - name: Verify Blueprint schema identity and local move allocation in Release
+      - name: Verify borrowed semantic-name lookup preserves key identity
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}
+        timeout-minutes: 10
+        run: |
+          cargo test --locked --offline --release -j2 -p cell_semantics \
+            --lib 'name::tests::' -- --list \
+            > "$CELL_COLD_EVIDENCE/semantic-name.list.log" 2> "$CELL_COLD_EVIDENCE/semantic-name.build.log"
+          test_count=$(python3 -c 'import pathlib,sys; print(sum(line.endswith(": test") for line in pathlib.Path(sys.argv[1]).read_text().splitlines()))' "$CELL_COLD_EVIDENCE/semantic-name.list.log")
+          if [ "$test_count" -lt 3 ]; then
+            printf 'Expected at least 3 semantic-name tests, found %s\n' "$test_count"
+            exit 1
+          fi
+          cargo test --locked --offline --release -j2 -p cell_semantics \
+            --lib 'name::tests::' -- --nocapture --test-threads=1 \
+            > "$CELL_COLD_EVIDENCE/semantic-name.stdout.log" 2> "$CELL_COLD_EVIDENCE/semantic-name.stderr.log"
+
+      - name: Verify Blueprint schema identity and local operation allocation in Release
         if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}
         timeout-minutes: 20
         run: |
@@ -230,8 +248,9 @@ jobs:
             'reference_format::load::full_open::tests::'
             'history::reference_domain_full::native_retained_cause_tests::'
             'history::reference_pending_projection_tests::reference_domain_full_tests::cold_reuse_integration_tests::'
+            'reference_format::load::entry_reuse::boundary_tests::exact_image_mapping_subset_prepays_each_allocation_axis_before_any_tree_visit'
           )
-          minimum_counts=(6 2 4 4 10 30)
+          minimum_counts=(6 2 4 4 10 30 1)
           for index in "${!filters[@]}"; do
             test_filter="${filters[$index]}"
             log_stem="cold-regression-$index"

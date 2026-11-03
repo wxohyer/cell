@@ -1420,7 +1420,7 @@ pub(crate) fn argument<'a>(
 ) -> Result<&'a SemanticValue, ProjectCommandError> {
     request
         .arguments
-        .get(&semantic_name(name))
+        .get(name)
         .ok_or_else(|| invalid_request(format!("missing argument {name}")))
 }
 

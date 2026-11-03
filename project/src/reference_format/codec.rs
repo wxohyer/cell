@@ -457,14 +457,24 @@ impl Budget {
         resident_trace::record_stage(n, self.staged, std::panic::Location::caller());
         Self::take(&mut self.staged, n, "staging")
     }
-    #[cfg_attr(
-        all(any(test, debug_assertions), not(target_arch = "wasm32")),
-        track_caller
-    )]
+    #[track_caller]
     pub fn resident(&mut self, n: u64) -> Result<()> {
         #[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
         resident_trace::record(n, self.resident, std::panic::Location::caller());
-        Self::take(&mut self.resident, n, "decoded resident")
+        let remaining = self.resident;
+        match Self::take(&mut self.resident, n, "decoded resident") {
+            Ok(()) => Ok(()),
+            Err(mut error) => {
+                let caller = std::panic::Location::caller();
+                error.message.push_str(&format!(
+                    "; requested={n}; remaining={remaining}; caller={}:{}:{}",
+                    caller.file(),
+                    caller.line(),
+                    caller.column(),
+                ));
+                Err(error)
+            }
+        }
     }
     pub(crate) fn note_decode<T>(&self, _role: Role, _bytes: u64) {
         #[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
@@ -644,7 +654,15 @@ pub(crate) fn decode<T: DeserializeOwned + Serialize>(
         .ok_or_else(|| budget("decode pass overflow"))?;
     b.work(parse_and_compare)?;
     b.note_decode::<T>(role, bytes.len() as u64);
-    b.resident(bytes.len() as u64)?;
+    let decode_error = |mut error: crate::ProjectCommandError| {
+        error.message.push_str(&format!(
+            "; decode role={role:?}; type={}; bytes={}",
+            std::any::type_name::<T>(),
+            bytes.len(),
+        ));
+        error
+    };
+    b.resident(bytes.len() as u64).map_err(&decode_error)?;
     if role == Role::ImportProof {
         let native = (bytes.len() as u64)
             .checked_mul(32)
@@ -652,7 +670,7 @@ pub(crate) fn decode<T: DeserializeOwned + Serialize>(
             .ok_or_else(|| budget("ImportProof decode native upper"))?;
         b.work(native)?;
         b.stage(native)?;
-        b.resident(native)?;
+        b.resident(native).map_err(decode_error)?;
     }
     if role == Role::Folders || role == Role::ResourceArchive {
         // scanner严格返回bytes+items；按实际语法项在serde分配前预留typed节点。

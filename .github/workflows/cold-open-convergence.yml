@@ -22,9 +22,12 @@ jobs:
       CARGO_INCREMENTAL: "0"
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/cold-open-convergence
       RUST_BACKTRACE: "1"
-      CELL_COLD_EVIDENCE: ${{ runner.temp }}/cell-cold-evidence
-      CELL_COLD_WORK: ${{ runner.temp }}/cell-cold-projects
     steps:
+      - name: Set isolated QA directories on the assigned runner
+        run: |
+          printf 'CELL_COLD_EVIDENCE=%s/cell-cold-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'CELL_COLD_WORK=%s/cell-cold-projects\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}

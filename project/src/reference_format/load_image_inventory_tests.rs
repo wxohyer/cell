@@ -757,10 +757,18 @@ fn forward_inventory_hint_saves_real_decode_and_preserves_fresh_order_and_fallba
             .index
             .put(alias.clone(), reference.clone(), &mut Budget::cold())
             .unwrap();
-        batch.persist(&f.storage, &mut Budget::cold()).await.unwrap();
+        batch
+            .persist(&f.storage, &mut Budget::cold())
+            .await
+            .unwrap();
         for (name, index, scan_key, scan_ref) in [
             ("no prior", &f.index, key.as_str(), reference),
-            ("changed complete Ref", &changed_index, key.as_str(), &changed),
+            (
+                "changed complete Ref",
+                &changed_index,
+                key.as_str(),
+                &changed,
+            ),
             ("same-ID alias", &alias_index, alias.as_str(), reference),
         ] {
             let make = || {
@@ -832,7 +840,10 @@ fn forward_inventory_hint_saves_real_decode_and_preserves_fresh_order_and_fallba
                 .index
                 .put(alias.clone(), bad_ref.clone(), &mut Budget::cold())
                 .unwrap();
-            batch.persist(&f.storage, &mut Budget::cold()).await.unwrap();
+            batch
+                .persist(&f.storage, &mut Budget::cold())
+                .await
+                .unwrap();
             let mut actual = f.forward_images(&source, &bad_alias, &f.storage);
             assert!(actual.entry_reuse.is_some());
             let mut b = Budget::cold();
@@ -850,10 +861,7 @@ fn forward_inventory_hint_saves_real_decode_and_preserves_fresh_order_and_fallba
         }
 
         let path = crate::publication::resource_object_path(reference.digest).unwrap();
-        let original_bytes = f
-            .storage
-            .read(&path, &OperationContext::default())
-            .unwrap();
+        let original_bytes = f.storage.read(&path, &OperationContext::default()).unwrap();
         for corrupt in [false, true] {
             let reads = InventoryReads::new(&f, reference, false);
             let mut actual = f.forward_images(&source, &f.index, &reads);
@@ -915,7 +923,10 @@ fn forward_inventory_hint_saves_real_decode_and_preserves_fresh_order_and_fallba
         assert_eq!(f.max_body.load(Ordering::SeqCst), 3);
         f.max_body.store(64, Ordering::SeqCst);
         let error = failed.unwrap_err();
-        assert!(error.message.contains("domain full body budget"), "{error:?}");
+        assert!(
+            error.message.contains("domain full body budget"),
+            "{error:?}"
+        );
         assert_eq!(reads.target_reads.load(Ordering::SeqCst), 2);
         assert_eq!(f.opens.load(Ordering::SeqCst), opens);
         assert!(

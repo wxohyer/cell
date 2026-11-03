@@ -207,9 +207,10 @@ impl<S: AsyncStorage> Images<'_, S> {
             // root through its unchanged complete Ref/profile/fresh path.
             self.get(id, owner, b).await?;
             require(
-                self.resolved.get(&id).is_some_and(|found| {
-                    found.record.id == id && found.record.owner == owner
-                }) && self.cold_index()?.get(key, b)? == Some(reference),
+                self.resolved
+                    .get(&id)
+                    .is_some_and(|found| found.record.id == id && found.record.owner == owner)
+                    && self.cold_index()?.get(key, b)? == Some(reference),
                 "image inventory resolved exact owner/current Ref",
             )?;
             return Ok(());

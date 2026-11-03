@@ -564,25 +564,27 @@ async fn assert_frozen_failure(target_kind: Target, faults: &[Fault]) {
                 .err()
                 .expect("fresh N material or current-rule failure must reject after M succeeds");
             let ProjectResourceSessionError::Command(command) = &error else {
-                panic!(
-                    "expected N validation error for {target_kind:?}/{fault:?}: {error:?}"
-                );
+                panic!("expected N validation error for {target_kind:?}/{fault:?}: {error:?}");
             };
             assert!(
-                command.message.contains("cold Save frozen state validation: "),
+                command
+                    .message
+                    .contains("cold Save frozen state validation: "),
                 "the failure must come from independent N, not an earlier M pass: {error:?}"
             );
             if fault == Fault::RevokeValidator {
                 assert!(
-                    command.message.contains("frozen N current validator revoked"),
+                    command
+                        .message
+                        .contains("frozen N current validator revoked"),
                     "{error:?}"
                 );
             }
             if fault == Fault::NarrowBody {
                 assert!(
-                    command.message.contains(
-                        "frozen Save reuse rules changed after validation began"
-                    ),
+                    command
+                        .message
+                        .contains("frozen Save reuse rules changed after validation began"),
                     "the fresh-read guard itself must reject the changed profile: {error:?}"
                 );
             }
@@ -626,8 +628,5 @@ fn frozen_save_current_validator_revoked_during_fresh_request_is_rejected() {
 }
 #[test]
 fn frozen_save_current_body_profile_narrowed_during_fresh_request_is_rejected() {
-    pollster::block_on(assert_frozen_failure(
-        Target::Request,
-        &[Fault::NarrowBody],
-    ));
+    pollster::block_on(assert_frozen_failure(Target::Request, &[Fault::NarrowBody]));
 }

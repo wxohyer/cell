@@ -319,7 +319,9 @@ fn changed_root_owner_image_revision_codec_or_direction_cannot_use_proof() {
     for field in 0..10 {
         let mut source = f.source.clone();
         let mut result = f.result.clone();
-        let mut ids = SequenceIdGenerator::new(0x0d317b);
+        // SequenceIdGenerator starts at this value; a neighbouring seed can
+        // reproduce an ID already emitted by Fixture::new.
+        let mut ids = SequenceIdGenerator::new(0x0d417a);
         match field {
             0 => {
                 source.body = ProjectDocumentBytes::from_working_state(Arc::new(Root {
@@ -333,10 +335,26 @@ fn changed_root_owner_image_revision_codec_or_direction_cannot_use_proof() {
                     calls: f.calls.clone(),
                 }))
             }
-            2 => source.record.owner = ids.generate(),
-            3 => result.record.owner = ids.generate(),
-            4 => source.record.id = ids.generate(),
-            5 => result.record.id = ids.generate(),
+            2 => {
+                let changed = ids.generate();
+                assert_ne!(changed, source.record.owner);
+                source.record.owner = changed;
+            }
+            3 => {
+                let changed = ids.generate();
+                assert_ne!(changed, result.record.owner);
+                result.record.owner = changed;
+            }
+            4 => {
+                let changed = ids.generate();
+                assert_ne!(changed, source.record.id);
+                source.record.id = changed;
+            }
+            5 => {
+                let changed = ids.generate();
+                assert_ne!(changed, result.record.id);
+                result.record.id = changed;
+            }
             6 => source.record.author_revision += 1,
             7 => result.record.author_revision += 1,
             8 => result.record.codec.delta_version += 1,
@@ -357,14 +375,22 @@ fn complete_delta_reference_and_full_endpoint_remain_independent() {
         let Representation::Delta { base, delta, .. } = &mut result.record.representation else {
             unreachable!()
         };
-        let mut ids = SequenceIdGenerator::new(0x0d317c);
+        let mut ids = SequenceIdGenerator::new(0x0d417b);
         match field {
             0 => delta.digest = BlobId::for_bytes(b"same length different bytes"),
             1 => delta.length += 1,
             2 => delta.role = Role::Diff,
             3 => delta.version += 1,
-            4 => delta.project = ids.generate(),
-            _ => *base = ids.generate(),
+            4 => {
+                let changed = ids.generate();
+                assert_ne!(changed, delta.project);
+                delta.project = changed;
+            }
+            _ => {
+                let changed = ids.generate();
+                assert_ne!(changed, *base);
+                *base = changed;
+            }
         }
         assert!(
             !f.matches(&f.source, &result),

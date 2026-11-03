@@ -23,6 +23,14 @@ pub(crate) fn reset_cold_reuse_probe() {
     entry_reuse::reset_probe();
 }
 #[cfg(test)]
+pub(crate) fn saved_image_reuse_probe() -> u64 {
+    entry_reuse::saved_image_probe()
+}
+#[cfg(test)]
+pub(crate) fn reset_saved_image_reuse_probe() {
+    entry_reuse::reset_saved_image_probe();
+}
+#[cfg(test)]
 #[path = "load_future_budget_tests.rs"]
 mod future_budget_tests;
 mod results_delta;
@@ -2775,7 +2783,7 @@ async fn state_with_prior<S: AsyncStorage>(
     // This is after the last state I/O, including original-path entries and
     // receipts. Previously borrowed N roots cannot outlive a current rule loss.
     if let Some(reuse) = &images.entry_reuse {
-        reuse.finish_frozen_validation(&domain_catalog, domains, b)?;
+        reuse.finish_reuse_validation(&domain_catalog, domains, b)?;
     }
     // Changed列在原load pass登记全部node/value；不变列从同列完整prior闭包继承。
     for (_, fact) in &images.ledger.ledger_facts {
@@ -4602,6 +4610,26 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
     // 物理Archive会在同一resolver中完整还原后再校完整state。
     crate::history::reference_folders::reserve_state(&physical, 1, &mut b)?;
     let image_catalog = physical.clone();
+    b.work((8 * std::mem::size_of::<ObjectRef>()) as u64)
+        .map_err(|error| exact_context(error, "cold physical Saved content: "))?;
+    let entry_reuse = if current.root.catalog == published.catalog
+        && current.root.settings == published.settings
+        && current.root.folders == published.folders
+        && current.root.archive == published.archive
+    {
+        entry_reuse::EntryReuse::for_saved_images(
+            &current,
+            &image_catalog,
+            &head.root_view.published_commit,
+            published.publication_generation,
+            domains,
+            &current.images,
+            &mut b,
+        )
+        .map_err(|error| exact_context(error, "cold physical Saved content: "))?
+    } else {
+        None
+    };
     let mut images = Images {
         storage,
         project,
@@ -4617,7 +4645,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         retained_images: BTreeMap::new(),
         retained_canonical_bytes: 0,
         causes: Default::default(),
-        entry_reuse: None,
+        entry_reuse,
         pin_capture: None,
         descriptor_roots: Default::default(),
         transition_scope: None,
@@ -4635,7 +4663,10 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                 }),
             "published saved owner metadata",
         )?;
-        let saved_content = images.saved_content(&slot, &mut b).await?;
+        let saved_content = images
+            .saved_content(&slot, &mut b)
+            .await
+            .map_err(|error| exact_context(error, "cold physical Saved content: "))?;
         let domain = runtime::adapter(&image_catalog, slot.owner, domains)?;
         physical.working_copies.insert(
             slot.owner,
@@ -4649,7 +4680,16 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
     }
     let (_, actual_tombstones) = images
         .hydrate_archive(&published.archive, &physical.catalog, &mut b)
-        .await?;
+        .await
+        .map_err(|error| exact_context(error, "cold physical archive: "))?;
+    if let Some(reuse) = &images.entry_reuse {
+        reuse
+            .finish_reuse_validation(&image_catalog, domains, &mut b)
+            .map_err(|error| exact_context(error, "cold physical Saved content: "))?;
+    }
+    // The physical copies now own their Arc loans. End the validated-state
+    // borrow before moving its receipt/index/history fields into the session.
+    drop(images);
     physical.tombstones = actual_tombstones;
     physical.validate().map_err(io)?;
     let receipt_bytes = (current.receipts.len() as u64)

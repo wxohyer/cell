@@ -26,12 +26,23 @@ async fn verify_body<S: AsyncStorage>(
     storage: &S,
     project: db::ProjectId,
     after: &ValidatedState,
+    publication: &ObjectRef,
+    generation: u64,
     domains: &[Arc<dyn ProjectDomainAdapter>],
     source: &crate::ProjectWorkingCopy,
     target: &SavedOwner,
     observed: &mut VerifiedRefs,
     b: &mut Budget,
 ) -> Result<()> {
+    let entry_reuse = entry_reuse::EntryReuse::for_saved_images(
+        after,
+        &after.state,
+        publication,
+        generation,
+        domains,
+        &after.images,
+        b,
+    )?;
     let mut images = Images {
         storage,
         project,
@@ -47,7 +58,7 @@ async fn verify_body<S: AsyncStorage>(
         retained_images: BTreeMap::new(),
         retained_canonical_bytes: 0,
         causes: Default::default(),
-        entry_reuse: None,
+        entry_reuse,
         pin_capture: None,
         descriptor_roots: Default::default(),
         transition_scope: None,
@@ -72,7 +83,11 @@ async fn verify_body<S: AsyncStorage>(
             && canonical.len() as u64 == resolved.reference.length
             && BlobId::for_bytes(&canonical) == resolved.reference.digest,
         "Save canonical body exactly frozen N",
-    )
+    )?;
+    if let Some(reuse) = &images.entry_reuse {
+        reuse.finish_reuse_validation(&after.state, domains, b)?;
+    }
+    Ok(())
 }
 
 pub(super) async fn verify<S: AsyncStorage>(
@@ -339,6 +354,16 @@ pub(super) async fn verify<S: AsyncStorage>(
                 .images
                 .get(&author.image.to_string(), b)?
                 .ok_or_else(|| invalid("Save original target image absent"))?;
+            let entry_reuse = entry_reuse::EntryReuse::for_saved_images(
+                after,
+                &after.state,
+                &proof.published_commit,
+                published.publication_generation,
+                domains,
+                &after.images,
+                b,
+            )
+            .map_err(|error| exact_context(error, "cold Save acted body proof: "))?;
             let mut resolver = Images {
                 storage,
                 project,
@@ -354,7 +379,7 @@ pub(super) async fn verify<S: AsyncStorage>(
                 retained_images: BTreeMap::new(),
                 retained_canonical_bytes: 0,
                 causes: Default::default(),
-                entry_reuse: None,
+                entry_reuse,
                 pin_capture: None,
                 descriptor_roots: Default::default(),
                 transition_scope: None,
@@ -362,19 +387,29 @@ pub(super) async fn verify<S: AsyncStorage>(
             };
             resolver
                 .verify_saved_body_proof(row, original_ref, author, &target, b)
-                .await?;
-            record_ledger(&resolver.ledger, &mut observed, b)?;
+                .await
+                .map_err(|error| exact_context(error, "cold Save acted body proof: "))?;
+            if let Some(reuse) = &resolver.entry_reuse {
+                reuse
+                    .finish_reuse_validation(&after.state, domains, b)
+                    .map_err(|error| exact_context(error, "cold Save acted body proof: "))?;
+            }
+            record_ledger(&resolver.ledger, &mut observed, b)
+                .map_err(|error| exact_context(error, "cold Save acted body proof: "))?;
             verify_body(
                 storage,
                 project,
                 after,
+                &proof.published_commit,
+                published.publication_generation,
                 domains,
                 &frozen.state.working_copies[owner],
                 &target,
                 &mut observed,
                 b,
             )
-            .await?;
+            .await
+            .map_err(|error| exact_context(error, "cold Save frozen body comparison: "))?;
         }
         chosen.insert(*owner, target);
     }
@@ -1154,6 +1189,8 @@ pub(super) fn actual_native_child_future_sizes() -> [(&'static str, usize); 4] {
             &'a S,
             db::ProjectId,
             &'a ValidatedState,
+            &'a ObjectRef,
+            u64,
             &'a [Arc<dyn ProjectDomainAdapter>],
             &'a crate::ProjectWorkingCopy,
             &'a SavedOwner,

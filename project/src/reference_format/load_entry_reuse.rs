@@ -12,6 +12,7 @@ use std::mem::size_of;
 #[cfg(test)]
 thread_local! {
     static PROBE: std::cell::Cell<(u64,u64,u64)> = const { std::cell::Cell::new((0,0,0)) };
+    static SAVED_IMAGE_PROBE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 #[cfg(test)]
 pub(super) fn probe() -> (u64, u64, u64) {
@@ -20,6 +21,14 @@ pub(super) fn probe() -> (u64, u64, u64) {
 #[cfg(test)]
 pub(super) fn reset_probe() {
     PROBE.with(|p| p.set((0, 0, 0)));
+}
+#[cfg(test)]
+pub(super) fn saved_image_probe() -> u64 {
+    SAVED_IMAGE_PROBE.with(std::cell::Cell::get)
+}
+#[cfg(test)]
+pub(super) fn reset_saved_image_probe() {
+    SAVED_IMAGE_PROBE.with(|p| p.set(0));
 }
 #[cfg(test)]
 fn probe_attempt() {
@@ -42,6 +51,34 @@ fn probe_image_hit() {
         p.set((a, b, c.saturating_add(1)));
     });
 }
+#[cfg(test)]
+fn probe_saved_image_hit() {
+    SAVED_IMAGE_PROBE.with(|p| p.set(p.get().saturating_add(1)));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReuseKind {
+    Forward,
+    FrozenSave,
+    SavedImages,
+}
+impl ReuseKind {
+    fn supports(self, adapter: &dyn ProjectDomainAdapter) -> bool {
+        match self {
+            Self::Forward => false,
+            Self::FrozenSave => adapter.supports_same_job_frozen_save_reuse(),
+            Self::SavedImages => adapter.supports_same_job_saved_image_reuse(),
+        }
+    }
+    fn rules_changed(self) -> &'static str {
+        match self {
+            Self::Forward | Self::FrozenSave => FROZEN_RULES_CHANGED,
+            Self::SavedImages => {
+                "same-publication Saved image reuse rules changed after validation began"
+            }
+        }
+    }
+}
 
 pub(super) struct RetainedCause {
     reference: ObjectRef,
@@ -59,12 +96,13 @@ pub(super) type RetainedCauses = AppendOnlyReuseMap<BlobId, Arc<RetainedCause>>;
 
 pub(super) struct EntryReuse<'a> {
     prior: &'a ValidatedState,
+    kind: ReuseKind,
     image_mappings: RetainedImageMappings<'a>,
     entries: AppendOnlyReuseMap<BlobId, &'a crate::ProjectChangeSet>,
     // 三种本state信用仅在scratch的同源密集标记中记录，绝不从prior复制。
     scratch: ReuseCauseScratch,
-    // None is ordinary forward-WAL reuse with inherited coverage. Frozen Save
-    // has a separate fresh ledger and only the exact Image intersection below.
+    // None is ordinary forward-WAL reuse with inherited coverage. Both closed
+    // modes have their own fresh ledger and only the exact Image intersection.
     frozen_profiles: Option<Vec<FrozenImageProfile<'a>>>,
     frozen_committed: bool,
 }
@@ -485,8 +523,8 @@ fn frozen_context_matches(
     }
     // Borrowed structural comparison only. Wire sizes bound strings, fields
     // and tree-lookup work; no clone/normalization of either catalog occurs.
-    let levels = u64::from(usize::BITS - after.catalog_value.revisions.len().max(1).leading_zeros())
-        + 2;
+    let levels =
+        u64::from(usize::BITS - after.catalog_value.revisions.len().max(1).leading_zeros()) + 2;
     let work = root
         .catalog
         .length
@@ -514,6 +552,7 @@ fn closed_frozen_image(image: &ResolvedImage) -> bool {
 
 fn current_frozen_profiles(
     profiles: &[FrozenImageProfile<'_>],
+    kind: ReuseKind,
     state: &ProjectResourceState,
     domains: &[Arc<dyn ProjectDomainAdapter>],
     b: &mut Budget,
@@ -522,9 +561,7 @@ fn current_frozen_profiles(
         let Ok(adapter) = runtime::adapter(state, found.owner, domains) else {
             return Ok(false);
         };
-        if !adapter.supports_same_job_frozen_save_reuse()
-            || !current_codec(adapter.as_ref(), found.codec, b)?
-        {
+        if !kind.supports(adapter.as_ref()) || !current_codec(adapter.as_ref(), found.codec, b)? {
             return Ok(false);
         }
         let Some(profile) = adapter.persistence_descriptor() else {
@@ -552,6 +589,79 @@ fn current_frozen_profiles(
         }
     }
     Ok(true)
+}
+
+fn retain_closed_profiles<'a>(
+    before: &'a ValidatedState,
+    image_mappings: &RetainedImageMappings<'a>,
+    state: &ProjectResourceState,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    kind: ReuseKind,
+    b: &mut Budget,
+) -> Result<Option<Vec<FrozenImageProfile<'a>>>> {
+    let mut profiles: Vec<FrozenImageProfile<'a>> = Vec::new();
+    for (id, image) in before.resolved_images.iter() {
+        b.work(size_of::<ResolvedImage>() as u64)?;
+        if !closed_frozen_image(image) {
+            continue;
+        }
+        let Ok(adapter) = runtime::adapter(state, image.record.owner, domains) else {
+            continue;
+        };
+        if !kind.supports(adapter.as_ref()) {
+            continue;
+        }
+        let key = super::super::warm_image_lookup::image_key(*id, b)?;
+        if image_mappings.old_reference_copy(&key, b)?.is_none() {
+            continue;
+        }
+        let Some(body) = image.body.working_state() else {
+            continue;
+        };
+        let codec_work = image
+            .record
+            .codec
+            .domain
+            .len()
+            .checked_add(image.record.codec.canonical_codec.len())
+            .and_then(|n| n.checked_add(image.record.codec.working_schema.len()))
+            .and_then(|n| {
+                n.checked_add(size_of::<FrozenImageProfile<'_>>() * (profiles.len() + 1))
+            })
+            .ok_or_else(|| budget("frozen Save profile comparison"))?;
+        b.work(codec_work as u64)?;
+        if image.record.id != *id || body.schema() != image.record.codec.working_schema {
+            return Ok(None);
+        }
+        let body_bytes = (image.body.size_upper_bound() as u64)
+            .max(body.encoded_size_upper_bound() as u64)
+            .max(image.canonical_len.unwrap_or(0));
+        let (full_bytes, delta_bytes) = match &image.record.representation {
+            Representation::Full { body, .. } => (body.length, 0),
+            Representation::Delta { delta, .. } => (0, delta.length),
+        };
+        if let Some(found) = profiles.iter_mut().find(|p| p.owner == image.record.owner) {
+            if found.codec != &image.record.codec {
+                return Ok(None);
+            }
+            found.body_bytes = found.body_bytes.max(body_bytes);
+            found.full_bytes = found.full_bytes.max(full_bytes);
+            found.delta_bytes = found.delta_bytes.max(delta_bytes);
+        } else {
+            reserve_reuse_vec_push(&mut profiles, b)?;
+            profiles.push(FrozenImageProfile {
+                owner: image.record.owner,
+                codec: &image.record.codec,
+                body_bytes,
+                full_bytes,
+                delta_bytes,
+            });
+        }
+    }
+    if profiles.is_empty() || !current_frozen_profiles(&profiles, kind, state, domains, b)? {
+        return Ok(None);
+    }
+    Ok(Some(profiles))
 }
 
 /// 当前collector从同一prior.coverage继承库存；完整Object在账本和该库存中
@@ -653,6 +763,7 @@ impl<'a> EntryReuse<'a> {
         }
         Ok(Some(Self {
             prior: before,
+            kind: ReuseKind::Forward,
             image_mappings,
             entries,
             scratch: ReuseCauseScratch::default(),
@@ -716,71 +827,20 @@ impl<'a> EntryReuse<'a> {
         let Some(image_mappings) = retain_image_mappings(&before.images, images, true, b)? else {
             return Ok(None);
         };
-        let mut profiles: Vec<FrozenImageProfile<'a>> = Vec::new();
-        for (id, image) in before.resolved_images.iter() {
-            b.work(size_of::<ResolvedImage>() as u64)?;
-            if !closed_frozen_image(image) {
-                continue;
-            }
-            let Ok(adapter) = runtime::adapter(state, image.record.owner, domains) else {
-                continue;
-            };
-            if !adapter.supports_same_job_frozen_save_reuse() {
-                continue;
-            }
-            let key = super::super::warm_image_lookup::image_key(*id, b)?;
-            if image_mappings.old_reference_copy(&key, b)?.is_none() {
-                continue;
-            }
-            let Some(body) = image.body.working_state() else {
-                continue;
-            };
-            let codec_work = image
-                .record
-                .codec
-                .domain
-                .len()
-                .checked_add(image.record.codec.canonical_codec.len())
-                .and_then(|n| n.checked_add(image.record.codec.working_schema.len()))
-                .and_then(|n| {
-                    n.checked_add(size_of::<FrozenImageProfile<'_>>() * (profiles.len() + 1))
-                })
-                .ok_or_else(|| budget("frozen Save profile comparison"))?;
-            b.work(codec_work as u64)?;
-            if image.record.id != *id || body.schema() != image.record.codec.working_schema {
-                return Ok(None);
-            }
-            let body_bytes = (image.body.size_upper_bound() as u64)
-                .max(body.encoded_size_upper_bound() as u64)
-                .max(image.canonical_len.unwrap_or(0));
-            let (full_bytes, delta_bytes) = match &image.record.representation {
-                Representation::Full { body, .. } => (body.length, 0),
-                Representation::Delta { delta, .. } => (0, delta.length),
-            };
-            if let Some(found) = profiles.iter_mut().find(|p| p.owner == image.record.owner) {
-                if found.codec != &image.record.codec {
-                    return Ok(None);
-                }
-                found.body_bytes = found.body_bytes.max(body_bytes);
-                found.full_bytes = found.full_bytes.max(full_bytes);
-                found.delta_bytes = found.delta_bytes.max(delta_bytes);
-            } else {
-                reserve_reuse_vec_push(&mut profiles, b)?;
-                profiles.push(FrozenImageProfile {
-                    owner: image.record.owner,
-                    codec: &image.record.codec,
-                    body_bytes,
-                    full_bytes,
-                    delta_bytes,
-                });
-            }
-        }
-        if profiles.is_empty() || !current_frozen_profiles(&profiles, state, domains, b)? {
+        let Some(profiles) = retain_closed_profiles(
+            before,
+            &image_mappings,
+            state,
+            domains,
+            ReuseKind::FrozenSave,
+            b,
+        )? else {
             return Ok(None);
-        }
+        };
         metadata(size_of::<Self>(), b)?;
         let mut reuse = Self {
             prior: before,
+            kind: ReuseKind::FrozenSave,
             image_mappings,
             entries: AppendOnlyReuseMap::default(),
             scratch: ReuseCauseScratch::default(),
@@ -797,13 +857,92 @@ impl<'a> EntryReuse<'a> {
             if cause.reference == stored.reference
                 && reuse.frozen_entry_inputs(cause, &stored.effect, b)?
             {
-                reuse.entries.insert_new(stored.reference.digest, change, b)?;
+                reuse
+                    .entries
+                    .insert_new(stored.reference.digest, change, b)?;
             }
         }
         if reuse.entries.is_empty() {
             return Ok(None);
         }
         Ok(Some(reuse))
+    }
+
+    /// Image-only borrow from this load's validated state. The target resolver
+    /// must use that exact index and complete catalog in the same publication;
+    /// the physical caller additionally checks all published metadata roots.
+    /// No ordinary prior, Entry, coverage or previously filled scratch is used.
+    pub(super) fn for_saved_images(
+        before: &'a ValidatedState,
+        state: &ProjectResourceState,
+        publication: &ObjectRef,
+        generation: u64,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        images: &'a Index,
+        b: &mut Budget,
+    ) -> Result<Option<Self>> {
+        let context_work = before
+            .domain_registry
+            .len()
+            .checked_add(domains.len())
+            .and_then(|n| n.checked_mul(4 * size_of::<Arc<dyn ProjectDomainAdapter>>()))
+            .and_then(|n| n.checked_add(4 * size_of::<ObjectRef>() + 256))
+            .ok_or_else(|| budget("Saved image reuse context comparison"))?;
+        b.work(context_work as u64)?;
+        if before.publication != *publication
+            || before.generation != generation
+            || before.reference.project != state.catalog.project_id
+            || !std::ptr::eq(&before.images, images)
+            || before.domain_registry.len() != domains.len()
+            || !before
+                .domain_registry
+                .iter()
+                .zip(domains)
+                .all(|(old, current)| Arc::ptr_eq(old, current))
+            || !domains
+                .iter()
+                .any(|adapter| adapter.supports_same_job_saved_image_reuse())
+        {
+            return Ok(None);
+        }
+        // Borrowed full structural Eq includes policies, owner kinds and all
+        // revision metadata. No normalized catalog or owning clone is built.
+        let catalog_work = before
+            .root
+            .catalog
+            .length
+            .checked_mul(32)
+            .and_then(|n| n.checked_add(4096))
+            .ok_or_else(|| budget("Saved image complete catalog comparison"))?;
+        b.work(catalog_work)?;
+        if state.catalog != before.state.catalog
+            || &state.catalog != before.catalog_value.as_ref()
+        {
+            return Ok(None);
+        }
+        let Some(image_mappings) = retain_image_mappings(&before.images, images, true, b)? else {
+            return Ok(None);
+        };
+        let Some(profiles) = retain_closed_profiles(
+            before,
+            &image_mappings,
+            state,
+            domains,
+            ReuseKind::SavedImages,
+            b,
+        )? else {
+            return Ok(None);
+        };
+        metadata(size_of::<Self>(), b)?;
+        Ok(Some(Self {
+            prior: before,
+            kind: ReuseKind::SavedImages,
+            image_mappings,
+            entries: AppendOnlyReuseMap::default(),
+            scratch: ReuseCauseScratch::default(),
+            frozen_profiles: Some(profiles),
+            frozen_committed: false,
+        }))
     }
 
     fn frozen_image_reference(
@@ -909,21 +1048,16 @@ impl<'a> EntryReuse<'a> {
                     if !fact.complete
                         || fact.reference.is_some()
                         || fact.edges.as_ref()
-                            != [crate::reference_format::history_ledger::Edge::object(&reference)]
+                            != [crate::reference_format::history_ledger::Edge::object(
+                                &reference,
+                            )]
                     {
                         return Ok(false);
                     }
                 }
-                Key::Object(
-                    Role::Image
-                    | Role::RawBody
-                    | Role::Delta
-                    | Role::HistoryEntry
-                    | Role::Effect
-                    | Role::Diff
-                    | Role::Request,
-                    _,
-                ) => {}
+                Key::Object(Role::Image | Role::RawBody | Role::Delta, _) => {}
+                Key::Object(Role::HistoryEntry | Role::Effect | Role::Diff | Role::Request, _)
+                    if self.kind == ReuseKind::FrozenSave => {}
                 _ => return Ok(false),
             }
         }
@@ -940,7 +1074,7 @@ impl<'a> EntryReuse<'a> {
         let Some(profiles) = &self.frozen_profiles else {
             return Ok(true);
         };
-        if !current_frozen_profiles(profiles, state, domains, b)? {
+        if !current_frozen_profiles(profiles, self.kind, state, domains, b)? {
             return Ok(false);
         }
         if let Some((cause, effect)) = cause {
@@ -955,19 +1089,18 @@ impl<'a> EntryReuse<'a> {
         Ok(true)
     }
 
-    pub(super) fn finish_frozen_validation(
+    pub(super) fn finish_reuse_validation(
         &self,
         state: &ProjectResourceState,
         domains: &[Arc<dyn ProjectDomainAdapter>],
         b: &mut Budget,
     ) -> Result<()> {
         if self.frozen_committed {
-            // Other, non-intersecting entries keep the original loader and may
-            // perform further I/O after a root was borrowed. Do not return N
-            // with that root if current rules changed during a fallback path.
+            // Other paths may perform more I/O after a root was borrowed. Do
+            // not return it if current rules changed during those later reads.
             require(
                 self.current_frozen_rules(state, domains, None, b)?,
-                FROZEN_RULES_CHANGED,
+                self.kind.rules_changed(),
             )?;
         }
         Ok(())
@@ -999,7 +1132,7 @@ impl<'a> EntryReuse<'a> {
         }
         if !self.current_frozen_rules(state, domains, cause, b)? {
             if self.frozen_committed {
-                return Err(invalid(FROZEN_RULES_CHANGED));
+                return Err(invalid(self.kind.rules_changed()));
             }
             return Ok(false);
         }
@@ -1038,7 +1171,7 @@ impl<'a> EntryReuse<'a> {
             // Returning to the normal path cannot revoke roots already
             // installed in this resolver. A change across this I/O boundary
             // invalidates the attempt, including the first fresh plan.
-            return Err(invalid(FROZEN_RULES_CHANGED));
+            return Err(invalid(self.kind.rules_changed()));
         }
         // 只有整计划鲜读成功后才升级已验证强/浅事实；失败scratch永不授信。
         let Some(committed) = self
@@ -1558,7 +1691,10 @@ impl<S: AsyncStorage> Images<'_, S> {
         metadata(size_of::<ResolvedImage>() + strings, b)?;
         reserve_reuse_tree_insert::<ImageId, ResolvedImage>(self.resolved.len(), b)?;
         #[cfg(test)]
-        probe_image_hit();
+        match reuse.kind {
+            ReuseKind::SavedImages => probe_saved_image_hit(),
+            ReuseKind::Forward | ReuseKind::FrozenSave => probe_image_hit(),
+        }
         let mut borrowed = found.clone();
         if reuse.frozen_profiles.is_some() {
             // Never carry the same-Images c6 transition token across resolvers.

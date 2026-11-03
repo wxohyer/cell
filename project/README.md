@@ -75,6 +75,18 @@ Image 别名均为完整 ObjectRef 交集时才借用；每份材料在 N 中鲜
 预算预收，不继承 M 的库存信用，也不改变保存语义、持久格式或预算总量。实现见
 [冷恢复原因复用](src/reference_format/load_entry_reuse.rs)。
 
+Saved 正文证明与最终物理 Saved 组装使用独立、默认关闭的
+`supports_same_job_saved_image_reuse`。它只借用同次冷恢复中已完成验证的闭合 Image；
+不借用历史 Entry 或 cause。资格要求相同 publication／generation、Adapter 实例、
+Image 索引和完整 Catalog；最终物理组装还要求 Catalog、Settings、Folders 与 Archive
+的完整持久引用不变。条件不满足时保留原打开流程。
+
+每个正文解析器独立鲜读并核 hash 完整材料闭包，建立自己的 scratch 与 ledger；
+借用前后及解析器完成时复核当前领域 profile。已借根后资格变化明确拒绝。
+原 Saved revision／content 绑定、历史原 Image 的独立证明和 canonical 正文比较仍执行。
+这只省去同一 Full／Delta 已验证结果的重复构造；不继承 coverage、改变 Cold 总预算、
+清除历史，或扩大单 resolver 的 Delta 证明范围。
+
 各类资源创建仍经唯一 `CreateAsset` 和已注册 Domain Adapter 的确定性小工厂、
 canonical codec、typed working root。`query_effective_capabilities` 可由 Host 在
 `create_kinds` 中请求最多 16 种类型，返回去重后的 `asset_creation` 明细：分别表示

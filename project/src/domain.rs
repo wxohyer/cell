@@ -570,7 +570,9 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// must be deterministic for the complete project/owner/kind, codec, bytes,
     /// original request/revision/prepare context and immutable adapter
     /// environment. They must not depend on mutable external state or have side
-    /// effects needed by subsequent calls. Root-size/reference qualification
+    /// effects needed by subsequent calls. Owner-kind dispatch through
+    /// `supports` must stay stable for the adapter instance's lifetime.
+    /// Root-size/reference qualification
     /// queries must use cached, allocation-free data. This also covers Full
     /// ancestors of an otherwise Delta-only chain.
     ///
@@ -584,6 +586,31 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// causes keep the complete original path. This grants neither persistent
     /// proof credit nor the same-resolver delta-transition token's authority.
     fn supports_same_job_frozen_save_reuse(&self) -> bool {
+        false
+    }
+
+    /// Defaults to false. Independent opt-in for borrowing an already validated
+    /// closed Image while this same cold load verifies Saved body proofs or the
+    /// physical Saved projection of the exact same publication. Full decoding,
+    /// validation, canonicalization and opening (including the empty auxiliary
+    /// import-validation hook), persisted-delta validation and root transitions
+    /// must be deterministic for the complete project/owner/kind, codec, bytes
+    /// and immutable adapter environment, with no mutable external inputs or
+    /// side effects required by later calls. Owner-kind dispatch through
+    /// `supports` must stay stable for the adapter instance's lifetime.
+    /// Root-size/reference qualification
+    /// queries must use cached, allocation-free data.
+    ///
+    /// Core requires the same publication/generation, adapter instances, exact
+    /// Image index and complete catalog, and binds physical catalog/settings/
+    /// folders/archive roots when verifying the final projection. Only roots
+    /// without asset references, pins or auxiliary data qualify. Each resolver
+    /// freshly reads and hashes the complete Image closure, checks current
+    /// profiles before and after I/O, and retains its own scratch and ledger.
+    /// Saved revision/chooser/content validation and exact historical Image
+    /// comparison still run. This grants no Entry/cause, coverage, cross-load
+    /// or same-resolver delta-transition proof credit.
+    fn supports_same_job_saved_image_reuse(&self) -> bool {
         false
     }
 

@@ -28,7 +28,10 @@ mod index;
 mod load;
 pub(crate) use load::verify_resource_archive_context;
 #[cfg(test)]
-pub(crate) use load::{cold_reuse_probe, reset_cold_reuse_probe};
+pub(crate) use load::{
+    cold_reuse_probe, reset_cold_reuse_probe, reset_saved_image_reuse_probe,
+    saved_image_reuse_probe,
+};
 mod publication;
 mod quota_set;
 pub(crate) use quota_set::QuotaSet;

@@ -315,6 +315,12 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         // pins and auxiliary data and rechecks current limits/authorizations.
         true
     }
+    fn supports_same_job_saved_image_reuse(&self) -> bool {
+        // The same immutable PreparedEnvironment closes Full and Delta image
+        // validation. Core independently binds this narrower Saved-only borrow
+        // to the exact publication/catalog/index and freshly verifies its CAS.
+        true
+    }
     fn validate_persistent_action(
         &self,
         asset: AssetId,

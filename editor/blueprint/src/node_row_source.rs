@@ -2128,15 +2128,33 @@ mod tests {
         .unwrap();
         let registry = BlueprintNodeRegistry::new();
         let node = NodeData::new(NodeId::from_raw(id(43)), NodeTemplate::Float);
+        let GraphTarget::Definition {
+            definition: definition_id,
+            graph: graph_id,
+        } = graph();
+        let definition: BlueprintDefinition = serde_json::from_value(serde_json::json!({
+            "id": definition_id,
+            "graphs": [{
+                "id": graph_id,
+                "name": "schema source measurement",
+                "data": { "nodes": [node], "connections": [] }
+            }]
+        }))
+        .unwrap();
+        definition.validate(Default::default()).unwrap();
+        let node = &definition.graph(graph_id).unwrap().nodes[0];
         for _ in 0..8 {
             let actions = behavior_source_for_measurement();
-            let source = make_source(
-                &node,
+            let mut source = make_source(
+                node,
                 registry.definition(node.template),
                 &actions,
                 [0.; 4],
-                json_count(&node).unwrap(),
+                json_count(node).unwrap(),
             );
+            // Behavior actions describe the normalized author row. Its source
+            // is the actual node in this owning definition, not a raw getter.
+            source.definition = Some(&definition);
             RowSchemaUpper::measure(&source, &prepared, &layout, |_| Ok::<_, ()>(()))
                 .expect("the same immutable current schema must retain its source identity");
         }

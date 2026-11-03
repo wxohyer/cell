@@ -80,6 +80,7 @@ jobs:
             editor/blueprint/src/node_row_source.rs
             editor/blueprint/src/project_adapter.rs
             project/src/domain.rs
+            project/src/reference_format.rs
             project/src/reference_format/load.rs
             project/src/reference_format/load_save.rs
             project/src/reference_format/load_full_open_tests.rs
@@ -87,6 +88,7 @@ jobs:
             project/src/reference_format/load_entry_reuse.rs
             project/src/reference_format/load_entry_reuse_integration_tests.rs
             project/src/reference_format/load_frozen_save_reuse_integration_tests.rs
+            project/src/reference_format/load_saved_image_reuse_integration_tests.rs
             project/src/reference_format/load_transition_reuse.rs
             project/src/reference_format/load_transition_reuse_tests.rs
             project/src/reference_format/load_transition_reuse_integration_tests.rs
@@ -175,7 +177,7 @@ jobs:
             'history::reference_domain_full::native_retained_cause_tests::'
             'history::reference_pending_projection_tests::reference_domain_full_tests::cold_reuse_integration_tests::'
           )
-          minimum_counts=(6 2 4 4 10 24)
+          minimum_counts=(6 2 4 4 10 30)
           for index in "${!filters[@]}"; do
             test_filter="${filters[$index]}"
             log_stem="cold-regression-$index"

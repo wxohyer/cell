@@ -1281,3 +1281,6 @@ mod diff_loan_full_cold_tests;
 
 #[path = "load_frozen_save_reuse_integration_tests.rs"]
 mod cold_frozen_save_reuse_tests;
+
+#[path = "load_saved_image_reuse_integration_tests.rs"]
+mod saved_image_reuse_tests;

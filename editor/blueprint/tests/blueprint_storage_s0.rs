@@ -1,6 +1,7 @@
 //! Opt-in S0 Native baseline. Real Reference Provider, real Blueprint adapter and
 //! public Session Commands. No synthetic adapter, budget override, or history reset.
 //! All timings are headless API boundaries, NEVER GUI confirmation/present timings.
+//! Set CELL_S0_ROOT to an absolute task-owned directory for portable/CI runs.
 #![cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 
 use blueprint_editor::*;
@@ -18,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const ROOT: &str =
+const DEFAULT_ROOT: &str =
     "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-enabled-20261101/qa/s0";
 const PROFILE: &str = "qa.blueprint-storage-s0.v1";
 const LIMIT: usize = 32 << 20;
@@ -55,6 +56,16 @@ const KINDS: [&str; 7] = [
     "blueprint.output.print_string",
 ];
 type RunResult<T> = Result<T, String>;
+
+fn task_root() -> RunResult<PathBuf> {
+    let root = std::env::var_os("CELL_S0_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_ROOT));
+    if !root.is_absolute() {
+        return Err("CELL_S0_ROOT must be a nonempty absolute task directory".into());
+    }
+    Ok(root)
+}
 
 fn write_json(path: &Path, value: &Value) {
     fs::write(path, serde_json::to_vec_pretty(value).unwrap()).unwrap();
@@ -105,10 +116,16 @@ impl Drop for OwnedChild {
     }
 }
 fn cold_process(dir: &Path) -> RunResult<()> {
+    let root = task_root()?.canonicalize().map_err(err)?;
+    let dir = dir.canonicalize().map_err(err)?;
+    if !dir.starts_with(&root) {
+        return Err("cold child may only open task-owned evidence".into());
+    }
     let mut child = OwnedChild(
         std::process::Command::new(std::env::current_exe().map_err(err)?)
             .args(["--ignored", "--exact", "s0_cold_child", "--nocapture"])
-            .env("CELL_S0_COLD_DIR", dir)
+            .env("CELL_S0_ROOT", root)
+            .env("CELL_S0_COLD_DIR", &dir)
             .stdout(fs::File::create(dir.join("cold.stdout.log")).map_err(err)?)
             .stderr(fs::File::create(dir.join("cold.stderr.log")).map_err(err)?)
             .spawn()
@@ -118,7 +135,7 @@ fn cold_process(dir: &Path) -> RunResult<()> {
     loop {
         if let Some(status) = child.0.try_wait().map_err(err)? {
             log(
-                dir,
+                &dir,
                 json!({"stage":"cold_child_exit","pid":child.0.id(),"status":status.to_string(),"wall_ms":elapsed(start)}),
             );
             return if status.success() {
@@ -132,7 +149,7 @@ fn cold_process(dir: &Path) -> RunResult<()> {
             child.0.kill().map_err(err)?;
             let status = child.0.wait().map_err(err)?;
             log(
-                dir,
+                &dir,
                 json!({"stage":"cold_child_timeout","pid":pid,"timeout_seconds":120,"status":status.to_string()}),
             );
             return Err(
@@ -1062,8 +1079,9 @@ fn blueprint_storage_s0_native_baseline() {
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')),
         "run is a simple directory name"
     );
-    fs::create_dir_all(ROOT).unwrap();
-    let root = Path::new(ROOT).join(run);
+    let task_root = task_root().unwrap();
+    fs::create_dir_all(&task_root).unwrap();
+    let root = task_root.canonicalize().unwrap().join(run);
     fs::create_dir(&root).expect("never reuse or overwrite run evidence");
     let nodes = std::env::var("CELL_S0_NODES").unwrap_or_else(|_| "100,600,700".into());
     let construction = std::env::var("CELL_S0_CONSTRUCTION").unwrap_or_else(|_| "formal".into());
@@ -1102,7 +1120,7 @@ fn s0_cold_child() {
     };
     let dir = PathBuf::from(dir).canonicalize().unwrap();
     assert!(
-        dir.starts_with(Path::new(ROOT).canonicalize().unwrap()),
+        dir.starts_with(task_root().unwrap().canonicalize().unwrap()),
         "cold child may only open task-owned evidence"
     );
     pollster::block_on(async {
@@ -1167,3 +1185,4 @@ fn s0_cold_child() {
             .unwrap();
     });
 }
+

@@ -3,6 +3,9 @@
 
 Usage: python3 scripts/blueprint_storage_s0_report.py --run-root RUN --output FILE
 RUN may be one sample directory or a run containing immediate sample directories.
+Use --task-root DIR or CELL_S0_ROOT for the same absolute root as the Native runner.
+Without either override, use the Native runner's default. To read older evidence
+under the original .../s0 directory, pass that directory explicitly as --task-root.
 No project files are opened; no Cargo or product commands are invoked.
 """
 
@@ -18,7 +21,7 @@ import statistics
 import sys
 
 
-ROOT = Path("/Volumes/App/codex/cell-blueprint-storage-700-20261030/s0")
+ROOT = Path("/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-enabled-20261101/qa/s0")
 TIMINGS = (
     "accept_ms", "headless_author_read_ms", "flush_ms", "save_ms", "ms",
     "open_ms", "author_read_ms", "wall_ms", "confirm_to_view_ms", "rss_peak_bytes",
@@ -27,6 +30,16 @@ IO_FIELDS = (
     "new_file_bytes", "new_cas_bytes", "new_cas_objects", "logical_bytes_before",
     "logical_bytes_after", "physical_allocated_bytes", "write_calls",
 )
+
+
+def task_root(argument: Path | None) -> Path:
+    selected = argument if argument is not None else Path(os.environ.get("CELL_S0_ROOT", ROOT))
+    if not selected.is_absolute():
+        raise ValueError("task root must be a nonempty absolute task directory")
+    root = selected.resolve(strict=True)
+    if not root.is_dir():
+        raise ValueError("task root must be a directory")
+    return root
 
 
 def bounded(path: Path, root: Path, *, strict: bool = True) -> Path:
@@ -285,12 +298,14 @@ def exclusive_write(path: Path, root: Path, payload: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--task-root", type=Path,
+                        help="absolute evidence root; overrides CELL_S0_ROOT and the Native default")
     parser.add_argument("--run-root", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True,
                         help="new file under S0 root; parent must already exist")
     args = parser.parse_args()
     try:
-        root = ROOT.resolve(strict=True)
+        root = task_root(args.task_root)
         run_root = bounded(args.run_root, root)
         if not run_root.is_dir():
             raise ValueError("--run-root must be a directory")
@@ -303,6 +318,7 @@ def main() -> int:
             raise ValueError("no sample events.jsonl found in run root or immediate children")
         report = {
             "schema": "cell.blueprint-storage-s0-report.v1",
+            "task_root": str(root),
             "run_root": str(run_root),
             "measurement_scope": "Read-only aggregation of Native headless S0 evidence; "
                 "not GUI input/ACK/present acceptance or physical storage write-call measurement.",
@@ -325,3 +341,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

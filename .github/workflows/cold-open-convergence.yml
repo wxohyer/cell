@@ -1,0 +1,96 @@
+name: Blueprint cold-open convergence
+
+on:
+  push:
+    branches: ["fix/cold-open-600-800-20261103"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cold-open-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  native-formal:
+    if: github.ref == 'refs/heads/fix/cold-open-600-800-20261103'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/cold-open-convergence
+      RUST_BACKTRACE: "1"
+      CELL_COLD_EVIDENCE: ${{ runner.temp }}/cell-cold-evidence
+      CELL_COLD_WORK: ${{ runner.temp }}/cell-cold-projects
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          lfs: true
+          persist-credentials: false
+
+      - name: Restore locked dependency and build cache
+        uses: actions/cache/restore@v4
+        id: rust-cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/cold-open-convergence
+          key: ${{ runner.os }}-${{ runner.arch }}-cold-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cold-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+
+      - name: Activate repository toolchain and fetch locked dependencies
+        timeout-minutes: 15
+        run: |
+          mkdir -m 700 "$CELL_COLD_EVIDENCE"
+          rustup show active-toolchain > "$CELL_COLD_EVIDENCE/toolchain.stdout.log" 2> "$CELL_COLD_EVIDENCE/toolchain.stderr.log"
+          cargo fetch --locked > "$CELL_COLD_EVIDENCE/fetch.stdout.log" 2> "$CELL_COLD_EVIDENCE/fetch.stderr.log"
+
+      - name: Verify source checkout, LFS, and locked workspace
+        id: environment
+        timeout-minutes: 5
+        run: |
+          python3 scripts/check_environment.py > "$CELL_COLD_EVIDENCE/environment.json" 2> "$CELL_COLD_EVIDENCE/environment.stderr.log"
+          git diff --exit-code -- Cargo.lock rust-toolchain.toml
+
+      - name: Verify harness reporting and changed Rust formatting
+        run: |
+          check_status=0
+          python3 -m unittest discover -s scripts -p 'test_blueprint_storage_s0_report.py' -v > "$CELL_COLD_EVIDENCE/python-tests.stdout.log" 2> "$CELL_COLD_EVIDENCE/python-tests.stderr.log" || check_status=1
+          rustfmt --check --edition 2024 editor/blueprint/tests/blueprint_storage_s0.rs > "$CELL_COLD_EVIDENCE/rustfmt.stdout.log" 2> "$CELL_COLD_EVIDENCE/rustfmt.stderr.log" || check_status=1
+          exit "$check_status"
+
+      - name: Build once and run each formal sample with its own cold process
+        id: gate
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' }}
+        run: |
+          python3 scripts/run_blueprint_cold_gate.py \
+            --work-root "$CELL_COLD_WORK" \
+            --output-root "$CELL_COLD_EVIDENCE/gate" \
+            --nodes 100,600,800 --edits 12 \
+            --case-timeout-seconds 1200 --build-timeout-seconds 1200 \
+            --archive-failed-max-mib 128
+
+      - name: Preserve diagnostic evidence even when the gate fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cold-open-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ env.CELL_COLD_EVIDENCE }}
+          if-no-files-found: warn
+          retention-days: 14
+          compression-level: 6
+
+      - name: Reuse compiled code after a red product result
+        if: always() && steps.gate.outcome != 'skipped' && steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/cold-open-convergence
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}

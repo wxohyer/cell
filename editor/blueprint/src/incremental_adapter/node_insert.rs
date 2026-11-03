@@ -959,6 +959,19 @@ impl NodeIndexes {
             .checked_add(self.parameter_consumer_paths_upper(2)?.staged_shallow_bytes)
             .ok_or_else(|| invalid("identity and consumer path bound overflow"))
     }
+    pub(super) fn presentation_path_upper(
+        &self,
+        graph: GraphId,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        // update_presentation first requires this graph's existing count, even
+        // for a node with no prior presentation. The map key never gets added.
+        self.presentations
+            .replace_value_upper(&graph)
+            .map_err(|_| invalid("move graph presentation path missing"))
+    }
     pub(super) fn update_presentation(
         &mut self,
         graph: GraphId,

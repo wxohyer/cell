@@ -76,6 +76,18 @@ NodeDelta、Move和Diff2保持各自协议，预算预检只读已计量数据�
 取得费用先复制全文或分配临时JSON。原Float专项收据保留其历史范围，不能代表当前
 通用算法或600/700长历史cold与Inspector回显已经通过。
 
+Program 中不含分组联动的单节点／批量移动，可使用独立的
+[局部移动预算](src/incremental_adapter/node_budget/move_budget.rs)。该上界来自实际
+请求和被移动节点的缓存计量，逐项覆盖稀疏规划、当前记录克隆与校验、持久树路径、
+MoveBatch、双向 Diff 和临时 JSON；无变化批量请求的再次证明也包含在预留中。
+它替代这条已具备局部实现的路径所使用的整份 Working 倍数预留。
+
+资格检查只读当前完整 Ref、计量和持久集合。分组、计量缺失、可能比较未计量旧正文，
+或局部保守证明不能保证优于原上界的情况保留原通用路径。Project 仍在当前 typed 上界
+全部可用时才运行原因验证器；
+失败计费、权限和新鲜材料检查继续沿原合同执行。该调整不改变 Move／Diff 协议，
+也不按节点模板、库名称或项目规模选择预算。
+
 Enabled采用显式`NodeEnabledChanged`与真实属性/作者记录，完整Ref、原值与基线均须
 核对，不再通过缺关系的Pin `NodeUpdated`表达状态，也不复制未变的outgoing关系。
 NodeUpdated保持完整行语义；G1的公共enabled费用消费实际目标记录与同源行schema，

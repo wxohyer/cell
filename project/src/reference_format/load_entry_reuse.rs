@@ -625,9 +625,7 @@ fn retain_closed_profiles<'a>(
             .len()
             .checked_add(image.record.codec.canonical_codec.len())
             .and_then(|n| n.checked_add(image.record.codec.working_schema.len()))
-            .and_then(|n| {
-                n.checked_add(size_of::<FrozenImageProfile<'_>>() * (profiles.len() + 1))
-            })
+            .and_then(|n| n.checked_add(size_of::<FrozenImageProfile<'_>>() * (profiles.len() + 1)))
             .ok_or_else(|| budget("frozen Save profile comparison"))?;
         b.work(codec_work as u64)?;
         if image.record.id != *id || body.schema() != image.record.codec.working_schema {
@@ -834,7 +832,8 @@ impl<'a> EntryReuse<'a> {
             domains,
             ReuseKind::FrozenSave,
             b,
-        )? else {
+        )?
+        else {
             return Ok(None);
         };
         metadata(size_of::<Self>(), b)?;
@@ -915,8 +914,7 @@ impl<'a> EntryReuse<'a> {
             .and_then(|n| n.checked_add(4096))
             .ok_or_else(|| budget("Saved image complete catalog comparison"))?;
         b.work(catalog_work)?;
-        if state.catalog != before.state.catalog
-            || &state.catalog != before.catalog_value.as_ref()
+        if state.catalog != before.state.catalog || &state.catalog != before.catalog_value.as_ref()
         {
             return Ok(None);
         }
@@ -930,7 +928,8 @@ impl<'a> EntryReuse<'a> {
             domains,
             ReuseKind::SavedImages,
             b,
-        )? else {
+        )?
+        else {
             return Ok(None);
         };
         metadata(size_of::<Self>(), b)?;

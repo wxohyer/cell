@@ -4359,7 +4359,9 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             &mut b,
         )?;
         let refreshed = if reuse_exact {
-            entry_reuse::refresh_exact_state(storage, &current, domains, &mut b).await?
+            entry_reuse::refresh_exact_state(storage, &current, domains, &mut b)
+                .await
+                .map_err(|error| exact_context(error, "cold checkpoint exact state refresh: "))?
         } else {
             false
         };
@@ -4377,7 +4379,8 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                     limits,
                     &mut b,
                 )
-                .await?,
+                .await
+                .map_err(|error| exact_context(error, "cold checkpoint Save proof state: "))?,
             )
         };
         #[cfg(debug_assertions)]
@@ -4524,7 +4527,8 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             None,
             &mut b,
         )
-        .await?;
+        .await
+        .map_err(|error| exact_context(error, "cold WAL state validation: "))?;
         require(
             after.root.expired_result_snapshots_through <= frame.sequence
                 && after

@@ -17,6 +17,8 @@ pub(super) fn common_fields_fit(
 }
 #[path = "node_budget/json_owning.rs"]
 mod json_owning;
+#[path = "node_budget/move_budget.rs"]
+mod move_budget;
 #[path = "node_budget/node_delete_budget.rs"]
 mod node_delete_budget;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -2008,6 +2010,9 @@ pub(super) fn prepare_upper(
     request: &SemanticActionRequest,
     wire: u64,
 ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+    if let Some(upper) = move_budget::prepare(state, request, wire)? {
+        return Ok(upper);
+    }
     if let Some(upper) = node_delete_budget::prepare(state, request, wire)? {
         return Ok(upper);
     }

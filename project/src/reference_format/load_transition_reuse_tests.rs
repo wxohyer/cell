@@ -50,7 +50,10 @@ impl ProjectDomainWorkingState for Root {
     ) -> Result<Arc<dyn ProjectDomainWorkingState>> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         require(!reverse, "fixture only has a forward reducer")?;
-        require(delta["before"].as_u64() == Some(self.value), "exact old value")?;
+        require(
+            delta["before"].as_u64() == Some(self.value),
+            "exact old value",
+        )?;
         let value = delta["after"]
             .as_u64()
             .ok_or_else(|| invalid("fixture next value"))?;
@@ -188,7 +191,11 @@ impl Fixture {
                 false,
                 delta.length,
                 &mut b,
-                || adapter.validate_persisted_delta(owner, SCHEMA, &value).map(|_| ()),
+                || {
+                    adapter
+                        .validate_persisted_delta(owner, SCHEMA, &value)
+                        .map(|_| ())
+                },
             )
             .unwrap();
         let source = ResolvedImage {
@@ -283,14 +290,26 @@ fn exact_completed_transition_reuses_only_its_immutable_successor() {
     let before = b.remaining_allowance();
     assert!(
         reusable(
-            f.scope.as_ref(), true, &f.adapter, &f.source, &f.result,
-            f.source.record.owner, 0, 1, &f.source.record.codec, &f.delta, &mut b,
+            f.scope.as_ref(),
+            true,
+            &f.adapter,
+            &f.source,
+            &f.result,
+            f.source.record.owner,
+            0,
+            1,
+            &f.source.record.codec,
+            &f.delta,
+            &mut b,
         )
         .unwrap()
     );
     let after = b.remaining_allowance();
     assert!(before.work > after.work);
-    assert_eq!(before.resident, after.resident, "borrowed comparison retains no new root");
+    assert_eq!(
+        before.resident, after.resident,
+        "borrowed comparison retains no new root"
+    );
     assert_eq!(before.stage, after.stage);
 }
 
@@ -302,12 +321,18 @@ fn changed_root_owner_image_revision_codec_or_direction_cannot_use_proof() {
         let mut result = f.result.clone();
         let mut ids = SequenceIdGenerator::new(0x0d317b);
         match field {
-            0 => source.body = ProjectDocumentBytes::from_working_state(Arc::new(Root {
-                value: 0, calls: f.calls.clone(),
-            })),
-            1 => result.body = ProjectDocumentBytes::from_working_state(Arc::new(Root {
-                value: 1, calls: f.calls.clone(),
-            })),
+            0 => {
+                source.body = ProjectDocumentBytes::from_working_state(Arc::new(Root {
+                    value: 0,
+                    calls: f.calls.clone(),
+                }))
+            }
+            1 => {
+                result.body = ProjectDocumentBytes::from_working_state(Arc::new(Root {
+                    value: 1,
+                    calls: f.calls.clone(),
+                }))
+            }
             2 => source.record.owner = ids.generate(),
             3 => result.record.owner = ids.generate(),
             4 => source.record.id = ids.generate(),
@@ -341,11 +366,17 @@ fn complete_delta_reference_and_full_endpoint_remain_independent() {
             4 => delta.project = ids.generate(),
             _ => *base = ids.generate(),
         }
-        assert!(!f.matches(&f.source, &result), "changed reference field {field}");
+        assert!(
+            !f.matches(&f.source, &result),
+            "changed reference field {field}"
+        );
     }
     let mut result = f.result.clone();
     result.record.representation = f.source.record.representation.clone();
-    assert!(!f.matches(&f.source, &result), "Full must keep independent canonical validation");
+    assert!(
+        !f.matches(&f.source, &result),
+        "Full must keep independent canonical validation"
+    );
 }
 
 #[test]
@@ -353,17 +384,34 @@ fn another_resolver_cannot_consume_proof_even_with_identical_shared_roots() {
     let f = Fixture::new();
     let mut other_scope = None;
     let other_proof = VerifiedDeltaTransition::capture(
-        &mut other_scope, true, &f.adapter, &f.result.record,
-        f.source.body.working_state().unwrap(), f.result.body.working_state().unwrap(),
+        &mut other_scope,
+        true,
+        &f.adapter,
+        &f.result.record,
+        f.source.body.working_state().unwrap(),
+        f.result.body.working_state().unwrap(),
         &mut Budget::cold(),
     )
     .unwrap();
     assert!(other_proof.is_some());
-    for (scope, local) in [(None, true), (other_scope.as_ref(), true), (f.scope.as_ref(), false)] {
+    for (scope, local) in [
+        (None, true),
+        (other_scope.as_ref(), true),
+        (f.scope.as_ref(), false),
+    ] {
         assert!(
             !reusable(
-                scope, local, &f.adapter, &f.source, &f.result, f.source.record.owner,
-                0, 1, &f.source.record.codec, &f.delta, &mut Budget::cold(),
+                scope,
+                local,
+                &f.adapter,
+                &f.source,
+                &f.result,
+                f.source.record.owner,
+                0,
+                1,
+                &f.source.record.codec,
+                &f.delta,
+                &mut Budget::cold(),
             )
             .unwrap()
         );
@@ -379,8 +427,17 @@ fn default_adapter_and_different_adapter_do_not_inherit_transition_authority() {
     for adapter in [default.clone(), other] {
         assert!(
             !reusable(
-                f.scope.as_ref(), true, &adapter, &f.source, &f.result, f.source.record.owner,
-                0, 1, &f.source.record.codec, &f.delta, &mut Budget::cold(),
+                f.scope.as_ref(),
+                true,
+                &adapter,
+                &f.source,
+                &f.result,
+                f.source.record.owner,
+                0,
+                1,
+                &f.source.record.codec,
+                &f.delta,
+                &mut Budget::cold(),
             )
             .unwrap()
         );
@@ -390,15 +447,24 @@ fn default_adapter_and_different_adapter_do_not_inherit_transition_authority() {
     let before = b.remaining_allowance();
     assert!(
         VerifiedDeltaTransition::capture(
-            &mut scope, true, &default, &f.result.record,
-            f.source.body.working_state().unwrap(), f.result.body.working_state().unwrap(), &mut b,
+            &mut scope,
+            true,
+            &default,
+            &f.result.record,
+            f.source.body.working_state().unwrap(),
+            f.result.body.working_state().unwrap(),
+            &mut b,
         )
         .unwrap()
         .is_none()
     );
     assert!(scope.is_none());
     assert_eq!(before, b.remaining_allowance());
-    assert!(default.validate_persisted_delta(f.source.record.owner, SCHEMA, &serde_json::Value::Null).is_err());
+    assert!(
+        default
+            .validate_persisted_delta(f.source.record.owner, SCHEMA, &serde_json::Value::Null)
+            .is_err()
+    );
 }
 
 #[test]
@@ -409,17 +475,30 @@ fn proof_and_scope_metadata_are_prepaid_before_any_new_cache_is_installed() {
     b.resident(b.remaining_allowance().resident).unwrap();
     assert!(
         VerifiedDeltaTransition::capture(
-            &mut scope, true, &f.adapter, &f.result.record,
-            f.source.body.working_state().unwrap(), f.result.body.working_state().unwrap(), &mut b,
+            &mut scope,
+            true,
+            &f.adapter,
+            &f.result.record,
+            f.source.body.working_state().unwrap(),
+            f.result.body.working_state().unwrap(),
+            &mut b,
         )
         .is_err()
     );
-    assert!(scope.is_none(), "failed reservation cannot install even the scope");
+    assert!(
+        scope.is_none(),
+        "failed reservation cannot install even the scope"
+    );
     let mut b = Budget::cold();
     let before = b.remaining_allowance();
     let proof = VerifiedDeltaTransition::capture(
-        &mut scope, true, &f.adapter, &f.result.record,
-        f.source.body.working_state().unwrap(), f.result.body.working_state().unwrap(), &mut b,
+        &mut scope,
+        true,
+        &f.adapter,
+        &f.result.record,
+        f.source.body.working_state().unwrap(),
+        f.result.body.working_state().unwrap(),
+        &mut b,
     )
     .unwrap();
     assert!(proof.is_some());

@@ -1097,13 +1097,14 @@ impl<S: AsyncStorage> Images<'_, S> {
                 let transition_reservation = if reuse_transition {
                     None
                 } else {
-                    let reservation = crate::domain_preparation::transition_budget::reserve_transition(
-                        body.as_ref(),
-                        &value,
-                        false,
-                        delta.length,
-                        b,
-                    )?;
+                    let reservation =
+                        crate::domain_preparation::transition_budget::reserve_transition(
+                            body.as_ref(),
+                            &value,
+                            false,
+                            delta.length,
+                            b,
+                        )?;
                     adapter.validate_persisted_delta(*owner, &codec.working_schema, &value)?;
                     reservation
                 };
@@ -1920,12 +1921,14 @@ async fn state<S: AsyncStorage>(
             limits,
             None,
             None,
+            None,
             b,
         )
     })?
     .await
 }
-// 独立N仍从头执行同一state内核，prior=None；M只供最终已验证双Diff数据借用。
+// N retains prior=None and its own coverage/Saved/ledger. The private Save seam
+// may additionally lend exact closed Images/Entries; all materials stay fresh.
 async fn state_for_save_diff_loan<S: AsyncStorage>(
     storage: &S,
     project: db::ProjectId,
@@ -1935,6 +1938,7 @@ async fn state_for_save_diff_loan<S: AsyncStorage>(
     domains: &[Arc<dyn ProjectDomainAdapter>],
     limits: db::HistoryLimits,
     verified_m: &ValidatedState,
+    frozen_source: Option<&entry_reuse::FrozenSaveSource<'_>>,
     b: &mut Budget,
 ) -> Result<ValidatedState> {
     boxed_cold_state_future(b, |b| {
@@ -1948,6 +1952,7 @@ async fn state_for_save_diff_loan<S: AsyncStorage>(
             limits,
             None,
             Some(verified_m),
+            frozen_source,
             b,
         )
     })?
@@ -1963,6 +1968,7 @@ async fn state_with_prior<S: AsyncStorage>(
     limits: db::HistoryLimits,
     prior: Option<(&ValidatedState, &WalFrame)>,
     diff_source: Option<&ValidatedState>,
+    frozen_source: Option<&entry_reuse::FrozenSaveSource<'_>>,
     b: &mut Budget,
 ) -> Result<ValidatedState> {
     let root: StateRoot = codec::read(storage, reference, project, Role::StateRoot, b).await?;
@@ -2230,7 +2236,20 @@ async fn state_with_prior<S: AsyncStorage>(
             &image_index,
             b,
         )?,
-        None => None,
+        None => match frozen_source {
+            Some(source) => entry_reuse::EntryReuse::for_frozen_save(
+                source,
+                reference,
+                &root,
+                &domain_catalog,
+                publication,
+                generation,
+                domains,
+                &image_index,
+                b,
+            )?,
+            None => None,
+        },
     };
     let mut images = Images {
         storage,
@@ -2752,6 +2771,11 @@ async fn state_with_prior<S: AsyncStorage>(
             }
             _ => return Err(invalid("terminal request/outcome kind mismatch")),
         }
+    }
+    // This is after the last state I/O, including original-path entries and
+    // receipts. Previously borrowed N roots cannot outlive a current rule loss.
+    if let Some(reuse) = &images.entry_reuse {
+        reuse.finish_frozen_validation(&domain_catalog, domains, b)?;
     }
     // Changed列在原load pass登记全部node/value；不变列从同列完整prior闭包继承。
     for (_, fact) in &images.ledger.ledger_facts {
@@ -4283,7 +4307,8 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         limits,
         &mut b,
     )
-    .await?;
+    .await
+    .map_err(|error| exact_context(error, "cold checkpoint state validation: "))?;
     require(
         current.root.expired_result_snapshots_through <= checkpoint.covered_sequence,
         "checkpoint result expiry beyond covered ordinal",
@@ -4487,6 +4512,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             domains,
             limits,
             prior,
+            None,
             None,
             &mut b,
         )
@@ -5775,4 +5801,3 @@ impl<S: AsyncStorage> Images<'_, S> {
         Ok(change)
     }
 }
-

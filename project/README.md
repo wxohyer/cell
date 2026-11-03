@@ -60,6 +60,21 @@ root reducer 对完整输入确定、没有可变外部规则或必需副作用�
 继承证明，不改变格式、历史或任何预算总量。实现见
 [冷恢复 Delta 复用](src/reference_format/load_transition_reuse.rs)。
 
+冻结 Save N 的恢复另有默认关闭的 `supports_same_job_frozen_save_reuse` 合同。
+它只在同一次冷恢复中，对无并发 tail 的 `Preserve` 保存、同一 Adapter 实例与稳定
+作者业务／权限上下文，借用已验证的闭合 Domain 历史。领域必须保证固定环境中完整
+Full 解码／规范化／打开、Delta 派生和原 typed cause／双向 Diff 的结果确定；这个
+合同覆盖 Delta 链中的 Full 祖先，不沿用上面的单 resolver 证明。完整 Image 引用
+不相同、Full action、SavedAbsent、外部资源引用、pin 或 auxiliary 材料继续走原路径。
+
+N 仍独立读取自己的 StateRoot、Catalog、Saved、索引与历史，并建立自己的完整
+RequiredCollector／HistoryLedger／coverage。只有前后 Image、创建时 Saved 和闭包内
+Image 别名均为完整 ObjectRef 交集时才借用；每份材料在 N 中鲜读并核 hash，读取前后
+核当前 opening profile，当前原因 validator 和 N 权限仍执行。已有借用后规则变化会
+明确拒绝，N 返回前还会复核一次。新分配与比较从原 Cold
+预算预收，不继承 M 的库存信用，也不改变保存语义、持久格式或预算总量。实现见
+[冷恢复原因复用](src/reference_format/load_entry_reuse.rs)。
+
 各类资源创建仍经唯一 `CreateAsset` 和已注册 Domain Adapter 的确定性小工厂、
 canonical codec、typed working root。`query_effective_capabilities` 可由 Host 在
 `create_kinds` 中请求最多 16 种类型，返回去重后的 `asset_creation` 明细：分别表示
@@ -728,4 +743,3 @@ ConfirmedAuthor，未接生产消费者，Saved/页/GC保护留后片。[P4–P6
 与内容锚点，原Session权限/生命周期/严格PR和含cache的source检查，以及同一Budget/IO
 累计收费均经限定Native/真实IDB验收。它不自动选择Selected/Published，不提供GC pin，
 当前只支持已登记Blueprint Fullprofile且未接生产消费者；旧API补验及基线阻塞见交付记录。
-

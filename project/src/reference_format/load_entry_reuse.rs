@@ -63,6 +63,79 @@ pub(super) struct EntryReuse<'a> {
     entries: AppendOnlyReuseMap<BlobId, &'a crate::ProjectChangeSet>,
     // 三种本state信用仅在scratch的同源密集标记中记录，绝不从prior复制。
     scratch: ReuseCauseScratch,
+    // None is ordinary forward-WAL reuse with inherited coverage. Frozen Save
+    // has a separate fresh ledger and only the exact Image intersection below.
+    frozen_profiles: Option<Vec<FrozenImageProfile<'a>>>,
+    frozen_committed: bool,
+}
+
+const FROZEN_RULES_CHANGED: &str = "frozen Save reuse rules changed after validation began";
+
+/// Private borrow minted only at the actual, freshly decoded Save seam. No
+/// constructor accepts a cache/cursor alone, and no instance outlives its
+/// already validated after-state in this load job.
+pub(super) struct FrozenSaveSource<'a> {
+    after: &'a ValidatedState,
+    frame: &'a WalFrame,
+    publication: &'a ObjectRef,
+    generation: u64,
+}
+impl<'a> FrozenSaveSource<'a> {
+    pub(super) fn new(
+        after: &'a ValidatedState,
+        frame: &'a WalFrame,
+        published: &PublishedCommit,
+        publication: &'a ObjectRef,
+        generation: u64,
+        b: &mut Budget,
+    ) -> Result<Option<Self>> {
+        let Some(proof) = &frame.save else {
+            return Ok(None);
+        };
+        b.work(2048)?;
+        if !matches!(frame.kind, WalKind::Save)
+            || proof.history != SavePolicy::Preserve
+            || !proof.tail.is_empty()
+            || proof.checkpoint_entry.is_some()
+            || frame.state != after.reference
+            || frame.source != proof.frozen_state
+            || proof.through_state != proof.frozen_state
+            || frame.from != proof.frozen_cursor
+            || frame.to != proof.frozen_cursor
+            || after.root.cursor != proof.frozen_cursor
+            || frame.epoch != proof.frozen_cursor.session
+            || proof.frozen_sequence.checked_add(1) != Some(frame.sequence)
+            || frame.previous != proof.frozen_previous
+            || after.publication != proof.published_commit
+            || published.parent.as_ref() != Some(publication)
+            || generation.checked_add(1) != Some(published.publication_generation)
+            || after.generation != published.publication_generation
+            || !after
+                .domain_registry
+                .iter()
+                .any(|adapter| adapter.supports_same_job_frozen_save_reuse())
+        {
+            return Ok(None);
+        }
+        metadata(size_of::<Self>(), b)?;
+        Ok(Some(Self {
+            after,
+            frame,
+            publication,
+            generation,
+        }))
+    }
+}
+
+// Numeric maxima cover every eligible exact Image, including Full ancestors.
+// Rechecking them also covers ancestors omitted from a later scratch plan
+// because N has already freshly validated them. No root/body is cloned here.
+struct FrozenImageProfile<'a> {
+    owner: AssetId,
+    codec: &'a CodecIdentity,
+    body_bytes: u64,
+    full_bytes: u64,
+    delta_bytes: u64,
 }
 
 fn metadata(bytes: usize, b: &mut Budget) -> Result<()> {
@@ -82,6 +155,7 @@ struct RetainedImageMappings<'a> {
     before: &'a Index,
     current: &'a Index,
     rows: Vec<(&'a str, &'a ObjectRef)>,
+    intersection: bool,
 }
 impl RetainedImageMappings<'_> {
     fn old_reference_copy(&self, key: &str, b: &mut Budget) -> Result<Option<ObjectRef>> {
@@ -140,7 +214,9 @@ impl RetainedImageMappings<'_> {
     fn matches(&self, before: &Index, current: &Index, key: &str, b: &mut Budget) -> Result<bool> {
         b.work((4 * size_of::<&Index>()) as u64)?;
         if !std::ptr::eq(self.before, before) || !std::ptr::eq(self.current, current) {
-            return Ok(current.get(key, b)? == before.get(key, b)?);
+            let actual = current.get(key, b)?;
+            let old = before.get(key, b)?;
+            return Ok((!self.intersection || actual.is_some()) && actual == old);
         }
         // 只复用刚刚完成的同一对不可变Index子集证明，不再重复访问两棵树。
         // 输入key按实际长度计费；已验证行的key仍受原256-byte上限约束。
@@ -153,6 +229,11 @@ impl RetainedImageMappings<'_> {
         if self.rows.binary_search_by(|(old, _)| old.cmp(&key)).is_ok() {
             return Ok(true);
         }
+        if self.intersection {
+            // An omitted row may exist on both sides with different full refs.
+            // It is not the ordinary subset proof's None == None case.
+            return Ok(false);
+        }
         // 旧表无此键并不证明当前表也没有；保持原None==None的精确含义。
         Ok(current.get(key, b)?.is_none())
     }
@@ -163,11 +244,21 @@ fn retain_exact_image_mappings<'a>(
     current: &'a Index,
     b: &mut Budget,
 ) -> Result<Option<RetainedImageMappings<'a>>> {
+    retain_image_mappings(before, current, false, b)
+}
+
+fn retain_image_mappings<'a>(
+    before: &'a Index,
+    current: &'a Index,
+    intersection: bool,
+    b: &mut Budget,
+) -> Result<Option<RetainedImageMappings<'a>>> {
     if before.len() == 0 {
         return Ok(Some(RetainedImageMappings {
             before,
             current,
             rows: Vec::new(),
+            intersection,
         }));
     }
     let row = size_of::<(&str, &ObjectRef)>() as u64;
@@ -201,7 +292,7 @@ fn retain_exact_image_mappings<'a>(
         .and_then(|n| n.checked_mul(512 + 2 * size_of::<ObjectRef>() as u64 + 32))
         .ok_or_else(|| budget("image subset comparison work"))?;
     b.work(comparison)?;
-    let old = before.entries(b)?;
+    let mut old = before.entries(b)?;
     let new = current.entries(b)?;
     for (values, count) in [(&old, before.len()), (&new, current.len())] {
         let slots = count
@@ -214,7 +305,9 @@ fn retain_exact_image_mappings<'a>(
         )?;
     }
     let mut at = 0;
-    for &(key, reference) in &old {
+    let mut exact = 0;
+    for row in 0..old.len() {
+        let (key, reference) = old[row];
         while at < new.len() && new[at].0 < key {
             at += 1;
         }
@@ -222,14 +315,21 @@ fn retain_exact_image_mappings<'a>(
             .get(at)
             .is_none_or(|(actual_key, actual)| *actual_key != key || *actual != reference)
         {
+            if intersection {
+                continue;
+            }
             return Ok(None);
         }
+        old[exact] = (key, reference);
+        exact += 1;
         at += 1;
     }
+    old.truncate(exact);
     Ok(Some(RetainedImageMappings {
         before,
         current,
         rows: old,
+        intersection,
     }))
 }
 
@@ -251,6 +351,207 @@ fn stable_roots(a: &StateRoot, c: &StateRoot) -> bool {
         && a.saved_through == c.saved_through
         && a.cursor.session == c.cursor.session
         && a.expired_result_snapshots_through == c.expired_result_snapshots_through
+}
+
+/// Save may add exactly its published revisions and advance publication
+/// pointers/timestamps. All author metadata, policies and dependency inputs
+/// remain exact. Exhaustive patterns make new fields require an explicit gate.
+fn frozen_catalog_matches(
+    frozen: &db::ResourceCatalog,
+    after: &db::ResourceCatalog,
+    records: &[db::AssetRevision],
+) -> bool {
+    let db::ResourceCatalog {
+        schema_version,
+        project_id,
+        project_name,
+        project_metadata,
+        project_manifest_hash,
+        created_at,
+        updated_at: _,
+        assets,
+        retired_assets,
+        revisions,
+        dependencies,
+        checkpoints,
+        policies,
+    } = frozen;
+    let db::ResourceCatalog {
+        schema_version: a_schema,
+        project_id: a_project,
+        project_name: a_name,
+        project_metadata: a_metadata,
+        project_manifest_hash: a_manifest,
+        created_at: a_created,
+        updated_at: _,
+        assets: a_assets,
+        retired_assets: a_retired,
+        revisions: a_revisions,
+        dependencies: a_dependencies,
+        checkpoints: a_checkpoints,
+        policies: a_policies,
+    } = after;
+    if schema_version != a_schema
+        || project_id != a_project
+        || project_name != a_name
+        || project_metadata != a_metadata
+        || project_manifest_hash != a_manifest
+        || created_at != a_created
+        || retired_assets != a_retired
+        || dependencies != a_dependencies
+        || checkpoints != a_checkpoints
+        || policies != a_policies
+        || assets.len() != a_assets.len()
+    {
+        return false;
+    }
+    for (key, asset) in assets {
+        let Some(current) = a_assets.get(key) else {
+            return false;
+        };
+        let db::AssetRecord {
+            id,
+            kind,
+            path,
+            display_name,
+            tags,
+            current_revision: _,
+            created_at,
+            updated_at: _,
+        } = asset;
+        let db::AssetRecord {
+            id: a_id,
+            kind: a_kind,
+            path: a_path,
+            display_name: a_display,
+            tags: a_tags,
+            current_revision: _,
+            created_at: a_created,
+            updated_at: _,
+        } = current;
+        if id != a_id
+            || kind != a_kind
+            || path != a_path
+            || display_name != a_display
+            || tags != a_tags
+            || created_at != a_created
+        {
+            return false;
+        }
+    }
+    revisions
+        .iter()
+        .all(|(id, revision)| a_revisions.get(id) == Some(revision))
+        && a_revisions.iter().all(|(id, revision)| {
+            revisions.contains_key(id) || records.iter().any(|record| record == revision)
+        })
+}
+
+fn frozen_context_matches(
+    source: &FrozenSaveSource<'_>,
+    reference: &ObjectRef,
+    root: &StateRoot,
+    catalog: &db::ResourceCatalog,
+    publication: &ObjectRef,
+    generation: u64,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    b: &mut Budget,
+) -> Result<bool> {
+    let Some(proof) = &source.frame.save else {
+        return Ok(false);
+    };
+    let after = source.after;
+    b.work(2048)?;
+    if *reference != proof.frozen_state
+        || *publication != *source.publication
+        || generation != source.generation
+        || root.cursor != proof.frozen_cursor
+        || !same_index(&root.author, &after.root.author)
+        || root.selected_resource_catalog != after.root.selected_resource_catalog
+        || root.settings != after.root.settings
+        || root.selected_settings != after.root.selected_settings
+        || root.folders != after.root.folders
+        || root.selected_folders != after.root.selected_folders
+        || root.archive != after.root.archive
+        || root.selected_archive != after.root.selected_archive
+        || after.domain_registry.len() != domains.len()
+        || !after
+            .domain_registry
+            .iter()
+            .zip(domains)
+            .all(|(old, current)| Arc::ptr_eq(old, current))
+    {
+        return Ok(false);
+    }
+    // Borrowed structural comparison only. Wire sizes bound strings, fields
+    // and tree-lookup work; no clone/normalization of either catalog occurs.
+    let levels = u64::from(usize::BITS - after.catalog_value.revisions.len().max(1).leading_zeros())
+        + 2;
+    let work = root
+        .catalog
+        .length
+        .checked_add(after.root.catalog.length)
+        .and_then(|n| n.checked_mul(8))
+        .and_then(|n| n.checked_mul(levels + MAX_ACTIVE_AUTHORS as u64))
+        .and_then(|n| n.checked_add(4096))
+        .ok_or_else(|| budget("frozen Save catalog comparison"))?;
+    b.work(work)?;
+    Ok(frozen_catalog_matches(
+        catalog,
+        after.catalog_value.as_ref(),
+        &proof.records,
+    ))
+}
+
+fn closed_frozen_image(image: &ResolvedImage) -> bool {
+    image.record.pinned_content.is_empty()
+        && image.record.auxiliary.is_empty()
+        && image
+            .body
+            .working_state()
+            .is_some_and(|body| body.referenced_assets().is_empty())
+}
+
+fn current_frozen_profiles(
+    profiles: &[FrozenImageProfile<'_>],
+    state: &ProjectResourceState,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    b: &mut Budget,
+) -> Result<bool> {
+    for found in profiles {
+        let Ok(adapter) = runtime::adapter(state, found.owner, domains) else {
+            return Ok(false);
+        };
+        if !adapter.supports_same_job_frozen_save_reuse()
+            || !current_codec(adapter.as_ref(), found.codec, b)?
+        {
+            return Ok(false);
+        }
+        let Some(profile) = adapter.persistence_descriptor() else {
+            return Ok(false);
+        };
+        // Keep the original descriptor admission even when its codec strings
+        // are unchanged. An invalid current profile is a miss, never credit.
+        if profile.max_body_bytes == 0
+            || profile.max_body_bytes > 512 << 20
+            || profile.max_delta_bytes == 0
+            || profile.max_delta_bytes > DATA_BYTES
+            || profile.max_paired_diff_bytes == 0
+            || profile.max_paired_diff_bytes > DATA_BYTES
+        {
+            return Ok(false);
+        }
+        let Some(max_delta) = profile.max_delta_bytes.checked_add(1024) else {
+            return Ok(false);
+        };
+        if found.body_bytes > profile.max_body_bytes
+            || found.full_bytes > profile.max_body_bytes
+            || found.delta_bytes > max_delta
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// 当前collector从同一prior.coverage继承库存；完整Object在账本和该库存中
@@ -355,7 +656,321 @@ impl<'a> EntryReuse<'a> {
             image_mappings,
             entries,
             scratch: ReuseCauseScratch::default(),
+            frozen_profiles: None,
+            frozen_committed: false,
         }))
+    }
+
+    pub(super) fn for_frozen_save(
+        source: &FrozenSaveSource<'a>,
+        reference: &ObjectRef,
+        root: &StateRoot,
+        state: &ProjectResourceState,
+        publication: &ObjectRef,
+        generation: u64,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        images: &'a Index,
+        b: &mut Budget,
+    ) -> Result<Option<Self>> {
+        if !frozen_context_matches(
+            source,
+            reference,
+            root,
+            &state.catalog,
+            publication,
+            generation,
+            domains,
+            b,
+        )? {
+            return Ok(None);
+        }
+        let before = source.after;
+        // Unknown adapters and histories without an eligible typed cause take
+        // the old path before allocating an intersection or a scratch table.
+        let mut eligible = false;
+        for change in before.history.iter_undo().chain(before.history.iter_redo()) {
+            b.work(size_of::<crate::ProjectChangeSet>() as u64)?;
+            let Some(stored) = change.reference_entry() else {
+                continue;
+            };
+            let Effect::Domain {
+                owner,
+                source: None,
+                saved_image_at_creation: Some(_),
+                ..
+            } = &stored.effect
+            else {
+                continue;
+            };
+            if before.causes.contains_key(&stored.reference.digest)
+                && runtime::adapter(state, *owner, domains)
+                    .is_ok_and(|adapter| adapter.supports_same_job_frozen_save_reuse())
+            {
+                eligible = true;
+                break;
+            }
+        }
+        if !eligible {
+            return Ok(None);
+        }
+        let Some(image_mappings) = retain_image_mappings(&before.images, images, true, b)? else {
+            return Ok(None);
+        };
+        let mut profiles: Vec<FrozenImageProfile<'a>> = Vec::new();
+        for (id, image) in before.resolved_images.iter() {
+            b.work(size_of::<ResolvedImage>() as u64)?;
+            if !closed_frozen_image(image) {
+                continue;
+            }
+            let Ok(adapter) = runtime::adapter(state, image.record.owner, domains) else {
+                continue;
+            };
+            if !adapter.supports_same_job_frozen_save_reuse() {
+                continue;
+            }
+            let key = super::super::warm_image_lookup::image_key(*id, b)?;
+            if image_mappings.old_reference_copy(&key, b)?.is_none() {
+                continue;
+            }
+            let Some(body) = image.body.working_state() else {
+                continue;
+            };
+            let codec_work = image
+                .record
+                .codec
+                .domain
+                .len()
+                .checked_add(image.record.codec.canonical_codec.len())
+                .and_then(|n| n.checked_add(image.record.codec.working_schema.len()))
+                .and_then(|n| {
+                    n.checked_add(size_of::<FrozenImageProfile<'_>>() * (profiles.len() + 1))
+                })
+                .ok_or_else(|| budget("frozen Save profile comparison"))?;
+            b.work(codec_work as u64)?;
+            if image.record.id != *id || body.schema() != image.record.codec.working_schema {
+                return Ok(None);
+            }
+            let body_bytes = (image.body.size_upper_bound() as u64)
+                .max(body.encoded_size_upper_bound() as u64)
+                .max(image.canonical_len.unwrap_or(0));
+            let (full_bytes, delta_bytes) = match &image.record.representation {
+                Representation::Full { body, .. } => (body.length, 0),
+                Representation::Delta { delta, .. } => (0, delta.length),
+            };
+            if let Some(found) = profiles.iter_mut().find(|p| p.owner == image.record.owner) {
+                if found.codec != &image.record.codec {
+                    return Ok(None);
+                }
+                found.body_bytes = found.body_bytes.max(body_bytes);
+                found.full_bytes = found.full_bytes.max(full_bytes);
+                found.delta_bytes = found.delta_bytes.max(delta_bytes);
+            } else {
+                reserve_reuse_vec_push(&mut profiles, b)?;
+                profiles.push(FrozenImageProfile {
+                    owner: image.record.owner,
+                    codec: &image.record.codec,
+                    body_bytes,
+                    full_bytes,
+                    delta_bytes,
+                });
+            }
+        }
+        if profiles.is_empty() || !current_frozen_profiles(&profiles, state, domains, b)? {
+            return Ok(None);
+        }
+        metadata(size_of::<Self>(), b)?;
+        let mut reuse = Self {
+            prior: before,
+            image_mappings,
+            entries: AppendOnlyReuseMap::default(),
+            scratch: ReuseCauseScratch::default(),
+            frozen_profiles: Some(profiles),
+            frozen_committed: false,
+        };
+        for change in before.history.iter_undo().chain(before.history.iter_redo()) {
+            let Some(stored) = change.reference_entry() else {
+                continue;
+            };
+            let Some(cause) = before.causes.get(&stored.reference.digest) else {
+                continue;
+            };
+            if cause.reference == stored.reference
+                && reuse.frozen_entry_inputs(cause, &stored.effect, b)?
+            {
+                reuse.entries.insert_new(stored.reference.digest, change, b)?;
+            }
+        }
+        if reuse.entries.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(reuse))
+    }
+
+    fn frozen_image_reference(
+        &self,
+        owner: AssetId,
+        id: ImageId,
+        b: &mut Budget,
+    ) -> Result<Option<ObjectRef>> {
+        let Some(profiles) = &self.frozen_profiles else {
+            return Ok(None);
+        };
+        let levels =
+            u64::from(usize::BITS - self.prior.resolved_images.len().max(1).leading_zeros()) + 2;
+        b.work(levels * (size_of::<ImageId>() + size_of::<ResolvedImage>()) as u64)?;
+        let Some(image) = self.prior.resolved_images.get(&id) else {
+            return Ok(None);
+        };
+        if image.record.id != id || image.record.owner != owner || !closed_frozen_image(image) {
+            return Ok(None);
+        }
+        b.work((profiles.len() * size_of::<FrozenImageProfile<'_>>()) as u64)?;
+        let Some(profile) = profiles.iter().find(|p| p.owner == owner) else {
+            return Ok(None);
+        };
+        let compare = image
+            .record
+            .codec
+            .domain
+            .len()
+            .checked_add(image.record.codec.canonical_codec.len())
+            .and_then(|n| n.checked_add(image.record.codec.working_schema.len()))
+            .and_then(|n| n.checked_add(size_of::<CodecIdentity>()))
+            .ok_or_else(|| budget("frozen Save complete codec comparison"))?;
+        b.work(compare as u64)?;
+        if profile.codec != &image.record.codec {
+            return Ok(None);
+        }
+        let key = super::super::warm_image_lookup::image_key(id, b)?;
+        self.image_mappings.old_reference_copy(&key, b)
+    }
+
+    fn frozen_entry_inputs(
+        &self,
+        cause: &RetainedCause,
+        effect: &Effect,
+        b: &mut Budget,
+    ) -> Result<bool> {
+        let Effect::Domain {
+            owner,
+            before,
+            after,
+            before_revision,
+            after_revision,
+            saved_image_at_creation: Some(saved),
+            source: None,
+            codec,
+            ..
+        } = effect
+        else {
+            return Ok(false);
+        };
+        if cause.full
+            || cause.owner != *owner
+            || cause.before != *before
+            || cause.revision != *before_revision
+        {
+            return Ok(false);
+        }
+        for id in [*before, *after, *saved] {
+            if self.frozen_image_reference(*owner, id, b)?.is_none() {
+                return Ok(false);
+            }
+        }
+        let old = &self.prior.resolved_images[before];
+        let new = &self.prior.resolved_images[after];
+        let comparison = codec
+            .domain
+            .len()
+            .checked_add(codec.canonical_codec.len())
+            .and_then(|n| n.checked_add(codec.working_schema.len()))
+            .and_then(|n| n.checked_mul(2))
+            .and_then(|n| n.checked_add(128))
+            .ok_or_else(|| budget("frozen Save entry endpoint codec comparison"))?;
+        b.work(comparison as u64)?;
+        Ok(old.record.author_revision == *before_revision
+            && new.record.author_revision == *after_revision
+            && old.record.codec == *codec
+            && new.record.codec == *codec)
+    }
+
+    fn frozen_plan_matches(&self, b: &mut Budget) -> Result<bool> {
+        if self.frozen_profiles.is_none() {
+            return Ok(true);
+        }
+        for (key, fact) in self.scratch.planned_facts() {
+            b.work((size_of::<Key>() + size_of::<Fact>()) as u64)?;
+            match key {
+                Key::Image(owner, id) => {
+                    let Some(reference) = self.frozen_image_reference(*owner, *id, b)? else {
+                        return Ok(false);
+                    };
+                    b.work(size_of::<crate::reference_format::history_ledger::Edge>() as u64)?;
+                    if !fact.complete
+                        || fact.reference.is_some()
+                        || fact.edges.as_ref()
+                            != [crate::reference_format::history_ledger::Edge::object(&reference)]
+                    {
+                        return Ok(false);
+                    }
+                }
+                Key::Object(
+                    Role::Image
+                    | Role::RawBody
+                    | Role::Delta
+                    | Role::HistoryEntry
+                    | Role::Effect
+                    | Role::Diff
+                    | Role::Request,
+                    _,
+                ) => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
+
+    fn current_frozen_rules(
+        &self,
+        state: &ProjectResourceState,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        cause: Option<(&RetainedCause, &Effect)>,
+        b: &mut Budget,
+    ) -> Result<bool> {
+        let Some(profiles) = &self.frozen_profiles else {
+            return Ok(true);
+        };
+        if !current_frozen_profiles(profiles, state, domains, b)? {
+            return Ok(false);
+        }
+        if let Some((cause, effect)) = cause {
+            let Effect::Domain { codec, .. } = effect else {
+                return Ok(false);
+            };
+            let adapter = runtime::adapter(state, cause.owner, domains)?;
+            if !current_cause_profile(adapter.as_ref(), codec, cause, effect, b)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn finish_frozen_validation(
+        &self,
+        state: &ProjectResourceState,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        b: &mut Budget,
+    ) -> Result<()> {
+        if self.frozen_committed {
+            // Other, non-intersecting entries keep the original loader and may
+            // perform further I/O after a root was borrowed. Do not return N
+            // with that root if current rules changed during a fallback path.
+            require(
+                self.current_frozen_rules(state, domains, None, b)?,
+                FROZEN_RULES_CHANGED,
+            )?;
+        }
+        Ok(())
     }
 
     async fn refresh<S: AsyncStorage>(
@@ -364,6 +979,9 @@ impl<'a> EntryReuse<'a> {
         project: db::ProjectId,
         root: Key,
         reference: &ObjectRef,
+        state: &ProjectResourceState,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        cause: Option<(&RetainedCause, &Effect)>,
         into: &mut ObjectBatch,
         b: &mut Budget,
     ) -> Result<bool> {
@@ -374,6 +992,15 @@ impl<'a> EntryReuse<'a> {
             &mut self.scratch,
             b,
         )? {
+            return Ok(false);
+        }
+        if !self.frozen_plan_matches(b)? {
+            return Ok(false);
+        }
+        if !self.current_frozen_rules(state, domains, cause, b)? {
+            if self.frozen_committed {
+                return Err(invalid(FROZEN_RULES_CHANGED));
+            }
             return Ok(false);
         }
         // 每份ObjectRef都有实际本state物理读取/hash；只省重复领域解码/纯原因重算。
@@ -405,6 +1032,14 @@ impl<'a> EntryReuse<'a> {
                 }
             }
         }
+        // Reads can expose a current limit change. No strong fact is installed
+        // in N until all borrowed ancestors and this cause still qualify.
+        if !self.current_frozen_rules(state, domains, cause, b)? {
+            // Returning to the normal path cannot revoke roots already
+            // installed in this resolver. A change across this I/O boundary
+            // invalidates the attempt, including the first fresh plan.
+            return Err(invalid(FROZEN_RULES_CHANGED));
+        }
         // 只有整计划鲜读成功后才升级已验证强/浅事实；失败scratch永不授信。
         let Some(committed) = self
             .scratch
@@ -412,13 +1047,21 @@ impl<'a> EntryReuse<'a> {
         else {
             return Ok(false);
         };
+        if self.frozen_profiles.is_some() {
+            self.frozen_committed = true;
+        }
         for verified in committed.iter() {
             // receipt已在上方对这批不可变Fact完成同源完整Eq；这里不再运行
             // 第二次define查找/比较，其visit也不再发生。coverage仍独立精确验证。
             if let Some(reference) =
                 verified.complete_object_reference_for(&self.prior.history_ledger, b)?
             {
-                if let Some(coverage) = &self.prior.coverage {
+                if let Some(coverage) = self
+                    .prior
+                    .coverage
+                    .as_ref()
+                    .filter(|_| self.frozen_profiles.is_none())
+                {
                     b.work(size_of::<ObjectRef>() as u64)?;
                     if coverage.refs().contains_exact(reference, b)? {
                         continue;
@@ -653,6 +1296,11 @@ impl<S: AsyncStorage> Images<'_, S> {
         let Some(stored) = change.reference_entry() else {
             return Ok(None);
         };
+        if reuse.frozen_profiles.is_some()
+            && !reuse.frozen_entry_inputs(cause, &stored.effect, b)?
+        {
+            return Ok(None);
+        }
         let codec = match &stored.effect {
             Effect::Domain { codec, .. } | Effect::DomainFull { codec, .. } => codec,
             _ => return Ok(None),
@@ -711,6 +1359,9 @@ impl<S: AsyncStorage> Images<'_, S> {
                 self.project,
                 Key::Object(Role::HistoryEntry, reference.digest),
                 reference,
+                self.state,
+                self.domains,
+                Some((cause, &stored.effect)),
                 &mut self.ledger,
                 b,
             )
@@ -734,6 +1385,9 @@ impl<S: AsyncStorage> Images<'_, S> {
                     self.project,
                     Key::Object(Role::Image, exact.value.digest),
                     &exact.value,
+                    self.state,
+                    self.domains,
+                    None,
                     &mut self.ledger,
                     b,
                 )
@@ -751,6 +1405,16 @@ impl<S: AsyncStorage> Images<'_, S> {
             return Ok(None);
         }
         let principal = PrincipalContext::new(cause.principal);
+        if reuse.frozen_profiles.is_some() {
+            // Ordinary reuse already requires the same catalog ObjectRef;
+            // frozen N independently rechecks the original Domain entry gate.
+            crate::external_plan::authorize(
+                self.state,
+                &principal,
+                "project.domain.edit",
+                Some(cause.owner),
+            )?;
+        }
         authorize_entry(self.state, &principal, change, false)?;
         let Some(root) = cause.before_root.working_state() else {
             return Ok(None);
@@ -816,6 +1480,11 @@ impl<S: AsyncStorage> Images<'_, S> {
         let Some(reference) = reference else {
             return Ok(None);
         };
+        if reuse.frozen_profiles.is_some()
+            && reuse.frozen_image_reference(owner, id, b)?.as_ref() != Some(&reference)
+        {
+            return Ok(None);
+        }
         require(
             found.record.id == id && found.record.owner == owner,
             "retained image exact owner/id",
@@ -856,6 +1525,9 @@ impl<S: AsyncStorage> Images<'_, S> {
                 self.project,
                 Key::Image(owner, id),
                 &reference,
+                self.state,
+                self.domains,
+                None,
                 &mut self.ledger,
                 b,
             )
@@ -887,7 +1559,12 @@ impl<S: AsyncStorage> Images<'_, S> {
         reserve_reuse_tree_insert::<ImageId, ResolvedImage>(self.resolved.len(), b)?;
         #[cfg(test)]
         probe_image_hit();
-        Ok(Some(found.clone()))
+        let mut borrowed = found.clone();
+        if reuse.frozen_profiles.is_some() {
+            // Never carry the same-Images c6 transition token across resolvers.
+            borrowed.transition_proof = None;
+        }
+        Ok(Some(borrowed))
     }
 }
 

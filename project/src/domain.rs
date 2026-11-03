@@ -561,6 +561,32 @@ pub trait ProjectDomainAdapter: Send + Sync {
         false
     }
 
+    /// Defaults to false. A separate, closed contract for borrowing immutable
+    /// roots and already verified typed entries while the same cold load checks
+    /// an empty-tail Preserve Save's frozen source. Full document decoding,
+    /// validation, canonicalization and opening (including validation with an
+    /// empty auxiliary/import binding set), persisted-delta validation, root
+    /// transitions, typed cause preparation and paired semantic-Diff production
+    /// must be deterministic for the complete project/owner/kind, codec, bytes,
+    /// original request/revision/prepare context and immutable adapter
+    /// environment. They must not depend on mutable external state or have side
+    /// effects needed by subsequent calls. Root-size/reference qualification
+    /// queries must use cached, allocation-free data. This also covers Full
+    /// ancestors of an otherwise Delta-only chain.
+    ///
+    /// Core binds the actual Save source/target and publication boundary, the
+    /// same adapter instances and unchanged author metadata/policies. Only exact
+    /// complete Image/Entry references with no asset references, pins or
+    /// auxiliary data qualify. Every material is read and hashed in the frozen
+    /// resolver; current opening limits, cause validators and permissions are
+    /// checked again. Its coverage, Saved interpretation and history ledger
+    /// remain independent. Unknown adapters, Full actions and SavedAbsent
+    /// causes keep the complete original path. This grants neither persistent
+    /// proof credit nor the same-resolver delta-transition token's authority.
+    fn supports_same_job_frozen_save_reuse(&self) -> bool {
+        false
+    }
+
     /// Explicit opt-in for an existing owner's atomic body/dependency edit.
     /// This route never acts as fallback for an ordinary typed action.
     fn supports_resource_action(&self, _request: &SemanticActionRequest) -> bool {
@@ -1258,4 +1284,3 @@ mod prepare_context_tests {
         }
     }
 }
-

@@ -307,6 +307,14 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         // No mutable host policy participates in these two pure operations.
         true
     }
+    fn supports_same_job_frozen_save_reuse(&self) -> bool {
+        // Full decode/validate/canonicalize/open all use the same OnceLock
+        // PreparedEnvironment; document identities are required wire fields.
+        // Working retains that immutable environment for its Delta reducers.
+        // Blueprint has no import-blob validator, and Core excludes references,
+        // pins and auxiliary data and rechecks current limits/authorizations.
+        true
+    }
     fn validate_persistent_action(
         &self,
         asset: AssetId,
@@ -1602,4 +1610,3 @@ fn adapter_failure(message: impl Into<String>) -> ProjectCommandError {
 fn adapter_error(error: impl std::fmt::Display) -> ProjectCommandError {
     adapter_failure(error.to_string())
 }
-

@@ -2122,11 +2122,9 @@ mod tests {
 
     #[test]
     fn prepared_current_schema_accepts_independent_source_calls_for_real_row_measurement() {
-        let prepared = prepare_row_schema(
-            behavior_source_for_preparation(),
-            &layout,
-            |_| Ok::<_, ()>(()),
-        )
+        let prepared = prepare_row_schema(behavior_source_for_preparation(), &layout, |_| {
+            Ok::<_, ()>(())
+        })
         .unwrap();
         let registry = BlueprintNodeRegistry::new();
         let node = NodeData::new(NodeId::from_raw(id(43)), NodeTemplate::Float);
@@ -3146,4 +3144,3 @@ pub(crate) fn describe_default_row_schema<E>(
     RecordRowSchemaPlan::from_schema_walk(default.template(), grammar, costs)
         .map_err(RowBuildError::Source)
 }
-

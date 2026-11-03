@@ -507,4 +507,3 @@ fn cold_full_resolver_fresh_image_and_raw_cas_are_required_even_with_a_matching_
         );
     });
 }
-

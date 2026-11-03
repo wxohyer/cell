@@ -65,9 +65,8 @@ impl VerifiedDeltaTransition {
         } else {
             0
         };
-        let metadata = (size_of::<Self>()
-            + 2 * size_of::<usize>()
-            + size_of::<Option<Arc<Self>>>()) as u64;
+        let metadata =
+            (size_of::<Self>() + 2 * size_of::<usize>() + size_of::<Option<Arc<Self>>>()) as u64;
         let metadata = metadata
             .checked_add(codec_width(&image.codec)?)
             .and_then(|n| n.checked_add(scope_bytes))

@@ -135,16 +135,21 @@ def read_outcome(sample_dir, parent_pid, nodes, edits):
         return False, {"rust_outcome": outcome, "error": f"Incomplete evidence: {error}"}
     complete = any(e.get("stage") == "sample_complete" for e in events)
     cold = [e for e in events if e.get("stage") == "cold_open" and not e.get("error")]
-    distinct_child = any(isinstance(e.get("pid"), int) and e["pid"] != parent_pid for e in cold)
+    child_pids = {e["pid"] for e in cold
+                  if isinstance(e.get("pid"), int) and e["pid"] != parent_pid}
+    distinct_child = bool(child_pids)
     continued = any(e.get("stage") == "cold_continue_title" and not e.get("error") for e in events)
+    continued_saved = any(e.get("stage") == "cold_continue_save"
+                          and e.get("success") is True and not e.get("error")
+                          and e.get("pid") in child_pids for e in events)
     recipe_matches = (outcome.get("requested_nodes") == nodes
                       and outcome.get("edits") == edits
                       and outcome.get("construction_mode") == "formal")
     passed = (outcome.get("passed_headless_sample") is True and recipe_matches
-              and complete and distinct_child and continued)
+              and complete and distinct_child and continued and continued_saved)
     return passed, {"rust_outcome": outcome, "recipe_matches": recipe_matches,
                     "sample_complete": complete, "new_process_open": distinct_child,
-                    "cold_continue": continued,
+                    "cold_continue": continued, "cold_continue_save": continued_saved,
                     "cold_attempted": any(e.get("stage") in ("cold_open", "cold_child_exit", "cold_child_timeout") for e in events)}
 
 

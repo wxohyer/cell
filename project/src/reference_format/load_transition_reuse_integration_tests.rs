@@ -281,12 +281,7 @@ fn identities<S: AsyncStorage>(
         .history
         .iter_undo()
         .chain(session.history.iter_redo())
-        .map(|entry| {
-            (
-                entry.id,
-                entry.reference_entry().unwrap().reference.clone(),
-            )
-        })
+        .map(|entry| (entry.id, entry.reference_entry().unwrap().reference.clone()))
         .collect()
 }
 
@@ -419,7 +414,9 @@ fn cold_transition_reuse_still_authenticates_fresh_delta_cause_and_both_diffs() 
                 reference.role
             );
             assert_eq!(fs.reads.load(Ordering::SeqCst), on_read);
-            let error = result.err().expect("proof cannot bypass fresh material authentication");
+            let error = result
+                .err()
+                .expect("proof cannot bypass fresh material authentication");
             assert!(
                 format!("{error:?}").contains("CAS original byte identity"),
                 "{error:?}"

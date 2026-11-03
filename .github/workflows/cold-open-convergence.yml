@@ -13,7 +13,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  native-formal:
+  cold-checks:
+    name: ${{ matrix.suite }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [native-formal, regressions]
     if: github.ref == 'refs/heads/fix/cold-open-600-800-20261103'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -43,8 +48,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target/cold-open-convergence
-          key: ${{ runner.os }}-${{ runner.arch }}-cold-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cold-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ matrix.suite }}-${{ github.sha }}
           restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cold-v2-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ matrix.suite }}-
             ${{ runner.os }}-${{ runner.arch }}-cold-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
 
       - name: Activate repository toolchain and fetch locked dependencies
@@ -62,6 +68,7 @@ jobs:
           git diff --exit-code -- Cargo.lock rust-toolchain.toml
 
       - name: Verify harness reporting, documentation, and changed Rust formatting
+        if: matrix.suite == 'native-formal'
         run: |
           check_status=0
           python3 -m unittest discover -s scripts -p 'test_blueprint_storage_s0_report.py' -v > "$CELL_COLD_EVIDENCE/python-tests.stdout.log" 2> "$CELL_COLD_EVIDENCE/python-tests.stderr.log" || check_status=1
@@ -77,6 +84,9 @@ jobs:
             project/src/reference_format/load_save.rs
             project/src/reference_format/load_full_open_tests.rs
             project/src/reference_format/load_entry_reuse_boundary_tests.rs
+            project/src/reference_format/load_entry_reuse.rs
+            project/src/reference_format/load_entry_reuse_integration_tests.rs
+            project/src/reference_format/load_frozen_save_reuse_integration_tests.rs
             project/src/reference_format/load_transition_reuse.rs
             project/src/reference_format/load_transition_reuse_tests.rs
             project/src/reference_format/load_transition_reuse_integration_tests.rs
@@ -85,9 +95,9 @@ jobs:
           # Format a disposable copy. The binary must still be built from the
           # exact clean commit, and any suggestions remain reviewable artifacts.
           format_root=$(mktemp -d "$RUNNER_TEMP/cell-rustfmt.XXXXXX")
-          mkdir -p "$format_root/project" "$format_root/editor/blueprint"
-          cp -a project/src "$format_root/project/"
-          cp -a editor/blueprint/src editor/blueprint/tests "$format_root/editor/blueprint/"
+          mkdir -p "$format_root/editor"
+          cp -a project "$format_root/"
+          cp -a editor/blueprint "$format_root/editor/"
           format_files=()
           for rust_file in "${rust_files[@]}"; do
             format_files+=("$format_root/$rust_file")
@@ -104,7 +114,7 @@ jobs:
 
       - name: Build once and run each formal sample with its own cold process
         id: gate
-        if: ${{ !cancelled() && steps.environment.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'native-formal' }}
         run: |
           python3 scripts/run_blueprint_cold_gate.py \
             --work-root "$CELL_COLD_WORK" \
@@ -124,20 +134,25 @@ jobs:
           compression-level: 6
 
       - name: Verify schema source identity and unchanged row guards in Release
-        if: ${{ !cancelled() && steps.environment.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}
         timeout-minutes: 20
         run: |
           regression_status=0
           for test_filter in 'action_schema_source::tests::' 'node_row_source::tests::'; do
             log_stem="${test_filter//::/-}"
+            case "$test_filter" in
+              'action_schema_source::tests::') minimum_count=6 ;;
+              'node_row_source::tests::') minimum_count=9 ;;
+            esac
             if ! cargo test --locked --offline --release -j2 -p blueprint_editor \
               --features memory-first-authoring --lib "$test_filter" -- --list \
               > "$CELL_COLD_EVIDENCE/$log_stem.list.log" 2> "$CELL_COLD_EVIDENCE/$log_stem.build.log"; then
               regression_status=1
               continue
             fi
-            if ! rg -q ': test$' "$CELL_COLD_EVIDENCE/$log_stem.list.log"; then
-              printf 'No tests matched %s\n' "$test_filter"
+            test_count=$(python3 -c 'import pathlib,sys; print(sum(line.endswith(": test") for line in pathlib.Path(sys.argv[1]).read_text().splitlines()))' "$CELL_COLD_EVIDENCE/$log_stem.list.log")
+            if [ "$test_count" -lt "$minimum_count" ]; then
+              printf 'Expected at least %s tests for %s, found %s\n' "$minimum_count" "$test_filter" "$test_count"
               regression_status=1
               continue
             fi
@@ -148,7 +163,7 @@ jobs:
           exit "$regression_status"
 
       - name: Verify cold proof, fresh material rejection, fallback, and future limits
-        if: ${{ !cancelled() && steps.environment.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}
         timeout-minutes: 20
         run: |
           regression_status=0
@@ -160,7 +175,7 @@ jobs:
             'history::reference_domain_full::native_retained_cause_tests::'
             'history::reference_pending_projection_tests::reference_domain_full_tests::cold_reuse_integration_tests::'
           )
-          minimum_counts=(6 2 4 4 10 18)
+          minimum_counts=(6 2 4 4 10 24)
           for index in "${!filters[@]}"; do
             test_filter="${filters[$index]}"
             log_stem="cold-regression-$index"
@@ -170,9 +185,9 @@ jobs:
               regression_status=1
               continue
             fi
-            test_count=$(rg -c ': test$' "$CELL_COLD_EVIDENCE/$log_stem.list.log" || true)
-            if [ "${test_count:-0}" -lt "${minimum_counts[$index]}" ]; then
-              printf 'Expected at least %s tests for %s, found %s\n' "${minimum_counts[$index]}" "$test_filter" "${test_count:-0}"
+            test_count=$(python3 -c 'import pathlib,sys; print(sum(line.endswith(": test") for line in pathlib.Path(sys.argv[1]).read_text().splitlines()))' "$CELL_COLD_EVIDENCE/$log_stem.list.log")
+            if [ "$test_count" -lt "${minimum_counts[$index]}" ]; then
+              printf 'Expected at least %s tests for %s, found %s\n' "${minimum_counts[$index]}" "$test_filter" "$test_count"
               regression_status=1
               continue
             fi
@@ -183,7 +198,7 @@ jobs:
           exit "$regression_status"
 
       - name: Check shared storage and Blueprint code for wasm
-        if: ${{ !cancelled() && steps.environment.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}
         timeout-minutes: 15
         run: |
           cargo check --locked --offline -j2 -p cell_project -p blueprint_editor \
@@ -194,14 +209,14 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cold-open-${{ github.sha }}-${{ github.run_attempt }}
+          name: cold-open-${{ matrix.suite }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ env.CELL_COLD_EVIDENCE }}
           if-no-files-found: warn
           retention-days: 14
           compression-level: 6
 
       - name: Reuse compiled code after a red product result
-        if: always() && steps.gate.outcome != 'skipped' && steps.rust-cache.outputs.cache-hit != 'true'
+        if: always() && steps.environment.outcome == 'success' && steps.rust-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |

@@ -952,4 +952,3 @@ fn retained_image_reference_queries_fall_back_for_other_index_handles_and_full_i
         Some(&expected)
     );
 }
-

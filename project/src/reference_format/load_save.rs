@@ -154,6 +154,14 @@ pub(super) async fn verify<S: AsyncStorage>(
     )?;
     let binding = save_binding(&request, expected, policy, b)?;
     require(binding == frame.binding, "Save original binding")?;
+    let frozen_source = entry_reuse::FrozenSaveSource::new(
+        after,
+        frame,
+        &published,
+        parent,
+        previous.publication_generation,
+        b,
+    )?;
     let frozen = state_for_save_diff_loan(
         storage,
         project,
@@ -163,9 +171,11 @@ pub(super) async fn verify<S: AsyncStorage>(
         domains,
         limits,
         after,
+        frozen_source.as_ref(),
         b,
     )
-    .await?;
+    .await
+    .map_err(|error| exact_context(error, "cold Save frozen state validation: "))?;
     validate_stack_endpoints(storage, project, &frozen, b).await?;
     require(
         frozen.root.cursor == expected,
@@ -1163,4 +1173,3 @@ pub(super) fn actual_native_child_future_sizes() -> [(&'static str, usize); 4] {
         ("frozen canonical body", body(verify_body::<Native>)),
     ]
 }
-

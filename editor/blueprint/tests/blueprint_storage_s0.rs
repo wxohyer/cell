@@ -1183,5 +1183,51 @@ fn s0_cold_child() {
         measured(&dir, &s, a, "cold_continue_title", 12000, cmd)
             .await
             .unwrap();
+        let (continued_author, continued_revision) = read(&s, a).await.unwrap();
+        let continued_cursor = s.edit_cursor().unwrap();
+        let continued_history = s.history_state().unwrap();
+        assert!(
+            s.has_unsaved_author_changes().unwrap(),
+            "cold continuation must be dirty before its formal Save"
+        );
+        let save_start = Instant::now();
+        save(&dir, &s, "cold continuation Preserve").await.unwrap();
+        let continued_saved = saved(&s, a).await.unwrap();
+        assert_eq!(
+            continued_saved, continued_author,
+            "cold continuation Save publishes the exact edited author bytes"
+        );
+        let (author_after_save, revision_after_save) = read(&s, a).await.unwrap();
+        assert_eq!(
+            author_after_save, continued_author,
+            "cold continuation Save preserves author bytes"
+        );
+        assert_eq!(
+            revision_after_save, continued_revision,
+            "cold continuation Save preserves author revision"
+        );
+        assert!(
+            !s.has_unsaved_author_changes().unwrap(),
+            "cold continuation Save leaves no unsaved author changes"
+        );
+        // Preserve publishes Saved without adding an author checkpoint or
+        // clearing either history branch; Save does not advance EditCursor.
+        assert_eq!(
+            s.edit_cursor().unwrap(),
+            continued_cursor,
+            "cold continuation Preserve Save keeps the exact author cursor"
+        );
+        assert_eq!(
+            s.history_state().unwrap(),
+            continued_history,
+            "cold continuation Preserve Save keeps exposed Undo/Redo history"
+        );
+        log(
+            &dir,
+            json!({"stage":"cold_continue_save","pid":std::process::id(),"success":true,
+                "save_and_verify_ms":elapsed(save_start),"saved_digest":db::BlobId::for_bytes(&continued_saved),
+                "author_revision":continued_revision,"cursor":continued_cursor,"history_counts":continued_history,
+                "dirty":false,"history_policy":"Preserve","unchanged_author_cursor_history":true}),
+        );
     });
 }

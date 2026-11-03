@@ -1278,3 +1278,6 @@ fn native_cause_reuse_current_validator_revocation_is_rejected() {
 
 #[path = "load_diff_loan_full_cold_tests.rs"]
 mod diff_loan_full_cold_tests;
+
+#[path = "load_frozen_save_reuse_integration_tests.rs"]
+mod cold_frozen_save_reuse_tests;

@@ -24,8 +24,7 @@ fn vector<T>(count: u64) -> Result<u64, ProjectCommandError> {
     add(mul(add(mul(count, 4)?, 8)?, size_of::<T>() as u64)?, 256)
 }
 fn tree<K, V>(count: u64) -> Result<u64, ProjectCommandError> {
-    let node =
-        (11 * (size_of::<K>() + size_of::<V>()) + 12 * size_of::<usize>() + 256) as u64;
+    let node = (11 * (size_of::<K>() + size_of::<V>()) + 12 * size_of::<usize>() + 256) as u64;
     add(mul(count, node)?, 256)
 }
 
@@ -137,7 +136,7 @@ fn selection(request: &SemanticActionRequest) -> Option<Selection<'_>> {
             (!nodes.is_empty()
                 && nodes.len() <= DefinitionLimits::default().nodes
                 && nodes.len() == positions.len())
-                .then_some(Selection::Many(nodes, positions))
+            .then_some(Selection::Many(nodes, positions))
         }
         _ => None,
     }

@@ -84,6 +84,7 @@ jobs:
             editor/blueprint/src/incremental_adapter/node_budget/move_budget_allocation_tests.rs
             editor/blueprint/src/incremental_adapter/node_insert.rs
             project/src/domain.rs
+            project/src/reference_domain_full.rs
             project/src/reference_format.rs
             project/src/reference_format/load.rs
             project/src/reference_format/load_save.rs
@@ -101,9 +102,20 @@ jobs:
           # Format a disposable copy. The binary must still be built from the
           # exact clean commit, and any suggestions remain reviewable artifacts.
           format_root=$(mktemp -d "$RUNNER_TEMP/cell-rustfmt.XXXXXX")
-          mkdir -p "$format_root/editor"
-          cp -a project "$format_root/"
-          cp -a editor/blueprint "$format_root/editor/"
+          # Tests have #[path] modules across crate boundaries. Preserve all
+          # tracked Rust source paths in the disposable formatter tree.
+          python3 - "$format_root" <<'PY_FORMAT'
+          import os, pathlib, shutil, subprocess, sys
+          destination = pathlib.Path(sys.argv[1])
+          paths = subprocess.check_output(["git", "ls-files", "-z", "--", "*.rs"])
+          for raw_path in paths.split(b"\0"):
+              if not raw_path:
+                  continue
+              source = pathlib.Path(os.fsdecode(raw_path))
+              target = destination / source
+              target.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(source, target)
+          PY_FORMAT
           format_files=()
           for rust_file in "${rust_files[@]}"; do
             format_files+=("$format_root/$rust_file")
@@ -190,6 +202,16 @@ jobs:
               > "$CELL_COLD_EVIDENCE/$log_stem.stdout.log" 2> "$CELL_COLD_EVIDENCE/$log_stem.stderr.log" || regression_status=1
           done
           exit "$regression_status"
+
+      - name: Publish Blueprint regression evidence before the Core build
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cold-blueprint-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ env.CELL_COLD_EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 6
 
       - name: Verify cold proof, fresh material rejection, fallback, and future limits
         if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}

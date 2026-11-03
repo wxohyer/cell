@@ -2384,8 +2384,47 @@ mod tests {
         }
     }
     #[test]
-    fn normalized_four_family_output_and_six_family_peak_cover_current_values() {
+    fn current_property_outputs_and_transitions_fit_actual_allocation_bounds() {
         use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+        fn observe<T>(
+            phase: &str,
+            upper: cell_project::ProjectDomainTypedActionUpperBound,
+            shell: u64,
+            produce: impl FnOnce() -> Result<T, ProjectCommandError>,
+        ) -> T {
+            assert!(upper.work_units <= 256 << 20, "{phase}: original Hot work cap");
+            assert!(upper.staged_bytes <= 64 << 20, "{phase}: original Hot stage cap");
+            assert!(upper.resident_bytes <= 64 << 20, "{phase}: original Hot resident cap");
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                use super::super::wire_patch::tests::noalloc_wire_hooks::measured_peak_retained_bytes;
+                // Borrow preexisting roots and retain the returned output until
+                // after the window. Core's independently owned shell is prepaid
+                // separately; it is not spare credit for this Domain producer.
+                let (result, peak, cumulative, retained) =
+                    measured_peak_retained_bytes(produce);
+                let result = result.unwrap();
+                assert!(
+                    peak as u64 + shell <= upper.staged_bytes,
+                    "{phase}: peak={peak} shell={shell} upper={upper:?}"
+                );
+                assert!(
+                    retained as u64 + shell <= upper.resident_bytes,
+                    "{phase}: retained={retained} shell={shell} upper={upper:?}"
+                );
+                println!(
+                    "PROPERTY_ALLOCATION {phase} peak={peak} cumulative={cumulative} retained={retained} shell={shell} upper={upper:?}"
+                );
+                result
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let _ = shell;
+                produce().unwrap()
+            }
+        }
+
         for (template, long_values) in [
             (NodeTemplate::Float, false),
             (NodeTemplate::Text, true),
@@ -2422,29 +2461,14 @@ mod tests {
             }
             let id = node.id;
             definition.graphs[0].data.push_node(node, [0., 0.]);
-            let body = open_program(asset, &encode_program(&doc).unwrap())
-                .unwrap()
-                .unwrap();
+            let original = encode_program(&doc).unwrap();
+            let body = open_program(asset, &original).unwrap().unwrap();
             let state = body.as_any().unwrap().downcast_ref::<Working>().unwrap();
             let target = GraphTarget::Definition {
                 definition: definition_id,
                 graph: graph_id,
             };
             let image = state.node_tables.get(&graph_id).unwrap().get(&id).unwrap();
-            let registry = &state.base.registry;
-            let before_editor = state.editor(image);
-            let mut before = BlueprintSemanticAdapter::new_for_graph(
-                asset.into_raw(),
-                target,
-                0,
-                &before_editor,
-                registry,
-            )
-            .node_family_snapshot(id)
-            .unwrap();
-            for row in &mut before.nodes {
-                behavior::normalize_graph_node(row);
-            }
             let (field, value) = match (template, long_values) {
                 (NodeTemplate::PrintString, false) => (
                     "blueprint.text",
@@ -2456,6 +2480,53 @@ mod tests {
                 ),
                 _ => ("blueprint.enabled", SemanticValue::Bool(false)),
             };
+            // An independent whole-author oracle changes exactly the requested
+            // field. It does not derive expected bytes from the returned Delta.
+            let mut expected_doc = doc.clone();
+            let expected_node = expected_doc
+                .attachment
+                .inline_definition_mut()
+                .unwrap()
+                .graphs
+                .iter_mut()
+                .find(|graph| graph.id == graph_id)
+                .unwrap()
+                .data
+                .nodes
+                .iter_mut()
+                .find(|node| node.id == id)
+                .unwrap();
+            let (record_field, old_witness, new_witness) = match (field, &value) {
+                ("blueprint.enabled", SemanticValue::Bool(value)) => {
+                    expected_node.enabled = *value;
+                    (
+                        "behavior.node_enabled",
+                        serde_json::to_string(&image.node.enabled).unwrap(),
+                        serde_json::to_string(value).unwrap(),
+                    )
+                }
+                ("blueprint.title", SemanticValue::Text(value)) => {
+                    expected_node.title = value.clone();
+                    (
+                        "behavior.node_title",
+                        serde_json::to_string(&image.node.title).unwrap(),
+                        serde_json::to_string(value).unwrap(),
+                    )
+                }
+                ("blueprint.text", SemanticValue::Text(value)) => {
+                    let NodeProperty::PrintString(settings) = &mut expected_node.property else {
+                        unreachable!("the original small Print fixture")
+                    };
+                    settings.text = value.clone();
+                    (
+                        "behavior.node_property",
+                        serde_json::to_string(&image.node.property).unwrap(),
+                        serde_json::to_string(&expected_node.property).unwrap(),
+                    )
+                }
+                _ => unreachable!("the original five property fixtures"),
+            };
+            let expected = encode_program(&expected_doc).unwrap();
             let request = SemanticActionRequest {
                 request_id: ids.generate(),
                 target: node_semantic_ref(asset.into_raw(), target, id),
@@ -2470,101 +2541,147 @@ mod tests {
                 expected_revision: Some(0),
                 dry_run: false,
             };
-            let wire = json_len(&request) as u64;
-            let upper = prepare_upper(state, &request, wire).unwrap();
-            let prepared = body.prepare_action(asset, 0, &request).unwrap().unwrap();
-
-            let next = body.transition(&prepared.delta, false).unwrap();
-            let after_state = next.as_any().unwrap().downcast_ref::<Working>().unwrap();
-            let after_image = after_state
-                .node_tables
-                .get(&graph_id)
-                .unwrap()
-                .get(&id)
-                .unwrap();
-            let after_editor = after_state.editor(after_image);
-            let mut after = BlueprintSemanticAdapter::new_for_graph(
-                asset.into_raw(),
-                target,
-                1,
-                &after_editor,
-                registry,
-            )
-            .node_family_snapshot(id)
-            .unwrap();
-            for row in &mut after.nodes {
-                behavior::normalize_graph_node(row);
-            }
-            let hypothetical_forward =
-                cell_semantics::diff_complete_snapshots(&before, &after).unwrap();
-            let hypothetical_reverse =
-                cell_semantics::diff_complete_snapshots(&after, &before).unwrap();
-            let family_wire = json_len(&hypothetical_forward) + json_len(&hypothetical_reverse);
-            let fallback = prepared.delta.get("topology").is_some();
-            println!(
-                "FAMILY_PATH {template:?} long_values={long_values} field={field} node_compact={} hypothetical_family_pair_wire={family_wire} full_topology={fallback}",
-                json_len(image.node.as_ref())
-            );
-            if template == NodeTemplate::PrintString && long_values {
-                assert!(
-                    json_len(image.node.as_ref()) <= MAX_DELTA_BYTES / 4,
-                    "not the large-node admission branch"
-                );
-                assert!(
-                    family_wire > MAX_DIFF_BYTES,
-                    "long Print enabled exceeds the unchanged paired-Diff budget"
-                );
-                assert!(
-                    fallback,
-                    "existing legal bounded fallback must remain available"
-                );
-            } else {
-                assert!(!fallback, "small fixed local property path {template:?}");
-            }
-            let before_native = native(&before, false).unwrap();
-            let after_native = native(&after, false).unwrap();
-            let current_bound = cost(state, (graph_id, id)).unwrap().2;
-            let candidate_bound = current_bound + 2 * native(&request, true).unwrap();
-            let pair = native(&prepared.diff, false).unwrap()
-                + native(&prepared.reverse_diff, false).unwrap();
+            let label = format!("{template:?} long_values={long_values} field={field}");
             let shell = cell_project::project_domain_delta_shell_upper_bound(
                 "cell.blueprint",
                 PROGRAM_SCHEMA,
                 4096,
             )
             .unwrap();
-            let profile = state
-                .base
-                .create_profiles
-                .get(registry.definition(template).kind.as_str())
+            let upper = prepare_upper(state, &request, json_len(&request) as u64).unwrap();
+            let (prepared, noop) = observe(&label, upper, shell, || {
+                let prepared = body
+                    .prepare_action(asset, 0, &request)?
+                    .ok_or_else(|| invalid("property fixture lost its typed producer"))?;
+                let noop = body.is_noop_action(asset, 0, &request, &prepared)?;
+                Ok((prepared, noop))
+            });
+            assert!(!noop);
+            assert!(json_len(&prepared.delta) <= MAX_DELTA_BYTES);
+            assert!(json_len(&prepared.diff) + json_len(&prepared.reverse_diff) <= MAX_DIFF_BYTES);
+            assert!(
+                prepared.delta.get("topology").is_none()
+                    && prepared.delta.get("property_topology").is_none()
+                    && prepared.delta.get("pin_shape").is_none(),
+                "these five fields retain their bounded local producer: {label}"
+            );
+            let pair = native(&prepared.diff, false).unwrap()
+                + native(&prepared.reverse_diff, false).unwrap();
+            assert!(
+                pair + shell <= upper.resident_bytes,
+                "{label}: actual paired Diff plus independent Core shell"
+            );
+            for (diff, old, new) in [
+                (&prepared.diff, &old_witness, &new_witness),
+                (&prepared.reverse_diff, &new_witness, &old_witness),
+            ] {
+                assert!(matches!(
+                    diff.changes.first(),
+                    Some(SemanticChange::PropertyChanged {
+                        target, property,
+                        before: Some(SemanticValue::Text(before)),
+                        after: Some(SemanticValue::Text(after)),
+                    }) if target == &request.target
+                        && property.as_str() == record_field && before == old && after == new
+                ), "{label}: exact paired author-field witness");
+            }
+            if field == "blueprint.enabled" {
+                // G1 explicitly changes node/Pin enabled state; it does not
+                // retain four complete families, including untouched long text.
+                let mut expected_refs = vec![request.target.clone()];
+                expected_refs.extend(image.node.pins.iter().map(|pin| {
+                    pin_semantic_ref(asset.into_raw(), target, id, *pin)
+                }));
+                expected_refs.sort_unstable();
+                for (diff, old, new) in [
+                    (&prepared.diff, image.node.enabled, false),
+                    (&prepared.reverse_diff, false, image.node.enabled),
+                ] {
+                    assert_eq!(diff.changes.len(), image.node.pins.len() + 3);
+                    let mut actual_refs = Vec::new();
+                    for change in &diff.changes {
+                        if let SemanticChange::NodeEnabledChanged { target, before, after } = change {
+                            assert_eq!((*before, *after), (old, new));
+                            actual_refs.push(target.clone());
+                        }
+                    }
+                    actual_refs.sort_unstable();
+                    assert_eq!(actual_refs, expected_refs);
+                    assert!(diff.changes.iter().any(|change| matches!(
+                        change,
+                        SemanticChange::PropertyChanged {
+                            target, property,
+                            before: Some(SemanticValue::Bool(before)),
+                            after: Some(SemanticValue::Bool(after)),
+                        } if target == &request.target
+                            && property.as_str() == "blueprint.enabled"
+                            && (*before, *after) == (old, new)
+                    )));
+                }
+            } else if field == "blueprint.title" {
+                for diff in [&prepared.diff, &prepared.reverse_diff] {
+                    assert_eq!(diff.changes.len(), 2);
+                    assert!(matches!(
+                        &diff.changes[1],
+                        SemanticChange::NodeUpdated { before, after }
+                            if before.reference == request.target
+                                && after.reference == request.target
+                    ), "Title replaces exactly its node row, not the Pin family");
+                }
+                let SemanticChange::NodeUpdated { before, after } = &prepared.diff.changes[1] else {
+                    unreachable!("checked Title row above")
+                };
+                let SemanticChange::NodeUpdated {
+                    before: reverse_before,
+                    after: reverse_after,
+                } = &prepared.reverse_diff.changes[1] else {
+                    unreachable!("checked inverse Title row above")
+                };
+                assert_eq!(before, reverse_after, "Title inverse restores the complete old row");
+                assert_eq!(after, reverse_before, "Title inverse starts from the complete new row");
+            }
+            let delta_wire = json_len(&prepared.delta) as u64;
+            let forward_upper = body
+                .transition_upper_bound(&prepared.delta, false, delta_wire)
+                .unwrap()
                 .unwrap();
-            println!(
-                "FAMILY_SHAPE {template:?} raw_default={} normalized_default={} current={} after={} current_bound={} candidate_bound={} paired_diff_native_bound={} prepare_resident={} prepare_stage={} core_shell_upper={}",
-                profile.raw_family,
-                profile.family,
-                before_native,
-                after_native,
-                current_bound,
-                candidate_bound,
-                pair,
-                upper.resident_bytes,
-                upper.staged_bytes,
-                shell
+            let next = observe("forward transition", forward_upper, 0, || {
+                body.transition(&prepared.delta, false)
+            });
+            assert_eq!(next.encode(), expected, "{label}: exact independent author oracle");
+            assert_eq!(body.encode(), original, "{label}: borrowed source remains unchanged");
+            let reverse_upper = next
+                .transition_upper_bound(&prepared.delta, true, delta_wire)
+                .unwrap()
+                .unwrap();
+            let undone = observe("reverse transition", reverse_upper, 0, || {
+                next.transition(&prepared.delta, true)
+            });
+            assert_eq!(undone.encode(), original, "{label}: exact complete inverse");
+            assert_eq!(
+                undone.transition(&prepared.delta, false).unwrap().encode(),
+                expected,
+                "{label}: complete redo"
             );
-            assert!(current_bound >= before_native);
-            assert!(candidate_bound >= after_native);
-            assert!(
-                upper.resident_bytes >= 2 * (before_native + after_native) + shell,
-                "four retained before/after copies"
-            );
-            assert!(
-                upper.staged_bytes >= 3 * (before_native + after_native) + shell,
-                "two snapshots plus four returned copies"
-            );
-            assert!(
-                upper.resident_bytes >= pair + shell,
-                "paired diff plus independently owned Core shell bound"
-            );
+
+            let mut repeated = request.clone();
+            repeated.expected_revision = Some(1);
+            let next_state = next.as_any().unwrap().downcast_ref::<Working>().unwrap();
+            let noop_upper =
+                prepare_upper(next_state, &repeated, json_len(&repeated) as u64).unwrap();
+            let (proof, noop) = observe("exact repeated property", noop_upper, shell, || {
+                let proof = next
+                    .prepare_action(asset, 1, &repeated)?
+                    .ok_or_else(|| invalid("repeated property lost its typed producer"))?;
+                let noop = next.is_noop_action(asset, 1, &repeated, &proof)?;
+                Ok((proof, noop))
+            });
+            assert!(noop);
+            assert!(proof.delta.get("property_noop").is_some());
+            assert!(proof.diff.changes.is_empty() && proof.reverse_diff.changes.is_empty());
+            assert!(json_len(&proof.delta) <= MAX_DELTA_BYTES);
+            assert!(next.transition(&proof.delta, false).is_err());
+            assert_eq!(next.encode(), expected, "{label}: no-op proof cannot change history");
         }
     }
     #[test]

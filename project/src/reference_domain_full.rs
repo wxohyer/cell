@@ -183,6 +183,16 @@ pub(crate) fn validate_retained_cause(
             let work = sum(&[mul(request_bytes, 4)?, mul(request_work, 4)?])?;
             crate::domain_preparation::charge(scope, work, 0, 0)?;
             Ok(true)
+        })
+        .map_err(|mut error| {
+            error.message.insert_str(
+                0,
+                &format!(
+                    "cold retained native cause: operation={} revision={revision} request_bytes={request_bytes}: ",
+                    action.operation.as_str(),
+                ),
+            );
+            error
         });
     }
     let Some(metrics) = source.preparation_metrics() else {
@@ -266,6 +276,17 @@ pub(crate) fn validate_retained_cause(
         crate::domain_preparation::charge(scope, work, stage, 0)?;
         Ok(true)
     })
+    .map_err(|mut error| {
+        error.message.insert_str(
+            0,
+            &format!(
+                "cold retained projected cause (full={}): operation={} revision={revision} request_bytes={request_bytes}: ",
+                full.is_some(),
+                action.operation.as_str(),
+            ),
+        );
+        error
+    })
 }
 
 /// Cold typed A也是原作业中的临时峰值。构造后的双Diff/局部shell才是新留存；
@@ -347,6 +368,16 @@ pub(crate) fn replay_typed_cause(
         ])?;
         crate::domain_preparation::charge(scope, work, stage, retained.bytes)?;
         Ok(change)
+    })
+    .map_err(|mut error| {
+        error.message.insert_str(
+            0,
+            &format!(
+                "cold typed cause replay: operation={} revision={revision} request_bytes={request_bytes}: ",
+                action.operation.as_str(),
+            ),
+        );
+        error
     })
 }
 

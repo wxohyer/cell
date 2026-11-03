@@ -181,7 +181,11 @@ struct CounterBody {
 }
 
 fn action_value(request: &SemanticActionRequest) -> i64 {
-    match request.arguments.get(&"test.value".parse::<cell_semantics::SemanticName>().unwrap()) {
+    match request.arguments.get(
+        &"test.value"
+            .parse::<cell_semantics::SemanticName>()
+            .unwrap(),
+    ) {
         Some(SemanticValue::Integer(value)) => *value,
         _ => panic!("counter action requires an integer"),
     }

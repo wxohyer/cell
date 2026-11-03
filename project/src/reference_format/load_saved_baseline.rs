@@ -45,8 +45,8 @@ pub(super) fn finish(
         fresh.len() as u64 == content.length,
         "Saved baseline fresh length differs",
     )?;
-    let maximum = usize::try_from(content.length)
-        .map_err(|_| budget("Saved baseline comparison width"))?;
+    let maximum =
+        usize::try_from(content.length).map_err(|_| budget("Saved baseline comparison width"))?;
     // The immutable OnceLock was populated before the fresh read; this access
     // cannot call the encoder or acquire another document's byte identity.
     let existing = image.body.materialize(maximum)?;

@@ -1040,9 +1040,13 @@ impl<S: AsyncStorage> Images<'_, S> {
             .await;
         }
         if matches!(effect, Effect::SavedSelection { .. }) {
-            return self
-                .saved_entry(reference, entry, effect, request_data, b)
-                .await;
+            // SavedSelection owns a complete source/physical/archive proof.
+            // Only actual Saved entries create and prepay its separate future;
+            // ordinary Domain entries no longer embed this unused child state.
+            return boxed_cold_state_future(b, |b| {
+                self.saved_entry(reference, entry, effect, request_data, b)
+            })?
+            .await;
         }
         let RequestData::Author { value: original } = request_data else {
             return Err(invalid("expected original author request"));

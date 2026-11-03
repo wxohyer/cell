@@ -74,6 +74,8 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_blueprint_storage_s0_report.py' -v > "$CELL_COLD_EVIDENCE/python-tests.stdout.log" 2> "$CELL_COLD_EVIDENCE/python-tests.stderr.log" || check_status=1
           python3 scripts/check_docs.py > "$CELL_COLD_EVIDENCE/docs-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/docs-check.stderr.log" || check_status=1
           python3 scripts/check_format_baseline.py --check > "$CELL_COLD_EVIDENCE/format-baseline.stdout.log" 2> "$CELL_COLD_EVIDENCE/format-baseline.stderr.log" || check_status=1
+          python3 -c 'import pathlib,runpy; checker=runpy.run_path("scripts/check_format_baseline.py"); checker["reference_v4_contract_self_test"](pathlib.Path.cwd())' \
+            > "$CELL_COLD_EVIDENCE/reference-v4-contract.stdout.log" 2> "$CELL_COLD_EVIDENCE/reference-v4-contract.stderr.log" || check_status=1
           python3 scripts/tests/format_enum_parameter/run_tests.py \
             --root "$GITHUB_WORKSPACE" --output "$CELL_COLD_EVIDENCE/format-enum-parameter.json" \
             > "$CELL_COLD_EVIDENCE/format-enum-parameter.stdout.log" 2> "$CELL_COLD_EVIDENCE/format-enum-parameter.stderr.log" || check_status=1

@@ -795,7 +795,10 @@ impl ProjectDomainWorkingState for WideBody {
         {
             return Err(bad());
         }
-        let scalar = |key: &str| match request.arguments.get(&key.parse::<cell_semantics::SemanticName>().unwrap()) {
+        let scalar = |key: &str| match request
+            .arguments
+            .get(&key.parse::<cell_semantics::SemanticName>().unwrap())
+        {
             Some(SemanticValue::Integer(value)) if (0..=1).contains(value) => Ok(*value as u64),
             _ => Err(bad()),
         };

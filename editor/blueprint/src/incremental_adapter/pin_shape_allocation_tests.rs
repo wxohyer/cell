@@ -463,7 +463,30 @@ fn real_sdk_error_mode_growth_shrink_and_noop_include_current_context_allocation
             None,
         );
         assert_eq!(pins(shrunk.as_ref(), node), old);
-        assert_eq!(shrunk.encode(), before);
+        // Changing error mode preserves an already expanded presentation height.
+        // This second forward command restores the original Pins, not the
+        // original geometry; changed() checks each command's real Undo/Redo.
+        let mut grown_document = decode_program(&grown_bytes).unwrap();
+        let grown_height = graph_mut(&mut grown_document).presentation.nodes[&node].size[1];
+        let mut expected = decode_program(&before).unwrap();
+        let presentation = graph_mut(&mut expected)
+            .presentation
+            .nodes
+            .get_mut(&node)
+            .unwrap();
+        assert!(grown_height >= presentation.size[1]);
+        presentation.size[1] = grown_height;
+        let shrunk_bytes = shrunk.encode();
+        assert_eq!(
+            shrunk_bytes,
+            encode_program(&expected).unwrap(),
+            "mode round trip preserves only the expanded height"
+        );
+        assert_eq!(
+            body.encode(),
+            before,
+            "original SDK source remains immutable"
+        );
         request.expected_revision = Some(2);
         prepare(
             &format!("SDK {count} exact propagate noop"),
@@ -474,6 +497,6 @@ fn real_sdk_error_mode_growth_shrink_and_noop_include_current_context_allocation
             None,
             true,
         );
-        assert_eq!(shrunk.encode(), before);
+        assert_eq!(shrunk.encode(), shrunk_bytes);
     }
 }

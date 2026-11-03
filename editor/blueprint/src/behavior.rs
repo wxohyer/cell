@@ -1541,10 +1541,11 @@ pub(crate) fn apply_behavior_request_with_sources_and_pin_identity<
     let normalized_request;
     let request = if request.operation.as_str() == "blueprint.fragment_paste" {
         let mut normalized = request.clone();
-        if let Some(SemanticValue::Text(payload)) = normalized
-            .arguments
-            .get_mut(&"blueprint.payload".parse::<cell_semantics::SemanticName>().unwrap())
-        {
+        if let Some(SemanticValue::Text(payload)) = normalized.arguments.get_mut(
+            &"blueprint.payload"
+                .parse::<cell_semantics::SemanticName>()
+                .unwrap(),
+        ) {
             *payload = crate::fragment::package_context_payload(payload, descriptors.project())?;
         }
         normalized_request = normalized;

@@ -102,7 +102,10 @@ Saved 内容仍执行原 revision／auxiliary／codec／当前 profile 绑定并
 
 无已验证 prior state 的历史叶任务先执行原 ObjectRef 检查，直接进入原 entry 解析，
 不分配一个必定立即返回 `None` 的 reuse Future。存在 prior 时仍使用原受控容器，
-完整 Work／Stage／Resident 预付和 32 KiB 上限不变。上述计费节省不等同于 RSS，
+完整 Work／Stage／Resident 预付和 32 KiB 上限不变。SavedSelection 的重放子任务也
+使用这个受控容器，只在实际执行该分支时构造，普通 Domain 任务不再内嵌其异步状态。
+子任务仍先预付全部容器费用，再执行原完整保存证明；没有新增作业额度。
+上述计费节省不等同于 RSS，
 不减少鲜读验证、重置预算、删减历史或改变恢复结果。定向验证见
 [Image 库存测试](src/reference_format/load_image_inventory_tests.rs)、
 [Saved baseline 测试](src/reference_format/load_saved_baseline_tests.rs)及

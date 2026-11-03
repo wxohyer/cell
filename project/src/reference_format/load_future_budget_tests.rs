@@ -182,21 +182,41 @@ fn actual_native_entry_future_separates_domain_full_state() {
     ) -> usize {
         size_of::<F>() + size_of::<Pin<Box<F>>>()
     }
+    fn saved<'a, S: cell_storage::AsyncStorage + 'a, F: Future>(
+        _: impl FnOnce(
+            &'a mut super::Images<'a, S>,
+            &'a super::ObjectRef,
+            super::Entry,
+            super::Effect,
+            super::RequestData,
+            &'a mut Budget,
+        ) -> F,
+    ) -> usize {
+        size_of::<F>() + size_of::<Pin<Box<F>>>()
+    }
     let ordinary = entry(super::Images::<Native>::entry);
     let retained = entry(super::Images::<Native>::try_reuse_entry);
     let domain_full = full(super::Images::<Native>::domain_full_entry);
+    let saved_selection = saved(super::Images::<Native>::saved_entry);
     println!("actual Native ordinary Images::entry Future plus Pin<Box>: {ordinary} bytes");
-    println!("actual Native retained Images::try_reuse_entry Future plus Pin<Box>: {retained} bytes");
+    println!(
+        "actual Native retained Images::try_reuse_entry Future plus Pin<Box>: {retained} bytes"
+    );
     println!("actual Native DomainFull child Future plus Pin<Box>: {domain_full} bytes");
+    println!("actual Native SavedSelection child Future plus Pin<Box>: {saved_selection} bytes");
     assert!(ordinary > size_of::<Pin<Box<()>>>());
     assert!(retained > size_of::<Pin<Box<()>>>());
     assert!(domain_full > size_of::<Pin<Box<()>>>());
+    assert!(saved_selection > size_of::<Pin<Box<()>>>());
     assert!(
         ordinary < 24_104,
         "ordinary entry must not retain the measured Full-sized state: {ordinary}"
     );
     assert!(
-        ordinary <= 32 * 1024 && retained <= 32 * 1024 && domain_full <= 32 * 1024,
+        ordinary <= 32 * 1024
+            && retained <= 32 * 1024
+            && domain_full <= 32 * 1024
+            && saved_selection <= 32 * 1024,
         "all actual production future containers retain the original 32 KiB gate"
     );
 }

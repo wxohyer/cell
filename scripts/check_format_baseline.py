@@ -2005,7 +2005,8 @@ def reference_v4_contract_errors(sources):
             let native = (bytes.len() as u64).checked_mul(32)
                 .and_then(|n| n.checked_add(65536))
                 .ok_or_else(|| budget("ImportProof decode native upper"))?;
-            b.work(native)?; b.stage(native)?; b.resident(native)?;
+            b.work(native)?; b.stage(native)?;
+            b.resident(native).map_err(decode_error)?;
         }'''), 'ImportProof exact original native decode reservation')
         types = all_production_types(proof)
         for typ in ('ImportProof', 'SourceIdentity'):
@@ -2037,7 +2038,15 @@ def reference_v4_contract_self_test(root=ROOT):
          'pub owner: AssetId, pub revision: Option<AssetRevisionId>, pub content: ObjectRef,'),
         (_EPH_SCHEMA, 'CONTROL_BYTES: u64 = 1024 * 1024;', 'CONTROL_BYTES: u64 = 2 * 1024 * 1024;'),
         (_EPH_CODEC, 'if role == Role::ImportProof {', 'if role == Role::RawBody {'),
-        (_EPH_CODEC, 'b.resident(native)?;', 'b.resident(0)?;'),
+        (_EPH_CODEC, 'b.resident(native).map_err(decode_error)?;', 'b.resident(0).map_err(decode_error)?;'),
+        (_EPH_CODEC, '.checked_mul(32)', '.checked_mul(16)'),
+        (_EPH_CODEC, '.checked_add(65536)', '.checked_add(0)'),
+        (_EPH_CODEC, 'b.work(native)?;', 'b.work(0)?;'),
+        (_EPH_CODEC, 'b.stage(native)?;', 'b.stage(0)?;'),
+        (_EPH_CODEC, 'b.resident(native).map_err(decode_error)?;', ''),
+        (_EPH_CODEC, 'b.resident(native).map_err(decode_error)?;', 'b.resident(native).map_err(decode_error).unwrap_or(());'),
+        (_EPH_CODEC, 'b.stage(native)?;\n        b.resident(native).map_err(decode_error)?;',
+         'b.resident(native).map_err(decode_error)?;\n        b.stage(native)?;'),
         (_V4_PROOF, '#[serde(deny_unknown_fields)]', ''),
         (_V4_PROOF, '#[serde(deny_unknown_fields)]', '#[serde(deny_unknown_fields, default)]'),
         (_V4_PROOF, '#[serde(deserialize_with = "required_option")]\n    pub package_project', 'pub package_project'),

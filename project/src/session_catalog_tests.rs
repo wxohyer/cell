@@ -104,7 +104,9 @@ impl ProjectDomainAdapter for Counter {
         _: u64,
         request: &SemanticActionRequest,
     ) -> Result<crate::ProjectDomainApplyResult, ProjectCommandError> {
-        let SemanticValue::Integer(value) = request.arguments[&"test.value".parse::<cell_semantics::SemanticName>().unwrap()]
+        let SemanticValue::Integer(value) = request.arguments[&"test.value"
+            .parse::<cell_semantics::SemanticName>()
+            .unwrap()]
         else {
             panic!()
         };

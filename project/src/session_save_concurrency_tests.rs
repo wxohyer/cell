@@ -180,7 +180,11 @@ fn path(value: &str) -> VirtualPath {
 }
 
 fn action_value(request: &SemanticActionRequest) -> u64 {
-    match request.arguments.get(&"test.value".parse::<cell_semantics::SemanticName>().unwrap()) {
+    match request.arguments.get(
+        &"test.value"
+            .parse::<cell_semantics::SemanticName>()
+            .unwrap(),
+    ) {
         Some(cell_semantics::SemanticValue::Integer(value)) => u64::try_from(*value).unwrap(),
         _ => panic!("counter fixture requires an integer"),
     }

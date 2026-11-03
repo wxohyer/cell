@@ -38,7 +38,11 @@ async fn saved_fixture() -> (Fixture, SavedOwner) {
     };
     let mut batch = ObjectBatch::default();
     let raw = batch
-        .raw(f.project, Arc::from(b"body".as_slice()), &mut Budget::cold())
+        .raw(
+            f.project,
+            Arc::from(b"body".as_slice()),
+            &mut Budget::cold(),
+        )
         .unwrap();
     assert_eq!(raw, f.raw);
     let reference = batch
@@ -55,10 +59,7 @@ async fn saved_fixture() -> (Fixture, SavedOwner) {
     (f, selection)
 }
 
-async fn opened_images<'a>(
-    f: &'a Fixture,
-    selection: &SavedOwner,
-) -> Images<'a, MemoryStorage> {
+async fn opened_images<'a>(f: &'a Fixture, selection: &SavedOwner) -> Images<'a, MemoryStorage> {
     let mut images = f.images();
     images.resolved.clear();
     let mut budget = Budget::cold();
@@ -92,10 +93,7 @@ fn saved_content_shares_full_baseline_and_saves_exact_resident_bytes() {
         let source = shared.resolved[&selection.image].body.clone();
         let mut budget = Budget::cold();
         let before = budget.remaining_allowance();
-        let reused = shared
-            .saved_content(&selection, &mut budget)
-            .await
-            .unwrap();
+        let reused = shared.saved_content(&selection, &mut budget).await.unwrap();
         let shared_cost = spent(before, budget.remaining_allowance());
         assert!(reused.body.ptr_eq(&source));
         assert_eq!(reused.body.root_identity(), source.root_identity());
@@ -169,24 +167,19 @@ fn saved_baseline_requires_full_reference_and_cannot_fall_back_after_borrow_admi
             _ => other.digest = BlobId::for_bytes(b"b0dy"),
         }
         assert!(!saved_baseline::can_borrow(image, &other, &mut Budget::cold()).unwrap());
-        let error = saved_baseline::finish(
-            image,
-            &other,
-            b"body".to_vec(),
-            true,
-            &mut Budget::cold(),
-        )
-        .unwrap_err();
+        let error =
+            saved_baseline::finish(image, &other, b"body".to_vec(), true, &mut Budget::cold())
+                .unwrap_err();
         assert!(
-            error.message.contains("Saved baseline reuse identity changed")
+            error
+                .message
+                .contains("Saved baseline reuse identity changed")
         );
     }
     let mut unmaterialized = image.clone();
     unmaterialized.body =
         ProjectDocumentBytes::from_working_state(image.body.working_state().unwrap().clone());
-    assert!(
-        !saved_baseline::can_borrow(&unmaterialized, &f.raw, &mut Budget::cold()).unwrap()
-    );
+    assert!(!saved_baseline::can_borrow(&unmaterialized, &f.raw, &mut Budget::cold()).unwrap());
     assert!(
         saved_baseline::finish(
             &unmaterialized,
@@ -210,14 +203,8 @@ fn saved_baseline_requires_full_reference_and_cannot_fall_back_after_borrow_admi
     };
     assert!(!saved_baseline::can_borrow(&delta, &f.raw, &mut Budget::cold()).unwrap());
     assert!(
-        saved_baseline::finish(
-            &delta,
-            &f.raw,
-            b"body".to_vec(),
-            true,
-            &mut Budget::cold(),
-        )
-        .is_err()
+        saved_baseline::finish(&delta, &f.raw, b"body".to_vec(), true, &mut Budget::cold(),)
+            .is_err()
     );
 
     let mut probe = Budget::cold();
@@ -226,8 +213,8 @@ fn saved_baseline_requires_full_reference_and_cannot_fall_back_after_borrow_admi
     let identity_work = before.work - probe.remaining_allowance().work;
     let mut owner = Budget::cold();
     let mut limited = owner.take_allowance(0, 0, identity_work, 0, 0).unwrap();
-    let error = saved_baseline::finish(image, &f.raw, b"body".to_vec(), true, &mut limited)
-        .unwrap_err();
+    let error =
+        saved_baseline::finish(image, &f.raw, b"body".to_vec(), true, &mut limited).unwrap_err();
     assert_eq!(error.code, crate::ProjectErrorCode::BudgetExceeded);
     assert!(error.message.contains("object pass work"));
     assert_eq!(limited.remaining_allowance().work, 0);
@@ -289,7 +276,11 @@ fn saved_content_compares_actual_materialized_bytes_after_fresh_hash() {
             .await
             .err()
             .unwrap();
-        assert!(error.message.contains("Saved baseline complete bytes differ"));
+        assert!(
+            error
+                .message
+                .contains("Saved baseline complete bytes differ")
+        );
         assert!(images.saved.is_empty());
         assert_eq!(
             before.logical_io - budget.remaining_allowance().logical_io,

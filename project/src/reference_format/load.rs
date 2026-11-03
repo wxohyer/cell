@@ -189,6 +189,31 @@ impl<S: AsyncStorage> Images<'_, S> {
             codec::read_raw(self.storage, reference, self.project, Role::Image, b).await?;
             return Ok(());
         }
+        let retained_owner = match &self.entry_reuse {
+            Some(reuse) => reuse.inventory_owner_hint(self.cold_index()?, key, id, reference, b)?,
+            None => None,
+        };
+        if let Some(owner) = retained_owner {
+            // Keep the old scan-before-get I/O order. A current rule changed
+            // during this read must still be observed by get's validators.
+            // Only the duplicate envelope parse and temporary DTO disappear.
+            codec::read_raw(self.storage, reference, self.project, Role::Image, b).await?;
+            require(
+                catalog.assets.contains_key(&owner) || catalog.retired_assets.contains_key(&owner),
+                "image index identity/owner",
+            )?;
+            // The hint only supplies the owner that the old temporary decode
+            // would have returned. get still earns this resolver's current
+            // root through its unchanged complete Ref/profile/fresh path.
+            self.get(id, owner, b).await?;
+            require(
+                self.resolved.get(&id).is_some_and(|found| {
+                    found.record.id == id && found.record.owner == owner
+                }) && self.cold_index()?.get(key, b)? == Some(reference),
+                "image inventory resolved exact owner/current Ref",
+            )?;
+            return Ok(());
+        }
         let owner = {
             let image: Image =
                 codec::read(self.storage, reference, self.project, Role::Image, b).await?;

@@ -86,6 +86,7 @@ pub(super) struct RetainedCause {
     action: Arc<SemanticActionRequest>,
     owner: AssetId,
     before: ImageId,
+    before_key: String,
     revision: u64,
     before_root: ProjectDocumentBytes,
     full: bool,
@@ -702,6 +703,56 @@ impl<'a> EntryReuse<'a> {
         b: &mut Budget,
     ) -> Result<Option<ObjectRef>> {
         self.image_mappings.current_reference(current, key, b)
+    }
+    /// Only an owner hint for the ordinary current resolver's existing get
+    /// path. The complete old/current Ref and canonical spelling must agree;
+    /// no root, record, fresh marker or validation credit leaves this helper.
+    pub(super) fn inventory_owner_hint(
+        &self,
+        current: &Index,
+        key: &str,
+        id: ImageId,
+        reference: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<Option<AssetId>> {
+        if self.kind != ReuseKind::Forward {
+            return Ok(None);
+        }
+        let spelling_work = (key.len() as u64)
+            .checked_add(ImageId::PREFIX.len() as u64 + 1 + 2 * 36)
+            .ok_or_else(|| budget("inventory canonical image key work"))?;
+        b.work(spelling_work)?;
+        let mut uuid = [0u8; 36];
+        let canonical: &str = id.as_raw().as_uuid().hyphenated().encode_lower(&mut uuid);
+        if key.split_once(':') != Some((ImageId::PREFIX, canonical)) {
+            // Alternate UUID spellings retain the original decode path. This
+            // fixed stack buffer uses the same formatter as ImageId::Display.
+            return Ok(None);
+        }
+        let levels = u64::from(usize::BITS - self.prior.resolved_images.len().leading_zeros()) + 2;
+        let lookup_work = (size_of::<(ImageId, ResolvedImage)>() as u64)
+            .checked_add(64)
+            .and_then(|n| n.checked_mul(levels))
+            .and_then(|n| n.checked_add(size_of::<Image>() as u64))
+            .ok_or_else(|| budget("inventory retained owner lookup work"))?;
+        b.work(lookup_work)?;
+        let Some(found) = self.prior.resolved_images.get(&id) else {
+            return Ok(None);
+        };
+        if found.record.id != id {
+            return Ok(None);
+        }
+        let Some(actual) =
+            self.image_mappings
+                .exact_reference(&self.prior.images, current, key, b)?
+        else {
+            return Ok(None);
+        };
+        b.work((2 * size_of::<ObjectRef>()) as u64)?;
+        if actual != *reference {
+            return Ok(None);
+        }
+        Ok(Some(found.record.owner))
     }
     pub(super) fn new(
         before: &'a ValidatedState,
@@ -1377,6 +1428,10 @@ impl<S: AsyncStorage> Images<'_, S> {
         )?;
         b.stage(allocation.bytes)?;
         b.resident(allocation.bytes)?;
+        // Keep the old bounded formatting reservation, but allocate this
+        // immutable canonical key once with its authenticated source cause.
+        // Its String carrier is included in RetainedCause's fixed Arc charge.
+        metadata(128, b)?;
         metadata(size_of::<RetainedCause>() + 2 * size_of::<usize>(), b)?;
         let retained = Arc::new(RetainedCause {
             reference: stored.reference.clone(),
@@ -1384,6 +1439,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             action: Arc::new(action),
             owner,
             before,
+            before_key: before.to_string(),
             revision,
             before_root,
             full,
@@ -1446,11 +1502,10 @@ impl<S: AsyncStorage> Images<'_, S> {
         let Some(profile) = adapter.persistence_descriptor() else {
             return Ok(None);
         };
-        metadata(128, b)?;
-        let before_key = cause.before.to_string();
+        let before_key = cause.before_key.as_str();
         if !reuse
             .image_mappings
-            .matches(&prior.images, index, &before_key, b)?
+            .matches(&prior.images, index, before_key, b)?
         {
             return Ok(None);
         }
@@ -1606,11 +1661,29 @@ impl<S: AsyncStorage> Images<'_, S> {
             return Ok(None);
         };
         let reference = {
-            let key = super::super::warm_image_lookup::image_key(id, b)?;
+            // This key never crosses await or becomes an owning value. Keep
+            // image_key's original formatting work, but construct its exact
+            // bytes on the stack instead of allocating a temporary String.
+            const WIDTH: usize = ImageId::PREFIX.len() + 1 + 36;
+            let work = (WIDTH as u64)
+                .checked_mul(2)
+                .and_then(|n| n.checked_add(size_of::<String>() as u64 + 32))
+                .ok_or_else(|| budget("retained image stack key work"))?;
+            b.work(work)?;
+            let mut key = [0u8; WIDTH];
+            let prefix = ImageId::PREFIX.as_bytes();
+            key[..prefix.len()].copy_from_slice(prefix);
+            key[prefix.len()] = b':';
+            id.as_raw()
+                .as_uuid()
+                .hyphenated()
+                .encode_lower(&mut key[prefix.len() + 1..]);
+            let key = std::str::from_utf8(&key)
+                .map_err(|_| invalid("retained image canonical key encoding"))?;
             reuse
                 .image_mappings
-                .exact_reference(&prior.images, index, &key, b)?
-        }; // 受控临时key在后续refresh.await之前释放，不持有新String跨await。
+                .exact_reference(&prior.images, index, key, b)?
+        }; // No stack key or borrowed slice survives refresh.await.
         let Some(reference) = reference else {
             return Ok(None);
         };

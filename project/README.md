@@ -91,7 +91,18 @@ Image 索引和完整 Catalog；最终物理组装还要求 Catalog、Settings�
 遍历 key 与 canonical ImageId key 都绑定同一完整 ObjectRef、且本解析器已经完成
 该 Image 的解析时，借用已解析 record；仍鲜读同一对象并核长度、身份与 hash。
 非 canonical 别名指向其它 Ref、额外未解析声明及独立 `get_exact` 表均不获得此信用。
-canonical key 自身的分配照常预付，未命中继续原完整 decode／领域与 lineage 校验。
+这里仍为 owning canonical key 自身的分配预付费用；其余声明默认完整 decode 和校验。
+
+复用已验证记录时，还消除以下三处实际分配：
+
+- 普通 Forward 库存扫描只有完整 canonical key 和 prior／current ObjectRef 一致时，
+  才从 prior 取得 owner 导航。先按原顺序鲜读并核 hash，再执行原 get 的当前规则与
+  完整闭包验证，省去一次临时 Image decode；owner hint 本身不授予验证信用。
+- RetainedCause 创建时预付并保留不可变 before key，后续原 cause 校验借用同一 key。
+  key 分配和新增 String 载体照常收费，当前权限、材料鲜读与动作预算检查不变。
+- try_reuse_image 在 await 前用 48 字节栈缓冲构造完整 authorimage:UUID key。
+  原格式化 Work 和完整 Ref 查找保留，只删除不再分配的临时 String 的 Stage／Resident
+  预留；栈 key 不跨 await，也不改变之后的当前 profile 与鲜读检查。
 
 已解码的不可变 Image record 由 Arc 共享，原 Strings／Vecs 随记录移动，首次保留
 先按完整 Image 载体、Arc 控制块及既有 64 字节余量预付 Work／Stage／Resident。
@@ -121,7 +132,7 @@ Entry 的归档恢复和 SavedAbsent 原始来源验证也仅在实际分支创�
 [冷 future 门](src/reference_format/load_future_budget_tests.rs)。
 
 [冷开收敛 workflow](../.github/workflows/cold-open-convergence.yml)当前配置的定向回归
-列表下限为 118 项：SemanticName 3、Blueprint 40、Core 75。Core 包含四个独立的
+列表下限为 119 项：SemanticName 3、Blueprint 40、Core 76。Core 包含四个独立的
 Folders／AssetPaths／Settings 缺失与篡改冷开、非空 Archive 联合历史回放用例；每项
 先确认列表至少命中一项，再实际执行。另将真实 SavedAbsent typed 编辑的原 source
 证明、冷开与 SavedPresent tag 伪造拒绝放在同一现有测试中，独立要求至少命中一项。

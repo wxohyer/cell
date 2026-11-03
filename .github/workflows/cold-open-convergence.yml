@@ -255,7 +255,7 @@ jobs:
               --features memory-first-authoring --lib "$test_filter" -- --list \
               > "$CELL_COLD_EVIDENCE/$log_stem.list.log" 2> "$CELL_COLD_EVIDENCE/$log_stem.build.log"; then
               regression_status=1
-              continue
+              break
             fi
             test_count=$(python3 -c 'import pathlib,sys; print(sum(line.endswith(": test") for line in pathlib.Path(sys.argv[1]).read_text().splitlines()))' "$CELL_COLD_EVIDENCE/$log_stem.list.log")
             if [ "$test_count" -lt "$minimum_count" ]; then
@@ -300,7 +300,7 @@ jobs:
             'history::reference_pending_projection_tests::reference_resource_lifecycle_tests::integrated_frozen_birth_death_archive_joint_paths_checkpoint_preserve_cold'
             'history::reference_pending_projection_tests::reference_domain_full_tests::hot::absent_typed_keeps_real_witness_and_cannot_be_spoofed_into_saved_present_tag'
           )
-          minimum_counts=(6 2 4 10 10 30 1 1 6 1 1 1 1 1)
+          minimum_counts=(6 2 4 10 10 30 1 1 7 1 1 1 1 1)
           for index in "${!filters[@]}"; do
             test_filter="${filters[$index]}"
             log_stem="cold-regression-$index"
@@ -308,7 +308,7 @@ jobs:
               --features memory-first-authoring --lib "$test_filter" -- --list \
               > "$CELL_COLD_EVIDENCE/$log_stem.list.log" 2> "$CELL_COLD_EVIDENCE/$log_stem.build.log"; then
               regression_status=1
-              continue
+              break
             fi
             test_count=$(python3 -c 'import pathlib,sys; print(sum(line.endswith(": test") for line in pathlib.Path(sys.argv[1]).read_text().splitlines()))' "$CELL_COLD_EVIDENCE/$log_stem.list.log")
             if [ "$test_count" -lt "${minimum_counts[$index]}" ]; then

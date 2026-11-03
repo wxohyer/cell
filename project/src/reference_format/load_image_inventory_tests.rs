@@ -2,7 +2,10 @@
 //! resolver. No test pre-populates the resolved map or grants a byte proof.
 use super::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
-use cell_storage::{MemoryStorage, OperationContext, Storage};
+use cell_storage::{
+    ByteRange, MemoryStorage, OperationContext, Storage, StorageCapabilities, StorageError,
+    StorageMetadata, StorageMutation, StorageScheme, VirtualPath,
+};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 const SCHEMA: &str = "test.image-inventory.working";
@@ -75,6 +78,7 @@ impl crate::ProjectDomainWorkingState for Body {
 struct Adapter {
     opens: Arc<AtomicUsize>,
     denied: Arc<AtomicBool>,
+    max_body: Arc<AtomicUsize>,
 }
 impl ProjectDomainAdapter for Adapter {
     fn domain(&self) -> cell_semantics::SemanticName {
@@ -122,7 +126,7 @@ impl ProjectDomainAdapter for Adapter {
             working_schema: SCHEMA,
             delta_version: 1,
             operations: &[],
-            max_body_bytes: 64,
+            max_body_bytes: self.max_body.load(Ordering::SeqCst) as u64,
             max_delta_bytes: 64,
             max_paired_diff_bytes: 64,
         })
@@ -154,6 +158,7 @@ struct Fixture {
     slots: Vec<(ImageId, ObjectRef)>,
     opens: Arc<AtomicUsize>,
     denied: Arc<AtomicBool>,
+    max_body: Arc<AtomicUsize>,
 }
 impl Fixture {
     async fn new(count: usize) -> Self {
@@ -162,9 +167,11 @@ impl Fixture {
         let owner = ids.generate();
         let opens = Arc::new(AtomicUsize::new(0));
         let denied = Arc::new(AtomicBool::new(false));
+        let max_body = Arc::new(AtomicUsize::new(64));
         let domains: Vec<Arc<dyn ProjectDomainAdapter>> = vec![Arc::new(Adapter {
             opens: opens.clone(),
             denied: denied.clone(),
+            max_body: max_body.clone(),
         })];
         let codec = runtime::descriptor(domains[0].as_ref()).unwrap();
         let mut catalog = db::ResourceCatalog::new(project, "inventory fixture");
@@ -199,6 +206,7 @@ impl Fixture {
             slots: Vec::new(),
             opens,
             denied,
+            max_body,
         };
         for ordinal in 0..count {
             let id = ids.generate();
@@ -228,8 +236,11 @@ impl Fixture {
         }
     }
     fn images(&self) -> Images<'_, MemoryStorage> {
+        self.images_with_storage(&self.storage)
+    }
+    fn images_with_storage<'a, S: AsyncStorage>(&'a self, storage: &'a S) -> Images<'a, S> {
         Images {
-            storage: &self.storage,
+            storage,
             project: self.project,
             state: &self.state,
             domains: &self.domains,
@@ -250,6 +261,250 @@ impl Fixture {
             diff_source: None,
         }
     }
+
+    /// Build real CAS roots and run the unmodified cold state validator. In
+    /// particular, neither the resolved map nor its closure ledger is supplied
+    /// by this fixture: state() earns both from the stored Image and RawBody.
+    async fn validated_source(&mut self) -> ValidatedState {
+        let mut ids = SequenceIdGenerator::new(0x494d_4753_5000);
+        let revision = ids.generate();
+        let principal = cell_permission::PrincipalContext::new(ids.generate());
+        let at = self.state.catalog.updated_at;
+        self.state.catalog.revisions.insert(
+            revision,
+            db::AssetRevision {
+                id: revision,
+                asset_id: self.owner,
+                parent: None,
+                author: principal.principal(),
+                created_at: at,
+                message: "inventory source baseline".into(),
+                blobs: vec![db::BlobReference {
+                    role: "content".into(),
+                    blob: self.raw.digest,
+                    len: self.raw.length,
+                }],
+            },
+        );
+        self.state
+            .catalog
+            .assets
+            .get_mut(&self.owner)
+            .unwrap()
+            .current_revision = Some(revision);
+        let settings = db::ProjectSettings {
+            name: self.state.catalog.project_name.clone(),
+            author: String::new(),
+            description: String::new(),
+            version: String::new(),
+            icon: "cube".into(),
+            raytracing_enabled: false,
+            main: None,
+        };
+        self.state.catalog.project_metadata = Some(settings.metadata());
+        let mut b = Budget::cold();
+        let mut batch = ObjectBatch::default();
+        let catalog = batch
+            .put(self.project, Role::Catalog, &self.state.catalog, &mut b)
+            .unwrap();
+        let settings = batch
+            .put(self.project, Role::Settings, &settings, &mut b)
+            .unwrap();
+        let folders = batch
+            .put(
+                self.project,
+                Role::Folders,
+                &Folders { paths: Vec::new() },
+                &mut b,
+            )
+            .unwrap();
+        let archive = batch
+            .put(
+                self.project,
+                Role::ResourceArchive,
+                &ResourceArchive {
+                    entries: Vec::new(),
+                },
+                &mut b,
+            )
+            .unwrap();
+        let author = batch
+            .put(
+                self.project,
+                Role::AuthorOwner,
+                &AuthorOwner {
+                    pinned_content: Vec::new(),
+                    auxiliary: Vec::new(),
+                    owner: self.owner,
+                    image: self.slots[0].0,
+                    revision: 1,
+                },
+                &mut b,
+            )
+            .unwrap();
+        let saved = batch
+            .put(
+                self.project,
+                Role::SavedOwner,
+                &SavedOwner {
+                    author_revision: 1,
+                    owner: self.owner,
+                    image: self.slots[0].0,
+                    revision,
+                    updated_at: at,
+                },
+                &mut b,
+            )
+            .unwrap();
+        let author = Index::default()
+            .put(self.owner.to_string(), author, &mut b)
+            .unwrap()
+            .project(self.project, &mut batch, &mut b)
+            .unwrap();
+        let saved = Index::default()
+            .put(self.owner.to_string(), saved, &mut b)
+            .unwrap()
+            .project(self.project, &mut batch, &mut b)
+            .unwrap();
+        let publication = batch
+            .put(
+                self.project,
+                Role::PublishedCommit,
+                &PublishedCommit {
+                    archive: archive.clone(),
+                    folders: Some(folders.clone()),
+                    parent: None,
+                    publication_generation: 1,
+                    catalog: catalog.clone(),
+                    settings: settings.clone(),
+                    owners: saved.clone(),
+                    principal,
+                    at,
+                },
+                &mut b,
+            )
+            .unwrap();
+        let history = batch
+            .put(
+                self.project,
+                Role::HistoryRoot,
+                &HistoryRoot {
+                    undo: None,
+                    redo: None,
+                    undo_count: 0,
+                    redo_count: 0,
+                    charged_bytes: 0,
+                    publication_context: publication.clone(),
+                },
+                &mut b,
+            )
+            .unwrap();
+        let cursor = crate::ProjectEditCursor {
+            session: ids.generate(),
+            seq: 0,
+        };
+        let root = StateRoot {
+            selected_resource_catalog: catalog.clone(),
+            archive: archive.clone(),
+            selected_archive: archive,
+            folders: Some(folders.clone()),
+            selected_folders: Some(folders),
+            selected_settings: Some(settings.clone()),
+            expired_result_snapshots_through: 0,
+            author,
+            saved,
+            images: self
+                .index
+                .project(self.project, &mut batch, &mut b)
+                .unwrap(),
+            results: Index::default()
+                .project(self.project, &mut batch, &mut b)
+                .unwrap(),
+            history,
+            catalog,
+            settings,
+            cursor,
+            saved_through: cursor,
+        };
+        let reference = batch
+            .put(self.project, Role::StateRoot, &root, &mut b)
+            .unwrap();
+        batch.persist(&self.storage, &mut b).await.unwrap();
+        let source = state(
+            &self.storage,
+            self.project,
+            &reference,
+            &publication,
+            1,
+            &self.domains,
+            db::HistoryLimits::default(),
+            &mut Budget::cold(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(source.resolved_images.len(), self.slots.len());
+        assert!(source.history.iter_undo().next().is_none());
+        assert!(source.history.iter_redo().next().is_none());
+        for (id, reference) in &self.slots {
+            assert_eq!(
+                source.images.get(&id.to_string(), &mut b).unwrap(),
+                Some(reference)
+            );
+            assert_eq!(
+                source.resolved_images[id].body.materialize(64).unwrap(),
+                b"body"
+            );
+        }
+        source
+    }
+
+    fn forward_images<'a, S: AsyncStorage>(
+        &'a self,
+        source: &'a ValidatedState,
+        index: &'a Index,
+        storage: &'a S,
+    ) -> Images<'a, S> {
+        // Only the Forward context gate is exercised here. Its terminal is
+        // not consumed as a WAL proof. All borrowed records/roots/ledger facts
+        // come from the real state() above, never this navigation context.
+        let mut ids = SequenceIdGenerator::new(0x494d_4753_5001);
+        let frame = WalFrame {
+            save: None,
+            source: source.reference.clone(),
+            entry: None,
+            new_objects: Vec::new(),
+            epoch: source.root.cursor.session,
+            sequence: 1,
+            previous: None,
+            command_id: ids.generate(),
+            binding: BlobId::for_bytes(b"inventory Forward context"),
+            kind: WalKind::ResultOnly,
+            from: source.root.cursor,
+            to: source.root.cursor,
+            state: source.reference.clone(),
+            terminal: ObjectRef {
+                role: Role::TerminalResult,
+                version: VERSION,
+                project: self.project,
+                digest: BlobId::for_bytes(b"unused inventory context terminal"),
+                length: 0,
+            },
+        };
+        let mut images = self.images_with_storage(storage);
+        images.index = Some(index);
+        images.entry_reuse = entry_reuse::EntryReuse::new(
+            source,
+            &frame,
+            &source.root,
+            &source.publication,
+            source.generation,
+            &self.domains,
+            index,
+            &mut Budget::cold(),
+        )
+        .unwrap();
+        images
+    }
 }
 
 fn canonical_key_resident(id: ImageId) -> u64 {
@@ -262,6 +517,412 @@ fn scan_budget(resident: u64) -> Budget {
     Budget::cold()
         .take_allowance(100_000, 1 << 20, 1 << 24, 1 << 20, resident)
         .unwrap()
+}
+
+/// Observe the first physical scan read, before get can validate its current
+/// profile. Every byte operation delegates to the same real MemoryStorage.
+struct InventoryReads<'a> {
+    inner: &'a MemoryStorage,
+    target: VirtualPath,
+    target_checks: AtomicUsize,
+    target_reads: AtomicUsize,
+    narrow_on_first_read: bool,
+    max_body: &'a AtomicUsize,
+}
+impl<'a> InventoryReads<'a> {
+    fn new(f: &'a Fixture, reference: &ObjectRef, narrow: bool) -> Self {
+        Self {
+            inner: &f.storage,
+            target: crate::publication::resource_object_path(reference.digest).unwrap(),
+            target_checks: AtomicUsize::new(0),
+            target_reads: AtomicUsize::new(0),
+            narrow_on_first_read: narrow,
+            max_body: &f.max_body,
+        }
+    }
+    fn observe(&self, path: &VirtualPath) {
+        if path == &self.target
+            && self.target_reads.fetch_add(1, Ordering::SeqCst) == 0
+            && self.narrow_on_first_read
+        {
+            self.max_body.store(3, Ordering::SeqCst);
+        }
+    }
+}
+impl Storage for InventoryReads<'_> {
+    fn capabilities(
+        &self,
+        scheme: StorageScheme,
+    ) -> std::result::Result<StorageCapabilities, StorageError> {
+        self.inner.capabilities(scheme)
+    }
+    fn read(
+        &self,
+        path: &VirtualPath,
+        context: &OperationContext,
+    ) -> std::result::Result<Vec<u8>, StorageError> {
+        self.observe(path);
+        self.inner.read(path, context)
+    }
+    fn read_range(
+        &self,
+        path: &VirtualPath,
+        range: ByteRange,
+        context: &OperationContext,
+    ) -> std::result::Result<Vec<u8>, StorageError> {
+        self.observe(path);
+        self.inner.read_range(path, range, context)
+    }
+    fn write_atomic(
+        &self,
+        path: &VirtualPath,
+        bytes: &[u8],
+        context: &OperationContext,
+    ) -> std::result::Result<(), StorageError> {
+        self.inner.write_atomic(path, bytes, context)
+    }
+    fn apply_batch_atomic(
+        &self,
+        mutations: &[StorageMutation],
+        context: &OperationContext,
+    ) -> std::result::Result<(), StorageError> {
+        self.inner.apply_batch_atomic(mutations, context)
+    }
+    fn metadata(&self, path: &VirtualPath) -> std::result::Result<StorageMetadata, StorageError> {
+        if path == &self.target {
+            self.target_checks.fetch_add(1, Ordering::SeqCst);
+        }
+        self.inner.metadata(path)
+    }
+    fn list(&self, path: &VirtualPath) -> std::result::Result<Vec<StorageMetadata>, StorageError> {
+        self.inner.list(path)
+    }
+    fn copy(
+        &self,
+        from: &VirtualPath,
+        to: &VirtualPath,
+        context: &OperationContext,
+    ) -> std::result::Result<(), StorageError> {
+        self.inner.copy(from, to, context)
+    }
+    fn move_path(
+        &self,
+        from: &VirtualPath,
+        to: &VirtualPath,
+        context: &OperationContext,
+    ) -> std::result::Result<(), StorageError> {
+        self.inner.move_path(from, to, context)
+    }
+    fn remove(&self, path: &VirtualPath) -> std::result::Result<(), StorageError> {
+        self.inner.remove(path)
+    }
+    fn flush(&self, scheme: StorageScheme) -> std::result::Result<(), StorageError> {
+        self.inner.flush(scheme)
+    }
+    fn flush_parent(&self, path: &VirtualPath) -> std::result::Result<(), StorageError> {
+        self.inner.flush_parent(path)
+    }
+}
+
+// The previous declaration loop, retained solely as a measured control. Both
+// sides use today's real get, current validators and exact same verified prior.
+async fn original_inventory_scan<S: AsyncStorage>(
+    images: &mut Images<'_, S>,
+    key: &str,
+    reference: &ObjectRef,
+    catalog: &db::ResourceCatalog,
+    b: &mut Budget,
+) -> Result<()> {
+    let id: ImageId = key.parse().map_err(io)?;
+    let owner = {
+        let record: Image =
+            codec::read(images.storage, reference, images.project, Role::Image, b).await?;
+        require(
+            record.id == id
+                && (catalog.assets.contains_key(&record.owner)
+                    || catalog.retired_assets.contains_key(&record.owner)),
+            "image index identity/owner",
+        )?;
+        record.owner
+    };
+    images.get(id, owner, b).await?;
+    Ok(())
+}
+
+fn inventory_cost(before: BudgetAllowance, after: BudgetAllowance) -> BudgetAllowance {
+    BudgetAllowance {
+        visits: before.visits - after.visits,
+        logical_io: before.logical_io - after.logical_io,
+        work: before.work - after.work,
+        stage: before.stage - after.stage,
+        resident: before.resident - after.resident,
+    }
+}
+
+#[test]
+fn forward_inventory_hint_saves_real_decode_and_preserves_fresh_order_and_fallbacks() {
+    pollster::block_on(async {
+        let mut f = Fixture::new(3).await;
+        let source = f.validated_source().await;
+        let (id, reference) = &f.slots[1];
+        let key = id.to_string();
+        assert!(key.starts_with("authorimage:"));
+        assert_eq!(key.len(), 48);
+        assert_eq!(
+            key,
+            super::super::warm_image_lookup::image_key(*id, &mut Budget::cold()).unwrap()
+        );
+        let opens = f.opens.load(Ordering::SeqCst);
+
+        let legacy_reads = InventoryReads::new(&f, reference, false);
+        let mut legacy = f.forward_images(&source, &f.index, &legacy_reads);
+        assert!(legacy.entry_reuse.is_some());
+        assert!(legacy.resolved.is_empty());
+        let mut b = Budget::cold();
+        let start = b.remaining_allowance();
+        original_inventory_scan(&mut legacy, &key, reference, &f.state.catalog, &mut b)
+            .await
+            .unwrap();
+        let old = inventory_cost(start, b.remaining_allowance());
+        assert!(Arc::ptr_eq(
+            &legacy.resolved[id].record,
+            &source.resolved_images[id].record
+        ));
+
+        let fresh_reads = InventoryReads::new(&f, reference, false);
+        let mut current = f.forward_images(&source, &f.index, &fresh_reads);
+        assert!(current.resolved.is_empty());
+        assert_eq!(
+            current
+                .entry_reuse
+                .as_ref()
+                .unwrap()
+                .inventory_owner_hint(&f.index, &key, *id, reference, &mut Budget::cold())
+                .unwrap(),
+            Some(f.owner),
+            "the real prefixed key must hit; success through fallback is insufficient"
+        );
+        let mut b = Budget::cold();
+        let start = b.remaining_allowance();
+        current
+            .verify_declared_image(&key, reference, &f.state.catalog, &mut b)
+            .await
+            .unwrap();
+        let new = inventory_cost(start, b.remaining_allowance());
+        assert_eq!(old.resident - new.resident, reference.length);
+        assert_eq!(old.logical_io, new.logical_io);
+        assert!(old.logical_io >= 2 * reference.length + f.raw.length);
+        assert_eq!(
+            legacy_reads.target_reads.load(Ordering::SeqCst),
+            fresh_reads.target_reads.load(Ordering::SeqCst)
+        );
+        assert!(fresh_reads.target_reads.load(Ordering::SeqCst) >= 2);
+        assert!(Arc::ptr_eq(
+            &current.resolved[id].record,
+            &source.resolved_images[id].record
+        ));
+        assert!(
+            current.resolved[id]
+                .body
+                .ptr_eq(&source.resolved_images[id].body)
+        );
+        assert_eq!(f.opens.load(Ordering::SeqCst), opens);
+        println!(
+            "FORWARD_INVENTORY real_state_images={} old_resident={} hinted_resident={} saved_decode={} unchanged_fresh_io={} old_stage={} hinted_stage={}",
+            source.resolved_images.len(),
+            old.resident,
+            new.resident,
+            reference.length,
+            new.logical_io,
+            old.stage,
+            new.stage
+        );
+
+        // No source, a changed complete Ref, and a noncanonical same-ID alias
+        // retain the original decode path. The current canonical mapping is
+        // never replaced with an invented bare UUID to make the hint pass.
+        let mut batch = ObjectBatch::default();
+        let changed_record = f.full(*id, 2);
+        let changed = batch
+            .put(f.project, Role::Image, &changed_record, &mut Budget::cold())
+            .unwrap();
+        let changed_index = f
+            .index
+            .put(key.clone(), changed.clone(), &mut Budget::cold())
+            .unwrap();
+        let alias = key.replace('-', "");
+        assert_ne!(alias, key);
+        assert_eq!(alias.parse::<ImageId>().unwrap(), *id);
+        let alias_index = f
+            .index
+            .put(alias.clone(), reference.clone(), &mut Budget::cold())
+            .unwrap();
+        batch.persist(&f.storage, &mut Budget::cold()).await.unwrap();
+        for (name, index, scan_key, scan_ref) in [
+            ("no prior", &f.index, key.as_str(), reference),
+            ("changed complete Ref", &changed_index, key.as_str(), &changed),
+            ("same-ID alias", &alias_index, alias.as_str(), reference),
+        ] {
+            let make = || {
+                if name == "no prior" {
+                    f.images()
+                } else {
+                    f.forward_images(&source, index, &f.storage)
+                }
+            };
+            let mut original = make();
+            let mut actual = make();
+            if name == "same-ID alias" {
+                assert_eq!(
+                    actual
+                        .entry_reuse
+                        .as_ref()
+                        .unwrap()
+                        .inventory_owner_hint(index, scan_key, *id, scan_ref, &mut Budget::cold())
+                        .unwrap(),
+                    None
+                );
+            } else {
+                assert!(actual.entry_reuse.is_none(), "{name}");
+            }
+            let mut old_budget = Budget::cold();
+            let old_start = old_budget.remaining_allowance();
+            original_inventory_scan(
+                &mut original,
+                scan_key,
+                scan_ref,
+                &f.state.catalog,
+                &mut old_budget,
+            )
+            .await
+            .unwrap();
+            let old_cost = inventory_cost(old_start, old_budget.remaining_allowance());
+            let mut new_budget = Budget::cold();
+            let new_start = new_budget.remaining_allowance();
+            actual
+                .verify_declared_image(scan_key, scan_ref, &f.state.catalog, &mut new_budget)
+                .await
+                .unwrap();
+            let new_cost = inventory_cost(new_start, new_budget.remaining_allowance());
+            assert_eq!(old_cost.resident, new_cost.resident, "{name}");
+            assert_eq!(old_cost.logical_io, new_cost.logical_io, "{name}");
+            assert!(
+                new_cost.resident >= scan_ref.length,
+                "{name} must really decode"
+            );
+            assert_eq!(actual.resolved[id].body.materialize(64).unwrap(), b"body");
+            assert_eq!(
+                actual.resolved[id].record.author_revision,
+                if name == "changed complete Ref" { 2 } else { 0 }
+            );
+        }
+
+        for wrong_owner in [false, true] {
+            let mut bad = f.full(*id, 0);
+            if wrong_owner {
+                bad.owner = SequenceIdGenerator::new(0x494d_4753_5002).generate();
+            } else {
+                bad.id = f.slots[2].0;
+            }
+            let mut batch = ObjectBatch::default();
+            let bad_ref = batch
+                .put(f.project, Role::Image, &bad, &mut Budget::cold())
+                .unwrap();
+            let bad_alias = f
+                .index
+                .put(alias.clone(), bad_ref.clone(), &mut Budget::cold())
+                .unwrap();
+            batch.persist(&f.storage, &mut Budget::cold()).await.unwrap();
+            let mut actual = f.forward_images(&source, &bad_alias, &f.storage);
+            assert!(actual.entry_reuse.is_some());
+            let mut b = Budget::cold();
+            let start = b.remaining_allowance();
+            let error = actual
+                .verify_declared_image(&alias, &bad_ref, &f.state.catalog, &mut b)
+                .await
+                .unwrap_err();
+            assert!(
+                error.message.contains("image index identity/owner"),
+                "{error:?}"
+            );
+            assert!(start.resident - b.remaining_allowance().resident >= bad_ref.length);
+            assert!(actual.resolved.is_empty());
+        }
+
+        let path = crate::publication::resource_object_path(reference.digest).unwrap();
+        let original_bytes = f
+            .storage
+            .read(&path, &OperationContext::default())
+            .unwrap();
+        for corrupt in [false, true] {
+            let reads = InventoryReads::new(&f, reference, false);
+            let mut actual = f.forward_images(&source, &f.index, &reads);
+            assert_eq!(
+                actual
+                    .entry_reuse
+                    .as_ref()
+                    .unwrap()
+                    .inventory_owner_hint(&f.index, &key, *id, reference, &mut Budget::cold())
+                    .unwrap(),
+                Some(f.owner)
+            );
+            if corrupt {
+                let mut damaged = original_bytes.clone();
+                damaged[0] ^= 1;
+                assert_eq!(damaged.len(), original_bytes.len());
+                f.storage
+                    .write_atomic(&path, &damaged, &OperationContext::default())
+                    .unwrap();
+            } else {
+                f.storage.remove(&path).unwrap();
+            }
+            let failed = actual
+                .verify_declared_image(&key, reference, &f.state.catalog, &mut Budget::cold())
+                .await;
+            f.storage
+                .write_atomic(&path, &original_bytes, &OperationContext::default())
+                .unwrap();
+            let error = failed.unwrap_err();
+            if corrupt {
+                assert!(
+                    error.message.contains("CAS original byte identity"),
+                    "{error:?}"
+                );
+            }
+            assert_eq!(reads.target_checks.load(Ordering::SeqCst), 1);
+            assert_eq!(
+                reads.target_reads.load(Ordering::SeqCst),
+                usize::from(corrupt)
+            );
+            assert!(actual.resolved.is_empty());
+        }
+
+        let reads = InventoryReads::new(&f, reference, true);
+        let mut actual = f.forward_images(&source, &f.index, &reads);
+        assert_eq!(
+            actual
+                .entry_reuse
+                .as_ref()
+                .unwrap()
+                .inventory_owner_hint(&f.index, &key, *id, reference, &mut Budget::cold())
+                .unwrap(),
+            Some(f.owner)
+        );
+        let opens = f.opens.load(Ordering::SeqCst);
+        let failed = actual
+            .verify_declared_image(&key, reference, &f.state.catalog, &mut Budget::cold())
+            .await;
+        assert_eq!(f.max_body.load(Ordering::SeqCst), 3);
+        f.max_body.store(64, Ordering::SeqCst);
+        let error = failed.unwrap_err();
+        assert!(error.message.contains("domain full body budget"), "{error:?}");
+        assert_eq!(reads.target_reads.load(Ordering::SeqCst), 2);
+        assert_eq!(f.opens.load(Ordering::SeqCst), opens);
+        assert!(
+            actual.resolved.is_empty(),
+            "first scan read must precede current get validation"
+        );
+    });
 }
 
 #[test]

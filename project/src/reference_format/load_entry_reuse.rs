@@ -601,7 +601,8 @@ fn retain_closed_profiles<'a>(
 ) -> Result<Option<Vec<FrozenImageProfile<'a>>>> {
     let mut profiles: Vec<FrozenImageProfile<'a>> = Vec::new();
     for (id, image) in before.resolved_images.iter() {
-        b.work(size_of::<ResolvedImage>() as u64)?;
+        // The smaller map value still leads to one complete immutable record.
+        b.work((size_of::<ResolvedImage>() + size_of::<Image>()) as u64)?;
         if !closed_frozen_image(image) {
             continue;
         }
@@ -959,6 +960,7 @@ impl<'a> EntryReuse<'a> {
         let Some(image) = self.prior.resolved_images.get(&id) else {
             return Ok(None);
         };
+        b.work(size_of::<Image>() as u64)?;
         if image.record.id != id || image.record.owner != owner || !closed_frozen_image(image) {
             return Ok(None);
         }
@@ -1667,27 +1669,11 @@ impl<S: AsyncStorage> Images<'_, S> {
         {
             return Ok(None);
         }
-        let Image {
-            pinned_content: _,
-            auxiliary: _,
-            id: _,
-            owner: _,
-            codec,
-            author_revision: _,
-            representation: _,
-        } = &found.record;
-        let CodecIdentity {
-            domain,
-            canonical_codec,
-            working_schema,
-            canonical_version: _,
-            delta_version: _,
-        } = codec;
-        let strings = [domain, canonical_codec, working_schema]
-            .iter()
-            .try_fold(0usize, |a, s| a.checked_add(s.len() + 32))
-            .ok_or_else(|| budget("retained image record clone"))?;
-        metadata(size_of::<ResolvedImage>() + strings, b)?;
+        // The immutable record already owns its prepaid Arc allocation. Only
+        // this resolver's wrapper and new map slots are created here; no codec
+        // String or blob Vec is cloned. Exact Ref/current rules/fresh closure
+        // validation above still precedes sharing any metadata or typed root.
+        metadata(size_of::<ResolvedImage>(), b)?;
         reserve_reuse_tree_insert::<ImageId, ResolvedImage>(self.resolved.len(), b)?;
         #[cfg(test)]
         match reuse.kind {

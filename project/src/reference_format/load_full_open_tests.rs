@@ -191,18 +191,22 @@ impl Fixture {
         let id = SequenceIdGenerator::new(0x0f012).generate();
         let body = ProjectDocumentBytes::with_baseline(Arc::new(Body), b"body".to_vec());
         let found = ResolvedImage {
-            record: Image {
-                pinned_content: Vec::new(),
-                auxiliary: Vec::new(),
-                id,
-                owner: self.owner,
-                author_revision: 1,
-                codec: self.codec.clone(),
-                representation: Representation::Full {
-                    body: self.raw.clone(),
-                    semantic_digest: self.raw.digest,
+            record: image_record::retain(
+                Image {
+                    pinned_content: Vec::new(),
+                    auxiliary: Vec::new(),
+                    id,
+                    owner: self.owner,
+                    author_revision: 1,
+                    codec: self.codec.clone(),
+                    representation: Representation::Full {
+                        body: self.raw.clone(),
+                        semantic_digest: self.raw.digest,
+                    },
                 },
-            },
+                &mut Budget::cold(),
+            )
+            .unwrap(),
             body,
             canonical_len: Some(4),
             opened_by: Some(self.domains[0].clone()),

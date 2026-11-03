@@ -335,24 +335,28 @@ impl ProjectDomainAdapter for ExactProfileAdapter {
 }
 fn exact_profile_fixture() -> (ExactImageProfile, ResolvedImage) {
     let body = r(Role::RawBody, b"body");
-    let record = Image {
-        pinned_content: Vec::new(),
-        auxiliary: Vec::new(),
-        id: ImageId::from_raw(id(21)),
-        owner: AssetId::from_raw(id(22)),
-        author_revision: 3,
-        codec: CodecIdentity {
-            domain: "test.reuse".into(),
-            canonical_codec: "profile.codec".into(),
-            canonical_version: 1,
-            working_schema: "profile.working".into(),
-            delta_version: 1,
+    let record = image_record::retain(
+        Image {
+            pinned_content: Vec::new(),
+            auxiliary: Vec::new(),
+            id: ImageId::from_raw(id(21)),
+            owner: AssetId::from_raw(id(22)),
+            author_revision: 3,
+            codec: CodecIdentity {
+                domain: "test.reuse".into(),
+                canonical_codec: "profile.codec".into(),
+                canonical_version: 1,
+                working_schema: "profile.working".into(),
+                delta_version: 1,
+            },
+            representation: Representation::Full {
+                semantic_digest: body.digest,
+                body,
+            },
         },
-        representation: Representation::Full {
-            semantic_digest: body.digest,
-            body,
-        },
-    };
+        &mut Budget::cold(),
+    )
+    .unwrap();
     let current = ResolvedImage {
         record: record.clone(),
         body: Vec::<u8>::new().into(),
@@ -373,6 +377,7 @@ fn exact_profile_fixture() -> (ExactImageProfile, ResolvedImage) {
 #[test]
 fn exact_profile_metadata_keeps_full_reference_and_current_image_identity() {
     let (base, current) = exact_profile_fixture();
+    assert!(Arc::ptr_eq(&base.record, &current.record));
     let adapter = ExactProfileAdapter {
         body: 64,
         delta: 64,
@@ -386,11 +391,14 @@ fn exact_profile_metadata_keeps_full_reference_and_current_image_identity() {
             0 => exact.reference.project = db::ProjectId::from_raw(id(23)),
             1 => exact.reference.role = Role::RawBody,
             2 => exact.reference.version += 1,
-            3 => exact.record.id = ImageId::from_raw(id(23)),
-            4 => exact.record.owner = AssetId::from_raw(id(23)),
-            5 => exact.record.author_revision += 1,
-            6 => exact.record.codec.working_schema.push_str(".changed"),
+            3 => Arc::make_mut(&mut exact.record).id = ImageId::from_raw(id(23)),
+            4 => Arc::make_mut(&mut exact.record).owner = AssetId::from_raw(id(23)),
+            5 => Arc::make_mut(&mut exact.record).author_revision += 1,
+            6 => Arc::make_mut(&mut exact.record).codec.working_schema.push_str(".changed"),
             _ => unreachable!(),
+        }
+        if field >= 3 {
+            assert!(!Arc::ptr_eq(&exact.record, &current.record));
         }
         assert!(
             !current_exact_profile(project(), &exact, &current, &adapter, &mut Budget::cold())
@@ -431,14 +439,16 @@ fn exact_profile_metadata_rechecks_current_body_canonical_raw_and_delta_limits()
     exact.canonical_len = Some(33);
     assert!(!allowed(&exact, &adapter));
     exact.canonical_len = Some(32);
-    let Representation::Full { body, .. } = &mut exact.record.representation else {
+    let Representation::Full { body, .. } =
+        &mut Arc::make_mut(&mut exact.record).representation
+    else {
         unreachable!()
     };
     body.length = 33;
     assert!(!allowed(&exact, &adapter));
     let mut delta = r(Role::Delta, b"delta");
     delta.length = 1032;
-    exact.record.representation = Representation::Delta {
+    Arc::make_mut(&mut exact.record).representation = Representation::Delta {
         base: ImageId::from_raw(id(24)),
         delta,
         reverse: false,

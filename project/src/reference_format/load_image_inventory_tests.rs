@@ -265,12 +265,141 @@ fn scan_budget(resident: u64) -> Budget {
 }
 
 #[test]
+fn shared_image_record_charges_all_axes_and_moves_existing_payload_without_deep_clone() {
+    pollster::block_on(async {
+        let f = Fixture::new(1).await;
+        let record = || {
+            let mut value = f.full(f.slots[0].0, 1);
+            value.pinned_content.push(db::BlobReference {
+                role: "dependency.body".into(),
+                blob: f.raw.digest,
+                len: f.raw.length,
+            });
+            value.auxiliary.push(db::BlobReference {
+                role: "sidecar".into(),
+                blob: f.raw.digest,
+                len: f.raw.length,
+            });
+            value
+        };
+        // Retain owns an already decoded record. Record construction and the
+        // independent byte oracle are outside its fixed-carrier budget window.
+        let owned = record();
+        let expected = serde_json::to_vec(&owned).unwrap();
+        let strings = [
+            owned.codec.domain.as_ptr(),
+            owned.codec.canonical_codec.as_ptr(),
+            owned.codec.working_schema.as_ptr(),
+            owned.pinned_content[0].role.as_ptr(),
+            owned.auxiliary[0].role.as_ptr(),
+        ];
+        let vectors = [owned.pinned_content.as_ptr(), owned.auxiliary.as_ptr()];
+        let capacities = [owned.pinned_content.capacity(), owned.auxiliary.capacity()];
+        let mut b = Budget::cold();
+        let before = b.remaining_allowance();
+        let shared = image_record::retain(owned, &mut b).unwrap();
+        let after = b.remaining_allowance();
+        let charge = before.resident - after.resident;
+        assert!(
+            charge
+                >= (std::mem::size_of::<Image>() + 2 * std::mem::size_of::<usize>() + 64) as u64,
+            "the first Arc pays its Image carrier, control counters and original guard"
+        );
+        assert_eq!(before.work - after.work, charge);
+        assert_eq!(before.stage - after.stage, charge);
+        assert_eq!(before.visits, after.visits);
+        assert_eq!(before.logical_io, after.logical_io);
+        assert_eq!(Arc::strong_count(&shared), 1);
+        assert_eq!(serde_json::to_vec(shared.as_ref()).unwrap(), expected);
+        assert_eq!(
+            [
+                shared.codec.domain.as_ptr(),
+                shared.codec.canonical_codec.as_ptr(),
+                shared.codec.working_schema.as_ptr(),
+                shared.pinned_content[0].role.as_ptr(),
+                shared.auxiliary[0].role.as_ptr(),
+            ],
+            strings,
+            "moving into the paid Arc preserves all existing String buffers"
+        );
+        assert_eq!(
+            [shared.pinned_content.as_ptr(), shared.auxiliary.as_ptr()],
+            vectors,
+            "moving the record does not deep-clone either Vec"
+        );
+        assert_eq!(
+            [shared.pinned_content.capacity(), shared.auxiliary.capacity()],
+            capacities
+        );
+
+        // Exercise the actual budget failures and their existing charge order.
+        // This is not an allocator event counter: the separate source review
+        // verifies that retain calls Arc::new only after all three charges.
+        for axis in 0..3 {
+            let owned = record();
+            let mut available = [charge; 3];
+            available[axis] -= 1;
+            let mut limited = Budget::cold()
+                .take_allowance(7, 11, available[0], available[1], available[2])
+                .unwrap();
+            let error = image_record::retain(owned, &mut limited).unwrap_err();
+            assert_eq!(error.code, crate::ProjectErrorCode::BudgetExceeded);
+            let expected = ["object pass work", "staging", "decoded resident"][axis];
+            assert!(
+                error.message.contains(expected),
+                "axis {axis}: {error:?}"
+            );
+            let left = limited.remaining_allowance();
+            let actual = [left.work, left.stage, left.resident];
+            for index in 0..3 {
+                assert_eq!(actual[index], if index < axis { 0 } else { available[index] });
+            }
+            assert_eq!((left.visits, left.logical_io), (7, 11));
+        }
+        let owned = record();
+        let mut exact = Budget::cold()
+            .take_allowance(7, 11, charge, charge, charge)
+            .unwrap();
+        let retained = image_record::retain(owned, &mut exact).unwrap();
+        assert_eq!(serde_json::to_vec(retained.as_ref()).unwrap(), expected);
+        let left = exact.remaining_allowance();
+        assert_eq!((left.work, left.stage, left.resident), (0, 0, 0));
+        assert_eq!((left.visits, left.logical_io), (7, 11));
+        println!(
+            "IMAGE_RECORD_RETAIN paid_work={charge} paid_stage={charge} paid_resident={charge} moved_strings=5 moved_vectors=2"
+        );
+    });
+}
+
+#[test]
 fn current_resolved_inventory_keeps_fresh_io_and_eliminates_exact_repeated_decode_charge() {
     pollster::block_on(async {
         let f = Fixture::new(16).await;
         let mut images = f.images();
         for (id, _) in &f.slots {
-            images.get(*id, f.owner, &mut Budget::cold()).await.unwrap();
+            let opened = images.get(*id, f.owner, &mut Budget::cold()).await.unwrap();
+            assert!(Arc::ptr_eq(&opened.record, &images.resolved[id].record));
+            let mut cached_budget = Budget::cold().take_allowance(0, 0, 0, 0, 0).unwrap();
+            let cached = images.get(*id, f.owner, &mut cached_budget).await.unwrap();
+            assert!(Arc::ptr_eq(&opened.record, &cached.record));
+            assert_eq!(
+                opened.record.codec.domain.as_ptr(),
+                cached.record.codec.domain.as_ptr()
+            );
+            assert_eq!(
+                opened.record.codec.canonical_codec.as_ptr(),
+                cached.record.codec.canonical_codec.as_ptr()
+            );
+            assert_eq!(
+                opened.record.codec.working_schema.as_ptr(),
+                cached.record.codec.working_schema.as_ptr()
+            );
+            let left = cached_budget.remaining_allowance();
+            assert_eq!(
+                (left.visits, left.logical_io, left.work, left.stage, left.resident),
+                (0, 0, 0, 0, 0),
+                "actual cached get returns the shared record without new budget charges"
+            );
         }
         assert_eq!(f.opens.load(Ordering::SeqCst), f.slots.len());
         let mut legacy = Budget::cold();
@@ -282,7 +411,7 @@ fn current_resolved_inventory_keeps_fresh_io_and_eliminates_exact_repeated_decod
                     .unwrap();
             assert_eq!(
                 serde_json::to_vec(&record).unwrap(),
-                serde_json::to_vec(&images.resolved[id].record).unwrap()
+                serde_json::to_vec(images.resolved[id].record.as_ref()).unwrap()
             );
             images.get(*id, record.owner, &mut legacy).await.unwrap();
         }
@@ -305,11 +434,13 @@ fn current_resolved_inventory_keeps_fresh_io_and_eliminates_exact_repeated_decod
         let before = borrowed.remaining_allowance();
         for (id, reference) in &f.slots {
             let identity = images.resolved[id].body.root_identity();
+            let record = images.resolved[id].record.clone();
             images
                 .verify_declared_image(&id.to_string(), reference, &f.state.catalog, &mut borrowed)
                 .await
                 .unwrap();
             assert_eq!(images.resolved[id].body.root_identity(), identity);
+            assert!(Arc::ptr_eq(&record, &images.resolved[id].record));
         }
         let after = borrowed.remaining_allowance();
         assert_eq!(before.resident, keys);
@@ -625,10 +756,20 @@ fn exact_delta_alias_never_substitutes_for_current_full_declaration_or_its_fresh
             .await
             .unwrap();
         assert!(matches!(
-            historical.record.representation,
+            &historical.record.representation,
             Representation::Delta { .. }
         ));
         assert!(images.exact.contains_key(&exact.digest));
+        assert!(Arc::ptr_eq(
+            &historical.record,
+            &images.exact[&exact.digest].1.record
+        ));
+        assert!(!Arc::ptr_eq(&historical.record, &images.resolved[id].record));
+        let repeated = images
+            .get_exact(&exact, *id, f.owner, &mut Budget::cold())
+            .await
+            .unwrap();
+        assert!(Arc::ptr_eq(&historical.record, &repeated.record));
         assert!(matches!(
             &images.resolved[id].record.representation,
             Representation::Full { .. }

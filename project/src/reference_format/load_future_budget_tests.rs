@@ -258,6 +258,8 @@ fn actual_native_entry_future_separates_domain_full_state() {
     println!("actual Native verify_resource_source child Future plus Pin<Box>: {source} bytes");
     println!("actual Native read_folders child Future plus Pin<Box>: {folders} bytes");
     for (name, bytes) in [
+        ("Image", size_of::<super::Image>()),
+        ("ResolvedImage", size_of::<super::ResolvedImage>()),
         ("Effect", size_of::<super::Effect>()),
         ("Entry", size_of::<super::Entry>()),
         ("RequestData", size_of::<super::RequestData>()),

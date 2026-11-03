@@ -87,11 +87,18 @@ Image 索引和完整 Catalog；最终物理组装还要求 Catalog、Settings�
 这只省去同一 Full／Delta 已验证结果的重复构造；不继承 coverage、改变 Cold 总预算、
 清除历史，或扩大单 resolver 的 Delta 证明范围。
 
-单个冷恢复解析器还避免三类实际重复分配。Image 库存扫描只在当前不可变 Index 的
+单个冷恢复解析器还避免实际重复分配。Image 库存扫描只在当前不可变 Index 的
 遍历 key 与 canonical ImageId key 都绑定同一完整 ObjectRef、且本解析器已经完成
 该 Image 的解析时，借用已解析 record；仍鲜读同一对象并核长度、身份与 hash。
 非 canonical 别名指向其它 Ref、额外未解析声明及独立 `get_exact` 表均不获得此信用。
 canonical key 自身的分配照常预付，未命中继续原完整 decode／领域与 lineage 校验。
+
+已解码的不可变 Image record 由 Arc 共享，原 Strings／Vecs 随记录移动，首次保留
+先按完整 Image 载体、Arc 控制块及既有 64 字节余量预付 Work／Stage／Resident。
+需要 owning Image 或 WorkingCopy domain String 的边界仍单独预付真实深复制费用。
+共享 record 不包含 typed body 或 resolver 的验证证明；鲜读、完整 Ref、当前领域规则
+及权限校验不变，exact profile 也不因此延长 body 生命周期。实现见
+[Image record 所有权](src/reference_format/load_image_record.rs)。
 
 Saved 内容仍执行原 revision／auxiliary／codec／当前 profile 绑定并鲜读 RawBody。
 只有当前 Full 的完整正文 Ref 相同、已有不可变 baseline 已物化，且预付比较后实际
@@ -114,7 +121,7 @@ Entry 的归档恢复和 SavedAbsent 原始来源验证也仅在实际分支创�
 [冷 future 门](src/reference_format/load_future_budget_tests.rs)。
 
 [冷开收敛 workflow](../.github/workflows/cold-open-convergence.yml)当前配置的定向回归
-列表下限为 117 项：SemanticName 3、Blueprint 40、Core 74。Core 包含四个独立的
+列表下限为 118 项：SemanticName 3、Blueprint 40、Core 75。Core 包含四个独立的
 Folders／AssetPaths／Settings 缺失与篡改冷开、非空 Archive 联合历史回放用例；每项
 先确认列表至少命中一项，再实际执行。另将真实 SavedAbsent typed 编辑的原 source
 证明、冷开与 SavedPresent tag 伪造拒绝放在同一现有测试中，独立要求至少命中一项。

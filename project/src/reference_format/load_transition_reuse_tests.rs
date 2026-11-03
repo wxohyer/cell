@@ -199,24 +199,28 @@ impl Fixture {
             )
             .unwrap();
         let source = ResolvedImage {
-            record: Image {
-                pinned_content: Vec::new(),
-                auxiliary: Vec::new(),
-                id: before,
-                owner,
-                author_revision: 0,
-                codec: codec.clone(),
-                representation: Representation::Full {
-                    body: ObjectRef {
-                        role: Role::RawBody,
-                        version: VERSION,
-                        project,
-                        digest: BlobId::for_bytes(b"0"),
-                        length: 1,
+            record: image_record::retain(
+                Image {
+                    pinned_content: Vec::new(),
+                    auxiliary: Vec::new(),
+                    id: before,
+                    owner,
+                    author_revision: 0,
+                    codec: codec.clone(),
+                    representation: Representation::Full {
+                        body: ObjectRef {
+                            role: Role::RawBody,
+                            version: VERSION,
+                            project,
+                            digest: BlobId::for_bytes(b"0"),
+                            length: 1,
+                        },
+                        semantic_digest: BlobId::for_bytes(b"0"),
                     },
-                    semantic_digest: BlobId::for_bytes(b"0"),
                 },
-            },
+                &mut b,
+            )
+            .unwrap(),
             body: ProjectDocumentBytes::from_working_state(source_root.clone()),
             canonical_len: Some(1),
             opened_by: None,
@@ -247,7 +251,7 @@ impl Fixture {
         )
         .unwrap();
         let result = ResolvedImage {
-            record,
+            record: image_record::retain(record, &mut b).unwrap(),
             body: ProjectDocumentBytes::from_working_state(result_root),
             canonical_len: None,
             opened_by: None,
@@ -338,27 +342,27 @@ fn changed_root_owner_image_revision_codec_or_direction_cannot_use_proof() {
             2 => {
                 let changed = ids.generate();
                 assert_ne!(changed, source.record.owner);
-                source.record.owner = changed;
+                Arc::make_mut(&mut source.record).owner = changed;
             }
             3 => {
                 let changed = ids.generate();
                 assert_ne!(changed, result.record.owner);
-                result.record.owner = changed;
+                Arc::make_mut(&mut result.record).owner = changed;
             }
             4 => {
                 let changed = ids.generate();
                 assert_ne!(changed, source.record.id);
-                source.record.id = changed;
+                Arc::make_mut(&mut source.record).id = changed;
             }
             5 => {
                 let changed = ids.generate();
                 assert_ne!(changed, result.record.id);
-                result.record.id = changed;
+                Arc::make_mut(&mut result.record).id = changed;
             }
-            6 => source.record.author_revision += 1,
-            7 => result.record.author_revision += 1,
-            8 => result.record.codec.delta_version += 1,
-            _ => match &mut result.record.representation {
+            6 => Arc::make_mut(&mut source.record).author_revision += 1,
+            7 => Arc::make_mut(&mut result.record).author_revision += 1,
+            8 => Arc::make_mut(&mut result.record).codec.delta_version += 1,
+            _ => match &mut Arc::make_mut(&mut result.record).representation {
                 Representation::Delta { reverse, .. } => *reverse = true,
                 _ => unreachable!(),
             },
@@ -372,7 +376,9 @@ fn complete_delta_reference_and_full_endpoint_remain_independent() {
     let f = Fixture::new();
     for field in 0..6 {
         let mut result = f.result.clone();
-        let Representation::Delta { base, delta, .. } = &mut result.record.representation else {
+        let Representation::Delta { base, delta, .. } =
+            &mut Arc::make_mut(&mut result.record).representation
+        else {
             unreachable!()
         };
         let mut ids = SequenceIdGenerator::new(0x0d417b);
@@ -398,7 +404,7 @@ fn complete_delta_reference_and_full_endpoint_remain_independent() {
         );
     }
     let mut result = f.result.clone();
-    result.record.representation = f.source.record.representation.clone();
+    Arc::make_mut(&mut result.record).representation = f.source.record.representation.clone();
     assert!(
         !f.matches(&f.source, &result),
         "Full must keep independent canonical validation"
@@ -420,6 +426,11 @@ fn another_resolver_cannot_consume_proof_even_with_identical_shared_roots() {
     )
     .unwrap();
     assert!(other_proof.is_some());
+    let mut other = f.result.clone();
+    assert!(Arc::ptr_eq(&other.record, &f.result.record));
+    other.transition_proof = other_proof;
+    assert!(!f.matches(&f.source, &other));
+    assert!(f.matches(&f.source, &f.result));
     for (scope, local) in [
         (None, true),
         (other_scope.as_ref(), true),

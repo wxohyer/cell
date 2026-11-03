@@ -12,6 +12,8 @@ mod domain_full;
 mod entry_reuse;
 #[path = "load_full_open.rs"]
 mod full_open;
+#[path = "load_image_record.rs"]
+mod image_record;
 #[path = "load_saved_baseline.rs"]
 mod saved_baseline;
 #[path = "load_transition_reuse.rs"]
@@ -59,7 +61,7 @@ fn exact_context(
 
 #[derive(Clone)]
 struct ResolvedImage {
-    record: Image,
+    record: Arc<Image>,
     body: ProjectDocumentBytes,
     canonical_len: Option<u64>,
     opened_by: Option<Arc<dyn ProjectDomainAdapter>>,
@@ -68,7 +70,7 @@ struct ResolvedImage {
 // 只留已完整验证exact表示的opening元数据；不延长独立typed payload生命周期。
 struct ExactImageProfile {
     reference: ObjectRef,
-    record: Image,
+    record: Arc<Image>,
     body_upper: u64,
     canonical_len: Option<u64>,
 }
@@ -364,7 +366,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         )?;
         self.ledger.ledger_explicit_image_object(reference, &record);
         let found = ResolvedImage {
-            record,
+            record: image_record::retain(record, b)?,
             body,
             canonical_len: Some(old.len() as u64),
             opened_by: None,
@@ -719,7 +721,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                         b,
                     )? {
                         let found = ResolvedImage {
-                            record: image,
+                            record: image_record::retain(image, b)?,
                             body: body_value,
                             canonical_len: Some(canonical_len),
                             opened_by: Some(adapter.clone()),
@@ -775,7 +777,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                         None
                     };
                     let found = ResolvedImage {
-                        record: image,
+                        record: image_record::retain(image, b)?,
                         body: body_value,
                         canonical_len: Some(canonical_len),
                         opened_by,
@@ -855,7 +857,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             self.resolved.insert(
                 id,
                 ResolvedImage {
-                    record: image,
+                    record: image_record::retain(image, b)?,
                     body: ProjectDocumentBytes::from_working_state(next),
                     canonical_len: None,
                     opened_by: None,
@@ -969,7 +971,7 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
                         capture.request,
                         source.clone(),
                         header.catalog.clone(),
-                        found.record,
+                        image_record::clone_owned(found.record.as_ref(), b)?,
                         roots,
                         closure,
                     ),
@@ -2395,7 +2397,7 @@ async fn state_with_prior<S: AsyncStorage>(
         author_state.working_copies.insert(
             owner,
             crate::ProjectWorkingCopy {
-                domain: image.record.codec.domain,
+                domain: image_record::copy_domain(image.record.as_ref(), b)?,
                 revision: slot.revision,
                 bytes: image.body,
                 dirty: selections
@@ -5174,7 +5176,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                 source_state.working_copies.insert(
                     *owner,
                     crate::ProjectWorkingCopy {
-                        domain: image.record.codec.domain.clone(),
+                        domain: image_record::copy_domain(image.record.as_ref(), b)?,
                         revision: slot.revision,
                         bytes: image.body.clone(),
                         dirty: tables

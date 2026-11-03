@@ -46,7 +46,7 @@ async fn saved_fixture() -> (Fixture, SavedOwner) {
         .unwrap();
     assert_eq!(raw, f.raw);
     let reference = batch
-        .put(f.project, Role::Image, &record, &mut Budget::cold())
+        .put(f.project, Role::Image, record.as_ref(), &mut Budget::cold())
         .unwrap();
     f.index = f
         .index
@@ -193,7 +193,7 @@ fn saved_baseline_requires_full_reference_and_cannot_fall_back_after_borrow_admi
     assert!(!unmaterialized.body.is_materialized());
 
     let mut delta = image.clone();
-    delta.record.representation = Representation::Delta {
+    Arc::make_mut(&mut delta.record).representation = Representation::Delta {
         base: image.record.id,
         delta: ObjectRef {
             role: Role::Delta,
@@ -332,13 +332,8 @@ fn saved_content_preserves_revision_auxiliary_codec_and_current_profile_checks()
             };
             let mut images = f.images();
             if case == 2 {
-                images
-                    .resolved
-                    .get_mut(&selection.image)
-                    .unwrap()
-                    .record
-                    .codec
-                    .delta_version += 1;
+                let image = images.resolved.get_mut(&selection.image).unwrap();
+                Arc::make_mut(&mut image.record).codec.delta_version += 1;
             }
             let error = images
                 .saved_content(&selection, &mut Budget::cold())

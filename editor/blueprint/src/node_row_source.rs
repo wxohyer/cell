@@ -2110,6 +2110,95 @@ mod tests {
     use super::*;
     use crate::{BlueprintNodeRegistry, NodeTemplate};
     use actions::{ActionSchemaFlavor, SchemaMapLayout};
+
+    #[inline(never)]
+    fn behavior_source_for_preparation() -> ActionSchemaSource<'static> {
+        actions::current_source(ActionSchemaFlavor::Behavior)
+    }
+    #[inline(never)]
+    fn behavior_source_for_measurement() -> ActionSchemaSource<'static> {
+        actions::current_source(ActionSchemaFlavor::Behavior)
+    }
+
+    #[test]
+    fn prepared_current_schema_accepts_independent_source_calls_for_real_row_measurement() {
+        let prepared = prepare_row_schema(
+            behavior_source_for_preparation(),
+            &layout,
+            |_| Ok::<_, ()>(()),
+        )
+        .unwrap();
+        let registry = BlueprintNodeRegistry::new();
+        let node = NodeData::new(NodeId::from_raw(id(43)), NodeTemplate::Float);
+        for _ in 0..8 {
+            let actions = behavior_source_for_measurement();
+            let source = make_source(
+                &node,
+                registry.definition(node.template),
+                &actions,
+                [0.; 4],
+                json_count(&node).unwrap(),
+            );
+            RowSchemaUpper::measure(&source, &prepared, &layout, |_| Ok::<_, ()>(()))
+                .expect("the same immutable current schema must retain its source identity");
+        }
+    }
+
+    #[test]
+    fn prepared_current_schema_still_rejects_changed_identity_groups_and_contents() {
+        let actions = behavior_source_for_preparation();
+        let prepared = prepare_row_schema(actions, &layout, |_| Ok::<_, ()>(())).unwrap();
+        let rejects = |source: &ActionSchemaSource<'_>| {
+            assert!(matches!(
+                prepared.check(source, &mut |_| Ok::<_, ()>(())),
+                Err(RowBuildError::Source("row action schema source changed"))
+            ));
+        };
+        for field in 0..6 {
+            let mut changed = actions;
+            match field {
+                0 => changed.identity.namespace = "different.source",
+                1 => changed.identity.generation += 1,
+                2 => changed.identity.schema += 1,
+                3 => changed.identity.rules += 1,
+                4 => changed.flavor = ActionSchemaFlavor::CurrentProject,
+                _ => changed.domain = "different.domain",
+            }
+            rejects(&changed);
+        }
+        let mut groups: Vec<&[actions::OperationSource<'_>]> = actions.segments.to_vec();
+        groups.pop();
+        rejects(&ActionSchemaSource {
+            segments: &groups,
+            ..actions
+        });
+        let mut groups: Vec<&[actions::OperationSource<'_>]> = actions.segments.to_vec();
+        groups.swap(0, 1);
+        rejects(&ActionSchemaSource {
+            segments: &groups,
+            ..actions
+        });
+
+        // Even identical data in unrelated storage is not the prepared source.
+        // A same-generation replacement must not inherit the old measurements.
+        let mut copied = actions.segments[0].to_vec();
+        {
+            let mut groups: Vec<&[actions::OperationSource<'_>]> = actions.segments.to_vec();
+            groups[0] = &copied;
+            rejects(&ActionSchemaSource {
+                segments: &groups,
+                ..actions
+            });
+        }
+        copied[0].action.label = "changed action contents";
+        let mut groups: Vec<&[actions::OperationSource<'_>]> = actions.segments.to_vec();
+        groups[0] = &copied;
+        rejects(&ActionSchemaSource {
+            segments: &groups,
+            ..actions
+        });
+    }
+
     fn id(byte: u8) -> CellId {
         CellId::from_bytes([byte; 16]).unwrap()
     }
@@ -3057,3 +3146,4 @@ pub(crate) fn describe_default_row_schema<E>(
     RecordRowSchemaPlan::from_schema_walk(default.template(), grammar, costs)
         .map_err(RowBuildError::Source)
 }
+

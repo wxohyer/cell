@@ -1185,4 +1185,3 @@ fn s0_cold_child() {
             .unwrap();
     });
 }
-

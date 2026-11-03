@@ -3447,64 +3447,80 @@ pub(crate) fn raw_action_source(operation: &str) -> Option<ActionSource<'static>
         .find(|action| action.operation == operation)
         .copied()
 }
+
+// Prepared row schemas compare each immutable operation group's exact storage.
+// A const slice may be promoted independently at different/inlined call sites;
+// equal declarations therefore do not imply equal addresses. Store each view's
+// slice values in one static allocation before exposing them to those guards.
+// These are borrowed declarations only: no owning schema or heap cache is built.
+static PROJECT_SEGMENTS: [&[OperationSource<'static>]; 1] = [PROJECT_OPERATIONS];
+static BEHAVIOR_BASE_SEGMENTS: [&[OperationSource<'static>]; 2] =
+    [PROJECT_OPERATIONS, BEHAVIOR_OPERATIONS];
+static BEHAVIOR_SEGMENTS: [&[OperationSource<'static>]; 4] = [
+    PROJECT_OPERATIONS,
+    BEHAVIOR_OPERATIONS,
+    LOCAL_OPERATIONS,
+    TYPE_OPERATIONS,
+];
+static ATTACHMENT_SEGMENTS: [&[OperationSource<'static>]; 5] = [
+    PROJECT_OPERATIONS,
+    BEHAVIOR_OPERATIONS,
+    LOCAL_OPERATIONS,
+    TYPE_OPERATIONS,
+    ATTACHMENT_EXTRA_OPERATIONS,
+];
+static CURRENT_PROJECT_SEGMENTS: [&[OperationSource<'static>]; 5] = [
+    PROJECT_OPERATIONS,
+    BEHAVIOR_OPERATIONS,
+    LOCAL_OPERATIONS,
+    TYPE_OPERATIONS,
+    ATTACHMENT_EXTRA_OPERATIONS,
+];
+static LOCAL_SEGMENTS: [&[OperationSource<'static>]; 1] = [LOCAL_OPERATIONS];
+static TYPE_SEGMENTS: [&[OperationSource<'static>]; 1] = [TYPE_OPERATIONS];
+static LIBRARY_SEGMENTS: [&[OperationSource<'static>]; 1] = [LIBRARY_OPERATIONS];
+
 pub(crate) fn current_source(flavor: ActionSchemaFlavor) -> ActionSchemaSource<'static> {
     let (namespace, domain, segments): (&str, &str, &[&[OperationSource<'static>]]) = match flavor {
         ActionSchemaFlavor::Project => (
             "cell.blueprint.actions.project",
             "cell.blueprint",
-            &[PROJECT_OPERATIONS],
+            &PROJECT_SEGMENTS,
         ),
         ActionSchemaFlavor::BehaviorBase => (
             "cell.blueprint.actions.behavior-base",
             "cell.blueprint",
-            &[PROJECT_OPERATIONS, BEHAVIOR_OPERATIONS],
+            &BEHAVIOR_BASE_SEGMENTS,
         ),
         ActionSchemaFlavor::Behavior => (
             "cell.blueprint.actions.behavior",
             "cell.blueprint",
-            &[
-                PROJECT_OPERATIONS,
-                BEHAVIOR_OPERATIONS,
-                LOCAL_OPERATIONS,
-                TYPE_OPERATIONS,
-            ],
+            &BEHAVIOR_SEGMENTS,
         ),
         ActionSchemaFlavor::Attachment => (
             "cell.blueprint.actions.attachment",
             "cell.blueprint",
-            &[
-                PROJECT_OPERATIONS,
-                BEHAVIOR_OPERATIONS,
-                LOCAL_OPERATIONS,
-                TYPE_OPERATIONS,
-                ATTACHMENT_EXTRA_OPERATIONS,
-            ],
+            &ATTACHMENT_SEGMENTS,
         ),
         ActionSchemaFlavor::CurrentProject => (
             "cell.blueprint.actions.current-project",
             "cell.blueprint",
-            &[
-                PROJECT_OPERATIONS,
-                BEHAVIOR_OPERATIONS,
-                LOCAL_OPERATIONS,
-                TYPE_OPERATIONS,
-                ATTACHMENT_EXTRA_OPERATIONS,
-            ],
+            &CURRENT_PROJECT_SEGMENTS,
         ),
         ActionSchemaFlavor::Local => (
             "cell.blueprint.actions.local",
             "cell.blueprint",
-            &[LOCAL_OPERATIONS],
+            &LOCAL_SEGMENTS,
         ),
         ActionSchemaFlavor::Types => (
             "cell.blueprint.actions.types",
             "cell.blueprint",
-            &[TYPE_OPERATIONS],
+            &TYPE_SEGMENTS,
         ),
         ActionSchemaFlavor::Library => (
             "cell.blueprint.actions.library",
             "cell.blueprint_library",
-            &[LIBRARY_OPERATIONS],
+            &LIBRARY_SEGMENTS,
         ),
         ActionSchemaFlavor::Custom => ("cell.blueprint.actions.custom", "cell.blueprint", &[]),
     };
@@ -3525,6 +3541,52 @@ pub(crate) fn current_source(flavor: ActionSchemaFlavor) -> ActionSchemaSource<'
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[inline(never)]
+    fn source_at_first_call_site(flavor: ActionSchemaFlavor) -> ActionSchemaSource<'static> {
+        current_source(flavor)
+    }
+    #[inline(never)]
+    fn source_at_second_call_site(flavor: ActionSchemaFlavor) -> ActionSchemaSource<'static> {
+        current_source(flavor)
+    }
+
+    #[test]
+    fn current_schema_source_storage_is_stable_across_call_sites() {
+        for flavor in [
+            ActionSchemaFlavor::Project,
+            ActionSchemaFlavor::BehaviorBase,
+            ActionSchemaFlavor::Behavior,
+            ActionSchemaFlavor::Attachment,
+            ActionSchemaFlavor::CurrentProject,
+            ActionSchemaFlavor::Local,
+            ActionSchemaFlavor::Types,
+            ActionSchemaFlavor::Library,
+            ActionSchemaFlavor::Custom,
+        ] {
+            let first = source_at_first_call_site(flavor);
+            for _ in 0..8 {
+                let next = source_at_second_call_site(flavor);
+                assert_eq!(first.identity, next.identity, "{flavor:?}");
+                assert_eq!(first.flavor, next.flavor);
+                assert_eq!(first.domain, next.domain);
+                assert_eq!(first.segments.len(), next.segments.len());
+                if !first.segments.is_empty() {
+                    assert!(
+                        std::ptr::eq(first.segments, next.segments),
+                        "{flavor:?} must use the same static group inventory"
+                    );
+                }
+                for (left, right) in first.segments.iter().zip(next.segments) {
+                    assert!(
+                        std::ptr::eq(*left, *right),
+                        "{flavor:?} changed an operation group's storage"
+                    );
+                }
+            }
+        }
+    }
+
     fn layout(n: usize, k: usize, v: usize, max: usize) -> Result<SchemaMapLayout, &'static str> {
         // 测试提供通用 BTree 节点上界；生产接原统一布局实现。
         Ok(SchemaMapLayout {
@@ -3787,3 +3849,4 @@ mod tests {
         assert!(library.action("blueprint.property_set").is_none());
     }
 }
+

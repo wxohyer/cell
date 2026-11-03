@@ -64,8 +64,36 @@ jobs:
         run: |
           check_status=0
           python3 -m unittest discover -s scripts -p 'test_blueprint_storage_s0_report.py' -v > "$CELL_COLD_EVIDENCE/python-tests.stdout.log" 2> "$CELL_COLD_EVIDENCE/python-tests.stderr.log" || check_status=1
-          rustfmt --check --edition 2024 editor/blueprint/tests/blueprint_storage_s0.rs > "$CELL_COLD_EVIDENCE/rustfmt.stdout.log" 2> "$CELL_COLD_EVIDENCE/rustfmt.stderr.log" || check_status=1
+          rustfmt --check --edition 2024 \
+            editor/blueprint/tests/blueprint_storage_s0.rs \
+            editor/blueprint/src/action_schema_source.rs \
+            editor/blueprint/src/node_row_source.rs \
+            > "$CELL_COLD_EVIDENCE/rustfmt.stdout.log" 2> "$CELL_COLD_EVIDENCE/rustfmt.stderr.log" || check_status=1
           exit "$check_status"
+
+      - name: Verify schema source identity and unchanged row guards in Release
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          regression_status=0
+          for test_filter in 'action_schema_source::tests::' 'node_row_source::tests::'; do
+            log_stem="${test_filter//::/-}"
+            if ! cargo test --locked --offline --release -j2 -p blueprint_editor \
+              --features memory-first-authoring --lib "$test_filter" -- --list \
+              > "$CELL_COLD_EVIDENCE/$log_stem.list.log" 2> "$CELL_COLD_EVIDENCE/$log_stem.build.log"; then
+              regression_status=1
+              continue
+            fi
+            if ! rg -q ': test$' "$CELL_COLD_EVIDENCE/$log_stem.list.log"; then
+              printf 'No tests matched %s\n' "$test_filter"
+              regression_status=1
+              continue
+            fi
+            cargo test --locked --offline --release -j2 -p blueprint_editor \
+              --features memory-first-authoring --lib "$test_filter" -- --nocapture --test-threads=1 \
+              > "$CELL_COLD_EVIDENCE/$log_stem.stdout.log" 2> "$CELL_COLD_EVIDENCE/$log_stem.stderr.log" || regression_status=1
+          done
+          exit "$regression_status"
 
       - name: Build once and run each formal sample with its own cold process
         id: gate

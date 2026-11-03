@@ -273,6 +273,10 @@ fn shape_rows(
         .map_err(invalid)?;
     Ok((rows.native_bytes, rows.work_units, author, json))
 }
+enum ResultOwner {
+    PreparedDelta,
+    WorkingRoot,
+}
 fn upper(
     state: &Working,
     key: NodeKey,
@@ -283,6 +287,7 @@ fn upper(
     mut c: Closure,
     reverse: bool,
     selector: (u64, u64),
+    result_owner: ResultOwner,
 ) -> Result<Upper, ProjectCommandError> {
     let (pin_rows, row_work, pin_author, pin_json) = shape_rows(state, shape)?;
     let indexes = state.indexes();
@@ -356,16 +361,42 @@ fn upper(
         c.group_native,
         c.route_native,
     ])?;
-    let native = sum(&[
+    // Keep every existing DTO, paired-Diff and JSON allowance. In particular,
+    // both directions can own both NodeUpdated rows, while node/group/route
+    // records keep separate JSON strings beside the returned delta Value.
+    let receipt = sum(&[
         mul(body, 8)?,
         mul(node_row, 8)?,
         mul(pin_rows, 8)?,
         mul(codec, 4)?,
         mul(closure, 8)?,
+    ])?;
+    let native = sum(&[
+        receipt,
         mul(selector.0, 3)?,
         mul(paths.staged_shallow_bytes, 4)?,
         mul(identity, 4)?,
     ])?;
+    let resident = match result_owner {
+        ResultOwner::PreparedDelta => {
+            // prepare_pin_shape returns only the delta Value and paired Diff.
+            // Its candidate Working, COW paths, identity indexes and selected
+            // signature material drop before returning; noop verification's
+            // second candidate also drops inside is_noop_action. All of their
+            // overlapping allocations remain in the unchanged stage/work bound.
+            // Core's expected_reference charges work/stage, while its native
+            // replay retains the paired Diff and this independently sized shell.
+            let shell = cell_project::project_domain_delta_shell_upper_bound(
+                "cell.blueprint",
+                PROGRAM_SCHEMA,
+                4096,
+            )?;
+            // Preserve the prior admission whenever the explicit output proof
+            // would not improve it. No transition may use this output-only bound.
+            add(receipt, shell)?.min(native)
+        }
+        ResultOwner::WorkingRoot => native,
+    };
     let references = state
         .current_members
         .references
@@ -391,7 +422,7 @@ fn upper(
             mul(shape.generated_work, 64)?,
         ])?,
         staged_bytes: native,
-        resident_bytes: native,
+        resident_bytes: resident,
     })
 }
 pub(super) fn prepare(
@@ -419,6 +450,7 @@ pub(super) fn prepare(
         },
         false,
         selection(state, property),
+        ResultOwner::PreparedDelta,
     )?))
 }
 
@@ -648,6 +680,7 @@ pub(super) fn transition(
         c,
         reverse,
         selection(state, property),
+        ResultOwner::WorkingRoot,
     )?;
     upper.staged_bytes = add(upper.staged_bytes, mul(incoming, 4)?)?;
     upper.resident_bytes = add(upper.resident_bytes, mul(incoming, 4)?)?;

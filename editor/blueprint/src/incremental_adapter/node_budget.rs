@@ -2393,17 +2393,25 @@ mod tests {
             shell: u64,
             produce: impl FnOnce() -> Result<T, ProjectCommandError>,
         ) -> T {
-            assert!(upper.work_units <= 256 << 20, "{phase}: original Hot work cap");
-            assert!(upper.staged_bytes <= 64 << 20, "{phase}: original Hot stage cap");
-            assert!(upper.resident_bytes <= 64 << 20, "{phase}: original Hot resident cap");
+            assert!(
+                upper.work_units <= 256 << 20,
+                "{phase}: original Hot work cap"
+            );
+            assert!(
+                upper.staged_bytes <= 64 << 20,
+                "{phase}: original Hot stage cap"
+            );
+            assert!(
+                upper.resident_bytes <= 64 << 20,
+                "{phase}: original Hot resident cap"
+            );
             #[cfg(not(target_arch = "wasm32"))]
             {
                 use super::super::wire_patch::tests::noalloc_wire_hooks::measured_peak_retained_bytes;
                 // Borrow preexisting roots and retain the returned output until
                 // after the window. Core's independently owned shell is prepaid
                 // separately; it is not spare credit for this Domain producer.
-                let (result, peak, cumulative, retained) =
-                    measured_peak_retained_bytes(produce);
+                let (result, peak, cumulative, retained) = measured_peak_retained_bytes(produce);
                 let result = result.unwrap();
                 assert!(
                     peak as u64 + shell <= upper.staged_bytes,
@@ -2518,10 +2526,14 @@ mod tests {
                         unreachable!("the original small Print fixture")
                     };
                     settings.text = value.clone();
+                    // Scalar author witnesses encode a JSON Value. Preserve
+                    // that wire form rather than the struct's field order.
                     (
                         "behavior.node_property",
-                        serde_json::to_string(&image.node.property).unwrap(),
-                        serde_json::to_string(&expected_node.property).unwrap(),
+                        serde_json::to_string(&serde_json::to_value(&image.node.property).unwrap())
+                            .unwrap(),
+                        serde_json::to_string(&serde_json::to_value(&expected_node.property).unwrap())
+                            .unwrap(),
                     )
                 }
                 _ => unreachable!("the original five property fixtures"),
@@ -2575,23 +2587,30 @@ mod tests {
                 (&prepared.diff, &old_witness, &new_witness),
                 (&prepared.reverse_diff, &new_witness, &old_witness),
             ] {
-                assert!(matches!(
-                    diff.changes.first(),
-                    Some(SemanticChange::PropertyChanged {
-                        target, property,
-                        before: Some(SemanticValue::Text(before)),
-                        after: Some(SemanticValue::Text(after)),
-                    }) if target == &request.target
-                        && property.as_str() == record_field && before == old && after == new
-                ), "{label}: exact paired author-field witness");
+                assert!(
+                    matches!(
+                        diff.changes.first(),
+                        Some(SemanticChange::PropertyChanged {
+                            target, property,
+                            before: Some(SemanticValue::Text(before)),
+                            after: Some(SemanticValue::Text(after)),
+                        }) if target == &request.target
+                            && property.as_str() == record_field && before == old && after == new
+                    ),
+                    "{label}: exact paired author-field witness"
+                );
             }
             if field == "blueprint.enabled" {
                 // G1 explicitly changes node/Pin enabled state; it does not
                 // retain four complete families, including untouched long text.
                 let mut expected_refs = vec![request.target.clone()];
-                expected_refs.extend(image.node.pins.iter().map(|pin| {
-                    pin_semantic_ref(asset.into_raw(), target, id, *pin)
-                }));
+                expected_refs.extend(
+                    image
+                        .node
+                        .pins
+                        .iter()
+                        .map(|pin| pin_semantic_ref(asset.into_raw(), target, id, *pin)),
+                );
                 expected_refs.sort_unstable();
                 for (diff, old, new) in [
                     (&prepared.diff, image.node.enabled, false),
@@ -2600,7 +2619,12 @@ mod tests {
                     assert_eq!(diff.changes.len(), image.node.pins.len() + 3);
                     let mut actual_refs = Vec::new();
                     for change in &diff.changes {
-                        if let SemanticChange::NodeEnabledChanged { target, before, after } = change {
+                        if let SemanticChange::NodeEnabledChanged {
+                            target,
+                            before,
+                            after,
+                        } = change
+                        {
                             assert_eq!((*before, *after), (old, new));
                             actual_refs.push(target.clone());
                         }
@@ -2621,24 +2645,35 @@ mod tests {
             } else if field == "blueprint.title" {
                 for diff in [&prepared.diff, &prepared.reverse_diff] {
                     assert_eq!(diff.changes.len(), 2);
-                    assert!(matches!(
-                        &diff.changes[1],
-                        SemanticChange::NodeUpdated { before, after }
-                            if before.reference == request.target
-                                && after.reference == request.target
-                    ), "Title replaces exactly its node row, not the Pin family");
+                    assert!(
+                        matches!(
+                            &diff.changes[1],
+                            SemanticChange::NodeUpdated { before, after }
+                                if before.reference == request.target
+                                    && after.reference == request.target
+                        ),
+                        "Title replaces exactly its node row, not the Pin family"
+                    );
                 }
-                let SemanticChange::NodeUpdated { before, after } = &prepared.diff.changes[1] else {
+                let SemanticChange::NodeUpdated { before, after } = &prepared.diff.changes[1]
+                else {
                     unreachable!("checked Title row above")
                 };
                 let SemanticChange::NodeUpdated {
                     before: reverse_before,
                     after: reverse_after,
-                } = &prepared.reverse_diff.changes[1] else {
+                } = &prepared.reverse_diff.changes[1]
+                else {
                     unreachable!("checked inverse Title row above")
                 };
-                assert_eq!(before, reverse_after, "Title inverse restores the complete old row");
-                assert_eq!(after, reverse_before, "Title inverse starts from the complete new row");
+                assert_eq!(
+                    before, reverse_after,
+                    "Title inverse restores the complete old row"
+                );
+                assert_eq!(
+                    after, reverse_before,
+                    "Title inverse starts from the complete new row"
+                );
             }
             let delta_wire = json_len(&prepared.delta) as u64;
             let forward_upper = body
@@ -2648,8 +2683,16 @@ mod tests {
             let next = observe("forward transition", forward_upper, 0, || {
                 body.transition(&prepared.delta, false)
             });
-            assert_eq!(next.encode(), expected, "{label}: exact independent author oracle");
-            assert_eq!(body.encode(), original, "{label}: borrowed source remains unchanged");
+            assert_eq!(
+                next.encode(),
+                expected,
+                "{label}: exact independent author oracle"
+            );
+            assert_eq!(
+                body.encode(),
+                original,
+                "{label}: borrowed source remains unchanged"
+            );
             let reverse_upper = next
                 .transition_upper_bound(&prepared.delta, true, delta_wire)
                 .unwrap()
@@ -2681,7 +2724,11 @@ mod tests {
             assert!(proof.diff.changes.is_empty() && proof.reverse_diff.changes.is_empty());
             assert!(json_len(&proof.delta) <= MAX_DELTA_BYTES);
             assert!(next.transition(&proof.delta, false).is_err());
-            assert_eq!(next.encode(), expected, "{label}: no-op proof cannot change history");
+            assert_eq!(
+                next.encode(),
+                expected,
+                "{label}: no-op proof cannot change history"
+            );
         }
     }
     #[test]

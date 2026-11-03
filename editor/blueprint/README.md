@@ -88,6 +88,12 @@ MoveBatch、双向 Diff 和临时 JSON；无变化批量请求的再次证明也
 失败计费、权限和新鲜材料检查继续沿原合同执行。该调整不改变 Move／Diff 协议，
 也不按节点模板、库名称或项目规模选择预算。
 
+PinShape 的 prepare 分别预留临时空间与返回物留存：局部候选 Working、规则选择与
+持久树路径只属于本次准备过程，仍完整计入 work／stage；返回的 Delta JSON、双向
+Diff 与独立 Core shell 计入 resident。各项原 DTO／codec 倍数保留，显式输出上界
+不优于旧值时沿用旧值。返回 Working 的正反 transition 继续使用包含索引和 COW
+路径的原三轴上界；两种返回值通过不同的 ResultOwner 明确区分。
+
 Enabled采用显式`NodeEnabledChanged`与真实属性/作者记录，完整Ref、原值与基线均须
 核对，不再通过缺关系的Pin `NodeUpdated`表达状态，也不复制未变的outgoing关系。
 NodeUpdated保持完整行语义；G1的公共enabled费用消费实际目标记录与同源行schema，

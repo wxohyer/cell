@@ -83,6 +83,9 @@ jobs:
             editor/blueprint/src/incremental_adapter/node_budget/move_budget.rs
             editor/blueprint/src/incremental_adapter/node_budget/move_budget_allocation_tests.rs
             editor/blueprint/src/incremental_adapter/node_insert.rs
+            editor/blueprint/src/incremental_adapter/node_budget/pin_shape_budget.rs
+            editor/blueprint/src/incremental_adapter/pin_shape_tests.rs
+            editor/blueprint/src/incremental_adapter/pin_shape_allocation_tests.rs
             project/src/domain.rs
             project/src/reference_domain_full.rs
             project/src/reference_format.rs
@@ -175,6 +178,7 @@ jobs:
             'program_adapter::incremental::node_budget::tests::'
             'program_adapter::incremental::node_budget::record_metric_tests::'
             'program_adapter::incremental::node_budget::move_budget::move_budget_allocation_tests::'
+            'program_adapter::incremental::pin_shape::tests::'
           )
           for test_filter in "${blueprint_filters[@]}"; do
             log_stem="${test_filter//::/-}"
@@ -184,6 +188,7 @@ jobs:
               'program_adapter::incremental::node_budget::tests::') minimum_count=4 ;;
               'program_adapter::incremental::node_budget::record_metric_tests::') minimum_count=2 ;;
               'program_adapter::incremental::node_budget::move_budget::move_budget_allocation_tests::') minimum_count=6 ;;
+              'program_adapter::incremental::pin_shape::tests::') minimum_count=13 ;;
             esac
             if ! cargo test --locked --offline --release -j2 -p blueprint_editor \
               --features memory-first-authoring --lib "$test_filter" -- --list \

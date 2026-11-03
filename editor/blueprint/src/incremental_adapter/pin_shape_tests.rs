@@ -935,3 +935,8 @@ fn real_sdk_error_mode_changes_pins_with_cid_birth_and_local_cost_at_100_and_700
         );
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "pin_shape_allocation_tests.rs"]
+mod pin_shape_allocation_tests;
+

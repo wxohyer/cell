@@ -12,6 +12,8 @@ mod domain_full;
 mod entry_reuse;
 #[path = "load_full_open.rs"]
 mod full_open;
+#[path = "load_transition_reuse.rs"]
+mod transition_reuse;
 #[cfg(test)]
 pub(crate) fn cold_reuse_probe() -> (u64, u64, u64) {
     entry_reuse::probe()
@@ -48,6 +50,7 @@ struct ResolvedImage {
     body: ProjectDocumentBytes,
     canonical_len: Option<u64>,
     opened_by: Option<Arc<dyn ProjectDomainAdapter>>,
+    transition_proof: Option<Arc<transition_reuse::VerifiedDeltaTransition>>,
 }
 // 只留已完整验证exact表示的opening元数据；不延长独立typed payload生命周期。
 struct ExactImageProfile {
@@ -95,6 +98,8 @@ struct Images<'a, S> {
     diff_source: Option<&'a ValidatedState>,
     pin_capture: Option<ResourcePinCapture>,
     descriptor_roots: crate::history::reference_pin_closure::DescriptorRoots,
+    // Lazily prepaid, process-local scope; never borrowed from a prior state.
+    transition_scope: Option<Arc<transition_reuse::TransitionScope>>,
 }
 impl<S: AsyncStorage> Images<'_, S> {
     fn cold_index(&self) -> Result<&Index> {
@@ -290,6 +295,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             body,
             canonical_len: Some(old.len() as u64),
             opened_by: None,
+            transition_proof: None,
         };
         let metadata = (4 * std::mem::size_of::<(ObjectRef, ResolvedImage)>()) as u64;
         b.work(metadata)?;
@@ -640,6 +646,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                             body: body_value,
                             canonical_len: Some(canonical_len),
                             opened_by: Some(adapter.clone()),
+                            transition_proof: None,
                         };
                         self.verify_resolved_pins(&found, b).await?;
                         self.resolved.insert(at, found);
@@ -695,6 +702,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                         body: body_value,
                         canonical_len: Some(canonical_len),
                         opened_by,
+                        transition_proof: None,
                     };
                     self.verify_resolved_pins(&found, b).await?;
                     self.resolved.insert(at, found);
@@ -754,6 +762,15 @@ impl<S: AsyncStorage> Images<'_, S> {
                     && next.referenced_assets() == reducer.referenced_assets(),
                 "delta result codec/topology",
             )?;
+            let transition_proof = transition_reuse::VerifiedDeltaTransition::capture(
+                &mut self.transition_scope,
+                self.warm_images.is_none() && self.entry_reuse.is_none(),
+                adapter,
+                &image,
+                reducer,
+                &next,
+                b,
+            )?;
             // No full-byte encoding for each delta. The actual deterministic
             // reducer's exact-old-value checks derive this endpoint from its
             // verified base; entry validation below independently re-prepares
@@ -765,6 +782,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                     body: ProjectDocumentBytes::from_working_state(next),
                     canonical_len: None,
                     opened_by: None,
+                    transition_proof,
                 },
             );
         }
@@ -828,6 +846,7 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
             value: None,
         }),
         descriptor_roots: Default::default(),
+        transition_scope: None,
         diff_source: None,
     };
     let related = save_witness::verify_related_metadata(
@@ -1062,15 +1081,32 @@ impl<S: AsyncStorage> Images<'_, S> {
                     .body
                     .working_state()
                     .ok_or_else(|| invalid("entry before reducer"))?;
-                let transition_reservation =
-                    crate::domain_preparation::transition_budget::reserve_transition(
+                let reuse_transition = transition_reuse::reusable(
+                    self.transition_scope.as_ref(),
+                    self.warm_images.is_none() && self.entry_reuse.is_none(),
+                    &adapter,
+                    &old,
+                    &new,
+                    *owner,
+                    *before_revision,
+                    *after_revision,
+                    codec,
+                    delta,
+                    b,
+                )?;
+                let transition_reservation = if reuse_transition {
+                    None
+                } else {
+                    let reservation = crate::domain_preparation::transition_budget::reserve_transition(
                         body.as_ref(),
                         &value,
                         false,
                         delta.length,
                         b,
                     )?;
-                adapter.validate_persisted_delta(*owner, &codec.working_schema, &value)?;
+                    adapter.validate_persisted_delta(*owner, &codec.working_schema, &value)?;
+                    reservation
+                };
                 let action_bytes = if adapter.supports_full_action(action)
                     || adapter.supports_incremental_action(action)
                 {
@@ -1159,13 +1195,41 @@ impl<S: AsyncStorage> Images<'_, S> {
                     },
                 )?;
                 // 原codec读入的delta已移入operation；不克隆第二份，也不在A结算
-                // 中重复认其或已缓存old/new root为新留存。transition保原独立验证。
+                // 中重复认其或已缓存old/new root为新留存。只复用本resolver已完整
+                // 验证的同源Delta；其它transition仍走原独立验证。
                 let [crate::ProjectResourceOperation::ApplyDomainDelta { delta: value, .. }] =
                     change.operations()
                 else {
                     return Err(invalid("typed cause operation shape"));
                 };
-                let next = body.transition(value, false)?;
+                let next = if reuse_transition {
+                    // The original cause above is still independently prepared
+                    // and checked against the freshly read delta. Recheck the
+                    // private proof at consumption; a changed adapter contract
+                    // must fail closed, never silently inherit earlier credit.
+                    require(
+                        transition_reuse::reusable(
+                            self.transition_scope.as_ref(),
+                            self.warm_images.is_none() && self.entry_reuse.is_none(),
+                            &adapter,
+                            &old,
+                            &new,
+                            *owner,
+                            *before_revision,
+                            *after_revision,
+                            codec,
+                            delta,
+                            b,
+                        )?,
+                        "same-resolver delta transition proof changed during cause validation",
+                    )?;
+                    new.body
+                        .working_state()
+                        .ok_or_else(|| invalid("verified delta successor root missing"))?
+                        .clone()
+                } else {
+                    body.transition(value, false)?
+                };
                 if let Some(reservation) = transition_reservation {
                     reservation.validate_candidate(next.as_ref())?;
                 }
@@ -2186,6 +2250,7 @@ async fn state_with_prior<S: AsyncStorage>(
         entry_reuse,
         pin_capture: None,
         descriptor_roots: Default::default(),
+        transition_scope: None,
         diff_source,
     };
     for (&owner, slot) in &owners {
@@ -4529,6 +4594,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         entry_reuse: None,
         pin_capture: None,
         descriptor_roots: Default::default(),
+        transition_scope: None,
         diff_source: None,
     };
     let mut physical_selections = BTreeMap::new();
@@ -5709,3 +5775,4 @@ impl<S: AsyncStorage> Images<'_, S> {
         Ok(change)
     }
 }
+

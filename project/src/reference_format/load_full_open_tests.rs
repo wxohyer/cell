@@ -206,6 +206,7 @@ impl Fixture {
             body,
             canonical_len: Some(4),
             opened_by: Some(self.domains[0].clone()),
+            transition_proof: None,
         };
         Images {
             storage: &self.storage,
@@ -225,6 +226,7 @@ impl Fixture {
             entry_reuse: None,
             pin_capture: None,
             descriptor_roots: Default::default(),
+            transition_scope: None,
             diff_source: None,
         }
     }
@@ -505,3 +507,4 @@ fn cold_full_resolver_fresh_image_and_raw_cas_are_required_even_with_a_matching_
         );
     });
 }
+

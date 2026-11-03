@@ -542,6 +542,25 @@ pub trait ProjectDomainAdapter: Send + Sync {
         false
     }
 
+    /// Defaults to false. Opt in only when persistent-delta validation and the
+    /// immutable working-root reducer are deterministic for their complete
+    /// owner/schema/payload and frozen root inputs. Neither may depend on mutable
+    /// external rules, clocks, permissions or other unbound state. A successful
+    /// validation/transition must not have side effects needed by later calls.
+    ///
+    /// Cold loading may then reuse that already completed validation and exact
+    /// successor root inside the same private Images resolver. Core still reads
+    /// and hashes the original delta again, checks the complete codec, owner,
+    /// revisions, direction, source/result root identity and current adapter,
+    /// and independently validates the original cause, permissions and both
+    /// semantic diffs. This does not permit cross-resolver or persisted proof
+    /// reuse, Full endpoint shortcuts, or reusing a root after rules change.
+    /// No second transition is performed or charged; actual proof storage and
+    /// comparisons retain their own prepayment in the original cold budget.
+    fn supports_same_job_delta_transition_reuse(&self) -> bool {
+        false
+    }
+
     /// Explicit opt-in for an existing owner's atomic body/dependency edit.
     /// This route never acts as fallback for an ordinary typed action.
     fn supports_resource_action(&self, _request: &SemanticActionRequest) -> bool {
@@ -1239,3 +1258,4 @@ mod prepare_context_tests {
         }
     }
 }
+

@@ -50,6 +50,16 @@ Rust 1.99 的 BTree 节点布局／占用约束、Vec 实际 len、全部版本�
 finalizer，避免再次克隆并计算相同候选；提交端与冷开仍比较相同 Diff、角色身份和
 完整资源状态。该计费是受控作业分配上界，不宣称等于进程 RSS 或仅以峰值替代累计费用。
 
+同一次冷恢复可复用已经完成的 Delta 派生结果。领域 Adapter 的
+`supports_same_job_delta_transition_reuse` 默认关闭；只有持久 Delta 验证与 immutable
+root reducer 对完整输入确定、没有可变外部规则或必需副作用时才能启用。私有证明绑定
+原 `Images` 实例、Adapter、owner、完整 codec／ObjectRef、前后 image／revision 和
+两端 root 的实际身份。历史 entry 仍新读并验证原 Delta、重建原 cause、复核当前权限
+及完整双向 Diff；命中才省去第二次 validator／transition 和未发生工作的预算。
+证明自身的分配和比较照常预收，Full 及未命中路径保留原独立验证，不跨 resolver
+继承证明，不改变格式、历史或任何预算总量。实现见
+[冷恢复 Delta 复用](src/reference_format/load_transition_reuse.rs)。
+
 各类资源创建仍经唯一 `CreateAsset` 和已注册 Domain Adapter 的确定性小工厂、
 canonical codec、typed working root。`query_effective_capabilities` 可由 Host 在
 `create_kinds` 中请求最多 16 种类型，返回去重后的 `asset_creation` 明细：分别表示
@@ -718,3 +728,4 @@ ConfirmedAuthor，未接生产消费者，Saved/页/GC保护留后片。[P4–P6
 与内容锚点，原Session权限/生命周期/严格PR和含cache的source检查，以及同一Budget/IO
 累计收费均经限定Native/真实IDB验收。它不自动选择Selected/Published，不提供GC pin，
 当前只支持已登记Blueprint Fullprofile且未接生产消费者；旧API补验及基线阻塞见交付记录。
+

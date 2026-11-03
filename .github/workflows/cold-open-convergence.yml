@@ -31,6 +31,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           lfs: true
           persist-credentials: false
 
@@ -60,16 +61,67 @@ jobs:
           python3 scripts/check_environment.py > "$CELL_COLD_EVIDENCE/environment.json" 2> "$CELL_COLD_EVIDENCE/environment.stderr.log"
           git diff --exit-code -- Cargo.lock rust-toolchain.toml
 
-      - name: Verify harness reporting and changed Rust formatting
+      - name: Verify harness reporting, documentation, and changed Rust formatting
         run: |
           check_status=0
           python3 -m unittest discover -s scripts -p 'test_blueprint_storage_s0_report.py' -v > "$CELL_COLD_EVIDENCE/python-tests.stdout.log" 2> "$CELL_COLD_EVIDENCE/python-tests.stderr.log" || check_status=1
-          rustfmt --check --edition 2024 \
-            editor/blueprint/tests/blueprint_storage_s0.rs \
-            editor/blueprint/src/action_schema_source.rs \
-            editor/blueprint/src/node_row_source.rs \
+          python3 scripts/check_docs.py > "$CELL_COLD_EVIDENCE/docs-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/docs-check.stderr.log" || check_status=1
+          git diff --check HEAD^ HEAD > "$CELL_COLD_EVIDENCE/diff-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/diff-check.stderr.log" || check_status=1
+          rust_files=(
+            editor/blueprint/tests/blueprint_storage_s0.rs
+            editor/blueprint/src/action_schema_source.rs
+            editor/blueprint/src/node_row_source.rs
+            editor/blueprint/src/project_adapter.rs
+            project/src/domain.rs
+            project/src/reference_format/load.rs
+            project/src/reference_format/load_save.rs
+            project/src/reference_format/load_full_open_tests.rs
+            project/src/reference_format/load_entry_reuse_boundary_tests.rs
+            project/src/reference_format/load_transition_reuse.rs
+            project/src/reference_format/load_transition_reuse_tests.rs
+            project/src/reference_format/load_transition_reuse_integration_tests.rs
+            project/src/reference_pending_projection_tests.rs
+          )
+          # Format a disposable copy. The binary must still be built from the
+          # exact clean commit, and any suggestions remain reviewable artifacts.
+          format_root=$(mktemp -d "$RUNNER_TEMP/cell-rustfmt.XXXXXX")
+          mkdir -p "$format_root/project" "$format_root/editor/blueprint"
+          cp -a project/src "$format_root/project/"
+          cp -a editor/blueprint/src editor/blueprint/tests "$format_root/editor/blueprint/"
+          format_files=()
+          for rust_file in "${rust_files[@]}"; do
+            format_files+=("$format_root/$rust_file")
+          done
+          rustfmt --edition 2024 "${format_files[@]}" \
             > "$CELL_COLD_EVIDENCE/rustfmt.stdout.log" 2> "$CELL_COLD_EVIDENCE/rustfmt.stderr.log" || check_status=1
+          for rust_file in "${rust_files[@]}"; do
+            destination="$CELL_COLD_EVIDENCE/formatted/$rust_file"
+            mkdir -p "$(dirname "$destination")"
+            cp "$format_root/$rust_file" "$destination"
+            diff -u "$rust_file" "$destination" >> "$CELL_COLD_EVIDENCE/rustfmt.stdout.log" || check_status=1
+          done
           exit "$check_status"
+
+      - name: Build once and run each formal sample with its own cold process
+        id: gate
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' }}
+        run: |
+          python3 scripts/run_blueprint_cold_gate.py \
+            --work-root "$CELL_COLD_WORK" \
+            --output-root "$CELL_COLD_EVIDENCE/gate" \
+            --nodes 100,600,800 --edits 12 \
+            --case-timeout-seconds 1200 --build-timeout-seconds 1200 \
+            --archive-failed-max-mib 128
+
+      - name: Publish formal cold results before longer regression builds
+        if: ${{ !cancelled() && steps.gate.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cold-gate-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ env.CELL_COLD_EVIDENCE }}/gate
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 6
 
       - name: Verify schema source identity and unchanged row guards in Release
         if: ${{ !cancelled() && steps.environment.outcome == 'success' }}
@@ -95,16 +147,48 @@ jobs:
           done
           exit "$regression_status"
 
-      - name: Build once and run each formal sample with its own cold process
-        id: gate
+      - name: Verify cold proof, fresh material rejection, fallback, and future limits
         if: ${{ !cancelled() && steps.environment.outcome == 'success' }}
+        timeout-minutes: 20
         run: |
-          python3 scripts/run_blueprint_cold_gate.py \
-            --work-root "$CELL_COLD_WORK" \
-            --output-root "$CELL_COLD_EVIDENCE/gate" \
-            --nodes 100,600,800 --edits 12 \
-            --case-timeout-seconds 1200 --build-timeout-seconds 1200 \
-            --archive-failed-max-mib 128
+          regression_status=0
+          filters=(
+            'reference_format::load::transition_reuse::tests::'
+            'history::reference_pending_projection_tests::cold_transition_reuse_integration_tests::'
+            'reference_format::load::future_budget_tests::'
+            'reference_format::load::full_open::tests::'
+            'history::reference_domain_full::native_retained_cause_tests::'
+            'history::reference_pending_projection_tests::reference_domain_full_tests::cold_reuse_integration_tests::'
+          )
+          minimum_counts=(6 2 4 4 10 18)
+          for index in "${!filters[@]}"; do
+            test_filter="${filters[$index]}"
+            log_stem="cold-regression-$index"
+            if ! cargo test --locked --offline --release -j2 -p cell_project \
+              --features memory-first-authoring --lib "$test_filter" -- --list \
+              > "$CELL_COLD_EVIDENCE/$log_stem.list.log" 2> "$CELL_COLD_EVIDENCE/$log_stem.build.log"; then
+              regression_status=1
+              continue
+            fi
+            test_count=$(rg -c ': test$' "$CELL_COLD_EVIDENCE/$log_stem.list.log" || true)
+            if [ "${test_count:-0}" -lt "${minimum_counts[$index]}" ]; then
+              printf 'Expected at least %s tests for %s, found %s\n' "${minimum_counts[$index]}" "$test_filter" "${test_count:-0}"
+              regression_status=1
+              continue
+            fi
+            cargo test --locked --offline --release -j2 -p cell_project \
+              --features memory-first-authoring --lib "$test_filter" -- --nocapture --test-threads=1 \
+              > "$CELL_COLD_EVIDENCE/$log_stem.stdout.log" 2> "$CELL_COLD_EVIDENCE/$log_stem.stderr.log" || regression_status=1
+          done
+          exit "$regression_status"
+
+      - name: Check shared storage and Blueprint code for wasm
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          cargo check --locked --offline -j2 -p cell_project -p blueprint_editor \
+            --features memory-first-authoring --target wasm32-unknown-unknown \
+            > "$CELL_COLD_EVIDENCE/wasm-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/wasm-check.stderr.log"
 
       - name: Preserve diagnostic evidence even when the gate fails
         if: always()

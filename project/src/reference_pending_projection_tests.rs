@@ -2187,3 +2187,6 @@ mod reference_domain_full_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "reference_domain_resource_tests.rs"]
 mod reference_domain_resource_tests;
+
+#[path = "reference_format/load_transition_reuse_integration_tests.rs"]
+mod cold_transition_reuse_integration_tests;

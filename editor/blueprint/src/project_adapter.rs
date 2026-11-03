@@ -300,6 +300,13 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
     fn supports_retained_cause_validation(&self) -> bool {
         true
     }
+    fn supports_same_job_delta_transition_reuse(&self) -> bool {
+        // validate_persisted_delta only consumes the complete owner/schema and
+        // payload. Working transitions use their immutable source root and its
+        // frozen registry/environment; EnvironmentSlot is initialized once.
+        // No mutable host policy participates in these two pure operations.
+        true
+    }
     fn validate_persistent_action(
         &self,
         asset: AssetId,
@@ -1595,3 +1602,4 @@ fn adapter_failure(message: impl Into<String>) -> ProjectCommandError {
 fn adapter_error(error: impl std::fmt::Display) -> ProjectCommandError {
     adapter_failure(error.to_string())
 }
+

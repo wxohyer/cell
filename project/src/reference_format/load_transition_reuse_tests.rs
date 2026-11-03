@@ -1,0 +1,428 @@
+//! Private-proof authority, lifetime and prepayment boundaries. The production
+//! formal cold-open harness separately exercises original causes and full diffs.
+use super::*;
+use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const SCHEMA: &str = "test.delta-reuse.working";
+
+struct Root {
+    value: u64,
+    calls: Arc<AtomicUsize>,
+}
+impl ProjectDomainWorkingState for Root {
+    fn schema(&self) -> &str {
+        SCHEMA
+    }
+    fn encoded_size_upper_bound(&self) -> usize {
+        16
+    }
+    fn prepare_action(
+        &self,
+        _: AssetId,
+        _: u64,
+        _: &cell_semantics::SemanticActionRequest,
+    ) -> Result<Option<crate::ProjectDomainDeltaResult>> {
+        Err(invalid("proof fixture is not an author-command fixture"))
+    }
+    fn requires_transition_budget(&self) -> bool {
+        true
+    }
+    fn retained_root_upper_bound(&self) -> Option<u64> {
+        Some(1024)
+    }
+    fn transition_upper_bound(
+        &self,
+        _: &serde_json::Value,
+        _: bool,
+        _: u64,
+    ) -> Result<Option<crate::ProjectDomainTypedActionUpperBound>> {
+        Ok(Some(crate::ProjectDomainTypedActionUpperBound {
+            work_units: 512,
+            staged_bytes: 1024,
+            resident_bytes: 1024,
+        }))
+    }
+    fn transition(
+        &self,
+        delta: &serde_json::Value,
+        reverse: bool,
+    ) -> Result<Arc<dyn ProjectDomainWorkingState>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        require(!reverse, "fixture only has a forward reducer")?;
+        require(delta["before"].as_u64() == Some(self.value), "exact old value")?;
+        let value = delta["after"]
+            .as_u64()
+            .ok_or_else(|| invalid("fixture next value"))?;
+        Ok(Arc::new(Self {
+            value,
+            calls: self.calls.clone(),
+        }))
+    }
+    fn encode(&self) -> Vec<u8> {
+        self.value.to_string().into_bytes()
+    }
+    fn referenced_assets(&self) -> &[crate::ProjectDomainAssetReference] {
+        &[]
+    }
+}
+
+struct Adapter;
+impl ProjectDomainAdapter for Adapter {
+    fn domain(&self) -> cell_semantics::SemanticName {
+        "test.delta_reuse".parse().unwrap()
+    }
+    fn supports(&self, _: &db::AssetKind) -> bool {
+        true
+    }
+    fn create_document(&self, _: AssetId) -> Result<Vec<u8>> {
+        Err(invalid("proof fixture"))
+    }
+    fn validate_document(&self, _: &[u8]) -> Result<()> {
+        Err(invalid("proof fixture"))
+    }
+    fn apply_action(
+        &self,
+        _: AssetId,
+        _: &[u8],
+        _: u64,
+        _: &cell_semantics::SemanticActionRequest,
+    ) -> Result<crate::ProjectDomainApplyResult> {
+        Err(invalid("proof fixture"))
+    }
+    fn supports_same_job_delta_transition_reuse(&self) -> bool {
+        true
+    }
+    fn validate_persisted_delta(
+        &self,
+        _: AssetId,
+        schema: &str,
+        delta: &serde_json::Value,
+    ) -> Result<&'static [&'static str]> {
+        require(schema == SCHEMA, "fixture schema")?;
+        require(
+            delta["before"].is_u64() && delta["after"].is_u64(),
+            "fixture complete delta",
+        )?;
+        Ok(&[])
+    }
+}
+
+// Deliberately keeps the default opt-out. Its validation rule may change at any
+// time; a matching adapter Arc must not manufacture immutable-rule authority.
+struct MutableAdapter;
+impl ProjectDomainAdapter for MutableAdapter {
+    fn domain(&self) -> cell_semantics::SemanticName {
+        "test.delta_reuse".parse().unwrap()
+    }
+    fn supports(&self, _: &db::AssetKind) -> bool {
+        true
+    }
+    fn create_document(&self, _: AssetId) -> Result<Vec<u8>> {
+        Err(invalid("proof fixture"))
+    }
+    fn validate_document(&self, _: &[u8]) -> Result<()> {
+        Err(invalid("mutable rule rejected"))
+    }
+    fn apply_action(
+        &self,
+        _: AssetId,
+        _: &[u8],
+        _: u64,
+        _: &cell_semantics::SemanticActionRequest,
+    ) -> Result<crate::ProjectDomainApplyResult> {
+        Err(invalid("mutable rule rejected"))
+    }
+    fn validate_persisted_delta(
+        &self,
+        _: AssetId,
+        _: &str,
+        _: &serde_json::Value,
+    ) -> Result<&'static [&'static str]> {
+        Err(invalid("mutable rule rejected"))
+    }
+}
+
+struct Fixture {
+    scope: Option<Arc<TransitionScope>>,
+    adapter: Arc<dyn ProjectDomainAdapter>,
+    source: ResolvedImage,
+    result: ResolvedImage,
+    delta: ObjectRef,
+    calls: Arc<AtomicUsize>,
+}
+impl Fixture {
+    fn new() -> Self {
+        let mut ids = SequenceIdGenerator::new(0x0d317a);
+        let project = ids.generate();
+        let owner = ids.generate();
+        let before = ids.generate();
+        let after = ids.generate();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let adapter: Arc<dyn ProjectDomainAdapter> = Arc::new(Adapter);
+        let source_root: Arc<dyn ProjectDomainWorkingState> = Arc::new(Root {
+            value: 0,
+            calls: calls.clone(),
+        });
+        let value = serde_json::json!({"before": 0, "after": 1});
+        let bytes = serde_json::to_vec(&value).unwrap();
+        let delta = ObjectRef {
+            role: Role::Delta,
+            version: VERSION,
+            project,
+            digest: BlobId::for_bytes(&bytes),
+            length: bytes.len() as u64,
+        };
+        let codec = CodecIdentity {
+            domain: "test.delta_reuse".into(),
+            canonical_codec: "test.delta-reuse.codec".into(),
+            canonical_version: 1,
+            working_schema: SCHEMA.into(),
+            delta_version: 1,
+        };
+        let mut b = Budget::cold();
+        let result_root =
+            crate::domain_preparation::transition_budget::transition_with_budget_and_validation(
+                source_root.as_ref(),
+                &value,
+                false,
+                delta.length,
+                &mut b,
+                || adapter.validate_persisted_delta(owner, SCHEMA, &value).map(|_| ()),
+            )
+            .unwrap();
+        let source = ResolvedImage {
+            record: Image {
+                pinned_content: Vec::new(),
+                auxiliary: Vec::new(),
+                id: before,
+                owner,
+                author_revision: 0,
+                codec: codec.clone(),
+                representation: Representation::Full {
+                    body: ObjectRef {
+                        role: Role::RawBody,
+                        version: VERSION,
+                        project,
+                        digest: BlobId::for_bytes(b"0"),
+                        length: 1,
+                    },
+                    semantic_digest: BlobId::for_bytes(b"0"),
+                },
+            },
+            body: ProjectDocumentBytes::from_working_state(source_root.clone()),
+            canonical_len: Some(1),
+            opened_by: None,
+            transition_proof: None,
+        };
+        let record = Image {
+            pinned_content: Vec::new(),
+            auxiliary: Vec::new(),
+            id: after,
+            owner,
+            author_revision: 1,
+            codec,
+            representation: Representation::Delta {
+                base: before,
+                delta: delta.clone(),
+                reverse: false,
+            },
+        };
+        let mut scope = None;
+        let proof = VerifiedDeltaTransition::capture(
+            &mut scope,
+            true,
+            &adapter,
+            &record,
+            &source_root,
+            &result_root,
+            &mut b,
+        )
+        .unwrap();
+        let result = ResolvedImage {
+            record,
+            body: ProjectDocumentBytes::from_working_state(result_root),
+            canonical_len: None,
+            opened_by: None,
+            transition_proof: proof,
+        };
+        Self {
+            scope,
+            adapter,
+            source,
+            result,
+            delta,
+            calls,
+        }
+    }
+    fn matches(&self, source: &ResolvedImage, result: &ResolvedImage) -> bool {
+        reusable(
+            self.scope.as_ref(),
+            true,
+            &self.adapter,
+            source,
+            result,
+            self.source.record.owner,
+            0,
+            1,
+            &self.source.record.codec,
+            &self.delta,
+            &mut Budget::cold(),
+        )
+        .unwrap()
+    }
+}
+
+#[test]
+fn exact_completed_transition_reuses_only_its_immutable_successor() {
+    let f = Fixture::new();
+    assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    assert!(f.matches(&f.source, &f.result));
+    assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    let mut b = Budget::cold();
+    let before = b.remaining_allowance();
+    assert!(
+        reusable(
+            f.scope.as_ref(), true, &f.adapter, &f.source, &f.result,
+            f.source.record.owner, 0, 1, &f.source.record.codec, &f.delta, &mut b,
+        )
+        .unwrap()
+    );
+    let after = b.remaining_allowance();
+    assert!(before.work > after.work);
+    assert_eq!(before.resident, after.resident, "borrowed comparison retains no new root");
+    assert_eq!(before.stage, after.stage);
+}
+
+#[test]
+fn changed_root_owner_image_revision_codec_or_direction_cannot_use_proof() {
+    let f = Fixture::new();
+    for field in 0..10 {
+        let mut source = f.source.clone();
+        let mut result = f.result.clone();
+        let mut ids = SequenceIdGenerator::new(0x0d317b);
+        match field {
+            0 => source.body = ProjectDocumentBytes::from_working_state(Arc::new(Root {
+                value: 0, calls: f.calls.clone(),
+            })),
+            1 => result.body = ProjectDocumentBytes::from_working_state(Arc::new(Root {
+                value: 1, calls: f.calls.clone(),
+            })),
+            2 => source.record.owner = ids.generate(),
+            3 => result.record.owner = ids.generate(),
+            4 => source.record.id = ids.generate(),
+            5 => result.record.id = ids.generate(),
+            6 => source.record.author_revision += 1,
+            7 => result.record.author_revision += 1,
+            8 => result.record.codec.delta_version += 1,
+            _ => match &mut result.record.representation {
+                Representation::Delta { reverse, .. } => *reverse = true,
+                _ => unreachable!(),
+            },
+        }
+        assert!(!f.matches(&source, &result), "changed field {field}");
+    }
+}
+
+#[test]
+fn complete_delta_reference_and_full_endpoint_remain_independent() {
+    let f = Fixture::new();
+    for field in 0..6 {
+        let mut result = f.result.clone();
+        let Representation::Delta { base, delta, .. } = &mut result.record.representation else {
+            unreachable!()
+        };
+        let mut ids = SequenceIdGenerator::new(0x0d317c);
+        match field {
+            0 => delta.digest = BlobId::for_bytes(b"same length different bytes"),
+            1 => delta.length += 1,
+            2 => delta.role = Role::Diff,
+            3 => delta.version += 1,
+            4 => delta.project = ids.generate(),
+            _ => *base = ids.generate(),
+        }
+        assert!(!f.matches(&f.source, &result), "changed reference field {field}");
+    }
+    let mut result = f.result.clone();
+    result.record.representation = f.source.record.representation.clone();
+    assert!(!f.matches(&f.source, &result), "Full must keep independent canonical validation");
+}
+
+#[test]
+fn another_resolver_cannot_consume_proof_even_with_identical_shared_roots() {
+    let f = Fixture::new();
+    let mut other_scope = None;
+    let other_proof = VerifiedDeltaTransition::capture(
+        &mut other_scope, true, &f.adapter, &f.result.record,
+        f.source.body.working_state().unwrap(), f.result.body.working_state().unwrap(),
+        &mut Budget::cold(),
+    )
+    .unwrap();
+    assert!(other_proof.is_some());
+    for (scope, local) in [(None, true), (other_scope.as_ref(), true), (f.scope.as_ref(), false)] {
+        assert!(
+            !reusable(
+                scope, local, &f.adapter, &f.source, &f.result, f.source.record.owner,
+                0, 1, &f.source.record.codec, &f.delta, &mut Budget::cold(),
+            )
+            .unwrap()
+        );
+    }
+}
+
+#[test]
+fn default_adapter_and_different_adapter_do_not_inherit_transition_authority() {
+    let f = Fixture::new();
+    let default: Arc<dyn ProjectDomainAdapter> = Arc::new(MutableAdapter);
+    assert!(!default.supports_same_job_delta_transition_reuse());
+    let other: Arc<dyn ProjectDomainAdapter> = Arc::new(Adapter);
+    for adapter in [default.clone(), other] {
+        assert!(
+            !reusable(
+                f.scope.as_ref(), true, &adapter, &f.source, &f.result, f.source.record.owner,
+                0, 1, &f.source.record.codec, &f.delta, &mut Budget::cold(),
+            )
+            .unwrap()
+        );
+    }
+    let mut scope = None;
+    let mut b = Budget::cold();
+    let before = b.remaining_allowance();
+    assert!(
+        VerifiedDeltaTransition::capture(
+            &mut scope, true, &default, &f.result.record,
+            f.source.body.working_state().unwrap(), f.result.body.working_state().unwrap(), &mut b,
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert!(scope.is_none());
+    assert_eq!(before, b.remaining_allowance());
+    assert!(default.validate_persisted_delta(f.source.record.owner, SCHEMA, &serde_json::Value::Null).is_err());
+}
+
+#[test]
+fn proof_and_scope_metadata_are_prepaid_before_any_new_cache_is_installed() {
+    let f = Fixture::new();
+    let mut scope = None;
+    let mut b = Budget::cold();
+    b.resident(b.remaining_allowance().resident).unwrap();
+    assert!(
+        VerifiedDeltaTransition::capture(
+            &mut scope, true, &f.adapter, &f.result.record,
+            f.source.body.working_state().unwrap(), f.result.body.working_state().unwrap(), &mut b,
+        )
+        .is_err()
+    );
+    assert!(scope.is_none(), "failed reservation cannot install even the scope");
+    let mut b = Budget::cold();
+    let before = b.remaining_allowance();
+    let proof = VerifiedDeltaTransition::capture(
+        &mut scope, true, &f.adapter, &f.result.record,
+        f.source.body.working_state().unwrap(), f.result.body.working_state().unwrap(), &mut b,
+    )
+    .unwrap();
+    assert!(proof.is_some());
+    assert!(before.resident > b.remaining_allowance().resident);
+    assert!(before.stage > b.remaining_allowance().stage);
+}

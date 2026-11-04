@@ -72,6 +72,7 @@ jobs:
         run: |
           check_status=0
           python3 -m unittest discover -s scripts -p 'test_blueprint_storage_s0_report.py' -v > "$CELL_COLD_EVIDENCE/python-tests.stdout.log" 2> "$CELL_COLD_EVIDENCE/python-tests.stderr.log" || check_status=1
+          python3 -m unittest discover -s scripts -p 'test_blueprint_cold_gate.py' -v > "$CELL_COLD_EVIDENCE/lifecycle-gate-tests.stdout.log" 2> "$CELL_COLD_EVIDENCE/lifecycle-gate-tests.stderr.log" || check_status=1
           python3 scripts/check_docs.py > "$CELL_COLD_EVIDENCE/docs-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/docs-check.stderr.log" || check_status=1
           python3 scripts/check_format_baseline.py --check > "$CELL_COLD_EVIDENCE/format-baseline.stdout.log" 2> "$CELL_COLD_EVIDENCE/format-baseline.stderr.log" || check_status=1
           python3 -c 'import pathlib,runpy; checker=runpy.run_path("scripts/check_format_baseline.py"); checker["reference_v4_contract_self_test"](pathlib.Path.cwd())' \
@@ -349,3 +350,239 @@ jobs:
             ~/.cargo/git
             target/cold-open-convergence
           key: ${{ steps.rust-cache.outputs.cache-primary-key }}
+
+  web-backends:
+    name: web-backends
+    if: github.ref == 'refs/heads/fix/cold-open-600-800-20261103'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/cold-web-convergence
+      CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+      WASM_BINDGEN_TEST_TIMEOUT: "180"
+      RUST_BACKTRACE: "1"
+    steps:
+      - name: Set isolated browser evidence directory
+        run: |
+          printf 'CELL_COLD_WEB_EVIDENCE=%s/cell-cold-web-evidence\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          mkdir -m 700 "$RUNNER_TEMP/cell-cold-web-evidence"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          lfs: true
+          persist-credentials: false
+
+      - name: Restore locked browser dependency and build cache
+        uses: actions/cache/restore@v4
+        id: web-cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/cold-web-convergence
+          key: ${{ runner.os }}-${{ runner.arch }}-cold-web-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cold-web-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+
+      - name: Activate repository toolchain and fetch locked dependencies
+        timeout-minutes: 15
+        run: |
+          rustup show active-toolchain > "$CELL_COLD_WEB_EVIDENCE/toolchain.stdout.log" 2> "$CELL_COLD_WEB_EVIDENCE/toolchain.stderr.log"
+          cargo fetch --locked > "$CELL_COLD_WEB_EVIDENCE/fetch.stdout.log" 2> "$CELL_COLD_WEB_EVIDENCE/fetch.stderr.log"
+
+      - name: Verify exact source checkout and LFS
+        id: environment
+        timeout-minutes: 5
+        run: |
+          python3 scripts/check_environment.py > "$CELL_COLD_WEB_EVIDENCE/environment.json" 2> "$CELL_COLD_WEB_EVIDENCE/environment.stderr.log"
+          git diff --exit-code -- Cargo.lock rust-toolchain.toml
+
+      - uses: browser-actions/setup-chrome@v2
+        id: chrome
+        with:
+          chrome-version: stable
+          install-chromedriver: true
+
+      - name: Bind browser tests to the matching Chrome binary
+        env:
+          CHROME_BINARY: ${{ steps.chrome.outputs.chrome-path }}
+          CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
+        run: |
+          "$CHROME_BINARY" --version > "$CELL_COLD_WEB_EVIDENCE/chrome-version.txt"
+          "$CHROMEDRIVER" --version > "$CELL_COLD_WEB_EVIDENCE/chromedriver-version.txt"
+          python3 - <<'PY_BROWSER'
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ["CELL_COLD_WEB_EVIDENCE"]) / "webdriver.json"
+          path.write_text(json.dumps({"goog:chromeOptions": {
+              "binary": os.environ["CHROME_BINARY"],
+              "args": [
+                  "--enable-unsafe-webgpu",
+                  "--use-webgpu-adapter=swiftshader",
+                  "--use-gpu-in-tests",
+                  "--use-gl=angle",
+                  "--use-angle=swiftshader",
+              ],
+          }}, indent=2) + "\n")
+          with open(os.environ["GITHUB_ENV"], "a") as output:
+              output.write(f"WASM_BINDGEN_TEST_WEBDRIVER_JSON={path}\n")
+          PY_BROWSER
+
+      - name: Install browser runner matching Cargo.lock
+        timeout-minutes: 20
+        run: |
+          cargo install wasm-bindgen-cli --version "$(python3 scripts/wasm_runner_version.py)" --locked \
+            > "$CELL_COLD_WEB_EVIDENCE/runner-install.stdout.log" 2> "$CELL_COLD_WEB_EVIDENCE/runner-install.stderr.log"
+          python3 scripts/wasm_runner_version.py --check > "$CELL_COLD_WEB_EVIDENCE/runner-version.txt"
+
+      - name: Run exact real-backend Blueprint and storage cases
+        timeout-minutes: 45
+        env:
+          CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
+        run: |
+          python3 - <<'PY_WEB_GATE'
+          from collections import Counter
+          from pathlib import Path
+          import hashlib, json, os, re, signal, subprocess, time
+
+          root = Path(os.environ["CELL_COLD_WEB_EVIDENCE"])
+          def digest(path):
+              return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+          def source_state():
+              def git(*args):
+                  return subprocess.check_output(["git", *args], text=True).strip()
+              return {"head": git("rev-parse", "HEAD"),
+                      "tracked_changes": git("status", "--porcelain", "--untracked-files=no"),
+                      "cargo_lock_sha256": digest("Cargo.lock"),
+                      "toolchain_sha256": digest("rust-toolchain.toml")}
+
+          def execute(command, stem, timeout):
+              began = time.monotonic()
+              receipt = {"command": command, "timeout_seconds": timeout}
+              with (root / (stem + ".stdout.log")).open("wb") as stdout:
+                  with (root / (stem + ".stderr.log")).open("wb") as stderr:
+                      process = subprocess.Popen(command, stdout=stdout, stderr=stderr,
+                                                 start_new_session=True)
+                      receipt["pid"] = process.pid
+                      try:
+                          receipt["exit_code"] = process.wait(timeout=timeout)
+                          receipt["timed_out"] = False
+                      except subprocess.TimeoutExpired:
+                          os.killpg(process.pid, signal.SIGKILL)
+                          receipt["exit_code"] = process.wait()
+                          receipt["timed_out"] = True
+              receipt["seconds"] = time.monotonic() - began
+              (root / (stem + ".receipt.json")).write_text(json.dumps(receipt, indent=2) + "\n")
+              return receipt
+
+          # The two IDB fixture-only / new-browser-consumer functions are deliberately
+          # not invoked here: they require a separate browser-process handoff.
+          cases = [
+              ("storage", "cell_storage", "web_storage", None, [
+                  "parent_confirmation_preserves_absence_across_indexeddb_and_hybrid_reopen",
+                  "hybrid_backend_keeps_indexeddb_authoritative_and_uses_opfs_for_content",
+                  "directory_listing_stays_within_scheme_and_component_prefix",
+                  "indexed_db_backend_persists_and_matches_core_contract",
+                  "indexed_db_backend_honors_cancellation_and_budget",
+                  "indexed_db_batch_writes_and_removes_in_one_transaction",
+                  "bounded_reads_and_metadata_work_for_both_web_backends",
+              ]),
+              ("blueprint-pair", "blueprint_editor", "reference_project_loop",
+               "formal_pair_reference_project_full_loop", ["formal_pair_reference_project_full_loop"]),
+              ("idb-abort", "blueprint_editor", "reference_idb_fault_recovery",
+               "real_idb_abort_preserves_source_and_synced_author", ["real_idb_abort_preserves_source_and_synced_author"]),
+              ("idb-intent", "blueprint_editor", "reference_idb_fault_recovery",
+               "real_idb_intent_unknown_recovers_original_save", ["real_idb_intent_unknown_recovers_original_save"]),
+              ("idb-final", "blueprint_editor", "reference_idb_fault_recovery",
+               "real_idb_final_unknown_recovers_without_republication", ["real_idb_final_unknown_recovers_without_republication"]),
+              ("external-sdk", "blueprint_editor", "reference_sdk_creation",
+               "browser_real_sdk_first_repeat_save_reconnect_and_continue", ["browser_real_sdk_first_repeat_save_reconnect_and_continue"]),
+              ("pin-shape-sdk", "blueprint_editor", "pin_shape_sdk_command",
+               "real_sdk_default_mode_crosses_formal_transition_budget_and_command", ["real_sdk_default_mode_crosses_formal_transition_budget_and_command"]),
+          ]
+          before = source_state()
+          summary = {"status": "running", "source_before": before, "cases": [],
+                     "expected_tests": 13,
+                     "scope": "Real Chrome IndexedDB/OPFS and Blueprint Provider reconnect; no GUI or browser-process cold-start claim"}
+          def save_summary():
+              (root / "web-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+          save_summary()
+          assert before["head"] == os.environ["GITHUB_SHA"] and not before["tracked_changes"], before
+          blocked_packages = set()
+          for stem, package, target, exact, expected in cases:
+              row = {"case": stem, "package": package, "target": target,
+                     "expected_names": expected, "status": "running"}
+              summary["cases"].append(row)
+              save_summary()
+              if package in blocked_packages:
+                  row.update(status="blocked", error="shared package build/list already failed")
+                  save_summary()
+                  continue
+              command = ["cargo", "test", "--locked", "--offline", "--release", "-j2",
+                         "-p", package, "--target", "wasm32-unknown-unknown", "--test", target]
+              if package == "blueprint_editor":
+                  command += ["--features", "memory-first-authoring"]
+              if exact:
+                  command.append(exact)
+              test_options = ["--exact"] if exact else []
+              listing = execute(command + ["--"] + test_options + ["--list"], stem + ".list", 1200)
+              if listing["exit_code"] != 0 or listing["timed_out"]:
+                  blocked_packages.add(package)
+                  row.update(status="failed", error="build/list command failed")
+                  save_summary()
+                  continue
+              lines = (root / (stem + ".list.stdout.log")).read_text().splitlines()
+              listed = [line.strip()[:-6] for line in lines if line.strip().endswith(": test")]
+              row["listed"] = listed
+              if Counter(listed) != Counter(expected):
+                  row.update(status="failed", error="exact expected test-name list mismatch")
+                  save_summary()
+                  continue
+              result = execute(command + ["--"] + test_options + ["--nocapture"], stem + ".run", 1200)
+              output = (root / (stem + ".run.stdout.log")).read_text()
+              invoked = re.findall(r"(?m)^\s*Invoking test: ([^\r\n]+?)\s*$", output)
+              passed = re.findall(r"(?m)^\s*test ([^\r\n]+?) \.\.\. ok\s*$", output)
+              finishes = re.findall(r"test result: ok\. (\d+) passed; (\d+) failed; (\d+) ignored;", output)
+              correct_finish = finishes == [(str(len(expected)), "0", "0")]
+              row.update(invoked=invoked, passed=passed, finish_records=finishes)
+              row["status"] = "passed" if (result["exit_code"] == 0 and not result["timed_out"]
+                  and Counter(invoked) == Counter(expected) and Counter(passed) == Counter(expected)
+                  and correct_finish) else "failed"
+              save_summary()
+              print(stem, row["status"], "actual_passes", len(passed), flush=True)
+          after = source_state()
+          summary["source_after"] = after
+          summary["source_unchanged"] = before == after
+          summary["actual_passed_tests"] = sum(len(row.get("passed", [])) for row in summary["cases"])
+          passed = (before == after and len(summary["cases"]) == len(cases)
+                    and all(row["status"] == "passed" for row in summary["cases"])
+                    and summary["actual_passed_tests"] == 13)
+          summary["status"] = "passed" if passed else "failed"
+          save_summary()
+          raise SystemExit(0 if passed else 1)
+          PY_WEB_GATE
+
+      - name: Preserve real-browser execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cold-web-backends-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ env.CELL_COLD_WEB_EVIDENCE }}
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 6
+
+      - name: Save compiled browser tests
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' && steps.web-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/cold-web-convergence
+          key: ${{ runner.os }}-${{ runner.arch }}-cold-web-v1-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.sha }}

@@ -1,0 +1,96 @@
+# Blueprint 冷恢复生命周期验收
+
+## 目的与已验证基线
+
+本专项解决 `file-storage` 的正式 600／800 节点冷恢复，并保护继续编辑、历史操作、
+保存与下次恢复的同一条生产路径。沿用 ProjectSession、Reference v4、正式
+Blueprint Adapter 和原预算，不以清理历史、种子构建或提高 Cold/Hot 限额替代修复。
+
+基线 `a15fff704aba3e8ea9a8f17674dd078415677fc3` 在
+[运行 41727301963](https://github.com/wxohyer/cell/actions/runs/41727301963)
+完成正式 Native 100／600／800、新进程冷开、续编和 Preserve 保存；119 项定向
+Rust 回归、wasm 编译及预检均通过。该基线尚未运行下述完整四进程生命周期和
+真实浏览器门。后续提交的结果必须读取对应 SHA 的 CI，不继承旧提交的通过状态。
+
+## Native 的四个冷进程
+
+父进程通过正式创建命令形成样本，并保留原 12 个操作及第六个操作后的 Saved。
+每个操作的效果由原 oracle 验证，完整作者快照在当时独立冻结为新文件；不能由
+重开后的结果反过来覆盖 expected。正常构建历史一直保留。
+
+| 阶段 | 实际操作 | 必须验证 |
+| --- | --- | --- |
+| initial | 新进程恢复 Saved N 与未保存作者 M，继续 Title，flush，Preserve | 两份完整正文、原作者 revision、精确 cursor、公开历史、保存后 clean |
+| history | 第二新进程读取续编保存，再执行续编加原动作的全部 Undo | 每一步恢复原 snapshot 字节与作者 revision；cursor 前进一次；Saved 保持原值；每一步真实 flush |
+| redo | 第三新进程读取 Undo 后未保存作者及非空 Redo 栈，逐步 Redo，再 Preserve | 作者与 Saved 的分离、完整历史计数、每步正向 snapshot、最终完整作者与保存正文 |
+| final | 第四新进程读取最终项目 | 完整 Author/Saved、精确作者 revision/cursor、公开 Undo/Redo、dirty=false |
+
+默认原编辑为 12 次，因此 Undo 和 Redo 各 13 次。作者 revision 随历史恢复到原值，
+EditCursor 则每接受一个历史命令前进一步；两者不能混为一个单调计数器。
+history 阶段之后不保存，确保 redo 阶段确实恢复未保存作者和非空 Redo 分支。
+
+每个 child 保留原 120 秒限制；父级样本和构建各为 1200 秒。正常自动 maintenance
+和 coverage checkpoint 保持工作，Save 的真实 `Applied`／`Validated` 状态单列。
+不能只按“执行了 26 次历史命令”推断下次打开一定重放了 26 条未覆盖 WAL，也不能
+禁用正式 maintenance 来制造该结论。物理 WAL 覆盖范围须另查实际项目记录。
+
+完整字节及身份比较由 Rust harness 执行；Python launcher 额外核对四个真实 child
+PID、按序 open/check/exit、每条历史步骤、跨进程的 cursor/revision/history 连续性，
+以及 roundtrip、Save 和 final 的先后关系。任一原操作失败、缺少阶段、零业务执行、
+非零退出或不完整收据都不能得到 `cold PASS`。
+
+## Native 复跑
+
+在干净 checkout 中使用仓库指定 Rust 和 Cargo.lock，先拉全 LFS 及依赖，准备
+Python 3.11 或以上。以下目录由脚本独占创建，不能复用已有 run：
+
+```bash
+cell_cold_run_root="$(mktemp -d /tmp/cell-cold-verify.XXXXXX)"
+python3 scripts/run_blueprint_cold_gate.py \
+  --work-root "$cell_cold_run_root/work" \
+  --output-root "$cell_cold_run_root/evidence" \
+  --nodes 100,600,800 --edits 12 \
+  --case-timeout-seconds 1200 --build-timeout-seconds 1200 \
+  --archive-failed-max-mib 128
+```
+
+入口：[Rust S0](../../editor/blueprint/tests/blueprint_storage_s0.rs)、
+[launcher](../../scripts/run_blueprint_cold_gate.py)、
+[收据拒绝回归](../../scripts/test_blueprint_cold_gate.py)、
+[只读报告器](../../scripts/blueprint_storage_s0_report.py)。
+
+## 真实 Web 后端门
+
+[同一 workflow](../../.github/workflows/cold-open-convergence.yml) 的 `web-backends`
+任务使用真实 Chrome、匹配 ChromeDriver，以及由 Cargo.lock 决定的
+wasm-bindgen-test-runner。它独立执行以下 13 项现有测试，逐名核对列表、实际调用、
+通过结果和最终计数，不能把仅编译或零测试成功计为运行通过。
+
+| 目标 | 范围 | 项数 |
+| --- | --- | ---: |
+| cell_storage / web_storage | IndexedDB 与 OPFS 的持久、目录、取消、预算、批次和有界读取 | 7 |
+| reference_project_loop | 双 owner 正式编辑、未保存恢复、Undo/Redo、scoped Preserve 和重新连接 | 1 |
+| reference_idb_fault_recovery | abort、intent Unknown、final Unknown 的真实恢复 | 3 |
+| reference_sdk_creation | 真实外部 SDK 导入、保存、重新连接和继续编辑 | 1 |
+| pin_shape_sdk_command | 真实 SDK 模式变化及正式历史／预算路径 | 1 |
+
+IDB 故障文件中需要同 origin/profile 的两阶段 producer/新浏览器 consumer 不属于
+这个自包含门，不能无筛选运行后声称浏览器进程冷重启通过。Native S0 当前不是
+wasm 用例；这里的小图 Web 后端测试不代表 600／800 节点 Web 或 GUI 输入／绘制验收。
+
+## 证据与生产接入
+
+每个结果绑定源码 HEAD、干净 tracked 状态、Cargo.lock、工具链和实际构建／执行
+收据；Native 还记录测试可执行文件摘要。失败时保留原始错误和受限失败项目归档。
+冷开预算诊断应保留具体阶段、操作、作者位置、请求额度和剩余量，不将逻辑
+Resident 账本当成 OS RSS。
+
+正式 Editor 默认启用 `memory-first-authoring`；GUI、HeadlessHost 与 CLI 通过
+`session_api::configure_product_provider` 装配同一生产 Adapter。Native 与 Web
+Provider 均进入共享 ProjectResourceSession，平台差异由字节后端与租约适配承担。
+源码接线正确不代替实际 GUI 运行；此专项分别报告 Native 生命周期、定向回归、
+wasm 编译和真实 Web 后端测试。
+
+相关契约：[输入与 Command](../architecture/editor-interaction-command-contract.md)、
+[存储类型解耦](../architecture/storage-type-independence-contract.md)、
+[内存权威与可靠恢复](../architecture/project-memory-persistence-contract.md)。

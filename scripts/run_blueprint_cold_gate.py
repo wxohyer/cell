@@ -22,7 +22,10 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST = "blueprint_storage_s0_native_baseline"
-CHILD = "s0_cold_child"
+CHILDREN = (
+    "s0_cold_child", "s0_cold_reopen_history_child",
+    "s0_cold_redo_child", "s0_cold_final_reopen_child",
+)
 
 
 def write_json(path, value):
@@ -122,6 +125,150 @@ def retain_evidence(run_dir, sample_dir, output, failed, archive_limit):
     write_json(output / "project-archive.json", archive)
 
 
+def lifecycle_evidence(events, parent_pid, edits):
+    """Require the complete ordered multi-process protocol, not a lone PASS flag.
+
+    Rust compares full author/Saved bytes against independently frozen snapshots.
+    Here we additionally reject missing phases, skipped history steps, same-process
+    substitutes and contradictory receipts before accepting the product outcome.
+    """
+    issues = []
+
+    def require(condition, message):
+        if not condition:
+            issues.append(message)
+
+    def one(stage):
+        rows = [(index, event) for index, event in enumerate(events)
+                if event.get("stage") == stage]
+        require(len(rows) == 1, f"Expected exactly one {stage}, got {len(rows)}")
+        return rows[0] if len(rows) == 1 else (-1, {})
+
+    def positive_int(value):
+        return type(value) is int and value > 0
+
+    count = edits + 1
+    complete_index, complete = one("cold_lifecycle_complete")
+    require(complete.get("success") is True, "Lifecycle completion is not successful")
+    require(complete.get("undo_steps") == complete.get("redo_steps") == count,
+            "Lifecycle does not cover the continuation and every original edit")
+    phases = (
+        ("initial", "initial_pid", "cold_open", "cold_continue_save", "cold_child_exit"),
+        ("history", "history_pid", "cold_reopen_open", "cold_reopen_checked", "cold_history_child_exit"),
+        ("redo", "redo_pid", "cold_redo_reopen_open", "cold_redo_reopen_checked", "cold_redo_child_exit"),
+        ("final", "final_pid", "cold_final_reopen_open", "cold_final_reopen_checked", "cold_final_child_exit"),
+    )
+    pids = [parent_pid] + [complete.get(key) for _, key, *_ in phases]
+    require(all(positive_int(pid) for pid in pids), "Missing real parent/child PID")
+    require(len(set(pid for pid in pids if positive_int(pid))) == len(pids),
+            "Parent and four cold children must be distinct processes")
+    receipts = {}
+    verified_states = {}
+    previous_exit = -1
+    for phase, pid_key, opening, checked, exited in phases:
+        pid = complete.get(pid_key)
+        open_index, opened = one(opening)
+        checked_index, verified = one(checked)
+        exit_index, exit_event = one(exited)
+        require(previous_exit < open_index < checked_index < exit_index < complete_index,
+                f"{phase}: open/check/exit order is incomplete or inconsistent")
+        for label, event in [(opening, opened), (checked, verified), (exited, exit_event)]:
+            require(event.get("pid") == pid and positive_int(pid), f"{label}: PID mismatch")
+            require(event.get("error") is None, f"{label}: contains an error")
+        require(verified.get("success") is True, f"{checked}: not successful")
+        require(exit_event.get("success") is True and exit_event.get("exit_code") == 0,
+                f"{exited}: child did not actually exit successfully")
+        receipts[phase] = {"pid": pid, "open_index": open_index,
+                           "checked_index": checked_index, "exit_index": exit_index}
+        verified_states[phase] = verified
+        previous_exit = exit_index
+
+    initial = verified_states["initial"]
+    last_cursor = initial.get("cursor")
+    last_revision = initial.get("author_revision")
+    last_history = initial.get("history_counts")
+    require(isinstance(last_cursor, dict) and type(last_revision) is int
+            and isinstance(last_history, dict), "Initial Save lacks its exact author/history state")
+
+    def matches_state(event, label):
+        require(event.get("cursor") == last_cursor
+                and event.get("author_revision") == last_revision
+                and event.get("history_counts") == last_history,
+                f"{label}: author/cursor/history state differs across the lifecycle boundary")
+
+    last_redo_index = -1
+    for direction, phase, delta in [("undo", "history", -1), ("redo", "redo", 1)]:
+        rows = [(index, event) for index, event in enumerate(events)
+                if event.get("stage") == f"cold_history_{direction}"]
+        require(len(rows) == count, f"{direction}: expected {count} actual history steps")
+        require([event.get("step") for _, event in rows] == list(range(1, count + 1)),
+                f"{direction}: missing, duplicate or reordered step")
+        receipt = receipts[phase]
+        matches_state(verified_states[phase], f"{phase} reopen")
+        require(verified_states[phase].get("dirty") is (phase == "redo"),
+                f"{phase} reopen: wrong Saved/author dirty state")
+        for index, event in rows:
+            require(receipt["checked_index"] < index < receipt["exit_index"],
+                    f"{direction}: step outside its verified cold process")
+            require(event.get("pid") == receipt["pid"] and event.get("phase") == phase,
+                    f"{direction}: step from the wrong process or phase")
+            require(event.get("success") is True and event.get("error") is None,
+                    f"{direction}: unsuccessful history step")
+            require(event.get("steps") == count and event.get("saved_unchanged") is True,
+                    f"{direction}: incomplete history coverage or changed Saved")
+            before, after = event.get("before_cursor", {}), event.get("after_cursor", {})
+            before_seq, after_seq = before.get("seq"), after.get("seq")
+            require(type(before_seq) is int and type(after_seq) is int
+                    and after_seq == before_seq + 1
+                    and before.get("session") is not None
+                    and before.get("session") == after.get("session"),
+                    f"{direction}: history command did not advance its exact cursor once")
+            require(before == last_cursor,
+                    f"{direction}: history cursor has a gap across steps/processes")
+            require(event.get("before_revision") == last_revision,
+                    f"{direction}: author revision has a gap across steps/processes")
+            require(event.get("flush_seq") == after_seq,
+                    f"{direction}: recovery flush does not cover the accepted cursor")
+            require(event.get("after_revision") == event.get("expected_author_revision")
+                    and type(event.get("after_revision")) is int,
+                    f"{direction}: restored author revision differs from its snapshot")
+            require(isinstance(event.get("expected_author_digest"), str)
+                    and event.get("actual_author_digest") == event.get("expected_author_digest"),
+                    f"{direction}: author digest differs from the frozen oracle")
+            before_history = event.get("before_history_counts", {})
+            after_history = event.get("after_history_counts", {})
+            require(before_history == last_history,
+                    f"{direction}: history stacks have a gap across steps/processes")
+            for key, change in [("undo_len", delta), ("redo_len", -delta)]:
+                first, last = before_history.get(key), after_history.get(key)
+                require(type(first) is int and type(last) is int
+                        and first >= 0 and last >= 0 and last == first + change,
+                        f"{direction}: {key} did not move exactly one original entry")
+            last_cursor, last_revision, last_history = after, event.get("after_revision"), after_history
+            if direction == "redo":
+                last_redo_index = index
+
+    roundtrip_index, roundtrip = one("cold_history_roundtrip")
+    save_index, saved = one("cold_history_save")
+    redo = receipts["redo"]
+    require(redo["checked_index"] < last_redo_index < roundtrip_index < save_index < redo["exit_index"],
+            "History roundtrip and Preserve Save must complete in the redo child")
+    for label, event in [("roundtrip", roundtrip), ("history Save", saved)]:
+        require(event.get("pid") == redo["pid"] and event.get("success") is True
+                and event.get("error") is None, f"{label}: missing successful receipt")
+    matches_state(saved, "History Preserve Save")
+    require(saved.get("dirty") is False, "History Preserve Save leaves dirty author state")
+    matches_state(verified_states["final"], "Final reopen")
+    require(verified_states["final"].get("dirty") is False,
+            "Final reopen does not restore the clean saved state")
+    sample_index, _ = one("sample_complete")
+    require(complete_index < sample_index, "Sample completed before its lifecycle proof")
+    require(not any(event.get("error") is not None or "timeout" in event.get("stage", "")
+                    for event in events), "Lifecycle contains an error or timeout event")
+    return {"passed": not issues, "issues": issues, "phases": receipts,
+            "expected_undo_steps": count, "expected_redo_steps": count}
+
+
 def read_outcome(sample_dir, parent_pid, nodes, edits):
     path = sample_dir / "outcome.json"
     if not path.is_file():
@@ -145,11 +292,14 @@ def read_outcome(sample_dir, parent_pid, nodes, edits):
     recipe_matches = (outcome.get("requested_nodes") == nodes
                       and outcome.get("edits") == edits
                       and outcome.get("construction_mode") == "formal")
+    lifecycle = lifecycle_evidence(events, parent_pid, edits)
     passed = (outcome.get("passed_headless_sample") is True and recipe_matches
-              and complete and distinct_child and continued and continued_saved)
+              and complete and distinct_child and continued and continued_saved
+              and lifecycle["passed"])
     return passed, {"rust_outcome": outcome, "recipe_matches": recipe_matches,
                     "sample_complete": complete, "new_process_open": distinct_child,
                     "cold_continue": continued, "cold_continue_save": continued_saved,
+                    "cold_lifecycle": lifecycle,
                     "cold_attempted": any(e.get("stage") in ("cold_open", "cold_child_exit", "cold_child_timeout") for e in events)}
 
 
@@ -187,6 +337,7 @@ def main():
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     summary = {"status": "running", "cases": [], "nodes": nodes, "edits": args.edits,
                "construction": "formal", "cold_child_timeout_seconds": 120,
+               "cold_processes_per_sample": 4, "history_steps_per_direction": args.edits + 1,
                "scope": "Headless Native S0; not GUI, browser, OS cache coldness or 1000-edit acceptance"}
     try:
         work.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -202,8 +353,8 @@ def main():
                              "origin": "explicit prebuilt; correspondence unproved" if args.binary else "Cargo artifact built in this invocation"}
         listing = execute([str(binary), "--list"], output, "test-list", 30)
         test_list = (output / "test-list.stdout.log").read_text()
-        if listing["exit_code"] != 0 or any(f"{t}: test" not in test_list.splitlines() for t in (TEST, CHILD)):
-            raise RuntimeError("Executable does not expose both exact S0 tests")
+        if listing["exit_code"] != 0 or any(f"{t}: test" not in test_list.splitlines() for t in (TEST, *CHILDREN)):
+            raise RuntimeError("Executable does not expose the exact S0 parent and all four cold children")
         if source_state() != before:
             raise RuntimeError("Source changed during build")
         for count in nodes:

@@ -3,6 +3,16 @@
 Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目标是在桌面端与 Web
 端提供统一的节点编辑、执行、调试、输入和渲染体验。
 
+## 600／800 节点冷恢复专项
+
+修复分支 `fix/cold-open-600-800-20261103` 的 `a15fff7` 已通过正式 Native
+100／600／800 节点的新进程冷开、续编与 Preserve 保存，119 项定向回归和 wasm
+检查均通过，见[该次 CI](https://github.com/wxohyer/cell/actions/runs/41727301963)。
+后续门禁补充保存后的再次冷开、跨新进程的完整操作 Undo/Redo 往返，以及真实
+Chrome IndexedDB／OPFS／SDK 恢复；当前实现范围、复跑命令与证据判据见
+[冷恢复生命周期验收](docs/development/blueprint-cold-lifecycle-verification.md)。
+每一版的通过结论以该提交的实际 CI 收据为准；下面的阶段记录保留各自当时的范围。
+
 当前分支的正式Provider默认使用reference项目格式，正常项目能力正在按
 [P3-R4矩阵](docs/development/large-document-p3-r4-capability-matrix.md)分阶段接入。
 下列较早CLI/GUI交付记录保留其当时范围，不能替代当前默认格式的能力判断；
@@ -21,7 +31,7 @@ DomainFull D1 与现有 typed 作者能力的集成范围、分层验证和已�
 2026-10-30 用户已授权按阶段实施，Native基线已采集，局部节点创建已跨过原124节点
 拒绝；2026-10-31 S1b局部连接/断开的限定实现子门完成，含正式小图/100节点保存重开、
 600/700 wire warm子门及实际小图GUI闭环，具体见
-[实施记录](docs/development/blueprint-storage-700-progress.md)。600/700完整冷恢复仍失败，
+[实施记录](docs/development/blueprint-storage-700-progress.md)。该阶段600/700完整冷恢复仍失败，
 整体编辑、持久页、回收和最终性能尚未交付，不做旧文档格式兼容。
 2026-11-01另完成Float.title费用限定片：原600节点高连接度反例在不提高预算下通过，
 100/700费用对照、正式小图新进程保存恢复及实际GUI标题编辑/历史/冷开已验；这是

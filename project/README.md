@@ -138,6 +138,13 @@ Folders／AssetPaths／Settings 缺失与篡改冷开、非空 Archive 联合历
 证明、冷开与 SavedPresent tag 伪造拒绝放在同一现有测试中，独立要求至少命中一项。
 这里记录门禁范围，同提交 CI 收据才证明通过。
 
+正式 Native S0 还验证四个独立冷进程：原未保存作者恢复与续编保存、重开后逐步
+Undo、在非空 Redo 栈与独立 Saved 下再次重开并逐步 Redo、最终保存后的重开。
+12 个原配方动作加续编共 13 步，各步使用操作发生时独立冻结的完整正文与原作者
+revision 作 oracle；cursor 每次历史命令前进一步。真实 Chrome 后端测试另列，
+不把 wasm 编译或小图 Provider 重连等同 Native 800 节点或 GUI 运行证据。
+具体判据见[冷恢复生命周期验收](../docs/development/blueprint-cold-lifecycle-verification.md)。
+
 各类资源创建仍经唯一 `CreateAsset` 和已注册 Domain Adapter 的确定性小工厂、
 canonical codec、typed working root。`query_effective_capabilities` 可由 Host 在
 `create_kinds` 中请求最多 16 种类型，返回去重后的 `asset_creation` 明细：分别表示

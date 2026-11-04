@@ -25,6 +25,7 @@ ROOT = Path("/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-enabled-2
 TIMINGS = (
     "accept_ms", "headless_author_read_ms", "flush_ms", "save_ms", "ms",
     "open_ms", "author_read_ms", "wall_ms", "confirm_to_view_ms", "rss_peak_bytes",
+    "save_and_verify_ms",
 )
 IO_FIELDS = (
     "new_file_bytes", "new_cas_bytes", "new_cas_objects", "logical_bytes_before",
@@ -220,6 +221,16 @@ def summarize_stage(events: list[dict]) -> dict:
             for key in TIMINGS if any(key in event for event in events)
         },
         "statuses": dict(Counter(str(e.get("status", "unknown")) for e in events)),
+        "lifecycle_receipts": [{key: event[key] for key in (
+            "_line", "pid", "phase", "success", "exit_code", "step", "steps",
+            "before_revision", "after_revision", "expected_author_revision",
+            "expected_author_digest", "actual_author_digest", "saved_unchanged",
+            "before_cursor", "after_cursor", "before_history_counts", "after_history_counts",
+            "flush_seq", "dirty", "history_policy", "initial_pid", "history_pid",
+            "redo_pid", "final_pid", "undo_steps", "redo_steps",
+            "cursor", "author_revision", "project_revision", "history_counts",
+            "actual_saved_digest", "expected_saved_digest", "save_status", "source_pid",
+        ) if key in event} for event in events if event["stage"].startswith("cold_")],
         "failures_and_results": [{key: e[key] for key in (
             "_line", "index", "command_id", "status", "error", "flush", "result",
             "effect_oracle", "remaining_matrix", "timeout_seconds", "before_cursor",
@@ -271,7 +282,8 @@ def sample_report(directory: Path) -> dict:
                    for phase, stages in sorted(buckets.items())},
         "terminal_and_failure_events": [e for e in events if
             e.get("error") is not None or "timeout" in e["stage"] or
-            "remaining_matrix" in e or e["stage"] in {"cold_child_exit", "sample_complete"}],
+            "remaining_matrix" in e or e["stage"].endswith("child_exit") or
+            e["stage"] in {"cold_lifecycle_complete", "sample_complete"}],
     }
 
 

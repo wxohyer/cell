@@ -1158,6 +1158,52 @@ impl<'a> EntryReuse<'a> {
         Ok(())
     }
 
+    /// A specific current Image must have come from this Saved resolver's
+    /// successful fresh reuse, not merely from another committed root. This
+    /// only qualifies a local canonical-output handoff; it grants no new read,
+    /// Image, Entry or coverage credit.
+    pub(super) fn saved_canonical_target_is_current(
+        &self,
+        index: &Index,
+        state: &ProjectResourceState,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        reference: &ObjectRef,
+        current: &ResolvedImage,
+        b: &mut Budget,
+    ) -> Result<bool> {
+        b.work((4 * size_of::<ObjectRef>() + size_of::<ResolvedImage>()) as u64)?;
+        if self.kind != ReuseKind::SavedImages
+            || !self.frozen_committed
+            || !std::ptr::eq(index, self.image_mappings.current)
+            || !std::ptr::eq(index, &self.prior.images)
+            || !closed_frozen_image(current)
+        {
+            return Ok(false);
+        }
+        let levels =
+            u64::from(usize::BITS - self.prior.resolved_images.len().max(1).leading_zeros()) + 2;
+        b.work(levels * (size_of::<ImageId>() + size_of::<ResolvedImage>()) as u64)?;
+        let Some(prior) = self.prior.resolved_images.get(&current.record.id) else {
+            return Ok(false);
+        };
+        if !Arc::ptr_eq(&prior.record, &current.record)
+            || !prior.body.ptr_eq(&current.body)
+            || prior.body.root_identity() != current.body.root_identity()
+        {
+            return Ok(false);
+        }
+        let exact = self.frozen_image_reference(current.record.owner, current.record.id, b)?;
+        if exact.as_ref() != Some(reference)
+            || !self
+                .scratch
+                .markers
+                .bytes_were_read(&self.prior.history_ledger, reference, b)?
+        {
+            return Ok(false);
+        }
+        self.current_frozen_rules(state, domains, None, b)
+    }
+
     async fn refresh<S: AsyncStorage>(
         &mut self,
         storage: &S,

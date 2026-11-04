@@ -8,6 +8,7 @@ struct SavedAdapter {
     admitted: Arc<AtomicBool>,
     max_body: Arc<AtomicUsize>,
     opens: Arc<AtomicUsize>,
+    observer: SavedFs,
 }
 impl ProjectDomainAdapter for SavedAdapter {
     fn domain(&self) -> cell_semantics::SemanticName {
@@ -38,7 +39,19 @@ impl ProjectDomainAdapter for SavedAdapter {
         owner: AssetId,
         bytes: &[u8],
     ) -> std::result::Result<Vec<u8>, ProjectCommandError> {
-        Adapter.canonical_image_bytes(owner, bytes)
+        let canonical = Adapter.canonical_image_bytes(owner, bytes)?;
+        let mut reads = self.observer.reads.lock().unwrap();
+        let witness = CanonicalWitness {
+            owner,
+            input: db::BlobId::for_bytes(bytes),
+            output: db::BlobId::for_bytes(&canonical),
+            n_seen: self.observer.n_seen.load(Ordering::SeqCst),
+            causes: reducer_invocations() - self.observer.start_calls,
+            saved_hits: refs::saved_image_reuse_probe(),
+            raw_reads: reads.raw.len(),
+        };
+        reads.canonical.push(witness);
+        Ok(canonical)
     }
     fn open_working_state(
         &self,
@@ -187,10 +200,21 @@ struct ReadWitness {
     causes: u64,
     saved_hits: u64,
 }
+#[derive(Clone, Copy, Debug)]
+struct CanonicalWitness {
+    owner: AssetId,
+    input: db::BlobId,
+    output: db::BlobId,
+    n_seen: bool,
+    causes: u64,
+    saved_hits: u64,
+    raw_reads: usize,
+}
 #[derive(Default)]
 struct Reads {
     raw: Vec<ReadWitness>,
     delta: Vec<ReadWitness>,
+    canonical: Vec<CanonicalWitness>,
 }
 impl Reads {
     fn target(&self, target: Target) -> &[ReadWitness] {
@@ -398,6 +422,7 @@ async fn open(
             admitted: fs.admitted.clone(),
             max_body: fs.max_body.clone(),
             opens: fs.opens.clone(),
+            observer: fs.clone(),
         })],
         None,
     )
@@ -648,3 +673,6 @@ fn saved_image_current_profile_and_cap_revocation_fail_closed_in_each_resolver()
         }
     });
 }
+
+#[path = "load_saved_canonical_handoff_integration_tests.rs"]
+mod canonical_handoff_tests;

@@ -80,6 +80,26 @@ struct ResolvedSaved {
     reference: ObjectRef,
     body: ProjectDocumentBytes,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExactCanonicalUse {
+    Discard,
+    SavedActedProof,
+}
+struct ExactImageOutcome {
+    image: ResolvedImage,
+    canonical: Option<SavedCanonicalHandoff>,
+}
+// Move-only, local to one acted Saved proof. The already paid Vec is never
+// cloned or installed in an Image/state cache. Arc clones retain only the exact
+// immutable identities that produced these canonical bytes.
+struct SavedCanonicalHandoff {
+    original: ObjectRef,
+    current: ObjectRef,
+    body: ProjectDocumentBytes,
+    record: Arc<Image>,
+    adapter: Arc<dyn ProjectDomainAdapter>,
+    bytes: Vec<u8>,
+}
 // Only the current owned resource-source witness opts into this local capture.
 // Every ordinary/cold Images initializer leaves it None.
 struct ResourcePinCapture {
@@ -254,11 +274,28 @@ impl<S: AsyncStorage> Images<'_, S> {
         owner: AssetId,
         b: &mut Budget,
     ) -> Result<ResolvedImage> {
+        Ok(self
+            .get_exact_outcome(reference, id, owner, ExactCanonicalUse::Discard, b)
+            .await?
+            .image)
+    }
+
+    async fn get_exact_outcome(
+        &mut self,
+        reference: &ObjectRef,
+        id: ImageId,
+        owner: AssetId,
+        canonical_use: ExactCanonicalUse,
+        b: &mut Budget,
+    ) -> Result<ExactImageOutcome> {
         reference.check(self.project, Role::Image)?;
         let current_ref = self.image_reference(id, b).await?;
         let current = self.get(id, owner, b).await?;
         if current_ref == *reference {
-            return Ok(current);
+            return Ok(ExactImageOutcome {
+                image: current,
+                canonical: None,
+            });
         }
         if let Some((actual, found)) = self.exact.get(&reference.digest) {
             require(
@@ -271,7 +308,10 @@ impl<S: AsyncStorage> Images<'_, S> {
                     && found.record.pinned_content == current.record.pinned_content,
                 "exact image cached full identity",
             )?;
-            return Ok(found.clone());
+            return Ok(ExactImageOutcome {
+                image: found.clone(),
+                canonical: None,
+            });
         }
         let record: Image =
             codec::read(self.storage, reference, self.project, Role::Image, b).await?;
@@ -404,7 +444,137 @@ impl<S: AsyncStorage> Images<'_, S> {
         b.resident(metadata)?;
         self.exact
             .insert(reference.digest, (reference.clone(), found.clone()));
-        Ok(found)
+        let qualified = if canonical_use == ExactCanonicalUse::SavedActedProof
+            && self.warm_images.is_none()
+            && matches!(&found.record.representation, Representation::Delta { .. })
+            && matches!(&current.record.representation, Representation::Full { .. })
+            && found.record.auxiliary.is_empty()
+            && found.record.pinned_content.is_empty()
+            && found
+                .body
+                .working_state()
+                .is_some_and(|root| root.referenced_assets().is_empty())
+        {
+            match (&self.entry_reuse, self.index) {
+                (Some(reuse), Some(index)) => reuse.saved_canonical_target_is_current(
+                    index,
+                    self.state,
+                    self.domains,
+                    &current_ref,
+                    &current,
+                    b,
+                )?,
+                _ => false,
+            }
+        } else {
+            false
+        };
+        let canonical = if qualified {
+            let metadata = (std::mem::size_of::<SavedCanonicalHandoff>() + 64) as u64;
+            b.work(metadata)?;
+            b.stage(metadata)?;
+            b.resident(metadata)?;
+            Some(SavedCanonicalHandoff {
+                original: reference.clone(),
+                current: current_ref,
+                body: found.body.clone(),
+                record: found.record.clone(),
+                adapter: adapter.clone(),
+                bytes: old,
+            })
+        } else {
+            None
+        };
+        Ok(ExactImageOutcome {
+            image: found,
+            canonical,
+        })
+    }
+
+    fn consume_saved_canonical(
+        &self,
+        handoff: SavedCanonicalHandoff,
+        original: &ObjectRef,
+        exact: &ResolvedImage,
+        b: &mut Budget,
+    ) -> Result<Vec<u8>> {
+        b.work((std::mem::size_of::<SavedCanonicalHandoff>() + 128) as u64)?;
+        let levels =
+            u64::from(usize::BITS - self.resolved.len().max(1).leading_zeros()) + 2;
+        b.work(
+            levels
+                * (std::mem::size_of::<ImageId>() + std::mem::size_of::<ResolvedImage>()) as u64,
+        )?;
+        let adapter = runtime::adapter(self.state, exact.record.owner, self.domains)?;
+        require(
+            self.warm_images.is_none()
+                && handoff.original == *original
+                && Arc::ptr_eq(&handoff.record, &exact.record)
+                && handoff.body.ptr_eq(&exact.body)
+                && handoff.body.root_identity() == exact.body.root_identity()
+                && Arc::ptr_eq(&handoff.adapter, adapter),
+            "Saved canonical handoff exact source/body/adapter",
+        )?;
+        let current = self
+            .resolved
+            .get(&exact.record.id)
+            .ok_or_else(|| invalid("Saved canonical current Image missing"))?;
+        let qualified = match (&self.entry_reuse, self.index) {
+            (Some(reuse), Some(index)) => reuse.saved_canonical_target_is_current(
+                index,
+                self.state,
+                self.domains,
+                &handoff.current,
+                current,
+                b,
+            )?,
+            _ => false,
+        };
+        require(qualified, "Saved canonical current reuse rules changed")?;
+        let descriptor = adapter
+            .persistence_descriptor()
+            .ok_or_else(|| invalid("Saved canonical descriptor missing"))?;
+        let typed = exact
+            .body
+            .working_state()
+            .ok_or_else(|| invalid("Saved canonical typed source missing"))?;
+        let bound = exact
+            .body
+            .size_upper_bound()
+            .max(typed.encoded_size_upper_bound()) as u64;
+        let capacity = bound
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(128))
+            .ok_or_else(|| budget("Saved canonical capacity upper"))?;
+        require(
+            typed.schema() == descriptor.working_schema
+                && exact.body.is_materialized()
+                && typed.referenced_assets().is_empty()
+                && bound <= descriptor.max_body_bytes
+                && !handoff.bytes.is_empty()
+                && handoff.bytes.len() as u64 <= bound
+                && handoff.bytes.capacity() as u64 <= capacity,
+            "Saved canonical current source/output profile",
+        )?;
+        let represented = match &exact.record.representation {
+            Representation::Full { body, .. } => body.length <= descriptor.max_body_bytes,
+            Representation::Delta { delta, .. } => descriptor
+                .max_delta_bytes
+                .checked_add(1024)
+                .is_some_and(|limit| delta.length <= limit),
+        };
+        require(
+            represented,
+            "Saved canonical current exact representation bound",
+        )?;
+        // The following original source==fresh comparison still reads both
+        // slices. Pay that real work without a second encoder/output allocation.
+        b.work(
+            (handoff.bytes.len() as u64)
+                .checked_mul(2)
+                .ok_or_else(|| budget("Saved canonical fresh comparison work"))?,
+        )?;
+        Ok(handoff.bytes)
     }
 
     async fn verify_saved_body_proof(
@@ -436,15 +606,25 @@ impl<S: AsyncStorage> Images<'_, S> {
             raw == proof.content.content,
             "acted body exact content ownership",
         )?;
-        let exact = self
-            .get_exact(original_ref, author.image, author.owner, b)
+        let outcome = self
+            .get_exact_outcome(
+                original_ref,
+                author.image,
+                author.owner,
+                ExactCanonicalUse::SavedActedProof,
+                b,
+            )
             .await?;
+        let exact = outcome.image;
         require(
             exact.record.author_revision == author.revision,
             "acted body original author revision",
         )?;
         self.saved_content(selected, b).await?;
-        let source = self.canonical_bytes(author.owner, &exact.body, b).await?;
+        let source = match outcome.canonical {
+            Some(handoff) => self.consume_saved_canonical(handoff, original_ref, &exact, b)?,
+            None => self.canonical_bytes(author.owner, &exact.body, b).await?,
+        };
         let actual = super::resource_archive::read_mixed_raw(
             self.storage,
             &ObjectBatch::default(),

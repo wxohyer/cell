@@ -145,11 +145,13 @@ pub(crate) fn canonical_typed_body(
         .and_then(|n| n.checked_add(65536))
         .ok_or_else(|| refs::budget("canonical typed native upper"))?;
     // The decode/validation/encoding workspace still needs the original
-    // Work/Stage upper. This scope only retains the materialized input and
-    // the returned Vec: both are independently bounded below. Reserving the
-    // whole temporary workspace as Resident can reject a valid cold Save
-    // even though every actual Resident charge fits the original job pool.
-    let resident = bound
+    // Work/Stage upper. An existing immutable OnceLock buffer is only borrowed;
+    // this call always owns a new returned Vec. Capture before admission: the
+    // OnceLock cannot be cleared, and a concurrent false-to-true transition
+    // can only conservatively overpay for input, never omit a new allocation.
+    let may_materialize = !body.is_materialized();
+    let input_resident = if may_materialize { bound } else { 0 };
+    let resident = input_resident
         .checked_add(capacity)
         .ok_or_else(|| refs::budget("canonical typed resident upper"))?;
     b.with_escrow(
@@ -170,7 +172,9 @@ pub(crate) fn canonical_typed_body(
             )?;
             scope.stage(bound)?;
             let bytes = body.materialize(bound as usize)?;
-            scope.resident(bytes.len() as u64)?;
+            if may_materialize {
+                scope.resident(bytes.len() as u64)?;
+            }
             let result = refs::canonical_author_content(adapter, owner, bytes)?;
             #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
             if (result.len() as u64 > bound || result.capacity() as u64 > capacity)

@@ -136,18 +136,28 @@ fn fixture(
 #[test]
 fn canonical_typed_resident_bound_preserves_work_stage_and_actual_charges() {
     let (owner, body, adapter, calls) = fixture(BOUND, CAPACITY);
+    let total_resident = (BOUND + 2 * CAPACITY) as u64;
     let mut budget = Budget::cold()
-        .take_allowance(7, 11, WORKSPACE * 6, WORKSPACE * 2, RESIDENT * 2)
+        .take_allowance(7, 11, WORKSPACE * 6, WORKSPACE * 2, total_resident)
         .unwrap();
     let before = budget.remaining_allowance();
     assert!(
         before.resident < WORKSPACE,
         "the old conflated escrow must fail"
     );
-    for _ in 0..2 {
+    for round in 0..2 {
+        let previous = budget.remaining_allowance();
         let actual = canonical_typed_body(&adapter, owner, &body, &mut budget).unwrap();
         assert_eq!(actual, vec![b'x'; BOUND]);
         assert_eq!(actual.capacity(), CAPACITY);
+        assert_eq!(
+            previous.resident - budget.remaining_allowance().resident,
+            if round == 0 {
+                RESIDENT
+            } else {
+                CAPACITY as u64
+            }
+        );
     }
     assert_eq!(calls.encode.load(Ordering::SeqCst), 1);
     assert_eq!(calls.canonical.load(Ordering::SeqCst), 2);
@@ -158,7 +168,7 @@ fn canonical_typed_resident_bound_preserves_work_stage_and_actual_charges() {
         before.stage - after.stage,
         (2 * BOUND + 4 * CAPACITY) as u64
     );
-    assert_eq!(before.resident - after.resident, RESIDENT * 2);
+    assert_eq!(before.resident - after.resident, total_resident);
     assert_eq!((after.visits, after.logical_io, after.resident), (7, 11, 0));
     let error = canonical_typed_body(&adapter, owner, &body, &mut budget).unwrap_err();
     assert_eq!(error.code, ProjectErrorCode::BudgetExceeded);
@@ -168,6 +178,53 @@ fn canonical_typed_resident_bound_preserves_work_stage_and_actual_charges() {
         after,
         "no reset or partial admission"
     );
+}
+
+#[test]
+fn canonical_typed_borrowed_input_keeps_output_budget_and_new_roots_pay_input() {
+    let (owner, body, adapter, calls) = fixture(BOUND, CAPACITY);
+    body.materialize(BOUND).unwrap();
+    let borrowed = body.clone();
+    assert!(body.ptr_eq(&borrowed));
+    let mut output_only = Budget::cold()
+        .take_allowance(7, 11, WORKSPACE * 3, WORKSPACE, CAPACITY as u64)
+        .unwrap();
+    let actual = canonical_typed_body(&adapter, owner, &borrowed, &mut output_only).unwrap();
+    assert_eq!(actual, vec![b'x'; BOUND]);
+    assert_eq!(actual.capacity(), CAPACITY);
+    assert_eq!(output_only.remaining_allowance().resident, 0);
+    assert_eq!(calls.encode.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.canonical.load(Ordering::SeqCst), 1);
+    assert_eq!(calls.validate.load(Ordering::SeqCst), 2);
+
+    // The same typed root and bytes do not share another Body's OnceLock.
+    let fresh = ProjectDocumentBytes::from_working_state(body.working_state().unwrap().clone());
+    assert!(!fresh.ptr_eq(&body));
+    assert!(!fresh.is_materialized());
+    for (source, resident) in [(&borrowed, CAPACITY as u64 - 1), (&fresh, CAPACITY as u64)] {
+        let mut budget = Budget::cold()
+            .take_allowance(7, 11, WORKSPACE * 3, WORKSPACE, resident)
+            .unwrap();
+        let before = budget.remaining_allowance();
+        let error = canonical_typed_body(&adapter, owner, source, &mut budget).unwrap_err();
+        assert_eq!(error.code, ProjectErrorCode::BudgetExceeded);
+        assert!(error.message.contains("synchronous domain escrow"));
+        assert_eq!(budget.remaining_allowance(), before);
+        assert_eq!(calls.encode.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.canonical.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.validate.load(Ordering::SeqCst), 2);
+    }
+    assert!(!fresh.is_materialized());
+    let mut fresh_budget = Budget::cold()
+        .take_allowance(7, 11, WORKSPACE * 3, WORKSPACE, RESIDENT)
+        .unwrap();
+    let actual = canonical_typed_body(&adapter, owner, &fresh, &mut fresh_budget).unwrap();
+    assert_eq!(actual, vec![b'x'; BOUND]);
+    assert_eq!(actual.capacity(), CAPACITY);
+    assert_eq!(fresh_budget.remaining_allowance().resident, 0);
+    assert_eq!(calls.encode.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.canonical.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.validate.load(Ordering::SeqCst), 4);
 }
 
 #[test]

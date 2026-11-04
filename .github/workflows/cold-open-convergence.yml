@@ -2,24 +2,100 @@ name: Blueprint cold-open convergence
 
 on:
   push:
-    branches: ["fix/cold-open-600-800-20261103"]
+    branches: ["perf/cold-open-600-800-20261104"]
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  CELL_COLD_PERF_BASE: 5f48b02e9221f48b2cdb6f91a6413c3fb2afca8b
 
 concurrency:
   group: cold-open-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  performance-format:
+    name: performance-format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 64
+          lfs: false
+          persist-credentials: false
+
+      - name: Check the complete optimization diff before expensive builds
+        run: |
+          python3 - <<'PY_PERFORMANCE_FORMAT'
+          import difflib, hashlib, json, os, pathlib, shutil, subprocess
+          evidence = pathlib.Path(os.environ["RUNNER_TEMP"]) / "cell-cold-performance-format"
+          evidence.mkdir(mode=0o700)
+          scratch = pathlib.Path(os.environ["RUNNER_TEMP"]) / "cell-cold-performance-rustfmt"
+          scratch.mkdir(mode=0o700)
+          base = os.environ["CELL_COLD_PERF_BASE"]
+          assert os.environ["GITHUB_REF"] == "refs/heads/perf/cold-open-600-800-20261104", "This verification workflow requires the performance branch"
+          head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          assert head == os.environ["GITHUB_SHA"]
+          assert not subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], text=True).strip()
+          changed = subprocess.check_output(["git", "diff", "--name-only", "-z", "--diff-filter=ACMR", base, head, "--", "*.rs"])
+          paths = [os.fsdecode(path) for path in changed.split(b"\0") if path]
+          for raw in subprocess.check_output(["git", "ls-files", "-z", "--", "*.rs"]).split(b"\0"):
+              if not raw:
+                  continue
+              path = pathlib.Path(os.fsdecode(raw))
+              target = scratch / path
+              target.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(path, target)
+          commands = [
+              ("toolchain", ["rustup", "show", "active-toolchain"]),
+              ("diff", ["git", "diff", "--check", base, head]),
+          ]
+          if paths:
+              commands.append(("rustfmt", ["rustfmt", "--edition", "2024", *[str(scratch / path) for path in paths]]))
+          results = []
+          for name, command in commands:
+              result = subprocess.run(command, text=True, capture_output=True)
+              (evidence / (name + ".stdout.log")).write_text(result.stdout)
+              (evidence / (name + ".stderr.log")).write_text(result.stderr)
+              results.append({"name": name, "command": command, "exit_code": result.returncode})
+          differences = []
+          files = []
+          for name in paths:
+              original = pathlib.Path(name).read_bytes()
+              formatted = (scratch / name).read_bytes()
+              target = evidence / "formatted" / name
+              target.parent.mkdir(parents=True, exist_ok=True)
+              target.write_bytes(formatted)
+              if original != formatted:
+                  differences.extend(difflib.unified_diff(original.decode().splitlines(True), formatted.decode().splitlines(True), fromfile=name, tofile="formatted/" + name))
+              files.append({"path": name, "source_sha256": hashlib.sha256(original).hexdigest(), "formatted_sha256": hashlib.sha256(formatted).hexdigest()})
+          (evidence / "format.diff").write_text("".join(differences))
+          passed = not differences and all(row["exit_code"] == 0 for row in results)
+          (evidence / "summary.json").write_text(json.dumps({"base": base, "head": head, "status": "passed" if passed else "failed", "commands": results, "files": files}, indent=2) + "\n")
+          raise SystemExit(0 if passed else 1)
+          PY_PERFORMANCE_FORMAT
+
+      - name: Preserve exact pinned formatting output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cold-performance-format-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cell-cold-performance-format
+          if-no-files-found: error
+          retention-days: 14
+
   cold-checks:
     name: ${{ matrix.suite }}
+    needs: performance-format
     strategy:
       fail-fast: false
       matrix:
         suite: [native-formal, regressions]
-    if: github.ref == 'refs/heads/fix/cold-open-600-800-20261103'
+    if: github.ref == 'refs/heads/perf/cold-open-600-800-20261104'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -36,7 +112,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 2
+          fetch-depth: 64
           lfs: true
           persist-credentials: false
 
@@ -74,6 +150,7 @@ jobs:
           check_status=0
           python3 -m unittest discover -s scripts -p 'test_blueprint_storage_s0_report.py' -v > "$CELL_COLD_EVIDENCE/python-tests.stdout.log" 2> "$CELL_COLD_EVIDENCE/python-tests.stderr.log" || check_status=1
           python3 -m unittest discover -s scripts -p 'test_blueprint_cold_gate.py' -v > "$CELL_COLD_EVIDENCE/lifecycle-gate-tests.stdout.log" 2> "$CELL_COLD_EVIDENCE/lifecycle-gate-tests.stderr.log" || check_status=1
+          python3 -m unittest discover -s scripts -p 'test_blueprint_cold_comparison.py' -v > "$CELL_COLD_EVIDENCE/performance-comparison-tests.stdout.log" 2> "$CELL_COLD_EVIDENCE/performance-comparison-tests.stderr.log" || check_status=1
           python3 scripts/check_docs.py > "$CELL_COLD_EVIDENCE/docs-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/docs-check.stderr.log" || check_status=1
           python3 scripts/check_format_baseline.py --check > "$CELL_COLD_EVIDENCE/format-baseline.stdout.log" 2> "$CELL_COLD_EVIDENCE/format-baseline.stderr.log" || check_status=1
           python3 -c 'import pathlib,runpy; checker=runpy.run_path("scripts/check_format_baseline.py"); checker["reference_v4_contract_self_test"](pathlib.Path.cwd())' \
@@ -97,6 +174,14 @@ jobs:
           git diff --check HEAD^ HEAD > "$CELL_COLD_EVIDENCE/diff-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/diff-check.stderr.log" || check_status=1
           rust_files=(
             semantics/src/name.rs
+            storage/src/storage.rs
+            storage/src/async_storage.rs
+            storage/src/desktop.rs
+            storage/src/conditional_read_tests.rs
+            storage/src/desktop_conditional_read_tests.rs
+            storage/src/web.rs
+            storage/src/web_hybrid.rs
+            storage/tests/web_conditional_read.rs
             editor/blueprint/tests/blueprint_storage_s0.rs
             editor/blueprint/tests/reference_project_loop.rs
             editor/blueprint/src/action_schema_source.rs
@@ -114,6 +199,8 @@ jobs:
             editor/blueprint/src/incremental_adapter/pin_shape_tests.rs
             editor/blueprint/src/incremental_adapter/pin_shape_allocation_tests.rs
             project/src/domain.rs
+            project/src/project_storage_host.rs
+            project/src/staging.rs
             project/src/domain_preparation.rs
             project/src/reference_domain_full.rs
             project/src/reference_domain_hot_tests.rs
@@ -122,6 +209,7 @@ jobs:
             project/src/reference_resource_save_budget_tests.rs
             project/src/reference_format.rs
             project/src/reference_format/codec.rs
+            project/src/reference_format/codec/read_length_tests.rs
             project/src/reference_format/codec/resident_trace.rs
             project/src/reference_format/saved_anchor.rs
             project/src/reference_format/saved_anchor/auxiliary_budget_tests.rs
@@ -147,6 +235,9 @@ jobs:
             project/src/reference_format/load_transition_reuse_integration_tests.rs
             project/src/reference_pending_projection_tests.rs
             project/src/reference_format/history_ledger/real_catalog_tests.rs
+            project/src/reference_format/history_ledger.rs
+            project/src/reference_format/history_ledger/stepper.rs
+            project/src/reference_format/history_ledger/allocation_tests.rs
             project/src/reference_format/history_ledger/reuse.rs
             project/src/reference_format/history_ledger/reuse_tests.rs
             project/src/domain_query/projected_tests.rs
@@ -242,6 +333,30 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 6
+
+      - name: Compare exact baseline and candidate on identical 600 and 800 projects
+        id: performance
+        if: ${{ !cancelled() && steps.preflight.outcome == 'success' && steps.repeat.outcome == 'success' && matrix.suite == 'native-formal' }}
+        timeout-minutes: 35
+        env:
+          CELL_REFERENCE_BUDGET_TRACE: "1"
+        run: |
+          python3 scripts/run_blueprint_cold_comparison.py prepare \
+            --source-root "$GITHUB_WORKSPACE" --expected-head "$GITHUB_SHA" \
+            --output-root "$CELL_COLD_EVIDENCE/performance/candidate-build" \
+            --binary-output "$RUNNER_TEMP/cell-cold-performance-binaries/candidate" \
+            --gate-root "$CELL_COLD_EVIDENCE/gate"
+          git worktree add --detach "$RUNNER_TEMP/cell-cold-performance-baseline" "$CELL_COLD_PERF_BASE"
+          python3 scripts/run_blueprint_cold_comparison.py prepare \
+            --source-root "$RUNNER_TEMP/cell-cold-performance-baseline" --expected-head "$CELL_COLD_PERF_BASE" \
+            --output-root "$CELL_COLD_EVIDENCE/performance/baseline-build" \
+            --binary-output "$RUNNER_TEMP/cell-cold-performance-binaries/baseline"
+          python3 scripts/run_blueprint_cold_comparison.py compare \
+            --baseline-build "$CELL_COLD_EVIDENCE/performance/baseline-build/binary.json" \
+            --candidate-build "$CELL_COLD_EVIDENCE/performance/candidate-build/binary.json" \
+            --gate-root "$CELL_COLD_EVIDENCE/gate" --sample-work-root "$CELL_COLD_WORK" \
+            --work-root "$RUNNER_TEMP/cell-cold-performance-trials" \
+            --output-root "$CELL_COLD_EVIDENCE/performance/comparison" --nodes 600,800
 
       - name: Verify borrowed semantic-name lookup preserves key identity
         if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}
@@ -361,6 +476,14 @@ jobs:
           done
           exit "$regression_status"
 
+      - name: Verify exact bounded-read and ledger allocation regressions
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}
+        timeout-minutes: 25
+        run: |
+          python3 scripts/run_cold_performance_regressions.py \
+            --mode native --expected-head "$GITHUB_SHA" \
+            --output-root "$CELL_COLD_EVIDENCE/performance-regressions"
+
       - name: Check shared storage and Blueprint code for wasm
         if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}
         timeout-minutes: 15
@@ -391,7 +514,8 @@ jobs:
 
   web-backends:
     name: web-backends
-    if: github.ref == 'refs/heads/fix/cold-open-600-800-20261103'
+    needs: performance-format
+    if: github.ref == 'refs/heads/perf/cold-open-600-800-20261104'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -604,6 +728,16 @@ jobs:
           save_summary()
           raise SystemExit(0 if passed else 1)
           PY_WEB_GATE
+
+      - name: Verify exact conditional-read cases in real Chrome backends
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' }}
+        timeout-minutes: 25
+        env:
+          CHROMEDRIVER: ${{ steps.chrome.outputs.chromedriver-path }}
+        run: |
+          python3 scripts/run_cold_performance_regressions.py \
+            --mode web --expected-head "$GITHUB_SHA" \
+            --output-root "$CELL_COLD_WEB_EVIDENCE/performance-regressions"
 
       - name: Preserve real-browser execution evidence
         if: always()

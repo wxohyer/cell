@@ -1,0 +1,186 @@
+{
+  "schema_version": 1,
+  "provenance": {
+    "baseline_commit": "5f48b02e9221f48b2cdb6f91a6413c3fb2afca8b",
+    "scope": "Exact names frozen from independent source review. Runtime HEAD is supplied separately with --expected-head. Existing 180 Native and 13 Web acceptance catalogs are unchanged."
+  },
+  "modes": {
+    "native": {
+      "expected_tests": 48,
+      "platform": "Linux Native; includes the two cfg(unix) unit tests",
+      "groups": [
+        {
+          "id": "storage-lib",
+          "package": "cell_storage",
+          "target": {
+            "kind": "lib"
+          },
+          "features": [],
+          "filter": null,
+          "tests": [
+            "desktop::conditional_read_tests::desktop_conditional_read_preserves_cancellation_byte_and_file_limits",
+            "desktop::conditional_read_tests::desktop_conditional_read_preserves_mount_and_symlink_boundaries",
+            "desktop::conditional_read_tests::desktop_conditional_read_rechecks_replacement_between_path_and_opened_metadata",
+            "desktop::conditional_read_tests::desktop_conditional_read_reduces_actual_allocations_and_path_inspections",
+            "desktop::conditional_read_tests::desktop_conditional_read_rejects_growth_and_truncation_after_opened_metadata",
+            "desktop::conditional_read_tests::desktop_conditional_read_rejects_metadata_mismatch_without_payload_allocation",
+            "desktop::conditional_read_tests::desktop_conditional_read_uses_opened_file_and_observes_later_replacement",
+            "desktop::tests::concurrent_atomic_writes_from_multiple_instances_do_not_share_temp_path",
+            "desktop::tests::desktop_contract_covers_atomic_range_list_copy_move_and_remove",
+            "desktop::tests::failed_atomic_write_cleans_temporary_file",
+            "desktop::tests::failed_desktop_replace_keeps_last_valid_file",
+            "desktop::tests::fresh_storage_instances_do_not_collide_on_temp_file",
+            "desktop::tests::nested_remove_syncs_its_actual_parent_and_reports_uncertain_sync_failure",
+            "desktop::tests::reading_a_directory_preserves_the_directory_error",
+            "desktop::tests::sized_read_rejects_growth_and_shrink_after_metadata",
+            "desktop::tests::symlink_components_cannot_escape_the_mount",
+            "desktop::tests::write_directory_chain_sync_reconfirms_every_ancestor_after_an_uncertain_failure",
+            "memory::tests::absent_entry_parent_confirmation_uses_memory_authority_without_recreating_it",
+            "memory::tests::atomic_batch_publishes_all_targets_or_none",
+            "memory::tests::failed_atomic_replacement_preserves_old_bytes",
+            "memory::tests::range_budget_cancellation_and_listing_are_deterministic",
+            "memory::tests::read_only_mount_rejects_mutation",
+            "path::tests::paths_round_trip_and_join_without_platform_separators",
+            "path::tests::traversal_absolute_and_ambiguous_paths_are_rejected",
+            "storage::conditional_read_tests::conditional_read_defaults_preserve_metadata_then_fresh_read",
+            "storage::conditional_read_tests::conditional_read_defaults_preserve_read_errors_limits_and_observable_races",
+            "storage::conditional_read_tests::conditional_read_defaults_skip_payload_on_metadata_mismatch_or_failure"
+          ],
+          "allocation_receipts": {
+            "COLD_STORAGE_READ_ALLOCATION": "desktop::conditional_read_tests::desktop_conditional_read_reduces_actual_allocations_and_path_inspections"
+          }
+        },
+        {
+          "id": "storage-contract",
+          "package": "cell_storage",
+          "target": {
+            "kind": "test",
+            "name": "storage_contract"
+          },
+          "features": [],
+          "filter": null,
+          "tests": [
+            "desktop_backend_matches_the_shared_contract",
+            "memory_backend_matches_the_shared_contract",
+            "memory_backend_supports_concurrent_reads"
+          ],
+          "allocation_receipts": {}
+        },
+        {
+          "id": "ledger-allocation",
+          "package": "cell_project",
+          "target": {
+            "kind": "lib"
+          },
+          "features": [
+            "memory-first-authoring"
+          ],
+          "filter": "reference_format::history_ledger::allocation_tests::",
+          "tests": [
+            "reference_format::history_ledger::allocation_tests::history_borrowed_plan_keeps_order_and_fees_without_vector_allocation",
+            "reference_format::history_ledger::allocation_tests::history_borrowed_plan_refusal_preserves_source_and_original_fees",
+            "reference_format::history_ledger::allocation_tests::history_define_allocates_one_fact_carrier_and_one_map_node",
+            "reference_format::history_ledger::allocation_tests::history_define_upgrade_preserves_shallow_reachability_and_old_account",
+            "reference_format::history_ledger::allocation_tests::history_stepper_allocates_one_fact_carrier_with_original_admission"
+          ],
+          "allocation_receipts": {
+            "COLD_LEDGER_DEFINE_ALLOCATION": "reference_format::history_ledger::allocation_tests::history_define_allocates_one_fact_carrier_and_one_map_node",
+            "COLD_LEDGER_STEPPER_ALLOCATION": "reference_format::history_ledger::allocation_tests::history_stepper_allocates_one_fact_carrier_with_original_admission",
+            "COLD_LEDGER_PLAN_ALLOCATION": "reference_format::history_ledger::allocation_tests::history_borrowed_plan_keeps_order_and_fees_without_vector_allocation"
+          }
+        },
+        {
+          "id": "ledger-algebra",
+          "package": "cell_project",
+          "target": {
+            "kind": "lib"
+          },
+          "features": [
+            "memory-first-authoring"
+          ],
+          "filter": "reference_format::history_ledger::tests::",
+          "tests": [
+            "reference_format::history_ledger::tests::history_changed_path_work_stops_before_install_and_virtual_image_rebinds_exactly",
+            "reference_format::history_ledger::tests::history_closure_deduplicates_shared_objects_and_preserves_old_account",
+            "reference_format::history_ledger::tests::history_shallow_witness_does_not_attest_or_credit_descendant_closure",
+            "reference_format::history_ledger::tests::import_proof_nonleaf_registration_preserves_union_and_rejects_leaf_replacement"
+          ],
+          "allocation_receipts": {}
+        },
+        {
+          "id": "ledger-stepper-algebra",
+          "package": "cell_project",
+          "target": {
+            "kind": "lib"
+          },
+          "features": [
+            "memory-first-authoring"
+          ],
+          "filter": "reference_format::history_ledger::stepper_tests::",
+          "tests": [
+            "reference_format::history_ledger::stepper_tests::stepper_diamond_full_shallow_duplicates_and_baseline_changes_have_exact_union",
+            "reference_format::history_ledger::stepper_tests::stepper_image_rebind_with_two_parents_keeps_only_new_representation_closure",
+            "reference_format::history_ledger::stepper_tests::stepper_missing_descendant_and_exhaustion_latch_without_budget_refresh_or_result"
+          ],
+          "allocation_receipts": {}
+        },
+        {
+          "id": "ledger-stepper",
+          "package": "cell_project",
+          "target": {
+            "kind": "lib"
+          },
+          "features": [
+            "memory-first-authoring"
+          ],
+          "filter": "reference_format::history_ledger::stepper::tests::",
+          "tests": [
+            "reference_format::history_ledger::stepper::tests::exhausted_job_is_sticky_and_cannot_repeat_partial_edge",
+            "reference_format::history_ledger::stepper::tests::resumable_rebind_preserves_exact_closure_and_original_account"
+          ],
+          "allocation_receipts": {}
+        },
+        {
+          "id": "core-cas-read",
+          "package": "cell_project",
+          "target": {
+            "kind": "lib"
+          },
+          "features": [
+            "memory-first-authoring"
+          ],
+          "filter": "reference_format::codec::read_length_tests::",
+          "tests": [
+            "reference_format::codec::read_length_tests::combined_cas_read_checks_reference_and_every_charged_axis_before_io",
+            "reference_format::codec::read_length_tests::combined_cas_read_forwards_through_both_hosts_and_preserves_all_charges",
+            "reference_format::codec::read_length_tests::combined_cas_read_rechecks_the_returned_length_from_the_backend",
+            "reference_format::codec::read_length_tests::combined_cas_read_rejects_changed_length_and_digest_after_success"
+          ],
+          "allocation_receipts": {}
+        }
+      ]
+    },
+    "web": {
+      "expected_tests": 3,
+      "platform": "wasm32-unknown-unknown in real Chrome via wasm-bindgen-test-runner",
+      "groups": [
+        {
+          "id": "web-conditional-read",
+          "package": "cell_storage",
+          "target": {
+            "kind": "test",
+            "name": "web_conditional_read"
+          },
+          "features": [],
+          "filter": null,
+          "tests": [
+            "conditional_hybrid_read_preserves_authority_and_stamp_fallback",
+            "conditional_indexeddb_read_preserves_bytes_and_metadata_rejections",
+            "conditional_indexeddb_read_preserves_cancellation_and_limits"
+          ],
+          "allocation_receipts": {}
+        }
+      ]
+    }
+  }
+}

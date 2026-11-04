@@ -5,13 +5,20 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 
 ## 600／800 节点冷恢复专项
 
-修复分支 `fix/cold-open-600-800-20261103` 的 `a15fff7` 已通过正式 Native
-100／600／800 节点的新进程冷开、续编与 Preserve 保存，119 项定向回归和 wasm
-检查均通过，见[该次 CI](https://github.com/wxohyer/cell/actions/runs/41727301963)。
-后续门禁补充保存后的再次冷开、跨新进程的完整操作 Undo/Redo 往返，以及真实
-Chrome IndexedDB／OPFS／SDK 恢复；当前实现范围、复跑命令与证据判据见
+修复分支 `fix/cold-open-600-800-20261103` 的 `5f48b02` 已通过正式 Native
+100／600／800 节点的完整四进程生命周期，以及独立重建 600／800 项目后的第二轮
+完整验收：恢复、续编保存、13 次 Undo／13 次 Redo、最终保存后冷开均完成。
+同提交的 180 项定向回归、真实 Chrome 后端 13 项、wasm 检查与预检也通过，见
+[基线 CI](https://github.com/wxohyer/cell/actions/runs/41800291261)。较早 `a15fff7`
+的首次冷开范围及中间失败记录保留在
 [冷恢复生命周期验收](docs/development/blueprint-cold-lifecycle-verification.md)。
-每一版的通过结论以该提交的实际 CI 收据为准；下面的阶段记录保留各自当时的范围。
+
+效率候选分支 `perf/cold-open-600-800-20261104` 在该基线上收敛字节读取和历史账本的
+重复工作，保留原预算与完整性校验，并增加同一输入的基线／候选进程对照。
+具体改动、复跑命令和测量边界见
+[冷恢复性能审查](docs/development/blueprint-cold-open-performance.md)。候选的提速和
+物理资源变化尚待对应提交的 CI 实测；基线通过不代替候选验收。
+下面的阶段记录保留各自当时的范围。
 
 当前分支的正式Provider默认使用reference项目格式，正常项目能力正在按
 [P3-R4矩阵](docs/development/large-document-p3-r4-capability-matrix.md)分阶段接入。

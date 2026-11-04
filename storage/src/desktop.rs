@@ -191,7 +191,25 @@ impl DesktopFsStorage {
     }
 }
 
-// Never let a metadata/read race turn a bounded read into an unbounded allocation.
+fn open_with_metadata(
+    native: &Path,
+    path: &VirtualPath,
+) -> Result<(File, fs::Metadata), StorageError> {
+    let file = File::open(native).map_err(|error| {
+        // Windows 打开目录会直接失败；普通整读与条件整读保留同一错误映射。
+        if native.is_dir() {
+            StorageError::IsDirectory(path.clone())
+        } else {
+            map_not_found(path, "open", error)
+        }
+    })?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| StorageError::io("metadata", error))?;
+    Ok((file, metadata))
+}
+
+// 按已打开 FD 的声明长度准入并固定分配，再检查 EOF；文件增长不能触发 Vec 扩容。
 fn read_sized(
     file: &mut File,
     size: u64,
@@ -243,17 +261,7 @@ impl Storage for DesktopFsStorage {
     ) -> Result<Vec<u8>, StorageError> {
         context.check(0)?;
         let native = self.resolve_existing(path)?;
-        let mut file = File::open(&native).map_err(|error| {
-            // Windows refuses opening a directory as a regular File.
-            if native.is_dir() {
-                StorageError::IsDirectory(path.clone())
-            } else {
-                map_not_found(path, "open", error)
-            }
-        })?;
-        let metadata = file
-            .metadata()
-            .map_err(|error| StorageError::io("metadata", error))?;
+        let (mut file, metadata) = open_with_metadata(&native, path)?;
         if metadata.is_dir() {
             return Err(StorageError::IsDirectory(path.clone()));
         }
@@ -269,35 +277,22 @@ impl Storage for DesktopFsStorage {
     ) -> Result<Option<Vec<u8>>, StorageError> {
         let mount = self.mount(path)?;
         let native = join_virtual(&mount.root, path);
-        // The original component check already obtains fresh metadata for the
-        // final path. Keep that observation instead of resolving and checking
-        // the same path a second time through metadata() followed by read().
+        // 路径检查已取得末端 metadata，直接复用；挂载根没有末端组件时单独查询。
         let observed = match inspect_path_components(&mount.root, &native, path, true)? {
             Some(metadata) => metadata,
             None => {
                 fs::metadata(&native).map_err(|error| map_not_found(path, "metadata", error))?
             }
         };
-        // Do not open a directory or a special file (e.g. a FIFO) as a regular
-        // byte object. No content read or buffer allocation occurs on mismatch.
+        // 先拒绝目录和 FIFO 等特殊文件，避免把它们作为普通字节文件打开。
         if !observed.is_file() || observed.len() != expected_length {
             return Ok(None);
         }
         context.check(0)?;
         #[cfg(test)]
         conditional_read_tests::after_path_metadata(&native);
-        let mut file = File::open(&native).map_err(|error| {
-            if native.is_dir() {
-                StorageError::IsDirectory(path.clone())
-            } else {
-                map_not_found(path, "open", error)
-            }
-        })?;
-        // Path metadata cannot authorize an allocation after replacement.
-        // Recheck the exact opened file, then read and check EOF on that handle.
-        let metadata = file
-            .metadata()
-            .map_err(|error| StorageError::io("metadata", error))?;
+        let (mut file, metadata) = open_with_metadata(&native, path)?;
+        // 路径可能在 open 前被替换，须按同一 FD 的类型与长度重新决定是否读取。
         if !metadata.is_file() || metadata.len() != expected_length {
             return Ok(None);
         }

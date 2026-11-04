@@ -16,9 +16,8 @@ pub trait AsyncStorage {
         path: &'a VirtualPath,
         context: &'a OperationContext,
     ) -> StorageFuture<'a, Vec<u8>>;
-    /// Async form of `Storage::read_if_length_matches`. The compatibility
-    /// implementation keeps metadata and read as separate backend operations;
-    /// returned bytes still require the caller's length/identity validation.
+    /// `Storage::read_if_length_matches` 的异步形式。
+    /// 默认路径仍先 metadata 再 read；调用方须复核返回正文的实际长度与身份。
     fn read_if_length_matches_async<'a>(
         &'a self,
         path: &'a VirtualPath,
@@ -104,6 +103,7 @@ impl<T: Storage> AsyncStorage for T {
         expected_length: u64,
         context: &'a OperationContext,
     ) -> StorageFuture<'a, Option<Vec<u8>>> {
+        // 直接保留同步后端的组合读取能力，避免退回两次异步调用。
         Box::pin(async move { self.read_if_length_matches(path, expected_length, context) })
     }
 

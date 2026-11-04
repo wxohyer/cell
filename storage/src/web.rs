@@ -176,38 +176,30 @@ impl WebStorage {
             .is_some_and(|key| key.starts_with(&prefix)))
     }
 
-    async fn metadata_value(&self, path: &VirtualPath) -> Result<StorageMetadata, StorageError> {
+    // 文件返回本次事务取得的值，目录返回 None，缺失仍报 NotFound。
+    // metadata 和条件读取共用此判定；原始 read_value 保留普通读取的错误语义。
+    async fn read_file_value(&self, path: &VirtualPath) -> Result<Option<Uint8Array>, StorageError> {
         Self::check_scheme(path.scheme())?;
-        if !path.is_root() {
-            match self.read_value(path).await {
-                Ok(bytes) => {
-                    return Ok(StorageMetadata {
-                        path: path.clone(),
-                        len: u64::from(bytes.length()),
-                        is_directory: false,
-                        read_only: false,
-                    });
-                }
-                Err(StorageError::NotFound(_)) => {}
-                Err(error) => return Err(error),
-            }
+        if path.is_root() {
+            return Ok(None);
         }
-        if path.is_root() || self.has_descendant(path).await? {
-            return Ok(StorageMetadata {
-                path: path.clone(),
-                len: 0,
-                is_directory: true,
-                read_only: false,
-            });
+        match self.read_value(path).await {
+            Ok(bytes) => return Ok(Some(bytes)),
+            Err(StorageError::NotFound(_)) => {}
+            Err(error) => return Err(error),
         }
-        Err(StorageError::NotFound(path.clone()))
+        if self.has_descendant(path).await? {
+            Ok(None)
+        } else {
+            Err(StorageError::NotFound(path.clone()))
+        }
     }
 
     async fn list_values(
         &self,
         directory: &VirtualPath,
     ) -> Result<Vec<StorageMetadata>, StorageError> {
-        if !self.metadata_value(directory).await?.is_directory {
+        if self.read_file_value(directory).await?.is_some() {
             return Err(StorageError::NotDirectory(directory.clone()));
         }
         // All keys share one object store. Bound this scan to the directory's
@@ -315,24 +307,10 @@ impl AsyncStorage for WebStorage {
         context: &'a OperationContext,
     ) -> StorageFuture<'a, Option<Vec<u8>>> {
         Box::pin(async move {
-            Self::check_scheme(path.scheme())?;
-            if path.is_root() {
+            let Some(bytes) = self.read_file_value(path).await? else {
                 return Ok(None);
-            }
-            // The original metadata path already gets the browser-owned
-            // value. Keep that same completed read for the bounded WASM copy,
-            // instead of opening a second transaction to get it again.
-            let bytes = match self.read_value(path).await {
-                Ok(bytes) => bytes,
-                Err(StorageError::NotFound(_)) => {
-                    return if self.has_descendant(path).await? {
-                        Ok(None)
-                    } else {
-                        Err(StorageError::NotFound(path.clone()))
-                    };
-                }
-                Err(error) => return Err(error),
             };
+            // 同一已完成事务的值先核长度，再准入并复制到 WASM，不另开事务取正文。
             let length = u64::from(bytes.length());
             if length != expected_length {
                 return Ok(None);
@@ -443,7 +421,15 @@ impl AsyncStorage for WebStorage {
     }
 
     fn metadata_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, StorageMetadata> {
-        Box::pin(async move { self.metadata_value(path).await })
+        Box::pin(async move {
+            let bytes = self.read_file_value(path).await?;
+            Ok(StorageMetadata {
+                path: path.clone(),
+                len: bytes.as_ref().map_or(0, |bytes| u64::from(bytes.length())),
+                is_directory: bytes.is_none(),
+                read_only: false,
+            })
+        })
     }
 
     fn list_async<'a>(

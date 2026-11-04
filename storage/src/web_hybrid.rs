@@ -85,9 +85,7 @@ impl WebHybridStorage {
             .is_ok_and(|mirrored| mirrored == authoritative)
     }
 
-    // Shared verbatim read sequence. Keeping this unboxed lets the conditional
-    // Content path retain its original metadata/stamp/fallback behavior without
-    // allocating an extra nested StorageFuture.
+    // 两个整读入口共用 stamp → OPFS → 鲜读 IDB 的顺序；私有 Future 内联，避免再包一层 Box。
     async fn read_bytes(
         &self,
         path: &VirtualPath,
@@ -131,8 +129,7 @@ impl AsyncStorage for WebHybridStorage {
                 .read_if_length_matches_async(path, expected_length, context);
         }
         Box::pin(async move {
-            // IndexedDB still owns metadata. Do not retain its old value
-            // across stamp/OPFS awaits as a substitute for the fresh fallback.
+            // IDB 仍是元数据权威；不能把此时的旧值跨 await 用作后面的鲜读回退。
             let metadata = self.indexed_db.metadata_async(path).await?;
             if metadata.is_directory || metadata.len != expected_length {
                 return Ok(None);
@@ -431,9 +428,10 @@ impl OpfsContentMirror {
         path: &VirtualPath,
         create: bool,
     ) -> Result<(FileSystemDirectoryHandle, String), StorageError> {
-        let mut components = path.path().split('/').collect::<Vec<_>>();
+        // 取出末端文件名，剩余父目录按原顺序遍历，不跨 await 留存组件 Vec。
+        let mut components = path.path().split('/');
         let name = components
-            .pop()
+            .next_back()
             .filter(|name| !name.is_empty())
             .ok_or_else(|| StorageError::IsDirectory(path.clone()))?
             .to_owned();

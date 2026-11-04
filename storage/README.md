@@ -46,6 +46,13 @@ Web 的条件读取沿原只读事务取得一次浏览器端 `Uint8Array`，等
 metadata、stamp／OPFS 和 fresh IDB fallback 顺序，不跨 await 借用旧 metadata 的值。
 三项新增真实浏览器验收独立于原后端门，见[条件读取 Web 测试](tests/web_conditional_read.rs)。
 
+读取内部共用少量私有步骤：Desktop 的普通／条件整读共用打开错误与同一 FD 的 metadata
+取得，调用点各自保留原目录／长度判定及取消、预算顺序；Web 的 metadata、目录准入和
+条件读取共用文件／目录／缺失判定，只有 metadata API 构造 `StorageMetadata`。
+OPFS 父目录直接遍历路径切分器，避免为组件集合分配并跨 await 保留 Vec。
+默认 metadata → read 与 Hybrid 的鲜读回退仍是正式路径；这些整理不改变字节身份或
+预算合同。Desktop 的正文继续只分配一个固定长度缓冲，整体峰值 RSS 需由同输入测量确认。
+
 Desktop 临时文件使用进程随机 nonce 和全局序号，`create_new` 碰撞有限重试，多 Storage 实例
 不会共享临时文件。文件内容在替换前刷盘；Unix 在替换后沿文件父目录逐级刷新到挂载根，
 只遍历该路径祖先、不递归扫描目录树；已存在目录也复核，避免前次创建后刷新失败的重试遗漏。

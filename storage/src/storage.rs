@@ -126,22 +126,18 @@ pub trait Storage: Send + Sync {
     fn capabilities(&self, scheme: StorageScheme) -> Result<StorageCapabilities, StorageError>;
     fn read(&self, path: &VirtualPath, context: &OperationContext)
     -> Result<Vec<u8>, StorageError>;
-    /// Read only when this operation's metadata describes a byte object with
-    /// the expected length. A directory or observed length mismatch returns
-    /// `Ok(None)` without reading its contents. The default preserves the
-    /// ordinary metadata-then-read sequence; backends may bind both to one
-    /// opened object while preserving their path and bounded-read checks.
+    /// 本次文件元数据长度匹配时才读取；目录或长度不符返回 `Ok(None)`，不读正文。
+    /// 默认实现保留 metadata → read 的顺序，后端可在原路径和有界读取检查下合并操作。
     ///
-    /// This is not a cache or a content-identity proof. The default cannot
-    /// make separate metadata/read operations atomic, so callers must still
-    /// check the returned length and any required byte identity. Read errors,
-    /// cancellation and byte/size limits retain the ordinary read contract.
+    /// 两次默认操作不构成原子快照，返回值也不授予内容身份；调用方仍须检查实际长度
+    /// 和所需的字节身份。读取错误、取消与大小／字节预算继续沿用普通 read 的合同。
     fn read_if_length_matches(
         &self,
         path: &VirtualPath,
         expected_length: u64,
         context: &OperationContext,
     ) -> Result<Option<Vec<u8>>, StorageError> {
+        // 保留元数据拒绝优先于 read 的取消／预算检查，兼容既有后端的错误顺序。
         let metadata = self.metadata(path)?;
         if metadata.is_directory || metadata.len != expected_length {
             return Ok(None);

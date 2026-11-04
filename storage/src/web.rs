@@ -178,7 +178,10 @@ impl WebStorage {
 
     // 文件返回本次事务取得的值，目录返回 None，缺失仍报 NotFound。
     // metadata 和条件读取共用此判定；原始 read_value 保留普通读取的错误语义。
-    async fn read_file_value(&self, path: &VirtualPath) -> Result<Option<Uint8Array>, StorageError> {
+    async fn read_file_value(
+        &self,
+        path: &VirtualPath,
+    ) -> Result<Option<Uint8Array>, StorageError> {
         Self::check_scheme(path.scheme())?;
         if path.is_root() {
             return Ok(None);

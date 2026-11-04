@@ -409,13 +409,218 @@ fn append_only_new_state_starts_from_zero_and_cannot_inherit_another_tables_cred
     );
 }
 
+fn reuse_vec_original_upper<T>(capacity: usize) -> u64 {
+    let target = (capacity * 2).max(8);
+    ((target * 2 + 8) * std::mem::size_of::<T>()) as u64 + 128
+}
+
+#[test]
+fn reuse_vec_budget_rejects_each_axis_before_allocation() {
+    let full = reuse_vec_original_upper::<u64>(0);
+    for axis in 0..3 {
+        let mut available = [full; 3];
+        available[axis] -= 1;
+        let mut owner = Budget::cold();
+        let mut b = owner
+            .take_allowance(7, 11, available[0], available[1], available[2])
+            .unwrap();
+        let mut values = Vec::<u64>::new();
+        let calls = std::cell::Cell::new(0);
+        let error = reserve_reuse_vec_push_with(&mut values, &mut b, |v, additional| {
+            calls.set(calls.get() + 1);
+            v.try_reserve_exact(additional)
+                .map_err(|_| budget("test vector allocation"))
+        })
+        .unwrap_err();
+        assert_eq!(error.code, crate::ProjectErrorCode::BudgetExceeded);
+        assert_eq!(calls.get(), 0, "axis {axis} must reject before allocation");
+        assert_eq!((values.len(), values.capacity()), (0, 0));
+        let left = b.remaining_allowance();
+        let actual = [left.work, left.stage, left.resident];
+        for index in 0..3 {
+            assert_eq!(
+                actual[index],
+                if index < axis { 0 } else { available[index] },
+                "earlier axes keep their original charges"
+            );
+        }
+        assert_eq!((left.visits, left.logical_io), (7, 11));
+    }
+}
+
+#[test]
+fn reuse_vec_budget_success_charges_every_full_new_buffer() {
+    // Match the failing cold carrier's width without depending on any domain type.
+    let mut values = Vec::<[u8; 128]>::new();
+    let mut b = Budget::cold();
+    let initial = b.remaining_allowance();
+    let mut cumulative_full = 0;
+    let mut cumulative_resident = 0;
+    for _ in 0..3 {
+        let old_capacity = values.capacity();
+        let full = reuse_vec_original_upper::<[u8; 128]>(old_capacity);
+        let before = b.remaining_allowance();
+        reserve_reuse_vec_push(&mut values, &mut b).unwrap();
+        let actual = values.capacity();
+        assert!(actual >= (old_capacity * 2).max(8));
+        assert_eq!(values.len(), old_capacity);
+        assert!(values.iter().all(|v| *v == [73; 128]));
+        let allocated = actual as u64 * 128 + 128;
+        let left = b.remaining_allowance();
+        assert_eq!(before.work - left.work, full);
+        assert_eq!(before.stage - left.stage, full);
+        assert_eq!(before.resident - left.resident, allocated);
+        cumulative_full += full;
+        cumulative_resident += allocated;
+        assert_eq!(initial.work - left.work, cumulative_full);
+        assert_eq!(initial.stage - left.stage, cumulative_full);
+        assert_eq!(initial.resident - left.resident, cumulative_resident);
+        assert_eq!(
+            (left.visits, left.logical_io),
+            (initial.visits, initial.logical_io)
+        );
+        values.resize(actual, [73; 128]);
+    }
+    assert!(
+        cumulative_resident > values.capacity() as u64 * 128 + 128,
+        "all earlier full buffers and headers remain cumulatively charged"
+    );
+}
+
+#[test]
+fn reuse_vec_budget_existing_and_cloned_buffers_receive_no_old_capacity_credit() {
+    let imported = vec![41u64; 8];
+    for mut values in [imported.clone(), imported] {
+        let old_capacity = values.capacity();
+        assert_eq!(values.len(), old_capacity);
+        // No allocation proof or budget from the original owner is imported.
+        let mut b = Budget::cold();
+        let before = b.remaining_allowance();
+        reserve_reuse_vec_push(&mut values, &mut b).unwrap();
+        let actual = values.capacity();
+        let charged = before.resident - b.remaining_allowance().resident;
+        assert_eq!(charged, actual as u64 * 8 + 128);
+        assert!(charged > (actual - old_capacity) as u64 * 8 + 128);
+        assert_eq!(values, vec![41u64; 8]);
+    }
+}
+
+#[test]
+fn reuse_vec_budget_requires_full_peak_even_if_complete_new_buffer_fits() {
+    let mut values = vec![19u64; 8];
+    let old_capacity = values.capacity();
+    let target = (old_capacity * 2).max(8);
+    let full = reuse_vec_original_upper::<u64>(old_capacity);
+    let complete_new = target as u64 * 8 + 128;
+    assert!(complete_new < full);
+    let mut owner = Budget::cold();
+    let mut b = owner
+        .take_allowance(0, 0, full, full, complete_new)
+        .unwrap();
+    let calls = std::cell::Cell::new(0);
+    let error = reserve_reuse_vec_push_with(&mut values, &mut b, |_, _| {
+        calls.set(calls.get() + 1);
+        Ok(())
+    })
+    .unwrap_err();
+    assert_eq!(error.code, crate::ProjectErrorCode::BudgetExceeded);
+    assert_eq!(calls.get(), 0);
+    assert_eq!(values.capacity(), old_capacity);
+    assert_eq!(values, vec![19u64; 8]);
+    let left = b.remaining_allowance();
+    assert_eq!((left.work, left.stage, left.resident), (0, 0, complete_new));
+}
+
+#[test]
+fn reuse_vec_budget_reserve_and_capacity_failures_burn_full_peak() {
+    let full = reuse_vec_original_upper::<u64>(0);
+    let slots = 8 * 2 + 8;
+    for mode in 0..4 {
+        let mut owner = Budget::cold();
+        let mut b = owner
+            .take_allowance(7, 11, full + 17, full + 19, full + 23)
+            .unwrap();
+        let mut values = Vec::<u64>::new();
+        let calls = std::cell::Cell::new(0);
+        let error = reserve_reuse_vec_push_with(&mut values, &mut b, |v, additional| {
+            calls.set(calls.get() + 1);
+            match mode {
+                0 => Err(budget("injected allocation failure")),
+                1 => Ok(()), // Reported success without a new buffer is rejected.
+                2 => {
+                    v.try_reserve_exact(additional)
+                        .map_err(|_| budget("test vector allocation"))?;
+                    Err(budget("injected failure after allocation"))
+                }
+                _ => v
+                    .try_reserve_exact(slots + 1)
+                    .map_err(|_| budget("test excessive vector allocation")),
+            }
+        })
+        .unwrap_err();
+        assert!(matches!(
+            error.code,
+            crate::ProjectErrorCode::BudgetExceeded | crate::ProjectErrorCode::InvalidRequest
+        ));
+        assert_eq!(calls.get(), 1);
+        assert!(values.is_empty(), "failure never pushes a carrier");
+        let left = b.remaining_allowance();
+        assert_eq!((left.work, left.stage, left.resident), (17, 19, 23));
+        assert_eq!((left.visits, left.logical_io), (7, 11));
+    }
+}
+
+#[test]
+fn reuse_vec_budget_accounts_for_successful_capacity_slack() {
+    let full = reuse_vec_original_upper::<u64>(0);
+    let mut owner = Budget::cold();
+    let mut b = owner.take_allowance(0, 0, full, full, full).unwrap();
+    let mut values = Vec::<u64>::new();
+    reserve_reuse_vec_push_with(&mut values, &mut b, |v, additional| {
+        v.try_reserve_exact(additional + 1)
+            .map_err(|_| budget("test vector capacity slack"))
+    })
+    .unwrap();
+    let actual = values.capacity();
+    assert!(actual > 8 && actual <= 24);
+    let left = b.remaining_allowance();
+    assert_eq!((left.work, left.stage), (0, 0));
+    assert_eq!(full - left.resident, actual as u64 * 8 + 128);
+}
+
+#[test]
+fn reuse_vec_budget_spare_capacity_and_zst_require_no_growth() {
+    let mut owner = Budget::cold();
+    let mut zero = owner.take_allowance(0, 0, 0, 0, 0).unwrap();
+    let mut values = Vec::<u64>::with_capacity(8);
+    values.push(97);
+    let capacity = values.capacity();
+    reserve_reuse_vec_push_with(&mut values, &mut zero, |_, _| {
+        panic!("spare capacity must not invoke the allocator")
+    })
+    .unwrap();
+    assert_eq!(values.capacity(), capacity);
+    assert_eq!(values, vec![97]);
+    let mut zst = Vec::<()>::new();
+    reserve_reuse_vec_push_with(&mut zst, &mut zero, |_, _| {
+        panic!("ZST must not invoke the allocator")
+    })
+    .unwrap();
+    assert_eq!(zero.remaining_allowance(), BudgetAllowance::default());
+}
+
 fn scratch_old_growth<T>(v: &mut Vec<T>) -> u64 {
     let mut b = Budget::cold();
     let before = b.remaining_allowance();
     reserve_reuse_vec_push(v, &mut b).unwrap();
     let after = b.remaining_allowance();
     assert_eq!(before.work - after.work, before.stage - after.stage);
-    assert_eq!(before.stage - after.stage, before.resident - after.resident);
+    // 原FULL上界仍由Work/Stage给出；generic成功另收整个实际新buffer，
+    // 与ScratchVec的有来源净增付款不同，不借旧Vec容量抵扣。
+    assert_eq!(
+        before.resident - after.resident,
+        (v.capacity() * std::mem::size_of::<T>()) as u64 + 128
+    );
     before.stage - after.stage
 }
 #[test]

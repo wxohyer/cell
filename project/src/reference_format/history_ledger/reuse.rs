@@ -124,6 +124,19 @@ impl<K: Ord, V> AppendOnlyReuseMap<K, V> {
 
 #[cfg_attr(all(test, not(target_arch = "wasm32")), track_caller)]
 pub(crate) fn reserve_reuse_vec_push<T>(values: &mut Vec<T>, b: &mut Budget) -> Result<()> {
+    reserve_reuse_vec_push_with(values, b, |values, additional| {
+        values
+            .try_reserve_exact(additional)
+            .map_err(|_| budget("reuse vector allocation failed"))
+    })
+}
+
+// 唯一生产allocator入口；测试可注入失败或错误capacity，不能构造旧buffer付款信用。
+fn reserve_reuse_vec_push_with<T>(
+    values: &mut Vec<T>,
+    b: &mut Budget,
+    grow: impl FnOnce(&mut Vec<T>, usize) -> Result<()>,
+) -> Result<()> {
     if values.len() < values.capacity() {
         return Ok(());
     }
@@ -142,14 +155,38 @@ pub(crate) fn reserve_reuse_vec_push<T>(values: &mut Vec<T>, b: &mut Budget) -> 
         .ok_or_else(|| budget("reuse vector allocation"))?;
     b.work(bytes)?;
     b.stage(bytes)?;
-    // 沿原保守累计计费：不退回旧 buffer 的 resident 预收。
-    b.resident(bytes)?;
-    values
-        .try_reserve_exact(target - values.len())
-        .map_err(|_| budget("reuse vector allocation failed"))?;
-    require(
-        values.capacity() <= slots,
-        "reuse vector exceeds controlled capacity",
+    // 仍先锁定原完整峰值，不因预期capacity较小放宽本次allocation准入。
+    b.with_escrow(
+        BudgetAllowance {
+            visits: 0,
+            logical_io: 0,
+            work: 0,
+            stage: 0,
+            resident: bytes,
+        },
+        |peak| {
+            let result = (|| {
+                let additional = target - values.len();
+                grow(values, additional)?;
+                let actual = values.capacity();
+                require(
+                    actual >= target && actual <= slots,
+                    "reuse vector exceeds controlled capacity",
+                )?;
+                // 普通Vec可能由clone/import产生；每次收整个新buffer与头部，
+                // 绝不扣掉old capacity或归还此前消费。只释放本次未用峰值余量。
+                let allocated = (actual as u64)
+                    .checked_mul(size_of::<T>() as u64)
+                    .and_then(|n| n.checked_add(128))
+                    .ok_or_else(|| budget("reuse vector actual allocation"))?;
+                peak.resident(allocated)
+            })();
+            if result.is_err() {
+                // allocator/guard/计量失败沿原FULL收费，Err不能归还预留授信。
+                peak.resident(peak.remaining_allowance().resident)?;
+            }
+            result
+        },
     )
 }
 

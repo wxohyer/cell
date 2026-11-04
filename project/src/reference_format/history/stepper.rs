@@ -3,7 +3,6 @@
 use super::*;
 use db::operation_history::HistoryNodeLease;
 
-const CACHE_LIMIT: usize = 16_384;
 const STACK_LIMIT: usize = 65;
 const VALUE_LIMIT: usize = 34;
 // 包括 HashMap 桶余量、weak/Arc 控制、ObjectBatch 注册及至多两个 ledger edge。
@@ -31,7 +30,7 @@ pub(crate) struct HistoryProjectionStepper {
     pending_at: usize,
     local_at: usize,
     local_end: Option<usize>,
-    memo: HashMap<WeakHistoryNode<ProjectChangeSet>, Memo>,
+    memo: HashMap<NodeKey, Memo>,
     stack: Vec<Visit>,
     values: Vec<ObjectRef>,
     root: HistoryRoot,
@@ -158,7 +157,7 @@ impl HistoryProjectionStepper {
             db::BlobId::for_bytes(bytes) == reference.digest,
             "pending history payload digest",
         )?;
-        self.admit_memo()?;
+        self.admit_memo(b)?;
         b.work(NODE_METADATA)?;
         b.stage(NODE_METADATA)?;
         b.resident(
@@ -261,10 +260,6 @@ impl HistoryProjectionStepper {
                         .nodes
                         .lock()
                         .map_err(|_| invalid("history projection cache poisoned"))?;
-                    require(
-                        nodes.len() <= CACHE_LIMIT,
-                        "history durable cache full / NeedsCold",
-                    )?;
                     nodes.get(&key).cloned()
                 };
                 if let Some(reference) = durable {
@@ -370,7 +365,7 @@ impl HistoryProjectionStepper {
             ));
             return Ok(memo.reference.clone());
         }
-        self.admit_memo()?;
+        self.admit_memo(b)?;
         b.work(NODE_METADATA)?;
         b.stage(NODE_METADATA)?;
         b.resident(NODE_METADATA)?;
@@ -404,19 +399,13 @@ impl HistoryProjectionStepper {
         }
         Ok(reference)
     }
-    fn admit_memo(&self) -> Result<()> {
-        let durable = self
+    fn admit_memo(&mut self, b: &mut Budget) -> Result<()> {
+        let mut durable = self
             .projection
             .nodes
             .lock()
             .map_err(|_| invalid("history projection cache poisoned"))?;
-        require(
-            durable
-                .len()
-                .checked_add(self.memo.len())
-                .is_some_and(|n| n < CACHE_LIMIT),
-            "history cache full / NeedsCold",
-        )
+        admit_node(&mut durable, &mut self.memo, b)
     }
     pub(crate) fn result(&self) -> Result<ObjectRef> {
         self.completed

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run unchanged formal S0 workloads independently and retain red evidence.
 
-The Rust harness owns the recipe, assertions, and 120-second cold-child timeout.
+The Rust harness owns the recipe and assertions. Cold children default to 120 seconds.
 This launcher builds one Release test executable, isolates each size, and cannot
 turn a missing outcome or a successful zero-test invocation into a pass.
 """
@@ -22,6 +22,7 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 TEST = "blueprint_storage_s0_native_baseline"
+RETAINED_HISTORY_LIMIT = 1000
 CHILDREN = (
     "s0_cold_child", "s0_cold_reopen_history_child",
     "s0_cold_redo_child", "s0_cold_final_reopen_child",
@@ -147,11 +148,8 @@ def lifecycle_evidence(events, parent_pid, edits):
     def positive_int(value):
         return type(value) is int and value > 0
 
-    count = edits + 1
     complete_index, complete = one("cold_lifecycle_complete")
     require(complete.get("success") is True, "Lifecycle completion is not successful")
-    require(complete.get("undo_steps") == complete.get("redo_steps") == count,
-            "Lifecycle does not cover the continuation and every original edit")
     phases = (
         ("initial", "initial_pid", "cold_open", "cold_continue_save", "cold_child_exit"),
         ("history", "history_pid", "cold_reopen_open", "cold_reopen_checked", "cold_history_child_exit"),
@@ -189,6 +187,16 @@ def lifecycle_evidence(events, parent_pid, edits):
     last_history = initial.get("history_counts")
     require(isinstance(last_cursor, dict) and type(last_revision) is int
             and isinstance(last_history, dict), "Initial Save lacks its exact author/history state")
+    initial_undo = last_history.get("undo_len") if isinstance(last_history, dict) else None
+    valid_stack = (positive_int(initial_undo) and initial_undo <= RETAINED_HISTORY_LIMIT
+                   and last_history.get("redo_len") == 0)
+    require(valid_stack, "Initial Save lacks a valid retained Undo window")
+    count = min(edits + 1, initial_undo) if valid_stack else 0
+    evicted = edits + 1 - count
+    require(complete.get("undo_steps") == complete.get("redo_steps") == count,
+            "Lifecycle does not cover the continuation and exact retained workload suffix")
+    require(complete.get("evicted_workload_steps", 0) == evicted,
+            "Lifecycle reports an unexpected workload eviction count")
 
     def matches_state(event, label):
         require(event.get("cursor") == last_cursor
@@ -214,6 +222,11 @@ def lifecycle_evidence(events, parent_pid, edits):
                     f"{direction}: step from the wrong process or phase")
             require(event.get("success") is True and event.get("error") is None,
                     f"{direction}: unsuccessful history step")
+            step = event.get("step")
+            if type(step) is int:
+                expected_index = edits + 1 - step if direction == "undo" else evicted + step
+                require(event.get("state_index", expected_index if evicted == 0 else None) == expected_index,
+                        f"{direction}: step does not use the exact retained workload snapshot")
             require(event.get("steps") == count and event.get("saved_unchanged") is True,
                     f"{direction}: incomplete history coverage or changed Saved")
             before, after = event.get("before_cursor", {}), event.get("after_cursor", {})
@@ -266,7 +279,9 @@ def lifecycle_evidence(events, parent_pid, edits):
     require(not any(event.get("error") is not None or "timeout" in event.get("stage", "")
                     for event in events), "Lifecycle contains an error or timeout event")
     return {"passed": not issues, "issues": issues, "phases": receipts,
-            "expected_undo_steps": count, "expected_redo_steps": count}
+            "expected_undo_steps": count if valid_stack else None,
+            "expected_redo_steps": count if valid_stack else None,
+            "evicted_workload_steps": evicted if valid_stack else None}
 
 
 def read_outcome(sample_dir, parent_pid, nodes, edits):
@@ -320,6 +335,7 @@ def main():
     parser.add_argument("--nodes", default="100,600,800")
     parser.add_argument("--edits", type=int, default=12)
     parser.add_argument("--case-timeout-seconds", type=int, default=1200)
+    parser.add_argument("--cold-child-timeout-seconds", type=int, default=120)
     parser.add_argument("--build-timeout-seconds", type=int, default=1200)
     parser.add_argument("--archive-failed-max-mib", type=int, default=128)
     parser.add_argument("--binary", type=Path,
@@ -328,7 +344,8 @@ def main():
     nodes = [int(n) for n in args.nodes.split(",")]
     if (not nodes or len(set(nodes)) != len(nodes) or min(nodes) < 1
             or args.edits < 0 or args.case_timeout_seconds < 1
-            or args.build_timeout_seconds < 1 or args.archive_failed_max_mib < 0):
+            or args.build_timeout_seconds < 1 or args.cold_child_timeout_seconds < 1
+            or args.archive_failed_max_mib < 0):
         parser.error("Require distinct positive sizes, nonnegative edits/archive size and positive timeouts")
     output = args.output_root.absolute()
     work = args.work_root.absolute()
@@ -336,9 +353,10 @@ def main():
         parser.error("Evidence and QA work roots must be separate directories")
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     summary = {"status": "running", "cases": [], "nodes": nodes, "edits": args.edits,
-               "construction": "formal", "cold_child_timeout_seconds": 120,
-               "cold_processes_per_sample": 4, "history_steps_per_direction": args.edits + 1,
-               "scope": "Headless Native S0; not GUI, browser, OS cache coldness or 1000-edit acceptance"}
+               "construction": "formal", "cold_child_timeout_seconds": args.cold_child_timeout_seconds,
+               "cold_processes_per_sample": 4,
+               "maximum_history_steps_per_direction": min(args.edits + 1, RETAINED_HISTORY_LIMIT),
+               "scope": "Headless Native S0 with independent processes and exact retained workload history"}
     try:
         work.mkdir(mode=0o700, parents=True, exist_ok=False)
         before = source_state()
@@ -373,7 +391,8 @@ def main():
                 env = os.environ.copy()
                 env.update(CELL_S0_ROOT=str(work), CELL_S0_RUN=case_name,
                            CELL_S0_NODES=str(count), CELL_S0_EDITS=str(args.edits),
-                           CELL_S0_CONSTRUCTION="formal")
+                           CELL_S0_CONSTRUCTION="formal",
+                           CELL_S0_COLD_CHILD_TIMEOUT_SECONDS=str(args.cold_child_timeout_seconds))
                 result = execute([str(binary), "--ignored", "--exact", TEST, "--nocapture",
                                   "--test-threads=1"], case_output, "parent",
                                  args.case_timeout_seconds, env)

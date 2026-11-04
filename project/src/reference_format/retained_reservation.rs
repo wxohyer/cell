@@ -18,9 +18,8 @@
 //! the shared history projection cache's existing table/capacity/graph; caller
 //! ticket/ref-slice/queue-node/outer Arc<ObjectBatch> allocations. Cache entries
 //! here charge registration slots and controls only, never lock/upgrade/expand
-//! the external cache or weak graph. history::walk checks durable+local<16384,
-//! but confirm_verified_graph and codec::persist insert separately: this helper
-//! makes NO all-path capacity-bound claim for that external cache.
+//! the external cache or weak graph. History projection separately caps and
+//! reaps its weak registrations and charges work for scans.
 //! ObjectRef/Key/Edge currently contain no owned heap strings/Vecs; compile-time
 //! needs_drop checks and exhaustive batch/fact patterns force a layout review.
 //! Callers must reserve these axes (plus their excluded own types) BEFORE clone;

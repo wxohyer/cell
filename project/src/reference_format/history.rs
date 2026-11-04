@@ -10,7 +10,49 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 mod stepper;
+#[cfg(test)]
+mod tests;
 pub(crate) use stepper::HistoryProjectionStepper;
+
+const CACHE_LIMIT: usize = 16_384;
+type NodeKey = WeakHistoryNode<ProjectChangeSet>;
+pub(super) type DurableNodes = HashMap<NodeKey, ObjectRef>;
+
+/// The cache only accelerates projections of still-owned history nodes.
+/// On pressure, charge the table scan before removing dead registrations.
+fn admit_node<T>(
+    durable: &mut DurableNodes,
+    local: &mut HashMap<NodeKey, T>,
+    b: &mut Budget,
+) -> Result<()> {
+    if durable.len() + local.len() >= CACHE_LIMIT {
+        reap_dead(durable, b)?;
+        if durable.len() + local.len() >= CACHE_LIMIT {
+            reap_dead(local, b)?;
+        }
+    }
+    require(
+        durable.len() + local.len() < CACHE_LIMIT,
+        "history cache full / NeedsCold",
+    )
+}
+
+fn reap_dead<T>(nodes: &mut HashMap<NodeKey, T>, b: &mut Budget) -> Result<()> {
+    let work = (nodes.capacity() as u64)
+        .checked_mul(std::mem::size_of::<(NodeKey, T)>() as u64 + 1)
+        .ok_or_else(|| budget("history cache scan work overflow"))?;
+    b.work(work)?;
+    nodes.retain(|key, _| key.is_alive());
+    Ok(())
+}
+
+pub(super) fn confirm_node(nodes: &mut DurableNodes, key: &NodeKey, reference: &ObjectRef) {
+    // Other in-flight batches can fill the shared cache after admission.
+    // The bytes have already been verified, so caching this ref is optional.
+    if nodes.len() < CACHE_LIMIT && key.is_alive() {
+        nodes.insert(key.clone(), reference.clone());
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct StoredEntry {
@@ -20,7 +62,7 @@ pub(crate) struct StoredEntry {
 }
 #[derive(Clone, Default)]
 pub(crate) struct HistoryProjection {
-    nodes: Arc<std::sync::Mutex<HashMap<WeakHistoryNode<ProjectChangeSet>, ObjectRef>>>,
+    nodes: Arc<std::sync::Mutex<DurableNodes>>,
 }
 impl HistoryProjection {
     pub(crate) fn project(
@@ -41,11 +83,9 @@ impl HistoryProjection {
             .lock()
             .map_err(|_| invalid("history projection cache poisoned"))?;
         fn walk(
-            durable: &HashMap<WeakHistoryNode<ProjectChangeSet>, ObjectRef>,
-            local: &mut HashMap<WeakHistoryNode<ProjectChangeSet>, ObjectRef>,
-            confirmations: &Arc<
-                std::sync::Mutex<HashMap<WeakHistoryNode<ProjectChangeSet>, ObjectRef>>,
-            >,
+            durable: &mut DurableNodes,
+            local: &mut HashMap<NodeKey, ObjectRef>,
+            confirmations: &Arc<std::sync::Mutex<DurableNodes>>,
             n: HistoryNodeView<'_, ProjectChangeSet>,
             project: db::ProjectId,
             objects: &mut ObjectBatch,
@@ -57,10 +97,6 @@ impl HistoryProjection {
                 r.check(project, Role::HistoryNode)?;
                 return Ok(r.clone());
             }
-            require(
-                durable.len() + local.len() < 16_384,
-                "history cache full / NeedsCold",
-            )?;
             let node = match n.parts() {
                 HistoryNodeParts::Leaf { operation, .. } => {
                     let entry = operation
@@ -79,6 +115,7 @@ impl HistoryProjection {
                     height: n.height(),
                 },
             };
+            admit_node(durable, local, b)?;
             let r = objects.put(project, Role::HistoryNode, &node, b)?;
             objects.ledger_history_node(&r, &node);
             local.insert(key.clone(), r.clone());
@@ -92,10 +129,10 @@ impl HistoryProjection {
         require(charged <= HISTORY_BYTES as u128, "combined history charge")?;
         let root = HistoryRoot {
             undo: undo
-                .map(|n| walk(&nodes, &mut local, &self.nodes, n, project, objects, b))
+                .map(|n| walk(&mut nodes, &mut local, &self.nodes, n, project, objects, b))
                 .transpose()?,
             redo: redo
-                .map(|n| walk(&nodes, &mut local, &self.nodes, n, project, objects, b))
+                .map(|n| walk(&mut nodes, &mut local, &self.nodes, n, project, objects, b))
                 .transpose()?,
             undo_count: history.undo_len() as u64,
             redo_count: history.redo_len() as u64,
@@ -117,7 +154,7 @@ impl HistoryProjection {
             .lock()
             .map_err(|_| invalid("history cache poisoned"))?;
         for (_, key, reference) in &objects.history_nodes {
-            nodes.insert(key.clone(), reference.clone());
+            confirm_node(&mut nodes, key, reference);
         }
         Ok(())
     }

@@ -14,9 +14,12 @@ def cursor(sequence):
     return {"session": "projectedit:fixture", "seq": sequence}
 
 
-def complete_events(edits=2):
-    count = edits + 1
-    sequence = 100 + count
+def complete_events(edits=2, retained=None):
+    workload_steps = edits + 1
+    count = workload_steps if retained is None else retained
+    evicted = workload_steps - count
+    sequence = 100 + workload_steps
+    initial_undo = sequence if retained is None else retained
     def state(seq, revision, undo, redo, dirty):
         return {"cursor": cursor(seq), "author_revision": revision,
                 "history_counts": {"undo_len": undo, "redo_len": redo}, "dirty": dirty}
@@ -25,48 +28,52 @@ def complete_events(edits=2):
         {"stage": "cold_open", "pid": 11},
         {"stage": "cold_continue_title", "pid": 11},
         {"stage": "cold_continue_save", "pid": 11, "success": True,
-         **state(sequence, sequence, sequence, 0, False)},
+         **state(sequence, sequence, initial_undo, 0, False)},
         {"stage": "cold_child_exit", "pid": 11, "success": True, "exit_code": 0},
         {"stage": "cold_reopen_open", "pid": 12},
         {"stage": "cold_reopen_checked", "pid": 12, "success": True,
-         **state(sequence, sequence, sequence, 0, False)},
+         **state(sequence, sequence, initial_undo, 0, False)},
     ]
-    undo_len, redo_len = 100 + count, 0
+    undo_len, redo_len = initial_undo, 0
+    author_revision = sequence
     for direction, phase, pid, delta in [("undo", "history", 12, -1), ("redo", "redo", 13, 1)]:
         if direction == "redo":
             result.extend([
                 {"stage": "cold_history_child_exit", "pid": 12, "success": True, "exit_code": 0},
                 {"stage": "cold_redo_reopen_open", "pid": 13},
                 {"stage": "cold_redo_reopen_checked", "pid": 13, "success": True,
-                 **state(sequence, undo_len, undo_len, redo_len, True)},
+                 **state(sequence, author_revision, undo_len, redo_len, True)},
             ])
         for step in range(1, count + 1):
-            revision = undo_len + delta
+            revision = author_revision + delta
             result.append({
                 "stage": "cold_history_" + direction, "phase": phase, "pid": pid,
                 "step": step, "steps": count, "success": True, "saved_unchanged": True,
+                "state_index": workload_steps - step if direction == "undo" else evicted + step,
                 "before_cursor": cursor(sequence), "after_cursor": cursor(sequence + 1),
-                "before_revision": undo_len, "after_revision": revision,
+                "before_revision": author_revision, "after_revision": revision,
                 "expected_author_revision": revision,
                 "expected_author_digest": f"blob:state-{revision}",
                 "actual_author_digest": f"blob:state-{revision}", "flush_seq": sequence + 1,
                 "before_history_counts": {"undo_len": undo_len, "redo_len": redo_len},
                 "after_history_counts": {"undo_len": undo_len + delta, "redo_len": redo_len - delta},
             })
+            author_revision = revision
             sequence += 1
             undo_len += delta
             redo_len -= delta
     result.extend([
         {"stage": "cold_history_roundtrip", "pid": 13, "success": True},
         {"stage": "cold_history_save", "pid": 13, "success": True,
-         **state(sequence, undo_len, undo_len, redo_len, False)},
+         **state(sequence, author_revision, undo_len, redo_len, False)},
         {"stage": "cold_redo_child_exit", "pid": 13, "success": True, "exit_code": 0},
         {"stage": "cold_final_reopen_open", "pid": 14},
         {"stage": "cold_final_reopen_checked", "pid": 14, "success": True,
-         **state(sequence, undo_len, undo_len, redo_len, False)},
+         **state(sequence, author_revision, undo_len, redo_len, False)},
         {"stage": "cold_final_child_exit", "pid": 14, "success": True, "exit_code": 0},
         {"stage": "cold_lifecycle_complete", "initial_pid": 11, "history_pid": 12,
-         "redo_pid": 13, "final_pid": 14, "undo_steps": count, "redo_steps": count, "success": True},
+         "redo_pid": 13, "final_pid": 14, "undo_steps": count, "redo_steps": count,
+         "evicted_workload_steps": evicted, "success": True},
         {"stage": "sample_complete"},
     ])
     return result
@@ -93,9 +100,28 @@ class ColdLifecycleEvidenceTests(unittest.TestCase):
         proof = lifecycle_evidence(complete_events(0), 10, 0)
         self.assertTrue(proof["passed"], proof)
 
+    def test_evicted_prefix_is_reported_and_exact_retained_suffix_roundtrips(self):
+        self.events = complete_events(edits=1000, retained=999)
+        proof = lifecycle_evidence(self.events, 10, 1000)
+        self.assertTrue(proof["passed"], proof)
+        self.assertEqual(proof["expected_undo_steps"], 999)
+        self.assertEqual(proof["evicted_workload_steps"], 2)
+        self.event("cold_history_redo")["state_index"] = 1
+        proof = lifecycle_evidence(self.events, 10, 1000)
+        self.assertFalse(proof["passed"], proof)
+        self.assertTrue(any("exact retained workload snapshot" in issue for issue in proof["issues"]))
+
     def test_old_single_cold_pass_is_insufficient(self):
         self.events = self.events[:4] + [{"stage": "sample_complete"}]
         self.rejected()
+
+    def test_missing_initial_save_cannot_imply_history_eviction(self):
+        self.events.remove(self.event("cold_continue_save"))
+        proof = lifecycle_evidence(self.events, 10, 2)
+        self.assertFalse(proof["passed"], proof)
+        self.assertIsNone(proof["expected_undo_steps"])
+        self.assertIsNone(proof["expected_redo_steps"])
+        self.assertIsNone(proof["evicted_workload_steps"])
 
     def test_missing_child_check_or_exit_is_rejected(self):
         original = deepcopy(self.events)

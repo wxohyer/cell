@@ -1071,10 +1071,10 @@ impl ObjectBatch {
             )?;
         }
         for (cache, node, reference) in &self.history_nodes {
-            cache
+            let mut nodes = cache
                 .lock()
-                .map_err(|_| invalid("history projection cache poisoned"))?
-                .insert(node.clone(), reference.clone());
+                .map_err(|_| invalid("history projection cache poisoned"))?;
+            super::history::confirm_node(&mut nodes, node, reference);
         }
         for (node, reference) in &self.index_nodes {
             if let Some(node) = node.upgrade() {

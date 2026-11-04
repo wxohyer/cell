@@ -23,6 +23,8 @@ const DEFAULT_ROOT: &str =
     "/Volumes/App/codex/cell-blueprint-storage-700-20261030/s1-enabled-20261101/qa/s0";
 const PROFILE: &str = "qa.blueprint-storage-s0.v1";
 const LIMIT: usize = 32 << 20;
+// Production Reference history's documented entry bound, independent of the observed stack.
+const RETAINED_HISTORY_LIMIT: u64 = 1_000;
 const TEMPLATES: [NodeTemplate; 7] = [
     NodeTemplate::Float,
     NodeTemplate::Integer,
@@ -170,6 +172,14 @@ fn cold_process(dir: &Path, phase: ColdPhase) -> RunResult<u32> {
             "cold_final_child_timeout",
         ),
     };
+    let timeout_seconds = match std::env::var("CELL_S0_COLD_CHILD_TIMEOUT_SECONDS") {
+        Ok(value) => value.parse::<u64>().map_err(err)?,
+        Err(std::env::VarError::NotPresent) => 120,
+        Err(error) => return Err(err(error)),
+    };
+    if timeout_seconds == 0 {
+        return Err("cold child timeout must be positive".into());
+    }
     let mut child = OwnedChild(
         std::process::Command::new(std::env::current_exe().map_err(err)?)
             .args(["--ignored", "--exact", test, "--nocapture"])
@@ -186,7 +196,7 @@ fn cold_process(dir: &Path, phase: ColdPhase) -> RunResult<u32> {
             log(
                 &dir,
                 json!({"stage":exit_stage,"phase":phase,"pid":child.0.id(),"status":status.to_string(),
-                    "exit_code":status.code(),"success":status.success(),"wall_ms":elapsed(start)}),
+                    "exit_code":status.code(),"success":status.success(),"wall_ms":elapsed(start),"timeout_seconds":timeout_seconds}),
             );
             return if status.success() {
                 Ok(child.0.id())
@@ -194,18 +204,18 @@ fn cold_process(dir: &Path, phase: ColdPhase) -> RunResult<u32> {
                 Err(format!("independent {phase} cold child failed: {status}"))
             };
         }
-        if start.elapsed() > Duration::from_secs(120) {
+        if start.elapsed() > Duration::from_secs(timeout_seconds) {
             let pid = child.0.id();
             child.0.kill().map_err(err)?;
             let status = child.0.wait().map_err(err)?;
             log(
                 &dir,
-                json!({"stage":timeout_stage,"phase":phase,"pid":pid,"timeout_seconds":120,"status":status.to_string(),
+                json!({"stage":timeout_stage,"phase":phase,"pid":pid,"timeout_seconds":timeout_seconds,"status":status.to_string(),
                     "exit_code":status.code(),"success":status.success()}),
             );
-            return Err(
-                "independent cold child exceeded 120 seconds; killed only owned child".into(),
-            );
+            return Err(format!(
+                "independent {phase} cold child exceeded {timeout_seconds} seconds; killed only owned child"
+            ));
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -392,7 +402,7 @@ fn history_counts(undo: usize, redo: usize) -> Value {
     json!({"undo_len":undo,"redo_len":redo,"can_undo":undo!=0,"can_redo":redo!=0})
 }
 
-fn history_states(dir: &Path, request: &Value) -> RunResult<Vec<Value>> {
+fn history_states_for_request(dir: &Path, request: &Value) -> RunResult<Vec<Value>> {
     let manifest: Value =
         serde_json::from_slice(&fs::read(dir.join("history-states.json")).map_err(err)?)
             .map_err(err)?;
@@ -406,20 +416,40 @@ fn history_states(dir: &Path, request: &Value) -> RunResult<Vec<Value>> {
     let edits = manifest["edits"]
         .as_u64()
         .ok_or("missing history edit count")?;
-    let steps = edits.checked_add(1).ok_or("history step count overflow")?;
-    if states.len() as u64 != steps
-        || request["undo_steps"] != json!(steps)
-        || request["redo_steps"] != json!(steps)
-    {
-        return Err("history oracle does not cover every original edit and continuation".into());
+    let workload_steps = edits.checked_add(1).ok_or("history step count overflow")?;
+    if states.len() as u64 != workload_steps {
+        return Err(
+            "history oracle does not cover the complete workload and exact retained window".into(),
+        );
     }
     states.push(request["continuation_state"].clone());
+    let mut previous_count = None;
     for (index, state) in states.iter().enumerate() {
         if state["state_index"] != json!(index) {
             return Err("history oracle state indices are not contiguous".into());
         }
+        let counts = &state["origin_history_counts"];
+        let undo = counts["undo_len"]
+            .as_u64()
+            .ok_or("missing frozen Undo count")?;
+        if undo > RETAINED_HISTORY_LIMIT || counts["redo_len"] != json!(0) {
+            return Err("history oracle contains an invalid frozen stack".into());
+        }
+        if previous_count.is_some_and(|previous| undo == 0 || undo > previous + 1) {
+            return Err("history oracle append did not preserve a legal retained window".into());
+        }
+        previous_count = Some(undo);
     }
-    Ok(states)
+    let steps = workload_steps.min(previous_count.ok_or("missing continuation state")?);
+    if request["undo_steps"] != json!(steps)
+        || request["redo_steps"] != json!(steps)
+        || states.last().map(|state| &state["origin_history_counts"])
+            != Some(&request["roundtrip_start"]["history_counts"])
+    {
+        return Err("history request differs from the exact frozen retained window".into());
+    }
+    let evicted = usize::try_from(workload_steps - steps).map_err(err)?;
+    Ok(states.split_off(evicted))
 }
 
 fn target(doc: &BlueprintProgramDocument) -> GraphTarget {
@@ -1083,7 +1113,10 @@ async fn sequence_command(
 
 async fn sample(dir: &Path, nodes: usize, edits: usize, construction: &str) -> RunResult<()> {
     fs::create_dir_all(dir).map_err(err)?;
-    let history_steps = edits.checked_add(1).ok_or("history step count overflow")?;
+    let workload_steps = u64::try_from(edits)
+        .map_err(err)?
+        .checked_add(1)
+        .ok_or("history step count overflow")?;
     write_json(
         &dir.join("recipe.json"),
         &json!({"schema":"cell.s0-native.v1","requested_nodes":nodes,"seed":0,"randomness":"No RNG in workload choices; formal lifecycle/Command IDs are generated and recorded; persisted body is frozen by digest.",
@@ -1091,8 +1124,8 @@ async fn sample(dir: &Path, nodes: usize, edits: usize, construction: &str) -> R
         "construction":if construction=="seeded" {"Diagnostic only: trusted ProjectCreationTemplate seeds current-codec NodeData/NodePresentation once through the real adapter and formal lifecycle. No per-node construction Commands; initial history/result retention differs from formal growth and must not substitute for it."} else {"Official BlueprintCreationTemplate then one node_create per node; initial ready node counts. Never clears initial history."},
         "seed_identity_recipe":if construction=="seeded" {"NamespacedIdGenerator(owner AssetId), label s0-seed/nodes/{index}; built-in Pin IDs derive from NodeId"} else {"formal node_create derives identities from complete confirmed request"},"kinds_cycle":KINDS,"edits":edits,"groups_cycle":GROUPS,"save_after_edits":edits/2,
         "measurement":"Each command: accept; headless author materialization; individual flush. Command setup reads, request serialization, effect oracle, and filesystem inventory excluded from these timings. No normal batching benchmark here.",
-        "cold_lifecycle":{"phases":["initial","history","redo","final"],"undo_steps":history_steps,"redo_steps":history_steps,
-            "scope":"After the original cold continuation Save: new process reopens, undoes every workload edit plus the continuation, then another process reopens the nonempty Redo branch and redoes them; final Save and new-process verification preserve exact author/Saved bytes, revision, cursor and exposed history."},
+        "cold_lifecycle":{"phases":["initial","history","redo","final"],"total_workload_steps":workload_steps,"retention_entry_limit":RETAINED_HISTORY_LIMIT,
+            "scope":"After the original cold continuation Save: new process reopens, undoes the exact retained workload suffix including the continuation, then another process reopens the nonempty Redo branch and redoes it; final Save and new-process verification preserve exact author/Saved bytes, revision, cursor and exposed history."},
         "not_covered":["Undo/Redo before the workload construction baseline and UndoSave/RedoSave","route replacement and high-degree deletion","large text and complex property","normal batched flush","natural checkpoint count assertions","GC","kill/interruption and OS-cold-cache reopen","full construction history identity/order: public Port only exposes history counts"],
         "counters":"Existing process-wide captures; cumulative snapshots at accept/read/flush boundaries, attempts may nest and must not be summed as unique calls. Isolated test process required.",
         "not_instrumented":["GUI input/ACK/present/busy","prepare/reducer/encoding subphases","page reads","IO write calls","RSS/temporary peak","GC","physical blocks"],
@@ -1205,6 +1238,11 @@ async fn sample(dir: &Path, nodes: usize, edits: usize, construction: &str) -> R
     drop(s);
     drop(p);
     let initial_pid = cold_process(dir, ColdPhase::Initial)?;
+    let history_request: Value =
+        serde_json::from_slice(&fs::read(dir.join("cold-history-request.json")).map_err(err)?)
+            .map_err(err)?;
+    let history_steps =
+        u64::try_from(history_states_for_request(dir, &history_request)?.len() - 1).map_err(err)?;
     let history_pid = cold_process(dir, ColdPhase::History)?;
     let redo_pid = cold_process(dir, ColdPhase::Redo)?;
     let final_pid = cold_process(dir, ColdPhase::Final)?;
@@ -1219,7 +1257,7 @@ async fn sample(dir: &Path, nodes: usize, edits: usize, construction: &str) -> R
         dir,
         json!({"stage":"cold_lifecycle_complete","phase":"parent","pid":std::process::id(),"success":true,
             "initial_pid":initial_pid,"history_pid":history_pid,"redo_pid":redo_pid,"final_pid":final_pid,
-            "undo_steps":history_steps,"redo_steps":history_steps}),
+            "undo_steps":history_steps,"redo_steps":history_steps,"evicted_workload_steps":workload_steps-history_steps}),
     );
     log(
         dir,
@@ -1414,7 +1452,8 @@ fn s0_cold_child() {
         let save_and_verify_ms = elapsed(save_start);
         let recipe: Value =
             serde_json::from_slice(&fs::read(dir.join("recipe.json")).unwrap()).unwrap();
-        let steps = recipe["edits"].as_u64().unwrap().checked_add(1).unwrap();
+        let workload_steps = recipe["edits"].as_u64().unwrap().checked_add(1).unwrap();
+        let steps = workload_steps.min(u64::try_from(continued_history.undo_len).unwrap());
         let digest = db::BlobId::for_bytes(&continued_author);
         let continued_saved_revision = saved_revision(&s, a).unwrap();
         write_new_json(
@@ -1426,7 +1465,7 @@ fn s0_cold_child() {
                 "expected_cursor":continued_cursor,"expected_history_counts":continued_history,"expected_dirty":false,
                 "expected_saved_revision":continued_saved_revision,
                 "undo_steps":steps,"redo_steps":steps,"undo_completed":0,"redo_completed":0,
-                "continuation_state":{"state_index":steps,"group":"cold_continue_title","author_file":"expected-continued-author.bp",
+                "continuation_state":{"state_index":workload_steps,"group":"cold_continue_title","author_file":"expected-continued-author.bp",
                     "digest":digest,"author_revision":continued_revision,"origin_cursor":continued_cursor,"origin_history_counts":continued_history},
                 "roundtrip_start":{"cursor":continued_cursor,"history_counts":continued_history,
                     "author_revision":continued_revision,"digest":digest,"saved_revision":continued_saved_revision,
@@ -1738,13 +1777,13 @@ fn s0_cold_reopen_history_child() {
         let (_p, s, a, request) = reopen_checked(
             &dir, "cold-history-request.json", "history", "cold_reopen_open", "cold_reopen_checked",
         ).await?;
-        let states = history_states(&dir, &request)?;
+        let states = history_states_for_request(&dir, &request)?;
         let steps = states.len() - 1;
         let start_history: ProjectHistoryState =
             serde_json::from_value(request["roundtrip_start"]["history_counts"].clone()).map_err(err)?;
         lifecycle_check(
             start_history.undo_len >= steps && start_history.redo_len == 0,
-            "cold history fixture must retain every workload edit and no initial Redo branch",
+            "cold history fixture must contain the exact retained workload window and no initial Redo branch",
         )?;
         let expected_saved = expected_bytes(&dir, &request["expected_saved_file"], &request["expected_saved_digest"])?;
         for step in 1..=steps {
@@ -1802,7 +1841,7 @@ fn s0_cold_redo_child() {
         let (_p, s, a, request) = reopen_checked(
             &dir, "cold-redo-request.json", "redo", "cold_redo_reopen_open", "cold_redo_reopen_checked",
         ).await?;
-        let states = history_states(&dir, &request)?;
+        let states = history_states_for_request(&dir, &request)?;
         let steps = states.len() - 1;
         let start_history: ProjectHistoryState =
             serde_json::from_value(request["roundtrip_start"]["history_counts"].clone()).map_err(err)?;

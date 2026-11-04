@@ -67,7 +67,9 @@ pub(crate) fn record_decode(label: &'static str, role: Role, requested: u64, rem
     TRACE.with(|trace| {
         let mut slot = trace.borrow_mut();
         enable(&mut slot);
-        let Some(decodes) = slot.decodes.as_mut() else { return };
+        let Some(decodes) = slot.decodes.as_mut() else {
+            return;
+        };
         let mut key = (role, label);
         if !decodes.contains_key(&key) && decodes.len() >= 127 {
             key = (Role::RawBody, "other-decode-types");
@@ -354,7 +356,9 @@ mod tests {
                 assert!(escrow.contains(
                     "DECODE_TYPE_TOP24 sites=1 calls_sum=1 requested_sum=5 admitted_sum=5"
                 ));
-                assert!(escrow.contains("DECODE_TYPE_CHARGE role=Settings type=u64 calls=1 requested=5 admitted=5 max=5"));
+                assert!(escrow.contains(
+                    "DECODE_TYPE_CHARGE role=Settings type=u64 calls=1 requested=5 admitted=5 max=5"
+                ));
                 assert!(stderr.contains(
                     "RESIDENT_TOP12 sites=3 calls_sum=3 requested_sum=201 admitted_sum=60"
                 ));

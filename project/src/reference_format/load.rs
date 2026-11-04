@@ -12,6 +12,8 @@ mod domain_full;
 mod entry_reuse;
 #[path = "load_full_open.rs"]
 mod full_open;
+#[path = "load_history_walk.rs"]
+mod history_walk;
 #[path = "load_image_record.rs"]
 mod image_record;
 #[path = "load_saved_baseline.rs"]
@@ -1970,7 +1972,6 @@ async fn load_history<S: AsyncStorage>(
     limits: db::HistoryLimits,
     b: &mut Budget,
 ) -> Result<db::OperationHistory<crate::ProjectChangeSet>> {
-    use std::{future::Future, pin::Pin};
     let root: HistoryRoot = codec::read(
         images.storage,
         reference,
@@ -1999,120 +2000,18 @@ async fn load_history<S: AsyncStorage>(
     )?;
     let mut seen_nodes = BTreeSet::new();
     let mut seen_entries = BTreeSet::new();
-    fn walk<'a, 's, S: AsyncStorage + 'a>(
-        images: &'a mut Images<'s, S>,
-        r: ObjectRef,
-        depth: u32,
-        b: &'a mut Budget,
-        nodes: &'a mut BTreeSet<BlobId>,
-        entries: &'a mut BTreeSet<BlobId>,
-        out: &'a mut Vec<crate::ProjectChangeSet>,
-    ) -> Pin<
-        Box<
-            dyn Future<
-                    Output = Result<(
-                        u64,
-                        u64,
-                        u32,
-                        Option<db::operation_history::HistoryTree<crate::ProjectChangeSet>>,
-                    )>,
-                > + 'a,
-        >,
-    >
-    where
-        's: 'a,
-    {
-        Box::pin(async move {
-            require(
-                depth <= 32 && nodes.insert(r.digest),
-                "history node cycle/repeated child/depth",
-            )?;
-            let node: HistoryNode =
-                codec::read(images.storage, &r, images.project, Role::HistoryNode, b).await?;
-            images.ledger.ledger_history_node(&r, &node);
-            match node {
-                HistoryNode::Leaf { entry } => {
-                    require(
-                        entries.insert(entry.digest) && entries.len() <= HISTORY_COUNT as usize,
-                        "duplicate active immutable entry",
-                    )?;
-                    // 叶任务不内嵌到每层递归walk，避免Web恢复时累计撑满线性栈。
-                    // 仍由原预算在构造前预留，并沿用32KiB容器上限。
-                    // 先结束持有images/b借用的Future临时值，再进入原fallback。
-                    // 返回值是owned ChangeSet，不把任何borrow带出此scope。
-                    let reused = {
-                        match retained_entry_future(images, &entry, b)? {
-                            Some(future) => future.await?,
-                            None => None,
-                        }
-                    };
-                    let operation = match reused {
-                        Some(retained) => retained,
-                        None => boxed_cold_state_future(b, |b| images.entry(&entry, b))?.await?,
-                    };
-                    let charge = db::ReversibleOperation::<ProjectResourceState>::estimated_bytes(
-                        &operation,
-                    ) as u64;
-                    let tree =
-                        db::operation_history::HistoryTree::leaf::<ProjectResourceState>(operation);
-                    Ok((1, charge, 1, Some(tree)))
-                }
-                HistoryNode::Branch {
-                    left,
-                    right,
-                    count,
-                    charge,
-                    height,
-                } => {
-                    let a = walk(images, left, depth + 1, b, nodes, entries, out).await?;
-                    let c = walk(images, right, depth + 1, b, nodes, entries, out).await?;
-                    require(
-                        a.2.abs_diff(c.2) <= 1 && height == 1 + a.2.max(c.2) && height <= 32,
-                        "history AVL heights",
-                    )?;
-                    require(
-                        a.0.checked_add(c.0) == Some(count)
-                            && count <= HISTORY_COUNT
-                            && a.1.checked_add(c.1) == Some(charge)
-                            && charge <= HISTORY_BYTES,
-                        "history subtree count/charge",
-                    )?;
-                    let tree = db::operation_history::HistoryTree::branch(
-                        a.3.ok_or_else(|| invalid("empty left history child"))?,
-                        c.3.ok_or_else(|| invalid("empty right history child"))?,
-                    )
-                    .map_err(io)?;
-                    Ok((count, charge, height, Some(tree)))
-                }
-            }
-        })
-    }
-    let mut undo = Vec::new();
-    let mut redo = Vec::new();
     let a = if let Some(r) = root.undo {
-        walk(
-            images,
-            r,
-            0,
-            b,
-            &mut seen_nodes,
-            &mut seen_entries,
-            &mut undo,
-        )
+        boxed_cold_state_future(b, |b| {
+            history_walk::walk(images, r, b, &mut seen_nodes, &mut seen_entries)
+        })?
         .await?
     } else {
         (0, 0, 0, None)
     };
     let c = if let Some(r) = root.redo {
-        walk(
-            images,
-            r,
-            0,
-            b,
-            &mut seen_nodes,
-            &mut seen_entries,
-            &mut redo,
-        )
+        boxed_cold_state_future(b, |b| {
+            history_walk::walk(images, r, b, &mut seen_nodes, &mut seen_entries)
+        })?
         .await?
     } else {
         (0, 0, 0, None)
@@ -2178,28 +2077,6 @@ struct ValidatedState {
     save_receipts: Arc<SavedReceipts>,
     receipts: Vec<Arc<AuthorReceipt>>,
 }
-/// Construct a retained-entry future only when a verified prior state exists.
-fn retained_entry_future<'a, 's: 'a, S: AsyncStorage + 'a>(
-    images: &'a mut Images<'s, S>,
-    reference: &'a ObjectRef,
-    b: &'a mut Budget,
-) -> Result<
-    Option<
-        std::pin::Pin<
-            Box<impl std::future::Future<Output = Result<Option<crate::ProjectChangeSet>>> + 'a>,
-        >,
-    >,
-> {
-    if images.entry_reuse.is_none() {
-        // These are exactly the original async function's first checks. With
-        // no verified prior state, it can only return None: no reuse future or
-        // Box needs to be created. The real entry fallback remains unchanged.
-        reference.check(images.project, Role::HistoryEntry)?;
-        return Ok(None);
-    }
-    boxed_cold_state_future(b, move |b| images.try_reuse_entry(reference, b)).map(Some)
-}
-
 /// 冷验证 future 的受控容器；先核固定上限并从原预算收费，再构造/分配一次。
 /// 容器只改变持有位置，不改变 validator、实际读取、来源或错误语义。
 fn boxed_cold_state_future<'a, F: std::future::Future>(

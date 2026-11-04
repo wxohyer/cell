@@ -124,6 +124,8 @@ jobs:
             project/src/reference_format/saved_anchor.rs
             project/src/reference_format/saved_anchor/auxiliary_budget_tests.rs
             project/src/reference_format/load.rs
+            project/src/reference_format/load_history_walk.rs
+            project/src/reference_format/load_history_walk_tests.rs
             project/src/reference_format/load_save.rs
             project/src/reference_format/load_full_open_tests.rs
             project/src/reference_format/load_future_budget_tests.rs
@@ -316,8 +318,9 @@ jobs:
             'reference_format::history_ledger::reuse::tests'
             'reference_format::codec::resident_trace::tests'
             'reference_format::saved_anchor::auxiliary_budget_tests'
+            'reference_format::load::history_walk::tests::'
           )
-          minimum_counts=(6 2 4 10 10 33 1 1 7 1 1 1 1 1 5 34 4 6)
+          minimum_counts=(6 2 4 10 10 33 1 1 7 1 1 1 1 1 5 34 4 6 4)
           for index in "${!filters[@]}"; do
             test_filter="${filters[$index]}"
             log_stem="cold-regression-$index"

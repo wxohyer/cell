@@ -163,8 +163,16 @@ Blueprint 的 begin hook 继承原 `Ok(None)`，没有辅助验证器或正文�
 继续执行原全部读取、hash、逐块与跨块验证。见[辅助验证预算](src/reference_format/saved_anchor.rs)
 及[六项边界回归](src/reference_format/saved_anchor/auxiliary_budget_tests.rs)。
 
+历史树恢复使用有界的迭代后序遍历，每个 undo／redo 根只分配一次由原预算预付的
+walker Future；每条叶子的 retained／ordinary Future 内联在这个已付费容器中。
+原叶子的 Work／Stage 和 32 KiB 类型门保持，新增的 33 帧显式栈独立预付实际容量。
+只有确实不再分配的逐叶 Box 不再消费 Resident；Saved／Full 等子路径保留原容器。
+节点仍按原左到右 DFS 鲜读与记账，两个根共享重复节点和 Entry 检查；原深度、AVL、
+计数、费用与完整历史树校验顺序保持。见[有界历史遍历](src/reference_format/load_history_walk.rs)
+及[真实遍历回归](src/reference_format/load_history_walk_tests.rs)。
+
 [冷开收敛 workflow](../.github/workflows/cold-open-convergence.yml)当前配置的定向回归
-列表下限为 171 项：SemanticName 3、Blueprint 40、Core 128。Core 包含四个独立的
+列表下限为 175 项：SemanticName 3、Blueprint 40、Core 132。Core 包含四个独立的
 Folders／AssetPaths／Settings 缺失与篡改冷开、非空 Archive 联合历史回放用例；每项
 先确认列表至少命中一项，再实际执行。另将真实 SavedAbsent typed 编辑的原 source
 证明、冷开与 SavedPresent tag 伪造拒绝放在同一现有测试中，独立要求至少命中一项。
@@ -174,6 +182,8 @@ Saved canonical 输出移交的 3 项真实项目回归另核编码次数、原�
 资格撤销及最后 RawBody 读取故障；独立 frozen 比较继续执行。
 空辅助内容验证的 6 项预算回归另核显式无分配合同、默认与非空回退、环境准备费用、
 逐轴拒绝、错误及意外返回验证器时的完整计费与 finish。
+有界历史遍历的 4 项回归另核实际 Native 容器、显式栈与叶子预算、真实 CAS 的遍历
+顺序和完整结构拒绝，不替换上述任何既有测试。
 这里记录门禁范围，同提交 CI 收据才证明通过。
 
 正式 Native S0 还验证四个独立冷进程：原未保存作者恢复与续编保存、重开后逐步

@@ -147,13 +147,33 @@ Work／Stage 仍锁定原 `16 × bound + 65536` 临时工作上界；Resident �
 [canonical 预算测试](src/reference_resource_save_budget_tests.rs)和
 [历史复用预算测试](src/reference_format/history_ledger/reuse_tests.rs)。
 
+Saved 的 acted proof 仅在同一已取得资格的 SavedImages resolver、原 Delta 与当前
+Full 完整等价时，移动已经生成并付费的旧 canonical Vec 给随后一次比较使用。
+目标的完整 Ref、record／Body／Adapter 身份与实际鲜读凭据均须一致；Saved content
+真实读取后重新检查当前资格和 profile。普通路径、未 opt-in、相同 Ref 与 exact
+缓存命中保留原算法；最后 RawBody 读取和独立 frozen 比较继续执行。
+见[真实移交回归](src/reference_format/load_saved_canonical_handoff_integration_tests.rs)。
+
+空辅助内容验证使用独立、默认 false 的无分配合同，不借 SavedImages 资格少计费用。
+Blueprint 的 begin hook 继承原 `Ok(None)`，没有辅助验证器或正文分配。Core 仍保留
+`32 × document.len() + 65536` 的完整 Resident 峰值准入，原 Work／Stage、4096
+辅助费用与环境准备费用也保持；同步 callback 得到与原路径相同的可用额度。
+只有实际成功返回 None 且资格仍有效时，未使用的正文预留才不消费。错误、意外 Some
+或资格变化均完整计费，Some 仍执行 finish 后拒绝。默认 Adapter 和非空辅助内容
+继续执行原全部读取、hash、逐块与跨块验证。见[辅助验证预算](src/reference_format/saved_anchor.rs)
+及[六项边界回归](src/reference_format/saved_anchor/auxiliary_budget_tests.rs)。
+
 [冷开收敛 workflow](../.github/workflows/cold-open-convergence.yml)当前配置的定向回归
-列表下限为 162 项：SemanticName 3、Blueprint 40、Core 119。Core 包含四个独立的
+列表下限为 171 项：SemanticName 3、Blueprint 40、Core 128。Core 包含四个独立的
 Folders／AssetPaths／Settings 缺失与篡改冷开、非空 Archive 联合历史回放用例；每项
 先确认列表至少命中一项，再实际执行。另将真实 SavedAbsent typed 编辑的原 source
 证明、冷开与 SavedPresent tag 伪造拒绝放在同一现有测试中，独立要求至少命中一项。
 canonical 预算 5 项与历史复用模块 34 项也必须实际执行，其中保留原 27 项账本测试。
 有界费用诊断模块的 4 项回归另核默认关闭、精确 env 开关、费用不变与计数表上限。
+Saved canonical 输出移交的 3 项真实项目回归另核编码次数、原读取序列、读取期间
+资格撤销及最后 RawBody 读取故障；独立 frozen 比较继续执行。
+空辅助内容验证的 6 项预算回归另核显式无分配合同、默认与非空回退、环境准备费用、
+逐轴拒绝、错误及意外返回验证器时的完整计费与 finish。
 这里记录门禁范围，同提交 CI 收据才证明通过。
 
 正式 Native S0 还验证四个独立冷进程：原未保存作者恢复与续编保存、重开后逐步

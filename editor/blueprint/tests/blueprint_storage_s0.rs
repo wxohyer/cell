@@ -368,10 +368,12 @@ async fn retain_history_state(
     let (bytes, revision) = read(s, a).await?;
     let file = format!("expected-history-{state_index:05}.bp");
     write_new_bytes(&dir.join(&file), &bytes)?;
-    Ok(json!({"state_index":state_index,"group":group,"author_file":file,
+    Ok(
+        json!({"state_index":state_index,"group":group,"author_file":file,
         "digest":db::BlobId::for_bytes(&bytes),"author_revision":revision,
         "origin_cursor":s.edit_cursor().map_err(err)?,
-        "origin_history_counts":s.history_state().map_err(err)?}))
+        "origin_history_counts":s.history_state().map_err(err)?}),
+    )
 }
 
 fn expected_bytes(dir: &Path, file: &Value, digest: &Value) -> RunResult<Vec<u8>> {
@@ -401,7 +403,9 @@ fn history_states(dir: &Path, request: &Value) -> RunResult<Vec<Value>> {
         .as_array()
         .ok_or("missing parent history states")?
         .clone();
-    let edits = manifest["edits"].as_u64().ok_or("missing history edit count")?;
+    let edits = manifest["edits"]
+        .as_u64()
+        .ok_or("missing history edit count")?;
     let steps = edits.checked_add(1).ok_or("history step count overflow")?;
     if states.len() as u64 != steps
         || request["undo_steps"] != json!(steps)
@@ -1171,8 +1175,7 @@ async fn sample(dir: &Path, nodes: usize, edits: usize, construction: &str) -> R
     fs::write(dir.join("fixture.bp"), &fixture).map_err(err)?;
     write_json(&dir.join("fixture.json"), &describe(&fixture)?);
     save(dir, &s, "construction baseline Preserve").await?;
-    let mut history_states =
-        vec![retain_history_state(dir, &s, a, 0, "construction").await?];
+    let mut history_states = vec![retain_history_state(dir, &s, a, 0, "construction").await?];
     let mut temporary = None;
     for index in 0..edits {
         if index == edits / 2 {
@@ -1180,9 +1183,8 @@ async fn sample(dir: &Path, nodes: usize, edits: usize, construction: &str) -> R
         }
         let cmd = sequence_command(&s, a, index, &mut temporary).await?;
         measured(dir, &s, a, GROUPS[index % GROUPS.len()], index, cmd).await?;
-        history_states.push(
-            retain_history_state(dir, &s, a, index + 1, GROUPS[index % GROUPS.len()]).await?,
-        );
+        history_states
+            .push(retain_history_state(dir, &s, a, index + 1, GROUPS[index % GROUPS.len()]).await?);
     }
     write_new_json(
         &dir.join("history-states.json"),
@@ -1372,11 +1374,7 @@ fn s0_cold_child() {
         let (continued_author, continued_revision) = read(&s, a).await.unwrap();
         let continued_cursor = s.edit_cursor().unwrap();
         let continued_history = s.history_state().unwrap();
-        write_new_bytes(
-            &dir.join("expected-continued-author.bp"),
-            &continued_author,
-        )
-        .unwrap();
+        write_new_bytes(&dir.join("expected-continued-author.bp"), &continued_author).unwrap();
         assert!(
             s.has_unsaved_author_changes().unwrap(),
             "cold continuation must be dirty before its formal Save"
@@ -1448,11 +1446,7 @@ fn s0_cold_child() {
 }
 
 fn lifecycle_check(ok: bool, message: &str) -> RunResult<()> {
-    if ok {
-        Ok(())
-    } else {
-        Err(message.into())
-    }
+    if ok { Ok(()) } else { Err(message.into()) }
 }
 
 fn cold_followup_dir() -> Option<PathBuf> {
@@ -1472,11 +1466,18 @@ async fn reopen_checked(
     phase: &str,
     open_stage: &str,
     checked_stage: &str,
-) -> RunResult<(ProjectStoreProviderHandle, ProjectSessionHandle, db::AssetId, Value)> {
+) -> RunResult<(
+    ProjectStoreProviderHandle,
+    ProjectSessionHandle,
+    db::AssetId,
+    Value,
+)> {
     let request: Value =
         serde_json::from_slice(&fs::read(dir.join(request_file)).map_err(err)?).map_err(err)?;
     lifecycle_check(request["phase"] == phase, "wrong cold lifecycle phase")?;
-    let source_pid = request["source_pid"].as_u64().ok_or("missing source process ID")?;
+    let source_pid = request["source_pid"]
+        .as_u64()
+        .ok_or("missing source process ID")?;
     lifecycle_check(
         source_pid != u64::from(std::process::id()),
         "follow-up must run in a different process from its source",
@@ -1526,8 +1527,14 @@ async fn reopen_checked(
     let history = s.history_state().map_err(err)?;
     let dirty = s.has_unsaved_author_changes().map_err(err)?;
     let project_revision = s.current_project_revision().map_err(err)?;
-    lifecycle_check(author == expected_author, "reopen changed complete author bytes/IDs")?;
-    lifecycle_check(actual_saved == expected_saved, "reopen changed complete Saved bytes")?;
+    lifecycle_check(
+        author == expected_author,
+        "reopen changed complete author bytes/IDs",
+    )?;
+    lifecycle_check(
+        actual_saved == expected_saved,
+        "reopen changed complete Saved bytes",
+    )?;
     lifecycle_check(
         actual_saved_revision == request["expected_saved_revision"],
         "reopen changed exact Saved AssetRevisionId",
@@ -1537,7 +1544,8 @@ async fn reopen_checked(
         "reopen changed author revision",
     )?;
     lifecycle_check(
-        serde_json::to_value(&project_revision).map_err(err)? == request["expected_project_revision"],
+        serde_json::to_value(&project_revision).map_err(err)?
+            == request["expected_project_revision"],
         "reopen changed published project revision",
     )?;
     lifecycle_check(
@@ -1605,16 +1613,23 @@ async fn history_step(
     let expected_before = expected_bytes(dir, &step.before["author_file"], &step.before["digest"])?;
     let expected_after = expected_bytes(dir, &step.after["author_file"], &step.after["digest"])?;
     let (before, before_revision) = read(s, a).await?;
-    lifecycle_check(before == expected_before, "history step did not start at its immutable oracle")?;
+    lifecycle_check(
+        before == expected_before,
+        "history step did not start at its immutable oracle",
+    )?;
     lifecycle_check(
         step.before["author_revision"].as_u64() == Some(before_revision),
         "history step started at a different author revision",
     )?;
-    lifecycle_check(before != expected_after, "history oracle must describe a real edit")?;
+    lifecycle_check(
+        before != expected_after,
+        "history oracle must describe a real edit",
+    )?;
     let before_cursor = s.edit_cursor().map_err(err)?;
     let before_history = s.history_state().map_err(err)?;
     let before_saved_revision = saved_revision(s, a)?;
-    let before_project_revision = serde_json::to_value(s.current_project_revision().map_err(err)?).map_err(err)?;
+    let before_project_revision =
+        serde_json::to_value(s.current_project_revision().map_err(err)?).map_err(err)?;
     lifecycle_check(
         before_saved_revision == *step.expected_saved_revision
             && before_project_revision == *step.expected_project_revision,
@@ -1891,6 +1906,11 @@ fn s0_cold_final_reopen_child() {
         return;
     };
     pollster::block_on(reopen_checked(
-        &dir, "cold-final-request.json", "final", "cold_final_reopen_open", "cold_final_reopen_checked",
-    )).unwrap();
+        &dir,
+        "cold-final-request.json",
+        "final",
+        "cold_final_reopen_open",
+        "cold_final_reopen_checked",
+    ))
+    .unwrap();
 }

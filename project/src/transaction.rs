@@ -219,6 +219,8 @@ fn prepare_domain_change_set_with_sources_in(
                 "changed canonical Full body requires complete paired semantic Diff",
             ));
         }
+        // 完整字节比较已结束，后续只使用候选正文与已验证根。
+        drop(before_canonical);
         let profile = adapter
             .persistence_descriptor()
             .ok_or_else(|| invalid("Full profile missing"))?;
@@ -308,6 +310,8 @@ fn prepare_domain_change_set_with_sources_in(
         domain: before_copy.domain.clone(),
         revision: next_revision,
         bytes: if let Some(reused) = reference_full.and_then(|value| value.2) {
+            // 冷重放已逐字验证复用根，临时重算正文不进入历史所有权。
+            drop(applied.bytes);
             reused.clone()
         } else if let Some(root) = full_root {
             crate::ProjectDocumentBytes::with_baseline(root, applied.bytes)

@@ -548,8 +548,13 @@ fn open(
     // Pretty-print expansion is measured once at the cold boundary. Subsequent
     // constant-shape field substitutions adjust their exact serialized length.
     count_encode();
-    let canonical = document.with_definition(|_| {});
-    if canonical.len() > MAX_BODY_BYTES {
+    // 借用同一 pretty 编码流精确计长，不为长度复制全文或构造正文 Vec。
+    let canonical_len = match &document {
+        Document::Program(document) => pretty_record_contribution(document, 0),
+        Document::Library(document) => pretty_record_contribution(document, 0),
+        Document::Definition(definition) => pretty_record_contribution(definition, 0),
+    };
+    if canonical_len > MAX_BODY_BYTES {
         return Err(invalid("typed document exceeds byte budget"));
     }
     let variables = DeclarationMembers::from_values(&document.definition().variables)?;
@@ -635,7 +640,7 @@ fn open(
         groups,
         variables,
         interfaces,
-        encoded_upper_bound: canonical.len(),
+        encoded_upper_bound: canonical_len,
         text_bytes,
         schema,
         node_tables: node_tables.clone(),

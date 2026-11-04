@@ -119,9 +119,10 @@ Saved 内容仍执行原 revision／auxiliary／codec／当前 profile 绑定并
 实现见 [Saved baseline 复用](src/reference_format/load_saved_baseline.rs)。
 
 无已验证 prior state 的历史叶任务先执行原 ObjectRef 检查，直接进入原 entry 解析，
-不分配一个必定立即返回 `None` 的 reuse Future。存在 prior 时仍使用原受控容器，
-完整 Work／Stage／Resident 预付和 32 KiB 上限不变。SavedSelection 的重放子任务也
-使用这个受控容器，只在实际执行该分支时构造，普通 Domain 任务不再内嵌其异步状态。
+不分配一个必定立即返回 `None` 的 reuse Future。存在 prior 时保留原叶任务的
+Work／Stage 预付和 32 KiB 上限；当前叶任务内联于下文已完整付费的 walker 容器。
+SavedSelection 的重放子任务仍使用原先独立的受控 Box 容器，只在实际执行该分支时
+构造，普通 Domain 任务不再内嵌其异步状态。
 子任务仍先预付全部容器费用，再执行原完整保存证明；没有新增作业额度。
 Entry 的归档恢复和 SavedAbsent 原始来源验证也仅在实际分支创建受控子任务，保留
 原参数、来源与验证顺序，以及全部 Work／Stage／Resident 预付和 32 KiB 容器上限。
@@ -130,6 +131,15 @@ Entry 的归档恢复和 SavedAbsent 原始来源验证也仅在实际分支创�
 [Image 库存测试](src/reference_format/load_image_inventory_tests.rs)、
 [Saved baseline 测试](src/reference_format/load_saved_baseline_tests.rs)及
 [冷 future 门](src/reference_format/load_future_budget_tests.rs)。
+
+当前领域身份比较允许 Adapter 返回与其当前 `domain()` 相同的只读借用名称；
+该窄接口默认关闭，并要求返回过程无分配。Core 每次仍重新查询持久化 descriptor
+和当前名称，逐字段比较 domain、canonical codec/version、working schema 与 delta
+version，不缓存当前身份。原身份比较 Work／Stage 预付保留；只在确实借用名称时
+不消费原临时身份 String 的 Resident，默认返回 None 时保持原完整收费和 owning
+`domain()` 调用。材料鲜读、权限、当前能力与 profile 复核均不因借用而省略。
+见[领域身份预算回归](src/reference_format/load_entry_reuse_domain_identity_tests.rs)及
+[Blueprint 实际分配对照](../editor/blueprint/src/project_adapter_domain_identity_tests.rs)。
 
 完整保存后恢复及历史往返进一步区分预算预留与实际消费。canonical 正文的
 Work／Stage 仍锁定原 `16 × bound + 65536` 临时工作上界；Resident 只需覆盖
@@ -172,7 +182,7 @@ walker Future；每条叶子的 retained／ordinary Future 内联在这个已付
 及[真实遍历回归](src/reference_format/load_history_walk_tests.rs)。
 
 [冷开收敛 workflow](../.github/workflows/cold-open-convergence.yml)当前配置的定向回归
-列表下限为 175 项：SemanticName 3、Blueprint 40、Core 132。Core 包含四个独立的
+列表下限为 180 项：SemanticName 3、Blueprint 42、Core 135。Core 包含四个独立的
 Folders／AssetPaths／Settings 缺失与篡改冷开、非空 Archive 联合历史回放用例；每项
 先确认列表至少命中一项，再实际执行。另将真实 SavedAbsent typed 编辑的原 source
 证明、冷开与 SavedPresent tag 伪造拒绝放在同一现有测试中，独立要求至少命中一项。
@@ -184,6 +194,9 @@ Saved canonical 输出移交的 3 项真实项目回归另核编码次数、原�
 逐轴拒绝、错误及意外返回验证器时的完整计费与 finish。
 有界历史遍历的 4 项回归另核实际 Native 容器、显式栈与叶子预算、真实 CAS 的遍历
 顺序和完整结构拒绝，不替换上述任何既有测试。
+当前领域名称的 3 项 Core 回归核借用身份和全部 codec 字段的逐次复核、默认 owning
+回退及逐轴预算拒绝；Blueprint 的 2 项回归使用已有真实 allocator observer，核对
+借用返回与 owning 返回的身份一致、借用无分配和旧 owning String 的实际分配对照。
 这里记录门禁范围，同提交 CI 收据才证明通过。
 
 正式 Native S0 还验证四个独立冷进程：原未保存作者恢复与续编保存、重开后逐步
@@ -191,6 +204,8 @@ Undo、在非空 Redo 栈与独立 Saved 下再次重开并逐步 Redo、最终�
 12 个原配方动作加续编共 13 步，各步使用操作发生时独立冻结的完整正文与原作者
 revision 作 oracle；cursor 每次历史命令前进一步。真实 Chrome 后端测试另列，
 不把 wasm 编译或小图 Provider 重连等同 Native 800 节点或 GUI 运行证据。
+同提交首次 100／600／800 完整门通过后，workflow 还独立重建 600／800 项目并重复
+四阶段，保留原命令、预算、配方和子进程超时，以验证已出现过的索引形状差异风险。
 具体判据见[冷恢复生命周期验收](../docs/development/blueprint-cold-lifecycle-verification.md)。
 
 各类资源创建仍经唯一 `CreateAsset` 和已注册 Domain Adapter 的确定性小工厂、

@@ -956,6 +956,16 @@ pub trait ProjectDomainAdapter: Send + Sync {
 
     /// Stable semantic namespace for this domain adapter.
     fn domain(&self) -> SemanticName;
+    /// Optional allocation-free view of this adapter's current complete domain.
+    /// Some must equal domain().as_str() for the same current adapter state; it
+    /// is an identity accessor, not a cached hint or a persistence declaration.
+    /// Every call, including the first, must allocate nothing and must not
+    /// initialize caches or have side effects required by subsequent calls.
+    /// The caller may compare this borrow without constructing an owned name.
+    /// None retains the existing owned-domain path and its allocation charge.
+    fn borrowed_domain(&self) -> Option<&str> {
+        None
+    }
     fn supports(&self, kind: &AssetKind) -> bool;
     /// 确定性初始正文与其canonical编码的保守上界；默认不准入普通reference创建。
     /// 两次受控输出均须len<=bound、capacity<=2*bound+128，且只由AssetId决定身份。

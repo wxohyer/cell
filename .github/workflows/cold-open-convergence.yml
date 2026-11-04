@@ -68,6 +68,7 @@ jobs:
           git diff --exit-code -- Cargo.lock rust-toolchain.toml
 
       - name: Verify harness reporting, documentation, and changed Rust formatting
+        id: preflight
         if: matrix.suite == 'native-formal'
         run: |
           check_status=0
@@ -101,6 +102,7 @@ jobs:
             editor/blueprint/src/action_schema_source.rs
             editor/blueprint/src/node_row_source.rs
             editor/blueprint/src/project_adapter.rs
+            editor/blueprint/src/project_adapter_domain_identity_tests.rs
             editor/blueprint/src/behavior.rs
             editor/blueprint/src/function_library.rs
             editor/blueprint/src/library_project_adapter.rs
@@ -135,6 +137,7 @@ jobs:
             project/src/reference_format/load_saved_baseline_tests.rs
             project/src/reference_format/load_entry_reuse_boundary_tests.rs
             project/src/reference_format/load_entry_reuse.rs
+            project/src/reference_format/load_entry_reuse_domain_identity_tests.rs
             project/src/reference_format/load_entry_reuse_integration_tests.rs
             project/src/reference_format/load_frozen_save_reuse_integration_tests.rs
             project/src/reference_format/load_saved_image_reuse_integration_tests.rs
@@ -217,6 +220,19 @@ jobs:
             --case-timeout-seconds 1200 --build-timeout-seconds 1200 \
             --archive-failed-max-mib 128
 
+      - name: Repeat 600 and 800 with independent projects after the complete gate passes
+        id: repeat
+        if: ${{ !cancelled() && steps.preflight.outcome == 'success' && steps.gate.outcome == 'success' && matrix.suite == 'native-formal' }}
+        env:
+          CELL_REFERENCE_BUDGET_TRACE: "1"
+        run: |
+          python3 scripts/run_blueprint_cold_gate.py \
+            --work-root "${CELL_COLD_WORK}-repeat" \
+            --output-root "$CELL_COLD_EVIDENCE/repeat/gate" \
+            --nodes 600,800 --edits 12 \
+            --case-timeout-seconds 1200 --build-timeout-seconds 1200 \
+            --archive-failed-max-mib 128
+
       - name: Publish formal cold results before longer regression builds
         if: ${{ !cancelled() && steps.gate.outcome != 'skipped' }}
         uses: actions/upload-artifact@v4
@@ -255,6 +271,7 @@ jobs:
             'program_adapter::incremental::node_budget::record_metric_tests::'
             'program_adapter::incremental::node_budget::move_budget::move_budget_allocation_tests::'
             'program_adapter::incremental::pin_shape::tests::'
+            'project_adapter::borrowed_domain_identity_tests::'
           )
           for test_filter in "${blueprint_filters[@]}"; do
             log_stem="${test_filter//::/-}"
@@ -265,6 +282,7 @@ jobs:
               'program_adapter::incremental::node_budget::record_metric_tests::') minimum_count=2 ;;
               'program_adapter::incremental::node_budget::move_budget::move_budget_allocation_tests::') minimum_count=6 ;;
               'program_adapter::incremental::pin_shape::tests::') minimum_count=13 ;;
+              'project_adapter::borrowed_domain_identity_tests::') minimum_count=2 ;;
             esac
             if ! cargo test --locked --offline --release -j2 -p blueprint_editor \
               --features memory-first-authoring --lib "$test_filter" -- --list \
@@ -319,8 +337,9 @@ jobs:
             'reference_format::codec::resident_trace::tests'
             'reference_format::saved_anchor::auxiliary_budget_tests'
             'reference_format::load::history_walk::tests::'
+            'reference_format::load::entry_reuse::domain_identity_tests::'
           )
-          minimum_counts=(6 2 4 10 10 33 1 1 7 1 1 1 1 1 5 34 4 6 4)
+          minimum_counts=(6 2 4 10 10 33 1 1 7 1 1 1 1 1 5 34 4 6 4 3)
           for index in "${!filters[@]}"; do
             test_filter="${filters[$index]}"
             log_stem="cold-regression-$index"

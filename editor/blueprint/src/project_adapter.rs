@@ -11,6 +11,12 @@ use cell_semantics::{
 use db::{AssetId, AssetKind};
 use math::Vec2;
 
+const BLUEPRINT_SEMANTIC_DOMAIN: &str = "cell.blueprint";
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "project_adapter_domain_identity_tests.rs"]
+mod borrowed_domain_identity_tests;
+
 #[derive(Default)]
 pub struct BlueprintProjectAdapter {
     environment:
@@ -557,7 +563,10 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         )
     }
     fn domain(&self) -> SemanticName {
-        semantic_name("cell.blueprint")
+        semantic_name(BLUEPRINT_SEMANTIC_DOMAIN)
+    }
+    fn borrowed_domain(&self) -> Option<&str> {
+        Some(BLUEPRINT_SEMANTIC_DOMAIN)
     }
     fn supports(&self, kind: &AssetKind) -> bool {
         matches!(kind, AssetKind::Blueprint)

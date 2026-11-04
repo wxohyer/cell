@@ -5007,6 +5007,8 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         state_root: state_ref,
         unknown: None,
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    b.report_cold_open_success();
     Ok(Loaded {
         state: current.state,
         published: physical,

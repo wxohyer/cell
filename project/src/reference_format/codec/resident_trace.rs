@@ -1,8 +1,9 @@
 //! Native有限费用诊断；Debug/Release均默认关闭，显式env或测试Guard才启用。
 //! 只记录静态源码位置、类型与计数，不改变额度、作者或存储。
 //! 每线程累计可跨多个Budget/作业，不是单作业账本或RSS；观测自身有有限开销。
+//! 成功冷开的余额快照只来自当次Budget，不使用上述线程累计。
 use super::{Role, VisitPhase};
-use std::{cell::RefCell, collections::BTreeMap, panic::Location};
+use std::{cell::RefCell, collections::BTreeMap, io::Write, panic::Location};
 #[derive(Default)]
 struct Charge {
     calls: u64,
@@ -33,6 +34,32 @@ fn enable(slot: &mut Slot) {
             slot.stages = Some(BTreeMap::new());
             slot.decodes = Some(BTreeMap::new());
         }
+    }
+}
+impl super::Budget {
+    /// Native-only成功收据：不预留、消费或归还任何额度，不增加累计计费记录。
+    pub(in crate::reference_format) fn report_cold_open_success(&self) {
+        let enabled = TRACE.with(|trace| {
+            let mut slot = trace.borrow_mut();
+            enable(&mut slot);
+            slot.charges.is_some()
+        });
+        if !enabled {
+            return;
+        }
+        let remaining = self.remaining_allowance();
+        // 诊断输出失败不能改变已成功的open结果。
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "COLD_OPEN_BUDGET_OK axes=[visits,logical_io,work,stage,resident] remaining={:?}",
+            [
+                remaining.visits,
+                remaining.logical_io,
+                remaining.work,
+                remaining.stage,
+                remaining.resident,
+            ]
+        );
     }
 }
 #[cfg(test)]
@@ -261,6 +288,9 @@ mod tests {
             let mut b = Budget::cold()
                 .take_allowance(7, 11, 100, 1000, 200)
                 .unwrap();
+            let initial = b.remaining_allowance();
+            b.report_cold_open_success();
+            assert_eq!(b.remaining_allowance(), initial);
             b.work(3).unwrap();
             b.stage(10).unwrap();
             b.resident(20).unwrap();
@@ -288,6 +318,8 @@ mod tests {
                     resident: 140,
                 }
             );
+            b.report_cold_open_success();
+            assert_eq!(b.remaining_allowance(), before);
             let error = b
                 .with_escrow::<()>(
                     BudgetAllowance {
@@ -347,6 +379,17 @@ mod tests {
             let marker = format!("TRACE_ENV_PROBE_OK mode={mode} enabled={}", mode == "one");
             assert_eq!(stdout.matches(marker.as_str()).count(), 1);
             if mode == "one" {
+                let success_rows: Vec<_> = stderr
+                    .lines()
+                    .filter(|line| line.starts_with("COLD_OPEN_BUDGET_OK "))
+                    .collect();
+                assert_eq!(
+                    success_rows,
+                    [
+                        "COLD_OPEN_BUDGET_OK axes=[visits,logical_io,work,stage,resident] remaining=[7, 11, 100, 1000, 200]",
+                        "COLD_OPEN_BUDGET_OK axes=[visits,logical_io,work,stage,resident] remaining=[7, 11, 97, 960, 140]",
+                    ],
+                );
                 let caller = format!("RESIDENT_ESCROW_FAIL caller={}:", file!());
                 assert!(stderr.contains(caller.as_str()));
                 let escrow = stderr.split("RESIDENT_FAIL caller=").next().unwrap();
@@ -366,7 +409,7 @@ mod tests {
                     "STAGE_TOP12 sites=3 calls_sum=3 requested_sum=1001 admitted_sum=40"
                 ));
             } else {
-                for prefix in ["RESIDENT_", "STAGE_", "DECODE_TYPE_"] {
+                for prefix in ["RESIDENT_", "STAGE_", "DECODE_TYPE_", "COLD_OPEN_BUDGET_OK"] {
                     assert!(!stderr.contains(prefix), "disabled probe emitted {prefix}");
                 }
             }

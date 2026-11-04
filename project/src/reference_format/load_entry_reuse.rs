@@ -1323,8 +1323,22 @@ fn current_codec(
         .checked_mul(2)
         .and_then(|n| n.checked_add(size_of::<cell_semantics::SemanticName>() + 64))
         .ok_or_else(|| budget("retained registered identity metadata"))?;
-    metadata(identity, b)?;
-    Ok(adapter.domain().as_str() == expected.domain
+    // Keep the original Work/Stage admission before either identity accessor.
+    // Only the explicit borrow avoids constructing a new SemanticName/String;
+    // all other adapters retain the full Resident fee before domain() runs.
+    let identity = (identity as u64)
+        .checked_add(64)
+        .ok_or_else(|| budget("reuse metadata header"))?;
+    b.work(identity)?;
+    b.stage(identity)?;
+    let domain_matches = match adapter.borrowed_domain() {
+        Some(domain) => domain == expected.domain,
+        None => {
+            b.resident(identity)?;
+            adapter.domain().as_str() == expected.domain
+        }
+    };
+    Ok(domain_matches
         && d.canonical_codec == expected.canonical_codec
         && d.canonical_version == expected.canonical_version
         && d.working_schema == expected.working_schema
@@ -1811,6 +1825,10 @@ impl<S: AsyncStorage> Images<'_, S> {
 #[cfg(test)]
 #[path = "load_entry_reuse_boundary_tests.rs"]
 mod boundary_tests;
+
+#[cfg(test)]
+#[path = "load_entry_reuse_domain_identity_tests.rs"]
+mod domain_identity_tests;
 
 /// 当前typed/Full producer资格只借用数字/Ref；不合格走原完整state，
 /// 不为量长度物化正文，也不让同registry指针替代当前descriptor。

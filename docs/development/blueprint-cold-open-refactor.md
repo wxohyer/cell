@@ -30,6 +30,39 @@ Full 事务验证在完整比较后释放旧 canonical，冷复用分支在全�
 revision 检查后释放不进入历史结果的临时正文。追加候选须再次完成原完整 CI 与同输入
 比较；新的 RSS 结果以对应完整提交为准。
 
+## 第二轮结果与第三轮峰值定位
+
+第二轮 `c1f6a0e0fea1ba77dd5c0bacfc9196dcee4120cf` 的
+[CI 41845810477](https://github.com/wxohyer/cell/actions/runs/41845810477)通过原全部
+正确性门，打开后的 full clone 次数从 9 降到 5，decode 24 次与 full validate 68 次
+保持。但同输入的 600／800 峰值 RSS 中位数分别增加约 1.66%／0.65%，两个规模的
+全部候选样本都高于对应基线的最大值。因此不能把减少 clone 视为峰值目标已经达成。
+
+独立诊断分支的 [CI 41853950200](https://github.com/wxohyer/cell/actions/runs/41853950200)
+使用上述提交原正式 ELF、原 800 输入和原子进程校验，直接记录分配与释放事件。
+精确活跃堆峰值为 65,428,559 B，出现在打开约 4.32 秒时；这个数不是 OS 峰值 RSS，
+带 profiler 的耗时和 RSS 也不作为性能验收。诊断代码只留在诊断分支。
+
+峰值时，Storage 原始缓冲与 Blueprint `Base.original` 各持有三块相同来源的正文，
+大小分别为 761,307、761,299、761,654 B。源码中，opener 先从借用正文 `to_vec()`，
+随后 Core 又将原 Vec 移交 baseline；这三对缓冲可合并的正文载荷共 2,284,260 B。
+完整历史的 Value、SemanticNode 和 Diff 仍有当前职责，不据此删除或延后必需校验。
+
+第三轮只调整以下三个有分配证据的位置，实际 RSS 收益仍须由组合候选 CI 验收：
+
+- Full 冷恢复在原完整正文与 canonical digest 校验后，通过默认兼容的 shared opener
+  将紧容量的不可变原文交给 Core baseline 和 Blueprint Base 共用。旧借用入口保持，
+  不支持共享的 provider 仍委托旧方法；输入有多余容量时走原拥有式路径。共享的是
+  字节，不是根身份；`encode()` 仍返回独立 Vec，完整编辑、Undo 和 Saved 语义保持。
+- 单 operation 历史构造使用单元素 Vec，避免首个 `push` 默认留下四槽。原保守四槽
+  预算表达式保持；新增原生分配测试打印实际元素大小、分配次数和字节数，不能仅凭
+  linker 合并后的泛型符号认定分配类型。
+- 正反完整 Diff 均需追加固定四项，用 `reserve_exact(4)` 预留，减少增长导致的空槽。
+  通用 Diff、节点深复制、条目顺序和按真实 capacity 计费保持，没有节点类型白名单。
+
+新共享 Arc 和完整 Core Body 壳在创建前预付；Blueprint 的上界与留存计量包含共享
+元数据，并继续保守计入原正文全部容量。没有通过抵扣旧正文收费或放宽预算制造收益。
+
 ## 代码职责
 
 | 位置 | 职责与整理范围 |
@@ -41,7 +74,10 @@ revision 检查后释放不进入历史结果的临时正文。追加候选须�
 | [账本 stepper](../../project/src/reference_format/history_ledger/stepper.rs) | 调用相同同步规则，保留需要跨步骤存活的拥有所有权的计划 |
 | [冷恢复入口](../../project/src/reference_format/load.rs) | 保留 Image／Entry 解析、WAL 顺序恢复及最终会话装配 |
 | [StateRoot 验证](../../project/src/reference_format/load_state.rs) | 从原 load 文件移动三个状态验证函数，保留私有调用路径和原受控 Future，不增加异步包装 |
-| [Blueprint opener](../../editor/blueprint/src/incremental_adapter.rs) | 复用既有 pretty 流计长，避免仅为长度复制和物化全文 |
+| [Blueprint opener](../../editor/blueprint/src/incremental_adapter.rs) | 复用既有 pretty 流计长；共享紧容量原文，保留旧拥有式入口与完整编码语义 |
+| [正文投影](../../project/src/working_document.rs) | 私有 Owned／Shared 表示保留 Vec 访问接口，字节共享不合并根身份 |
+| [单操作历史构造](../../db/src/operation_history.rs) | 为已知单元素构造恰需的容器，保留通用 push 入口和原费用 |
+| [节点正反 Diff](../../editor/blueprint/src/incremental_adapter/node_insert.rs) | 按固定追加数量预留容量，完整通用 Diff 与顺序保持 |
 | [Full 事务](../../project/src/transaction.rs) | 完整比较与规则复核后，结束不进入输出历史的临时正文所有权 |
 
 同步 Runtime 和 Save 的账本 transition 改为借用原事实数组，避免仅为遍历复制整份
@@ -90,6 +126,11 @@ revision 检查后释放不进入历史结果的临时正文。追加候选须�
 及 wasm；600／800 同输入 ABBA BAAB 各跑 8 次，两个版本各 4 次。另保留原格式、
 预算、文档和测试脚本门。语义通过不自动等于峰值内存优化成功：需独立报告实际
 `open_ms`、逐次 user＋system CPU 时间与峰值 RSS 的中位数及全部样本。
+
+第三轮额外执行 10 项明确列名的回归，覆盖共享指针、最后所有者释放、独立根身份、
+默认 provider、容量 fallback、原错误与预算拒绝、完整编辑／Undo，以及单 operation
+的实际分配和可逆历史。每项先以 `--exact --list` 核对唯一名称，再核对实际执行一项
+且通过；新测试与原精确 48 项清单分开保存，不改变旧清单或用新测试补足旧测试计数。
 
 比较命令和证据格式沿用[性能对照说明](blueprint-cold-open-performance.md)，将其中
 基线 SHA 替换为本轮的 `8790c6ad82d653eb766f2b59cd8eb322b983b771`，候选设为本轮

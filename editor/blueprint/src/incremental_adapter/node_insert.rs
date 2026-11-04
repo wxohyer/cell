@@ -1361,6 +1361,9 @@ impl Working {
             .map_err(|e| invalid(e.to_string()))?;
         let mut reverse = cell_semantics::diff_complete_snapshots(&snapshot, &empty)
             .map_err(|e| invalid(e.to_string()))?;
+        // 正反 Diff 各追加固定四项，按需预留，避免几百条历史累计保留翻倍空槽。
+        forward.changes.reserve_exact(4);
+        reverse.changes.reserve_exact(4);
         let node_ref = node_semantic_ref(delta.asset.into_raw(), target, image.node.id);
         let anchor = serde_json::json!({"previous":image.previous,"next":null});
         for (property, value) in [

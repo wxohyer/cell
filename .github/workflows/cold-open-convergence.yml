@@ -175,6 +175,15 @@ jobs:
           PY_FORMAT_TESTS
           git diff --check HEAD^ HEAD > "$CELL_COLD_EVIDENCE/diff-check.stdout.log" 2> "$CELL_COLD_EVIDENCE/diff-check.stderr.log" || check_status=1
           rust_files=(
+            editor/blueprint/src/incremental_adapter/signature_cache_budget.rs
+            editor/blueprint/src/incremental_adapter/signature_metrics.rs
+            db/src/operation_history.rs
+            project/src/change_set.rs
+            project/src/working_document.rs
+            project/src/reference_format/load_shared_bytes_tests.rs
+            project/src/reference_format/history_ledger/single_operation_allocation_tests.rs
+            editor/blueprint/src/incremental_adapter/shared_original_tests.rs
+            editor/blueprint/src/incremental_adapter/node_insert_tests.rs
             semantics/src/name.rs
             storage/src/storage.rs
             storage/src/async_storage.rs
@@ -533,6 +542,100 @@ jobs:
           python3 scripts/run_cold_performance_regressions.py \
             --mode native --expected-head "$GITHUB_SHA" \
             --output-root "$CELL_COLD_EVIDENCE/performance-regressions"
+
+      - name: Verify exact shared-baseline and single-operation regressions
+        if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}
+        timeout-minutes: 15
+        run: |
+          python3 - <<'PY_COLD_PEAK_REGRESSIONS'
+          import json, os, pathlib, re, subprocess
+          root = pathlib.Path(os.environ["CELL_COLD_EVIDENCE"]) / "peak-regressions"
+          root.mkdir(mode=0o700)
+          head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          assert head == os.environ["GITHUB_SHA"]
+          cases = [
+              [
+                  "db",
+                  None,
+                  "operation_history::tests::single_operation_constructor_preserves_charge_and_reversible_history"
+              ],
+              [
+                  "cell_project",
+                  "memory-first-authoring",
+                  "reference_format::history_ledger::single_operation_allocation_tests::single_operation_container_reduces_real_allocation_with_identical_payload_and_charge"
+              ],
+              [
+                  "cell_project",
+                  "memory-first-authoring",
+                  "reference_format::load::shared_bytes_tests::shared_baseline_keeps_one_buffer_and_releases_last_owner"
+              ],
+              [
+                  "cell_project",
+                  "memory-first-authoring",
+                  "reference_format::load::shared_bytes_tests::default_shared_opener_delegates_original_borrowed_entry"
+              ],
+              [
+                  "cell_project",
+                  "memory-first-authoring",
+                  "reference_format::load::shared_bytes_tests::spare_capacity_preserves_original_entry_and_owned_baseline"
+              ],
+              [
+                  "cell_project",
+                  "memory-first-authoring",
+                  "reference_format::load::shared_bytes_tests::shared_open_preserves_missing_schema_and_domain_errors"
+              ],
+              [
+                  "cell_project",
+                  "memory-first-authoring",
+                  "reference_format::load::shared_bytes_tests::shared_metadata_is_prepaid_on_original_budget_before_open"
+              ],
+              [
+                  "blueprint_editor",
+                  "memory-first-authoring",
+                  "program_adapter::incremental::shared_original_tests::shared_original_preserves_exact_encode_edit_and_undo"
+              ],
+              [
+                  "blueprint_editor",
+                  "memory-first-authoring",
+                  "program_adapter::incremental::shared_original_tests::shared_original_spare_capacity_falls_back_to_owned_bytes"
+              ],
+              [
+                  "blueprint_editor",
+                  "memory-first-authoring",
+                  "program_adapter::incremental::shared_original_tests::shared_original_reports_same_invalid_document_errors"
+              ]
+          ]
+          results = []
+          for index, (package, feature, name) in enumerate(cases):
+              command = ["cargo", "test", "--locked", "--offline", "--release", "-j2", "-p", package]
+              if feature is not None:
+                  command += ["--features", feature]
+              command += ["--lib", name, "--", "--exact"]
+              listed = subprocess.run(command + ["--list"], text=True, capture_output=True)
+              stem = f"{index:02d}"
+              (root / (stem + ".list.stdout.log")).write_text(listed.stdout)
+              (root / (stem + ".list.stderr.log")).write_text(listed.stderr)
+              names = [line[:-6] for line in listed.stdout.splitlines() if line.endswith(": test")]
+              row = {"package": package, "test": name, "command": command, "list_exit_code": listed.returncode, "listed": names}
+              if listed.returncode == 0 and names == [name]:
+                  ran = subprocess.run(command + ["--show-output", "--test-threads=1"], text=True, capture_output=True)
+                  (root / (stem + ".run.stdout.log")).write_text(ran.stdout)
+                  (root / (stem + ".run.stderr.log")).write_text(ran.stderr)
+                  summary = re.search(r"^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; \d+ filtered out;", ran.stdout, re.MULTILINE)
+                  row.update({"run_exit_code": ran.returncode, "passed": ran.returncode == 0 and bool(summary) and f"test {name} ... ok" in ran.stdout})
+                  for line in ran.stdout.splitlines():
+                      if line.startswith("COLD_SINGLE_OPERATION_ALLOCATION "):
+                          print(line, flush=True)
+              else:
+                  row["passed"] = False
+              results.append(row)
+              print("COLD_PEAK_EXACT_TEST " + json.dumps(row, ensure_ascii=False), flush=True)
+          passed = len(results) == 10 and all(row["passed"] for row in results)
+          summary = {"head": head, "expected_tests": 10, "passed": passed, "results": results}
+          (root / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
+          print("COLD_PEAK_EXACT_SUMMARY " + json.dumps(summary, ensure_ascii=False), flush=True)
+          raise SystemExit(0 if passed else 1)
+          PY_COLD_PEAK_REGRESSIONS
 
       - name: Check shared storage and Blueprint code for wasm
         if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}

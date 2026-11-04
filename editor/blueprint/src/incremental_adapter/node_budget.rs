@@ -1133,6 +1133,8 @@ pub(super) fn opening_analysis(
             .ok_or_else(|| invalid("open object bound overflow"))?,
         len.checked_mul(3)
             .ok_or_else(|| invalid("open buffer bound overflow"))?,
+        // 同一 raw baseline 的共享入口增加 Arc 头；旧借用入口沿用此保守预付。
+        OriginalBytes::shared_allocation_upper(),
         environment.retained_upper()?,
         size_of::<Working>() as u64
             + size_of::<Base>() as u64

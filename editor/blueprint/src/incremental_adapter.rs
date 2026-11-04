@@ -236,10 +236,39 @@ mod ordered_members;
 type NodeMembers = ordered_members::OrderedMembers<NodeId, NodeImage>;
 type NodeTables = PersistentAuthorMap<GraphId, NodeMembers>;
 
+enum OriginalBytes {
+    Owned(Vec<u8>),
+    Shared(Arc<Vec<u8>>),
+}
+
+const _: () = {
+    use std::mem::{align_of, size_of};
+    assert!(size_of::<OriginalBytes>() == size_of::<Vec<u8>>());
+    assert!(align_of::<OriginalBytes>() == align_of::<Vec<u8>>());
+};
+
+impl OriginalBytes {
+    fn as_vec(&self) -> &Vec<u8> {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Shared(bytes) => bytes.as_ref(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.as_vec().len()
+    }
+
+    fn shared_allocation_upper() -> u64 {
+        use std::mem::{align_of, size_of};
+        (size_of::<Vec<u8>>() + 2 * size_of::<usize>() + align_of::<Vec<u8>>()) as u64
+    }
+}
+
 struct Base {
     asset: AssetId,
     document: Document,
-    original: Vec<u8>,
+    original: OriginalBytes,
     locations: BTreeMap<NodeKey, (usize, usize)>,
     initial_nodes: NodeTables,
     initial_wires: Option<wire_state::ProgramWires>,
@@ -433,6 +462,27 @@ pub(crate) fn open_program_with_environment(
     bytes: &[u8],
     environment: Arc<node_budget::domain_environment::PreparedEnvironment>,
 ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+    open_program_source(asset, bytes, environment, None)
+}
+
+pub(crate) fn open_program_shared_with_environment(
+    asset: AssetId,
+    bytes: Arc<Vec<u8>>,
+    environment: Arc<node_budget::domain_environment::PreparedEnvironment>,
+) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+    // 不把调用方多余的 capacity 变为新的 Base 长期责任。
+    if bytes.capacity() != bytes.len() {
+        return open_program_with_environment(asset, bytes.as_slice(), environment);
+    }
+    open_program_source(asset, bytes.as_slice(), environment, Some(bytes.clone()))
+}
+
+fn open_program_source(
+    asset: AssetId,
+    bytes: &[u8],
+    environment: Arc<node_budget::domain_environment::PreparedEnvironment>,
+    original: Option<Arc<Vec<u8>>>,
+) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
     count_decode();
     let document = crate::program_document::decode_program_with_host(
         bytes,
@@ -454,13 +504,14 @@ pub(crate) fn open_program_with_environment(
     references.extend(public_interface::definition_referenced_assets(
         document.attachment.inline_definition().unwrap(),
     ));
-    open(
+    open_with_original(
         asset,
         bytes,
         Document::Program(document),
         references,
         PROGRAM_SCHEMA,
         Some(environment),
+        original,
     )
     .map(Some)
 }
@@ -488,6 +539,18 @@ fn open(
     references: Vec<ProjectDomainAssetReference>,
     schema: &'static str,
     environment: Option<Arc<node_budget::domain_environment::PreparedEnvironment>>,
+) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+    open_with_original(asset, bytes, document, references, schema, environment, None)
+}
+
+fn open_with_original(
+    asset: AssetId,
+    bytes: &[u8],
+    document: Document,
+    references: Vec<ProjectDomainAssetReference>,
+    schema: &'static str,
+    environment: Option<Arc<node_budget::domain_environment::PreparedEnvironment>>,
+    original: Option<Arc<Vec<u8>>>,
 ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
     let definition = document.definition();
     let standalone = matches!(document, Document::Program(_));
@@ -627,6 +690,10 @@ fn open(
             node_budget::native(&required_enabled, false)?,
             node_budget::map::<GraphId, NodeMembers>(definition.graphs.len())?,
             bytes.len() as u64,
+            // backing 字节仍完整计入；共享只消重复分配，不发行预算信用。
+            original
+                .as_ref()
+                .map_or(0, |_| OriginalBytes::shared_allocation_upper()),
             std::mem::size_of::<BlueprintDefinition>() as u64
                 + std::mem::size_of::<Base>() as u64
                 + 4096,
@@ -655,7 +722,10 @@ fn open(
         base: Arc::new(Base {
             asset,
             document,
-            original: bytes.to_vec(),
+            original: original.map_or_else(
+                || OriginalBytes::Owned(bytes.to_vec()),
+                OriginalBytes::Shared,
+            ),
             locations,
             initial_nodes: node_tables,
             initial_wires: wires,
@@ -3157,7 +3227,7 @@ impl ProjectDomainWorkingState for Working {
     }
     fn encode(&self) -> Vec<u8> {
         if self.is_original() {
-            return self.base.original.clone();
+            return self.base.original.as_vec().clone();
         }
         count_encode();
         self.base.document.with_definition(|definition| {
@@ -3710,6 +3780,10 @@ fn count_encode() {
 #[cfg(test)]
 #[path = "incremental_adapter_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "incremental_adapter/shared_original_tests.rs"]
+mod shared_original_tests;
 
 #[cfg(test)]
 #[path = "library_incremental_tests.rs"]

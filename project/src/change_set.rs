@@ -65,7 +65,7 @@ pub fn project_domain_delta_shell_upper_bound(
                     .checked_add(ALLOCATION_GUARD_BYTES)?,
             )
         };
-        // One push into ChangeSet::new's empty Vec uses RawVec's fixed minimum.
+        // 保留原空 Vec 首次 push 的保守上界；单操作构造已无需这些额外槽位。
         let operation_slots = if size_of::<ProjectResourceOperation>() <= 1024 {
             4
         } else {
@@ -909,8 +909,7 @@ impl ProjectChangeSet {
             before.revision,
             before.dirty,
         );
-        let mut operations = ChangeSet::new(id, label);
-        operations.push(operation);
+        let operations = ChangeSet::from_operation(id, label, operation);
         let capability = "project.domain.edit";
         Self::constructed(ProjectChangeSetData {
             id,
@@ -1784,9 +1783,9 @@ impl ProjectChangeSet {
                 .checked_add(2 * size_of::<usize>() as u64)?
                 .checked_add(256)?,
         );
-        // from_domain_delta/from_domain_edit从ChangeSet::new空Vec做唯一push；
-        // 固定Rust1.99 RawVec::MIN_NON_ZERO_CAP为size<=1024时4，否则1。
-        // 原Reference拒绝merge，operations未走reserve/合并，不猜任意Vec的spare。
+        // 保留原单次 push 的保守收费：固定 Rust 1.99 的最小容量为 4 或 1。
+        // from_domain_delta 已用单元素 Vec；from_domain_edit 仍走原 push。
+        // 两种闭合构造均不超过此上界，减少真实分配不改变原预算准入。
         let slots = if size_of::<ProjectResourceOperation>() <= 1024 {
             4
         } else {

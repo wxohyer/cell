@@ -65,7 +65,7 @@ unsafe impl GlobalAlloc for ObservedSystem {
 #[global_allocator]
 static ALLOCATOR: ObservedSystem = ObservedSystem;
 
-fn measured<T>(run: impl FnOnce() -> T) -> (T, usize, usize) {
+pub(super) fn measured<T>(run: impl FnOnce() -> T) -> (T, usize, usize) {
     struct Scope;
     impl Drop for Scope {
         fn drop(&mut self) {

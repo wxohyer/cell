@@ -144,6 +144,14 @@ pub(crate) fn canonical_typed_body(
         .checked_mul(16)
         .and_then(|n| n.checked_add(65536))
         .ok_or_else(|| refs::budget("canonical typed native upper"))?;
+    // The decode/validation/encoding workspace still needs the original
+    // Work/Stage upper. This scope only retains the materialized input and
+    // the returned Vec: both are independently bounded below. Reserving the
+    // whole temporary workspace as Resident can reject a valid cold Save
+    // even though every actual Resident charge fits the original job pool.
+    let resident = bound
+        .checked_add(capacity)
+        .ok_or_else(|| refs::budget("canonical typed resident upper"))?;
     b.with_escrow(
         refs::BudgetAllowance {
             visits: 0,
@@ -152,7 +160,7 @@ pub(crate) fn canonical_typed_body(
                 .checked_mul(3)
                 .ok_or_else(|| refs::budget("canonical typed work upper"))?,
             stage: upper,
-            resident: upper,
+            resident,
         },
         |scope| {
             scope.work(
@@ -161,7 +169,7 @@ pub(crate) fn canonical_typed_body(
                     .ok_or_else(|| refs::budget("canonical typed source passes"))?,
             )?;
             scope.stage(bound)?;
-            let bytes = body.materialize(descriptor.max_body_bytes as usize)?;
+            let bytes = body.materialize(bound as usize)?;
             scope.resident(bytes.len() as u64)?;
             let result = refs::canonical_author_content(adapter, owner, bytes)?;
             #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
@@ -277,3 +285,7 @@ pub(crate) fn retain_publication_times(
     catalog.updated_at = catalog.updated_at.max(published.updated_at);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "reference_resource_save_budget_tests.rs"]
+mod canonical_budget_tests;

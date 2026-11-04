@@ -2307,7 +2307,7 @@ impl ReferenceSaveFlight {
         history_baseline.extend(baseline_updates);
         let history_ledger = live.runtime.history_ledger.transition(
             project,
-            objects.ledger_plan(b)?,
+            objects.borrowed_ledger_plan(b)?,
             history_ref.clone(),
             &history_baseline.values().cloned().collect::<Vec<_>>(),
             b,

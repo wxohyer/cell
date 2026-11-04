@@ -448,7 +448,7 @@ impl Runtime {
         };
         let history_ledger = HistoryLedger::default().transition(
             project,
-            objects.ledger_plan(&mut b)?,
+            objects.borrowed_ledger_plan(&mut b)?,
             root.history.clone(),
             &history_baseline.values().cloned().collect::<Vec<_>>(),
             &mut b,

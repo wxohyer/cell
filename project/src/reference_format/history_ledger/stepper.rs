@@ -232,23 +232,7 @@ impl HistoryLedgerStepper {
                 .get(&edge.key)
                 .cloned()
                 .ok_or_else(|| budget("history closure fact missing / NeedsCold"))?;
-            require(
-                edge.shallow || value.fact.complete,
-                "history strong closure not validated / NeedsCold",
-            )?;
-            let prior = value.full;
-            let count = if edge.shallow {
-                &mut value.shallow
-            } else {
-                &mut value.full
-            };
-            *count = if add {
-                count.checked_add(1)
-            } else {
-                count.checked_sub(1)
-            }
-            .ok_or_else(|| invalid("history closure reference count overflow/underflow"))?;
-            let expand = !edge.shallow && ((add && prior == 0) || (!add && value.full == 0));
+            let expand = value.adjust_reachability(edge.shallow, add)?;
             if expand {
                 require(
                     self.pending
@@ -278,15 +262,7 @@ impl HistoryLedgerStepper {
             return Ok(ProjectionStep::More);
         }
         if let Some((key, count)) = self.baseline_changes.get(self.baseline_at).copied() {
-            b.visit()?;
-            let mut value = self
-                .next
-                .map
-                .get(&key)
-                .cloned()
-                .ok_or_else(|| invalid("history baseline missing"))?;
-            value.baseline = count;
-            self.next.set(key, value, b)?;
+            self.next.set_baseline(key, count, b)?;
             self.baseline_at += 1;
             return Ok(ProjectionStep::More);
         }
@@ -313,22 +289,7 @@ impl HistoryLedgerStepper {
             self.next.project.is_none_or(|p| p == self.project),
             "history ledger project",
         )?;
-        if let Some(reference) = &fact.reference {
-            reference.check(self.project, reference.role)?;
-            require(
-                key == Key::Object(reference.role, reference.digest),
-                "ledger exact fact key",
-            )?;
-        } else {
-            require(
-                matches!(
-                    key,
-                    Key::Image(_, _) | Key::ArchivePart(_, _) | Key::FullSourcePublication(_)
-                ),
-                "ledger virtual image/archive/Full-source key",
-            )?;
-        }
-        require(fact.edges.len() <= 512, "ledger fact fanout")?;
+        fact.check(self.project, key)?;
         b.visit()?;
         let old = self.next.map.get(&key).cloned();
         if let Some(old) = &old {
@@ -339,13 +300,7 @@ impl HistoryLedgerStepper {
             if (old.fact.complete && !fact.complete) || old.fact.as_ref() == &fact {
                 return Ok(());
             }
-            require(
-                (matches!(key, Key::Image(_, _)) && old.fact.reference.is_none())
-                    || (!matches!(key, Key::ArchivePart(_, _))
-                        && !old.fact.complete
-                        && old.full == 0),
-                "ledger immutable fact changed",
-            )?;
+            require(old.can_replace_fact(key), "ledger immutable fact changed")?;
         }
         require(
             old.is_some() || self.next.map.len() < FACTS,
@@ -364,14 +319,7 @@ impl HistoryLedgerStepper {
             u64::try_from(Map::fact_retained_upper(&fact) * 3)
                 .map_err(|_| budget("history fact retained overflow"))?,
         )?;
-        // Match synchronous define: retain one fact carrier, preserving the
-        // original admission and reachability counts without a discarded Arc.
-        let value = Value {
-            fact: Arc::new(fact),
-            full: old.as_ref().map_or(0, |value| value.full),
-            shallow: old.as_ref().map_or(0, |value| value.shallow),
-            baseline: old.as_ref().map_or(0, |value| value.baseline),
-        };
+        let value = Value::from_fact(fact, old.as_ref());
         self.next.set(key, value.clone(), b)?;
         self.next.project = Some(self.project);
         if rebind {

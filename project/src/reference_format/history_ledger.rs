@@ -53,6 +53,24 @@ pub(crate) struct Fact {
     pub complete: bool,
 }
 impl Fact {
+    fn check(&self, project: db::ProjectId, key: Key) -> Result<()> {
+        if let Some(reference) = &self.reference {
+            reference.check(project, reference.role)?;
+            require(
+                key == Key::Object(reference.role, reference.digest),
+                "ledger exact fact key",
+            )?;
+        } else {
+            require(
+                matches!(
+                    key,
+                    Key::Image(_, _) | Key::ArchivePart(_, _) | Key::FullSourcePublication(_)
+                ),
+                "ledger virtual image/archive/Full-source key",
+            )?;
+        }
+        require(self.edges.len() <= 512, "ledger fact fanout")
+    }
     pub fn object(reference: ObjectRef, edges: Vec<Edge>) -> (Key, Self) {
         (
             Key::Object(reference.role, reference.digest),
@@ -82,6 +100,39 @@ struct Value {
     baseline: u64,
 }
 impl Value {
+    // 调用方先完成费用预收；这里只分配最终 Fact，保留 full/shallow 计数及 baseline 信用。
+    fn from_fact(fact: Fact, previous: Option<&Self>) -> Self {
+        Self {
+            fact: Arc::new(fact),
+            full: previous.map_or(0, |value| value.full),
+            shallow: previous.map_or(0, |value| value.shallow),
+            baseline: previous.map_or(0, |value| value.baseline),
+        }
+    }
+    fn can_replace_fact(&self, key: Key) -> bool {
+        (matches!(key, Key::Image(_, _)) && self.fact.reference.is_none())
+            || (!matches!(key, Key::ArchivePart(_, _)) && !self.fact.complete && self.full == 0)
+    }
+    // 只有强引用从零变正或从正变零才传播子边；共享根不会重复展开同一个父事实。
+    fn adjust_reachability(&mut self, shallow: bool, add: bool) -> Result<bool> {
+        require(
+            shallow || self.fact.complete,
+            "history strong closure not validated / NeedsCold",
+        )?;
+        let prior = self.full;
+        let count = if shallow {
+            &mut self.shallow
+        } else {
+            &mut self.full
+        };
+        *count = if add {
+            count.checked_add(1)
+        } else {
+            count.checked_sub(1)
+        }
+        .ok_or_else(|| invalid("history closure reference count overflow/underflow"))?;
+        Ok(!shallow && ((add && prior == 0) || (!add && self.full == 0)))
+    }
     fn charged(&self) -> u128 {
         if (self.full > 0 || self.shallow > 0) && self.baseline == 0 {
             self.fact.reference.as_ref().map_or(0, |r| r.length as u128)
@@ -120,22 +171,7 @@ impl HistoryLedger {
             "history ledger project",
         )?;
         self.project = Some(project);
-        if let Some(reference) = &fact.reference {
-            reference.check(project, reference.role)?;
-            require(
-                key == Key::Object(reference.role, reference.digest),
-                "ledger exact fact key",
-            )?;
-        } else {
-            require(
-                matches!(
-                    key,
-                    Key::Image(_, _) | Key::ArchivePart(_, _) | Key::FullSourcePublication(_)
-                ),
-                "ledger virtual image/archive/Full-source key",
-            )?;
-        }
-        require(fact.edges.len() <= 512, "ledger fact fanout")?;
+        fact.check(project, key)?;
         b.visit()?;
         let old = self.map.get(&key).cloned();
         if let Some(old) = &old {
@@ -151,9 +187,7 @@ impl HistoryLedger {
             }
             // Immutable CAS objects cannot change their adjacency/length. Only
             // an already semantically verified ImageId representation may rebind.
-            let replaceable = (matches!(key, Key::Image(_, _)) && old.fact.reference.is_none())
-                || (!matches!(key, Key::ArchivePart(_, _)) && !old.fact.complete && old.full == 0);
-            if !replaceable {
+            if !old.can_replace_fact(key) {
                 return Err(invalid(format!(
                     "ledger immutable fact changed: key={key:?}; old_edges={}, new_edges={}, old_complete={}, new_complete={}, full={}, shallow={}, baseline={}",
                     old.fact.edges.len(),
@@ -171,15 +205,7 @@ impl HistoryLedger {
             "history ledger fact cache / NeedsCold",
         )?;
         b.stage((2 * std::mem::size_of::<Fact>()) as u64)?;
-        // Only the accepted fact needs an owning carrier. Eager unwrap_or
-        // constructed another Arc even when old existed, then replaced it.
-        // Preserve the original reservation and all three reachability counts.
-        let value = Value {
-            fact: Arc::new(fact),
-            full: old.as_ref().map_or(0, |value| value.full),
-            shallow: old.as_ref().map_or(0, |value| value.shallow),
-            baseline: old.as_ref().map_or(0, |value| value.baseline),
-        };
+        let value = Value::from_fact(fact, old.as_ref());
         self.set(key, value.clone(), b)?;
         if old.as_ref().is_some_and(|v| v.full > 0) {
             // One positive-reachability edge per parent, irrespective of how
@@ -203,23 +229,7 @@ impl HistoryLedger {
                 .get(&edge.key)
                 .cloned()
                 .ok_or_else(|| budget("history closure fact missing / NeedsCold"))?;
-            require(
-                edge.shallow || value.fact.complete,
-                "history strong closure not validated / NeedsCold",
-            )?;
-            let prior = value.full;
-            let count = if edge.shallow {
-                &mut value.shallow
-            } else {
-                &mut value.full
-            };
-            *count = if add {
-                count.checked_add(1)
-            } else {
-                count.checked_sub(1)
-            }
-            .ok_or_else(|| invalid("history closure reference count overflow/underflow"))?;
-            if !edge.shallow && ((add && prior == 0) || (!add && value.full == 0)) {
+            if value.adjust_reachability(edge.shallow, add)? {
                 require(
                     pending
                         .len()
@@ -238,6 +248,17 @@ impl HistoryLedger {
             self.set(edge.key, value, b)?;
         }
         Ok(())
+    }
+    #[cfg_attr(all(test, not(target_arch = "wasm32")), track_caller)]
+    fn set_baseline(&mut self, key: Key, count: u64, b: &mut Budget) -> Result<()> {
+        b.visit()?;
+        let mut value = self
+            .map
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| invalid("history baseline missing"))?;
+        value.baseline = count;
+        self.set(key, value, b)
     }
     pub(crate) fn transition(
         &self,
@@ -293,24 +314,10 @@ impl HistoryLedger {
             credited.insert(key);
         }
         for key in self.baseline.difference(&credited) {
-            b.visit()?;
-            let mut value = next
-                .map
-                .get(key)
-                .cloned()
-                .ok_or_else(|| invalid("history baseline missing"))?;
-            value.baseline = 0;
-            next.set(*key, value, b)?;
+            next.set_baseline(*key, 0, b)?;
         }
         for key in credited.difference(&self.baseline) {
-            b.visit()?;
-            let mut value = next
-                .map
-                .get(key)
-                .cloned()
-                .ok_or_else(|| invalid("history baseline missing"))?;
-            value.baseline = 1;
-            next.set(*key, value, b)?;
+            next.set_baseline(*key, 1, b)?;
         }
         if self.root.as_ref() != Some(&root) {
             next.adjust(Edge::object(&root), true, b)?;
@@ -325,14 +332,13 @@ impl HistoryLedger {
 }
 
 impl ObjectBatch {
+    /// 续接作业需要独立持有计划，不能借用稍后仍会合并或移交的 batch。
     pub(crate) fn ledger_plan(&self, b: &mut Budget) -> Result<Vec<(Key, Fact)>> {
         self.reserve_ledger_plan(b)?;
         Ok(self.ledger_facts.clone())
     }
-    /// Synchronous consumers can visit the same immutable facts in their
-    /// original order without cloning the whole Vec. Each yielded Fact keeps
-    /// its own Arc edge handle; the batch remains available for closure checks.
-    /// Resumable jobs continue to use the owning ledger_plan above.
+    /// 同步调用按原顺序借用事实，不复制整份 Vec；batch 留给后续闭包校验和发布。
+    /// 两种计划沿用相同预收费，借用不授予新的验证或预算信用。
     pub(crate) fn borrowed_ledger_plan<'a>(
         &'a self,
         b: &mut Budget,

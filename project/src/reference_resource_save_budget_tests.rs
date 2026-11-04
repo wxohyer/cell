@@ -140,7 +140,10 @@ fn canonical_typed_resident_bound_preserves_work_stage_and_actual_charges() {
         .take_allowance(7, 11, WORKSPACE * 6, WORKSPACE * 2, RESIDENT * 2)
         .unwrap();
     let before = budget.remaining_allowance();
-    assert!(before.resident < WORKSPACE, "the old conflated escrow must fail");
+    assert!(
+        before.resident < WORKSPACE,
+        "the old conflated escrow must fail"
+    );
     for _ in 0..2 {
         let actual = canonical_typed_body(&adapter, owner, &body, &mut budget).unwrap();
         assert_eq!(actual, vec![b'x'; BOUND]);
@@ -151,13 +154,20 @@ fn canonical_typed_resident_bound_preserves_work_stage_and_actual_charges() {
     assert_eq!(calls.validate.load(Ordering::SeqCst), 4);
     let after = budget.remaining_allowance();
     assert_eq!(before.work - after.work, (8 * BOUND) as u64);
-    assert_eq!(before.stage - after.stage, (2 * BOUND + 4 * CAPACITY) as u64);
+    assert_eq!(
+        before.stage - after.stage,
+        (2 * BOUND + 4 * CAPACITY) as u64
+    );
     assert_eq!(before.resident - after.resident, RESIDENT * 2);
     assert_eq!((after.visits, after.logical_io, after.resident), (7, 11, 0));
     let error = canonical_typed_body(&adapter, owner, &body, &mut budget).unwrap_err();
     assert_eq!(error.code, ProjectErrorCode::BudgetExceeded);
     assert_eq!(calls.canonical.load(Ordering::SeqCst), 2);
-    assert_eq!(budget.remaining_allowance(), after, "no reset or partial admission");
+    assert_eq!(
+        budget.remaining_allowance(),
+        after,
+        "no reset or partial admission"
+    );
 }
 
 #[test]
@@ -189,7 +199,11 @@ fn canonical_typed_rejects_source_encoder_exceeding_its_own_bound() {
         .unwrap();
     let error = canonical_typed_body(&adapter, owner, &body, &mut budget).unwrap_err();
     assert_eq!(error.code, ProjectErrorCode::BudgetExceeded);
-    assert!(error.message.contains("document encoder exceeded its declared byte bound"));
+    assert!(
+        error
+            .message
+            .contains("document encoder exceeded its declared byte bound")
+    );
     assert_eq!(calls.encode.load(Ordering::SeqCst), 1);
     assert_eq!(calls.canonical.load(Ordering::SeqCst), 0);
     assert_eq!(calls.validate.load(Ordering::SeqCst), 0);
@@ -204,7 +218,11 @@ fn canonical_typed_rejects_output_capacity_without_refunding_spent_input() {
     let before = budget.remaining_allowance();
     let error = canonical_typed_body(&adapter, owner, &body, &mut budget).unwrap_err();
     assert_eq!(error.code, ProjectErrorCode::InvalidRequest);
-    assert!(error.message.contains("canonical result violates actual typed length/capacity bound"));
+    assert!(
+        error
+            .message
+            .contains("canonical result violates actual typed length/capacity bound")
+    );
     assert_eq!(calls.canonical.load(Ordering::SeqCst), 1);
     assert_eq!(calls.validate.load(Ordering::SeqCst), 2);
     let after = budget.remaining_allowance();

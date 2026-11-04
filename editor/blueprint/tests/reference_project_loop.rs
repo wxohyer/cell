@@ -343,13 +343,7 @@ async fn edit_move(
     let other_before = other_owners(session, asset).await;
     let original_bytes = bytes(&original);
     let doc = decode_program(&original_bytes).unwrap();
-    assert_exact_query_projection(
-        adapter,
-        &before,
-        &original,
-        &original_bytes,
-        &before.schema,
-    );
+    assert_exact_query_projection(adapter, &before, &original, &original_bytes, &before.schema);
     let definition = doc.attachment.inline_definition().unwrap();
     let graph = GraphTarget::Definition {
         definition: definition.id,
@@ -472,13 +466,7 @@ async fn edit_move(
         "whole canonical Program equals before plus ONLY the requested position"
     );
     let moved = decode_program(&current_bytes).unwrap();
-    assert_exact_query_projection(
-        adapter,
-        &after,
-        &current,
-        &requested_bytes,
-        &before.schema,
-    );
+    assert_exact_query_projection(adapter, &after, &current, &requested_bytes, &before.schema);
     assert_eq!(after.document_revision, before.document_revision + 1);
     let actual: Vec<_> = result
         .changes

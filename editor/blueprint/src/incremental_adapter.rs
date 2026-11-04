@@ -540,7 +540,15 @@ fn open(
     schema: &'static str,
     environment: Option<Arc<node_budget::domain_environment::PreparedEnvironment>>,
 ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
-    open_with_original(asset, bytes, document, references, schema, environment, None)
+    open_with_original(
+        asset,
+        bytes,
+        document,
+        references,
+        schema,
+        environment,
+        None,
+    )
 }
 
 fn open_with_original(

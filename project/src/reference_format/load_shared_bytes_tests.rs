@@ -3,8 +3,8 @@ use crate::{ProjectDomainApplyResult, ProjectDomainDeltaResult, ProjectDomainWor
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_semantics::{SemanticActionRequest, SemanticName};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
     Mutex, Weak,
+    atomic::{AtomicUsize, Ordering},
 };
 
 const SCHEMA: &str = "qa.shared-original";
@@ -267,7 +267,8 @@ fn shared_open_preserves_missing_schema_and_domain_errors() {
     for outcome in [Outcome::Missing, Outcome::ForeignSchema, Outcome::Error] {
         for spare in [false, true] {
             let adapter = Shared::new(outcome);
-            let error = open_verified_baseline(&adapter, asset(), bytes(spare), SCHEMA).unwrap_err();
+            let error =
+                open_verified_baseline(&adapter, asset(), bytes(spare), SCHEMA).unwrap_err();
             let expected = match outcome {
                 Outcome::Missing => "persistent domain reducer missing",
                 Outcome::ForeignSchema => "unsupported typed source topology",
@@ -276,7 +277,10 @@ fn shared_open_preserves_missing_schema_and_domain_errors() {
             };
             assert_eq!(error.message, expected);
             assert_eq!(adapter.calls.load(Ordering::SeqCst), usize::from(!spare));
-            assert_eq!(adapter.legacy.calls.load(Ordering::SeqCst), usize::from(spare));
+            assert_eq!(
+                adapter.legacy.calls.load(Ordering::SeqCst),
+                usize::from(spare)
+            );
         }
     }
 }

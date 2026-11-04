@@ -55,7 +55,9 @@ fn single_operation_container_reduces_real_allocation_with_identical_payload_and
     );
     type Operations = db::ChangeSet<crate::ProjectResourceOperation>;
     let charge = |change: &Operations| {
-        <Operations as db::ReversibleOperation<crate::ProjectResourceState>>::estimated_bytes(change)
+        <Operations as db::ReversibleOperation<crate::ProjectResourceState>>::estimated_bytes(
+            change,
+        )
     };
     assert_eq!(charge(&compact), charge(&legacy));
     println!(

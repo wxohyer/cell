@@ -41,7 +41,7 @@ impl Backend {
             Self {}
         }
     }
-    async fn provider(&self) -> ProjectStoreProviderHandle {
+    async fn provider(&self) -> (ProjectStoreProviderHandle, Arc<BlueprintProjectAdapter>) {
         #[cfg(not(target_arch = "wasm32"))]
         let provider: ProjectStoreProviderHandle = Arc::new(
             DesktopProjectStoreProvider::with_user_state_root(self.directory.join("user-state")),
@@ -49,8 +49,12 @@ impl Backend {
         #[cfg(target_arch = "wasm32")]
         let provider: ProjectStoreProviderHandle =
             std::rc::Rc::new(WebProjectStoreProvider::open().await.unwrap());
+        // The oracle borrows this exact instance only after formal creation
+        // prepares its immutable environment under the owning Project budget.
+        // Every provider call allocates a fresh adapter, including each reopen.
+        let adapter = Arc::new(BlueprintProjectAdapter::new());
         provider
-            .register_domain_adapters(vec![Arc::new(BlueprintProjectAdapter::new())])
+            .register_domain_adapters(vec![adapter.clone()])
             .unwrap();
         provider
             .register_creation_template(Arc::new(
@@ -72,7 +76,7 @@ impl Backend {
                 .unwrap(),
             ))
             .unwrap();
-        provider
+        (provider, adapter)
     }
     fn request(&self, name: &str) -> ProjectCreateRequest {
         ProjectCreateRequest {
@@ -270,6 +274,7 @@ fn expected_sparse_move(
 }
 
 fn assert_exact_query_projection(
+    adapter: &BlueprintProjectAdapter,
     view: &ProjectDomainView,
     read: &ProjectAuthorDocument,
     raw: &[u8],
@@ -293,7 +298,7 @@ fn assert_exact_query_projection(
     // relation and affordance; do not discard NodeUpdated or unknown changes.
     // Reusing the production query here proves projection/byte-wrapper
     // consistency only. It is not an independent permission-policy proof.
-    let mut expected = BlueprintProjectAdapter::new()
+    let mut expected = adapter
         .query_snapshot_with_project(read.project, read.asset, raw, read.document.revision)
         .unwrap();
     for node in &mut expected.nodes {
@@ -321,6 +326,7 @@ fn assert_exact_query_projection(
 
 async fn edit_move(
     session: &ProjectSessionHandle,
+    adapter: &BlueprintProjectAdapter,
     asset: db::AssetId,
     position: [f64; 2],
 ) -> ProjectSessionEditResult {
@@ -337,7 +343,13 @@ async fn edit_move(
     let other_before = other_owners(session, asset).await;
     let original_bytes = bytes(&original);
     let doc = decode_program(&original_bytes).unwrap();
-    assert_exact_query_projection(&before, &original, &original_bytes, &before.schema);
+    assert_exact_query_projection(
+        adapter,
+        &before,
+        &original,
+        &original_bytes,
+        &before.schema,
+    );
     let definition = doc.attachment.inline_definition().unwrap();
     let graph = GraphTarget::Definition {
         definition: definition.id,
@@ -460,7 +472,13 @@ async fn edit_move(
         "whole canonical Program equals before plus ONLY the requested position"
     );
     let moved = decode_program(&current_bytes).unwrap();
-    assert_exact_query_projection(&after, &current, &requested_bytes, &before.schema);
+    assert_exact_query_projection(
+        adapter,
+        &after,
+        &current,
+        &requested_bytes,
+        &before.schema,
+    );
     assert_eq!(after.document_revision, before.document_revision + 1);
     let actual: Vec<_> = result
         .changes
@@ -521,7 +539,9 @@ async fn edit_move(
     assert_eq!(encode_program(&rewind).unwrap(), original_bytes);
     // A genuinely cold domain root independently re-prepares the same public
     // semantic request. It supplements, never replaces, the whole-model oracle.
-    let cold = BlueprintProjectAdapter::new()
+    // Only its immutable, already budgeted environment is shared; this root
+    // is newly opened from the complete original body, not the live author root.
+    let cold = adapter
         .open_working_state(asset, &original_bytes)
         .unwrap()
         .unwrap();
@@ -637,14 +657,14 @@ async fn observe(session: &ProjectSessionHandle, owners: [db::AssetId; 2]) -> Ob
 
 async fn empty_loop() {
     let backend = Backend::new("empty");
-    let provider = backend.provider().await;
+    let (provider, _) = backend.provider().await;
     let session = create(&backend, &provider, false).await;
     let project = session.manifest().project_id;
     assert!(session.current_catalog().unwrap().assets.is_empty());
     assert_eq!(session.history_state().unwrap().undo_len, 0);
     drop(session);
     drop(provider);
-    let provider = backend.provider().await;
+    let (provider, _) = backend.provider().await;
     let session = provider
         .open_project(backend.locator(project), ProjectAccessMode::Writable)
         .await
@@ -656,7 +676,7 @@ async fn empty_loop() {
 
 async fn pair_loop() {
     let backend = Backend::new("pair");
-    let provider = backend.provider().await;
+    let (provider, adapter) = backend.provider().await;
     let session = create(&backend, &provider, true).await;
     let project = session.manifest().project_id;
     let catalog = session.current_catalog().unwrap();
@@ -681,8 +701,8 @@ async fn pair_loop() {
         a_doc.attachment.inline_definition().unwrap().id,
         b_doc.attachment.inline_definition().unwrap().id
     );
-    edit_move(&session, a, [96., 48.]).await;
-    edit_move(&session, b, [160., 80.]).await;
+    edit_move(&session, adapter.as_ref(), a, [96., 48.]).await;
+    edit_move(&session, adapter.as_ref(), b, [160., 80.]).await;
     let a_before_drop = bytes(&author(&session, a).await);
     let b_before_drop = bytes(&author(&session, b).await);
     let history_before_drop = session.history_state().unwrap();
@@ -695,8 +715,9 @@ async fn pair_loop() {
     assert_eq!(saved(&session, a).await, saved_a);
     assert_eq!(saved(&session, b).await, saved_b);
     drop(session);
+    drop(adapter);
     drop(provider); // release every real writer/registry owner, no Save or Discard
-    let provider = backend.provider().await;
+    let (provider, _) = backend.provider().await;
     let session = provider
         .open_project(backend.locator(project), ProjectAccessMode::Writable)
         .await
@@ -804,7 +825,7 @@ async fn pair_loop() {
     drop(b_after_redo);
     drop(session);
     drop(provider);
-    let provider = backend.provider().await;
+    let (provider, _) = backend.provider().await;
     let reopened = provider
         .open_project(backend.locator(project), ProjectAccessMode::Writable)
         .await
@@ -1029,7 +1050,7 @@ async fn unsaved_sequence_loop(operations: usize, mixed: bool) {
     } else {
         "r1a-once-flush-32"
     });
-    let provider = backend.provider().await;
+    let (provider, adapter) = backend.provider().await;
     let session = create(&backend, &provider, true).await;
     let project = session.manifest().project_id;
     let catalog = session.current_catalog().unwrap();
@@ -1074,6 +1095,7 @@ async fn unsaved_sequence_loop(operations: usize, mixed: bool) {
             // whole canonical/inverse/cold reducer oracle and zero hot encode.
             let result = edit_move(
                 &session,
+                adapter.as_ref(),
                 a,
                 [80. + edit_number as f64, 40. + edit_number as f64 * 0.5],
             )
@@ -1173,8 +1195,9 @@ async fn unsaved_sequence_loop(operations: usize, mixed: bool) {
     assert!(!author(&session, b).await.document.dirty);
     let expected = observe(&session, [a, b]).await;
     drop(session);
+    drop(adapter);
     drop(provider);
-    let provider = backend.provider().await;
+    let (provider, _) = backend.provider().await;
     let reopened = provider
         .open_project(backend.locator(project), ProjectAccessMode::Writable)
         .await

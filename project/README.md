@@ -131,11 +131,25 @@ Entry 的归档恢复和 SavedAbsent 原始来源验证也仅在实际分支创�
 [Saved baseline 测试](src/reference_format/load_saved_baseline_tests.rs)及
 [冷 future 门](src/reference_format/load_future_budget_tests.rs)。
 
+完整保存后恢复及历史往返进一步区分预算预留与实际消费。canonical 正文的
+Work／Stage 仍锁定原 `16 × bound + 65536` 临时工作上界；Resident 只需覆盖
+已经实际检查的输入长度和返回 Vec 容量，即 `bound + (2 × bound + 128)`。
+物化输出必须在本次 `bound` 内，schema／descriptor 和 canonical 检查、实际两笔
+Resident 收费及原错误结算均保留。这不是任意 native Adapter 的分配沙箱。
+
+历史材料目录的普通 Vec 扩容仍先支付原 Work／Stage，并锁定原完整 Resident 峰值。
+实际分配及容量守卫成功后，按整个新 buffer 的真实 capacity 和载体余量结算；
+不扣旧 buffer、不继承 clone/import 的付款、不改变账本事实或验证信用。失败仍消费
+完整预留，已发生费用不退回。对应回归检查先拒绝、累计扩容、失败和容量边界，见
+[canonical 预算测试](src/reference_resource_save_budget_tests.rs)和
+[历史复用预算测试](src/reference_format/history_ledger/reuse_tests.rs)。
+
 [冷开收敛 workflow](../.github/workflows/cold-open-convergence.yml)当前配置的定向回归
-列表下限为 119 项：SemanticName 3、Blueprint 40、Core 76。Core 包含四个独立的
+列表下限为 157 项：SemanticName 3、Blueprint 40、Core 114。Core 包含四个独立的
 Folders／AssetPaths／Settings 缺失与篡改冷开、非空 Archive 联合历史回放用例；每项
 先确认列表至少命中一项，再实际执行。另将真实 SavedAbsent typed 编辑的原 source
 证明、冷开与 SavedPresent tag 伪造拒绝放在同一现有测试中，独立要求至少命中一项。
+canonical 预算 4 项与历史复用模块 34 项也必须实际执行，其中保留原 27 项账本测试。
 这里记录门禁范围，同提交 CI 收据才证明通过。
 
 正式 Native S0 还验证四个独立冷进程：原未保存作者恢复与续编保存、重开后逐步

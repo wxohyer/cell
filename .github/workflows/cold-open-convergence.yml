@@ -97,6 +97,7 @@ jobs:
           rust_files=(
             semantics/src/name.rs
             editor/blueprint/tests/blueprint_storage_s0.rs
+            editor/blueprint/tests/reference_project_loop.rs
             editor/blueprint/src/action_schema_source.rs
             editor/blueprint/src/node_row_source.rs
             editor/blueprint/src/project_adapter.rs
@@ -114,6 +115,8 @@ jobs:
             project/src/reference_domain_full.rs
             project/src/reference_domain_hot_tests.rs
             project/src/reference_resources.rs
+            project/src/reference_resource_save.rs
+            project/src/reference_resource_save_budget_tests.rs
             project/src/reference_format.rs
             project/src/reference_format/codec.rs
             project/src/reference_format/load.rs
@@ -134,6 +137,8 @@ jobs:
             project/src/reference_format/load_transition_reuse_integration_tests.rs
             project/src/reference_pending_projection_tests.rs
             project/src/reference_format/history_ledger/real_catalog_tests.rs
+            project/src/reference_format/history_ledger/reuse.rs
+            project/src/reference_format/history_ledger/reuse_tests.rs
             project/src/domain_query/projected_tests.rs
             project/src/reference_deferred_projection_tests.rs
             project/src/reference_history_byte_trim_tests.rs
@@ -300,8 +305,10 @@ jobs:
             'history::reference_pending_projection_tests::reference_settings_tests::settings_checkpoint_reverse_diff_missing_or_corrupt_fails_cold_and_restores_exact_state'
             'history::reference_pending_projection_tests::reference_resource_lifecycle_tests::integrated_frozen_birth_death_archive_joint_paths_checkpoint_preserve_cold'
             'history::reference_pending_projection_tests::reference_domain_full_tests::hot::absent_typed_keeps_real_witness_and_cannot_be_spoofed_into_saved_present_tag'
+            'history::reference_resource_save::canonical_budget_tests::'
+            'reference_format::history_ledger::reuse::tests'
           )
-          minimum_counts=(6 2 4 10 10 30 1 1 7 1 1 1 1 1)
+          minimum_counts=(6 2 4 10 10 30 1 1 7 1 1 1 1 1 4 34)
           for index in "${!filters[@]}"; do
             test_filter="${filters[$index]}"
             log_stem="cold-regression-$index"

@@ -297,6 +297,11 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             )
         })
     }
+    fn supports_allocation_free_empty_import_blob_validation(&self) -> bool {
+        // This adapter inherits the trait's allocation-free Ok(None) begin hook.
+        // EnvironmentSlot preparation is separate and keeps its original charges.
+        true
+    }
     fn supports_retained_cause_validation(&self) -> bool {
         true
     }

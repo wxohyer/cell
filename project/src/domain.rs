@@ -863,6 +863,22 @@ pub trait ProjectDomainAdapter: Send + Sync {
             "domain does not support candidate graph import",
         ))
     }
+    /// Independent allocation contract; default false keeps the original full charge.
+    /// The query itself must be allocation-free and stable for this adapter instance.
+    /// With empty context.blobs and context.bindings, a successful begin call must
+    /// return None without allocating a heap buffer, validator or working root,
+    /// retaining borrowed inputs/owned clones, or initializing per-call/global caches.
+    /// This does not cover prepare_environment, which keeps its own actual charges.
+    /// It grants no credit from the Saved-image reuse contracts and skips no validation.
+    /// Core still calls begin, pays the original Work/Stage and auxiliary costs, and
+    /// holds the original document Resident peak unavailable throughout preparation
+    /// and begin. Only a fresh successful None with the opt-in still present leaves
+    /// that reservation unconsumed. Errors or unexpected Some retain the full charge;
+    /// Some still finishes and is then rejected. Nonempty auxiliary data is unchanged.
+    fn supports_allocation_free_empty_import_blob_validation(&self) -> bool {
+        false
+    }
+
     /// Begin optional cross-block validation for one canonical candidate or saved image.
     /// Each image gets independent state, including saved-current reuse. Returning
     /// None preserves the existing per-block validation contract below.

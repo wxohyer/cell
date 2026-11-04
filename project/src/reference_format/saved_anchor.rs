@@ -45,6 +45,8 @@ pub(crate) fn canonical_author_content(
 
 #[cfg(test)]
 mod capacity_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod auxiliary_budget_tests;
 
 /// record必须由调用方从当前受授权Catalog按selection.revision取得。
 /// 这里只验证该精确内部事实；不自行选择latest、不查询ImageIndex、不授权。
@@ -120,6 +122,59 @@ pub(crate) async fn verify_auxiliary<S: cell_storage::AsyncStorage>(
         .ok_or_else(|| budget("auxiliary descriptor validator native upper"))?;
     b.work(document_upper)?;
     b.stage(document_upper)?;
+    if auxiliary.is_empty() && domain.supports_allocation_free_empty_import_blob_validation() {
+        let remaining = b.remaining_allowance();
+        let Some(callback_resident) = remaining.resident.checked_sub(document_upper) else {
+            // Keep the original admission/error before preparing or entering the domain.
+            return b.resident(document_upper);
+        };
+        // The parent holds the full document peak, unavailable to the callback.
+        // The scope receives exactly the old post-document-charge allowances,
+        // including the Work/Stage needed by a cold environment preparation.
+        let result = b.with_escrow(
+            BudgetAllowance {
+                resident: callback_resident,
+                ..remaining
+            },
+            |scope| {
+                // Empty auxiliary data still pays the original fixed overhead.
+                scope.work(4096)?;
+                scope.stage(4096)?;
+                scope.resident(4096)?;
+                crate::domain_preparation::prepare_environment(domain, scope)?;
+                // BTreeMap::new and this borrowed context allocate no heap storage.
+                let bindings = std::collections::BTreeMap::new();
+                let context = crate::ImportDocumentContext {
+                    destination_project: Some(project),
+                    identity: crate::ImportAssetIdentity {
+                        asset: owner,
+                        revision,
+                    },
+                    kind,
+                    blobs: auxiliary,
+                    bindings: &bindings,
+                };
+                domain.begin_import_blob_validation(kind, document, &context)
+            },
+        );
+        if matches!(&result, Ok(None))
+            && domain.supports_allocation_free_empty_import_blob_validation()
+        {
+            // Only this never-consumed reservation remains; prior and callback
+            // charges were already consumed and cannot be refunded here.
+            return Ok(());
+        }
+        // Do not use `?` on the scope result before charging the held peak.
+        b.resident(document_upper)?;
+        return match result {
+            Err(error) => Err(error),
+            Ok(Some(validator)) => {
+                validator.finish()?;
+                Err(invalid("allocation-free empty auxiliary begin returned a validator"))
+            }
+            Ok(None) => Err(invalid("allocation-free empty auxiliary opt-in changed")),
+        };
+    }
     b.resident(document_upper)?;
     let upper = total
         .checked_mul(2)

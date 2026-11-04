@@ -344,13 +344,13 @@ jobs:
           python3 scripts/run_blueprint_cold_comparison.py prepare \
             --source-root "$GITHUB_WORKSPACE" --expected-head "$GITHUB_SHA" \
             --output-root "$CELL_COLD_EVIDENCE/performance/candidate-build" \
-            --binary-output "$RUNNER_TEMP/cell-cold-performance-binaries/candidate" \
+            --binary-output "$CELL_COLD_EVIDENCE/performance/binaries/candidate" \
             --gate-root "$CELL_COLD_EVIDENCE/gate"
           git worktree add --detach "$RUNNER_TEMP/cell-cold-performance-baseline" "$CELL_COLD_PERF_BASE"
           python3 scripts/run_blueprint_cold_comparison.py prepare \
             --source-root "$RUNNER_TEMP/cell-cold-performance-baseline" --expected-head "$CELL_COLD_PERF_BASE" \
             --output-root "$CELL_COLD_EVIDENCE/performance/baseline-build" \
-            --binary-output "$RUNNER_TEMP/cell-cold-performance-binaries/baseline"
+            --binary-output "$CELL_COLD_EVIDENCE/performance/binaries/baseline"
           python3 scripts/run_blueprint_cold_comparison.py compare \
             --baseline-build "$CELL_COLD_EVIDENCE/performance/baseline-build/binary.json" \
             --candidate-build "$CELL_COLD_EVIDENCE/performance/candidate-build/binary.json" \

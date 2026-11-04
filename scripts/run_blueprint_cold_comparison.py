@@ -53,7 +53,7 @@ BUDGET_LINE = re.compile(
 )
 TEST_RESULT = re.compile(
     r"^test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; "
-    r"\d+ filtered out; finished in [0-9.]+s$", re.MULTILINE
+    r"[0-9]+ filtered out; finished in [0-9]+(?:\.[0-9]+)?s$"
 )
 
 
@@ -539,6 +539,31 @@ def parse_budget(stderr):
     return dict(zip(AXES, values))
 
 
+def parse_final_stdout(stdout):
+    """Accept the two actual libtest layouts, each with one named test only.
+
+    Default libtest prints the complete named result after uncaptured S0 rows.
+    With --test-threads=1 it prints the name before the first S0 row and finishes
+    with a standalone ok. Keep those exact boundaries; do not search arbitrary
+    prefixes for events or accept extra tests, completions, or summaries.
+    """
+    lines = [line for line in stdout.splitlines() if line]
+    require(len(lines) == 5 and lines[0] == "running 1 test"
+            and TEST_RESULT.fullmatch(lines[-1]) is not None,
+            "Need one complete final-cold Rust test with one successful summary")
+    name = f"test {FINAL_TEST} ... "
+    if lines[1].startswith("S0 "):
+        require(lines[3] == name + "ok", "Wrong or incomplete named final-cold test")
+        first = lines[1][3:]
+    else:
+        prefix = name + "S0 "
+        require(lines[1].startswith(prefix) and lines[3] == "ok",
+                "Wrong or incomplete serial final-cold test")
+        first = lines[1][len(prefix):]
+    require(lines[2].startswith("S0 "), "Missing second final-cold stdout event")
+    return [parse_json(first), parse_json(lines[2][3:])]
+
+
 def validate_final_events(events, stdout, stderr, receipt, request):
     require(successful(receipt), "Final-cold child failed, timed out or did not run")
     pid = receipt.get("pid")
@@ -547,11 +572,12 @@ def validate_final_events(events, stdout, stderr, receipt, request):
     require([row.get("stage") for row in events] ==
             ["cold_final_reopen_open", "cold_final_reopen_checked"],
             "Missing, duplicate, reordered or extra final-cold events")
-    stdout_events = [parse_json(line[3:]) for line in stdout.splitlines() if line.startswith("S0 ")]
-    require(stdout_events == events, "stdout and file events disagree")
-    require(stdout.count("running 1 test") == 1 and len(TEST_RESULT.findall(stdout)) == 1
-            and f"test {FINAL_TEST} ... ok" in stdout.splitlines(),
-            "Need one actually executed, successful final-cold Rust test")
+    stdout_events = parse_final_stdout(stdout)
+    def exact(left, right):
+        return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(
+            right, sort_keys=True, allow_nan=False)
+
+    require(exact(stdout_events, events), "stdout and file events disagree")
     opened, checked = events
     for row in events:
         require(row.get("pid") == pid and row.get("phase") == "final"
@@ -571,10 +597,6 @@ def validate_final_events(events, stdout, stderr, receipt, request):
         "saved_revision": "expected_saved_revision", "actual_saved_revision": "expected_saved_revision",
         "expected_saved_digest": "expected_saved_digest", "source_pid": "source_pid",
     }
-    def exact(left, right):
-        return json.dumps(left, sort_keys=True, allow_nan=False) == json.dumps(
-            right, sort_keys=True, allow_nan=False)
-
     for event_key, request_key in actual.items():
         require(event_key in checked and exact(checked[event_key], request[request_key]),
                 f"Final result differs from frozen request: {event_key}")

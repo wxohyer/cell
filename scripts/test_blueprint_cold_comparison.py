@@ -65,6 +65,13 @@ def final_stdout(events):
             + "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.1s\n")
 
 
+def serial_final_stdout(events):
+    return ("\nrunning 1 test\n"
+            + f"test {comparison.FINAL_TEST} ... S0 " + json.dumps(events[0]) + "\n"
+            + "S0 " + json.dumps(events[1]) + "\nok\n\n"
+            + "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 0.1s\n\n")
+
+
 def budget_line(values=None):
     values = values or [value - 100 for value in comparison.COLD_LIMITS]
     return ("COLD_OPEN_BUDGET_OK axes=[visits,logical_io,work,stage,resident] remaining=["
@@ -99,6 +106,100 @@ class ColdComparisonEvidenceTests(unittest.TestCase):
         self.assertEqual(result["open_ms"], 50.0)
         self.assertEqual(result["remaining_budget"]["resident"], 268435356)
         self.assertEqual(result["after_open_counters"]["codec"]["document_decodes"], 24)
+
+    def test_actual_serial_libtest_layout_preserves_the_complete_oracle(self):
+        # Literal header/first event/footer from 7257a1d trial-01-baseline.
+        # The full unmodified CI request/logs are also replayed independently;
+        # this portable fixture does not depend on downloaded artifacts.
+        events = deepcopy(self.events)
+        for row in events:
+            row.update(pid=6583, open_ms=6329.595421)
+        text = ('\nrunning 1 test\n'
+                'test s0_cold_final_reopen_child ... S0 {"open_ms":6329.595421,"phase":"final","pid":6583,"stage":"cold_final_reopen_open"}\n'
+                + 'S0 ' + json.dumps(events[1]) + '\nok\n\n'
+                'test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 4 filtered out; finished in 6.38s\n\n')
+        receipt = {**self.receipt, "pid": 6583, "wait4_pid": 6583}
+        serial = self.verify(events=events, stdout=text, receipt=receipt)
+        default = self.verify(events=events, stdout=final_stdout(events), receipt=receipt)
+        self.assertEqual(serial, default)
+        self.assertTrue(serial["passed"])
+        self.assertEqual(serial["open_ms"], 6329.595421)
+
+    def test_libtest_rejects_wrong_extra_and_duplicate_named_tests(self):
+        for build in (final_stdout, serial_final_stdout):
+            text = build(self.events)
+            cases = [text.replace(comparison.FINAL_TEST, "other_test"),
+                     text.replace(comparison.FINAL_TEST, comparison.FINAL_TEST + "_suffix"),
+                     text + "test other_test ... ok\n",
+                     text + f"test {comparison.FINAL_TEST} ... ok\n",
+                     f"test {comparison.FINAL_TEST} ... \n" + text]
+            for altered in cases:
+                with self.subTest(layout=build.__name__, text=altered[-140:]), self.assertRaises(ValueError):
+                    self.verify(stdout=altered)
+
+    def test_libtest_requires_one_legal_completion_header_and_summary(self):
+        for build in (final_stdout, serial_final_stdout):
+            text = build(self.events)
+            lines = [line for line in text.splitlines() if line]
+            cases = [text + "ok\n", "ok\n" + text, text + lines[-1] + "\n",
+                     text.replace("running 1 test", "running 2 tests"),
+                     text.replace("running 1 test", "prefix running 1 test"),
+                     "running 1 test\n" + text,
+                     text.replace("1 passed; 0 failed; 0 ignored", "0 passed; 0 failed; 1 ignored"),
+                     text.replace("finished in 0.1s", "finished in 0..1s"),
+                     text.replace("finished in 0.1s", "finished in NaNs"),
+                     text.replace(lines[-1], lines[-1] + " trailing")]
+            for end in ("FAILED", "ignored", "ok trailing", "", lines[3] + " ok"):
+                changed = lines.copy()
+                changed[3] = end
+                cases.append("\n".join(changed) + "\n")
+            changed = lines.copy()
+            changed[3] = "ok" if build is final_stdout else f"test {comparison.FINAL_TEST} ... ok"
+            cases.append("\n".join(changed) + "\n")
+            for altered in cases:
+                with self.subTest(layout=build.__name__, text=altered[-140:]), self.assertRaises(ValueError):
+                    self.verify(stdout=altered)
+
+    def test_libtest_rejects_missing_duplicate_and_reordered_stdout_events(self):
+        for build in (final_stdout, serial_final_stdout):
+            text = build(self.events)
+            lines = [line for line in text.splitlines() if line]
+            cases = [build(self.events[::-1]),
+                     "\n".join(lines[:2] + lines[3:]) + "\n",
+                     "\n".join(lines[:1] + lines[2:]) + "\n",
+                     "\n".join(lines[:3] + [lines[2]] + lines[3:]) + "\n"]
+            changed = lines.copy()
+            changed[2] = "S0 " + json.dumps(self.events[0])
+            cases.append("\n".join(changed) + "\n")
+            for altered in cases:
+                with self.subTest(layout=build.__name__), self.assertRaises(ValueError):
+                    self.verify(stdout=altered)
+
+    def test_libtest_rejects_forged_event_prefixes_and_trailing_payloads(self):
+        for build in (final_stdout, serial_final_stdout):
+            lines = [line for line in build(self.events).splitlines() if line]
+            for index in (1, 2):
+                for replacement in ("prefix " + lines[index], " " + lines[index],
+                                    lines[index].replace("S0 ", "fake S0 ", 1),
+                                    lines[index].replace("S0 ", "S0S0 ", 1),
+                                    lines[index] + " trailing", lines[index] + " S0 {}"):
+                    changed = lines.copy()
+                    changed[index] = replacement
+                    with self.subTest(layout=build.__name__, index=index), self.assertRaises(ValueError):
+                        self.verify(stdout="\n".join(changed) + "\n")
+
+    def test_serial_layout_preserves_body_identity_source_and_budget_refusals(self):
+        for field, value in (("success", False), ("author_bytes_equal", False),
+                             ("saved_bytes_equal", False), ("source_pid", 333),
+                             ("author_revision", 811), ("actual_saved_digest", "blob:other"),
+                             ("expected_cursor", {"session": "other", "seq": 838}),
+                             ("dirty", 0), ("undo_completed", 12)):
+            events = deepcopy(self.events)
+            events[-1][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                self.verify(events=events, stdout=serial_final_stdout(events))
+        with self.assertRaises(ValueError):
+            self.verify(stdout=serial_final_stdout(self.events), stderr=budget_line() * 2)
 
     def test_zero_test_exit_zero_and_wrong_rust_test_are_rejected(self):
         for text in ("test result: ok. 0 passed; 0 failed; 0 ignored; 5 filtered out;\n",
@@ -167,6 +268,15 @@ class ColdComparisonEvidenceTests(unittest.TestCase):
         changed[-1]["author_revision"] = 999
         with self.assertRaises(ValueError):
             self.verify(stdout=final_stdout(changed))
+        # Python dict equality alone treats False == 0 and True == 1. The two
+        # independently captured JSON streams must agree on their actual types.
+        for field, value in (("dirty", 0), ("success", 1),
+                             ("author_bytes_equal", 1), ("saved_bytes_equal", 1)):
+            changed = deepcopy(self.events)
+            changed[-1][field] = value
+            for build in (final_stdout, serial_final_stdout):
+                with self.subTest(field=field, layout=build.__name__), self.assertRaises(ValueError):
+                    self.verify(stdout=build(changed))
         for field in ("success", "author_bytes_equal", "saved_bytes_equal"):
             changed = deepcopy(self.events)
             changed[-1][field] = False

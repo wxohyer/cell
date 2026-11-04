@@ -208,6 +208,9 @@ request，按原 harness 核对完整 Author／Saved、revision、cursor、历�
 
 - 每侧 prepare 的 `binary.json`、`source-before.json`／`source-after.json`、原
   build stdout／stderr／receipt 以及 test-list 原始日志与收据。
+- CI 的 `performance/binaries/candidate` 和 `performance/binaries/baseline` 保存
+  两份实际执行的 Release ELF；下载后可以独立复算文件字节数与 SHA256，并与绑定、
+  Cargo 产物及逐次 child 命令核对。
 - 比较根 `summary.json`，以及 `case-600`／`case-800` 下各自的 `summary.json`、
   `input.json`、`input-manifest.json` 和整份 `input-project.tar.gz`。
 - 每个 `trial-01-baseline` 等目录的 child 与 observer 原 stdout／stderr／receipt、

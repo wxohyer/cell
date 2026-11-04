@@ -1,5 +1,6 @@
-//! Native DEBUG有限费用诊断；默认关闭，显式env或测试Guard才启用。
-//! 只记录静态源码位置与计数，无额度、作者、存储或运行状态影响。
+//! Native有限费用诊断；Debug/Release均默认关闭，显式env或测试Guard才启用。
+//! 只记录静态源码位置、类型与计数，不改变额度、作者或存储。
+//! 每线程累计可跨多个Budget/作业，不是单作业账本或RSS；观测自身有有限开销。
 use super::{Role, VisitPhase};
 use std::{cell::RefCell, collections::BTreeMap, panic::Location};
 #[derive(Default)]
@@ -25,7 +26,6 @@ thread_local! {
 fn enable(slot: &mut Slot) {
     if !slot.checked_env {
         slot.checked_env = true;
-        #[cfg(debug_assertions)]
         if std::env::var_os("CELL_REFERENCE_BUDGET_TRACE").as_deref()
             == Some(std::ffi::OsStr::new("1"))
         {
@@ -80,14 +80,7 @@ pub(crate) fn record_decode(label: &'static str, role: Role, requested: u64, rem
         }
         charge.maximum = charge.maximum.max(requested);
         if requested > remaining {
-            let mut rows = decodes.iter().collect::<Vec<_>>();
-            rows.sort_unstable_by_key(|(_, charge)| std::cmp::Reverse(charge.admitted));
-            for ((role, label), charge) in rows.into_iter().take(24) {
-                eprintln!(
-                    "DECODE_TYPE_CHARGE role={role:?} type={label} calls={} requested={} admitted={} max={}",
-                    charge.calls, charge.requested, charge.admitted, charge.maximum
-                );
-            }
+            report_decode(decodes);
         }
     });
 }
@@ -168,10 +161,13 @@ pub(crate) fn escrow_failure(
             if let Some(charges) = &trace.charges {
                 report(charges);
             }
+            if let Some(decodes) = &trace.decodes {
+                report_decode(decodes);
+            }
         }
     });
 }
-fn stage_totals(trace: &Charges) -> (u64, u128, u128) {
+fn charge_totals<K: Ord>(trace: &BTreeMap<K, Charge>) -> (u64, u128, u128) {
     trace.values().fold(
         (0u64, 0u128, 0u128),
         |(calls, requested, admitted), value| {
@@ -184,7 +180,7 @@ fn stage_totals(trace: &Charges) -> (u64, u128, u128) {
     )
 }
 fn report_stage(trace: &Charges) {
-    let (calls, requested, admitted) = stage_totals(trace);
+    let (calls, requested, admitted) = charge_totals(trace);
     eprintln!(
         "STAGE_TOP12 sites={} calls_sum={calls} requested_sum={requested} admitted_sum={admitted}",
         trace.len()
@@ -208,7 +204,7 @@ mod tests {
         let _guard = begin();
         let mut b = Budget::cold().take_allowance(0, 0, 100, 1000, 100).unwrap();
         assert_eq!(
-            TRACE.with(|t| stage_totals(t.borrow().stages.as_ref().unwrap())),
+            TRACE.with(|t| charge_totals(t.borrow().stages.as_ref().unwrap())),
             (0, 0, 0)
         );
         b.stage(10).unwrap();
@@ -224,20 +220,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            TRACE.with(|t| stage_totals(t.borrow().stages.as_ref().unwrap())),
+            TRACE.with(|t| charge_totals(t.borrow().stages.as_ref().unwrap())),
             (2, 30, 30)
         );
         let before = b.remaining_allowance();
         assert!(b.take_allowance(0, 0, 0, 1000, 0).is_err());
         assert_eq!(b.remaining_allowance(), before);
         assert_eq!(
-            TRACE.with(|t| stage_totals(t.borrow().stages.as_ref().unwrap())),
+            TRACE.with(|t| charge_totals(t.borrow().stages.as_ref().unwrap())),
             (2, 30, 30)
         );
         assert!(b.stage(1000).is_err());
         assert_eq!(b.remaining_allowance(), before);
         assert_eq!(
-            TRACE.with(|t| stage_totals(t.borrow().stages.as_ref().unwrap())),
+            TRACE.with(|t| charge_totals(t.borrow().stages.as_ref().unwrap())),
             (3, 1030, 30)
         );
     }
@@ -248,17 +244,185 @@ mod tests {
             record_into(&mut stages, 3, 3, ("static-test-site", line));
         }
         assert_eq!(stages.len(), 128);
-        assert_eq!(stage_totals(&stages), (512, 1536, 1536));
+        assert_eq!(charge_totals(&stages), (512, 1536, 1536));
         assert_eq!(stages[&("other-call-sites", 0)].calls, 385);
+    }
+
+    #[test]
+    fn native_env_opt_in_is_exact_and_budget_neutral_in_fresh_processes() {
+        const CHILD: &str = "CELL_REFERENCE_TRACE_TEST_CHILD";
+        const TEST: &str = "reference_format::codec::resident_trace::tests::native_env_opt_in_is_exact_and_budget_neutral_in_fresh_processes";
+        if let Some(mode) = std::env::var_os(CHILD) {
+            let mode = mode.to_str().expect("static probe mode");
+            assert!(matches!(mode, "unset" | "zero" | "one" | "word"));
+            let enabled = mode == "one";
+            let mut b = Budget::cold()
+                .take_allowance(7, 11, 100, 1000, 200)
+                .unwrap();
+            b.work(3).unwrap();
+            b.stage(10).unwrap();
+            b.resident(20).unwrap();
+            b.with_escrow(
+                BudgetAllowance {
+                    stage: 100,
+                    resident: 100,
+                    ..BudgetAllowance::default()
+                },
+                |scope| {
+                    scope.stage(30)?;
+                    scope.resident(40)
+                },
+            )
+            .unwrap();
+            b.note_decode::<u64>(Role::Settings, 5);
+            let before = b.remaining_allowance();
+            assert_eq!(
+                before,
+                BudgetAllowance {
+                    visits: 7,
+                    logical_io: 11,
+                    work: 97,
+                    stage: 960,
+                    resident: 140,
+                }
+            );
+            let error = b
+                .with_escrow::<()>(
+                    BudgetAllowance {
+                        resident: 141,
+                        ..BudgetAllowance::default()
+                    },
+                    |_| panic!("insufficient escrow must reject before callback"),
+                )
+                .unwrap_err();
+            assert_eq!(error.code, crate::ProjectErrorCode::BudgetExceeded);
+            assert_eq!(
+                b.resident(141).unwrap_err().code,
+                crate::ProjectErrorCode::BudgetExceeded
+            );
+            assert_eq!(
+                b.stage(961).unwrap_err().code,
+                crate::ProjectErrorCode::BudgetExceeded
+            );
+            assert_eq!(b.remaining_allowance(), before);
+            TRACE.with(|trace| {
+                let slot = trace.borrow();
+                assert!(slot.checked_env);
+                assert_eq!(slot.charges.is_some(), enabled);
+                assert_eq!(slot.stages.is_some(), enabled);
+                assert_eq!(slot.decodes.is_some(), enabled);
+                if enabled {
+                    assert_eq!(charge_totals(slot.charges.as_ref().unwrap()), (3, 201, 60));
+                    assert_eq!(charge_totals(slot.stages.as_ref().unwrap()), (3, 1001, 40));
+                    assert_eq!(charge_totals(slot.decodes.as_ref().unwrap()), (1, 5, 5));
+                }
+            });
+            println!("TRACE_ENV_PROBE_OK mode={mode} enabled={enabled}");
+            return;
+        }
+
+        // Each process has fresh TLS and an immutable inherited environment;
+        // no unsafe set_var or process-wide mutation races with parallel tests.
+        for (mode, setting) in [
+            ("unset", None),
+            ("zero", Some("0")),
+            ("one", Some("1")),
+            ("word", Some("true")),
+        ] {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command
+                .args(["--exact", TEST, "--nocapture", "--test-threads=1"])
+                .env(CHILD, mode)
+                .env_remove("CELL_REFERENCE_BUDGET_TRACE");
+            if let Some(setting) = setting {
+                command.env("CELL_REFERENCE_BUDGET_TRACE", setting);
+            }
+            let output = command.output().unwrap();
+            let stdout = String::from_utf8(output.stdout).unwrap();
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            assert!(output.status.success(), "probe {mode}: {stdout}\n{stderr}");
+            assert!(stdout.contains("test result: ok. 1 passed; 0 failed; 0 ignored;"));
+            let marker = format!("TRACE_ENV_PROBE_OK mode={mode} enabled={}", mode == "one");
+            assert_eq!(stdout.matches(marker.as_str()).count(), 1);
+            if mode == "one" {
+                let caller = format!("RESIDENT_ESCROW_FAIL caller={}:", file!());
+                assert!(stderr.contains(caller.as_str()));
+                let escrow = stderr.split("RESIDENT_FAIL caller=").next().unwrap();
+                assert!(escrow.contains(
+                    "RESIDENT_TOP12 sites=2 calls_sum=2 requested_sum=60 admitted_sum=60"
+                ));
+                assert!(escrow.contains(
+                    "DECODE_TYPE_TOP24 sites=1 calls_sum=1 requested_sum=5 admitted_sum=5"
+                ));
+                assert!(escrow.contains("DECODE_TYPE_CHARGE role=Settings type=u64 calls=1 requested=5 admitted=5 max=5"));
+                assert!(stderr.contains(
+                    "RESIDENT_TOP12 sites=3 calls_sum=3 requested_sum=201 admitted_sum=60"
+                ));
+                assert!(stderr.contains(
+                    "STAGE_TOP12 sites=3 calls_sum=3 requested_sum=1001 admitted_sum=40"
+                ));
+            } else {
+                for prefix in ["RESIDENT_", "STAGE_", "DECODE_TYPE_"] {
+                    assert!(!stderr.contains(prefix), "disabled probe emitted {prefix}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn decode_type_overflow_stays_bounded_and_preserves_complete_sum() {
+        let _guard = begin();
+        let labels = ["u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64"];
+        for role in super::super::BATCH_ROLES {
+            for label in labels {
+                record_decode(label, role, 3, 3);
+            }
+        }
+        let calls = (super::super::BATCH_ROLES.len() * labels.len()) as u64;
+        assert!(calls > 128);
+        TRACE.with(|trace| {
+            let slot = trace.borrow();
+            let decodes = slot.decodes.as_ref().unwrap();
+            assert_eq!(decodes.len(), 128);
+            assert_eq!(
+                charge_totals(decodes),
+                (calls, u128::from(calls) * 3, u128::from(calls) * 3)
+            );
+            assert_eq!(
+                decodes[&(Role::RawBody, "other-decode-types")].calls,
+                calls - 127
+            );
+        });
     }
 }
 fn report(trace: &Charges) {
+    let (calls, requested, admitted) = charge_totals(trace);
+    eprintln!(
+        "RESIDENT_TOP12 sites={} calls_sum={calls} requested_sum={requested} admitted_sum={admitted}",
+        trace.len()
+    );
     let mut rows = trace.iter().collect::<Vec<_>>();
     rows.sort_unstable_by_key(|(_, value)| std::cmp::Reverse(value.admitted));
     for ((file, line), value) in rows.into_iter().take(12) {
         eprintln!(
             "RESIDENT_CHARGE caller={file}:{line} calls={} requested={} admitted={} max={}",
             value.calls, value.requested, value.admitted, value.maximum
+        );
+    }
+}
+
+fn report_decode(decodes: &Decodes) {
+    let (calls, requested, admitted) = charge_totals(decodes);
+    eprintln!(
+        "DECODE_TYPE_TOP24 sites={} calls_sum={calls} requested_sum={requested} admitted_sum={admitted}",
+        decodes.len()
+    );
+    let mut rows = decodes.iter().collect::<Vec<_>>();
+    rows.sort_unstable_by_key(|(_, charge)| std::cmp::Reverse(charge.admitted));
+    for ((role, label), charge) in rows.into_iter().take(24) {
+        eprintln!(
+            "DECODE_TYPE_CHARGE role={role:?} type={label} calls={} requested={} admitted={} max={}",
+            charge.calls, charge.requested, charge.admitted, charge.maximum
         );
     }
 }

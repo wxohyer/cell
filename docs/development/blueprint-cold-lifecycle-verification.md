@@ -101,6 +101,12 @@ wasm 用例；这里的小图 Web 后端测试不代表 600／800 节点 Web 或
 冷开预算诊断应保留具体阶段、操作、作者位置、请求额度和剩余量，不将逻辑
 Resident 账本当成 OS RSS。
 
+Native Release 门可通过 `CELL_REFERENCE_BUDGET_TRACE=1` 启用同一套有界费用诊断；
+默认关闭，其他值不启用。当前 workflow 只在正式 Native 样本步骤启用，并由四个
+新进程继承。诊断仅保留静态调用点、类型名、固定 Role 与数字，每张计数表最多
+128 项，失败时输出有界摘要，不保留作者或请求正文。这是每线程累计的逻辑收费
+观测，可能覆盖多个 Budget；不能将其解释成单作业独占值或实际堆内存采样。
+
 正式 Editor 默认启用 `memory-first-authoring`；GUI、HeadlessHost 与 CLI 通过
 `session_api::configure_product_provider` 装配同一生产 Adapter。Native 与 Web
 Provider 均进入共享 ProjectResourceSession，平台差异由字节后端与租约适配承担。

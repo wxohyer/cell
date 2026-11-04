@@ -10,7 +10,7 @@ CHECKER = ROOT = ROWS = None
 ROLE_CALL = 'encode_profile(\n        value,\n        cap,\n        (depth, items, string_bytes.min(cap as usize)),\n        b,\n    )'
 RESIDENT = '''#[track_caller]
     pub fn resident(&mut self, n: u64) -> Result<()> {
-        #[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+        #[cfg(not(target_arch = "wasm32"))]
         resident_trace::record(n, self.resident, std::panic::Location::caller());
         let remaining = self.resident;
         match Self::take(&mut self.resident, n, "decoded resident") {
@@ -104,7 +104,7 @@ class RoleEncodeBindingTests(unittest.TestCase):
 
     def test_38_resident_attributes_remain_bound_to_its_complete_diagnostic_method(self):
         outer = '#[track_caller]'
-        inner = '''#[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+        inner = '''#[cfg(not(target_arch = "wasm32"))]
         resident_trace::record'''
         resident = RESIDENT
         self.assertIn(resident, self.original[CODEC])
@@ -115,8 +115,15 @@ class RoleEncodeBindingTests(unittest.TestCase):
             with self.subTest(outer=replacement):
                 self.replace(CODEC, resident, resident.replace(outer, replacement))
                 self.assertTrue(self.errors())
-        for replacement in ["resident_trace::record", inner.replace("all(any(test,", "any(any(test,")]:
+        for replacement in [
+            "resident_trace::record",
+            inner.replace('not(target_arch = "wasm32")',
+                          'any(test, not(target_arch = "wasm32"))'),
+            inner.replace('not(target_arch = "wasm32")',
+                          'all(any(test, debug_assertions), not(target_arch = "wasm32"))'),
+        ]:
             with self.subTest(inner=replacement):
+                self.assertNotEqual(replacement, inner)
                 self.replace(CODEC, resident, resident.replace(inner, replacement))
                 self.assertTrue(self.errors())
         self.replace(CODEC, resident, resident.replace('Self::take(&mut self.resident, n, "decoded resident")', 'Ok(())'))
@@ -129,7 +136,7 @@ class RoleEncodeBindingTests(unittest.TestCase):
                                    'resident_trace::record(n, self.resident, std::panic::Location::caller());\n        Self::take(&mut self.resident, n, "hidden charge")?;')
         self.replace(CODEC, resident, charged)
         self.assertTrue(self.errors())
-        self.replace(CODEC, resident, resident.replace("all(any(test,", "all( /* exact diagnostic */ any(test,"))
+        self.replace(CODEC, resident, resident.replace("not(target_arch", "not( /* exact diagnostic */ target_arch"))
         self.assertEqual(self.errors(), [])
 
     def test_42_resident_diagnostics_preserve_take_failure_and_success_exactly(self):

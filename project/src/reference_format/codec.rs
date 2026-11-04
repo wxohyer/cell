@@ -9,7 +9,7 @@ mod escrow_tests;
 #[cfg(test)]
 mod object_persist_tests;
 mod projection_commitment;
-#[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 mod resident_trace;
 #[cfg(test)]
 mod role_encode_tests;
@@ -123,10 +123,7 @@ impl Budget {
     }
     /// 同一原作业的同步有限scope。先原子锁定上界；成功或失败都只归还
     /// 尚未消费的余额，实际work/stage/resident及visit诊断始终留在原作业。
-    #[cfg_attr(
-        all(any(test, debug_assertions), not(target_arch = "wasm32")),
-        track_caller
-    )]
+    #[cfg_attr(not(target_arch = "wasm32"), track_caller)]
     pub(crate) fn with_escrow<T>(
         &mut self,
         upper: BudgetAllowance,
@@ -337,10 +334,7 @@ impl Budget {
             .ok_or_else(|| budget("maintenance visit accounting"))?;
         result.map(|value| (value, used))
     }
-    #[cfg_attr(
-        all(any(test, debug_assertions), not(target_arch = "wasm32")),
-        track_caller
-    )]
+    #[cfg_attr(not(target_arch = "wasm32"), track_caller)]
     pub(crate) fn take_allowance(
         &mut self,
         visits: u64,
@@ -355,7 +349,7 @@ impl Budget {
             || self.staged < stage
             || self.resident < resident
         {
-            #[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+            #[cfg(not(target_arch = "wasm32"))]
             resident_trace::escrow_failure(
                 self.phase,
                 [visits, io, work, stage, resident],
@@ -448,18 +442,15 @@ impl Budget {
     pub fn work(&mut self, n: u64) -> Result<()> {
         Self::take(&mut self.work, n, "object pass work")
     }
-    #[cfg_attr(
-        all(any(test, debug_assertions), not(target_arch = "wasm32")),
-        track_caller
-    )]
+    #[cfg_attr(not(target_arch = "wasm32"), track_caller)]
     pub fn stage(&mut self, n: u64) -> Result<()> {
-        #[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+        #[cfg(not(target_arch = "wasm32"))]
         resident_trace::record_stage(n, self.staged, std::panic::Location::caller());
         Self::take(&mut self.staged, n, "staging")
     }
     #[track_caller]
     pub fn resident(&mut self, n: u64) -> Result<()> {
-        #[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+        #[cfg(not(target_arch = "wasm32"))]
         resident_trace::record(n, self.resident, std::panic::Location::caller());
         let remaining = self.resident;
         match Self::take(&mut self.resident, n, "decoded resident") {
@@ -477,7 +468,7 @@ impl Budget {
         }
     }
     pub(crate) fn note_decode<T>(&self, _role: Role, _bytes: u64) {
-        #[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+        #[cfg(not(target_arch = "wasm32"))]
         resident_trace::record_decode(std::any::type_name::<T>(), _role, _bytes, self.resident);
     }
     #[cfg(all(test, not(target_arch = "wasm32")))]

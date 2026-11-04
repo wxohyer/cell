@@ -112,6 +112,7 @@ jobs:
             editor/blueprint/src/incremental_adapter/pin_shape_tests.rs
             editor/blueprint/src/incremental_adapter/pin_shape_allocation_tests.rs
             project/src/domain.rs
+            project/src/domain_preparation.rs
             project/src/reference_domain_full.rs
             project/src/reference_domain_hot_tests.rs
             project/src/reference_resources.rs
@@ -119,6 +120,7 @@ jobs:
             project/src/reference_resource_save_budget_tests.rs
             project/src/reference_format.rs
             project/src/reference_format/codec.rs
+            project/src/reference_format/codec/resident_trace.rs
             project/src/reference_format/load.rs
             project/src/reference_format/load_save.rs
             project/src/reference_format/load_full_open_tests.rs
@@ -200,6 +202,8 @@ jobs:
       - name: Build once and run each formal sample with its own cold process
         id: gate
         if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'native-formal' }}
+        env:
+          CELL_REFERENCE_BUDGET_TRACE: "1"
         run: |
           python3 scripts/run_blueprint_cold_gate.py \
             --work-root "$CELL_COLD_WORK" \
@@ -307,8 +311,9 @@ jobs:
             'history::reference_pending_projection_tests::reference_domain_full_tests::hot::absent_typed_keeps_real_witness_and_cannot_be_spoofed_into_saved_present_tag'
             'history::reference_resource_save::canonical_budget_tests::'
             'reference_format::history_ledger::reuse::tests'
+            'reference_format::codec::resident_trace::tests'
           )
-          minimum_counts=(6 2 4 10 10 30 1 1 7 1 1 1 1 1 5 34)
+          minimum_counts=(6 2 4 10 10 30 1 1 7 1 1 1 1 1 5 34 4)
           for index in "${!filters[@]}"; do
             test_filter="${filters[$index]}"
             log_stem="cold-regression-$index"

@@ -41,10 +41,7 @@ pub(crate) fn checked_mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
         .ok_or_else(|| crate::reference_format::budget("domain projection multiplication overflow"))
 }
 /// 失败时不归还已锁定阶段的剩余额度；成功 unused 只是从未消费的峰值预留。
-#[cfg_attr(
-    all(any(test, debug_assertions), not(target_arch = "wasm32")),
-    track_caller
-)]
+#[cfg_attr(not(target_arch = "wasm32"), track_caller)]
 pub(crate) fn burn_remaining(b: &mut Budget) -> Result<(), ProjectCommandError> {
     let left = b.remaining_allowance();
     b.work(left.work)?;
@@ -52,10 +49,7 @@ pub(crate) fn burn_remaining(b: &mut Budget) -> Result<(), ProjectCommandError> 
     b.resident(left.resident)?;
     b.io(left.logical_io)
 }
-#[cfg_attr(
-    all(any(test, debug_assertions), not(target_arch = "wasm32")),
-    track_caller
-)]
+#[cfg_attr(not(target_arch = "wasm32"), track_caller)]
 pub(crate) fn charge(
     b: &mut Budget,
     work: u64,
@@ -67,10 +61,7 @@ pub(crate) fn charge(
     b.resident(resident)
 }
 /// 唯一同步范围；不在 await 后回填预算，也不允许失败退款。
-#[cfg_attr(
-    all(any(test, debug_assertions), not(target_arch = "wasm32")),
-    track_caller
-)]
+#[cfg_attr(not(target_arch = "wasm32"), track_caller)]
 pub(crate) fn escrow<T>(
     b: &mut Budget,
     upper: BudgetAllowance,

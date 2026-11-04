@@ -6,7 +6,7 @@ import unittest
 PARENT = "project/src/reference_format.rs"
 SCHEMA = "project/src/reference_format/schema.rs"
 CODEC = "project/src/reference_format/codec.rs"
-NATIVE_DEBUG_MODULE = '''#[cfg(all(any(test, debug_assertions), not(target_arch = "wasm32")))]
+NATIVE_DEBUG_MODULE = '''#[cfg(not(target_arch = "wasm32"))]
 mod resident_trace;'''
 NATIVE_TEST_MODULE = '''#[cfg(all(test, not(target_arch = "wasm32")))]
 mod visit_trace;'''
@@ -49,13 +49,18 @@ class DiagnosticLineageBindingTests(unittest.TestCase):
             "", NATIVE_DEBUG_MODULE + "\n" + NATIVE_DEBUG_MODULE,
             NATIVE_DEBUG_MODULE.replace("resident_trace", "foreign_trace"),
             NATIVE_DEBUG_MODULE.replace('not(target_arch = "wasm32")', 'feature = "extra"'),
-            NATIVE_DEBUG_MODULE.replace("all(any(test,", "any(any(test,"),
-            NATIVE_DEBUG_MODULE.replace("any(test, debug_assertions)", "test"),
+            NATIVE_DEBUG_MODULE.replace('not(target_arch = "wasm32")',
+                                        'any(test, not(target_arch = "wasm32"))'),
+            NATIVE_DEBUG_MODULE.replace('not(target_arch = "wasm32")',
+                                        'all(test, not(target_arch = "wasm32"))'),
+            NATIVE_DEBUG_MODULE.replace('not(target_arch = "wasm32")',
+                                        'all(any(test, debug_assertions), not(target_arch = "wasm32"))'),
             NATIVE_DEBUG_MODULE.replace("mod resident_trace;", '#[path="foreign.rs"] mod resident_trace;'),
             "mod resident_trace;",
         ]
         for new in changes:
             with self.subTest(module=new):
+                self.assertNotEqual(new, NATIVE_DEBUG_MODULE)
                 self.replace(CODEC, NATIVE_DEBUG_MODULE, new)
                 self.assertTrue(self.errors())
         self.reset()
@@ -69,10 +74,7 @@ class DiagnosticLineageBindingTests(unittest.TestCase):
         self.assertEqual(self.errors(), [])
 
     def test_40_diagnostic_attributes_and_format_macros_are_method_specific(self):
-        outer = '''#[cfg_attr(
-        all(any(test, debug_assertions), not(target_arch = "wasm32")),
-        track_caller
-    )]'''
+        outer = '#[cfg_attr(not(target_arch = "wasm32"), track_caller)]'
         self.assertEqual(self.errors(), [])
         self.replace(CODEC, "pub fn work(&mut self, n: u64) -> Result<()> {",
                      'pub fn work(&mut self, n: u64) -> Result<()> {\n        let _ = format!("unreviewed");')

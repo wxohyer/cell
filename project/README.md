@@ -148,11 +148,12 @@ Work／Stage 仍锁定原 `16 × bound + 65536` 临时工作上界；Resident �
 [历史复用预算测试](src/reference_format/history_ledger/reuse_tests.rs)。
 
 [冷开收敛 workflow](../.github/workflows/cold-open-convergence.yml)当前配置的定向回归
-列表下限为 158 项：SemanticName 3、Blueprint 40、Core 115。Core 包含四个独立的
+列表下限为 162 项：SemanticName 3、Blueprint 40、Core 119。Core 包含四个独立的
 Folders／AssetPaths／Settings 缺失与篡改冷开、非空 Archive 联合历史回放用例；每项
 先确认列表至少命中一项，再实际执行。另将真实 SavedAbsent typed 编辑的原 source
 证明、冷开与 SavedPresent tag 伪造拒绝放在同一现有测试中，独立要求至少命中一项。
 canonical 预算 5 项与历史复用模块 34 项也必须实际执行，其中保留原 27 项账本测试。
+有界费用诊断模块的 4 项回归另核默认关闭、精确 env 开关、费用不变与计数表上限。
 这里记录门禁范围，同提交 CI 收据才证明通过。
 
 正式 Native S0 还验证四个独立冷进程：原未保存作者恢复与续编保存、重开后逐步

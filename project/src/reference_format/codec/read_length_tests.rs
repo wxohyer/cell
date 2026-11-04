@@ -187,7 +187,11 @@ fn combined_cas_read_rejects_changed_length_and_digest_after_success() {
             assert_eq!(result.unwrap(), bytes);
         }
     }
-    assert_eq!(storage.combined.load(Ordering::Relaxed), 4, "each attempt must read afresh");
+    assert_eq!(
+        storage.combined.load(Ordering::Relaxed),
+        4,
+        "each attempt must read afresh"
+    );
 }
 
 #[test]
@@ -240,6 +244,10 @@ fn combined_cas_read_checks_reference_and_every_charged_axis_before_io() {
         ))
         .unwrap_err();
         assert_eq!(error.code, crate::ProjectErrorCode::BudgetExceeded);
-        assert_eq!(storage.combined.load(Ordering::Relaxed), 0, "axis {axis} must admit first");
+        assert_eq!(
+            storage.combined.load(Ordering::Relaxed),
+            0,
+            "axis {axis} must admit first"
+        );
     }
 }

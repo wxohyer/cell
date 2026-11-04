@@ -157,7 +157,10 @@ impl AsyncStorage for AsyncDefault<'_> {
 }
 
 fn ready<T>(mut future: StorageFuture<'_, T>) -> Result<T, StorageError> {
-    match future.as_mut().poll(&mut Context::from_waker(Waker::noop())) {
+    match future
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
         Poll::Ready(result) => result,
         Poll::Pending => panic!("synchronous test storage unexpectedly suspended"),
     }
@@ -201,13 +204,22 @@ fn conditional_read_defaults_preserve_metadata_then_fresh_read() {
     for mode in [Mode::Sync, Mode::Async] {
         let (storage, path) = fixture();
         let context = OperationContext::default().with_budget(4);
-        assert_eq!(mode.read(&storage, &path, 4, &context).unwrap(), Some(b"old!".to_vec()));
+        assert_eq!(
+            mode.read(&storage, &path, 4, &context).unwrap(),
+            Some(b"old!".to_vec())
+        );
         assert_eq!(storage.take_events(), ["metadata", "read"]);
         storage.write_atomic(&path, b"new!", &context).unwrap();
-        assert_eq!(mode.read(&storage, &path, 4, &context).unwrap(), Some(b"new!".to_vec()));
+        assert_eq!(
+            mode.read(&storage, &path, 4, &context).unwrap(),
+            Some(b"new!".to_vec())
+        );
         assert_eq!(storage.take_events(), ["metadata", "read"]);
         storage.write_atomic(&path, b"", &context).unwrap();
-        assert_eq!(mode.read(&storage, &path, 0, &context).unwrap(), Some(Vec::new()));
+        assert_eq!(
+            mode.read(&storage, &path, 0, &context).unwrap(),
+            Some(Vec::new())
+        );
         assert_eq!(storage.take_events(), ["metadata", "read"]);
     }
 }
@@ -246,18 +258,32 @@ fn conditional_read_defaults_preserve_read_errors_limits_and_observable_races() 
         );
         assert_eq!(storage.take_events(), ["metadata", "read"]);
         assert_eq!(
-            mode.read(&storage, &path, 4, &OperationContext::default().with_budget(3)),
-            Err(StorageError::BudgetExceeded { requested: 4, budget: 3 })
+            mode.read(
+                &storage,
+                &path,
+                4,
+                &OperationContext::default().with_budget(3)
+            ),
+            Err(StorageError::BudgetExceeded {
+                requested: 4,
+                budget: 3
+            })
         );
         assert_eq!(storage.take_events(), ["metadata", "read"]);
         let cancelled = OperationContext::default();
         cancelled.cancellation.cancel();
-        assert_eq!(mode.read(&storage, &path, 4, &cancelled), Err(StorageError::Cancelled));
+        assert_eq!(
+            mode.read(&storage, &path, 4, &cancelled),
+            Err(StorageError::Cancelled)
+        );
         assert_eq!(storage.take_events(), ["metadata", "read"]);
         // The compatibility path remains two operations. It does not label
         // returned bytes as exact or suppress the caller's identity check.
         *storage.replace_before_read.lock().unwrap() = Some(b"no".to_vec());
-        assert_eq!(mode.read(&storage, &path, 4, &context).unwrap(), Some(b"no".to_vec()));
+        assert_eq!(
+            mode.read(&storage, &path, 4, &context).unwrap(),
+            Some(b"no".to_vec())
+        );
         assert_eq!(storage.take_events(), ["metadata", "read"]);
     }
 }

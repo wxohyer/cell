@@ -274,8 +274,9 @@ impl Storage for DesktopFsStorage {
         // the same path a second time through metadata() followed by read().
         let observed = match inspect_path_components(&mount.root, &native, path, true)? {
             Some(metadata) => metadata,
-            None => fs::metadata(&native)
-                .map_err(|error| map_not_found(path, "metadata", error))?,
+            None => {
+                fs::metadata(&native).map_err(|error| map_not_found(path, "metadata", error))?
+            }
         };
         // Do not open a directory or a special file (e.g. a FIFO) as a regular
         // byte object. No content read or buffer allocation occurs on mismatch.

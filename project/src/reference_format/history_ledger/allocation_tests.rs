@@ -110,9 +110,8 @@ fn history_define_allocates_one_fact_carrier_and_one_map_node() {
     let before = budget.remaining_allowance();
     let stage = (2 * size_of::<Fact>()) as u64 + ledger.map.allocation_bound();
 
-    let (result, calls, bytes) = measured(|| {
-        ledger.define(project, key, black_box(fact), &mut budget)
-    });
+    let (result, calls, bytes) =
+        measured(|| ledger.define(project, key, black_box(fact), &mut budget));
     result.unwrap();
     black_box(&ledger);
     assert_eq!(calls, 2, "one fact Arc and one persistent-map node");
@@ -177,17 +176,22 @@ fn history_define_upgrade_preserves_shallow_reachability_and_old_account() {
     let same = complete.clone();
     let mut budget = Budget::cold();
 
-    let (result, calls, _) = measured(|| {
-        ledger.define(project, key, black_box(complete), &mut budget)
-    });
+    let (result, calls, _) =
+        measured(|| ledger.define(project, key, black_box(complete), &mut budget));
     result.unwrap();
     black_box(&ledger);
-    assert_eq!(calls, 2, "upgrading the existing root needs no discarded fact Arc");
+    assert_eq!(
+        calls, 2,
+        "upgrading the existing root needs no discarded fact Arc"
+    );
     let current = ledger.map.get(&key).unwrap();
     assert_eq!((current.full, current.shallow, current.baseline), (0, 1, 0));
     assert!(current.fact.complete);
     assert!(!old.map.get(&key).unwrap().fact.complete);
-    assert_eq!(ledger.logical_bytes(), raw.length as u128 + root.length as u128);
+    assert_eq!(
+        ledger.logical_bytes(),
+        raw.length as u128 + root.length as u128
+    );
     assert_eq!(ledger.logical_bytes(), old.logical_bytes());
 
     let retained_map = ledger.map.clone();
@@ -210,7 +214,11 @@ fn planned_batch() -> (db::ProjectId, ObjectBatch, ObjectRef) {
         Fact::object(second.clone(), Vec::new()),
         Fact::object(
             root.clone(),
-            vec![Edge::object(&first), Edge::object(&second), Edge::object(&first)],
+            vec![
+                Edge::object(&first),
+                Edge::object(&second),
+                Edge::object(&first),
+            ],
         ),
     ];
     (project, batch, root)
@@ -262,9 +270,7 @@ fn history_stepper_allocates_one_fact_carrier_with_original_admission() {
     for (key, fact) in &batch.ledger_facts {
         assert_eq!(completed.map.get(key).unwrap().fact.as_ref(), fact);
     }
-    println!(
-        "COLD_LEDGER_STEPPER_ALLOCATION first_step_calls={calls} first_step_bytes={bytes}"
-    );
+    println!("COLD_LEDGER_STEPPER_ALLOCATION first_step_calls={calls} first_step_bytes={bytes}");
 }
 
 #[test]
@@ -295,7 +301,10 @@ fn history_borrowed_plan_keeps_order_and_fees_without_vector_allocation() {
     assert_eq!((borrowed_calls, borrowed_bytes), (0, 0));
     assert_eq!(owned_calls, 1);
     assert_eq!(owned_bytes, count * size_of::<(Key, Fact)>());
-    assert_eq!(borrowed_budget.remaining_allowance(), owned_budget.remaining_allowance());
+    assert_eq!(
+        borrowed_budget.remaining_allowance(),
+        owned_budget.remaining_allowance()
+    );
 
     // Feed both actual APIs into the same production transition. Duplicate
     // reachability edges must still charge each immutable body only once.
@@ -319,7 +328,10 @@ fn history_borrowed_plan_keeps_order_and_fees_without_vector_allocation() {
         .unwrap();
     assert_eq!(from_borrow.logical_bytes(), 1711);
     assert_eq!(from_borrow.logical_bytes(), from_owned.logical_bytes());
-    assert_eq!(borrowed_budget.remaining_allowance(), owned_budget.remaining_allowance());
+    assert_eq!(
+        borrowed_budget.remaining_allowance(),
+        owned_budget.remaining_allowance()
+    );
     assert_eq!(batch.ledger_facts.as_ptr(), original_ptr);
     println!(
         "COLD_LEDGER_PLAN_ALLOCATION facts={count} borrowed_calls={borrowed_calls} borrowed_bytes={borrowed_bytes} owned_calls={owned_calls} owned_bytes={owned_bytes}"

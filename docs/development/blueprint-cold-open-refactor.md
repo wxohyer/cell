@@ -12,6 +12,24 @@
 实现，按职责拆出状态验证，在完整校验后的最后使用点结束临时所有权。本文在本轮
 验证前固定改动与验收范围；候选是否通过及 RSS 变化以该候选自身 CI 和原始收据为准。
 
+## 首轮测量与追加收敛
+
+首轮候选 `13303b6fc534936762f008d5b8a0e1b8e6fb90cd` 的
+[CI 41835503019](https://github.com/wxohyer/cell/actions/runs/41835503019)及独立工件审计
+已通过原正确性范围。同输入对照中，600／800 的峰值 RSS 中位数仅下降约 1.86%／0.76%；
+800 样本范围仍有重叠，600 打开中位数增加约 0.46%。因此首轮只视为已验证的整理，
+没有据此宣布峰值目标收敛。
+
+追加改动针对更早的大临时对象：Blueprint opener 复用既有 pretty 输出计数器，完整
+序列化借用的正文并精确计长，去掉只为得到长度而进行的 DTO clone 和正文 Vec 构造。
+原 `count_encode` 与完整遍历保留，真实 `full_clone_calls` 随删除的工作自然减少，
+不伪造旧计数。原 MAX 拒绝和后续索引／签名／预算顺序保持；内部 serializer panic
+的诊断前缀沿用现有计数 helper，不声称不可恢复 panic 文本逐字相同。
+
+Full 事务验证在完整比较后释放旧 canonical，冷复用分支在全部权限、依赖、no-op 和
+revision 检查后释放不进入历史结果的临时正文。追加候选须再次完成原完整 CI 与同输入
+比较；新的 RSS 结果以对应完整提交为准。
+
 ## 代码职责
 
 | 位置 | 职责与整理范围 |
@@ -23,6 +41,8 @@
 | [账本 stepper](../../project/src/reference_format/history_ledger/stepper.rs) | 调用相同同步规则，保留需要跨步骤存活的拥有所有权的计划 |
 | [冷恢复入口](../../project/src/reference_format/load.rs) | 保留 Image／Entry 解析、WAL 顺序恢复及最终会话装配 |
 | [StateRoot 验证](../../project/src/reference_format/load_state.rs) | 从原 load 文件移动三个状态验证函数，保留私有调用路径和原受控 Future，不增加异步包装 |
+| [Blueprint opener](../../editor/blueprint/src/incremental_adapter.rs) | 复用既有 pretty 流计长，避免仅为长度复制和物化全文 |
+| [Full 事务](../../project/src/transaction.rs) | 完整比较与规则复核后，结束不进入输出历史的临时正文所有权 |
 
 同步 Runtime 和 Save 的账本 transition 改为借用原事实数组，避免仅为遍历复制整份
 计划；原预算预收保持。可续接 admission 仍须持有自己的计划，不能视作旧版删除。
@@ -63,7 +83,8 @@
 
 [冷开 workflow](../../.github/workflows/cold-open-convergence.yml)绑定本轮分支，比较
 基线改为完整 `8790c6a` SHA。原 S0 harness、比较脚本、精确测试清单、预算和超时
-保持；先执行整个变更集的固定工具链 rustfmt，再进行实际构建和回归。
+保持。工作流额外把原比较报告中的逐次 raw 指标、来源与二进制绑定只读输出到日志，
+便于在下载环境不可用时仍能复算；原完整工件继续归档。先执行整个变更集的固定工具链 rustfmt，再进行实际构建和回归。
 
 候选须独立完成基线的 20 个生命周期冷子进程、228 项 Native 回归、16 项真实 Chrome
 及 wasm；600／800 同输入 ABBA BAAB 各跑 8 次，两个版本各 4 次。另保留原格式、

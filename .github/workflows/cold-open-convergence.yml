@@ -74,6 +74,8 @@ jobs:
                   differences.extend(difflib.unified_diff(original.decode().splitlines(True), formatted.decode().splitlines(True), fromfile=name, tofile="formatted/" + name))
               files.append({"path": name, "source_sha256": hashlib.sha256(original).hexdigest(), "formatted_sha256": hashlib.sha256(formatted).hexdigest()})
           (evidence / "format.diff").write_text("".join(differences))
+          if differences:
+              print("".join(differences), end="")
           passed = not differences and all(row["exit_code"] == 0 for row in results)
           (evidence / "summary.json").write_text(json.dumps({"base": base, "head": head, "status": "passed" if passed else "failed", "commands": results, "files": files}, indent=2) + "\n")
           raise SystemExit(0 if passed else 1)
@@ -191,6 +193,7 @@ jobs:
             editor/blueprint/src/behavior.rs
             editor/blueprint/src/function_library.rs
             editor/blueprint/src/library_project_adapter.rs
+            editor/blueprint/src/incremental_adapter.rs
             editor/blueprint/src/incremental_adapter/node_budget.rs
             editor/blueprint/src/incremental_adapter/node_budget/move_budget.rs
             editor/blueprint/src/incremental_adapter/node_budget/move_budget_allocation_tests.rs
@@ -199,6 +202,7 @@ jobs:
             editor/blueprint/src/incremental_adapter/pin_shape_tests.rs
             editor/blueprint/src/incremental_adapter/pin_shape_allocation_tests.rs
             project/src/domain.rs
+            project/src/transaction.rs
             project/src/project_storage_host.rs
             project/src/staging.rs
             project/src/domain_preparation.rs
@@ -359,6 +363,50 @@ jobs:
             --gate-root "$CELL_COLD_EVIDENCE/gate" --sample-work-root "$CELL_COLD_WORK" \
             --work-root "$RUNNER_TEMP/cell-cold-performance-trials" \
             --output-root "$CELL_COLD_EVIDENCE/performance/comparison" --nodes 600,800
+
+      - name: Emit original comparison receipts for independent review
+        if: ${{ !cancelled() && steps.performance.outcome == 'success' && matrix.suite == 'native-formal' }}
+        run: |
+          python3 - <<'PY_COMPARISON_RECEIPTS'
+          import hashlib, json, os, pathlib
+          path = pathlib.Path(os.environ["CELL_COLD_EVIDENCE"]) / "performance/comparison/summary.json"
+          raw = path.read_bytes()
+          summary = json.loads(raw)
+          report = {
+              "head": os.environ["GITHUB_SHA"],
+              "baseline": os.environ["CELL_COLD_PERF_BASE"],
+              "summary_sha256": hashlib.sha256(raw).hexdigest(),
+              "schema": summary["schema"],
+              "status": summary["status"],
+              "order": summary["order"],
+              "runs_per_binary_per_size": summary["runs_per_binary_per_size"],
+              "scope": summary["scope"],
+              "resource_scope": summary["resource_scope"],
+              "binaries": {side: {key: item[key] for key in
+                  ("source_before", "source_after", "binary", "origin")}
+                  for side, item in summary["binaries"].items()},
+              "cases": [{
+                  "nodes": case["nodes"],
+                  "status": case["status"],
+                  "input": {key: case["input"][key] for key in
+                      ("manifest_sha256", "manifest_file", "archive", "file_count", "file_bytes")},
+                  "trials": [{
+                      "index": trial["index"],
+                      "side": trial["side"],
+                      "status": trial["status"],
+                      "input_manifest_sha256": trial["input_manifest_sha256"],
+                      "binary_sha256": trial["binary_sha256"],
+                      "process": {key: trial["process"][key] for key in
+                          ("pid", "wait4_pid", "exit_code", "timed_out", "resources")},
+                      "metrics": trial["metrics"],
+                      "verification": {key: value for key, value in trial["verification"].items()
+                          if key in ("passed", "pid", "open_ms", "read_and_verify_ms",
+                              "remaining_budget", "after_open_counters")},
+                  } for trial in case["trials"]],
+              } for case in summary["cases"]],
+          }
+          print("COLD_COMPARISON_REPORT_JSON " + json.dumps(report, sort_keys=True, separators=(",", ":")))
+          PY_COMPARISON_RECEIPTS
 
       - name: Verify borrowed semantic-name lookup preserves key identity
         if: ${{ !cancelled() && steps.environment.outcome == 'success' && matrix.suite == 'regressions' }}

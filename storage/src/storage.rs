@@ -126,6 +126,28 @@ pub trait Storage: Send + Sync {
     fn capabilities(&self, scheme: StorageScheme) -> Result<StorageCapabilities, StorageError>;
     fn read(&self, path: &VirtualPath, context: &OperationContext)
     -> Result<Vec<u8>, StorageError>;
+    /// Read only when this operation's metadata describes a byte object with
+    /// the expected length. A directory or observed length mismatch returns
+    /// `Ok(None)` without reading its contents. The default preserves the
+    /// ordinary metadata-then-read sequence; backends may bind both to one
+    /// opened object while preserving their path and bounded-read checks.
+    ///
+    /// This is not a cache or a content-identity proof. The default cannot
+    /// make separate metadata/read operations atomic, so callers must still
+    /// check the returned length and any required byte identity. Read errors,
+    /// cancellation and byte/size limits retain the ordinary read contract.
+    fn read_if_length_matches(
+        &self,
+        path: &VirtualPath,
+        expected_length: u64,
+        context: &OperationContext,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        let metadata = self.metadata(path)?;
+        if metadata.is_directory || metadata.len != expected_length {
+            return Ok(None);
+        }
+        self.read(path, context).map(Some)
+    }
     fn read_range(
         &self,
         path: &VirtualPath,
@@ -184,3 +206,7 @@ pub trait Storage: Send + Sync {
         ))
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "conditional_read_tests.rs"]
+mod conditional_read_tests;

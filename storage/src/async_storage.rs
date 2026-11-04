@@ -16,6 +16,23 @@ pub trait AsyncStorage {
         path: &'a VirtualPath,
         context: &'a OperationContext,
     ) -> StorageFuture<'a, Vec<u8>>;
+    /// Async form of `Storage::read_if_length_matches`. The compatibility
+    /// implementation keeps metadata and read as separate backend operations;
+    /// returned bytes still require the caller's length/identity validation.
+    fn read_if_length_matches_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        expected_length: u64,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            let metadata = self.metadata_async(path).await?;
+            if metadata.is_directory || metadata.len != expected_length {
+                return Ok(None);
+            }
+            self.read_async(path, context).await.map(Some)
+        })
+    }
     fn read_range_async<'a>(
         &'a self,
         path: &'a VirtualPath,
@@ -79,6 +96,15 @@ impl<T: Storage> AsyncStorage for T {
         context: &'a OperationContext,
     ) -> StorageFuture<'a, Vec<u8>> {
         Box::pin(async move { self.read(path, context) })
+    }
+
+    fn read_if_length_matches_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        expected_length: u64,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move { self.read_if_length_matches(path, expected_length, context) })
     }
 
     fn read_range_async<'a>(

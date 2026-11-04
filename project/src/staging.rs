@@ -519,6 +519,16 @@ impl<S: AsyncStorage + ?Sized> AsyncStorage for BorrowedStorage<'_, S> {
         self.0.read_async(path, context)
     }
 
+    fn read_if_length_matches_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        expected_length: u64,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Option<Vec<u8>>> {
+        self.0
+            .read_if_length_matches_async(path, expected_length, context)
+    }
+
     fn read_range_async<'a>(
         &'a self,
         path: &'a VirtualPath,

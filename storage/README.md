@@ -31,6 +31,21 @@ OPFS 整体读取在 `arrayBuffer` 前检查长度与预算。大资源仍须由
 Web 目录列举使用当前目录的 IndexedDB 键范围，避免发布日志查询枚举整库；直接文件的长度
 仍通过读取对应单值确定，故目录内文件数量仍影响列举耗时。
 
+需要先核对已知长度的调用方可使用 `read_if_length_matches` / 对应 async 方法。
+默认实现保留 metadata → read；目录或已观测长度不符返回 `None`，读取失败仍返回原错误。
+它不缓存字节、不授予内容身份，也不让默认的两次操作自动成为原子快照；调用方仍须核验
+返回正文的实际长度及所需身份。Desktop 在一次原路径／符号链接检查中保留终端 metadata，
+只对匹配的普通文件打开 FD；再核同一 FD 的类型与长度，沿原有界读完整正文并检查 EOF。
+因此合并的是重复路径检查、metadata 调用与载体分配，原取消、文件大小／字节预算和
+增长／截断拒绝继续生效。默认兼容及真实文件变化、分配对照分别见
+[默认读取测试](src/conditional_read_tests.rs)与[Desktop 读取测试](src/desktop_conditional_read_tests.rs)。
+
+Web 的条件读取沿原只读事务取得一次浏览器端 `Uint8Array`，等待原 request 与 transaction
+完成后核长度、大小与取消／字节预算，再复制到 WASM；省去原 metadata 与 read 各取一次
+同一值的重复事务。Hybrid 的非 Content 路径透明转发该方法；Content 路径保持原 IDB
+metadata、stamp／OPFS 和 fresh IDB fallback 顺序，不跨 await 借用旧 metadata 的值。
+三项新增真实浏览器验收独立于原后端门，见[条件读取 Web 测试](tests/web_conditional_read.rs)。
+
 Desktop 临时文件使用进程随机 nonce 和全局序号，`create_new` 碰撞有限重试，多 Storage 实例
 不会共享临时文件。文件内容在替换前刷盘；Unix 在替换后沿文件父目录逐级刷新到挂载根，
 只遍历该路径祖先、不递归扫描目录树；已存在目录也复核，避免前次创建后刷新失败的重试遗漏。

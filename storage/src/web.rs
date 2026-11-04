@@ -308,6 +308,42 @@ impl AsyncStorage for WebStorage {
         })
     }
 
+    fn read_if_length_matches_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        expected_length: u64,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async move {
+            Self::check_scheme(path.scheme())?;
+            if path.is_root() {
+                return Ok(None);
+            }
+            // The original metadata path already gets the browser-owned
+            // value. Keep that same completed read for the bounded WASM copy,
+            // instead of opening a second transaction to get it again.
+            let bytes = match self.read_value(path).await {
+                Ok(bytes) => bytes,
+                Err(StorageError::NotFound(_)) => {
+                    return if self.has_descendant(path).await? {
+                        Ok(None)
+                    } else {
+                        Err(StorageError::NotFound(path.clone()))
+                    };
+                }
+                Err(error) => return Err(error),
+            };
+            let length = u64::from(bytes.length());
+            if length != expected_length {
+                return Ok(None);
+            }
+            context.check(0)?;
+            self.check_size(length)?;
+            context.check(length)?;
+            Ok(Some(bytes.to_vec()))
+        })
+    }
+
     fn read_range_async<'a>(
         &'a self,
         path: &'a VirtualPath,

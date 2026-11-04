@@ -84,6 +84,26 @@ impl WebHybridStorage {
             .await
             .is_ok_and(|mirrored| mirrored == authoritative)
     }
+
+    // Shared verbatim read sequence. Keeping this unboxed lets the conditional
+    // Content path retain its original metadata/stamp/fallback behavior without
+    // allocating an extra nested StorageFuture.
+    async fn read_bytes(
+        &self,
+        path: &VirtualPath,
+        context: &OperationContext,
+    ) -> Result<Vec<u8>, StorageError> {
+        context.check(0)?;
+        if is_content_path(path)
+            && self.mirror_is_current(path).await
+            && let Some(opfs) = &self.opfs
+            && let Ok(bytes) = opfs.read(path, context).await
+        {
+            context.check(bytes.len() as u64)?;
+            return Ok(bytes);
+        }
+        self.indexed_db.read_async(path, context).await
+    }
 }
 
 impl AsyncStorage for WebHybridStorage {
@@ -96,17 +116,28 @@ impl AsyncStorage for WebHybridStorage {
         path: &'a VirtualPath,
         context: &'a OperationContext,
     ) -> StorageFuture<'a, Vec<u8>> {
+        Box::pin(self.read_bytes(path, context))
+    }
+
+    fn read_if_length_matches_async<'a>(
+        &'a self,
+        path: &'a VirtualPath,
+        expected_length: u64,
+        context: &'a OperationContext,
+    ) -> StorageFuture<'a, Option<Vec<u8>>> {
+        if !is_content_path(path) {
+            return self
+                .indexed_db
+                .read_if_length_matches_async(path, expected_length, context);
+        }
         Box::pin(async move {
-            context.check(0)?;
-            if is_content_path(path)
-                && self.mirror_is_current(path).await
-                && let Some(opfs) = &self.opfs
-                && let Ok(bytes) = opfs.read(path, context).await
-            {
-                context.check(bytes.len() as u64)?;
-                return Ok(bytes);
+            // IndexedDB still owns metadata. Do not retain its old value
+            // across stamp/OPFS awaits as a substitute for the fresh fallback.
+            let metadata = self.indexed_db.metadata_async(path).await?;
+            if metadata.is_directory || metadata.len != expected_length {
+                return Ok(None);
             }
-            self.indexed_db.read_async(path, context).await
+            self.read_bytes(path, context).await.map(Some)
         })
     }
 

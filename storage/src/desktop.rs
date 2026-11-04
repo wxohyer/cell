@@ -261,6 +261,51 @@ impl Storage for DesktopFsStorage {
         read_sized(&mut file, metadata.len(), context)
     }
 
+    fn read_if_length_matches(
+        &self,
+        path: &VirtualPath,
+        expected_length: u64,
+        context: &OperationContext,
+    ) -> Result<Option<Vec<u8>>, StorageError> {
+        let mount = self.mount(path)?;
+        let native = join_virtual(&mount.root, path);
+        // The original component check already obtains fresh metadata for the
+        // final path. Keep that observation instead of resolving and checking
+        // the same path a second time through metadata() followed by read().
+        let observed = match inspect_path_components(&mount.root, &native, path, true)? {
+            Some(metadata) => metadata,
+            None => fs::metadata(&native)
+                .map_err(|error| map_not_found(path, "metadata", error))?,
+        };
+        // Do not open a directory or a special file (e.g. a FIFO) as a regular
+        // byte object. No content read or buffer allocation occurs on mismatch.
+        if !observed.is_file() || observed.len() != expected_length {
+            return Ok(None);
+        }
+        context.check(0)?;
+        #[cfg(test)]
+        conditional_read_tests::after_path_metadata(&native);
+        let mut file = File::open(&native).map_err(|error| {
+            if native.is_dir() {
+                StorageError::IsDirectory(path.clone())
+            } else {
+                map_not_found(path, "open", error)
+            }
+        })?;
+        // Path metadata cannot authorize an allocation after replacement.
+        // Recheck the exact opened file, then read and check EOF on that handle.
+        let metadata = file
+            .metadata()
+            .map_err(|error| StorageError::io("metadata", error))?;
+        if !metadata.is_file() || metadata.len() != expected_length {
+            return Ok(None);
+        }
+        self.check_size(metadata.len())?;
+        #[cfg(test)]
+        conditional_read_tests::after_file_metadata(&native);
+        read_sized(&mut file, expected_length, context).map(Some)
+    }
+
     fn read_range(
         &self,
         path: &VirtualPath,
@@ -513,17 +558,29 @@ fn reject_symlink_components(
     virtual_path: &VirtualPath,
     require_all: bool,
 ) -> Result<(), StorageError> {
+    inspect_path_components(root, target, virtual_path, require_all).map(|_| ())
+}
+
+fn inspect_path_components(
+    root: &Path,
+    target: &Path,
+    virtual_path: &VirtualPath,
+    require_all: bool,
+) -> Result<Option<fs::Metadata>, StorageError> {
+    #[cfg(test)]
+    conditional_read_tests::record_path_inspection();
     let relative = target
         .strip_prefix(root)
         .map_err(|_| StorageError::PathEscape(virtual_path.clone()))?;
     let mut current = root.to_owned();
+    let mut last = None;
     for component in relative.components() {
         current.push(component);
         match fs::symlink_metadata(&current) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 return Err(StorageError::PathEscape(virtual_path.clone()));
             }
-            Ok(_) => {}
+            Ok(metadata) => last = Some(metadata),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound && !require_all => break,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Err(StorageError::NotFound(virtual_path.clone()));
@@ -531,8 +588,12 @@ fn reject_symlink_components(
             Err(error) => return Err(StorageError::io("inspect path", error)),
         }
     }
-    Ok(())
+    Ok(last)
 }
+
+#[cfg(test)]
+#[path = "desktop_conditional_read_tests.rs"]
+mod conditional_read_tests;
 
 fn map_not_found(
     path: &VirtualPath,

@@ -9,6 +9,8 @@ mod escrow_tests;
 #[cfg(test)]
 mod object_persist_tests;
 mod projection_commitment;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod read_length_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod resident_trace;
 #[cfg(test)]
@@ -1095,18 +1097,15 @@ pub(crate) async fn read_raw<S: AsyncStorage>(
     b.stage(reference.length)?;
     b.work(reference.length)?;
     let path = crate::publication::resource_object_path(reference.digest).map_err(io)?;
-    let metadata = storage.metadata_async(&path).await.map_err(io)?;
-    require(
-        !metadata.is_directory && metadata.len == reference.length,
-        "CAS logical length",
-    )?;
     let bytes = storage
-        .read_async(
+        .read_if_length_matches_async(
             &path,
+            reference.length,
             &OperationContext::default().with_budget(reference.length),
         )
         .await
-        .map_err(io)?;
+        .map_err(io)?
+        .ok_or_else(|| invalid("CAS logical length"))?;
     require(
         bytes.len() as u64 == reference.length && BlobId::for_bytes(&bytes) == reference.digest,
         "CAS original byte identity",

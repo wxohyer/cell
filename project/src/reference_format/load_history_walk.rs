@@ -73,7 +73,7 @@ fn inline_entry_future<'a, F: Future>(
     Ok(create(b))
 }
 
-fn retained_entry_future<'a, 's: 'a, S: AsyncStorage + 'a>(
+pub(super) fn retained_entry_future<'a, 's: 'a, S: AsyncStorage + 'a>(
     images: &'a mut Images<'s, S>,
     reference: &'a ObjectRef,
     b: &'a mut Budget,

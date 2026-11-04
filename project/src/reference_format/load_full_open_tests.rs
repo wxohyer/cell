@@ -1,5 +1,5 @@
 //! 只验证Cold Full opener接线与完整资格；不冒称作者/历史/实际存储证明。
-use super::*;
+use super::{super::history_walk::retained_entry_future, *};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_storage::{MemoryStorage, OperationContext, Storage};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};

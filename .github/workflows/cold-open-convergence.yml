@@ -2,14 +2,14 @@ name: Blueprint cold-open convergence
 
 on:
   push:
-    branches: ["perf/cold-open-600-800-20261104"]
+    branches: ["refactor/cold-open-memory-20261104"]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 env:
-  CELL_COLD_PERF_BASE: 5f48b02e9221f48b2cdb6f91a6413c3fb2afca8b
+  CELL_COLD_PERF_BASE: 8790c6ad82d653eb766f2b59cd8eb322b983b771
 
 concurrency:
   group: cold-open-${{ github.ref }}
@@ -37,7 +37,7 @@ jobs:
           scratch = pathlib.Path(os.environ["RUNNER_TEMP"]) / "cell-cold-performance-rustfmt"
           scratch.mkdir(mode=0o700)
           base = os.environ["CELL_COLD_PERF_BASE"]
-          assert os.environ["GITHUB_REF"] == "refs/heads/perf/cold-open-600-800-20261104", "This verification workflow requires the performance branch"
+          assert os.environ["GITHUB_REF"] == "refs/heads/refactor/cold-open-memory-20261104", "This verification workflow requires the refactor branch"
           head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
           assert head == os.environ["GITHUB_SHA"]
           assert not subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=no"], text=True).strip()
@@ -95,7 +95,7 @@ jobs:
       fail-fast: false
       matrix:
         suite: [native-formal, regressions]
-    if: github.ref == 'refs/heads/perf/cold-open-600-800-20261104'
+    if: github.ref == 'refs/heads/refactor/cold-open-memory-20261104'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
@@ -214,6 +214,7 @@ jobs:
             project/src/reference_format/saved_anchor.rs
             project/src/reference_format/saved_anchor/auxiliary_budget_tests.rs
             project/src/reference_format/load.rs
+            project/src/reference_format/load_state.rs
             project/src/reference_format/load_history_walk.rs
             project/src/reference_format/load_history_walk_tests.rs
             project/src/reference_format/load_save.rs
@@ -238,6 +239,7 @@ jobs:
             project/src/reference_format/history_ledger.rs
             project/src/reference_format/history_ledger/stepper.rs
             project/src/reference_format/history_ledger/allocation_tests.rs
+            project/src/reference_save.rs
             project/src/reference_format/history_ledger/reuse.rs
             project/src/reference_format/history_ledger/reuse_tests.rs
             project/src/domain_query/projected_tests.rs
@@ -515,7 +517,7 @@ jobs:
   web-backends:
     name: web-backends
     needs: performance-format
-    if: github.ref == 'refs/heads/perf/cold-open-600-800-20261104'
+    if: github.ref == 'refs/heads/refactor/cold-open-memory-20261104'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:

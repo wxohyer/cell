@@ -10,16 +10,25 @@ Session拥有唯一已接受作者状态；后台写冻结版本，完成只推�
 完成限定收口：新CAS等待原子写入成功，已有CAS保留完整校验，去掉外层重复正文读取；
 source/intent/final HEAD及Unknown读取不变。两遍字节预算是保守上界，不是物理I/O统计。
 
-冷开性能候选在已通过完整生命周期的 `5f48b02` 基线上进一步消除两类实际重复工作。
+冷开性能提交 `8790c6a` 在已通过完整生命周期的 `5f48b02` 基线上消除两类实际重复工作。
 CAS `read_raw` 接入 Storage 的 `read_if_length_matches_async`，透明 Host 转发到后端；
 默认实现保持 metadata → read，Core 继续核对新读正文的真实长度和 hash，原 ObjectRef、
 访问／字节／Work／Stage 预付与错误诊断保持。同步历史 transition 使用
 `borrowed_ledger_plan` 按原顺序取事实，避免整份计划 Vec 克隆；普通 define 和 stepper
 只构造最终使用的 Fact Arc，保留原 full／shallow／baseline 计数与全部预算预收。
 可续接作业仍持有 owning 计划，存储和作品规则不按具体节点或后端分叉。
-候选保留原 180 项定向门，额外独立执行 48 项 Native 回归及 3 项真实 Chrome 条件读取
-回归；实际性能须由同一完整输入的两二进制对照证明，见
+该提交保留原 180 项定向门，额外独立执行 48 项 Native 回归及 3 项真实 Chrome 条件读取
+回归，已在[同提交 CI](https://github.com/wxohyer/cell/actions/runs/41825254361)通过；
+实际性能由同一完整输入的两二进制对照证明，见
 [冷恢复性能审查](../docs/development/blueprint-cold-open-performance.md)。
+
+后续代码整理把单个 StateRoot 的完整验证放在
+[load_state.rs](src/reference_format/load_state.rs)，由原 load 模块私有引用，保持原受控
+Future 和校验入口。临时 canonical 正文、已回放 WAL 帧及完成用途的验证缓存在最后
+使用处释放，作者／Saved／历史持有的不可变根继续存活；释放不归还已消费预算。
+账本的共同校验和计数更新归入私有同步方法，普通同步调用借用事实计划，可续接作业
+仍拥有计划。具体边界和本轮独立验收见
+[代码整理与内存优化](../docs/development/blueprint-cold-open-refactor.md)。
 
 既有owner的正文与精确依赖现可经Adapter显式结构动作，一次进入原ResourceTopology
 事务，普通typed动作仍走原Domain增量。[领域资源事务设计](../docs/architecture/domain-resource-transactions-design.md)

@@ -13,11 +13,17 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 的首次冷开范围及中间失败记录保留在
 [冷恢复生命周期验收](docs/development/blueprint-cold-lifecycle-verification.md)。
 
-效率候选分支 `perf/cold-open-600-800-20261104` 在该基线上收敛字节读取和历史账本的
-重复工作，保留原预算与完整性校验，并增加同一输入的基线／候选进程对照。
-具体改动、复跑命令和测量边界见
-[冷恢复性能审查](docs/development/blueprint-cold-open-performance.md)。候选的提速和
-物理资源变化尚待对应提交的 CI 实测；基线通过不代替候选验收。
+效率分支 `perf/cold-open-600-800-20261104` 的 `8790c6a` 已完成同提交的完整冷开门、
+228 项 Native 回归、16 项真实 Chrome 测试与 wasm 检查，见
+[性能基线 CI](https://github.com/wxohyer/cell/actions/runs/41825254361)。同输入四次中位数
+对照中，600／800 最终冷开耗时分别下降 23.4%／25.2%，CPU 时间下降约 25%；
+峰值 RSS 没有普遍下降。实现、复跑命令和测量范围见
+[冷恢复性能审查](docs/development/blueprint-cold-open-performance.md)。
+
+`refactor/cold-open-memory-20261104` 以 `8790c6a` 为固定基线，整理读取和账本的重复
+实现，将 StateRoot 验证独立成模块，并缩短冷恢复临时数据的存活范围。改动边界及
+峰值内存验收见[冷恢复代码整理与内存优化](docs/development/blueprint-cold-open-refactor.md)。
+该分支的正确性和内存收益由其自身提交的 CI 证明，不能继承基线的通过结论。
 下面的阶段记录保留各自当时的范围。
 
 当前分支的正式Provider默认使用reference项目格式，正常项目能力正在按

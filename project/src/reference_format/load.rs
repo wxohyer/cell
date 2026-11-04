@@ -499,11 +499,9 @@ impl<S: AsyncStorage> Images<'_, S> {
         b: &mut Budget,
     ) -> Result<Vec<u8>> {
         b.work((std::mem::size_of::<SavedCanonicalHandoff>() + 128) as u64)?;
-        let levels =
-            u64::from(usize::BITS - self.resolved.len().max(1).leading_zeros()) + 2;
+        let levels = u64::from(usize::BITS - self.resolved.len().max(1).leading_zeros()) + 2;
         b.work(
-            levels
-                * (std::mem::size_of::<ImageId>() + std::mem::size_of::<ResolvedImage>()) as u64,
+            levels * (std::mem::size_of::<ImageId>() + std::mem::size_of::<ResolvedImage>()) as u64,
         )?;
         let adapter = runtime::adapter(self.state, exact.record.owner, self.domains)?;
         require(

@@ -131,14 +131,19 @@ fn saved_canonical_handoff_rechecks_opt_in_and_profile_after_saved_content_read(
                     fault,
                 }),
             );
-            let error = open(&fs, true).await.err().expect("revoked handoff must fail");
+            let error = open(&fs, true)
+                .await
+                .err()
+                .expect("revoked handoff must fail");
             assert!(fs.fired.load(Ordering::SeqCst));
             let ProjectResourceSessionError::Command(command) = &error else {
                 panic!("expected current handoff admission failure: {error:?}");
             };
             assert!(command.message.contains(Phase::Acted.prefix()), "{error:?}");
             assert!(
-                command.message.contains("Saved canonical current reuse rules changed"),
+                command
+                    .message
+                    .contains("Saved canonical current reuse rules changed"),
                 "the post-read handoff guard itself must reject {fault:?}: {error:?}"
             );
             let reads = fs.reads.lock().unwrap();

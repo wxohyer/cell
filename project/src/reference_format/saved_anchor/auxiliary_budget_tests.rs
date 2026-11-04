@@ -344,7 +344,10 @@ fn empty_auxiliary_explicit_none_preserves_prepare_and_only_unused_document_resi
         }
     );
     assert_eq!(after.resident, document_peak(&document));
-    assert_eq!(initial.resident - after.resident, 23 + 4096 + ENVIRONMENT.resident);
+    assert_eq!(
+        initial.resident - after.resident,
+        23 + 4096 + ENVIRONMENT.resident
+    );
     assert_eq!(probe.calls.prepare.load(Ordering::SeqCst), 1);
     assert_eq!(probe.calls.begin.load(Ordering::SeqCst), 1);
     assert_eq!(probe.calls.eligibility.load(Ordering::SeqCst), 2);
@@ -377,16 +380,26 @@ fn empty_auxiliary_default_adapter_keeps_full_resident_for_none_and_some() {
 fn empty_auxiliary_opt_in_some_or_error_consumes_full_document_reservation() {
     let f = Fixture::new();
     let document = b"{}";
-    for mode in [Mode::Some, Mode::BeginError, Mode::FinishError, Mode::PrepareError] {
+    for mode in [
+        Mode::Some,
+        Mode::BeginError,
+        Mode::FinishError,
+        Mode::PrepareError,
+    ] {
         let mut probe = Probe::new(&f, document, 0, mode);
         probe.exact_environment = true;
         let needed = empty_allowance(document);
         let mut budget = limited(needed);
-        let error = f.run(document, &[], &Opted(&probe), &mut budget).unwrap_err();
+        let error = f
+            .run(document, &[], &Opted(&probe), &mut budget)
+            .unwrap_err();
         assert_eq!(error.code, ProjectErrorCode::InvalidRequest);
         assert_eq!(spent(needed, budget.remaining_allowance()), needed);
         assert_eq!(probe.calls.prepare.load(Ordering::SeqCst), 1);
-        assert_eq!(probe.calls.begin.load(Ordering::SeqCst), usize::from(mode != Mode::PrepareError));
+        assert_eq!(
+            probe.calls.begin.load(Ordering::SeqCst),
+            usize::from(mode != Mode::PrepareError)
+        );
         let some = usize::from(matches!(mode, Mode::Some | Mode::FinishError));
         assert_eq!(probe.calls.finish.load(Ordering::SeqCst), some);
         assert_eq!(probe.calls.drop_validator.load(Ordering::SeqCst), some);
@@ -402,7 +415,9 @@ fn empty_auxiliary_opt_in_change_cannot_return_unused_document_reservation() {
     probe.change_eligibility = true;
     let needed = empty_allowance(document);
     let mut budget = limited(needed);
-    let error = f.run(document, &[], &Opted(&probe), &mut budget).unwrap_err();
+    let error = f
+        .run(document, &[], &Opted(&probe), &mut budget)
+        .unwrap_err();
     assert_eq!(error.code, ProjectErrorCode::InvalidRequest);
     assert!(error.message.contains("opt-in changed"));
     assert_eq!(spent(needed, budget.remaining_allowance()), needed);
@@ -418,7 +433,8 @@ fn empty_auxiliary_short_axes_match_legacy_before_begin() {
     for phase in 0..3 {
         for axis in 0..3 {
             let mut allowance = empty_allowance(document);
-            let environment_axis = [ENVIRONMENT.work, ENVIRONMENT.stage, ENVIRONMENT.resident][axis];
+            let environment_axis =
+                [ENVIRONMENT.work, ENVIRONMENT.stage, ENVIRONMENT.resident][axis];
             let limit = match phase {
                 0 => peak - 1,
                 1 => peak + 4096 - 1,
@@ -439,7 +455,10 @@ fn empty_auxiliary_short_axes_match_legacy_before_begin() {
                 let error = f.run(document, &[], adapter, &mut budget).unwrap_err();
                 assert_eq!(error.code, ProjectErrorCode::BudgetExceeded);
                 assert_eq!(probe.calls.begin.load(Ordering::SeqCst), 0);
-                assert_eq!(probe.calls.prepare.load(Ordering::SeqCst), usize::from(phase == 2));
+                assert_eq!(
+                    probe.calls.prepare.load(Ordering::SeqCst),
+                    usize::from(phase == 2)
+                );
                 costs.push(spent(allowance, budget.remaining_allowance()));
             }
             assert_eq!(costs[0], costs[1], "phase={phase} axis={axis}");
@@ -503,7 +522,10 @@ fn nonempty_auxiliary_opt_in_preserves_raw_blob_validation_and_finish() {
         .write_atomic(&path, b"payloae", &OperationContext::default())
         .unwrap();
     let probe = Probe::new(&f, document, 1, Mode::Some);
-    assert!(f.run(document, &auxiliary, &Opted(&probe), &mut Budget::cold()).is_err());
+    assert!(
+        f.run(document, &auxiliary, &Opted(&probe), &mut Budget::cold())
+            .is_err()
+    );
     assert_eq!(probe.calls.begin.load(Ordering::SeqCst), 1);
     assert_eq!(probe.calls.validate.load(Ordering::SeqCst), 0);
     assert_eq!(probe.calls.push.load(Ordering::SeqCst), 0);

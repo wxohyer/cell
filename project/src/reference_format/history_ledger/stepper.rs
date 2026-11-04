@@ -364,13 +364,14 @@ impl HistoryLedgerStepper {
             u64::try_from(Map::fact_retained_upper(&fact) * 3)
                 .map_err(|_| budget("history fact retained overflow"))?,
         )?;
-        let mut value = old.clone().unwrap_or(Value {
-            fact: Arc::new(fact.clone()),
-            full: 0,
-            shallow: 0,
-            baseline: 0,
-        });
-        value.fact = Arc::new(fact);
+        // Match synchronous define: retain one fact carrier, preserving the
+        // original admission and reachability counts without a discarded Arc.
+        let value = Value {
+            fact: Arc::new(fact),
+            full: old.as_ref().map_or(0, |value| value.full),
+            shallow: old.as_ref().map_or(0, |value| value.shallow),
+            baseline: old.as_ref().map_or(0, |value| value.baseline),
+        };
         self.next.set(key, value.clone(), b)?;
         self.next.project = Some(self.project);
         if rebind {

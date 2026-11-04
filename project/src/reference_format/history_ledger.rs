@@ -171,13 +171,15 @@ impl HistoryLedger {
             "history ledger fact cache / NeedsCold",
         )?;
         b.stage((2 * std::mem::size_of::<Fact>()) as u64)?;
-        let mut value = old.clone().unwrap_or(Value {
-            fact: Arc::new(fact.clone()),
-            full: 0,
-            shallow: 0,
-            baseline: 0,
-        });
-        value.fact = Arc::new(fact);
+        // Only the accepted fact needs an owning carrier. Eager unwrap_or
+        // constructed another Arc even when old existed, then replaced it.
+        // Preserve the original reservation and all three reachability counts.
+        let value = Value {
+            fact: Arc::new(fact),
+            full: old.as_ref().map_or(0, |value| value.full),
+            shallow: old.as_ref().map_or(0, |value| value.shallow),
+            baseline: old.as_ref().map_or(0, |value| value.baseline),
+        };
         self.set(key, value.clone(), b)?;
         if old.as_ref().is_some_and(|v| v.full > 0) {
             // One positive-reachability edge per parent, irrespective of how
@@ -324,6 +326,21 @@ impl HistoryLedger {
 
 impl ObjectBatch {
     pub(crate) fn ledger_plan(&self, b: &mut Budget) -> Result<Vec<(Key, Fact)>> {
+        self.reserve_ledger_plan(b)?;
+        Ok(self.ledger_facts.clone())
+    }
+    /// Synchronous consumers can visit the same immutable facts in their
+    /// original order without cloning the whole Vec. Each yielded Fact keeps
+    /// its own Arc edge handle; the batch remains available for closure checks.
+    /// Resumable jobs continue to use the owning ledger_plan above.
+    pub(crate) fn borrowed_ledger_plan<'a>(
+        &'a self,
+        b: &mut Budget,
+    ) -> Result<std::iter::Cloned<std::slice::Iter<'a, (Key, Fact)>>> {
+        self.reserve_ledger_plan(b)?;
+        Ok(self.ledger_facts.iter().cloned())
+    }
+    fn reserve_ledger_plan(&self, b: &mut Budget) -> Result<()> {
         let count =
             u64::try_from(self.ledger_facts.len()).map_err(|_| budget("ledger fact count"))?;
         require(count <= 1_000_000, "ledger fact occurrence bound")?;
@@ -333,7 +350,7 @@ impl ObjectBatch {
                 .checked_mul(std::mem::size_of::<(Key, Fact)>() as u64)
                 .ok_or_else(|| budget("ledger fact staging"))?,
         )?;
-        Ok(self.ledger_facts.clone())
+        Ok(())
     }
     pub(crate) fn ledger_leaf(&mut self, reference: &ObjectRef) {
         self.ledger_facts
@@ -809,6 +826,9 @@ impl ObjectBatch {
 mod stepper_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod allocation_tests;
 
 #[cfg(all(test, not(target_arch = "wasm32"), feature = "memory-first-authoring"))]
 mod real_catalog_tests;

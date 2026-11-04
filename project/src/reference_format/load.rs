@@ -2692,7 +2692,7 @@ async fn state_with_prior<S: AsyncStorage>(
         .unwrap_or(&empty_history)
         .transition(
             project,
-            images.ledger.ledger_plan(b)?,
+            images.ledger.borrowed_ledger_plan(b)?,
             root.history.clone(),
             &history_baseline.values().cloned().collect::<Vec<_>>(),
             b,

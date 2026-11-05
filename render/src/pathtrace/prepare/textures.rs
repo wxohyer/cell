@@ -4,6 +4,14 @@ use super::*;
 
 pub(super) type TextureKey = (usize, u8, bool);
 
+pub(super) fn purpose(usage: usize) -> u8 {
+    match usage {
+        0 | 3 | 5 => 0,
+        2 => 1,
+        _ => 2,
+    }
+}
+
 /// Runtime-only layout and eligibility, shared by every binding of this cached
 /// purpose/chain. It does not attest how authored mip levels were generated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,13 +30,52 @@ pub(super) fn key(
     // Normal and linear data remain distinct even where this box kernel coincides.
     (
         binding.texture,
-        match usage {
-            0 | 3 | 5 => 0,
-            2 => 1,
-            _ => 2,
-        },
+        purpose(usage),
         texture.mips.len() == 1 && binding.sampler.mip.is_some(),
     )
+}
+
+pub(super) fn decode(rgba: &[u8; 4], purpose: u8) -> [f32; 4] {
+    let mut value = std::array::from_fn(|k| rgba[k] as f32 / 255.);
+    if purpose == 0 {
+        for v in &mut value[..3] {
+            *v = if *v <= 0.04045 {
+                *v / 12.92
+            } else {
+                ((*v + 0.055) / 1.055).powf(2.4)
+            };
+        }
+    }
+    value
+}
+
+pub(super) fn box_interval(source: u32, target: u32, index: u32) -> [f64; 2] {
+    [
+        index as f64 * source as f64 / target as f64,
+        (index + 1) as f64 * source as f64 / target as f64,
+    ]
+}
+
+/// 同一面积核用于正式 float mip 与预览行缓存；每一级仍先舍入为 f32。
+pub(super) fn area_box(
+    [xa, xb]: [f64; 2],
+    [ya, yb]: [f64; 2],
+    source: impl Fn(u32, u32) -> [f32; 4],
+) -> [f32; 4] {
+    let mut sum = [0f64; 4];
+    for sy in ya.floor() as u32..yb.ceil() as u32 {
+        for sx in xa.floor() as u32..xb.ceil() as u32 {
+            let weight = (yb.min((sy + 1) as f64) - ya.max(sy as f64))
+                * (xb.min((sx + 1) as f64) - xa.max(sx as f64));
+            let value = source(sx, sy);
+            for k in 0..4 {
+                sum[k] += value[k] as f64 * weight;
+            }
+        }
+    }
+    let area = (xb - xa) * (yb - ya);
+    // Affine encoding preserves the signed normal mean, including its length.
+    sum.map(|v| (v / area) as f32)
 }
 
 pub(super) fn dimensions(
@@ -104,7 +151,7 @@ pub(super) fn append(
             if i % 4096 == 0 {
                 check()?;
             }
-            let mut value = std::array::from_fn(|k| rgba[k] as f32 / 255.);
+            let value = decode(rgba, purpose);
             if normal_aa_certified {
                 let squared_length = value[..3]
                     .iter()
@@ -112,15 +159,6 @@ pub(super) fn append(
                     .sum::<f64>();
                 normal_aa_certified =
                     rgba[2] >= 128 && (squared_length.sqrt() - 1.).abs() <= unit_tolerance;
-            }
-            if purpose == 0 {
-                for v in &mut value[..3] {
-                    *v = if *v <= 0.04045 {
-                        *v / 12.92
-                    } else {
-                        ((*v + 0.055) / 1.055).powf(2.4)
-                    };
-                }
             }
             texels.push(value);
         }
@@ -134,27 +172,13 @@ pub(super) fn append(
             let start = texels.len();
             for y in 0..next[1] {
                 check()?;
-                let ya = y as f64 * height as f64 / next[1] as f64;
-                let yb = (y + 1) as f64 * height as f64 / next[1] as f64;
+                let y_bounds = box_interval(height, next[1], y);
                 for x in 0..next[0] {
-                    let xa = x as f64 * width as f64 / next[0] as f64;
-                    let xb = (x + 1) as f64 * width as f64 / next[0] as f64;
-                    let mut sum = [0f64; 4];
-                    for sy in ya.floor() as u32..yb.ceil() as u32 {
-                        for sx in xa.floor() as u32..xb.ceil() as u32 {
-                            let weight = (yb.min((sy + 1) as f64) - ya.max(sy as f64))
-                                * (xb.min((sx + 1) as f64) - xa.max(sx as f64));
-                            let source =
-                                texels[previous + sy as usize * width as usize + sx as usize];
-                            for k in 0..4 {
-                                sum[k] += source[k] as f64 * weight;
-                            }
-                        }
-                    }
-                    let area = (xb - xa) * (yb - ya);
-                    // Affine encoding of signed normal vectors commutes with this mean.
-                    // Retain vector length; the surface normal is normalized on consumption.
-                    texels.push(sum.map(|v| (v / area) as f32));
+                    let x_bounds = box_interval(width, next[0], x);
+                    let value = area_box(x_bounds, y_bounds, |sx, sy| {
+                        texels[previous + sy as usize * width as usize + sx as usize]
+                    });
+                    texels.push(value);
                 }
             }
             previous = start;

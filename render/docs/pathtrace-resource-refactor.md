@@ -108,3 +108,20 @@ Resolve 仍先插值 receiver 统计量，再计算遮挡比值。Native 与 Web
 新增 ABI/Naga 与实际 GPU pack 测试覆盖 32/96 字节分工、旧 epoch、零样本、receiver
 均值及完整原始像素不变；已有 Job 测试更新了降噪上传额度和发布计数。静态检查通过，
 Rust、GPU、WebAssembly 验证等待本阶段 CI；未填写未测的速度或实际显存改善。
+
+## P02：每轮 GPU 校验摘要
+
+严格校验材质每个完整 sweep 仍须通过验证才能发布或继续采样。没有图像消费者的中间轮
+改为回读 32 字节摘要，包含已检查像素数、最小/最大 SPP、invalid 总数、诊断位、数值
+错误位和首个坏像素位置。64 线程组内先归约，再合并全局整数原子量；保持原设备能力门。
+校验覆盖实际 epoch、SPP、radiance/compensation 有限性、guide 和 receiver 的原范围及容差。
+
+凭据只能由真实已映射 ticket 生成，仍核对 owner、epoch、mutation、尺寸和当前配置。
+摘要不构造 `TraceImage`、不调用图像准入/冻结、不增加 `snapshot_serial`。首次、每 64 SPP、
+最终输出和显式请求仍生成完整快照；取消、reset、旧 owner 和失败提交沿既有失效路径处理。
+完整快照的验证也拒绝非有限 radiance，使两条发布校验路径一致。
+
+新增生产 kernel 坏值注入测试与 65 SPP Job 生命周期测试，检查 3 次完整快照、62 次摘要、
+摘要在途的显式快照、取消和重置。既有 R1 测试改为分别核对 sweep 与快照数量，未放宽
+R1 允许的 SPP/材质资格。Native/Web pipeline 准备都包含校验 shader，仍复用原缓存 entry。
+静态检查与实际 Rust/GPU 执行分开记录；当前 runner 尚未给出任何测试步骤执行证据。

@@ -34,6 +34,7 @@ pub(super) struct TracePipeline {
     pub pipeline: wgpu::ComputePipeline,
     pub pack_layout: wgpu::BindGroupLayout,
     pub pack_pipeline: wgpu::ComputePipeline,
+    pub validation_pipeline: wgpu::ComputePipeline,
 }
 pub(super) struct DisplayPipeline {
     pub shader: wgpu::ShaderModule,
@@ -68,11 +69,13 @@ fn key(family: u8, source: &str) -> PhysicalKey {
 }
 fn trace_key(family: u8, source: &str, advanced_surface: bool) -> PhysicalKey {
     let mut value = key(family, source);
-    // The prepared entry owns both pipelines; either shader must invalidate it.
+    // 固定 entry 同时拥有采样、展示与校验管线；任一源变化都必须失效。
     let mut digest = Sha256::new();
     digest.update((source.len() as u64).to_le_bytes());
     digest.update(source.as_bytes());
     digest.update(super::PRESENTATION_PACK_SOURCE.as_bytes());
+    digest.update((super::VALIDATION_SOURCE.len() as u64).to_le_bytes());
+    digest.update(super::VALIDATION_SOURCE.as_bytes());
     value.digest = digest.finalize().into();
     // The family retains the existing ABI/transport/entry identity. Capability
     // has its own byte so the same source never aliases distinct static constants.
@@ -184,12 +187,23 @@ impl PipelineCache {
                         compilation_options: Default::default(),
                         cache: None,
                     });
+                let validation_shader = validation_shader(device);
+                let validation_pipeline =
+                    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                        label: Some("raytrace validation"),
+                        layout: Some(&pack_pipeline_layout),
+                        module: &validation_shader,
+                        entry_point: Some("validate_main"),
+                        compilation_options: Default::default(),
+                        cache: None,
+                    });
                 Ok(PoolValue::with_owned_metadata_upper(
                     TracePipeline {
                         layout,
                         pipeline,
                         pack_layout,
                         pack_pipeline,
+                        validation_pipeline,
                     },
                     0,
                 ))
@@ -840,8 +854,35 @@ async fn compile_preparation_task(input: PreparationTask) {
                 })
                 .await;
             drop(pack_shader);
-            drop(pack_pipeline_layout);
             let pack_pipeline = match pack_result {
+                Ok(pipeline) => pipeline,
+                Err(error) => {
+                    let text = bounded_pipeline_error(&error);
+                    drop(creation);
+                    state.publish(PreparationStatus::Failed(text));
+                    return;
+                }
+            };
+            if !state.wanted() {
+                drop(creation);
+                state.publish(PreparationStatus::Unwanted);
+                return;
+            }
+            let validation_shader = validation_shader(domain.device());
+            let validation_result = domain
+                .device()
+                .create_compute_pipeline_async(&wgpu::ComputePipelineDescriptor {
+                    label: Some("raytrace validation"),
+                    layout: Some(&pack_pipeline_layout),
+                    module: &validation_shader,
+                    entry_point: Some("validate_main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
+                .await;
+            drop(validation_shader);
+            drop(pack_pipeline_layout);
+            let validation_pipeline = match validation_result {
                 Ok(pipeline) => pipeline,
                 Err(error) => {
                     let text = bounded_pipeline_error(&error);
@@ -856,6 +897,7 @@ async fn compile_preparation_task(input: PreparationTask) {
                     pipeline,
                     pack_layout,
                     pack_pipeline,
+                    validation_pipeline,
                 },
                 0,
             );
@@ -882,6 +924,12 @@ async fn compile_preparation_task(input: PreparationTask) {
             state.publish(PreparationStatus::Failed(text));
         }
     }
+}
+fn validation_shader(device: &wgpu::Device) -> wgpu::ShaderModule {
+    device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("raytrace validation"),
+        source: wgpu::ShaderSource::Wgsl(super::VALIDATION_SOURCE.into()),
+    })
 }
 pub(super) fn pack_pipeline_parts(
     device: &wgpu::Device,

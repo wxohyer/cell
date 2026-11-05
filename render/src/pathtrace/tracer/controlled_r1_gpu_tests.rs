@@ -275,8 +275,12 @@ fn controlled_multispp_keeps_each_verified_sweep_and_drains_cancelled_readback()
                     {
                         if let Some(tile) = batch.sampling_tile() {
                             assert_eq!((tile.start, tile.count), (0, 4096));
-                            // Each previous sweep must have been decoded and verified.
-                            assert_eq!(job.snapshot_serial, u64::from(samples));
+                            // 每轮仍须验证；只有首次和周期快照创建 CPU 图像。
+                            assert_eq!(job.completed_spp(), samples);
+                            assert_eq!(
+                                job.snapshot_serial,
+                                if samples == 0 { 0 } else { 1 + u64::from(samples / 64) }
+                            );
                             samples += 1;
                         }
                         let signals = budget.take_readback_signals();
@@ -297,7 +301,7 @@ fn controlled_multispp_keeps_each_verified_sweep_and_drains_cancelled_readback()
                 }
                 assert_eq!(
                     (samples, readbacks, job.snapshot_serial),
-                    (spp, spp, u64::from(spp))
+                    (spp, spp, 2)
                 );
                 assert!(!job.pending());
                 let image = job.image.as_ref().unwrap();
@@ -372,6 +376,12 @@ fn controlled_multispp_keeps_each_verified_sweep_and_drains_cancelled_readback()
             {
                 let signals = budget.take_readback_signals();
                 readbacks += u32::from(!signals.is_empty());
+                if readbacks == 2 {
+                    assert_eq!(
+                        batch.work_summary().readback.unwrap().raw_bytes,
+                        validation::SUMMARY_BYTES
+                    );
+                }
                 domain.submit_tracked(encoder.finish(), pins).unwrap();
                 domain
                     .queue()

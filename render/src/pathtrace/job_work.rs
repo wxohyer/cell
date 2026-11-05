@@ -1,8 +1,8 @@
 //! Fixed CPU observations from the existing encoder. No clocks or GPU wire data.
 use super::tracer::TraceTile;
 
-/// Identity of the one actual accumulation readback encoded in this batch.
-/// `raw_bytes` is the full raw Pixel buffer copy, before CPU normalization.
+/// Identity of the one actual readback encoded in this batch.
+/// `raw_bytes` counts copied bytes: raw Pixel data or a fixed validation summary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EncodedReadbackWork {
     pub ticket_generation: u64,
@@ -21,7 +21,7 @@ pub struct EncodedJobWork {
     pub sampling_tile: Option<TraceTile>,
     /// Actual copies of the immutable base scene, excluding uniforms and patches.
     pub scene_upload_bytes: u64,
-    /// Actual raw accumulation-to-presentation copies, excluding denoised uploads.
+    /// Actual packed presentation writes, excluding denoised uploads.
     pub publication_copy_bytes: u64,
     pub readback: Option<EncodedReadbackWork>,
     /// A refit, patch or denoise path was entered. Its actual work is not

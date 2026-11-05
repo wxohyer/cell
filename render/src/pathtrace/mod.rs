@@ -148,6 +148,7 @@ pub(super) const PRESENTATION_PACK_SOURCE: &str = concat!(
     include_str!("shaders/presentation.wgsl"),
     include_str!("shaders/presentation_pack.wgsl")
 );
+pub(super) const VALIDATION_SOURCE: &str = include_str!("shaders/validation.wgsl");
 pub(super) const RESOLVE_SOURCE: &str = concat!(
     include_str!("../shaders/display.wgsl"),
     include_str!("shaders/presentation.wgsl"),

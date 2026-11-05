@@ -17,6 +17,9 @@ use std::sync::{
 
 pub use super::job_work::{EncodedJobWork, EncodedReadbackWork};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod validation_tests;
+
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 const ENCODED: u8 = 1;
@@ -760,7 +763,9 @@ impl RenderJob {
             return self.snapshot_serial;
         }
         self.snapshot_requested = true;
-        self.snapshot_serial + 1 + u64::from(self.readback.is_some())
+        self.snapshot_serial
+            + 1
+            + u64::from(self.readback.as_ref().is_some_and(|t| !t.is_validation_summary()))
     }
     /// Progress is confirmed by the completion of a full-image GPU batch sequence.
     pub fn completed_spp(&self) -> u32 {
@@ -876,16 +881,19 @@ impl RenderJob {
             }
             let result = if self.reset_pending {
                 ticket.retire_without_decode().map(|_| None)
+            } else if ticket.is_validation_summary() {
+                ticket.poll_validation_summary(self.completed_sweeps)
+                    .map(|result| Some(result.map(|proof| (None, Some(proof)))))
             } else if ticket.requires_verified_sweep() {
                 ticket
                     .poll_verified_with_admission(self.completed_sweeps, &mut admit)
                     .map(|result| {
-                        Some(result.map(|(image, guard, proof)| (image, guard, Some(proof))))
+                        Some(result.map(|(image, guard, proof)| (Some((image, guard)), Some(proof))))
                     })
             } else {
                 ticket
                     .poll_with_admission(&mut admit)
-                    .map(|result| Some(result.map(|(image, guard)| (image, guard, None))))
+                    .map(|result| Some(result.map(|(image, guard)| (Some((image, guard)), None))))
             };
             let Some(result) = result else {
                 return Ok(changed);
@@ -893,14 +901,18 @@ impl RenderJob {
             self.readback = None;
             if !self.reset_pending {
                 let accepted = (|| {
-                    let (image, guard, proof) = result.expect("current-view readback")?;
+                    let (image, proof) = result.expect("current-view readback")?;
                     // The low-level opaque Job keeps its diagnostic-image API.
                     // Formal Hosts and tone mapping validate every image; only
                     // a Thin ticket grants the stronger publication proof here.
-                    if proof.is_some() {
-                        image.validate_diagnostics()?;
-                    }
-                    let frozen = freeze(image, guard)?;
+                    let frozen = if let Some((image, guard)) = image {
+                        if proof.is_some() {
+                            image.validate_diagnostics()?;
+                        }
+                        Some(freeze(image, guard)?)
+                    } else {
+                        None
+                    };
                     if let Some(proof) = proof {
                         self.tracer.accept_verified_sweep(proof)?;
                         if !self.presentation_enabled {
@@ -918,8 +930,11 @@ impl RenderJob {
                         return Err(error);
                     }
                 };
-                self.image = Some(image);
-                self.snapshot_serial += 1;
+                // 摘要只授予本轮发布资格，不创建假快照或消耗图像的 CPU 额度。
+                if let Some(image) = image {
+                    self.image = Some(image);
+                    self.snapshot_serial += 1;
+                }
                 changed = true;
             }
         }
@@ -1104,7 +1119,11 @@ impl RenderJob {
         } else if thin_readback
             || (!thin && self.snapshot_requested && !self.refit_snapshot_deferred)
         {
-            let ticket = self.tracer.encode_readback(encoder, pins, budget)?;
+            let ticket = if thin_readback && !self.snapshot_requested {
+                self.tracer.encode_validation_summary(encoder, pins, budget)?
+            } else {
+                self.tracer.encode_readback(encoder, pins, budget)?
+            };
             work.readback = Some(ticket.encoded_identity());
             self.readback = Some(ticket);
             self.snapshot_requested = false;
@@ -1142,7 +1161,6 @@ impl RenderJob {
                     if thin {
                         self.tracer
                             .request_sweep_validation(self.completed_sweeps + 1)?;
-                        self.snapshot_requested = true;
                     }
                     // Read back for initial diagnostics and export/final output, not every eight SPP.
                     if self.completed_sweeps == 0

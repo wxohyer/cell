@@ -23,6 +23,7 @@ use std::sync::{
 use wgpu::util::DeviceExt;
 mod cpu_metadata;
 mod diagnostics;
+mod validation;
 pub use diagnostics::TraceDiagnosticSummary;
 use diagnostics::{PublicationValidation, ReadbackOrigin, SnapshotStamp, VerifiedSweepProof};
 mod instance_refit;
@@ -537,6 +538,7 @@ pub struct ReadbackTicket {
     background_mode: u32,
     shadow_catcher: bool,
     validation_origin: Option<ReadbackOrigin>,
+    summary_spp: Option<u32>,
 }
 impl ReadbackTicket {
     /// Scalar identity of the real encoded copy. Mapping and acceptance are later events.
@@ -546,7 +548,11 @@ impl ReadbackTicket {
             epoch: self.epoch,
             width: self.width,
             height: self.height,
-            raw_bytes: self.width as u64 * self.height as u64 * std::mem::size_of::<Pixel>() as u64,
+            raw_bytes: if self.is_validation_summary() {
+                validation::SUMMARY_BYTES
+            } else {
+                self.width as u64 * self.height as u64 * std::mem::size_of::<Pixel>() as u64
+            },
             requires_verified_sweep: self.validation_origin.is_some(),
         }
     }
@@ -704,6 +710,9 @@ impl ReadbackTicket {
         let result = self.poll_with_admission(admit)?;
         Some(result.and_then(|(image, guard)| {
             image.validate_diagnostics()?;
+            if image.pixels.iter().flatten().any(|v| !v.is_finite()) {
+                return Err("Validated snapshot contains nonfinite radiance".into());
+            }
             if expected_spp == 0 || image.samples.iter().any(|spp| *spp != expected_spp) {
                 return Err("Thin readback is not the requested completed whole sweep".into());
             }
@@ -2912,6 +2921,7 @@ impl PathTracer {
             height: self.height,
             consumed: false,
             validation_origin,
+            summary_spp: None,
             generation: NEXT_READBACK.fetch_add(1, Ordering::Relaxed),
             epoch: self.epoch,
             debug_mode: self.configuration.map_or(0, |(_, s)| s.debug_mode),
@@ -2950,13 +2960,14 @@ fn allocate_buffer(
 mod diagnostic_settings_tests {
     use super::*;
     #[test]
-    fn production_trace_controlled_and_pack_share_actual96_pixel_layout() {
+    fn production_trace_controlled_pack_and_validation_share_actual96_pixel_layout() {
         for source in [
             super::super::INTEGRATOR_SOURCE,
             super::super::EXTENDED_INTEGRATOR_SOURCE,
             super::super::CONTROLLED_R1_COMPACT_SOURCE,
             super::super::CONTROLLED_R1_EXTENDED_SOURCE,
             super::super::PRESENTATION_PACK_SOURCE,
+            super::super::VALIDATION_SOURCE,
         ] {
             let module = wgpu::naga::front::wgsl::parse_str(source)
                 .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));

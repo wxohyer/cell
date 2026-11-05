@@ -840,6 +840,15 @@ pub trait ProjectDomainAdapter: Send + Sync {
     ) -> Result<Option<std::sync::Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
         Ok(None)
     }
+    /// 同次打开的不可变原字节；只允许共享所有权，不授予任何验证信用。
+    /// 默认仍调用原借用入口，既有 Adapter 无需实现这个可选优化。
+    fn open_working_state_shared(
+        &self,
+        asset: AssetId,
+        bytes: std::sync::Arc<Vec<u8>>,
+    ) -> Result<Option<std::sync::Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
+        self.open_working_state(asset, bytes.as_slice())
+    }
     /// Opt in only for an action creating a new local domain object. Allocation
     /// happens on Project's cloned generator during prepare, before publication.
     fn requires_local_identity_allocation(&self, _request: &SemanticActionRequest) -> bool {

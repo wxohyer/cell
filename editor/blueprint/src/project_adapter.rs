@@ -576,6 +576,22 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             environment,
         )
     }
+    fn open_working_state_shared(
+        &self,
+        asset: AssetId,
+        bytes: std::sync::Arc<Vec<u8>>,
+    ) -> Result<
+        Option<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>>,
+        ProjectCommandError,
+    > {
+        let environment = self.environment.require()?;
+        environment.require_record_construction_plan()?;
+        crate::program_adapter::incremental::open_program_shared_with_environment(
+            asset,
+            bytes,
+            environment,
+        )
+    }
     fn domain(&self) -> SemanticName {
         semantic_name(BLUEPRINT_SEMANTIC_DOMAIN)
     }

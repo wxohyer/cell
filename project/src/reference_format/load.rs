@@ -1035,6 +1035,9 @@ impl<S: AsyncStorage> Images<'_, S> {
                         self.resolved.insert(at, found);
                         break;
                     }
+                    // 只共享紧容量原文；额外容量的输入继续沿原拥有式路径。
+                    // 新 Arc 和完整 Body 壳在原作业中先付费，不借释放旧副本退费。
+                    reserve_shared_baseline(&bytes, b)?;
                     let (body_value, canonical_len) = crate::domain_preparation::with_open_budget(
                         adapter.as_ref(),
                         owner,
@@ -1057,21 +1060,13 @@ impl<S: AsyncStorage> Images<'_, S> {
                             // 完整 canonical 校验已经结束，先释放临时正文再分配 typed root。
                             // 原 Work／Stage／Resident 收费保留，不能把释放当作预算返还。
                             drop(canonical);
-                            let reducer = adapter
-                                .open_working_state(owner, &bytes)?
-                                .ok_or_else(|| invalid("persistent domain reducer missing"))?;
-                            require(
-                                reducer.schema() == image.codec.working_schema,
-                                "unsupported typed source topology",
+                            let (body, metrics) = open_verified_baseline(
+                                adapter.as_ref(),
+                                owner,
+                                bytes,
+                                &image.codec.working_schema,
                             )?;
-                            let metrics = reducer.preparation_metrics();
-                            Ok((
-                                (
-                                    ProjectDocumentBytes::with_baseline(reducer, bytes),
-                                    canonical_len,
-                                ),
-                                metrics,
-                            ))
+                            Ok(((body, canonical_len), metrics))
                         },
                     )?;
                     let opened_by = if self.index.is_some() && self.warm_images.is_none() {
@@ -1181,6 +1176,53 @@ impl<S: AsyncStorage> Images<'_, S> {
         Ok(result.clone())
     }
 }
+
+fn reserve_shared_baseline(bytes: &Vec<u8>, b: &mut Budget) -> Result<()> {
+    if bytes.capacity() == bytes.len() {
+        let metadata = ProjectDocumentBytes::shared_baseline_allocation_upper();
+        b.work(metadata)?;
+        b.stage(metadata)?;
+        b.resident(metadata)?;
+    }
+    Ok(())
+}
+
+/// 调用方已完成原文、完整 canonical digest 与 opening 准入；此处仅决定字节所有权。
+fn open_verified_baseline(
+    adapter: &dyn ProjectDomainAdapter,
+    owner: AssetId,
+    bytes: Vec<u8>,
+    schema: &str,
+) -> Result<(
+    ProjectDocumentBytes,
+    Option<crate::ProjectDomainPreparationMetrics>,
+)> {
+    let checked = |reducer: Option<Arc<dyn crate::ProjectDomainWorkingState>>| {
+        let reducer = reducer.ok_or_else(|| invalid("persistent domain reducer missing"))?;
+        require(
+            reducer.schema() == schema,
+            "unsupported typed source topology",
+        )?;
+        Ok::<_, crate::ProjectCommandError>(reducer)
+    };
+    if bytes.capacity() == bytes.len() {
+        let bytes = Arc::new(bytes);
+        let reducer = checked(adapter.open_working_state_shared(owner, bytes.clone())?)?;
+        let metrics = reducer.preparation_metrics();
+        Ok((
+            ProjectDocumentBytes::with_shared_baseline(reducer, bytes),
+            metrics,
+        ))
+    } else {
+        let reducer = checked(adapter.open_working_state(owner, &bytes)?)?;
+        let metrics = reducer.preparation_metrics();
+        Ok((ProjectDocumentBytes::with_baseline(reducer, bytes), metrics))
+    }
+}
+
+#[cfg(test)]
+#[path = "load_shared_bytes_tests.rs"]
+mod shared_bytes_tests;
 
 pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     storage: &S,

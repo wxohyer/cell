@@ -328,7 +328,7 @@ fn inverse_rejects_signed_zero_and_foreign_pins_without_partial_state() {
     )
     .unwrap();
     assert!(body.transition(&forged, false).is_err());
-    assert_eq!(body.encode(), state(&body).base.original);
+    assert_eq!(&body.encode(), state(&body).base.original.as_vec());
     assert!(
         super::super::embedded::validate_embedded_blueprint_delta(
             asset,

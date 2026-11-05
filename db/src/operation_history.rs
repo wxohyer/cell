@@ -653,6 +653,16 @@ impl<O> ChangeSet<O> {
         }
     }
 
+    /// 单操作历史无需为空 Vec 的第一次 push 保留额外槽位。
+    pub fn from_operation(id: ChangeSetId, label: impl Into<String>, operation: O) -> Self {
+        Self {
+            id,
+            label: label.into(),
+            merge_key: None,
+            operations: vec![operation],
+        }
+    }
+
     pub fn with_merge_key(mut self, merge_key: impl Into<String>) -> Self {
         self.merge_key = Some(merge_key.into());
         self
@@ -837,6 +847,44 @@ mod tests {
             } else {
                 false
             }
+        }
+    }
+
+    #[test]
+    fn single_operation_constructor_preserves_charge_and_reversible_history() {
+        let mut ids = SequenceIdGenerator::new(0x5c001);
+        let id = ids.generate();
+        let compact = ChangeSet::from_operation(id, "single", SetValue::new(1, 2));
+        let mut legacy = ChangeSet::new(id, "single");
+        legacy.push(SetValue::new(1, 2));
+        assert_eq!(compact.operations.len(), 1);
+        assert_eq!(compact.operations.capacity(), 1);
+        assert_eq!(legacy.operations.capacity(), 4);
+        assert_eq!(compact.id, legacy.id);
+        assert_eq!(compact.label, legacy.label);
+        assert_eq!(compact.merge_key, legacy.merge_key);
+        let charge = <ChangeSet<SetValue> as ReversibleOperation<i32>>::estimated_bytes(&compact);
+        assert_eq!(
+            charge,
+            <ChangeSet<SetValue> as ReversibleOperation<i32>>::estimated_bytes(&legacy)
+        );
+
+        for change in [compact, legacy] {
+            let mut rejected = change.clone();
+            let mut wrong_source = 9;
+            assert!(rejected.apply(&mut wrong_source).is_err());
+            assert_eq!(wrong_source, 9);
+
+            let mut target = 1;
+            let mut history = OperationHistory::default();
+            history.execute(&mut target, change).unwrap();
+            assert_eq!(target, 2);
+            assert_eq!(history.estimated_undo_bytes(), charge);
+            assert!(history.undo(&mut target).unwrap());
+            assert_eq!(target, 1);
+            assert!(history.redo(&mut target).unwrap());
+            assert_eq!(target, 2);
+            assert_eq!(history.estimated_undo_bytes(), charge);
         }
     }
 

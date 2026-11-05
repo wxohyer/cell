@@ -1527,7 +1527,7 @@ mod tests {
         Arc::new(Base {
             asset: ids.generate(),
             document: Document::Definition(definition),
-            original: Vec::new(),
+            original: super::super::OriginalBytes::Owned(Vec::new()),
             locations: BTreeMap::new(),
             initial_nodes: NodeTables::default(),
             initial_wires: None,

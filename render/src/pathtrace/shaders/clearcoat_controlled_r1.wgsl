@@ -152,7 +152,9 @@ fn controlled_r1_trace_main(@builtin(global_invocation_id) id:vec3<u32>) {
  solid_lane_index=id.x%64u;
  if id.x>=p.image.w {return;}
  let index=p.image.z+id.x;if index>=p.image.x*p.image.y {return;}
- var pixel=pixels[index];
+ // 与普通入口共用页内存储下标，采样仍使用全局 index。
+ let local_index=index-(p.sampling.w>>1u);
+ var pixel=pixels[local_index];
  if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));}
  if pixel.count.x>=16777216u {return;}
  let pixel_xy=vec2<u32>(index%p.image.x,index/p.image.x);
@@ -170,5 +172,5 @@ fn controlled_r1_trace_main(@builtin(global_invocation_id) id:vec3<u32>) {
  }else {
   pixel.count.w|=THIN_PATH_NUMERIC;pixel.count.z=min(pixel.count.z+1u,255u);
  }
- pixel.count.x++;pixels[index]=pixel;
+ pixel.count.x++;pixels[local_index]=pixel;
 }

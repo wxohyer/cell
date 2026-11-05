@@ -17,6 +17,8 @@ use std::sync::{
 
 pub use super::job_work::{EncodedJobWork, EncodedReadbackWork};
 
+type DecodedImage<G> = (TraceImage, G, Option<super::tracer::VerifiedSweepProof>);
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod validation_tests;
 
@@ -295,6 +297,7 @@ pub struct RenderJob {
     snapshot_requested: bool,
     pub snapshot_serial: u64,
     diagnostic_failed: bool,
+    submission_invalid: bool,
     // Last: keeps the original domain alive through receipt and tracer drops.
     static_profile: Option<Arc<StaticRecipeProfile>>,
 }
@@ -372,6 +375,7 @@ impl RenderJob {
             snapshot_requested: false,
             snapshot_serial: 0,
             diagnostic_failed: false,
+            submission_invalid: false,
             static_profile: None,
         }
     }
@@ -706,6 +710,7 @@ impl RenderJob {
             return;
         }
         self.diagnostic_failed = false;
+        self.submission_invalid = false;
         self.tracer.invalidate_verified_sweep();
         self.refit_request_generation = self
             .refit_request_generation
@@ -778,6 +783,7 @@ impl RenderJob {
     pub fn is_complete(&self) -> bool {
         !self.static_draining()
             && !self.diagnostic_failed
+            && !self.submission_invalid
             && (!self.tracer.requires_verified_sweeps()
                 || self
                     .tracer
@@ -791,24 +797,76 @@ impl RenderJob {
                 .is_some_and(|i| i.min_spp() >= self.target_spp)
     }
     pub fn pending(&self) -> bool {
-        !self.ready.load(Ordering::Acquire) || self.readback.is_some()
+        !self.ready.load(Ordering::Acquire)
+            || self.readback.as_ref().is_some_and(|ticket| {
+                self.reset_pending
+                    || self.diagnostic_failed
+                    || self.submission_invalid
+                    || self.static_draining()
+                    || !ticket.needs_snapshot_chunk()
+            })
     }
     pub fn active(&self) -> bool {
         !self.static_draining()
             && !self.diagnostic_failed
+            && !self.submission_invalid
             && !self.cancelled
             && !self.paused
             && !self.is_complete()
     }
     /// Retire completed receipts and apply coalesced view changes. Host polls the device first.
     pub fn retire_completed(&mut self) -> Result<bool, String> {
-        self.retire_completed_with_image_admission(|_| Ok(()), |image, ()| Ok(Arc::new(image)))
+        self.retire_completed_with_owned_image_admission(|_| Ok(()), |image, ()| Ok(Arc::new(image)))
     }
-    /// CPU admission precedes arrays; freeze/register succeeds before replacing
-    /// the current image. Failed admission/registration preserves the old owner.
+    /// 跨帧私有图像的已准入上界，供不使用 RAII 预算的 Host 纳入其存量统计。
+    pub fn pending_snapshot_cpu_bytes(&self) -> u64 {
+        self.readback
+            .as_ref()
+            .map_or(0, ReadbackTicket::retained_snapshot_bytes)
+    }
+    /// 单次小图的兼容入口，G 可借用调用者。超过 8 MiB 的分块快照须使用 owned 入口。
+    /// CPU 准入先于数组分配；freeze/register 成功前不替换当前图像。
     pub fn retire_completed_with_image_admission<G>(
         &mut self,
         mut admit: impl FnMut(usize) -> Result<G, String>,
+        freeze: impl FnMut(TraceImage, G) -> Result<Arc<TraceImage>, String>,
+    ) -> Result<bool, String> {
+        self.retire_completed_with_decoder(
+            |ticket, spp| {
+                if ticket.requires_verified_sweep() {
+                    ticket.poll_verified_with_admission(spp, &mut admit)
+                        .map(|result| result.map(|(image, guard, proof)| (image, guard, Some(proof))))
+                } else {
+                    ticket.poll_with_admission(&mut admit)
+                        .map(|result| result.map(|(image, guard)| (image, guard, None)))
+                }
+            },
+            freeze,
+        )
+    }
+    /// 大图的准入凭据与私有解码数组跨帧共存，完整后才交给原 freeze 消费。
+    /// G 的类型在一次快照中保持不变；闭包仍可借用当前 Host 状态。
+    pub fn retire_completed_with_owned_image_admission<G: Send + Sync + 'static>(
+        &mut self,
+        mut admit: impl FnMut(usize) -> Result<G, String>,
+        freeze: impl FnMut(TraceImage, G) -> Result<Arc<TraceImage>, String>,
+    ) -> Result<bool, String> {
+        self.retire_completed_with_decoder(
+            |ticket, spp| {
+                if ticket.requires_verified_sweep() {
+                    ticket.poll_verified_owned_with_admission(spp, &mut admit)
+                        .map(|result| result.map(|(image, guard, proof)| (image, guard, Some(proof))))
+                } else {
+                    ticket.poll_owned_with_admission(&mut admit)
+                        .map(|result| result.map(|(image, guard)| (image, guard, None)))
+                }
+            },
+            freeze,
+        )
+    }
+    fn retire_completed_with_decoder<G>(
+        &mut self,
+        mut decode: impl FnMut(&mut ReadbackTicket, u32) -> Option<Result<DecodedImage<G>, String>>,
         mut freeze: impl FnMut(TraceImage, G) -> Result<Arc<TraceImage>, String>,
     ) -> Result<bool, String> {
         if self
@@ -831,7 +889,7 @@ impl RenderJob {
         if self.static_draining() {
             return self.retire_static_drain();
         }
-        if self.diagnostic_failed {
+        if self.diagnostic_failed || self.submission_invalid {
             // Dynamic cancellation must also retire the publication copy. The
             // static branch above deliberately never accesses a replaceable tracer.
             let publication_retired = self.tracer.retire_cancelled_publication();
@@ -884,19 +942,13 @@ impl RenderJob {
             } else if ticket.is_validation_summary() {
                 ticket.poll_validation_summary(self.completed_sweeps)
                     .map(|result| Some(result.map(|proof| (None, Some(proof)))))
-            } else if ticket.requires_verified_sweep() {
-                ticket
-                    .poll_verified_with_admission(self.completed_sweeps, &mut admit)
-                    .map(|result| {
-                        Some(result.map(|(image, guard, proof)| (Some((image, guard)), Some(proof))))
-                    })
             } else {
-                ticket
-                    .poll_with_admission(&mut admit)
-                    .map(|result| Some(result.map(|(image, guard)| (Some((image, guard)), None))))
+                decode(ticket, self.completed_sweeps).map(|result| {
+                    Some(result.map(|(image, guard, proof)| (Some((image, guard)), proof)))
+                })
             };
             let Some(result) = result else {
-                return Ok(changed);
+                return Ok(changed || ticket.needs_snapshot_chunk());
             };
             self.readback = None;
             if !self.reset_pending {
@@ -906,9 +958,6 @@ impl RenderJob {
                     // Formal Hosts and tone mapping validate every image; only
                     // a Thin ticket grants the stronger publication proof here.
                     let frozen = if let Some((image, guard)) = image {
-                        if proof.is_some() {
-                            image.validate_diagnostics()?;
-                        }
                         Some(freeze(image, guard)?)
                     } else {
                         None
@@ -974,8 +1023,14 @@ impl RenderJob {
     }
 
     pub fn needs_encode(&self) -> bool {
-        if self.diagnostic_failed || self.static_draining() {
+        if self.diagnostic_failed || self.submission_invalid || self.static_draining() {
             return false;
+        }
+        if let Some(ticket) = &self.readback {
+            return self.domain.budget().is_valid()
+                && self.ready.load(Ordering::Acquire)
+                && !self.reset_pending
+                && ticket.needs_snapshot_chunk();
         }
         if self.tracer.requires_verified_sweeps() {
             if self.pending() || self.reset_pending || self.cancelled {
@@ -1036,7 +1091,7 @@ impl RenderJob {
         budget: &mut FrameResourceBudget,
         admit: impl FnOnce(usize) -> Result<G, String>,
     ) -> Result<Option<EncodedJobBatch>, String> {
-        if self.diagnostic_failed {
+        if self.diagnostic_failed || self.submission_invalid {
             return Ok(None);
         }
         if self
@@ -1051,8 +1106,20 @@ impl RenderJob {
             profile.validate_frame(budget)?;
         }
         self.tracer.validate_requested_settings(self.settings)?;
-        if !self.ready.load(Ordering::Acquire) || self.readback.is_some() || self.reset_pending {
+        if !self.ready.load(Ordering::Acquire) || self.reset_pending {
             return Ok(None);
+        }
+        if let Some(ticket) = &mut self.readback {
+            if !ticket.needs_snapshot_chunk() {
+                return Ok(None);
+            }
+            self.tracer
+                .encode_snapshot_chunk(ticket, encoder, pins, budget)?;
+            let work = EncodedJobWork {
+                readback: Some(ticket.encoded_identity()),
+                ..Default::default()
+            };
+            return Ok(Some(self.record_batch(None, work)));
         }
         let thin = self.tracer.requires_verified_sweeps();
         if thin && self.cancelled {
@@ -1122,7 +1189,7 @@ impl RenderJob {
             let ticket = if thin_readback && !self.snapshot_requested {
                 self.tracer.encode_validation_summary(encoder, pins, budget)?
             } else {
-                self.tracer.encode_readback(encoder, pins, budget)?
+                self.tracer.encode_job_readback(encoder, pins, budget)?
             };
             work.readback = Some(ticket.encoded_identity());
             self.readback = Some(ticket);
@@ -1176,16 +1243,19 @@ impl RenderJob {
                 });
             }
         }
+        Ok(Some(self.record_batch(commit, work)))
+    }
+    fn record_batch(&mut self, commit: Option<BatchCommit>, work: EncodedJobWork) -> EncodedJobBatch {
         self.ready.store(false, Ordering::Release);
         self.pending_commit = commit;
         let outcome = Arc::new(AtomicU8::new(ENCODED));
         self.batch_outcome = Some(outcome.clone());
-        Ok(Some(EncodedJobBatch {
+        EncodedJobBatch {
             ready: self.ready.clone(),
             outcome,
             wake: self.wake.clone(),
             work,
-        }))
+        }
     }
 
     pub fn waker(&self) -> Option<Wake> {
@@ -1193,8 +1263,11 @@ impl RenderJob {
     }
     /// An unsuccessful/unknown submission must not be retried as a fresh sample batch.
     pub fn submission_failed(&mut self) {
+        self.submission_invalid = true;
         if let Some(p) = &self.static_profile {
             p.drain();
+        } else {
+            self.tracer.discard_pending_publication();
         }
         if self.tracer.requires_verified_sweeps() {
             self.fail_diagnostics();

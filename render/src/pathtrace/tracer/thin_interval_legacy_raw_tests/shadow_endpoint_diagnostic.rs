@@ -561,7 +561,7 @@ fn actual_legacy_visibility_clones_and_bounded_endpoint_events() {
             let actual = raw(
                 domain.device(),
                 domain.queue(),
-                &tracer.accumulation.buffer,
+                tracer.accumulation.single_buffer(),
                 &path,
                 &format!("{prefix}-actual-current"),
             )

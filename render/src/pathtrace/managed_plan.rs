@@ -194,6 +194,7 @@ impl RendererManagedPlan {
             tracer.scene_buffer_heap_bytes,
             tracer.empty_material_patch_tree_upper_bytes,
             tracer.scene_use_arc_bytes,
+            tracer.snapshot_lock_arc_bytes,
             registry.domain_arc_allocation_bytes,
             registry.instance_arc_allocation_bytes,
             registry.device_arc_allocation_bytes,
@@ -220,6 +221,8 @@ impl RendererManagedPlan {
             tracer.readback_map_callback_box_bytes,
             tracer.readback_scene_use_callback_box_bytes,
             frame.readback_vec_heap_bytes,
+            frame.registered_signal_arc_bytes,
+            // 续块创建新帧 signal 时，ticket 尚持有上一块已完成的 signal。
             frame.registered_signal_arc_bytes,
             // Includes FrameSubmission inline. Ledger Arc referent is already
             // in the ledger subtotal. Moving signals Vec creates no second heap.

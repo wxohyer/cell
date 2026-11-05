@@ -14,9 +14,11 @@ struct Parameters {
 
 @compute @workgroup_size(64)
 fn pack_main(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
-    let index = id.y * groups.x * 64u + id.x;
-    if index >= params.image.x * params.image.y { return; }
-    let pixel = accumulation[index];
+    let local_index = id.y * groups.x * 64u + id.x;
+    // sampling.w 低位保留原标志，高位给出当前累积页的全局起点。
+    let index = (params.sampling.w >> 1u) + local_index;
+    if local_index >= arrayLength(&accumulation) || index >= params.image.x * params.image.y { return; }
+    let pixel = accumulation[local_index];
     var packed = PresentationPixel(vec4<f32>(0.0), vec4<f32>(0.0));
     if pixel.count.x > 0u && pixel.count.y == params.state.x {
         packed.mean = pixel.sum / f32(pixel.count.x);

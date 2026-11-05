@@ -508,7 +508,7 @@ fn actual_mesh_catcher_seed_corpus_logs_blocked_samples_without_changing_canonic
             let actual = raw(
                 domain.device(),
                 domain.queue(),
-                &tracer.accumulation.buffer,
+                tracer.accumulation.single_buffer(),
                 &path,
                 &format!("{prefix}-actual-current"),
             )
@@ -745,7 +745,7 @@ fn actual_corrected_mesh_catcher_all_original_seeds_and_abis_keep_zero_blocked_a
             let actual = raw(
                 domain.device(),
                 domain.queue(),
-                &tracer.accumulation.buffer,
+                tracer.accumulation.single_buffer(),
                 &path,
                 &format!("{prefix}-actual-current"),
             )

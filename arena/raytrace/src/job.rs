@@ -139,7 +139,7 @@ impl RenderJob {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let prior_snapshot = self.diagnostics.as_ref().map(|_| self.core.snapshot_serial);
-        let changed = self.core.retire_completed_with_image_admission(
+        let changed = self.core.retire_completed_with_owned_image_admission(
             |bytes| {
                 crate::cpu_budget::host_cpu_budget()
                     .reserve(crate::cpu_resources::add(

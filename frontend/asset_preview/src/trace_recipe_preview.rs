@@ -446,7 +446,7 @@ impl TraceRecipePreview {
     }
     /// Host 已轮询现有设备；闭包必须在回读数组分配前，
     /// 将其准入/登记到同一个来源与旧新任务 CPU 账本。
-    pub fn retire_with_image_admission<G>(
+    pub fn retire_with_image_admission<G: Send + Sync + 'static>(
         &mut self,
         mut admit: impl FnMut(usize) -> Result<G, String>,
         mut freeze: impl FnMut(TraceImage, G) -> Result<Arc<TraceImage>, String>,
@@ -467,7 +467,7 @@ impl TraceRecipePreview {
         }
         if let Some(old) = &mut self.retiring {
             // reset_pending 丢弃旧 map，不调用任何一个分配闭包。
-            match old.job.retire_completed_with_image_admission(
+            match old.job.retire_completed_with_owned_image_admission(
                 |_| Err::<(), _>("retired Trace cannot allocate an image".into()),
                 |_, ()| Err("retired Trace cannot publish an image".into()),
             ) {
@@ -508,9 +508,11 @@ impl TraceRecipePreview {
         if let Some(active) = &mut self.active {
             match active
                 .job
-                .retire_completed_with_image_admission(&mut admit, |image, guard| {
-                    image.validate_diagnostics()?;
-                    freeze(image, guard)
+                .retire_completed_with_owned_image_admission(&mut admit, |image, guard| {
+                    // 验证失败时也先释放图像数组，再归还它的准入凭据。
+                    let admitted = (image, guard);
+                    admitted.0.validate_diagnostics()?;
+                    freeze(admitted.0, admitted.1)
                 }) {
                 Ok(value) => changed |= value,
                 Err(error) => {
@@ -697,6 +699,11 @@ impl TraceRecipePreview {
     pub fn last_encode_had_batch(&self) -> bool {
         self.last_encoded_batch
     }
+    pub(crate) fn has_admitted_snapshot(&self) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.job.pending_snapshot_cpu_bytes() != 0)
+    }
     pub fn retained_image_cpu_bytes(&self) -> Result<u64, String> {
         let a = self.active.as_ref().and_then(|a| a.job.image.as_ref());
         let b = self.retiring.as_ref().and_then(|a| a.job.image.as_ref());
@@ -709,6 +716,12 @@ impl TraceRecipePreview {
                 .checked_add(image.retained_layout_bytes()? as u64)
                 .and_then(|n| n.checked_add(4 * std::mem::size_of::<usize>() as u64))
                 .ok_or("Trace CPU image residency overflow")?;
+        }
+        // 数值型 admission 不是 RAII 预留，跨帧私有数组也必须进入 Host 的存量账本。
+        for active in self.active.iter().chain(self.retiring.iter()) {
+            total = total
+                .checked_add(active.job.pending_snapshot_cpu_bytes())
+                .ok_or("Trace pending snapshot residency overflow")?;
         }
         Ok(total)
     }

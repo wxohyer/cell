@@ -154,16 +154,28 @@ fn presentation32_pack_filters_epochs_and_leaves_all96_raw_bytes_unchanged() {
     let mut params = TraceUniform::zeroed();
     params.image = [2, 2, 0, 4];
     params.state[0] = 7;
-    let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("pack regression parameters"),
-        contents: bytemuck::bytes_of(&params),
-        usage: wgpu::BufferUsages::UNIFORM,
-    });
-    let input = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("pack regression Pixel96"),
-        contents: bytemuck::cast_slice(&pixels),
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-    });
+    let inputs = pixels
+        .chunks_exact(2)
+        .map(|page| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("pack regression Pixel96 page"),
+                contents: bytemuck::cast_slice(page),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            })
+        })
+        .collect::<Vec<_>>();
+    let uniforms = (0..2)
+        .map(|page| {
+            // 第二页同时设置旧薄层低位，验证 page_base 解码不会混入该标志。
+            params.sampling[3] = ((page * 2) << 1) | page;
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("pack regression page parameters"),
+                contents: bytemuck::bytes_of(&params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
+        })
+        .collect::<Vec<_>>();
+    let input_bytes = 4 * ACCUMULATION_PIXEL_BYTES as u64;
     let output_bytes = 4 * PRESENTATION_PIXEL_BYTES as u64;
     let output = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("pack regression Presentation32"),
@@ -173,37 +185,44 @@ fn presentation32_pack_filters_epochs_and_leaves_all96_raw_bytes_unchanged() {
     });
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("pack regression readback"),
-        size: input.size() + output_bytes,
+        size: input_bytes + output_bytes,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("pack regression bindings"),
-        layout: &layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: input.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: output.as_entire_binding(),
-            },
-        ],
-    });
     let mut encoder = device.create_command_encoder(&Default::default());
-    {
+    for (page, (uniform, input)) in uniforms.iter().zip(&inputs).enumerate() {
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pack regression page bindings"),
+            layout: &layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: input.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: output.as_entire_binding(),
+                },
+            ],
+        });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.dispatch_workgroups(1, 1, 1);
+        drop(pass);
+        encoder.copy_buffer_to_buffer(
+            input,
+            0,
+            &readback,
+            page as u64 * input.size(),
+            input.size(),
+        );
     }
-    encoder.copy_buffer_to_buffer(&input, 0, &readback, 0, input.size());
-    encoder.copy_buffer_to_buffer(&output, 0, &readback, input.size(), output_bytes);
+    encoder.copy_buffer_to_buffer(&output, 0, &readback, input_bytes, output_bytes);
     let (sender, receiver) = std::sync::mpsc::channel();
     encoder.map_buffer_on_submit(&readback, wgpu::MapMode::Read, .., move |result| {
         // A failed watchdog may drop the receiver while the driver is still draining.
@@ -223,7 +242,7 @@ fn presentation32_pack_filters_epochs_and_leaves_all96_raw_bytes_unchanged() {
         std::thread::sleep(Duration::from_millis(1));
     }
     let mapped = readback.slice(..).get_mapped_range().unwrap();
-    let raw_bytes = input.size() as usize;
+    let raw_bytes = input_bytes as usize;
     assert_eq!(&mapped[..raw_bytes], bytemuck::cast_slice(&pixels));
     let packed = mapped[raw_bytes..]
         .chunks_exact(PRESENTATION_PIXEL_BYTES)

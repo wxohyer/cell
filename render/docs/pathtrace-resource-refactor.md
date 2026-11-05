@@ -140,3 +140,47 @@ scratch，512/1024 输出分别约 1.33/5.33 MiB。这是布局推导，不是 R
 八项定向 CPU 测试覆盖三种用途与奇数/非方形尺寸的逐字节一致性、4K 两档派生、作者链、
 缓存共享、取消原子性和含 metadata 的预算边界。所有派生成功前不替换材质索引或纹理。
 静态 diff 检查通过；未把独立算法诊断或布局估计记作 Rust 测试执行结果。
+
+## P04：分页累积与有界分块快照
+
+[累积页表](../src/pathtrace/tracer/accumulation.rs)使用固定 64 槽内联存储，每页取
+96 MiB、实际 storage binding、最大 buffer 和单维 dispatch 上限的最小值。默认
+128 MiB binding 下，1080p 分为两页。所有页保持 Pixel96；相机、采样 key 和随机序列
+使用全局像素编号，只有 storage 下标转换为页内编号。Compact4 的 binding 数量不变。
+resize 先成功准入所需的新页，再替换页表；失败保留原尺寸及全部旧页。
+
+展示 pack 按页写入同一个 Presentation32 back，全部完成后才退休 publication receipt。
+GPU 校验也将所有页归约到同一份 32 字节摘要；单页通过不能授予整轮发布资格。
+采样参数和租约先全部准入，再编码该 tile 的各页，避免预算失败留下半个 tile 的写入。
+
+[分块快照](../src/pathtrace/tracer/snapshot.rs)只分配一个不超过 8 MiB 的 staging。
+每块由 Host 正常批次提交，真实 map 退休并 unmap 后再复用；页尾短块仅解码实际复制的
+像素数。快照期间冻结 owner、epoch、mutation、尺寸、配置和所需 SPP，拒绝采样与 resize。
+初始未采样配置也可冻结，保留 opaque Job 取消后产生零 SPP 图像的旧行为。
+
+整幅 CPU 图像在首块解码前一次准入，完整数组只分配一次，半成品始终私有；末块通过
+原校验后才 freeze 并增加 snapshot serial。私有数组先释放，随后才释放准入 guard。
+reset、类型错误、map 错误及失败提交会丢弃半成品；失败提交与普通用户取消分别处理，
+禁止把失败提交继续编码成新快照。原始 GPU Pixel、Kahan 与 guide 语义保持不变。
+
+### Host 接口与计账
+
+- `RenderJob::retire_completed_with_owned_image_admission` 支持跨帧 `G: Send + Sync + 'static`，
+  闭包仍可借用 Host；一次快照中 guard 类型保持不变。
+- 旧非 `'static` 图像准入入口保留单次小图。低层 `PathTracer::encode_readback` 对超过
+  8 MiB 的请求在 staging 分配前明确拒绝，大图通过 Job 调度。
+- CLI、Arena raytrace 和资产预览改用 owned 入口。预览把跨帧私有数组纳入存量预算，
+  续块只补最终 Arc 开销，避免再次预留同一幅图像；retiring 图像继续计入存量。
+- 页表、快照状态内联尺寸由实际类型布局计入；快照锁 Arc 与 boxed guard 载荷分别进入
+  renderer 元数据和整图准入上界。续块交接时的两份 signal Arc 共存也进入已知峰值，
+  当前帧仍只注册一条 readback。没有让最终 `TraceImage` 反向持有其预算 owner。
+
+布局上，1080p 的累积及两份完整展示共 316.40625 MiB，加单个 staging 后不超过
+324.40625 MiB；这是像素负载，不包含场景、其它在途资源或 resize 旧新共存。
+资源总量仍受原 512 MiB consumer 预算约束。**4K 未开放**：整图 Presentation32 仍需
+单 binding，默认 128 MiB 限制会明确拒绝，分页不能绕过整幅工作集准入。
+
+新增小型实际 GPU 回归覆盖跨页 tile、两种 ABI 与采样器的 Raw96 前缀/继续采样一致性、
+末页错误 SPP、扩容失败原子性和冻结锁；CPU builder 回归覆盖块顺序、完整性、guide、
+receiver 与诊断。预览 CPU 回归覆盖续块不重复计账。这里只记录源码及静态检查结果，
+没有本地 Rust 编译、格式或 GPU 通过记录。

@@ -21,11 +21,15 @@ use std::sync::{
     atomic::{AtomicU64, Ordering},
 };
 use wgpu::util::DeviceExt;
+mod accumulation;
 mod cpu_metadata;
+use accumulation::AccumulationPages;
 mod diagnostics;
+mod snapshot;
 mod validation;
 pub use diagnostics::TraceDiagnosticSummary;
-use diagnostics::{PublicationValidation, ReadbackOrigin, SnapshotStamp, VerifiedSweepProof};
+pub(in crate::pathtrace) use diagnostics::VerifiedSweepProof;
+use diagnostics::{PublicationValidation, ReadbackOrigin, SnapshotStamp};
 mod instance_refit;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod thin_interval_legacy_raw_tests;
@@ -539,207 +543,9 @@ pub struct ReadbackTicket {
     shadow_catcher: bool,
     validation_origin: Option<ReadbackOrigin>,
     summary_spp: Option<u32>,
+    snapshot: Option<snapshot::SnapshotReadback>,
 }
-impl ReadbackTicket {
-    /// Scalar identity of the real encoded copy. Mapping and acceptance are later events.
-    pub fn encoded_identity(&self) -> super::job_work::EncodedReadbackWork {
-        super::job_work::EncodedReadbackWork {
-            ticket_generation: self.generation,
-            epoch: self.epoch,
-            width: self.width,
-            height: self.height,
-            raw_bytes: if self.is_validation_summary() {
-                validation::SUMMARY_BYTES
-            } else {
-                self.width as u64 * self.height as u64 * std::mem::size_of::<Pixel>() as u64
-            },
-            requires_verified_sweep: self.validation_origin.is_some(),
-        }
-    }
-    pub fn signal(&self) -> Arc<GpuReadbackSignal> {
-        self.signal.clone()
-    }
-    /// Never blocks; the caller/host must poll the device or process the browser event loop.
-    pub fn poll(&mut self) -> Option<Result<TraceImage, String>> {
-        self.poll_with_admission(|_| Ok(()))
-            .map(|result| result.map(|(image, ())| image))
-    }
-    /// The reservation travels with the output until the Host registers/freezes it.
-    /// Tuple order drops image arrays before their associated reservation.
-    pub fn poll_with_admission<G>(
-        &mut self,
-        admit: impl FnOnce(usize) -> Result<G, String>,
-    ) -> Option<Result<(TraceImage, G), String>> {
-        if self.consumed {
-            return None;
-        }
-        let result = self
-            .result
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()?;
-        self.consumed = true;
-        if let Err(error) = result {
-            // Formatting belongs to the existing Host failure path, never to
-            // the driver callback or the retained ticket result allocation.
-            return Some(Err(error.to_string()));
-        }
-        let view = match self.buffer.slice(..).get_mapped_range() {
-            Ok(view) => view,
-            Err(error) => {
-                self.buffer.unmap();
-                return Some(Err(format!("trace readback range failed: {error}")));
-            }
-        };
-        let decoded: Result<(TraceImage, G), String> = (|| {
-            let layout = TraceImage::readback_layout_bytes_with_catcher(
-                self.width,
-                self.height,
-                self.debug_mode,
-                self.shadow_catcher,
-            )?;
-            let count = (self.width as usize) * self.height as usize;
-            if view.len() != count * std::mem::size_of::<Pixel>() {
-                return Err("CPU readback byte count mismatch".into());
-            }
-            let guard = admit(layout)?;
-            fn allocate<T>(count: usize) -> Result<Vec<T>, String> {
-                let mut v = Vec::new();
-                v.try_reserve_exact(count)
-                    .map_err(|_| "CPU readback allocation failed")?;
-                Ok(v)
-            }
-            let mut pixels = allocate(count)?;
-            let mut samples = allocate(count)?;
-            let mut albedo = if self.debug_mode == 0 {
-                Some(allocate(count)?)
-            } else {
-                None
-            };
-            let mut normals = if self.debug_mode == 0 {
-                Some(allocate(count)?)
-            } else {
-                None
-            };
-            let mut shadow_catcher = if self.shadow_catcher && self.debug_mode == 0 {
-                Some(allocate(count)?)
-            } else {
-                None
-            };
-            let mut invalid_samples = 0;
-            let mut diagnostics = TraceDiagnosticSummary::default();
-            for bytes in view.as_chunks::<{ std::mem::size_of::<Pixel>() }>().0 {
-                let p = bytemuck::pod_read_unaligned::<Pixel>(bytes);
-                if p.compensation.iter().any(|v| !v.is_finite()) {
-                    return Err("CPU readback contains nonfinite compensation".into());
-                }
-                let count = if p.count[1] == self.epoch {
-                    p.count[0]
-                } else {
-                    0
-                };
-                let scale = if count > 0 { 1.0 / count as f32 } else { 0.0 };
-                pixels.push([
-                    p.sum[0] * scale,
-                    p.sum[1] * scale,
-                    p.sum[2] * scale,
-                    p.sum[3] * scale,
-                ]);
-                samples.push(count);
-                if let Some(catcher) = &mut shadow_catcher {
-                    let mean = [
-                        p.catcher[0] * scale,
-                        p.catcher[1] * scale,
-                        p.catcher[2] * scale,
-                    ];
-                    validate_catcher_mean(mean, p.sum[3] * scale)?;
-                    catcher.push(mean);
-                }
-                if self.debug_mode == 0 {
-                    let guide_albedo: [f32; 3] = p.albedo[..3].try_into().unwrap();
-                    let guide_normal: [f32; 3] = p.normal[..3].try_into().unwrap();
-                    let guide_albedo = guide_albedo.map(|v: f32| v * scale);
-                    let guide_normal = guide_normal.map(|v: f32| v * scale);
-                    let coverage = p.albedo[3] * scale;
-                    validate_guide_mean(guide_albedo, guide_normal, coverage)?;
-                    if self.background_mode != 0 && (coverage - p.sum[3] * scale).abs() > 1e-6 {
-                        return Err("primary guide coverage differs from beauty".into());
-                    }
-                    albedo.as_mut().unwrap().push(guide_albedo);
-                    normals.as_mut().unwrap().push(guide_normal);
-                }
-                accumulate_diagnostics(
-                    self.epoch,
-                    p.count,
-                    &mut invalid_samples,
-                    &mut diagnostics,
-                )?;
-            }
-            Ok((
-                TraceImage {
-                    width: self.width,
-                    height: self.height,
-                    epoch: self.epoch,
-                    pixels,
-                    albedo,
-                    shadow_catcher,
-                    normals,
-                    samples,
-                    invalid_samples,
-                    diagnostics,
-                    debug_mode: self.debug_mode,
-                    background_mode: self.background_mode,
-                },
-                guard,
-            ))
-        })();
-        drop(view);
-        self.buffer.unmap();
-        Some(decoded)
-    }
-    pub(in crate::pathtrace) fn requires_verified_sweep(&self) -> bool {
-        self.validation_origin.is_some()
-    }
-    /// Private proof comes only from this ticket's actual mapped bytes. The
-    /// ordinary public poll API intentionally returns no publication authority.
-    pub(in crate::pathtrace) fn poll_verified_with_admission<G>(
-        &mut self,
-        expected_spp: u32,
-        admit: impl FnOnce(usize) -> Result<G, String>,
-    ) -> Option<Result<(TraceImage, G, VerifiedSweepProof), String>> {
-        let result = self.poll_with_admission(admit)?;
-        Some(result.and_then(|(image, guard)| {
-            image.validate_diagnostics()?;
-            if image.pixels.iter().flatten().any(|v| !v.is_finite()) {
-                return Err("Validated snapshot contains nonfinite radiance".into());
-            }
-            if expected_spp == 0 || image.samples.iter().any(|spp| *spp != expected_spp) {
-                return Err("Thin readback is not the requested completed whole sweep".into());
-            }
-            let origin = self
-                .validation_origin
-                .as_ref()
-                .ok_or("Readback has no thin snapshot origin")?;
-            Ok((image, guard, origin.verified(expected_spp)))
-        }))
-    }
-    /// Old-epoch/reset readbacks need no CPU arrays. Retire mapping only once ready.
-    pub fn retire_without_decode(&mut self) -> Option<Result<(), String>> {
-        if self.consumed {
-            return None;
-        }
-        let result = self
-            .result
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()?;
-        self.consumed = true;
-        if result.is_ok() {
-            self.buffer.unmap();
-        }
-        Some(result.map_err(|error| error.to_string()))
-    }
-}
+
 struct MapGuard {
     result: Arc<Mutex<Option<ReadbackCompletionResult>>>,
     signal: Arc<GpuReadbackSignal>,
@@ -1207,11 +1013,10 @@ pub struct PathTracer {
     scene: Arc<PreparedScene>,
     instance_refit: instance_refit::InstanceRefitState,
     scene_uses: Arc<AtomicU64>,
+    snapshot_locked: Arc<std::sync::atomic::AtomicBool>,
     actual_abi: TraceAbi,
     scene_buffers: Vec<ManagedBuffer>,
-    accumulation: ManagedBuffer,
-    /// One already admitted trace uniform, reused by publication without another upload.
-    publication_uniform: Option<ManagedBuffer>,
+    accumulation: AccumulationPages,
     presentation_front: ManagedBuffer,
     presentation_back: ManagedBuffer,
     presentation: Option<PresentationMetadata>,
@@ -1324,13 +1129,13 @@ impl PathTracer {
                 );
             }
         }
-        let pixel_bytes = (width as u64)
-            .checked_mul(height as u64)
-            .and_then(|v| v.checked_mul(std::mem::size_of::<Pixel>() as u64))
-            .ok_or("Image size overflow")?;
-        if pixel_bytes > limits.max_storage_buffer_binding_size {
+        let mut accumulation = AccumulationPages::plan(&limits, width * height)?;
+        let presentation_bytes = width as u64 * height as u64 * PRESENTATION_PIXEL_BYTES as u64;
+        if presentation_bytes > limits.max_storage_buffer_binding_size
+            || presentation_bytes > limits.max_buffer_size
+        {
             return Err(
-                "Accumulation exceeds device storage binding limit; reduce resolution".into(),
+                "Presentation exceeds device storage binding limit; reduce resolution".into(),
             );
         }
         let consumer = domain
@@ -1365,16 +1170,7 @@ impl PathTracer {
                 "raytrace scene",
             )?);
         }
-        let accumulation = allocate_buffer(
-            &domain,
-            &consumer,
-            pixel_bytes,
-            wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_SRC
-                | wgpu::BufferUsages::COPY_DST,
-            ResourceClass::ViewTarget,
-            "raytrace HDR accumulation",
-        )?;
+        accumulation.ensure_capacity(&domain, &consumer, width * height)?;
         let presentation_front = allocate_buffer(
             &domain,
             &consumer,
@@ -1410,10 +1206,10 @@ impl PathTracer {
             scene,
             instance_refit: Default::default(),
             scene_uses: Arc::new(AtomicU64::new(0)),
+            snapshot_locked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             actual_abi: abi,
             scene_buffers,
             accumulation,
-            publication_uniform: None,
             presentation_front,
             presentation_back,
             presentation: None,
@@ -1501,6 +1297,7 @@ impl PathTracer {
         settings: TraceSettings,
         size: (u32, u32),
     ) -> Result<(), String> {
+        ticket.validate_snapshot_origin(self, camera, settings, size)?;
         if self.requires_verified_sweeps() && ticket.validation_origin.is_none() {
             return Err(
                 "Thin tracer cannot validate a readback from another unqualified owner".into(),
@@ -1725,37 +1522,26 @@ impl PathTracer {
     /// The previous completed front image stays visible until a new complete sweep is published.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
         self.reject_static_recipe_operation()?;
+        if self.snapshot_locked.load(Ordering::Acquire) {
+            return Err("Cannot resize while a frozen snapshot is pending".into());
+        }
         if (width, height) == (self.width, self.height) {
             return Ok(());
         }
         if width == 0 || height == 0 || width > 8192 || height > 8192 {
             return Err("Tracing dimensions must be 1–8192".into());
         }
-        let bytes = width as u64 * height as u64 * std::mem::size_of::<Pixel>() as u64;
-        if bytes
-            > self
-                .domain
-                .device()
-                .limits()
-                .max_storage_buffer_binding_size
+        let limits = self.domain.device().limits();
+        let presentation_bytes = width as u64 * height as u64 * PRESENTATION_PIXEL_BYTES as u64;
+        if presentation_bytes > limits.max_storage_buffer_binding_size
+            || presentation_bytes > limits.max_buffer_size
         {
             return Err(
-                "Accumulation exceeds device storage binding limit; reduce resolution".into(),
+                "Presentation exceeds device storage binding limit; reduce resolution".into(),
             );
         }
-        if bytes > self.accumulation.buffer.size() {
-            let replacement = allocate_buffer(
-                &self.domain,
-                &self.consumer,
-                bytes,
-                wgpu::BufferUsages::STORAGE
-                    | wgpu::BufferUsages::COPY_SRC
-                    | wgpu::BufferUsages::COPY_DST,
-                ResourceClass::ViewTarget,
-                "raytrace resized HDR accumulation",
-            )?;
-            self.accumulation = replacement;
-        }
+        self.accumulation
+            .ensure_capacity(&self.domain, &self.consumer, width * height)?;
         self.width = width;
         self.height = height;
         self.reset();
@@ -1877,18 +1663,16 @@ impl PathTracer {
         if !pins.belongs_to(self.domain.budget()) {
             return Err("Raytrace frame belongs to another device".into());
         }
-        let uniform = self
-            .publication_uniform
-            .as_ref()
-            .ok_or("Publication requires the current admitted trace parameters")?;
-        let max_dispatch = self.domain.device().limits().max_compute_workgroups_per_dimension;
-        if max_dispatch == 0 {
-            return Err("Presentation packing requires compute dispatch support".into());
-        }
-        let groups = (self.width * self.height).div_ceil(64);
-        let dispatch = (groups.min(max_dispatch), groups.div_ceil(max_dispatch));
-        if dispatch.1 > max_dispatch {
-            return Err("Presentation packing exceeds dispatch limit".into());
+        let image_pixels = self.width * self.height;
+        for page in self.accumulation.active(image_pixels) {
+            let uniform = page
+                .publication_uniform
+                .as_ref()
+                .ok_or("Publication requires current trace parameters for every page")?;
+            pins.retain_resource(&page.storage.lease)
+                .map_err(|e| e.to_string())?;
+            pins.retain_resource(&uniform.lease)
+                .map_err(|e| e.to_string())?;
         }
         let bytes = self.accumulation_copy_bytes();
         if self.presentation_back.buffer.size() < bytes {
@@ -1901,46 +1685,48 @@ impl PathTracer {
                 "raytrace resized presentation back",
             )?;
         }
-        pins.retain_resource(&self.accumulation.lease)
-            .map_err(|e| e.to_string())?;
         pins.retain_resource(&self.presentation_back.lease)
             .map_err(|e| e.to_string())?;
         pins.retain_resource(&self.trace.lease)
             .map_err(|e| e.to_string())?;
-        pins.retain_resource(&uniform.lease)
-            .map_err(|e| e.to_string())?;
-        let group = self
-            .domain
-            .device()
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("raytrace presentation pack bindings"),
-                layout: &self.trace.resource.pack_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: uniform.buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: self.accumulation.buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: self.presentation_back.buffer.as_entire_binding(),
-                    },
-                ],
-            });
         if let Some(stamp) = validated_stamp {
             self.publication_validation.begin_copy(stamp);
         }
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("raytrace publish HDR means"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(&self.trace.resource.pack_pipeline);
-        pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups(dispatch.0, dispatch.1, 1);
-        drop(pass);
+        for page in self.accumulation.active(image_pixels) {
+            let uniform = page
+                .publication_uniform
+                .as_ref()
+                .expect("publication parameters checked before encoding");
+            let group = self
+                .domain
+                .device()
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("raytrace presentation pack bindings"),
+                    layout: &self.trace.resource.pack_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: uniform.buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: page.storage.buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: self.presentation_back.buffer.as_entire_binding(),
+                        },
+                    ],
+                });
+            let count = page.pixel_capacity.min(image_pixels - page.first_pixel);
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("raytrace publish HDR page"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.trace.resource.pack_pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups(count.div_ceil(64), 1, 1);
+        }
         let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
         let guard = UploadGuard(state.clone());
         encoder.on_submitted_work_done(upload_completion(guard));
@@ -1973,7 +1759,7 @@ impl PathTracer {
         self.retire_denoise();
         self.epoch = self.epoch.checked_add(1).expect("raytrace epoch exhausted");
         self.configuration = None;
-        self.publication_uniform = None;
+        self.accumulation.clear_publication_uniforms();
     }
     /// Compatibility name for the Job publication counter: counts packed output bytes,
     /// not the unchanged Pixel96 raw readback or total pack-pass memory traffic.
@@ -2369,8 +2155,11 @@ impl PathTracer {
         for b in &self.scene_buffers {
             pins.retain_resource(&b.lease).map_err(|e| e.to_string())?;
         }
-        pins.retain_resource(&self.accumulation.lease)
-            .map_err(|e| e.to_string())
+        for page in self.accumulation.active(self.width * self.height) {
+            pins.retain_resource(&page.storage.lease)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
     fn advance_upload(
         &mut self,
@@ -2480,6 +2269,9 @@ impl PathTracer {
         tile: TraceTile,
         work: &mut super::job_work::EncodedJobWork,
     ) -> Result<bool, String> {
+        if self.snapshot_locked.load(Ordering::Acquire) {
+            return Err("Cannot sample while a frozen snapshot is pending".into());
+        }
         self.check_static_recipe_frame(budget)?;
         if let Some(p) = &self.static_profile {
             if camera != p.config.camera
@@ -2647,43 +2439,69 @@ impl PathTracer {
                 .grounded_background
                 .map_or([0.; 4], |d| d.uniforms()[1]),
         };
-        if budget.upload_remaining() < std::mem::size_of::<TraceUniform>() as u64 {
+        let first_page = self.accumulation.page_index(tile.start);
+        let last_page = self.accumulation.page_index(tile.start + tile.count - 1);
+        let uniform_bytes =
+            (last_page - first_page + 1) as u64 * std::mem::size_of::<TraceUniform>() as u64;
+        if budget.upload_remaining() < uniform_bytes {
             return Ok(false);
         }
-        #[cfg(all(test, not(target_arch = "wasm32")))]
-        thin_interval_legacy_raw_tests::capture_uniform(&uniform);
         if self.requires_verified_sweeps() {
             self.publication_validation.invalidate();
             if self.publication_validation.failed() {
                 return Err("Thin snapshot mutation counter exhausted".into());
             }
         }
-        let uniform = self.uniform(bytemuck::bytes_of(&uniform), pins, budget)?;
-        let entries = TraceDispatchBindings::new(
-            self.actual_abi,
-            &uniform.buffer,
-            &self.scene_buffers,
-            &self.accumulation.buffer,
-        )?;
-        let group = self
-            .domain
-            .device()
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("raytrace dispatch"),
-                layout: &self.trace.resource.layout,
-                entries: entries.as_slice(),
-            });
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("raytrace tile"),
-            timestamp_writes: None,
-        });
-        pass.set_pipeline(&self.trace.resource.pipeline);
-        pass.set_bind_group(0, &group, &[]);
-        pass.dispatch_workgroups(tile.count.div_ceil(64), 1, 1);
-        drop(pass);
+        let mut page_uniforms: [Option<ManagedBuffer>; accumulation::MAX_PAGES] =
+            std::array::from_fn(|_| None);
+        for page_index in first_page..=last_page {
+            let page = self.accumulation.page(page_index);
+            let start = tile.start.max(page.first_pixel);
+            let end = (tile.start + tile.count).min(page.first_pixel + page.pixel_capacity);
+            let mut parameters = uniform;
+            parameters.image[2] = start;
+            parameters.image[3] = end - start;
+            // 保留原低位标志，历史 0/1 参数仍表示第零页；高位存全局页起点。
+            parameters.sampling[3] |= page.first_pixel << 1;
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            thin_interval_legacy_raw_tests::capture_uniform(&parameters);
+            page_uniforms[page_index] =
+                Some(self.uniform(bytemuck::bytes_of(&parameters), pins, budget)?);
+        }
+        // 参数和租约全部就绪再编码，预算失败不会留下半个 tile 的写入。
         self.track_scene_use(encoder)?;
-        if self.static_profile.is_none() {
-            self.publication_uniform = Some(uniform);
+        for page_index in first_page..=last_page {
+            let page = self.accumulation.page(page_index);
+            let start = tile.start.max(page.first_pixel);
+            let end = (tile.start + tile.count).min(page.first_pixel + page.pixel_capacity);
+            let parameters = page_uniforms[page_index]
+                .take()
+                .expect("all page uniforms admitted before encoding");
+            let entries = TraceDispatchBindings::new(
+                self.actual_abi,
+                &parameters.buffer,
+                &self.scene_buffers,
+                &page.storage.buffer,
+            )?;
+            let group = self
+                .domain
+                .device()
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("raytrace page dispatch"),
+                    layout: &self.trace.resource.layout,
+                    entries: entries.as_slice(),
+                });
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("raytrace tile page"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.trace.resource.pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.dispatch_workgroups((end - start).div_ceil(64), 1, 1);
+            drop(pass);
+            if self.static_profile.is_none() {
+                self.accumulation.page_mut(page_index).publication_uniform = Some(parameters);
+            }
         }
         Ok(true)
     }
@@ -2856,80 +2674,14 @@ impl PathTracer {
         pass.draw(0..3, 0..1);
         Ok(())
     }
+    /// 单次低层读回仅接受不超过 8 MiB 的快照；大图由 Job 分块调度。
     pub fn encode_readback(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         pins: &mut FramePins,
         budget: &mut FrameResourceBudget,
     ) -> Result<ReadbackTicket, String> {
-        self.check_static_recipe_frame(budget)?;
-        if self.instance_refit_pending() {
-            return Err("Instance refit is pending; readback is gated".into());
-        }
-        if self.requires_verified_sweeps() && !self.can_encode_validation_readback() {
-            return Err(
-                "Thin readback requires a completed sweep and retired prior scene uses".into(),
-            );
-        }
-        let validation_origin = self.requires_verified_sweeps().then(|| ReadbackOrigin {
-            owner: self.scene_uses.clone(),
-            epoch: self.epoch,
-            mutation: self.publication_validation.mutation(),
-            width: self.width,
-            height: self.height,
-        });
-        // A restricted frame rejects a second signal before buffer/result
-        // allocation, pins or callback registration can create another owner.
-        let signal = budget
-            .create_readback_signal()
-            .map_err(|error| error.to_string())?;
-        self.pin(pins)?;
-        let size = self.width as u64 * self.height as u64 * std::mem::size_of::<Pixel>() as u64;
-        let buffer = allocate_buffer(
-            &self.domain,
-            &self.consumer,
-            size,
-            wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            ResourceClass::Readback,
-            "raytrace readback",
-        )?;
-        pins.retain_resource(&buffer.lease)
-            .map_err(|e| e.to_string())?;
-        let result = Arc::new(Mutex::new(None));
-        budget
-            .register_readback(signal.clone())
-            .map_err(|e| e.to_string())?;
-        encoder.copy_buffer_to_buffer(&self.accumulation.buffer, 0, &buffer.buffer, 0, size);
-        let guard = MapGuard {
-            result: result.clone(),
-            signal: signal.clone(),
-            finished: false,
-        };
-        encoder.map_buffer_on_submit(
-            &buffer.buffer,
-            wgpu::MapMode::Read,
-            ..,
-            map_completion(guard),
-        );
-        self.track_scene_use(encoder)?;
-        Ok(ReadbackTicket {
-            buffer: buffer.buffer,
-            result,
-            signal,
-            _lease: buffer.lease,
-            width: self.width,
-            height: self.height,
-            consumed: false,
-            validation_origin,
-            summary_spp: None,
-            generation: NEXT_READBACK.fetch_add(1, Ordering::Relaxed),
-            epoch: self.epoch,
-            debug_mode: self.configuration.map_or(0, |(_, s)| s.debug_mode),
-            background_mode: self.configuration.map_or(0, |(_, s)| s.background_mode),
-            shadow_catcher: self
-                .configuration
-                .is_some_and(|(_, s)| s.shadow_catcher.is_some()),
-        })
+        self.encode_snapshot_readback(encoder, pins, budget, false)
     }
 }
 fn allocate_buffer(

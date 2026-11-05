@@ -492,7 +492,7 @@ fn cancel_and_drain(job: &mut RenderJob) -> Result<(), String> {
             .device()
             .poll(wgpu::PollType::Poll)
             .map_err(|e| format!("cancel drain device poll failed: {e}"))?;
-        job.retire_completed_with_image_admission(
+        job.retire_completed_with_owned_image_admission(
             |_| {
                 #[cfg(all(test))]
                 test_hooks::record_image_admission();
@@ -541,7 +541,7 @@ fn pump_inner(
         let updated_peak = std::cell::Cell::new(ledger.peak);
         let base = ledger.base;
         let managed_scope = ledger.managed.clone();
-        job.retire_completed_with_image_admission(
+        job.retire_completed_with_owned_image_admission(
             |bytes| {
                 #[cfg(all(test))]
                 test_hooks::record_image_admission();

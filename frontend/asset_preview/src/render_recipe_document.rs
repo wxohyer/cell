@@ -642,6 +642,31 @@ mod tests {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
     use cell_project::{ProjectAuthorDocument, ProjectRevision, ProjectWorkingCopy};
     use std::{collections::BTreeMap, sync::Arc};
+
+    #[cfg(feature = "pathtrace")]
+    #[test]
+    fn continuing_snapshot_does_not_reserve_its_image_twice() {
+        let mib = 1024 * 1024;
+        let image = 87 * mib;
+        let readback = image + TRACE_ARC_HEADER;
+        let before = TraceCpuSnapshot::new([350 * mib], 0, 1, readback).unwrap();
+        let allocated = TraceCpuSnapshot::new([350 * mib], image, 1, readback).unwrap();
+        assert!(before.can_start_or_encode());
+        assert!(!allocated.can_start_or_encode());
+
+        let continuing = allocated.continuing_snapshot().unwrap();
+        assert_eq!(continuing.peak, before.peak);
+        assert_eq!(continuing.readback, before.readback);
+        assert!(continuing.can_start_or_encode());
+        // 其它文档及 retiring 图像仍是存量，不能随续块预留一起扣除。
+        assert!(
+            !continuing
+                .with_other_documents(100 * mib)
+                .unwrap()
+                .can_start_or_encode()
+        );
+    }
+
     /// 配方文档测试 Host，提供作者正文、租约及读取/重试状态。
     struct Port {
         author: ProjectAuthorDocument,
@@ -1086,6 +1111,16 @@ impl TraceCpuSnapshot {
             peak,
         })
     }
+    fn continuing_snapshot(mut self) -> Result<Self, String> {
+        // 完整私有数组已计入 retained；续块复用它，只预留最终 Arc 的开销。
+        // 保留 readback 上界供新图像准入使用，不把已准入快照视为第二张图像。
+        self.peak = self
+            .peak
+            .checked_sub(self.readback)
+            .and_then(|bytes| bytes.checked_add(TRACE_ARC_HEADER))
+            .ok_or("Trace snapshot continuation peak overflow")?;
+        Ok(self)
+    }
     fn with_other_documents(mut self, bytes: u64) -> Result<Self, String> {
         self.retained = self
             .retained
@@ -1208,7 +1243,7 @@ impl RecipeTraceView {
         let owners = self.producer.retained_inputs();
         let mut max_readback = 0u64;
         for data in &owners {
-            let bytes = TraceImage::readback_layout_bytes_with_catcher(
+            let bytes = TraceImage::owned_readback_layout_bytes::<u64>(
                 data.output().size[0],
                 data.output().size[1],
                 data.settings().debug_mode,
@@ -1220,14 +1255,19 @@ impl RecipeTraceView {
                     .ok_or("Trace image upper overflow")?,
             );
         }
-        TraceCpuSnapshot::new(
+        let budget = TraceCpuSnapshot::new(
             owners
                 .iter()
                 .map(|data| data.retained_owned_cpu_upper_bytes()),
             self.producer.retained_image_cpu_bytes()?,
             self.producer.retained_job_count(),
             max_readback,
-        )
+        )?;
+        if self.producer.has_admitted_snapshot() {
+            budget.continuing_snapshot()
+        } else {
+            Ok(budget)
+        }
     }
     pub(crate) fn retire_after_host_poll(&mut self) -> Result<bool, String> {
         // 即使准入快照不可用，也须允许旧回执不经解码排空；

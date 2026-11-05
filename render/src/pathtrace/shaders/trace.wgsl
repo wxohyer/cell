@@ -1037,7 +1037,9 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
     shadow_query_fault=0u;
 
     if id.x>=p.image.w {return;}let index=p.image.z+id.x;if index>=p.image.x*p.image.y {return;}
-    var pixel=pixels[index];if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));}
+    // 低位保留原 thin 标志；全局编号仍用于相机和随机序列，只转换存储下标。
+    let local_index=index-(p.sampling.w>>1u);
+    var pixel=pixels[local_index];if pixel.count.y!=p.state.x {pixel=Pixel(vec4<f32>(0.0),vec4<u32>(0u,p.state.x,0u,0u),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0),vec4<f32>(0.0));}
     if pixel.count.x>=16777216u {return;}
     let pixel_xy=vec2<u32>(index%p.image.x,index/p.image.x);
     let key=SampleKey(pixel_xy,pixel.count.x,p.settings.x);
@@ -1086,5 +1088,5 @@ fn receiver_statistics(ray:Ray,key:SampleKey)->vec4<f32> {
         pixel.count.z=min(pixel.count.z+1u,255u);
         if CELL_THIN_TRANSPORT {pixel.count.w|=THIN_PATH_NUMERIC;}
     }
-    pixel.count.x++;pixels[index]=pixel;
+    pixel.count.x++;pixels[local_index]=pixel;
 }

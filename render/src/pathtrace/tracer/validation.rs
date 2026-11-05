@@ -115,6 +115,13 @@ impl PathTracer {
             .expected_validation_spp()
             .ok_or("No requested validation sweep")?;
         let (_, settings) = self.configuration.ok_or("No current tracing configuration")?;
+        let image_pixels = self.width * self.height;
+        let pages = self.accumulation.active(image_pixels).count();
+        let upload_bytes =
+            SUMMARY_BYTES + pages as u64 * std::mem::size_of::<ValidationUniform>() as u64;
+        if budget.upload_remaining() < upload_bytes {
+            return Err("Validation page parameters exceed the frame upload budget".into());
+        }
         // 先申请受限帧的唯一 signal，避免失败后留下多余 buffer 或回调 owner。
         let signal = budget
             .create_readback_signal()
@@ -152,45 +159,54 @@ impl PathTracer {
             .map_err(|error| error.to_string())?;
         pins.retain_resource(&staging.lease)
             .map_err(|error| error.to_string())?;
-        let parameters = ValidationUniform {
-            image: [self.width, self.height, self.epoch, expected_spp],
-            mode: [
-                settings.debug_mode,
-                settings.background_mode,
-                u32::from(settings.shadow_catcher.is_some()),
-                0,
-            ],
-        };
-        let parameters = self.uniform(bytemuck::bytes_of(&parameters), pins, budget)?;
-        let group = self
-            .domain
-            .device()
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("raytrace validation"),
-                layout: &self.trace.resource.pack_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: parameters.buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: self.accumulation.buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: output.buffer.as_entire_binding(),
-                    },
+        let mut uniforms: [Option<ManagedBuffer>; accumulation::MAX_PAGES] =
+            std::array::from_fn(|_| None);
+        for (index, page) in self.accumulation.active(image_pixels).enumerate() {
+            let parameters = ValidationUniform {
+                image: [self.width, self.height, self.epoch, expected_spp],
+                mode: [
+                    settings.debug_mode,
+                    settings.background_mode,
+                    u32::from(settings.shadow_catcher.is_some()),
+                    page.first_pixel,
                 ],
-            });
-        {
+            };
+            uniforms[index] = Some(self.uniform(bytemuck::bytes_of(&parameters), pins, budget)?);
+        }
+        // 各页合并到同一摘要，最后只回读一次；任何页都不能单独授予完整轮资格。
+        for (index, page) in self.accumulation.active(image_pixels).enumerate() {
+            let parameters = uniforms[index]
+                .as_ref()
+                .expect("admitted validation parameters");
+            let group = self
+                .domain
+                .device()
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("raytrace page validation"),
+                    layout: &self.trace.resource.pack_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: parameters.buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: page.storage.buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: output.buffer.as_entire_binding(),
+                        },
+                    ],
+                });
+            let count = page.pixel_capacity.min(image_pixels - page.first_pixel);
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("raytrace validation"),
+                label: Some("raytrace page validation"),
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.trace.resource.validation_pipeline);
             pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups((self.width * self.height).div_ceil(64), 1, 1);
+            pass.dispatch_workgroups(count.div_ceil(64), 1, 1);
         }
         encoder.copy_buffer_to_buffer(&output.buffer, 0, &staging.buffer, 0, SUMMARY_BYTES);
         let result = Arc::new(Mutex::new(None));
@@ -222,6 +238,7 @@ impl PathTracer {
             background_mode: settings.background_mode,
             shadow_catcher: settings.shadow_catcher.is_some(),
             summary_spp: Some(expected_spp),
+            snapshot: None,
             validation_origin: Some(ReadbackOrigin {
                 owner: self.scene_uses.clone(),
                 epoch: self.epoch,

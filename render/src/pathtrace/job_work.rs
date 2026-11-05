@@ -2,7 +2,7 @@
 use super::tracer::TraceTile;
 
 /// Identity of the one actual readback encoded in this batch.
-/// `raw_bytes` counts copied bytes: raw Pixel data or a fixed validation summary.
+/// `raw_bytes` counts this batch's copy: one raw Pixel chunk or a fixed validation summary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EncodedReadbackWork {
     pub ticket_generation: u64,

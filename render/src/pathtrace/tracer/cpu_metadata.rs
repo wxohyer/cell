@@ -40,6 +40,7 @@ pub(crate) struct StaticTracerCpuMetadataKnown {
     pub scene_buffer_heap_bytes: u64,
     pub empty_material_patch_tree_upper_bytes: u64,
     pub scene_use_arc_bytes: u64,
+    pub snapshot_lock_arc_bytes: u64,
     /// One encoder can retain all N old span states despite one pending_upload field.
     pub upload_state_arcs_per_encoder_bytes: u64,
     pub upload_callback_boxes_per_encoder_bytes: u64,
@@ -124,6 +125,7 @@ impl PathTracer {
             scene_buffer_heap_bytes: mul(direct::<ManagedBuffer>()?, count)?,
             empty_material_patch_tree_upper_bytes: empty_tree::<usize, [f32; 4]>()?,
             scene_use_arc_bytes: arc_layout::<AtomicU64>()?,
+            snapshot_lock_arc_bytes: arc_layout::<AtomicBool>()?,
             upload_state_arcs_per_encoder_bytes: upload_states(count)?,
             upload_callback_boxes_per_encoder_bytes: mul(
                 factory_layout(upload_completion)?,
@@ -195,6 +197,11 @@ mod tests {
                 arc_layout::<FixedNoWakeFrameQualification>().unwrap()
             );
             assert_eq!(plan.tracer.scene_buffer_count, n);
+            assert_eq!(
+                plan.tracer.snapshot_lock_arc_bytes,
+                arc_layout::<AtomicBool>().unwrap()
+            );
+            assert!(size_of::<PathTracer>() >= size_of::<AccumulationPages>());
             assert_eq!(
                 plan.tracer.scene_buffer_heap_bytes,
                 n as u64 * size_of::<ManagedBuffer>() as u64

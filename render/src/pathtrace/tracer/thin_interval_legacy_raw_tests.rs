@@ -1094,7 +1094,7 @@ fn compare_material30_with_current32(v7: bool) {
                             let _ = raw(
                                 device,
                                 queue,
-                                &job.tracer.accumulation.buffer,
+                                job.tracer.accumulation.single_buffer(),
                                 &path,
                                 &format!("{prefix}-current-after-wave-0"),
                             )?;
@@ -1166,7 +1166,7 @@ fn compare_material30_with_current32(v7: bool) {
                     let current = raw(
                         device,
                         queue,
-                        &tracer.accumulation.buffer,
+                        tracer.accumulation.single_buffer(),
                         &path,
                         &format!("{prefix}-current"),
                     )?;
@@ -1616,7 +1616,7 @@ fn specialized_opaque_case0_full_raw_actual_gpu() {
                 let current = raw(
                     device,
                     domain.queue(),
-                    &tracer.accumulation.buffer,
+                    tracer.accumulation.single_buffer(),
                     &path,
                     &format!("{name}-unspecialized"),
                 )?;

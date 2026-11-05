@@ -57,6 +57,7 @@ fn resident_heap_counts_profile_once_and_omits_already_embedded_inline_values() 
         t.scene_buffer_heap_bytes,
         t.empty_material_patch_tree_upper_bytes,
         t.scene_use_arc_bytes,
+        t.snapshot_lock_arc_bytes,
         r.domain_arc_allocation_bytes,
         r.instance_arc_allocation_bytes,
         r.device_arc_allocation_bytes,
@@ -111,6 +112,7 @@ fn one_encoder_counts_real_captures_signal_vec_move_and_one_stats_call() {
         t.readback_map_callback_box_bytes,
         t.readback_scene_use_callback_box_bytes,
         frame.readback_vec_heap_bytes,
+        frame.registered_signal_arc_bytes,
         frame.registered_signal_arc_bytes,
         submit.callback_box_bytes,
         pin_r

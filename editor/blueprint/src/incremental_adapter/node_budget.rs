@@ -489,7 +489,7 @@ pub(super) fn map<K, V>(count: usize) -> Result<u64, ProjectCommandError> {
         .checked_mul((size_of::<K>() + size_of::<V>() + 160) as u64)
         .ok_or_else(|| invalid("persistent index native bound overflow"))
 }
-fn caller_arc_shallow<T>() -> Result<u64, ProjectCommandError> {
+pub(super) fn caller_arc_shallow<T>() -> Result<u64, ProjectCommandError> {
     let bytes = std::mem::size_of::<T>()
         .checked_add(2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>())
         .and_then(|n| n.checked_add(std::mem::align_of::<T>() - 1))
@@ -1711,14 +1711,17 @@ pub(super) fn transition_upper(
     delta: &serde_json::Value,
     wire: u64,
     reverse: bool,
-) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+) -> Result<cell_project::ProjectDomainTransitionUpperBound, ProjectCommandError> {
     if let Some(upper) = node_delete_budget::transition(state, delta, wire, reverse)? {
         return Ok(upper);
     }
     if delta.get("wire_patch").is_some() {
         return state
             .wire_transition_upper_value(delta, reverse, wire)
-            .map(|upper| upper.bound);
+            .map(|upper| cell_project::ProjectDomainTransitionUpperBound {
+                peak: upper.bound,
+                retained_resident_bytes: Some(upper.retained_resident_bytes),
+            });
     }
     if delta.get("wire_noop").is_some() {
         return Err(invalid("wire no-op proof cannot be replayed"));
@@ -1760,6 +1763,7 @@ pub(super) fn transition_upper(
         0
     };
 
+    let mut retained = None;
     let allocation = if let Some(insert) = delta.get("node_insert") {
         let pins = insert
             .get("node")
@@ -1774,33 +1778,48 @@ pub(super) fn transition_upper(
             .and_then(serde_json::Value::as_str)
             .and_then(|kind| state.base.create_profiles.get(kind));
         let payload = profile.map_or(temporary, |p| p.node);
+        let graph = delta
+            .get("graph")
+            .and_then(|g| g.get("identity"))
+            .and_then(|g| g.get("path"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(cost_graph)
+            .ok_or_else(|| invalid("insert allocation graph Ref missing"))?;
+        let node = insert
+            .get("node")
+            .and_then(|n| n.get("id"))
+            .and_then(serde_json::Value::as_str)
+            .and_then(|id| fee_id(id, "bpnode:"))
+            .map(NodeId::from_raw);
+        let paths = state
+            .node_insert_paths_upper(
+                graph,
+                pins,
+                insert.get("presentation").is_some_and(|p| !p.is_null()),
+                node,
+                reverse,
+            )?
+            .retained_shallow_bytes;
+        let image_shell = caller_arc_shallow::<NodeImage>()?;
+        let root_shell = caller_arc_shallow::<Working>()?;
+        // Retiring the appended slot shares the original node Arc. Forward
+        // also covers restoration of a retired slot, which installs a clone.
+        let retained_image = if reverse {
+            0
+        } else {
+            sum(&[
+                image_shell,
+                caller_arc_shallow::<crate::NodeData>()?,
+                native(&insert["node"], true)?
+                    .checked_mul(2)
+                    .ok_or_else(|| invalid("insert retained node overflow"))?,
+            ])?
+        };
+        retained = Some(sum(&[paths, retained_image, root_shell])?);
         sum(&[
-            {
-                let graph = delta
-                    .get("graph")
-                    .and_then(|g| g.get("identity"))
-                    .and_then(|g| g.get("path"))
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(cost_graph)
-                    .ok_or_else(|| invalid("insert allocation graph Ref missing"))?;
-                let node = insert
-                    .get("node")
-                    .and_then(|n| n.get("id"))
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(|id| fee_id(id, "bpnode:"))
-                    .map(NodeId::from_raw);
-                state
-                    .node_insert_paths_upper(
-                        graph,
-                        pins,
-                        insert.get("presentation").is_some_and(|p| !p.is_null()),
-                        node,
-                        reverse,
-                    )?
-                    .retained_shallow_bytes
-            },
-            caller_arc_shallow::<NodeImage>()?,
-            caller_arc_shallow::<Working>()?,
+            paths,
+            image_shell,
+            root_shell,
             payload
                 .checked_mul(4)
                 .ok_or_else(|| invalid("insert native payload bound overflow"))?,
@@ -1829,12 +1848,13 @@ pub(super) fn transition_upper(
                     .ok_or_else(|| invalid("move validation bound overflow"))?,
             ])?;
         }
+        if delta.get("member").is_none() {
+            retained = move_budget::transition_retained(state, delta, moves)?;
+        }
         total
     } else {
-        let current = delta
-            .get("target")
-            .and_then(value_key)
-            .and_then(|key| cost(state, key));
+        let key = delta.get("target").and_then(value_key);
+        let current = key.and_then(|key| cost(state, key));
         let existing_pins = current.map_or(0, |(_, pins, _)| pins);
         let payload = current.map_or(0, |(payload, _, _)| payload);
         let edit = delta.get("edit");
@@ -1864,6 +1884,54 @@ pub(super) fn transition_upper(
                 .checked_mul(2)
                 .ok_or_else(|| invalid("field node copy bound overflow"))?
         };
+        if let Some(key) = key.filter(|_| current.is_some())
+            && delta.get("member").is_none()
+            && let Some(edit) = edit
+        {
+            let field = edit.get("field").and_then(serde_json::Value::as_str);
+            if matches!(
+                field,
+                Some("Title" | "Enabled" | "Property" | "Presentation")
+            ) {
+                let paths = state.common_field_paths_upper(key)?.retained_shallow_bytes;
+                let extra_paths = match field {
+                    Some("Property") => {
+                        state
+                            .indexes()
+                            .payload_path_upper(key)?
+                            .retained_shallow_bytes
+                    }
+                    Some("Presentation") => {
+                        state
+                            .indexes()
+                            .presentation_path_upper(key.0)?
+                            .retained_shallow_bytes
+                    }
+                    _ => 0,
+                };
+                let deep = match field {
+                    Some("Title" | "Property") => {
+                        native(&edit[if reverse { "before" } else { "after" }], true)?
+                            .checked_mul(2)
+                            .ok_or_else(|| invalid("field replacement retained bound overflow"))?
+                    }
+                    _ => 0,
+                };
+                retained = Some(sum(&[
+                    paths,
+                    extra_paths,
+                    node_copy,
+                    deep,
+                    caller_arc_shallow::<NodeImage>()?,
+                    if node_copy == 0 {
+                        0
+                    } else {
+                        caller_arc_shallow::<crate::NodeData>()?
+                    },
+                    caller_arc_shallow::<Working>()?,
+                ])?);
+            }
+        }
         sum(&[
             state.indexes().existing_field_paths_upper(changed_pins)?,
             node_copy,
@@ -1989,7 +2057,7 @@ pub(super) fn transition_upper(
                 .ok_or_else(|| invalid("field count work overflow"))?,
         ])?
     };
-    Ok(cell_project::ProjectDomainTypedActionUpperBound {
+    let peak = cell_project::ProjectDomainTypedActionUpperBound {
         work_units: sum(&[
             library_replay.as_ref().map_or(0, |c| c.work_units),
             library_source
@@ -2003,6 +2071,10 @@ pub(super) fn transition_upper(
         ])?,
         staged_bytes: total,
         resident_bytes: allocation,
+    };
+    Ok(cell_project::ProjectDomainTransitionUpperBound {
+        peak,
+        retained_resident_bytes: retained.map(|bytes| bytes.min(peak.resident_bytes)),
     })
 }
 pub(super) fn prepare_upper(
@@ -2391,6 +2463,7 @@ mod tests {
             phase: &str,
             upper: cell_project::ProjectDomainTypedActionUpperBound,
             shell: u64,
+            retained_upper: u64,
             produce: impl FnOnce() -> Result<T, ProjectCommandError>,
         ) -> T {
             assert!(
@@ -2402,7 +2475,7 @@ mod tests {
                 "{phase}: original Hot stage cap"
             );
             assert!(
-                upper.resident_bytes <= 64 << 20,
+                retained_upper <= upper.resident_bytes && upper.resident_bytes <= 64 << 20,
                 "{phase}: original Hot resident cap"
             );
             #[cfg(not(target_arch = "wasm32"))]
@@ -2418,11 +2491,11 @@ mod tests {
                     "{phase}: peak={peak} shell={shell} upper={upper:?}"
                 );
                 assert!(
-                    retained as u64 + shell <= upper.resident_bytes,
-                    "{phase}: retained={retained} shell={shell} upper={upper:?}"
+                    retained as u64 + shell <= retained_upper,
+                    "{phase}: retained={retained} shell={shell} retained_upper={retained_upper}"
                 );
                 println!(
-                    "PROPERTY_ALLOCATION {phase} peak={peak} cumulative={cumulative} retained={retained} shell={shell} upper={upper:?}"
+                    "PROPERTY_ALLOCATION {phase} peak={peak} cumulative={cumulative} retained={retained} shell={shell} upper={upper:?} retained_upper={retained_upper}"
                 );
                 result
             }
@@ -2563,7 +2636,7 @@ mod tests {
             )
             .unwrap();
             let upper = prepare_upper(state, &request, json_len(&request) as u64).unwrap();
-            let (prepared, noop) = observe(&label, upper, shell, || {
+            let (prepared, noop) = observe(&label, upper, shell, upper.resident_bytes, || {
                 let prepared = body
                     .prepare_action(asset, 0, &request)?
                     .ok_or_else(|| invalid("property fixture lost its typed producer"))?;
@@ -2678,13 +2751,17 @@ mod tests {
                 );
             }
             let delta_wire = json_len(&prepared.delta) as u64;
-            let forward_upper = body
-                .transition_upper_bound(&prepared.delta, false, delta_wire)
+            let forward = body
+                .transition_budget_upper_bound(&prepared.delta, false, delta_wire)
                 .unwrap()
                 .unwrap();
-            let next = observe("forward transition", forward_upper, 0, || {
-                body.transition(&prepared.delta, false)
-            });
+            let next = observe(
+                "forward transition",
+                forward.peak,
+                0,
+                forward.retained_resident_bytes.unwrap(),
+                || body.transition(&prepared.delta, false),
+            );
             assert_eq!(
                 next.encode(),
                 expected,
@@ -2695,13 +2772,17 @@ mod tests {
                 original,
                 "{label}: borrowed source remains unchanged"
             );
-            let reverse_upper = next
-                .transition_upper_bound(&prepared.delta, true, delta_wire)
+            let reverse = next
+                .transition_budget_upper_bound(&prepared.delta, true, delta_wire)
                 .unwrap()
                 .unwrap();
-            let undone = observe("reverse transition", reverse_upper, 0, || {
-                next.transition(&prepared.delta, true)
-            });
+            let undone = observe(
+                "reverse transition",
+                reverse.peak,
+                0,
+                reverse.retained_resident_bytes.unwrap(),
+                || next.transition(&prepared.delta, true),
+            );
             assert_eq!(undone.encode(), original, "{label}: exact complete inverse");
             assert_eq!(
                 undone.transition(&prepared.delta, false).unwrap().encode(),
@@ -2714,13 +2795,19 @@ mod tests {
             let next_state = next.as_any().unwrap().downcast_ref::<Working>().unwrap();
             let noop_upper =
                 prepare_upper(next_state, &repeated, json_len(&repeated) as u64).unwrap();
-            let (proof, noop) = observe("exact repeated property", noop_upper, shell, || {
-                let proof = next
-                    .prepare_action(asset, 1, &repeated)?
-                    .ok_or_else(|| invalid("repeated property lost its typed producer"))?;
-                let noop = next.is_noop_action(asset, 1, &repeated, &proof)?;
-                Ok((proof, noop))
-            });
+            let (proof, noop) = observe(
+                "exact repeated property",
+                noop_upper,
+                shell,
+                noop_upper.resident_bytes,
+                || {
+                    let proof = next
+                        .prepare_action(asset, 1, &repeated)?
+                        .ok_or_else(|| invalid("repeated property lost its typed producer"))?;
+                    let noop = next.is_noop_action(asset, 1, &repeated, &proof)?;
+                    Ok((proof, noop))
+                },
+            );
             assert!(noop);
             assert!(proof.delta.get("property_noop").is_some());
             assert!(proof.diff.changes.is_empty() && proof.reverse_diff.changes.is_empty());

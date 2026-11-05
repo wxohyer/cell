@@ -414,3 +414,55 @@ pub(super) fn prepare(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "move_budget_allocation_tests.rs"]
 mod move_budget_allocation_tests;
+
+// A successful presentation-only batch shares NodeData and keeps only its
+// member, graph, presentation-count and dirty paths. Batches with group moves
+// have additional owned geometry and metadata and keep the full reservation.
+pub(super) fn transition_retained(
+    state: &Working,
+    delta: &serde_json::Value,
+    moves: &[serde_json::Value],
+) -> Result<Option<u64>, ProjectCommandError> {
+    if delta
+        .get("groups")
+        .is_some_and(|rows| !rows.as_array().is_some_and(Vec::is_empty))
+    {
+        return Ok(None);
+    }
+    let dirty = super::super::wire_state::map_edit_upper(&state.changed_nodes, moves.len())?;
+    let mut retained = add(
+        dirty.retained_shallow_bytes,
+        caller_arc_shallow::<Working>()?,
+    )?;
+    for movement in moves {
+        let Some(key) = movement.get("target").and_then(value_key) else {
+            return Ok(None);
+        };
+        if state
+            .node_tables
+            .get(&key.0)
+            .and_then(|members| members.get(&key.1))
+            .is_none()
+        {
+            return Ok(None);
+        }
+        // Membership and count keys already exist, so sequential replacement
+        // cannot grow either tree. The dirty bound separately includes growth.
+        let member = state.existing_member_paths_upper(key)?;
+        let presentation = if movement["before"].is_null() {
+            state
+                .indexes()
+                .presentation_path_upper(key.0)?
+                .retained_shallow_bytes
+        } else {
+            0
+        };
+        retained = total(&[
+            retained,
+            member.retained_shallow_bytes,
+            presentation,
+            caller_arc_shallow::<NodeImage>()?,
+        ])?;
+    }
+    Ok(Some(retained))
+}

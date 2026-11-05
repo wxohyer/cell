@@ -218,6 +218,18 @@ impl VerifiedRefs {
     }
     /// 借用同一已验证库存的完整Ref列表；不读取payload或授予任何新语义/存储信用。
     pub(crate) fn collect_exact_refs(&self, b: &mut Budget) -> Result<Vec<ObjectRef>> {
+        self.collect_exact(b, ObjectRef::clone)
+    }
+    /// The Ready seal keeps this verified inventory alive across its reads.
+    /// Sorting borrowed references avoids constructing a second owned list.
+    pub(crate) fn borrow_exact_refs(&self, b: &mut Budget) -> Result<Vec<&ObjectRef>> {
+        self.collect_exact(b, |reference| reference)
+    }
+    fn collect_exact<'a, T>(
+        &'a self,
+        b: &mut Budget,
+        project: impl Fn(&'a ObjectRef) -> T,
+    ) -> Result<Vec<T>> {
         const _: () = assert!(!std::mem::needs_drop::<ObjectRef>());
         fn count(
             at: Option<&Node>,
@@ -253,11 +265,15 @@ impl VerifiedRefs {
                 left_depth.max(right_depth),
             ))
         }
-        fn collect(at: Option<&Node>, values: &mut Vec<ObjectRef>) {
+        fn collect<'a, T>(
+            at: Option<&'a Node>,
+            values: &mut Vec<T>,
+            project: &impl Fn(&'a ObjectRef) -> T,
+        ) {
             if let Some(at) = at {
-                collect(at.left.as_deref(), values);
-                values.push(at.value.clone());
-                collect(at.right.as_deref(), values);
+                collect(at.left.as_deref(), values, project);
+                values.push(project(&at.value));
+                collect(at.right.as_deref(), values, project);
             }
         }
         let (count, depth) = count(self.root.as_deref(), self.project, 0, b)?;
@@ -271,7 +287,7 @@ impl VerifiedRefs {
         };
         let mut native = super::native_allocation::Native(0);
         native
-            .vector::<ObjectRef>(slots)
+            .vector::<T>(slots)
             .ok_or_else(|| budget("verified inventory Vec native allocation"))?;
         let traversal = (count as u64)
             .checked_mul(
@@ -300,7 +316,7 @@ impl VerifiedRefs {
             values.capacity() <= slots,
             "verified inventory collection controlled capacity",
         )?;
-        collect(self.root.as_deref(), &mut values);
+        collect(self.root.as_deref(), &mut values, &project);
         require(
             values.len() == count,
             "verified inventory collection count changed",
@@ -378,6 +394,9 @@ impl RequiredCollector {
             borrowed_source: source.is_some(),
             refs: Vec::new(),
         })
+    }
+    pub(crate) fn has_source_exact(&self, reference: &ObjectRef, b: &mut Budget) -> Result<bool> {
+        Ok(self.borrowed_source && self.source.contains_exact(reference, b)?)
     }
     pub(crate) fn record_verified(&mut self, reference: &ObjectRef, b: &mut Budget) -> Result<()> {
         b.work(std::mem::size_of::<ObjectRef>() as u64)?;

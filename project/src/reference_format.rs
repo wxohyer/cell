@@ -29,6 +29,11 @@ mod load;
 pub(crate) use load::verify_resource_archive_context;
 #[cfg(test)]
 pub(crate) use load::{
+    cold_ready_final_reads_active, cold_ready_final_receipt, cold_ready_moved_reads_active,
+    expect_ready_final_source_receipt, take_cold_ready_moved_verified,
+};
+#[cfg(test)]
+pub(crate) use load::{
     cold_reuse_probe, reset_cold_reuse_probe, reset_saved_image_reuse_probe,
     saved_image_reuse_probe,
 };

@@ -110,6 +110,17 @@ pub(crate) fn auxiliary(
         .and_then(|n| n.checked_mul(16))
         .ok_or_else(|| refs::budget("Reference auxiliary metadata bound"))?;
     budget.work(upper)?;
+    if let [blob] = blobs
+        && blob.role == "content"
+    {
+        // An exact primary-only role set needs neither a uniqueness tree nor
+        // an owned auxiliary row. The same positive bounded length applies.
+        refs::require(
+            blob.len > 0 && blob.len <= refs::Role::RawBody.cap(),
+            "Reference exact unique blob role/hash/length",
+        )?;
+        return Ok(Vec::new());
+    }
     budget.stage(upper)?;
     budget.resident(upper)?;
     let mut roles = BTreeSet::new();
@@ -152,6 +163,9 @@ pub(crate) fn clone_blobs(
         })
         .ok_or_else(|| refs::budget("blob metadata clone upper"))?;
     budget.work(upper)?;
+    if blobs.is_empty() {
+        return Ok(Vec::new());
+    }
     budget.stage(upper)?;
     budget.resident(upper)?;
     Ok(blobs.to_vec())

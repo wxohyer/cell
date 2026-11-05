@@ -60,6 +60,7 @@ fn probe_saved_image_hit() {
 enum ReuseKind {
     Forward,
     FrozenSave,
+    CheckpointSaveProof,
     SavedImages,
 }
 impl ReuseKind {
@@ -67,12 +68,16 @@ impl ReuseKind {
         match self {
             Self::Forward => false,
             Self::FrozenSave => adapter.supports_same_job_frozen_save_reuse(),
+            Self::CheckpointSaveProof => adapter.supports_same_job_checkpoint_save_reuse(),
             Self::SavedImages => adapter.supports_same_job_saved_image_reuse(),
         }
     }
     fn rules_changed(self) -> &'static str {
         match self {
             Self::Forward | Self::FrozenSave => FROZEN_RULES_CHANGED,
+            Self::CheckpointSaveProof => {
+                "checkpoint Save reuse rules changed after validation began"
+            }
             Self::SavedImages => {
                 "same-publication Saved image reuse rules changed after validation began"
             }
@@ -93,6 +98,140 @@ pub(super) struct RetainedCause {
     output_bytes: u64,
     paired_diff_bytes: u64,
 }
+/// Once-per-job evidence for an exact cause carried under one receiving
+/// catalog. The old Entry still has a final fresh physical obligation.
+pub(super) struct ReadyCause {
+    catalog_ref: ObjectRef,
+    catalog: Arc<db::ResourceCatalog>,
+    cause: Arc<RetainedCause>,
+    change: crate::ProjectChangeSet,
+    adapter: Arc<dyn ProjectDomainAdapter>,
+}
+impl ReadyCause {
+    pub(super) fn key(&self, project: db::ProjectId) -> Result<(BlobId, BlobId)> {
+        self.catalog_ref.check(project, Role::Catalog)?;
+        self.cause.reference.check(project, Role::HistoryEntry)?;
+        require(
+            self.catalog.project_id == project,
+            "Ready cause policy project",
+        )?;
+        Ok((self.catalog_ref.digest, self.cause.reference.digest))
+    }
+    pub(super) fn matches(&self, catalog: &ObjectRef, entry: &ObjectRef) -> bool {
+        self.catalog_ref == *catalog && self.cause.reference == *entry
+    }
+    pub(super) fn same_scope(&self, other: &Self) -> bool {
+        self.matches(&other.catalog_ref, &other.cause.reference)
+            && Arc::ptr_eq(&self.adapter, &other.adapter)
+            && self.cause.owner == other.cause.owner
+            && self.cause.principal == other.cause.principal
+            && self.cause.before == other.cause.before
+            && self.cause.revision == other.cause.revision
+            && self.cause.before_root.ptr_eq(&other.cause.before_root)
+            && Arc::ptr_eq(&self.cause.action, &other.cause.action)
+    }
+    pub(super) fn verify_current(
+        &self,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        b: &mut Budget,
+    ) -> Result<()> {
+        let adapter = runtime::adapter_for_catalog(&self.catalog, self.cause.owner, domains)?;
+        require(
+            Arc::ptr_eq(adapter, &self.adapter),
+            "Ready final original owner adapter",
+        )?;
+        let stored = self
+            .change
+            .reference_entry()
+            .ok_or_else(|| invalid("Ready exact cause entry"))?;
+        let codec = match &stored.effect {
+            Effect::Domain { codec, .. } | Effect::DomainFull { codec, .. } => codec,
+            _ => return Err(invalid("Ready exact domain cause")),
+        };
+        require(
+            stored.reference == self.cause.reference && current_codec(adapter.as_ref(), codec, b)?,
+            "Ready current codec or entry differs",
+        )?;
+        let principal = PrincipalContext::new(self.cause.principal);
+        let required = crate::AuthorizationRequirement::asset(
+            &self.catalog,
+            "project.domain.edit",
+            self.cause.owner,
+        );
+        require(
+            self.catalog
+                .policies
+                .authorize(cell_permission::AuthorizationRequest::new(
+                    &principal,
+                    &required.capability,
+                    &required.scope,
+                ))
+                .is_allowed(),
+            "Ready final domain edit authorization",
+        )?;
+        super::authorize_entry_catalog(&self.catalog, &principal, &self.change, false)?;
+        let root = self
+            .cause
+            .before_root
+            .working_state()
+            .ok_or_else(|| invalid("Ready exact cause root"))?;
+        require(
+            crate::history::reference_domain_full::validate_retained_cause(
+                adapter.as_ref(),
+                self.cause.owner,
+                root.as_ref(),
+                self.cause.revision,
+                &self.cause.action,
+                stored.request.length,
+                self.cause.full.then_some(
+                    crate::history::reference_domain_full::RetainedFullBounds {
+                        codec,
+                        output_bytes: self.cause.output_bytes,
+                        paired_diff_bytes: self.cause.paired_diff_bytes,
+                    },
+                ),
+                b,
+            )?,
+            "Ready current persistent action differs",
+        )
+    }
+}
+
+pub(super) fn record_ready_source_causes(
+    audit: &mut super::ready_audit::ReadyAudit,
+    source: &ValidatedState,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    b: &mut Budget,
+) -> Result<()> {
+    for change in source.history.iter_undo().chain(source.history.iter_redo()) {
+        b.work(size_of::<crate::ProjectChangeSet>() as u64)?;
+        let Some(stored) = change.reference_entry() else {
+            continue;
+        };
+        let Some(cause) = source.causes.get(&stored.reference.digest) else {
+            continue;
+        };
+        let adapter = runtime::adapter(&source.state, cause.owner, domains)?;
+        if cause.reference != stored.reference || !audit.permits(adapter, b)? {
+            continue;
+        }
+        // Preserve the actual validated source context, even when its old
+        // history is absent from the eventual checkpoint or WAL stack.
+        audit.remember_source_cause(
+            source.reference.digest,
+            ReadyCause {
+                catalog_ref: source.root.catalog.clone(),
+                catalog: source.catalog_value.clone(),
+                cause: cause.clone(),
+                change: change.clone(),
+                adapter: adapter.clone(),
+            },
+            b,
+        )?;
+    }
+    Ok(())
+}
+
 pub(super) type RetainedCauses = AppendOnlyReuseMap<BlobId, Arc<RetainedCause>>;
 
 pub(super) struct EntryReuse<'a> {
@@ -106,6 +245,15 @@ pub(super) struct EntryReuse<'a> {
     // modes have their own fresh ledger and only the exact Image intersection.
     frozen_profiles: Option<Vec<FrozenImageProfile<'a>>>,
     frozen_committed: bool,
+    ready: Option<ReadyOrdinary<'a>>,
+    checkpoint_delta_audit: Option<&'a super::ready_audit::ReadyAudit>,
+    terminal_facts: Option<AppendOnlyReuseMap<crate::ProjectCommandId, &'a Arc<TerminalResult>>>,
+}
+
+pub(super) struct ReadyOrdinary<'a> {
+    pub(super) audit: &'a mut super::ready_audit::ReadyAudit,
+    actual_entry: Option<ObjectRef>,
+    moved_entry: bool,
 }
 
 const FROZEN_RULES_CHANGED: &str = "frozen Save reuse rules changed after validation began";
@@ -166,6 +314,67 @@ impl<'a> FrozenSaveSource<'a> {
     }
 }
 
+/// The already validated current checkpoint can lend exact closed inputs to
+/// the historical after-state named by its authenticated Save proof frame.
+pub(super) struct CheckpointSaveProofSource<'a> {
+    current: &'a ValidatedState,
+    frame: &'a WalFrame,
+    audit: Option<&'a super::ready_audit::ReadyAudit>,
+}
+
+impl<'a> CheckpointSaveProofSource<'a> {
+    pub(super) fn new(
+        current: &'a ValidatedState,
+        checkpoint: &Checkpoint,
+        reference: &ObjectRef,
+        frame: &'a WalFrame,
+        audit: Option<&'a super::ready_audit::ReadyAudit>,
+        b: &mut Budget,
+    ) -> Result<Option<Self>> {
+        let Some(proof) = &frame.save else {
+            return Ok(None);
+        };
+        b.work(2048)?;
+        if !matches!(frame.kind, WalKind::Save)
+            || checkpoint.save_proof.as_ref() != Some(reference)
+            || checkpoint.state != current.reference
+            || frame.epoch != checkpoint.epoch
+            || frame.sequence >= checkpoint.covered_sequence
+            || frame.sequence != current.root.expired_result_snapshots_through
+            || proof.published_commit != current.publication
+            || proof.history != SavePolicy::Preserve
+            || !proof.tail.is_empty()
+            || proof.checkpoint_entry.is_some()
+            || frame.source != proof.frozen_state
+            || proof.through_state != proof.frozen_state
+            || frame.from != proof.frozen_cursor
+            || frame.to != proof.frozen_cursor
+            || frame.epoch != proof.frozen_cursor.session
+            || proof.frozen_sequence.checked_add(1) != Some(frame.sequence)
+            || frame.previous != proof.frozen_previous
+            || current.root.cursor.session != frame.epoch
+            || current.root.cursor.seq < frame.to.seq
+            || !current
+                .domain_registry
+                .iter()
+                .any(|adapter| ReuseKind::CheckpointSaveProof.supports(adapter.as_ref()))
+        {
+            return Ok(None);
+        }
+        metadata(size_of::<Self>(), b)?;
+        Ok(Some(Self {
+            current,
+            frame,
+            audit,
+        }))
+    }
+}
+
+pub(super) enum SaveReuseSource<'a> {
+    Frozen(&'a FrozenSaveSource<'a>),
+    Checkpoint(&'a CheckpointSaveProofSource<'a>),
+}
+
 // Numeric maxima cover every eligible exact Image, including Full ancestors.
 // Rechecking them also covers ancestors omitted from a later scratch plan
 // because N has already freshly validated them. No root/body is cloned here.
@@ -195,9 +404,13 @@ struct RetainedImageMappings<'a> {
     current: &'a Index,
     rows: Vec<(&'a str, &'a ObjectRef)>,
     intersection: bool,
+    same_tree: bool,
 }
 impl RetainedImageMappings<'_> {
     fn old_reference_copy(&self, key: &str, b: &mut Budget) -> Result<Option<ObjectRef>> {
+        if self.same_tree {
+            return self.before.get(key, b).map(|reference| reference.cloned());
+        }
         let levels = u64::from(usize::BITS - self.rows.len().leading_zeros()) + 2;
         let work = (key.len() as u64)
             .checked_add(256 + size_of::<ObjectRef>() as u64 + 32)
@@ -259,6 +472,9 @@ impl RetainedImageMappings<'_> {
         }
         // 只复用刚刚完成的同一对不可变Index子集证明，不再重复访问两棵树。
         // 输入key按实际长度计费；已验证行的key仍受原256-byte上限约束。
+        if self.same_tree {
+            return Ok(true);
+        }
         let levels = u64::from(usize::BITS - self.rows.len().leading_zeros()) + 2;
         let work = (key.len() as u64)
             .checked_add(256 + size_of::<ObjectRef>() as u64 + 32)
@@ -286,6 +502,64 @@ fn retain_exact_image_mappings<'a>(
     retain_image_mappings(before, current, false, b)
 }
 
+fn retain_ready_image_mappings<'a>(
+    before: &'a Index,
+    current: &'a Index,
+    b: &mut Budget,
+) -> Result<Option<RetainedImageMappings<'a>>> {
+    if before.shares_root_with(current) {
+        return Ok(Some(RetainedImageMappings {
+            before,
+            current,
+            rows: Vec::new(),
+            intersection: false,
+            same_tree: true,
+        }));
+    }
+    let count = usize::try_from(before.len()).map_err(|_| budget("Ready old image count"))?;
+    let bytes = (count as u64)
+        .checked_mul(size_of::<(&str, &ObjectRef)>() as u64)
+        .and_then(|bytes| bytes.checked_add(128))
+        .ok_or_else(|| budget("Ready image rows allocation"))?;
+    let work = before
+        .len()
+        .checked_add(current.len())
+        .and_then(|rows| rows.checked_mul(512 + 2 * size_of::<ObjectRef>() as u64))
+        .and_then(|work| work.checked_add(bytes))
+        .ok_or_else(|| budget("Ready image index comparison work"))?;
+    b.work(work)?;
+    b.stage(bytes)?;
+    b.resident(bytes)?;
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(count)
+        .map_err(|_| budget("Ready image row allocation failed"))?;
+    require(rows.capacity() == count, "Ready image row capacity")?;
+    let mut old = before.entry_walk();
+    let mut new = current.entry_walk();
+    let mut candidate = new.next(b)?;
+    while let Some((key, reference)) = old.next(b)? {
+        while candidate.is_some_and(|(actual, _)| actual < key) {
+            candidate = new.next(b)?;
+        }
+        if candidate != Some((key, reference)) {
+            return Ok(None);
+        }
+        rows.push((key, reference));
+        candidate = new.next(b)?;
+    }
+    require(
+        rows.len() == count,
+        "Ready exact old image enumeration count",
+    )?;
+    Ok(Some(RetainedImageMappings {
+        before,
+        current,
+        rows,
+        intersection: false,
+        same_tree: false,
+    }))
+}
+
 fn retain_image_mappings<'a>(
     before: &'a Index,
     current: &'a Index,
@@ -298,6 +572,7 @@ fn retain_image_mappings<'a>(
             current,
             rows: Vec::new(),
             intersection,
+            same_tree: false,
         }));
     }
     let row = size_of::<(&str, &ObjectRef)>() as u64;
@@ -369,6 +644,7 @@ fn retain_image_mappings<'a>(
         current,
         rows: old,
         intersection,
+        same_tree: false,
     }))
 }
 
@@ -696,6 +972,270 @@ fn inherited_object_fact_is_redundant(
 }
 
 impl<'a> EntryReuse<'a> {
+    pub(super) fn enable_ready(
+        &mut self,
+        audit: &'a mut super::ready_audit::ReadyAudit,
+        frame: &WalFrame,
+        b: &mut Budget,
+    ) -> Result<()> {
+        audit.remember_source_images(self.prior, b)?;
+        // A move's original Entry already existed at the exact source top.
+        // Execute still constructs and validates the one actual new cause.
+        let source_entry = match frame.kind {
+            WalKind::Undo => self.prior.history.next_undo(),
+            WalKind::Redo => self.prior.history.next_redo(),
+            _ => None,
+        }
+        .and_then(|change| change.reference_entry());
+        let moved_entry =
+            source_entry.is_some_and(|stored| frame.entry.as_ref() == Some(&stored.reference));
+        self.ready = Some(ReadyOrdinary {
+            audit,
+            actual_entry: frame.entry.clone(),
+            moved_entry,
+        });
+        Ok(())
+    }
+
+    pub(super) fn carry_inventory_image(
+        &mut self,
+        current: &Index,
+        state: &ProjectResourceState,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        key: &str,
+        id: ImageId,
+        reference: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<bool> {
+        let Some(ready) = self.ready.as_mut() else {
+            return Ok(false);
+        };
+        if !super::ready_audit::ready_image_key(id, b, |canonical, _| Ok(canonical == key))?
+            || self
+                .image_mappings
+                .exact_reference(&self.prior.images, current, key, b)?
+                .as_ref()
+                != Some(reference)
+        {
+            return Ok(false);
+        }
+        let Some(image) = ready.audit.image(id, reference, b)? else {
+            return Ok(false);
+        };
+        let owner = image.record.owner;
+        let adapter = runtime::adapter(state, owner, domains)?;
+        if image.record.id != id
+            || !closed_frozen_image(image)
+            || !ready.audit.permits(adapter, b)?
+            || !super::ready_audit::has_source_fact(self.prior, reference, Some((owner, id)), b)?
+        {
+            return Ok(false);
+        }
+        // No new Image carrier or fresh marker. The validated exact alias and
+        // closed root remain in the original job map until the final seal.
+        ready.audit.note_hit(2);
+        Ok(true)
+    }
+
+    pub(super) fn ready_saved_image(
+        &mut self,
+        adapter: &Arc<dyn ProjectDomainAdapter>,
+        image: &ResolvedImage,
+        selection: &SavedOwner,
+        reference: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<Option<(ObjectRef, Option<ResolvedSaved>)>> {
+        let Some(ready) = self.ready.as_mut() else {
+            return Ok(None);
+        };
+        if !closed_frozen_image(image)
+            || !ready.audit.permits(adapter, b)?
+            || !matches!(&image.record.representation, Representation::Full { body, .. } if body == reference)
+        {
+            return Ok(None);
+        }
+        let Some(image_ref) = super::ready_audit::ready_image_key(selection.image, b, |key, b| {
+            self.image_mappings.old_reference_copy(key, b)
+        })?
+        else {
+            return Ok(None);
+        };
+        if !super::ready_audit::has_source_fact(
+            self.prior,
+            &image_ref,
+            Some((selection.owner, selection.image)),
+            b,
+        )? || !super::ready_audit::has_source_fact(self.prior, reference, None, b)?
+        {
+            return Ok(None);
+        }
+        let result = ready.audit.saved(
+            &self.prior.root.catalog,
+            &image_ref,
+            image,
+            selection,
+            reference,
+            b,
+        )?;
+        Ok(Some((image_ref, result)))
+    }
+
+    pub(super) fn remember_ready_saved(
+        &mut self,
+        image: ObjectRef,
+        body: &ResolvedSaved,
+        b: &mut Budget,
+    ) -> Result<()> {
+        if let Some(ready) = self.ready.as_mut() {
+            ready
+                .audit
+                .remember_saved(&self.prior.root.catalog, image, body, b)?;
+        }
+        Ok(())
+    }
+
+    /// Save proof readers retain their independent current terminal checks.
+    /// For the exact same immutable ResultIndex material, they may use the
+    /// original decoded carrier after freshly hashing the full Terminal.
+    pub(super) fn retained_terminal_fact(
+        &mut self,
+        key: &str,
+        reference: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<Option<Arc<TerminalResult>>> {
+        if !matches!(
+            self.kind,
+            ReuseKind::CheckpointSaveProof | ReuseKind::FrozenSave
+        ) || self.prior.results.get(key, b)? != Some(reference)
+        {
+            return Ok(None);
+        }
+        let id = key.parse::<crate::ProjectCommandId>().map_err(io)?;
+        if self.terminal_facts.is_none() {
+            let mut facts = AppendOnlyReuseMap::default();
+            for terminal in &self.prior.result_facts {
+                facts.insert_new(terminal.command_id, terminal, b)?;
+            }
+            self.terminal_facts = Some(facts);
+        }
+        let facts = self
+            .terminal_facts
+            .as_ref()
+            .expect("initialized exact terminal index");
+        let levels = u64::from(usize::BITS - facts.len().max(1).leading_zeros()) + 2;
+        b.work(levels * 512)?;
+        Ok(facts.get(&id).map(|terminal| (*terminal).clone()))
+    }
+
+    pub(super) fn begin_ready_history(&mut self, b: &mut Budget) -> Result<()> {
+        if let Some(ready) = self.ready.as_mut() {
+            ready.audit.recheck_state_rules(b)?;
+            ready.audit.begin_history()?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn mark_ready_history_seen(
+        &mut self,
+        digest: BlobId,
+        entry: bool,
+        b: &mut Budget,
+    ) -> Result<Option<bool>> {
+        self.ready
+            .as_mut()
+            .map(|ready| ready.audit.mark_history_seen(digest, entry, b))
+            .transpose()
+    }
+
+    pub(super) fn begin_ready_inventory(
+        &mut self,
+        catalog: &ObjectRef,
+        root: &IndexRoot,
+        b: &mut Budget,
+    ) -> Result<bool> {
+        let Some(ready) = self.ready.as_mut() else {
+            return Ok(false);
+        };
+        ready.audit.begin_inventory(
+            catalog,
+            root,
+            ready.moved_entry && self.image_mappings.same_tree,
+            b,
+        )
+    }
+
+    pub(super) fn ready_history_node(
+        &mut self,
+        reference: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<Option<HistoryNode>> {
+        let Some(ready) = self.ready.as_mut() else {
+            return Ok(None);
+        };
+        ready.audit.history_node(reference, self.prior, b)
+    }
+
+    pub(super) fn ready_history_leaf(
+        &mut self,
+        reference: &ObjectRef,
+        operation: crate::ProjectChangeSet,
+        b: &mut Budget,
+    ) -> Result<super::ready_audit::RuntimeHistoryTree> {
+        use super::ready_audit::RuntimeHistoryTree as Tree;
+        let Some(ready) = self.ready.as_mut() else {
+            return Ok(Tree::leaf::<ProjectResourceState>(operation));
+        };
+        if let Some(tree) = ready.audit.history_tree(reference, b)?
+            && tree.leaf_matches(|old| old.shares_exact_reference_payload(&operation))
+        {
+            let tree = tree.clone();
+            ready.audit.note_hit(4);
+            return Ok(tree);
+        }
+        let bytes = Tree::leaf_allocation_upper();
+        crate::domain_preparation::charge(b, bytes, bytes, bytes)?;
+        let tree = Tree::leaf::<ProjectResourceState>(operation);
+        ready.audit.remember_history_tree(reference, &tree, b)?;
+        Ok(tree)
+    }
+
+    pub(super) fn ready_history_branch(
+        &mut self,
+        reference: &ObjectRef,
+        left: super::ready_audit::RuntimeHistoryTree,
+        right: super::ready_audit::RuntimeHistoryTree,
+        b: &mut Budget,
+    ) -> Result<super::ready_audit::RuntimeHistoryTree> {
+        use super::ready_audit::RuntimeHistoryTree as Tree;
+        let Some(ready) = self.ready.as_mut() else {
+            return Tree::branch(left, right).map_err(io);
+        };
+        if let Some(tree) = ready.audit.history_tree(reference, b)?
+            && tree.branch_matches(&left, &right)
+        {
+            let tree = tree.clone();
+            ready.audit.note_hit(4);
+            return Ok(tree);
+        }
+        let bytes = Tree::branch_allocation_upper();
+        crate::domain_preparation::charge(b, bytes, bytes, bytes)?;
+        let tree = Tree::branch(left, right).map_err(io)?;
+        ready.audit.remember_history_tree(reference, &tree, b)?;
+        Ok(tree)
+    }
+
+    pub(super) fn remember_ready_history_node(
+        &mut self,
+        reference: &ObjectRef,
+        node: &HistoryNode,
+        b: &mut Budget,
+    ) -> Result<()> {
+        if let Some(ready) = self.ready.as_mut() {
+            ready.audit.remember_history_node(reference, node, b)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn current_image_reference(
         &self,
         current: &Index,
@@ -764,6 +1304,29 @@ impl<'a> EntryReuse<'a> {
         images: &'a Index,
         b: &mut Budget,
     ) -> Result<Option<Self>> {
+        Self::new_for_state(
+            before,
+            frame,
+            root,
+            publication,
+            generation,
+            domains,
+            images,
+            false,
+            b,
+        )
+    }
+    pub(super) fn new_for_state(
+        before: &'a ValidatedState,
+        frame: &WalFrame,
+        root: &StateRoot,
+        publication: &ObjectRef,
+        generation: u64,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        images: &'a Index,
+        ready: bool,
+        b: &mut Budget,
+    ) -> Result<Option<Self>> {
         if !matches!(
             frame.kind,
             WalKind::Execute | WalKind::Undo | WalKind::Redo | WalKind::ResultOnly
@@ -781,7 +1344,12 @@ impl<'a> EntryReuse<'a> {
             return Ok(None);
         }
         // append/Undo/Redo可共享旧原因；任何旧ImageId换了完整表示都保留原完整验证。
-        let Some(image_mappings) = retain_exact_image_mappings(&before.images, images, b)? else {
+        let mappings = if ready {
+            retain_ready_image_mappings(&before.images, images, b)?
+        } else {
+            retain_exact_image_mappings(&before.images, images, b)?
+        };
+        let Some(image_mappings) = mappings else {
             return Ok(None);
         };
         metadata(size_of::<Self>(), b)?;
@@ -819,6 +1387,9 @@ impl<'a> EntryReuse<'a> {
             scratch: ReuseCauseScratch::default(),
             frozen_profiles: None,
             frozen_committed: false,
+            ready: None,
+            checkpoint_delta_audit: None,
+            terminal_facts: None,
         }))
     }
 
@@ -845,7 +1416,65 @@ impl<'a> EntryReuse<'a> {
         )? {
             return Ok(None);
         }
-        let before = source.after;
+        Self::for_closed_save(
+            source.after,
+            ReuseKind::FrozenSave,
+            state,
+            domains,
+            images,
+            b,
+        )
+    }
+
+    pub(super) fn for_checkpoint_save_proof(
+        source: &CheckpointSaveProofSource<'a>,
+        reference: &ObjectRef,
+        root: &StateRoot,
+        state: &ProjectResourceState,
+        publication: &ObjectRef,
+        generation: u64,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        images: &'a Index,
+        b: &mut Budget,
+    ) -> Result<Option<Self>> {
+        let before = source.current;
+        b.work(2048)?;
+        if *reference != source.frame.state
+            || root.cursor != source.frame.to
+            || before.publication != *publication
+            || before.generation != generation
+            || !stable_roots(&before.root, root)
+            || before.domain_registry.len() != domains.len()
+            || !before
+                .domain_registry
+                .iter()
+                .zip(domains)
+                .all(|(old, new)| Arc::ptr_eq(old, new))
+        {
+            return Ok(None);
+        }
+        let mut reuse = Self::for_closed_save(
+            before,
+            ReuseKind::CheckpointSaveProof,
+            state,
+            domains,
+            images,
+            b,
+        )?;
+        if let Some(reuse) = reuse.as_mut() {
+            reuse.checkpoint_delta_audit = source.audit;
+        }
+        Ok(reuse)
+    }
+
+    fn for_closed_save(
+        before: &'a ValidatedState,
+        kind: ReuseKind,
+        state: &ProjectResourceState,
+        domains: &[Arc<dyn ProjectDomainAdapter>],
+        images: &'a Index,
+        b: &mut Budget,
+    ) -> Result<Option<Self>> {
         // Unknown adapters and histories without an eligible typed cause take
         // the old path before allocating an intersection or a scratch table.
         let mut eligible = false;
@@ -865,38 +1494,35 @@ impl<'a> EntryReuse<'a> {
             };
             if before.causes.contains_key(&stored.reference.digest)
                 && runtime::adapter(state, *owner, domains)
-                    .is_ok_and(|adapter| adapter.supports_same_job_frozen_save_reuse())
+                    .is_ok_and(|adapter| kind.supports(adapter.as_ref()))
             {
                 eligible = true;
                 break;
             }
         }
-        if !eligible {
+        if !eligible && kind == ReuseKind::FrozenSave {
             return Ok(None);
         }
         let Some(image_mappings) = retain_image_mappings(&before.images, images, true, b)? else {
             return Ok(None);
         };
-        let Some(profiles) = retain_closed_profiles(
-            before,
-            &image_mappings,
-            state,
-            domains,
-            ReuseKind::FrozenSave,
-            b,
-        )?
+        let Some(profiles) =
+            retain_closed_profiles(before, &image_mappings, state, domains, kind, b)?
         else {
             return Ok(None);
         };
         metadata(size_of::<Self>(), b)?;
         let mut reuse = Self {
             prior: before,
-            kind: ReuseKind::FrozenSave,
+            kind,
             image_mappings,
             entries: AppendOnlyReuseMap::default(),
             scratch: ReuseCauseScratch::default(),
             frozen_profiles: Some(profiles),
             frozen_committed: false,
+            ready: None,
+            checkpoint_delta_audit: None,
+            terminal_facts: None,
         };
         for change in before.history.iter_undo().chain(before.history.iter_redo()) {
             let Some(stored) = change.reference_entry() else {
@@ -913,7 +1539,7 @@ impl<'a> EntryReuse<'a> {
                     .insert_new(stored.reference.digest, change, b)?;
             }
         }
-        if reuse.entries.is_empty() {
+        if reuse.entries.is_empty() && kind == ReuseKind::FrozenSave {
             return Ok(None);
         }
         Ok(Some(reuse))
@@ -993,6 +1619,9 @@ impl<'a> EntryReuse<'a> {
             scratch: ReuseCauseScratch::default(),
             frozen_profiles: Some(profiles),
             frozen_committed: false,
+            ready: None,
+            checkpoint_delta_audit: None,
+            terminal_facts: None,
         }))
     }
 
@@ -1085,6 +1714,68 @@ impl<'a> EntryReuse<'a> {
             && new.record.codec == *codec)
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn reusable_checkpoint_delta(
+        &self,
+        adapter: &Arc<dyn ProjectDomainAdapter>,
+        before: &ResolvedImage,
+        after: &ResolvedImage,
+        owner: AssetId,
+        before_revision: u64,
+        after_revision: u64,
+        codec: &CodecIdentity,
+        delta: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<bool> {
+        let Some(audit) = self.checkpoint_delta_audit else {
+            return Ok(false);
+        };
+        if self.kind != ReuseKind::CheckpointSaveProof
+            || !self.frozen_committed
+            || !audit.permits(adapter, b)?
+        {
+            return Ok(false);
+        }
+        let (Some(old), Some(new)) = (
+            self.prior.resolved_images.get(&before.record.id),
+            self.prior.resolved_images.get(&after.record.id),
+        ) else {
+            return Ok(false);
+        };
+        let Some(proof) = &new.transition_proof else {
+            return Ok(false);
+        };
+        for (prior, receiving) in [(old, before), (new, after)] {
+            if !Arc::ptr_eq(&prior.record, &receiving.record) || !prior.body.ptr_eq(&receiving.body)
+            {
+                return Ok(false);
+            }
+            let Some(reference) = self.frozen_image_reference(owner, receiving.record.id, b)?
+            else {
+                return Ok(false);
+            };
+            if !self
+                .scratch
+                .markers
+                .bytes_were_read(&self.prior.history_ledger, &reference, b)?
+            {
+                return Ok(false);
+            }
+        }
+        super::transition_reuse::matches_exact_proof(
+            proof,
+            adapter,
+            before,
+            after,
+            owner,
+            before_revision,
+            after_revision,
+            codec,
+            delta,
+            b,
+        )
+    }
+
     fn frozen_plan_matches(&self, b: &mut Budget) -> Result<bool> {
         if self.frozen_profiles.is_none() {
             return Ok(true);
@@ -1109,7 +1800,10 @@ impl<'a> EntryReuse<'a> {
                 }
                 Key::Object(Role::Image | Role::RawBody | Role::Delta, _) => {}
                 Key::Object(Role::HistoryEntry | Role::Effect | Role::Diff | Role::Request, _)
-                    if self.kind == ReuseKind::FrozenSave => {}
+                    if matches!(
+                        self.kind,
+                        ReuseKind::FrozenSave | ReuseKind::CheckpointSaveProof
+                    ) => {}
                 _ => return Ok(false),
             }
         }
@@ -1516,12 +2210,269 @@ impl<S: AsyncStorage> Images<'_, S> {
             })
     }
 
+    fn try_carry_ready_entry(
+        &mut self,
+        reference: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<Option<crate::ProjectChangeSet>> {
+        let Some(reuse) = self.entry_reuse.as_mut() else {
+            return Ok(None);
+        };
+        let Some(ready) = reuse.ready.as_mut() else {
+            return Ok(None);
+        };
+        if ready.actual_entry.as_ref() == Some(reference) && !ready.moved_entry {
+            return Ok(None);
+        }
+        let source = reuse.prior;
+        if let Some(receipt) = ready.audit.cause(&source.root.catalog, reference, b)?
+            && ready.audit.old_entry_was_active(reference.digest, b)?
+        {
+            let adapter = runtime::adapter(self.state, receipt.cause.owner, self.domains)?;
+            require(
+                Arc::ptr_eq(adapter, &receipt.adapter) && ready.audit.permits(adapter, b)?,
+                "Ready memoized active Entry owner/rules",
+            )?;
+            let principal = PrincipalContext::new(receipt.cause.principal);
+            crate::external_plan::authorize(
+                self.state,
+                &principal,
+                "project.domain.edit",
+                Some(receipt.cause.owner),
+            )?;
+            authorize_entry(self.state, &principal, &receipt.change, false)?;
+            let change = receipt.change.clone();
+            ready.audit.note_hit(0);
+            #[cfg(test)]
+            probe_entry_hit();
+            return Ok(Some(change));
+        }
+
+        let Some((change, cause)) = ready
+            .audit
+            .cause(&source.root.catalog, reference, b)?
+            .map(|entry| (entry.change.clone(), entry.cause.clone()))
+            .or_else(|| {
+                Some((
+                    (*reuse.entries.get(&reference.digest).copied()?).clone(),
+                    source.causes.get(&reference.digest)?.clone(),
+                ))
+            })
+        else {
+            return Ok(None);
+        };
+        let Some(stored) = change.reference_entry() else {
+            return Ok(None);
+        };
+        let Effect::Domain {
+            owner,
+            before,
+            after,
+            before_revision,
+            after_revision,
+            saved_image_at_creation: Some(saved),
+            source: None,
+            codec,
+            delta,
+            forward_diff,
+            reverse_diff,
+            ..
+        } = &stored.effect
+        else {
+            return Ok(None);
+        };
+        if stored.reference != *reference
+            || cause.reference != *reference
+            || cause.owner != *owner
+            || cause.before != *before
+            || cause.revision != *before_revision
+            || !super::ready_audit::has_source_fact(source, reference, None, b)?
+        {
+            return Ok(None);
+        }
+        // EntryReuse admitted the full unchanged source Image mapping against
+        // this target index. All three exact closed endpoints must exist in it.
+        for (id, revision) in [
+            (*before, Some(*before_revision)),
+            (*after, Some(*after_revision)),
+            (*saved, None),
+        ] {
+            let Some(reference) = super::ready_audit::ready_image_key(id, b, |key, b| {
+                reuse.image_mappings.old_reference_copy(key, b)
+            })?
+            else {
+                return Ok(None);
+            };
+            let Some(image) = ready.audit.image(id, &reference, b)? else {
+                return Ok(None);
+            };
+            if image.record.id != id
+                || image.record.owner != *owner
+                || revision.is_some_and(|value| image.record.author_revision != value)
+                || image.record.codec != *codec
+                || !closed_frozen_image(image)
+            {
+                return Ok(None);
+            }
+        }
+        let adapter = runtime::adapter(self.state, *owner, self.domains)?;
+        if !ready.audit.permits(adapter, b)? || !current_codec(adapter.as_ref(), codec, b)? {
+            return Ok(None);
+        }
+        let Some(profile) = adapter.persistence_descriptor() else {
+            return Ok(None);
+        };
+        let Some(root) = cause.before_root.working_state() else {
+            return Ok(None);
+        };
+        if !adapter.supports_incremental_action(&cause.action)
+            || !profile
+                .operations
+                .contains(&cause.action.operation.as_str())
+            || root.schema() != profile.working_schema
+            || cause.before_root.size_upper_bound() as u64 > profile.max_body_bytes
+            || delta.length > profile.max_delta_bytes.saturating_add(1024)
+            || forward_diff
+                .length
+                .checked_add(reverse_diff.length)
+                .is_none_or(|sum| sum > profile.max_paired_diff_bytes)
+        {
+            return Ok(None);
+        }
+        let principal = PrincipalContext::new(cause.principal);
+        crate::external_plan::authorize(
+            self.state,
+            &principal,
+            "project.domain.edit",
+            Some(*owner),
+        )?;
+        authorize_entry(self.state, &principal, &change, false)?;
+        if ready
+            .audit
+            .cause(&source.root.catalog, reference, b)?
+            .is_none()
+            && !crate::history::reference_domain_full::validate_retained_cause(
+                adapter.as_ref(),
+                *owner,
+                root.as_ref(),
+                cause.revision,
+                &cause.action,
+                stored.request.length,
+                None,
+                b,
+            )?
+        {
+            return Ok(None);
+        }
+        // Old Entry facts remain in this ordinary target's independent
+        // ledger transition; the Ready receipt grants no fresh-read marker.
+        ready.audit.remember_cause(
+            ReadyCause {
+                catalog_ref: source.root.catalog.clone(),
+                catalog: source.catalog_value.clone(),
+                cause,
+                change: change.clone(),
+                adapter: adapter.clone(),
+            },
+            b,
+        )?;
+        #[cfg(test)]
+        probe_entry_hit();
+        Ok(Some(change))
+    }
+
+    async fn refresh_ready_moved_entry(
+        &self,
+        reference: &ObjectRef,
+        change: &crate::ProjectChangeSet,
+        b: &mut Budget,
+    ) -> Result<()> {
+        let reuse = self
+            .entry_reuse
+            .as_ref()
+            .ok_or_else(|| invalid("Ready moved Entry reuse missing"))?;
+        let ready = reuse
+            .ready
+            .as_ref()
+            .ok_or_else(|| invalid("Ready moved Entry scope missing"))?;
+        require(
+            ready.moved_entry && ready.actual_entry.as_ref() == Some(reference),
+            "Ready moved Entry actual source top",
+        )?;
+        let stored = change
+            .reference_entry()
+            .ok_or_else(|| invalid("Ready moved Entry missing proof"))?;
+        let Effect::Domain {
+            owner,
+            delta,
+            forward_diff,
+            reverse_diff,
+            ..
+        } = &stored.effect
+        else {
+            return Err(invalid("Ready moved Entry requires an exact typed cause"));
+        };
+        // This frame still freshly reads the moved Entry and its direct
+        // causal materials. The exact old endpoints and deeper already
+        // validated Image closure remain final-audit obligations. verify_frame
+        // separately reads and authorizes the new Undo/Redo request and
+        // verifies exact source/target stacks, author state and actual Diff.
+        #[cfg(test)]
+        let moved_reads = super::ready_audit::MovedReadProbe::start();
+        let entry: Entry =
+            codec::read(self.storage, reference, self.project, Role::HistoryEntry, b).await?;
+        for (material, role) in [
+            (&entry.effect, Role::Effect),
+            (&stored.request, Role::Request),
+            (delta, Role::Delta),
+            (forward_diff, Role::Diff),
+            (reverse_diff, Role::Diff),
+        ] {
+            codec::read_raw(self.storage, material, self.project, role, b).await?;
+        }
+        let adapter = runtime::adapter(self.state, *owner, self.domains)?;
+        require(
+            ready.audit.permits(adapter, b)?,
+            "Ready moved Entry current epoch",
+        )?;
+        let receipt = ready
+            .audit
+            .cause(&reuse.prior.root.catalog, reference, b)?
+            .ok_or_else(|| invalid("Ready moved Entry rule receipt missing"))?;
+        receipt.verify_current(self.domains, b)?;
+        #[cfg(test)]
+        moved_reads.verified();
+        Ok(())
+    }
+
     pub(super) async fn try_reuse_entry(
         &mut self,
         reference: &ObjectRef,
         b: &mut Budget,
     ) -> Result<Option<crate::ProjectChangeSet>> {
         reference.check(self.project, Role::HistoryEntry)?;
+        if let Some(change) = self.try_carry_ready_entry(reference, b)? {
+            let moved = self
+                .entry_reuse
+                .as_ref()
+                .and_then(|reuse| reuse.ready.as_ref())
+                .is_some_and(|ready| {
+                    ready.moved_entry && ready.actual_entry.as_ref() == Some(reference)
+                });
+            if moved {
+                self.refresh_ready_moved_entry(reference, &change, b)
+                    .await?;
+            }
+            return Ok(Some(change));
+        }
+        if self
+            .entry_reuse
+            .as_ref()
+            .and_then(|reuse| reuse.ready.as_ref())
+            .is_some_and(|ready| ready.actual_entry.as_ref() == Some(reference))
+        {
+            return Ok(None);
+        }
         if self.entry_reuse.is_none() {
             return Ok(None);
         }
@@ -1717,9 +2668,6 @@ impl<S: AsyncStorage> Images<'_, S> {
             .ok_or_else(|| invalid("Cold entry reuse index missing"))?;
         let reuse = self.entry_reuse.as_mut().expect("checked Cold entry reuse");
         let prior = reuse.prior;
-        let Some(found) = prior.resolved_images.get(&id) else {
-            return Ok(None);
-        };
         let reference = {
             // This key never crosses await or becomes an owning value. Keep
             // image_key's original formatting work, but construct its exact
@@ -1752,6 +2700,14 @@ impl<S: AsyncStorage> Images<'_, S> {
         {
             return Ok(None);
         }
+        let ready_image = if let Some(ready) = reuse.ready.as_ref() {
+            ready.audit.image(id, &reference, b)?.cloned()
+        } else {
+            None
+        };
+        let Some(found) = prior.resolved_images.get(&id).or(ready_image.as_ref()) else {
+            return Ok(None);
+        };
         require(
             found.record.id == id && found.record.owner == owner,
             "retained image exact owner/id",
@@ -1786,6 +2742,20 @@ impl<S: AsyncStorage> Images<'_, S> {
             }
             _ => {}
         }
+        if let Some(ready) = reuse.ready.as_mut()
+            && ready.audit.permits(adapter, b)?
+            && closed_frozen_image(found)
+            && super::ready_audit::has_source_fact(prior, &reference, Some((owner, id)), b)?
+        {
+            metadata(size_of::<ResolvedImage>(), b)?;
+            reserve_reuse_tree_insert::<ImageId, ResolvedImage>(self.resolved.len(), b)?;
+            let mut borrowed = found.clone();
+            borrowed.transition_proof = None;
+            ready.audit.note_hit(1);
+            #[cfg(test)]
+            probe_image_hit();
+            return Ok(Some(borrowed));
+        }
         if !reuse
             .refresh(
                 self.storage,
@@ -1811,13 +2781,14 @@ impl<S: AsyncStorage> Images<'_, S> {
         #[cfg(test)]
         match reuse.kind {
             ReuseKind::SavedImages => probe_saved_image_hit(),
-            ReuseKind::Forward | ReuseKind::FrozenSave => probe_image_hit(),
+            ReuseKind::Forward | ReuseKind::FrozenSave | ReuseKind::CheckpointSaveProof => {
+                probe_image_hit()
+            }
         }
         let mut borrowed = found.clone();
-        if reuse.frozen_profiles.is_some() {
-            // Never carry the same-Images c6 transition token across resolvers.
-            borrowed.transition_proof = None;
-        }
+        // An independently loaded resolver can use a separately bound exact
+        // source proof, but never inherits another resolver's local token.
+        borrowed.transition_proof = None;
         Ok(Some(borrowed))
     }
 }

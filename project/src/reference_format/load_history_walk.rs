@@ -15,6 +15,7 @@ type Completed = (u64, u64, u32, Option<Tree>);
 const MAX_FRAMES: usize = 33;
 enum Frame {
     Left {
+        parent: ObjectRef,
         right: ObjectRef,
         depth: u32,
         count: u64,
@@ -22,6 +23,7 @@ enum Frame {
         height: u32,
     },
     Right {
+        parent: ObjectRef,
         left: Completed,
         count: u64,
         charge: u64,
@@ -55,8 +57,10 @@ fn frames(b: &mut Budget) -> Result<Vec<Frame>> {
 
 /// Only used inside `walk`, whose complete Future is admitted and allocated by
 /// boxed_cold_state_future before it is polled. Preserve the former leaf's size
-/// gate and Work/Stage charges before construction. Its storage is now part of
-/// the paid parent Future, so there is no separate leaf Box or Resident charge.
+/// gate and Work charge before construction. The same paid parent storage
+/// holds each sequential leaf, including during cancellation. No leaf Box or
+/// allocation is staged here; the actual objects processed by the leaf still
+/// pay their own charges.
 fn inline_entry_future<'a, F: Future>(
     b: &'a mut Budget,
     create: impl FnOnce(&'a mut Budget) -> F,
@@ -69,7 +73,6 @@ fn inline_entry_future<'a, F: Future>(
         return Err(budget("cold state future container limit"));
     }
     b.work(bytes)?;
-    b.stage(bytes)?;
     Ok(create(b))
 }
 
@@ -96,17 +99,47 @@ pub(super) async fn walk<S: AsyncStorage>(
     let mut next = (r, 0_u32);
     'descend: loop {
         let (r, depth) = next;
+        require(depth <= 32, "history node cycle/repeated child/depth")?;
+        let ready_seen = images
+            .entry_reuse
+            .as_mut()
+            .map(|reuse| reuse.mark_ready_history_seen(r.digest, false, b))
+            .transpose()?
+            .flatten();
         require(
-            depth <= 32 && nodes.insert(r.digest),
+            ready_seen.unwrap_or_else(|| {
+                nodes.len() < 2 * HISTORY_COUNT as usize + 64 && nodes.insert(r.digest)
+            }),
             "history node cycle/repeated child/depth",
         )?;
-        let node: HistoryNode =
-            codec::read(images.storage, &r, images.project, Role::HistoryNode, b).await?;
-        images.ledger.ledger_history_node(&r, &node);
+        let carried = if let Some(reuse) = images.entry_reuse.as_mut() {
+            reuse.ready_history_node(&r, b)?
+        } else {
+            None
+        };
+        let node = if let Some(node) = carried {
+            node
+        } else {
+            let node: HistoryNode =
+                codec::read(images.storage, &r, images.project, Role::HistoryNode, b).await?;
+            if let Some(reuse) = images.entry_reuse.as_mut() {
+                reuse.remember_ready_history_node(&r, &node, b)?;
+            }
+            images.ledger.ledger_history_node(&r, &node);
+            node
+        };
         let mut completed = match node {
             HistoryNode::Leaf { entry } => {
+                let ready_seen = images
+                    .entry_reuse
+                    .as_mut()
+                    .map(|reuse| reuse.mark_ready_history_seen(entry.digest, true, b))
+                    .transpose()?
+                    .flatten();
                 require(
-                    entries.insert(entry.digest) && entries.len() <= HISTORY_COUNT as usize,
+                    ready_seen.unwrap_or_else(|| {
+                        entries.len() < HISTORY_COUNT as usize && entries.insert(entry.digest)
+                    }),
                     "duplicate active immutable entry",
                 )?;
                 // End the prior-state borrow before entering the real fallback.
@@ -123,7 +156,11 @@ pub(super) async fn walk<S: AsyncStorage>(
                 let charge =
                     db::ReversibleOperation::<ProjectResourceState>::estimated_bytes(&operation)
                         as u64;
-                let tree = Tree::leaf::<ProjectResourceState>(operation);
+                let tree = if let Some(reuse) = images.entry_reuse.as_mut() {
+                    reuse.ready_history_leaf(&r, operation, b)?
+                } else {
+                    Tree::leaf::<ProjectResourceState>(operation)
+                };
                 (1, charge, 1, Some(tree))
             }
             HistoryNode::Branch {
@@ -135,6 +172,7 @@ pub(super) async fn walk<S: AsyncStorage>(
             } => {
                 require(frames.len() < MAX_FRAMES, "history traversal frame bound")?;
                 frames.push(Frame::Left {
+                    parent: r,
                     right,
                     depth,
                     count,
@@ -149,6 +187,7 @@ pub(super) async fn walk<S: AsyncStorage>(
             match frames.pop() {
                 None => return Ok(completed),
                 Some(Frame::Left {
+                    parent,
                     right,
                     depth,
                     count,
@@ -157,6 +196,7 @@ pub(super) async fn walk<S: AsyncStorage>(
                 }) => {
                     // pop released one paid slot; replacing it cannot allocate.
                     frames.push(Frame::Right {
+                        parent,
                         left: completed,
                         count,
                         charge,
@@ -166,6 +206,7 @@ pub(super) async fn walk<S: AsyncStorage>(
                     continue 'descend;
                 }
                 Some(Frame::Right {
+                    parent,
                     left: a,
                     count,
                     charge,
@@ -183,11 +224,13 @@ pub(super) async fn walk<S: AsyncStorage>(
                             && charge <= HISTORY_BYTES,
                         "history subtree count/charge",
                     )?;
-                    let tree = Tree::branch(
-                        a.3.ok_or_else(|| invalid("empty left history child"))?,
-                        c.3.ok_or_else(|| invalid("empty right history child"))?,
-                    )
-                    .map_err(io)?;
+                    let left = a.3.ok_or_else(|| invalid("empty left history child"))?;
+                    let right = c.3.ok_or_else(|| invalid("empty right history child"))?;
+                    let tree = if let Some(reuse) = images.entry_reuse.as_mut() {
+                        reuse.ready_history_branch(&parent, left, right, b)?
+                    } else {
+                        Tree::branch(left, right).map_err(io)?
+                    };
                     completed = (count, charge, height, Some(tree));
                 }
             }

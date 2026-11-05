@@ -2861,6 +2861,15 @@ impl ProjectDomainWorkingState for Working {
         reverse: bool,
         encoded_delta_bytes: u64,
     ) -> Result<Option<cell_project::ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
+        self.transition_budget_upper_bound(delta, reverse, encoded_delta_bytes)
+            .map(|upper| upper.map(|upper| upper.peak))
+    }
+    fn transition_budget_upper_bound(
+        &self,
+        delta: &serde_json::Value,
+        reverse: bool,
+        encoded_delta_bytes: u64,
+    ) -> Result<Option<cell_project::ProjectDomainTransitionUpperBound>, ProjectCommandError> {
         if !self.requires_transition_budget() {
             return Ok(None);
         }

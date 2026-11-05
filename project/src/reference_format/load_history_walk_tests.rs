@@ -119,7 +119,7 @@ impl Future for OversizedFuture {
 }
 
 #[test]
-fn history_inline_leaf_future_preserves_work_stage_admission_and_shared_resident() {
+fn history_inline_leaf_future_preserves_work_and_reuses_paid_storage() {
     let bytes = (size_of::<SmallFuture>() + size_of::<Pin<Box<SmallFuture>>>()) as u64;
     let calls = Cell::new(0);
     let mut b = Budget::cold();
@@ -151,39 +151,19 @@ fn history_inline_leaf_future_preserves_work_stage_admission_and_shared_resident
         )
     );
 
-    for axis in 0..2 {
-        let mut allowance = [bytes; 2];
-        allowance[axis] -= 1;
-        let mut owner = Budget::cold();
-        let mut b = owner
-            .take_allowance(0, 0, allowance[0], allowance[1], 0)
-            .unwrap();
-        let calls = Cell::new(0);
-        let rejected = inline_entry_future(&mut b, |_| {
-            calls.set(calls.get() + 1);
-            SmallFuture(73)
-        });
-        let error = rejected
-            .err()
-            .expect("factory must wait for both original axes");
-        assert!(
-            error
-                .message
-                .contains(["object pass work", "staging"][axis])
-        );
-        assert_eq!(calls.get(), 0);
-        let remaining = b.remaining_allowance();
-        assert_eq!(remaining.work, if axis == 0 { bytes - 1 } else { 0 });
-        assert_eq!(remaining.stage, allowance[1]);
-        assert_eq!(remaining.resident, 0);
-    }
-
-    // The caller already owns the complete walker Future storage. Each inline
-    // leaf still pays its old W/S, including Pin<Box> size, with no new Box/R.
     let mut owner = Budget::cold();
-    let mut b = owner
-        .take_allowance(7, 11, bytes * 2, bytes * 2, 0)
-        .unwrap();
+    let mut insufficient = owner.take_allowance(0, 0, bytes - 1, 0, 0).unwrap();
+    let rejected = inline_entry_future(&mut insufficient, |_| {
+        calls.set(calls.get() + 1);
+        SmallFuture(73)
+    });
+    assert!(rejected.err().unwrap().message.contains("object pass work"));
+    assert_eq!(calls.get(), 0);
+    assert_eq!(insufficient.remaining_allowance().work, bytes - 1);
+
+    // The paid walker stores the leaf without allocating. Even with zero
+    // Stage and Resident left, it can sequentially construct both leaves.
+    let mut b = owner.take_allowance(7, 11, bytes * 2, 0, 0).unwrap();
     let calls = Cell::new(0);
     for expected_calls in 1..=2 {
         let future = inline_entry_future(&mut b, |_| {
@@ -203,7 +183,7 @@ fn history_inline_leaf_future_preserves_work_stage_admission_and_shared_resident
         let expected = bytes * (2 - expected_calls as u64);
         assert_eq!(
             (remaining.work, remaining.stage, remaining.resident),
-            (expected, expected, 0)
+            (expected, 0, 0)
         );
         assert_eq!((remaining.visits, remaining.logical_io), (7, 11));
     }

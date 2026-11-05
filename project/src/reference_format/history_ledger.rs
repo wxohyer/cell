@@ -150,11 +150,35 @@ pub(crate) struct HistoryLedger {
 }
 impl HistoryLedger {
     fn set(&mut self, key: Key, value: Value, b: &mut Budget) -> Result<()> {
-        // Conservative path-copy/rotation reservation, independent of payload
-        // accounting and not an RSS claim. Height/count are internally bounded.
-        b.stage(self.map.allocation_bound())?;
-        self.map = self.map.put(key, value);
+        // The candidate owns its map. Prepay the borrowed allocation query,
+        // then bound every clone, inserted leaf, and rotation before writing.
+        b.work(self.map.rank_lookup_work_upper())?;
+        b.stage(self.map.put_allocation_upper(&key))?;
+        self.map.put(key, value);
         Ok(())
+    }
+    /// A borrowed old material must already have an exact strong fact in the
+    /// validated source. Coverage alone may include only a shallow declaration.
+    pub(crate) fn has_exact_complete_fact(
+        &self,
+        reference: &ObjectRef,
+        image: Option<(db::AssetId, ImageId)>,
+        b: &mut Budget,
+    ) -> Result<bool> {
+        b.work(2 * self.map.rank_lookup_work_upper())?;
+        let key = Key::Object(reference.role, reference.digest);
+        let object = self.map.get(&key).is_some_and(|value| {
+            value.fact.complete && value.fact.reference.as_ref() == Some(reference)
+        });
+        Ok(object
+            && image.is_none_or(|(owner, image)| {
+                self.map
+                    .get(&Key::Image(owner, image))
+                    .is_some_and(|value| {
+                        value.fact.complete
+                            && value.fact.edges.as_ref() == [Edge::object(reference)]
+                    })
+            }))
     }
     pub(crate) fn logical_bytes(&self) -> u128 {
         self.map.charged()

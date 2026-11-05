@@ -1103,6 +1103,27 @@ pub(crate) mod noalloc_wire_hooks {
         assert!(layout.path_scratch > 0);
         let decoded = decode_for_transition(asset, &value).unwrap();
         assert!(decoded.exact(&delta));
+        let mut current = body;
+        for reverse in [false, true] {
+            let budget = current
+                .transition_budget_upper_bound(&value, reverse, wire)
+                .unwrap()
+                .unwrap();
+            let (next, peak, total, retained) = measured_peak_retained_bytes(|| {
+                decode_for_transition(asset, &value)?;
+                current.transition(&value, reverse)
+            });
+            let retained_upper = budget.retained_resident_bytes.unwrap();
+            println!(
+                "WIRE_TRANSITION reverse={reverse} peak={peak} cumulative={total} retained={retained} budget={budget:?}"
+            );
+            assert!(peak as u64 <= budget.peak.staged_bytes);
+            assert!(
+                retained as u64 <= retained_upper && retained_upper < budget.peak.resident_bytes
+            );
+            current = next.unwrap();
+        }
+        assert_eq!(current.encode(), encode_program(&doc).unwrap());
     }
     #[test]
     fn noop_reserves_two_prepares_and_comparison_buffers_on_all_axes() {

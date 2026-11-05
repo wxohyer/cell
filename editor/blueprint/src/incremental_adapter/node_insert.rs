@@ -792,6 +792,45 @@ impl NodeIndexes {
     pub(super) fn identity_lookup_height(&self) -> usize {
         self.nodes.height().max(self.pins.height())
     }
+    pub(super) fn pin_shape_identity_paths_upper(
+        &self,
+        graph: GraphId,
+        old_pins: usize,
+        new_pins: usize,
+        pins_changed: bool,
+        presentation_changed: bool,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        // A successful replacement preserves the live Node ID. With new Pin
+        // identities it retires the exact old slots and puts the new slots,
+        // which can be fresh or already known. Both record metric updates
+        // overwrite the current key and never grow that tree.
+        let mut paths =
+            wire_state::map_operations_upper(&self.nodes, 0, usize::from(pins_changed) * 2, 0)?;
+        for part in [
+            wire_state::map_operations_upper(
+                &self.pins,
+                if pins_changed { new_pins } else { 0 },
+                if pins_changed { old_pins } else { 0 },
+                0,
+            )?,
+            wire_state::map_operations_upper(&self.payloads, 0, 2, 0)?,
+            if presentation_changed {
+                self.presentation_path_upper(graph)?
+            } else {
+                Default::default()
+            },
+            self.parameter_consumer_paths_upper(2)?,
+        ] {
+            paths = paths
+                .checked_add(part)
+                .map_err(|_| invalid("PinShape identity paths overflow"))?;
+        }
+        Ok(paths)
+    }
+
     pub(super) fn delete_identity_paths_upper(
         &self,
         nodes: usize,
@@ -1149,7 +1188,7 @@ pub(crate) fn validate_persisted(
 }
 
 impl Working {
-    pub(super) fn common_field_paths_upper(
+    pub(super) fn existing_member_paths_upper(
         &self,
         key: NodeKey,
     ) -> Result<
@@ -1159,16 +1198,31 @@ impl Working {
         let members = self
             .node_tables
             .get(&key.0)
-            .ok_or_else(|| invalid("public field graph missing"))?;
-        let mut upper = self.indexes().payload_path_upper(key)?;
-        for part in [
-            members.replace_upper(&key.1),
-            self.node_tables.replace_value_upper(&key.0),
-        ] {
-            upper = upper
-                .checked_add(part.map_err(|_| invalid("public record path missing"))?)
-                .map_err(|_| invalid("public record paths overflow"))?;
-        }
+            .ok_or_else(|| invalid("field graph missing"))?;
+        let member = members
+            .replace_upper(&key.1)
+            .map_err(|_| invalid("field member path missing"))?;
+        let graph = self
+            .node_tables
+            .replace_value_upper(&key.0)
+            .map_err(|_| invalid("field graph path missing"))?;
+        member
+            .checked_add(graph)
+            .map_err(|_| invalid("field member paths overflow"))
+    }
+
+    pub(super) fn common_field_paths_upper(
+        &self,
+        key: NodeKey,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        let upper = self
+            .indexes()
+            .payload_path_upper(key)?
+            .checked_add(self.existing_member_paths_upper(key)?)
+            .map_err(|_| invalid("public record paths overflow"))?;
         let insert = if self.changed_nodes.get(&key).is_some() {
             self.changed_nodes.replace_value_upper(&key)
         } else {

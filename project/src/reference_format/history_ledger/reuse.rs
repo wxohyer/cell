@@ -53,6 +53,9 @@ impl<K, V> std::ops::Deref for AppendOnlyReuseMap<K, V> {
     }
 }
 impl<K: Ord, V> AppendOnlyReuseMap<K, V> {
+    pub(crate) fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.map.get_mut(key)
+    }
     fn insertion_bounds(len: usize) -> Result<(u64, u64)> {
         let mut old = Native(0);
         old.tree::<K, V>(len)

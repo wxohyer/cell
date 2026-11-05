@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize};
 
 struct FrozenAdapter {
     enabled: bool,
+    checkpoint_enabled: bool,
+    ready_epoch: Option<Arc<()>>,
     reject: Arc<AtomicBool>,
     max_body: Arc<AtomicUsize>,
 }
@@ -79,13 +81,29 @@ impl ProjectDomainAdapter for FrozenAdapter {
         }
         Adapter.validate_persistent_action(owner, source, revision, request)
     }
+    fn supports_retained_cause_validation(&self) -> bool {
+        self.ready_epoch.is_some()
+    }
+    fn supports_ready_cold_material_reuse(&self) -> bool {
+        self.ready_epoch.is_some()
+    }
+    fn cold_ready_rules_epoch(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        self.ready_epoch
+            .clone()
+            .map(|epoch| epoch as Arc<dyn std::any::Any + Send + Sync>)
+    }
     fn supports_same_job_frozen_save_reuse(&self) -> bool {
         self.enabled
+    }
+    fn supports_same_job_checkpoint_save_reuse(&self) -> bool {
+        self.checkpoint_enabled
     }
 }
 
 struct FrozenMaterials {
     state: VirtualPath,
+    frozen_state_digest: BlobId,
+    entry: BlobId,
     request: refs::ObjectRef,
     delta: refs::ObjectRef,
     full_ancestor: refs::ObjectRef,
@@ -203,6 +221,8 @@ async fn frozen_materials(f: &Fixture) -> FrozenMaterials {
     assert_eq!(full_ancestor.role, refs::Role::RawBody);
     FrozenMaterials {
         state: crate::publication::resource_object_path(proof.frozen_state.digest).unwrap(),
+        frozen_state_digest: proof.frozen_state.digest,
+        entry: entry.reference.digest,
         request: entry.request.clone(),
         delta: delta.clone(),
         full_ancestor,
@@ -226,6 +246,8 @@ struct FrozenFaultFs {
     state: VirtualPath,
     target: VirtualPath,
     fault: Fault,
+    final_ready_only: bool,
+    moved_ready_only: bool,
     start_calls: u64,
     calls_at_n: Arc<AtomicU64>,
     probe_at_n: Arc<Mutex<Option<(u64, u64, u64)>>>,
@@ -247,6 +269,8 @@ impl FrozenFaultFs {
             state: materials.state.clone(),
             target: crate::publication::resource_object_path(target.digest).unwrap(),
             fault,
+            final_ready_only: false,
+            moved_ready_only: false,
             start_calls: reducer_invocations(),
             calls_at_n: Arc::new(AtomicU64::new(0)),
             probe_at_n: Arc::new(Mutex::new(None)),
@@ -258,7 +282,17 @@ impl FrozenFaultFs {
         }
     }
     fn observe(&self, p: &VirtualPath) -> std::result::Result<(), StorageError> {
-        if p == &self.state && !self.armed.swap(true, Ordering::SeqCst) {
+        if self.moved_ready_only {
+            if !refs::cold_ready_moved_reads_active() {
+                return Ok(());
+            }
+            self.armed.store(true, Ordering::SeqCst);
+        } else if self.final_ready_only {
+            if !refs::cold_ready_final_reads_active() {
+                return Ok(());
+            }
+            self.armed.store(true, Ordering::SeqCst);
+        } else if p == &self.state && !self.armed.swap(true, Ordering::SeqCst) {
             let calls = reducer_invocations() - self.start_calls;
             assert_eq!(
                 calls, 8,
@@ -408,6 +442,8 @@ async fn open_frozen(
         db::HistoryLimits::default(),
         vec![Arc::new(FrozenAdapter {
             enabled,
+            checkpoint_enabled: false,
+            ready_epoch: (fs.final_ready_only || fs.moved_ready_only).then_some(Arc::new(())),
             reject: fs.reject.clone(),
             max_body: fs.max_body.clone(),
         })],
@@ -467,6 +503,299 @@ fn assert_same_session<S: AsyncStorage, T: AsyncStorage>(
             right.authorization_requirements(true)
         );
     }
+}
+
+#[test]
+fn ready_final_audit_rereads_old_save_material_and_rejects_corruption() {
+    pollster::block_on(async {
+        let limits = db::HistoryLimits::new(4, db::HistoryLimits::default().max_bytes()).unwrap();
+        let mut f = Fixture::new_with_limits(None, limits).await;
+        for value in 1..=4 {
+            let request = f.request(f.a, value).await;
+            f.accept(&request).await;
+        }
+        fixture_save(&mut f, ProjectSessionSaveHistory::Checkpoint).await;
+        for value in 5..=8 {
+            let request = f.request(f.a, value).await;
+            f.accept(&request).await;
+        }
+        fixture_save(&mut f, ProjectSessionSaveHistory::Preserve).await;
+        let materials = frozen_materials(&f).await;
+
+        let accepted = f.request(f.a, 9).await;
+        f.accept(&accepted).await;
+        f.session.request_reference_maintenance().unwrap();
+        let batch = f
+            .session
+            .freeze_recovery_batch()
+            .unwrap()
+            .unwrap()
+            .prepare()
+            .unwrap();
+        batch.persist(&f.session.storage).await.unwrap();
+        f.session.ack_recovery_batch(batch).unwrap();
+        let accepted = f.request(f.a, 10).await;
+        f.accept(&accepted).await;
+        f.session.flush_recovery().await.unwrap();
+        let moved = f
+            .session
+            .history
+            .next_undo()
+            .unwrap()
+            .reference_entry()
+            .unwrap()
+            .reference
+            .clone();
+        let mut undo = f.request(f.a, 11).await;
+        undo.command.command = ProjectCommand::Undo;
+        f.accept(&undo).await;
+        let mut redo = f.request(f.a, 12).await;
+        redo.command.command = ProjectCommand::Redo;
+        f.accept(&redo).await;
+        f.session.flush_recovery().await.unwrap();
+        assert!(
+            !f.session.history.iter_undo().any(|change| change
+                .reference_entry()
+                .unwrap()
+                .reference
+                .digest
+                == materials.entry)
+        );
+        refs::expect_ready_final_source_receipt(materials.frozen_state_digest, materials.entry);
+        let runtime = f.session.reference.as_ref().unwrap();
+        assert!(
+            runtime.head.head.root_view.last_sequence
+                > runtime.head.head.root_view.covered_sequence
+        );
+        let head_before =
+            std::fs::read(f.root.join(crate::publication::PROJECT_HEAD_PATH)).unwrap();
+
+        let mut fs = FrozenFaultFs::new(&f, &materials, &materials.request, Fault::Corrupt);
+        fs.final_ready_only = true;
+        let original = fs
+            .inner
+            .fs
+            .read(&fs.target, &OperationContext::default())
+            .unwrap();
+        let restore = RestoreMaterial {
+            fs: fs.clone(),
+            bytes: original,
+        };
+        let rejected = open_frozen(&fs, true).await;
+        assert!(
+            fs.fired.load(Ordering::SeqCst),
+            "real Ready final audit must read the old object"
+        );
+        assert!(
+            rejected.is_err(),
+            "final same-length corruption cannot return a session"
+        );
+        restore.restore();
+        assert_eq!(
+            std::fs::read(f.root.join(crate::publication::PROJECT_HEAD_PATH)).unwrap(),
+            head_before
+        );
+
+        let mut moved_fault = FrozenFaultFs::new(&f, &materials, &moved, Fault::Corrupt);
+        moved_fault.moved_ready_only = true;
+        let original = moved_fault
+            .inner
+            .fs
+            .read(&moved_fault.target, &OperationContext::default())
+            .unwrap();
+        let restore_moved = RestoreMaterial {
+            fs: moved_fault.clone(),
+            bytes: original,
+        };
+        assert!(open_frozen(&moved_fault, true).await.is_err());
+        assert!(
+            moved_fault.fired.load(Ordering::SeqCst),
+            "actual moved Entry must be fresh at its WAL seam"
+        );
+        restore_moved.restore();
+        refs::take_cold_ready_moved_verified();
+
+        let mut healthy = FrozenFaultFs::new(&f, &materials, &materials.request, Fault::None);
+        healthy.final_ready_only = true;
+        let restored = open_frozen(&healthy, true).await.unwrap();
+        assert!(healthy.fired.load(Ordering::SeqCst));
+        let (hits, frozen_only_receipt) = refs::cold_ready_final_receipt();
+        assert!(hits[0] > 0 && hits[1] > 0, "real Ready carry: {hits:?}");
+        assert!(
+            frozen_only_receipt,
+            "Ready final rules include the trimmed cause's frozen N context"
+        );
+        assert_same_session(&f.session, &restored);
+        assert_eq!(
+            refs::take_cold_ready_moved_verified(),
+            2,
+            "the original Undo and Redo each reused one exact moved cause"
+        );
+
+        // Make the registered profile narrower during the last storage
+        // await itself. A prior stamp check or successful final material
+        // read cannot authorize returning this project.
+        let mut revoked = FrozenFaultFs::new(&f, &materials, &materials.request, Fault::NarrowBody);
+        revoked.final_ready_only = true;
+        revoked.target = VirtualPath::new(
+            StorageScheme::Project,
+            crate::publication::PROJECT_HEAD_PATH,
+        )
+        .unwrap();
+        let result = open_frozen(&revoked, true).await;
+        assert!(
+            revoked.fired.load(Ordering::SeqCst),
+            "last HEAD read reached"
+        );
+        let error = result
+            .err()
+            .expect("profile changed after final CAS verification");
+        assert!(format!("{error:?}").contains("Ready final current domain/epoch/profile"));
+        assert_eq!(
+            std::fs::read(f.root.join(crate::publication::PROJECT_HEAD_PATH)).unwrap(),
+            head_before
+        );
+        let runtime = f.session.reference.as_ref().unwrap();
+        let original_head = runtime.head.head.clone();
+        let mut budget = refs::Budget::cold();
+        let mut forged: refs::WalFrame = refs::read_mixed(
+            &f.session.storage,
+            &refs::ObjectBatch::default(),
+            original_head.root_view.wal_tip.as_ref().unwrap(),
+            runtime.project,
+            refs::Role::WalFrame,
+            &mut budget,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(forged.kind, refs::WalKind::Redo));
+        assert_eq!(forged.entry.as_ref(), Some(&moved));
+        let non_top = f
+            .session
+            .history
+            .iter_undo()
+            .filter_map(|change| change.reference_entry())
+            .find(|stored| stored.reference != moved)
+            .expect("real distinct older immutable history Entry")
+            .reference
+            .clone();
+        let mut mismatched = moved.clone();
+        mismatched.length += 1;
+        for invalid in [mismatched, non_top] {
+            let mut forged = forged.clone();
+            forged.entry = Some(invalid);
+            let mut objects = refs::ObjectBatch::default();
+            let forged_ref = objects
+                .put(runtime.project, refs::Role::WalFrame, &forged, &mut budget)
+                .unwrap();
+            let forged_path = crate::publication::resource_object_path(forged_ref.digest).unwrap();
+            let context = OperationContext::default();
+            f.session
+                .storage
+                .write_atomic(&forged_path, &objects.objects[&forged_ref.digest], &context)
+                .unwrap();
+            let mut forged_head = original_head.clone();
+            forged_head.root_view.wal_tip = Some(forged_ref);
+            let head_path = VirtualPath::new(
+                StorageScheme::Project,
+                crate::publication::PROJECT_HEAD_PATH,
+            )
+            .unwrap();
+            f.session
+                .storage
+                .write_atomic(
+                    &head_path,
+                    &serde_json::to_vec(&forged_head).unwrap(),
+                    &context,
+                )
+                .unwrap();
+            let rejected = open_frozen(&healthy, true)
+                .await
+                .err()
+                .expect("wrong complete Ref or non-top moved Entry must fail");
+            assert!(format!("{rejected:?}").contains("WAL exact entry/move reference"));
+            f.session
+                .storage
+                .write_atomic(&head_path, &head_before, &context)
+                .unwrap();
+            f.session.storage.remove(&forged_path).unwrap();
+        }
+    });
+}
+
+#[test]
+fn checkpoint_save_proof_borrows_exact_history_and_keeps_complete_state() {
+    pollster::block_on(async {
+        let mut f = exact_save_fixture().await;
+        let accepted = f.request(f.a, 9).await;
+        f.accept(&accepted).await;
+        f.session.request_reference_maintenance().unwrap();
+        let batch = f
+            .session
+            .freeze_recovery_batch()
+            .unwrap()
+            .unwrap()
+            .prepare()
+            .unwrap();
+        batch.persist(&f.session.storage).await.unwrap();
+        f.session.ack_recovery_batch(batch).unwrap();
+        let runtime = f.session.reference.as_ref().unwrap();
+        let mut budget = refs::Budget::cold();
+        let checkpoint: refs::Checkpoint = refs::read_mixed(
+            &f.session.storage,
+            &refs::ObjectBatch::default(),
+            &runtime.head.head.root_view.checkpoint,
+            runtime.project,
+            refs::Role::Checkpoint,
+            &mut budget,
+        )
+        .await
+        .unwrap();
+        let frame: refs::WalFrame = refs::read_mixed(
+            &f.session.storage,
+            &refs::ObjectBatch::default(),
+            checkpoint.save_proof.as_ref().unwrap(),
+            runtime.project,
+            refs::Role::WalFrame,
+            &mut budget,
+        )
+        .await
+        .unwrap();
+        assert_ne!(checkpoint.state, frame.state);
+        assert!(frame.sequence < checkpoint.covered_sequence);
+        assert_eq!(
+            runtime.head.head.root_view.last_sequence,
+            checkpoint.covered_sequence
+        );
+
+        let open = |checkpoint_enabled| {
+            ProjectResourceSession::open_with_domains(
+                f.session.storage.clone(),
+                ProjectAccessMode::ReadOnly,
+                SystemIdGenerator,
+                db::HistoryLimits::default(),
+                vec![Arc::new(FrozenAdapter {
+                    enabled: false,
+                    checkpoint_enabled,
+                    ready_epoch: None,
+                    reject: Arc::new(AtomicBool::new(false)),
+                    max_body: Arc::new(AtomicUsize::new(MAX as usize)),
+                })],
+                None,
+            )
+        };
+        refs::reset_cold_reuse_probe();
+        let ordinary = open(false).await.unwrap();
+        assert_eq!(refs::cold_reuse_probe(), (0, 0, 0));
+        refs::reset_cold_reuse_probe();
+        let checked = open(true).await.unwrap();
+        let (_, entries, images) = refs::cold_reuse_probe();
+        assert!(
+            entries > 0 && images > 0,
+            "checkpoint Save proof must actually borrow both inputs"
+        );
+        assert_same_session(&ordinary, &checked);
+    });
 }
 
 #[test]

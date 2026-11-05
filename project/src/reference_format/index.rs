@@ -28,6 +28,20 @@ pub(super) struct Node {
     projection: IndexProjectionBounds,
     retained_bytes: u64,
 }
+/// Exact loaded subtrees scoped to a top-level Ready cold audit. Stored
+/// nodes are immutable; no receipt is borrowed across projects or opens.
+#[derive(Default)]
+pub(crate) struct ReadyIndexCache {
+    nodes: super::history_ledger::AppendOnlyReuseMap<BlobId, Arc<Node>>,
+    pub(crate) used: bool,
+    hits: u64,
+}
+impl ReadyIndexCache {
+    pub(crate) fn hits(&self) -> u64 {
+        self.hits
+    }
+}
+
 enum Body {
     Leaf(Vec<(String, ObjectRef)>),
     Branch(Arc<Node>, Arc<Node>),
@@ -406,6 +420,40 @@ impl Node {
         let _ = self.stored.set(reference);
     }
 }
+/// An in-order walk over an already verified immutable Index. The actual
+/// branch height bounds its fixed traversal stack. No row Vec is allocated.
+pub(crate) struct IndexEntryWalk<'a> {
+    pending: [Option<&'a Node>; 33],
+    depth: usize,
+    leaf: std::slice::Iter<'a, (String, ObjectRef)>,
+}
+impl<'a> IndexEntryWalk<'a> {
+    pub(crate) fn next(&mut self, b: &mut Budget) -> Result<Option<(&'a str, &'a ObjectRef)>> {
+        loop {
+            if let Some((key, reference)) = self.leaf.next() {
+                return Ok(Some((key.as_str(), reference)));
+            }
+            let Some(at) = self.depth.checked_sub(1) else {
+                return Ok(None);
+            };
+            self.depth = at;
+            let node = self.pending[at]
+                .take()
+                .ok_or_else(|| invalid("index walk stack slot"))?;
+            b.visit()?;
+            match &node.body {
+                Body::Leaf(values) => self.leaf = values.iter(),
+                Body::Branch(left, right) => {
+                    require(at + 1 < self.pending.len(), "index walk branch depth")?;
+                    self.pending[at] = Some(right.as_ref());
+                    self.pending[at + 1] = Some(left.as_ref());
+                    self.depth += 2;
+                }
+            }
+        }
+    }
+}
+
 impl Index {
     /// 原索引的逐节点投影。只持不可变根；每次step最多编码一个闭合IndexNode。
     pub(crate) fn projection_stepper(&self, b: &mut Budget) -> Result<IndexProjectionStepper> {
@@ -441,6 +489,13 @@ impl Index {
     }
     pub(crate) fn logical_bytes(&self) -> u128 {
         self.0.as_ref().map_or(0, |node| node.logical_bytes)
+    }
+    pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
+            _ => false,
+        }
     }
     pub fn len(&self) -> u64 {
         self.0.as_ref().map_or(0, |n| n.count)
@@ -620,7 +675,7 @@ impl Index {
         project: ProjectId,
         b: &mut Budget,
     ) -> Result<Self> {
-        Self::load_inner(storage, root, project, None, b).await
+        Self::load_inner(storage, root, project, None, None, b).await
     }
     /// 原load实际校验pass顺手登记完整node/value身份，不再额外遍历树。
     pub(crate) async fn load_collect<S: AsyncStorage>(
@@ -630,13 +685,24 @@ impl Index {
         collector: &mut super::closure::RequiredCollector,
         b: &mut Budget,
     ) -> Result<Self> {
-        Self::load_inner(storage, root, project, Some(collector), b).await
+        Self::load_inner(storage, root, project, Some(collector), None, b).await
+    }
+    pub(crate) async fn load_collect_ready<S: AsyncStorage>(
+        storage: &S,
+        root: &IndexRoot,
+        project: ProjectId,
+        collector: &mut super::closure::RequiredCollector,
+        cache: Option<&mut ReadyIndexCache>,
+        b: &mut Budget,
+    ) -> Result<Self> {
+        Self::load_inner(storage, root, project, Some(collector), cache, b).await
     }
     async fn load_inner<S: AsyncStorage>(
         storage: &S,
         root: &IndexRoot,
         project: ProjectId,
         collector: Option<&mut super::closure::RequiredCollector>,
+        cache: Option<&mut ReadyIndexCache>,
         b: &mut Budget,
     ) -> Result<Self> {
         require(root.count <= MAX_COUNT, "index root count")?;
@@ -646,12 +712,43 @@ impl Index {
             depth: u32,
             project: ProjectId,
             mut collector: Option<&'a mut super::closure::RequiredCollector>,
+            mut cache: Option<&'a mut ReadyIndexCache>,
             b: &'a mut Budget,
             seen: &'a mut BTreeSet<BlobId>,
         ) -> Pin<Box<dyn Future<Output = Result<Arc<Node>>> + 'a>> {
             Box::pin(async move {
                 require(depth <= 32, "index actual recursion depth")?;
                 require(seen.insert(reference.digest), "index repeated child/cycle")?;
+                if let Some(cache) = cache.as_deref_mut() {
+                    let levels =
+                        u64::from(usize::BITS - cache.nodes.len().max(1).leading_zeros()) + 2;
+                    b.work(
+                        levels
+                            * (std::mem::size_of::<BlobId>() + std::mem::size_of::<Arc<Node>>())
+                                as u64,
+                    )?;
+                    if let Some(node) = cache.nodes.get(&reference.digest) {
+                        require(
+                            node.stored.get() == Some(&reference),
+                            "Ready index complete reference identity",
+                        )?;
+                        if let Some(source) = collector.as_deref()
+                            && source.has_source_exact(&reference, b)?
+                        {
+                            // Every cached descendant was verified under the
+                            // original depth/order rules. Disjoint child key
+                            // ranges prevent an unchanged subtree recurring
+                            // under two paths in the receiving index.
+                            require(
+                                depth + node.height.saturating_sub(1) <= 32,
+                                "Ready cached index depth",
+                            )?;
+                            cache.used = true;
+                            cache.hits = cache.hits.saturating_add(1);
+                            return Ok(node.clone());
+                        }
+                    }
+                }
                 let body: IndexNode =
                     codec::read(storage, &reference, project, Role::IndexNode, b).await?;
                 let node = match body {
@@ -692,6 +789,7 @@ impl Index {
                             depth + 1,
                             project,
                             collector.as_deref_mut(),
+                            cache.as_deref_mut(),
                             b,
                             seen,
                         )
@@ -702,6 +800,7 @@ impl Index {
                             depth + 1,
                             project,
                             collector.as_deref_mut(),
+                            cache.as_deref_mut(),
                             b,
                             seen,
                         )
@@ -733,7 +832,12 @@ impl Index {
                 if let Some(into) = collector.as_deref_mut() {
                     into.record_verified(&reference, b)?;
                 }
-                let _ = node.stored.set(reference);
+                let _ = node.stored.set(reference.clone());
+                if let Some(cache) = cache
+                    && !cache.nodes.contains_key(&reference.digest)
+                {
+                    cache.nodes.insert_new(reference.digest, node.clone(), b)?;
+                }
                 Ok(node)
             })
         }
@@ -749,6 +853,7 @@ impl Index {
                     0,
                     project,
                     collector,
+                    cache,
                     b,
                     &mut BTreeSet::new(),
                 )
@@ -795,6 +900,15 @@ impl Index {
             walk(root, into, b)?;
         }
         Ok(())
+    }
+    pub(crate) fn entry_walk(&self) -> IndexEntryWalk<'_> {
+        let mut pending = [None; 33];
+        pending[0] = self.0.as_deref();
+        IndexEntryWalk {
+            pending,
+            depth: usize::from(self.0.is_some()),
+            leaf: [].iter(),
+        }
     }
     /// Explicit cold closure enumeration, never used by per-edit projection.
     pub fn entries<'a>(&'a self, b: &mut Budget) -> Result<Vec<(&'a str, &'a ObjectRef)>> {

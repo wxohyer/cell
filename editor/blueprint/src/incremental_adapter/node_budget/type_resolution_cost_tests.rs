@@ -235,7 +235,8 @@ mod tests {
             json_len(&result.delta) as u64,
             true,
         )
-        .unwrap();
+        .unwrap()
+        .peak;
         assert!(
             reverse.work_units <= 256 << 20
                 && reverse.staged_bytes <= 64 << 20

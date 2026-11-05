@@ -36,6 +36,13 @@ Future 和校验入口。临时 canonical 正文、已回放 WAL 帧及完成用
 覆盖原子接受、Undo/Redo、Saved/作者分离、Unknown与新PID。当前Reference v4不改字段，
 未登记的业务动作不自动开放。
 
+长历史恢复进一步区分转换峰值与返回根的新增留存，并消除私有账本、历史载体、终态回执及
+精确索引比较的重复分配。Ready 顶层冷开可按显式不可变规则 epoch 承接同作业的精确旧材料，
+最终对包含冻结 N-only 原因的完整义务并集鲜读，再核 HEAD、当前规则与权限后返回会话。
+默认、Intent 和不合格路径继续使用原完整验证，Cold／Hot 原额度保持。
+实现边界、验证时点与最终收据见
+[长历史冷恢复的驻留计费与 Ready 验证复用](../docs/development/blueprint-cold-open-resident-accounting.md)。
+
 ## 当前普通多资源创建边界
 
 Reference 的普通资源生命周期已将创建、复制、路径、目录、选择保存、SaveAll、

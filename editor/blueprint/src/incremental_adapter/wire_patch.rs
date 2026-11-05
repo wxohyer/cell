@@ -578,6 +578,7 @@ fn wire_byte_change(delta: &WireDelta) -> Result<i128, ProjectCommandError> {
 #[derive(Debug)]
 pub(super) struct WireUpper {
     pub bound: cell_project::ProjectDomainTypedActionUpperBound,
+    pub retained_resident_bytes: u64,
     pub paths: blueprint_definition::author_collections::CollectionAllocationUpper,
     pub removed: usize,
     pub routes: usize,
@@ -1167,6 +1168,14 @@ impl Working {
         ])?;
         let stage = node_budget::sum(&[paths.staged_shallow_bytes, deep])?;
         let resident = node_budget::sum(&[paths.retained_shallow_bytes, deep])?;
+        // Edge/adjacency values are inline in the priced persistent paths.
+        // Only inverse restoration adds deep route values. Planning DTOs,
+        // validators and pretty encoding scratch drop before returning.
+        let retained_resident_bytes = node_budget::sum(&[
+            paths.retained_shallow_bytes,
+            if reverse { route_native } else { 0 },
+            node_budget::caller_arc_shallow::<Working>()?,
+        ])?;
         // These are actual route call-graph passes, independent of allocation:
         // prepare: delta shape count x3, remove compact x1, record compact x2,
         // local pretty <=8W, paired Diff Text escaping <=4W+4 per route.
@@ -1197,6 +1206,7 @@ impl Working {
                 staged_bytes: stage,
                 resident_bytes: resident,
             },
+            retained_resident_bytes,
             paths,
             removed,
             routes,
@@ -1316,7 +1326,7 @@ fn raw_string_layout(
         _ => Ok((0, 0)),
     }
 }
-fn route_value_native(route: &serde_json::Value) -> Result<u64, ProjectCommandError> {
+pub(super) fn route_value_native(route: &serde_json::Value) -> Result<u64, ProjectCommandError> {
     let points = value_array(route, "points")?;
     let name = route
         .get("name")

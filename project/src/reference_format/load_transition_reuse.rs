@@ -117,7 +117,41 @@ pub(super) fn reusable(
     };
     // Check resolver identity first: proofs can be carried in a cloned
     // ValidatedState, but a different Images instance can never consume them.
-    if !Arc::ptr_eq(scope, &proof.scope) || !Arc::ptr_eq(adapter, &proof.adapter) {
+    if !Arc::ptr_eq(scope, &proof.scope) {
+        return Ok(false);
+    }
+    matches_exact_proof(
+        proof,
+        adapter,
+        source,
+        result,
+        owner,
+        before_revision,
+        after_revision,
+        codec,
+        delta,
+        b,
+    )
+}
+
+/// An independent resolver calls this only after binding its actual Save
+/// proof source, checking the exact closed source/result Image references,
+/// and freshly reading both material closures and the current Delta.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn matches_exact_proof(
+    proof: &VerifiedDeltaTransition,
+    adapter: &Arc<dyn ProjectDomainAdapter>,
+    source: &ResolvedImage,
+    result: &ResolvedImage,
+    owner: AssetId,
+    before_revision: u64,
+    after_revision: u64,
+    codec: &CodecIdentity,
+    delta: &ObjectRef,
+    b: &mut Budget,
+) -> Result<bool> {
+    if !adapter.supports_same_job_delta_transition_reuse() || !Arc::ptr_eq(adapter, &proof.adapter)
+    {
         return Ok(false);
     }
     let compare = (size_of::<VerifiedDeltaTransition>() + 2 * size_of::<Image>()) as u64;

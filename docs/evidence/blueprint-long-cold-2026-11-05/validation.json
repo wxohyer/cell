@@ -1,0 +1,181 @@
+{
+  "profile": "test (unoptimized + debuginfo)",
+  "production_patch": "648c6309bb237e6222299d6bd3b6733c09f6106930f640db78c5e1f050d39431",
+  "runtime_binary_sha256": "ddde127f042ec0ac3394f33ce990efcbf46be882e111916731fbdb8e48a6c668",
+  "test_overlay_manifest": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/overlay.sha256",
+  "source_cache_correction": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/cache-correction.txt",
+  "groups": {
+    "core": {
+      "passed": 45,
+      "filters": {
+        "actual_native_save_verify_future_fits_original_cold_container_limit": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/actual_native_save_verify_future_fits_original_cold_container_limit.log"
+        },
+        "checkpoint_save_proof_borrows_exact_history_and_keeps_complete_state": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/checkpoint_save_proof_borrows_exact_history_and_keeps_complete_state.log"
+        },
+        "cold_reuse_missing_material_after_prior_validation": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/cold_reuse_missing_material_after_prior_validation.log"
+        },
+        "cold_reuse_same_length_corruption_after_prior_validation": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/cold_reuse_same_length_corruption_after_prior_validation.log"
+        },
+        "collect_exact_inventory_preserves_complete_refs_and_charges_before_vec_allocation": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/collect_exact_inventory_preserves_complete_refs_and_charges_before_vec_allocation.log"
+        },
+        "frozen_save_current_": {
+          "passed": 2,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/frozen_save_current_.log"
+        },
+        "frozen_save_exact_intersection_hits_preserve_complete_state_and_latest_endpoint_falls_back": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/frozen_save_exact_intersection_hits_preserve_complete_state_and_latest_endpoint_falls_back.log"
+        },
+        "frozen_save_fresh_": {
+          "passed": 3,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/frozen_save_fresh_.log"
+        },
+        "history_inline_leaf_future_preserves_work_and_reuses_paid_storage": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/history_inline_leaf_future_preserves_work_and_reuses_paid_storage.log"
+        },
+        "ledger_map_prepays_actual_unique_and_shared_path_allocations": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/ledger_map_prepays_actual_unique_and_shared_path_allocations.log"
+        },
+        "native_cause_reuse_": {
+          "passed": 3,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/native_cause_reuse_.log"
+        },
+        "ready_final_audit_rereads_old_save_material_and_rejects_corruption": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/ready_final_audit_rereads_old_save_material_and_rejects_corruption.log"
+        },
+        "ready_native_validator_uses_only_borrowed_work_and_keeps_hot_admission": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/ready_native_validator_uses_only_borrowed_work_and_keeps_hot_admission.log"
+        },
+        "ready_seen_uses_only_completed_prior_epoch_and_reuses_actual_nodes": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/ready_seen_uses_only_completed_prior_epoch_and_reuses_actual_nodes.log"
+        },
+        "results_delta::tests": {
+          "passed": 5,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/results_delta::tests.log"
+        },
+        "transition_budget::tests": {
+          "passed": 21,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/core/transition_budget::tests.log"
+        }
+      },
+      "binary_sha256": "6f4093540e2286e16dc99e18fbcbafa4cb154182d175479db263ed613c76937e"
+    },
+    "blueprint": {
+      "passed": 19,
+      "filters": {
+        "current_property_outputs_and_transitions_fit_actual_allocation_bounds": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/blueprint/current_property_outputs_and_transitions_fit_actual_allocation_bounds.log"
+        },
+        "fixed_insert_payload_and_index_paths_remain_local_at_100_and_700_nodes": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/blueprint/fixed_insert_payload_and_index_paths_remain_local_at_100_and_700_nodes.log"
+        },
+        "formal_wire_typed_and_value_preflight_do_not_allocate": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/blueprint/formal_wire_typed_and_value_preflight_do_not_allocate.log"
+        },
+        "independent_transition_prepays_new_30k_text_and_cow_paths_as_resident": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/blueprint/independent_transition_prepays_new_30k_text_and_cow_paths_as_resident.log"
+        },
+        "local_node_delete_seeded_scale": {
+          "passed": 3,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/blueprint/local_node_delete_seeded_scale.log"
+        },
+        "missing_presentation_mixed_dirty_tree_growth_and_signed_zero_fit_real_allocations": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/blueprint/missing_presentation_mixed_dirty_tree_growth_and_signed_zero_fit_real_allocations.log"
+        },
+        "pin_shape_allocation_tests": {
+          "passed": 4,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/blueprint/pin_shape_allocation_tests.log"
+        },
+        "property_birth_budget_tests": {
+          "passed": 5,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/blueprint/property_birth_budget_tests.log"
+        },
+        "raw_predecode_covers_existing_struct_sequence_spellings": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/blueprint/raw_predecode_covers_existing_struct_sequence_spellings.log"
+        },
+        "real_plot_full_property_and_inverse_fit_original_caps": {
+          "passed": 1,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/blueprint/real_plot_full_property_and_inverse_fit_original_caps.log"
+        }
+      },
+      "binary_sha256": "b4f9325d4787970f84258ec06ed0ec2881dba7f43de156f19007a7da3e2187f2"
+    },
+    "db": {
+      "passed": 10,
+      "filters": {
+        "persistent_history": {
+          "passed": 7,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/db/persistent_history.log"
+        },
+        "persistent_sequence": {
+          "passed": 3,
+          "exit_code": 0,
+          "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/db/persistent_sequence.log"
+        }
+      },
+      "binary_sha256": "2db5c4f72f3d3b0e8eb7b753af4e6422e8b39d2d21dee69bd94e21cfb0c1ace4"
+    }
+  },
+  "known_supplemental_failure": {
+    "filter": "real_plot_raw_predecode_bounds_dominate_borrowed_projection_and_digest",
+    "current_peak": 34635,
+    "baseline_peak": 34635,
+    "threshold": 72,
+    "profile": "test (unoptimized + debuginfo)",
+    "baseline_head": "896c40404e06aff27024feb48dc7b6fac35e7584",
+    "baseline_log": "/Volumes/App/codex/cell-cold-resident-20261105/v8-baseline-unit/plot.log"
+  },
+  "total_passed": 74,
+  "wasm": {
+    "exit_code": 0,
+    "log": "/Volumes/App/codex/cell-cold-resident-20261105/v10-isolated-regression/wasm.log"
+  }
+}

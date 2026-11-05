@@ -16,13 +16,37 @@ mod full_open;
 mod history_walk;
 #[path = "load_image_record.rs"]
 mod image_record;
+#[path = "load_ready_audit.rs"]
+mod ready_audit;
 #[path = "load_saved_baseline.rs"]
 mod saved_baseline;
 #[path = "load_state.rs"]
 mod state_validation;
-use state_validation::{state, state_for_save_diff_loan, state_with_prior};
+use state_validation::{
+    state, state_for_checkpoint_save_proof, state_for_save_diff_loan, state_with_prior,
+};
 #[path = "load_transition_reuse.rs"]
 mod transition_reuse;
+#[cfg(test)]
+pub(crate) fn cold_ready_final_reads_active() -> bool {
+    ready_audit::final_reads_active()
+}
+#[cfg(test)]
+pub(crate) fn cold_ready_final_receipt() -> ([u64; 6], bool) {
+    ready_audit::final_receipt()
+}
+#[cfg(test)]
+pub(crate) fn expect_ready_final_source_receipt(source: BlobId, entry: BlobId) {
+    ready_audit::expect_source_receipt(source, entry);
+}
+#[cfg(test)]
+pub(crate) fn cold_ready_moved_reads_active() -> bool {
+    ready_audit::moved_reads_active()
+}
+#[cfg(test)]
+pub(crate) fn take_cold_ready_moved_verified() -> u64 {
+    ready_audit::take_moved_verified()
+}
 #[cfg(test)]
 pub(crate) fn cold_reuse_probe() -> (u64, u64, u64) {
     entry_reuse::probe()
@@ -171,6 +195,50 @@ impl<S: AsyncStorage> Images<'_, S> {
             .cloned()
             .ok_or_else(|| invalid("missing image index entry"))
     }
+    #[allow(clippy::too_many_arguments)]
+    fn entry_transition_reusable(
+        &self,
+        adapter: &Arc<dyn ProjectDomainAdapter>,
+        before: &ResolvedImage,
+        after: &ResolvedImage,
+        owner: AssetId,
+        before_revision: u64,
+        after_revision: u64,
+        codec: &CodecIdentity,
+        delta: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<bool> {
+        if transition_reuse::reusable(
+            self.transition_scope.as_ref(),
+            self.warm_images.is_none(),
+            adapter,
+            before,
+            after,
+            owner,
+            before_revision,
+            after_revision,
+            codec,
+            delta,
+            b,
+        )? {
+            return Ok(true);
+        }
+        let Some(reuse) = &self.entry_reuse else {
+            return Ok(false);
+        };
+        reuse.reusable_checkpoint_delta(
+            adapter,
+            before,
+            after,
+            owner,
+            before_revision,
+            after_revision,
+            codec,
+            delta,
+            b,
+        )
+    }
+
     async fn verify_declared_image(
         &mut self,
         key: &str,
@@ -179,6 +247,19 @@ impl<S: AsyncStorage> Images<'_, S> {
         b: &mut Budget,
     ) -> Result<()> {
         let id: ImageId = key.parse().map_err(io)?;
+        if let (Some(index), Some(reuse)) = (self.index, self.entry_reuse.as_mut())
+            && reuse.carry_inventory_image(
+                index,
+                self.state,
+                self.domains,
+                key,
+                id,
+                reference,
+                b,
+            )?
+        {
+            return Ok(());
+        }
         require(
             self.cold_index()?.get(key, b)? == Some(reference),
             "image inventory exact current Index binding",
@@ -752,6 +833,15 @@ impl<S: AsyncStorage> Images<'_, S> {
             domain.as_ref(),
             b,
         )?;
+        let ready_saved = if let Some(reuse) = self.entry_reuse.as_mut() {
+            match reuse.ready_saved_image(&domain, &image, selection, &reference, b)? {
+                Some((_, Some(saved))) => return Ok(saved),
+                Some((image, None)) => Some(image),
+                None => None,
+            }
+        } else {
+            None
+        };
         // Keep only this allocation-free decision across the fresh read. The
         // synchronous helper rechecks the exact Full baseline before borrowing.
         let borrow_baseline = self.warm_images.is_none()
@@ -780,6 +870,9 @@ impl<S: AsyncStorage> Images<'_, S> {
             reference: reference.clone(),
             body,
         };
+        if let (Some(reuse), Some(image)) = (self.entry_reuse.as_mut(), ready_saved) {
+            reuse.remember_ready_saved(image, &resolved, b)?;
+        }
         self.ledger.ledger_leaf(&reference);
         self.saved
             .insert((selection.owner, selection.revision), resolved.clone());
@@ -1058,7 +1151,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             )?;
             let transition_proof = transition_reuse::VerifiedDeltaTransition::capture(
                 &mut self.transition_scope,
-                self.warm_images.is_none() && self.entry_reuse.is_none(),
+                self.warm_images.is_none(),
                 adapter,
                 &image,
                 reducer,
@@ -1386,9 +1479,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                     .body
                     .working_state()
                     .ok_or_else(|| invalid("entry before reducer"))?;
-                let reuse_transition = transition_reuse::reusable(
-                    self.transition_scope.as_ref(),
-                    self.warm_images.is_none() && self.entry_reuse.is_none(),
+                let reuse_transition = self.entry_transition_reusable(
                     &adapter,
                     &old,
                     &new,
@@ -1514,9 +1605,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                     // private proof at consumption; a changed adapter contract
                     // must fail closed, never silently inherit earlier credit.
                     require(
-                        transition_reuse::reusable(
-                            self.transition_scope.as_ref(),
-                            self.warm_images.is_none() && self.entry_reuse.is_none(),
+                        self.entry_transition_reusable(
                             &adapter,
                             &old,
                             &new,
@@ -2007,6 +2096,9 @@ async fn load_history<S: AsyncStorage>(
             && root.redo.is_some() == (root.redo_count > 0),
         "history exact empty heads",
     )?;
+    if let Some(reuse) = images.entry_reuse.as_mut() {
+        reuse.begin_ready_history(b)?;
+    }
     let mut seen_nodes = BTreeSet::new();
     let mut seen_entries = BTreeSet::new();
     let a = if let Some(r) = root.undo {
@@ -2196,10 +2288,17 @@ fn authorize_entry(
     entry: &crate::ProjectChangeSet,
     undo: bool,
 ) -> Result<()> {
+    authorize_entry_catalog(&state.catalog, principal, entry, undo)
+}
+fn authorize_entry_catalog(
+    catalog: &db::ResourceCatalog,
+    principal: &cell_permission::PrincipalContext,
+    entry: &crate::ProjectChangeSet,
+    undo: bool,
+) -> Result<()> {
     for required in entry.authorization_requirements(undo) {
         require(
-            state
-                .catalog
+            catalog
                 .policies
                 .authorize(cell_permission::AuthorizationRequest::new(
                     principal,
@@ -2527,6 +2626,7 @@ async fn verify_frame<S: AsyncStorage>(
     before: &ValidatedState,
     after: &ValidatedState,
     domains: &[Arc<dyn ProjectDomainAdapter>],
+    ready: bool,
     b: &mut Budget,
 ) -> Result<Option<VerifiedCoverage>> {
     if matches!(frame.kind, WalKind::Save) {
@@ -2542,6 +2642,7 @@ async fn verify_frame<S: AsyncStorage>(
             after,
             domains,
             before.history.limits(),
+            None,
             b,
         ))
         .await
@@ -2616,13 +2717,24 @@ async fn verify_frame<S: AsyncStorage>(
     b.work(128)?;
     b.stage(128)?;
     b.resident(128)?;
-    results_delta::verify_result_append(
-        &before.results,
-        &after.results,
-        &frame.command_id.to_string(),
-        &frame.terminal,
-        b,
-    )?;
+    if ready {
+        results_delta::verify_ready_append(
+            &before.results,
+            &after.results,
+            &frame.command_id.to_string(),
+            &frame.terminal,
+            Role::TerminalResult,
+            b,
+        )?;
+    } else {
+        results_delta::verify_result_append(
+            &before.results,
+            &after.results,
+            &frame.command_id.to_string(),
+            &frame.terminal,
+            b,
+        )?;
+    }
     let changes: Vec<crate::ProjectChange> =
         codec::read(storage, &terminal.actual_diff, project, Role::Diff, b).await?;
     let old_undo = history_entry_ids(&before.history, true)?;
@@ -3444,7 +3556,24 @@ async fn verify_frame<S: AsyncStorage>(
                     .get(&key, b)?
                     .ok_or_else(|| invalid("execute new image missing"))?;
                 added.check(project, Role::Image)?;
-                results_delta::verify_image_append(&before.images, &after.images, &key, added, b)?;
+                if ready {
+                    results_delta::verify_ready_append(
+                        &before.images,
+                        &after.images,
+                        &key,
+                        added,
+                        Role::Image,
+                        b,
+                    )?;
+                } else {
+                    results_delta::verify_image_append(
+                        &before.images,
+                        &after.images,
+                        &key,
+                        added,
+                        b,
+                    )?;
+                }
             } else {
                 require(
                     same_index(&before.root.images, &after.root.images),
@@ -3555,6 +3684,12 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             && checkpoint.covered_frame_id == head.root_view.covered_frame_id,
         "checkpoint exact HEAD boundary",
     )?;
+    let mut ready_audit =
+        if restart.is_none() && head.root_view.last_sequence > checkpoint.covered_sequence {
+            ready_audit::ReadyAudit::new(storage, project, &original_head, domains, b)?
+        } else {
+            None
+        };
     let mut current = state(
         storage,
         project,
@@ -3600,6 +3735,16 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                     .is_some_and(|v| v.published_commit == head.root_view.published_commit),
             "checkpoint exact latest physical Save proof",
         )?;
+        if frame.save.as_ref().is_none_or(|proof| {
+            proof.history != SavePolicy::Preserve
+                || !proof.tail.is_empty()
+                || proof.checkpoint_entry.is_some()
+        }) {
+            // The narrow audit retains the independently validated N and
+            // after-state proofs of a Preserve Save. Other Save shapes keep
+            // the original separate physical-validation lifetime.
+            ready_audit = None;
+        }
         let reuse_exact = entry_reuse::exact_state_reuse_qualified(
             &current,
             &frame.state,
@@ -3618,7 +3763,28 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         let separate_proof_state = if refreshed {
             None
         } else {
-            Some(
+            let source = entry_reuse::CheckpointSaveProofSource::new(
+                &current,
+                &checkpoint,
+                reference,
+                &frame,
+                ready_audit.as_ref(),
+                &mut b,
+            )?;
+            let proof_state = if let Some(source) = &source {
+                state_for_checkpoint_save_proof(
+                    storage,
+                    project,
+                    &frame.state,
+                    &head.root_view.published_commit,
+                    published.publication_generation,
+                    domains,
+                    limits,
+                    source,
+                    &mut b,
+                )
+                .await
+            } else {
                 state(
                     storage,
                     project,
@@ -3630,7 +3796,10 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                     &mut b,
                 )
                 .await
-                .map_err(|error| exact_context(error, "cold checkpoint Save proof state: "))?,
+            };
+            Some(
+                proof_state
+                    .map_err(|error| exact_context(error, "cold checkpoint Save proof state: "))?,
             )
         };
         #[cfg(debug_assertions)]
@@ -3649,6 +3818,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                 proof_state,
                 domains,
                 limits,
+                ready_audit.as_mut(),
                 b,
             )
         })?
@@ -3704,6 +3874,9 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         current.root.cursor.session == checkpoint.epoch,
         "checkpoint author epoch",
     )?;
+    if let Some(audit) = ready_audit.as_mut() {
+        entry_reuse::record_ready_source_causes(audit, &current, domains, b)?;
+    }
     let mut frames = Vec::new();
     let mut sequence = head.root_view.last_sequence;
     let mut next = head.root_view.wal_tip.clone();
@@ -3753,6 +3926,14 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         frames.push((reference, frame));
         sequence -= 1;
     }
+    if frames
+        .iter()
+        .any(|(_, frame)| matches!(frame.kind, WalKind::Save))
+    {
+        // This Ready path uses the monotonic ordinary-WAL coverage union.
+        // A Save frame in the tail retains its original independent path.
+        ready_audit = None;
+    }
     drop(seen);
     let mut state_ref = checkpoint.state.clone();
     let mut declared_cache = ByteVerifiedCache::default();
@@ -3766,6 +3947,10 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             }
             WalKind::Save => None,
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let ready_before = ready_audit
+            .as_ref()
+            .map(|audit| (audit.counters(), b.remaining_allowance()));
         let state_resident = b.remaining_allowance().resident;
         let mut after = state_with_prior(
             storage,
@@ -3778,6 +3963,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             prior,
             None,
             None,
+            ready_audit.as_mut().filter(|audit| audit.active()),
             &mut b,
         )
         .await
@@ -3801,7 +3987,15 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         )?;
         validate_stack_endpoints(storage, project, &after, &mut b).await?;
         let saved_coverage = verify_frame(
-            storage, project, frame_ref, frame, &current, &after, domains, &mut b,
+            storage,
+            project,
+            frame_ref,
+            frame,
+            &current,
+            &after,
+            domains,
+            ready_audit.is_some(),
+            &mut b,
         )
         .await?;
         let source = current
@@ -3831,6 +4025,26 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         wal_ledger = admit_wal_refs(&wal_ledger, project, [frame_ref.clone()], &mut b)?;
         after.coverage = Some(coverage);
         state_ref = frame.state.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::var_os("CELL_REFERENCE_BUDGET_TRACE").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+            && let Some((counts, allowance)) = ready_before
+            && let Some(audit) = &ready_audit
+        {
+            let hits = audit.counters();
+            let delta = std::array::from_fn::<_, 6, _>(|index| hits[index] - counts[index]);
+            let left = b.remaining_allowance();
+            eprintln!(
+                "READY_WAL sequence={} hits[entry,image,inventory,history_shape,history_tree,index]={delta:?} visits={} stage={} resident={} left={left:?}",
+                frame.sequence,
+                allowance.visits - left.visits,
+                allowance.stage - left.stage,
+                allowance.resident - left.resident
+            );
+        }
+        if let Some(audit) = ready_audit.as_mut() {
+            audit.finish_frame();
+        }
         current = after;
         drop(frames.pop());
     }
@@ -3956,6 +4170,54 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             .finish_reuse_validation(&image_catalog, domains, &mut b)
             .map_err(|error| exact_context(error, "cold physical Saved content: "))?;
     }
+    let sealed_ready = if let Some(audit) = ready_audit.as_ref().filter(|audit| audit.used()) {
+        let source = current
+            .coverage
+            .as_ref()
+            .ok_or_else(|| invalid("Ready final coverage missing"))?
+            .refs();
+        let mut physical_refs = RequiredCollector::new(project, Some(source), b)?;
+        // Checkpoint coverage includes the actual frozen N and Save after-state
+        // obligations. Each ordinary audit_frame only adds to it; a tail Save
+        // was excluded before carrying material.
+        for reference in [
+            &head.root_view.checkpoint,
+            &head.root_view.published_commit,
+            &published.catalog,
+            &published.settings,
+            &published.archive,
+        ]
+        .into_iter()
+        .chain(published.folders.iter())
+        {
+            physical_refs.record_verified(reference, b)?;
+        }
+        physical_owners.collect_verified_refs(&mut physical_refs, b)?;
+        for (_, fact) in &images.ledger.ledger_facts {
+            if let Some(reference) = &fact.reference {
+                physical_refs.record_verified(reference, b)?;
+            }
+        }
+        let obligations = physical_refs.finish(b)?;
+        audit
+            .seal(
+                storage,
+                obligations.observed(),
+                &original_head,
+                domains,
+                fence.as_ref(),
+                b,
+            )
+            .await?;
+        audit.verify_working_profiles(&current.state, domains, b)?;
+        audit.verify_working_profiles(&physical, domains, b)?;
+        if let Some(reuse) = &images.entry_reuse {
+            reuse.finish_reuse_validation(&image_catalog, domains, b)?;
+        }
+        true
+    } else {
+        false
+    };
     // Saved 已拥有自己的不可变 Arc，且最后一次当前规则复核已完成。
     // 验证期载体到此结束，避免与下方历史投影／运行态组装同时占用峰值。
     drop(images);
@@ -3995,10 +4257,12 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             )
             .await?
     } else {
-        require(
-            codec::head_bytes(storage).await?.as_deref() == Some(original_head.as_slice()),
-            "HEAD changed during cold validation",
-        )?;
+        if !sealed_ready {
+            require(
+                codec::head_bytes(storage).await?.as_deref() == Some(original_head.as_slice()),
+                "HEAD changed during cold validation",
+            )?;
+        }
         publication::ConfirmedHead {
             head: head.clone(),
             bytes: Arc::from(original_head),

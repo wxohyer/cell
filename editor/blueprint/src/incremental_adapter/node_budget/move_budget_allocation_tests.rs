@@ -345,6 +345,26 @@ fn unselected_megabytes_do_not_inflate_the_local_move_budget_or_actual_allocatio
     }
 }
 
+fn observed_transition(
+    body: &Arc<dyn ProjectDomainWorkingState>,
+    delta: &serde_json::Value,
+    reverse: bool,
+) -> Arc<dyn ProjectDomainWorkingState> {
+    let wire = json_len(delta) as u64;
+    let (budget, allocations) =
+        measured(|| body.transition_budget_upper_bound(delta, reverse, wire));
+    // The immutable-source query must not build an owning MoveBatch or clone nodes.
+    assert_eq!(allocations, 0);
+    let budget = budget.unwrap().unwrap();
+    let retained_upper = budget.retained_resident_bytes.unwrap();
+    let (result, peak, _, retained) =
+        measured_peak_retained_bytes(|| body.transition(delta, reverse));
+    println!("MOVE_TRANSITION reverse={reverse} peak={peak} retained={retained} budget={budget:?}");
+    assert!(peak as u64 <= budget.peak.staged_bytes);
+    assert!(retained as u64 <= retained_upper && retained_upper <= budget.peak.resident_bytes);
+    result.unwrap()
+}
+
 #[test]
 fn missing_presentation_mixed_dirty_tree_growth_and_signed_zero_fit_real_allocations() {
     let (asset, mut doc, graph, nodes) = document(800);
@@ -392,7 +412,7 @@ fn missing_presentation_mixed_dirty_tree_growth_and_signed_zero_fit_real_allocat
         Some(true),
     );
     assert!(!row.noop);
-    let next = dirty.transition(&row.prepared.delta, false).unwrap();
+    let next = observed_transition(&dirty, &row.prepared.delta, false);
     assert_eq!(
         next.as_any()
             .unwrap()
@@ -403,7 +423,7 @@ fn missing_presentation_mixed_dirty_tree_growth_and_signed_zero_fit_real_allocat
         33
     );
     assert_eq!(
-        next.transition(&row.prepared.delta, true).unwrap().encode(),
+        observed_transition(&next, &row.prepared.delta, true).encode(),
         before
     );
     assert_eq!(

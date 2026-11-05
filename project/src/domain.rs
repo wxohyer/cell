@@ -83,6 +83,21 @@ pub trait ProjectDomainWorkingState: Send + Sync {
     ) -> Result<Option<ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
         Ok(None)
     }
+    /// The same preflight contract, optionally distinguishing peak resident
+    /// reservation from allocations that can survive in the returned root.
+    /// The latter counts newly allocated paths and owned values, including
+    /// values that survive through retirement. It excludes shared old roots
+    /// and allocations that drop before the reducer returns. Adapters without
+    /// this proof continue to consume the entire resident reservation.
+    fn transition_budget_upper_bound(
+        &self,
+        delta: &serde_json::Value,
+        reverse: bool,
+        encoded_delta_bytes: u64,
+    ) -> Result<Option<ProjectDomainTransitionUpperBound>, ProjectCommandError> {
+        self.transition_upper_bound(delta, reverse, encoded_delta_bytes)
+            .map(|upper| upper.map(ProjectDomainTransitionUpperBound::from))
+    }
     /// Conservative total retained allocation of this immutable root, maintained
     /// incrementally with the root. Required for an opted-in transition; this is
     /// an admission bound, not a charge for allocating the entire root again.
@@ -351,6 +366,24 @@ pub struct ProjectDomainTypedActionUpperBound {
     pub resident_bytes: u64,
 }
 
+/// One immutable transition, including its synchronous persistent decoder.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ProjectDomainTransitionUpperBound {
+    pub peak: ProjectDomainTypedActionUpperBound,
+    /// `None` consumes the original reservation. `Some` may be settled only
+    /// after the decoder, reducer and candidate admission all succeed.
+    pub retained_resident_bytes: Option<u64>,
+}
+
+impl From<ProjectDomainTypedActionUpperBound> for ProjectDomainTransitionUpperBound {
+    fn from(peak: ProjectDomainTypedActionUpperBound) -> Self {
+        Self {
+            peak,
+            retained_resident_bytes: None,
+        }
+    }
+}
+
 /// 原完整候选各阶段的保守上界。只由可信 Adapter 根据已有根的缓存计数返回，
 /// 不能为了计算它先编码/克隆全文。work 是输入/语法项投影，不是 CPU 或 allocator 沙箱。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -536,8 +569,9 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// 未证明此validator闭集的Adapter保持false，沿原完整cause及费用。
     /// 唯一native例外仅限非Full、requires_transition_budget且缓存retained根上界
     /// 有效的同作业已完整验证cause：成功validator必须纯借用，不分配heap/JSON/
-    /// candidate/Root/Diff或产生全局留存副作用。Core仍先锁原typed A峰值，
-    /// 只结算当前请求/引用查找work，不授予语义、权限或物理材料信用。
+    /// candidate/Root/Diff或产生全局留存副作用。Core仍核原typed A的Hot可行性。
+    /// Ready opt-in还须给出不可变规则epoch，证明validator成功无堆分配；只预付
+    /// 实际借用请求/引用查找work。其他native路径仍锁原typed A峰值。
     fn supports_retained_cause_validation(&self) -> bool {
         false
     }
@@ -586,6 +620,30 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// causes keep the complete original path. This grants neither persistent
     /// proof credit nor the same-resolver delta-transition token's authority.
     fn supports_same_job_frozen_save_reuse(&self) -> bool {
+        false
+    }
+
+    /// Ready may prepare and capture this adapter's rule epoch before any
+    /// initial source validation. Unknown adapters retain the ordinary path.
+    fn supports_ready_cold_material_reuse(&self) -> bool {
+        false
+    }
+    /// Optional immutable rule identity for a Ready cold open's exact old
+    /// material carry. It must cover persisted validation, typed reducers and
+    /// cause preparation and owner-kind dispatch. It remains stable for
+    /// unchanged adapter rules and must change before any of them changes.
+    /// Core rechecks the same epoch and complete profile after its final
+    /// material and HEAD reads. None keeps the per-state read/validation path.
+    fn cold_ready_rules_epoch(&self) -> Option<std::sync::Arc<dyn std::any::Any + Send + Sync>> {
+        None
+    }
+
+    /// Opt in to the same closed Image/typed-cause determinism contract for
+    /// the exact historical Preserve Save after-state named by a checkpoint.
+    /// The current checkpoint and the proof state must share the same complete
+    /// metadata and publication. Each proof state retains its own fresh
+    /// object reads, current authority checks, history ledger and coverage.
+    fn supports_same_job_checkpoint_save_reuse(&self) -> bool {
         false
     }
 

@@ -508,6 +508,15 @@ impl ProjectChangeSet {
             verified_domain_noop: false,
         })
     }
+    pub(crate) fn shares_exact_reference_payload(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
+            && self
+                .reference_entry
+                .as_ref()
+                .zip(other.reference_entry.as_ref())
+                .is_some_and(|(old, new)| Arc::ptr_eq(old, new))
+    }
+
     pub(crate) fn reference_entry(&self) -> Option<&Arc<crate::reference_format::StoredEntry>> {
         self.reference_entry.as_ref()
     }

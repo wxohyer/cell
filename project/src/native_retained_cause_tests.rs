@@ -48,6 +48,8 @@ impl crate::ProjectDomainWorkingState for Root {
 }
 struct Adapter {
     supported: bool,
+    ready: Option<Arc<()>>,
+    peak: u64,
     reject: AtomicBool,
     validations: AtomicUsize,
 }
@@ -55,6 +57,8 @@ impl Adapter {
     fn new() -> Self {
         Self {
             supported: true,
+            ready: None,
+            peak: PEAK,
             reject: AtomicBool::new(false),
             validations: AtomicUsize::new(0),
         }
@@ -85,6 +89,14 @@ impl crate::ProjectDomainAdapter for Adapter {
     fn supports_retained_cause_validation(&self) -> bool {
         self.supported
     }
+    fn supports_ready_cold_material_reuse(&self) -> bool {
+        self.ready.is_some()
+    }
+    fn cold_ready_rules_epoch(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        self.ready
+            .clone()
+            .map(|epoch| epoch as Arc<dyn std::any::Any + Send + Sync>)
+    }
     fn typed_action_upper_bound(
         &self,
         _: db::AssetId,
@@ -94,9 +106,9 @@ impl crate::ProjectDomainAdapter for Adapter {
         _: u64,
     ) -> Result<Option<crate::ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
         Ok(Some(crate::ProjectDomainTypedActionUpperBound {
-            work_units: PEAK,
-            staged_bytes: PEAK,
-            resident_bytes: PEAK,
+            work_units: self.peak,
+            staged_bytes: self.peak,
+            resident_bytes: self.peak,
         }))
     }
     fn validate_persistent_action(
@@ -249,6 +261,47 @@ fn native_original_peak_must_fit_before_running_validator() {
         validate_retained_cause(&adapter, asset, &root, 0, &request, 512, None, &mut b).is_err()
     );
     assert_eq!(adapter.validations.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn ready_native_validator_uses_only_borrowed_work_and_keeps_hot_admission() {
+    let mut adapter = Adapter {
+        ready: Some(Arc::new(())),
+        ..Adapter::new()
+    };
+    let root = Root {
+        required: true,
+        retained: Some(1024),
+    };
+    let (asset, request) = request();
+    let expected_work =
+        512 + 4 * 512 + 4 * result_allocation::action_validation_work(&request, 1024).unwrap();
+    let mut owner = refs::Budget::cold();
+    for reject in [false, true] {
+        adapter.reject.store(reject, Ordering::SeqCst);
+        let mut budget = owner.take_allowance(0, 0, expected_work, 0, 0).unwrap();
+        let result =
+            validate_retained_cause(&adapter, asset, &root, 0, &request, 512, None, &mut budget);
+        if reject {
+            assert_eq!(
+                result.unwrap_err().code,
+                crate::ProjectErrorCode::PermissionDenied
+            );
+        } else {
+            assert!(result.unwrap());
+        }
+        assert_eq!(
+            budget.remaining_allowance(),
+            refs::BudgetAllowance::default()
+        );
+    }
+    adapter.peak = refs::Budget::HOT_RESIDENT_BYTES + 1;
+    let mut budget = refs::Budget::cold();
+    let error =
+        validate_retained_cause(&adapter, asset, &root, 0, &request, 512, None, &mut budget)
+            .unwrap_err();
+    assert!(error.message.contains("original Hot profile"));
+    assert_eq!(adapter.validations.load(Ordering::SeqCst), 2);
 }
 
 #[test]

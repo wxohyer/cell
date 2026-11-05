@@ -168,6 +168,27 @@ pub(crate) fn validate_retained_cause(
             native_retained_cause_root_upper(adapter, source, full.is_some())
     {
         let allowance = typed_allowance(upper)?;
+        if adapter.supports_ready_cold_material_reuse()
+            && adapter.cold_ready_rules_epoch().is_some()
+        {
+            refs::require(
+                request_bytes > 0,
+                "retained native cause request length missing",
+            )?;
+            // No producer runs in this closed admission. Retain its original
+            // Hot eligibility, prepay the actual borrowed validator's whole
+            // work upper, and do not escrow space for a nonexistent DTO/root.
+            let request_work = result_allocation::action_validation_work(action, retained_upper)?;
+            use crate::domain_preparation::{checked_mul as mul, checked_sum as sum};
+            let work = sum(&[mul(request_bytes, 4)?, mul(request_work, 4)?])?;
+            refs::require(
+                work <= allowance.work,
+                "retained native work exceeds producer upper",
+            )?;
+            b.work(work)?;
+            adapter.validate_persistent_action(asset, source, revision, action)?;
+            return Ok(true);
+        }
         return crate::domain_preparation::escrow(b, allowance, |scope| {
             refs::require(
                 request_bytes > 0,

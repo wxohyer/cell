@@ -228,8 +228,8 @@ pub use domain::{
     ProjectDomainFullActionUpperBound, ProjectDomainPersistenceDescriptor,
     ProjectDomainPreparationBudget, ProjectDomainPreparationMetrics, ProjectDomainPrepareContext,
     ProjectDomainRetainedOpenReport, ProjectDomainRetainedOpenUsage,
-    ProjectDomainTypedActionUpperBound, ProjectDomainWorkingState,
-    ProjectDomainWorkingStateOpenUpperBound, ProjectImportBlobValidator,
+    ProjectDomainTransitionUpperBound, ProjectDomainTypedActionUpperBound,
+    ProjectDomainWorkingState, ProjectDomainWorkingStateOpenUpperBound, ProjectImportBlobValidator,
     derive_domain_local_identity,
 };
 pub use domain_extraction::*;

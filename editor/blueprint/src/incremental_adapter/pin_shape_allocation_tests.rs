@@ -138,24 +138,26 @@ fn transition(
     delta: &serde_json::Value,
     reverse: bool,
 ) -> Arc<dyn ProjectDomainWorkingState> {
-    let upper = body
-        .transition_upper_bound(delta, reverse, json_len(delta) as u64)
+    let budget = body
+        .transition_budget_upper_bound(delta, reverse, json_len(delta) as u64)
         .unwrap()
         .unwrap();
+    let upper = budget.peak;
+    let retained_upper = budget.retained_resident_bytes.unwrap();
     check_upper(label, upper);
     let (result, peak, cumulative, retained) =
         measured_peak_retained_bytes(|| body.transition(delta, reverse));
     let result = result.unwrap();
     println!(
-        "PIN_SHAPE_TRANSITION {label} reverse={reverse} peak={peak} cumulative={cumulative} retained={retained} upper={upper:?}"
+        "PIN_SHAPE_TRANSITION {label} reverse={reverse} peak={peak} cumulative={cumulative} retained={retained} upper={upper:?} retained_upper={retained_upper}"
     );
     assert!(peak > 0 && retained > 0);
     assert!(
-        peak as u64 <= upper.staged_bytes,
-        "{label}: transition peak"
+        peak as u64 <= upper.staged_bytes && cumulative as u64 <= upper.staged_bytes,
+        "{label}: transition peak and cumulative staging"
     );
     assert!(
-        retained as u64 <= upper.resident_bytes,
+        retained as u64 <= retained_upper && retained_upper <= upper.resident_bytes,
         "{label}: transition live root"
     );
     result

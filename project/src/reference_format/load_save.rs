@@ -98,6 +98,7 @@ pub(super) async fn verify<S: AsyncStorage>(
     after: &ValidatedState,
     domains: &[Arc<dyn ProjectDomainAdapter>],
     limits: db::HistoryLimits,
+    mut ready: Option<&mut ready_audit::ReadyAudit>,
     b: &mut Budget,
 ) -> Result<VerifiedCoverage> {
     frame_ref.check(project, Role::WalFrame)?;
@@ -758,6 +759,9 @@ pub(super) async fn verify<S: AsyncStorage>(
         }
         _ => return Err(invalid("Save policy/checkpoint presence")),
     };
+    if let Some(audit) = ready.as_deref_mut() {
+        entry_reuse::record_ready_source_causes(audit, &frozen, domains, b)?;
+    }
     let mut current = frozen;
     let mut current_ref = proof.frozen_state.clone();
     let mut sequence = proof.frozen_sequence;
@@ -788,7 +792,7 @@ pub(super) async fn verify<S: AsyncStorage>(
         validate_stack_endpoints(storage, project, &next, b).await?;
         require(
             super::verify_frame(
-                storage, project, reference, &accepted, &current, &next, domains, b,
+                storage, project, reference, &accepted, &current, &next, domains, false, b,
             )
             .await?
             .is_none(),
@@ -1145,7 +1149,11 @@ pub(super) async fn verify<S: AsyncStorage>(
         b,
     )
     .await?;
-    coverage.audit_frame(frame_ref, frame, &required, &declared, b)
+    let verified = coverage.audit_frame(frame_ref, frame, &required, &declared, b)?;
+    if let Some(audit) = ready {
+        entry_reuse::record_ready_source_causes(audit, after, domains, b)?;
+    }
+    Ok(verified)
 }
 
 /// 仅既有尺寸回归使用；函数项推断真实child类型，绝不构造/轮询future或触碰存储。
@@ -1162,6 +1170,7 @@ pub(super) fn actual_native_child_future_sizes() -> [(&'static str, usize); 4] {
             &'a ValidatedState,
             &'a ValidatedState,
             &'a [Arc<dyn ProjectDomainAdapter>],
+            bool,
             &'a mut Budget,
         ) -> F,
     ) -> usize {

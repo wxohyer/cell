@@ -137,6 +137,7 @@ fn actual_native_save_verify_future_fits_original_cold_container_limit() {
             &'a super::ValidatedState,
             &'a [std::sync::Arc<dyn crate::ProjectDomainAdapter>],
             db::HistoryLimits,
+            Option<&'a mut super::ready_audit::ReadyAudit>,
             &'a mut Budget,
         ) -> F,
     ) -> usize {

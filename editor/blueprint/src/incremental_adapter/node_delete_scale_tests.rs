@@ -421,12 +421,12 @@ fn run_scale(count: usize) {
                 "group_pin_rows":list(p,"group_pins"),"events":list(p,"events"),"handler_runs":list(p,"handler_runs")});
             let wire = json_len(&prepared.delta) as u64;
             let (forward_upper, allocations) =
-                measured(|| body.transition_upper_bound(&prepared.delta, false, wire));
+                measured(|| body.transition_budget_upper_bound(&prepared.delta, false, wire));
             row["forward_upper_allocations"] = serde_json::json!(allocations);
             if allocations != 0 {
                 failures.push(format!("{label}: forward upper allocated before admission"));
             }
-            let forward_upper = match forward_upper {
+            let forward_budget = match forward_upper {
                 Ok(Some(value)) => value,
                 error => {
                     row["status"] = serde_json::json!("forward_upper_failed");
@@ -437,7 +437,10 @@ fn run_scale(count: usize) {
                     continue;
                 }
             };
+            let forward_upper = forward_budget.peak;
+            let forward_retained = forward_budget.retained_resident_bytes.unwrap();
             row["forward_reserved"] = upper_json(forward_upper);
+            row["forward_retained_upper"] = serde_json::json!(forward_retained);
             row["forward_components"] = node_budget::delete_components_for_test();
             check_components(
                 &row["forward_components"],
@@ -467,6 +470,16 @@ fn run_scale(count: usize) {
                 &format!("{label}/forward"),
                 &mut failures,
             );
+            if phase["allocated_retained_bytes"].as_u64().unwrap() > forward_retained
+                || forward_retained > forward_upper.resident_bytes
+            {
+                failures.push(format!("{label}: forward retained bound differs"));
+            }
+            if phase["allocated_total_bytes"].as_u64().unwrap() > forward_upper.staged_bytes {
+                failures.push(format!(
+                    "{label}: forward cumulative allocation exceeds reserved stage"
+                ));
+            }
             row["forward"] = phase;
             let after = match after {
                 Ok(value) => value,
@@ -482,12 +495,12 @@ fn run_scale(count: usize) {
             row["after_logical_retained_root_upper"] =
                 serde_json::json!(after.retained_root_upper_bound());
             let (reverse_upper, allocations) =
-                measured(|| after.transition_upper_bound(&prepared.delta, true, wire));
+                measured(|| after.transition_budget_upper_bound(&prepared.delta, true, wire));
             row["reverse_upper_allocations"] = serde_json::json!(allocations);
             if allocations != 0 {
                 failures.push(format!("{label}: reverse upper allocated before admission"));
             }
-            let reverse_upper = match reverse_upper {
+            let reverse_budget = match reverse_upper {
                 Ok(Some(value)) => value,
                 error => {
                     row["status"] = serde_json::json!("reverse_upper_failed");
@@ -498,7 +511,10 @@ fn run_scale(count: usize) {
                     continue;
                 }
             };
+            let reverse_upper = reverse_budget.peak;
+            let reverse_retained = reverse_budget.retained_resident_bytes.unwrap();
             row["reverse_reserved"] = upper_json(reverse_upper);
+            row["reverse_retained_upper"] = serde_json::json!(reverse_retained);
             row["reverse_components"] = node_budget::delete_components_for_test();
             check_components(
                 &row["reverse_components"],
@@ -521,6 +537,16 @@ fn run_scale(count: usize) {
                 continue;
             }
             let (restored, phase) = measure_phase(|| after.transition(&prepared.delta, true));
+            if phase["allocated_retained_bytes"].as_u64().unwrap() > reverse_retained
+                || reverse_retained > reverse_upper.resident_bytes
+            {
+                failures.push(format!("{label}: reverse retained bound differs"));
+            }
+            if phase["allocated_total_bytes"].as_u64().unwrap() > reverse_upper.staged_bytes {
+                failures.push(format!(
+                    "{label}: reverse cumulative allocation exceeds reserved stage"
+                ));
+            }
             check_phase(
                 &phase,
                 reverse_upper,

@@ -98,6 +98,44 @@ fn reference(project: db::ProjectId, role: Role, label: &str, length: u64) -> Ob
 }
 
 #[test]
+fn ledger_map_prepays_actual_unique_and_shared_path_allocations() {
+    let mut ids = SequenceIdGenerator::new(0x63a000);
+    let project = ids.generate();
+    let mut map = Map::default();
+    let mut keys = Vec::new();
+    for number in 0..256 {
+        let raw = reference(project, Role::RawBody, &number.to_string(), 1);
+        let (key, fact) = Fact::object(raw, Vec::new());
+        let upper = map.put_allocation_upper(&key);
+        let value = Value::from_fact(fact, None);
+        let (_, _, bytes) = measured(|| map.put(key, value));
+        assert!(bytes as u64 <= upper, "insert {number}: {bytes} <= {upper}");
+        keys.push(key);
+    }
+    assert_eq!(map.len(), keys.len());
+    let old = map.clone();
+    let mut shared_updates = 0;
+    for key in keys {
+        let mut value = map.get(&key).unwrap().clone();
+        value.full = 1;
+        let upper = map.put_allocation_upper(&key);
+        let (_, calls, bytes) = measured(|| map.put(key, value));
+        assert!(bytes as u64 <= upper);
+        assert_eq!(calls > 0, upper > 0);
+        shared_updates += usize::from(calls > 0);
+        assert_eq!(old.get(&key).unwrap().full, 0);
+        let mut value = map.get(&key).unwrap().clone();
+        value.full = 0;
+        assert_eq!(map.put_allocation_upper(&key), 0);
+        let (_, calls, bytes) = measured(|| map.put(key, value));
+        assert_eq!((calls, bytes), (0, 0));
+    }
+    assert!(shared_updates > 0);
+    assert_eq!(map.charged(), old.charged());
+    assert_eq!(map.retained_upper(), old.retained_upper());
+}
+
+#[test]
 fn history_define_allocates_one_fact_carrier_and_one_map_node() {
     let mut ids = SequenceIdGenerator::new(0x63a100);
     let project = ids.generate();
@@ -108,7 +146,8 @@ fn history_define_allocates_one_fact_carrier_and_one_map_node() {
     let mut ledger = HistoryLedger::default();
     let mut budget = Budget::cold();
     let before = budget.remaining_allowance();
-    let stage = (2 * size_of::<Fact>()) as u64 + ledger.map.allocation_bound();
+    let work = ledger.map.rank_lookup_work_upper();
+    let stage = (2 * size_of::<Fact>()) as u64 + ledger.map.put_allocation_upper(&key);
 
     let (result, calls, bytes) =
         measured(|| ledger.define(project, key, black_box(fact), &mut budget));
@@ -118,6 +157,7 @@ fn history_define_allocates_one_fact_carrier_and_one_map_node() {
     assert_eq!(ledger.map.get(&key).unwrap().fact.as_ref(), &expected);
     let mut expected_remaining = before;
     expected_remaining.visits -= 1;
+    expected_remaining.work -= work;
     expected_remaining.stage -= stage;
     assert_eq!(budget.remaining_allowance(), expected_remaining);
 
@@ -133,7 +173,9 @@ fn history_define_allocates_one_fact_carrier_and_one_map_node() {
             baseline: 0,
         }));
         value.fact = Arc::new(legacy_fact);
-        Map::default().put(key, black_box(value))
+        let mut map = Map::default();
+        map.put(key, black_box(value));
+        map
     });
     black_box(&legacy);
     assert_eq!(legacy.get(&key).unwrap().fact.as_ref(), &expected);
@@ -229,7 +271,8 @@ fn history_stepper_allocates_one_fact_carrier_with_original_admission() {
     let (project, batch, root) = planned_batch();
     let source = HistoryLedger::default();
     let first = &batch.ledger_facts[0];
-    let stage = (2 * size_of::<Fact>()) as u64 + source.map.allocation_bound();
+    let work = source.map.rank_lookup_work_upper();
+    let stage = (2 * size_of::<Fact>()) as u64 + source.map.put_allocation_upper(&first.0);
     let resident = u64::try_from(Map::fact_retained_upper(&first.1) * 3).unwrap();
     let mut budget = Budget::cold();
     let mut task = HistoryLedgerStepper::new(
@@ -248,6 +291,7 @@ fn history_stepper_allocates_one_fact_carrier_with_original_admission() {
     assert_eq!(calls, 2, "one actual fact Arc and one persistent-map node");
     let mut expected_remaining = before;
     expected_remaining.visits -= 1;
+    expected_remaining.work -= work;
     expected_remaining.stage -= stage;
     expected_remaining.resident -= resident;
     assert_eq!(budget.remaining_allowance(), expected_remaining);

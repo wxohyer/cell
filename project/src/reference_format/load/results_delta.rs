@@ -42,6 +42,67 @@ pub(super) fn verify_image_append(
     verify_single_append(before, after, key, image, Role::Image, b)
 }
 
+/// Compare all ordered keys/references with two fixed-stack walks over the
+/// Ready resolver's exact verified Index nodes, without building row vectors.
+pub(super) fn verify_ready_append(
+    before: &Index,
+    after: &Index,
+    key: &str,
+    added: &ObjectRef,
+    role: Role,
+    b: &mut Budget,
+) -> Result<()> {
+    require(
+        before.len().checked_add(1) == Some(after.len()),
+        "WAL exact index append count",
+    )?;
+    added.check(added.project, role)?;
+    let rows = add(before.len(), after.len())?;
+    b.work(mul(
+        rows,
+        (2 * size_of::<super::super::index::Node>() + 6 * size_of::<(&str, &ObjectRef)>()) as u64,
+    )?)?;
+    let mut old = before.entry_walk();
+    let mut new = after.entry_walk();
+    let mut previous = old.next(b)?;
+    let mut appended = false;
+    let mut matched = 0u64;
+    while let Some((new_key, new_reference)) = new.next(b)? {
+        if let Some((old_key, old_reference)) = previous {
+            require(
+                compare_keys(old_key, key, b)? != Ordering::Equal,
+                "WAL appended index key already exists",
+            )?;
+            match compare_keys(new_key, old_key, b)? {
+                Ordering::Equal => {
+                    require(
+                        same_reference(old_reference, new_reference, b)?,
+                        "WAL cannot overwrite an earlier index entry",
+                    )?;
+                    previous = old.next(b)?;
+                    matched += 1;
+                    continue;
+                }
+                Ordering::Greater => {
+                    return Err(invalid("WAL cannot remove an earlier index entry"));
+                }
+                Ordering::Less => {}
+            }
+        }
+        require(!appended, "WAL index append has extra entry")?;
+        require(
+            compare_keys(new_key, key, b)? == Ordering::Equal
+                && same_reference(new_reference, added, b)?,
+            "WAL exact appended index binding",
+        )?;
+        appended = true;
+    }
+    require(
+        previous.is_none() && matched == before.len() && appended,
+        "WAL index append must retain all old entries and add one exact key",
+    )
+}
+
 fn verify_single_append(
     before: &Index,
     after: &Index,

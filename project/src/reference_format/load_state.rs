@@ -26,6 +26,7 @@ pub(super) async fn state<S: AsyncStorage>(
             None,
             None,
             None,
+            None,
             b,
         )
     })?
@@ -56,7 +57,37 @@ pub(super) async fn state_for_save_diff_loan<S: AsyncStorage>(
             limits,
             None,
             Some(verified_m),
-            frozen_source,
+            frozen_source.map(entry_reuse::SaveReuseSource::Frozen),
+            None,
+            b,
+        )
+    })?
+    .await
+}
+pub(super) async fn state_for_checkpoint_save_proof<S: AsyncStorage>(
+    storage: &S,
+    project: db::ProjectId,
+    reference: &ObjectRef,
+    publication: &ObjectRef,
+    generation: u64,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    limits: db::HistoryLimits,
+    source: &entry_reuse::CheckpointSaveProofSource<'_>,
+    b: &mut Budget,
+) -> Result<ValidatedState> {
+    boxed_cold_state_future(b, |b| {
+        state_with_prior(
+            storage,
+            project,
+            reference,
+            publication,
+            generation,
+            domains,
+            limits,
+            None,
+            None,
+            Some(entry_reuse::SaveReuseSource::Checkpoint(source)),
+            None,
             b,
         )
     })?
@@ -72,9 +103,13 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
     limits: db::HistoryLimits,
     prior: Option<(&ValidatedState, &WalFrame)>,
     diff_source: Option<&ValidatedState>,
-    frozen_source: Option<&entry_reuse::FrozenSaveSource<'_>>,
+    save_source: Option<entry_reuse::SaveReuseSource<'_>>,
+    mut ready: Option<&mut ready_audit::ReadyAudit>,
     b: &mut Budget,
 ) -> Result<ValidatedState> {
+    if let Some(audit) = &ready {
+        audit.check(storage, project, b)?;
+    }
     let root: StateRoot = codec::read(storage, reference, project, Role::StateRoot, b).await?;
     require(
         root.cursor.session == root.saved_through.session
@@ -131,18 +166,36 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
     let selected_resource_catalog_value = if selected_resource_catalog_ref == root.catalog {
         catalog_value.clone()
     } else {
-        let selected: db::ResourceCatalog = codec::read(
-            storage,
-            &selected_resource_catalog_ref,
-            project,
-            Role::Catalog,
-            b,
-        )
-        .await?;
-        db::validate_catalog(&selected).map_err(io)?;
-        verify_settings_catalog_source(&selected, &catalog)?;
-        crate::history::reference_settings::reserve_decoded_catalog_native(&selected, b)?;
-        Arc::new(selected)
+        if let (Some(audit), Some((before, _))) = (ready.as_deref_mut(), prior)
+            && before.selected_resource_catalog_ref == selected_resource_catalog_ref
+            && before.root.catalog == root.catalog
+            && before
+                .coverage
+                .as_ref()
+                .ok_or_else(|| invalid("Ready selected catalog source missing"))?
+                .refs()
+                .contains_exact(&selected_resource_catalog_ref, b)?
+        {
+            verify_settings_catalog_source(
+                before.selected_resource_catalog_value.as_ref(),
+                &catalog,
+            )?;
+            audit.mark_used();
+            before.selected_resource_catalog_value.clone()
+        } else {
+            let selected: db::ResourceCatalog = codec::read(
+                storage,
+                &selected_resource_catalog_ref,
+                project,
+                Role::Catalog,
+                b,
+            )
+            .await?;
+            db::validate_catalog(&selected).map_err(io)?;
+            verify_settings_catalog_source(&selected, &catalog)?;
+            crate::history::reference_settings::reserve_decoded_catalog_native(&selected, b)?;
+            Arc::new(selected)
+        }
     };
     require(
         root.folders.is_some() == root.selected_folders.is_some(),
@@ -256,41 +309,84 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
     {
         before.author.clone()
     } else {
-        Index::load_collect(storage, &root.author, project, &mut required, b).await?
+        Index::load_collect_ready(
+            storage,
+            &root.author,
+            project,
+            &mut required,
+            ready.as_deref_mut().map(|audit| &mut audit.indexes),
+            b,
+        )
+        .await?
     };
     let saved = if let Some((before, _)) =
         prior.filter(|(before, _)| same_index(&before.root.saved, &root.saved))
     {
         before.saved.clone()
     } else {
-        Index::load_collect(storage, &root.saved, project, &mut required, b).await?
+        Index::load_collect_ready(
+            storage,
+            &root.saved,
+            project,
+            &mut required,
+            ready.as_deref_mut().map(|audit| &mut audit.indexes),
+            b,
+        )
+        .await?
     };
     let image_index = if let Some((before, _)) =
         prior.filter(|(before, _)| same_index(&before.root.images, &root.images))
     {
         before.images.clone()
     } else {
-        Index::load_collect(storage, &root.images, project, &mut required, b).await?
+        Index::load_collect_ready(
+            storage,
+            &root.images,
+            project,
+            &mut required,
+            ready.as_deref_mut().map(|audit| &mut audit.indexes),
+            b,
+        )
+        .await?
     };
     let results = if let Some((before, _)) =
         prior.filter(|(before, _)| same_index(&before.root.results, &root.results))
     {
         before.results.clone()
     } else {
-        Index::load_collect(storage, &root.results, project, &mut required, b).await?
+        Index::load_collect_ready(
+            storage,
+            &root.results,
+            project,
+            &mut required,
+            ready.as_deref_mut().map(|audit| &mut audit.indexes),
+            b,
+        )
+        .await?
     };
     if let Some((before, frame)) = prior {
         require(
             Some(before.result_facts.len()) == usize::try_from(before.results.len()).ok(),
             "verified receipt carrier coverage",
         )?;
-        results_delta::verify_result_append(
-            &before.results,
-            &results,
-            &frame.command_id.to_string(),
-            &frame.terminal,
-            b,
-        )?;
+        if ready.is_some() {
+            results_delta::verify_ready_append(
+                &before.results,
+                &results,
+                &frame.command_id.to_string(),
+                &frame.terminal,
+                Role::TerminalResult,
+                b,
+            )?;
+        } else {
+            results_delta::verify_result_append(
+                &before.results,
+                &results,
+                &frame.command_id.to_string(),
+                &frame.terminal,
+                b,
+            )?;
+        }
     }
     require(
         author.len() == author_state.catalog.assets.len() as u64
@@ -330,28 +426,50 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
     crate::history::reference_folders::reserve_state(&author_state, 1, b)?;
     let domain_catalog = author_state.clone();
     let entry_reuse = match prior {
-        Some((before, frame)) => entry_reuse::EntryReuse::new(
-            before,
-            frame,
-            &root,
-            publication,
-            generation,
-            domains,
-            &image_index,
-            b,
-        )?,
-        None => match frozen_source {
-            Some(source) => entry_reuse::EntryReuse::for_frozen_save(
-                source,
-                reference,
+        Some((before, frame)) => {
+            let mut reuse = entry_reuse::EntryReuse::new_for_state(
+                before,
+                frame,
                 &root,
-                &domain_catalog,
                 publication,
                 generation,
                 domains,
                 &image_index,
+                ready.is_some(),
                 b,
-            )?,
+            )?;
+            if let (Some(reuse), Some(audit)) = (reuse.as_mut(), ready) {
+                reuse.enable_ready(audit, frame, b)?;
+            }
+            reuse
+        }
+        None => match save_source {
+            Some(entry_reuse::SaveReuseSource::Frozen(source)) => {
+                entry_reuse::EntryReuse::for_frozen_save(
+                    source,
+                    reference,
+                    &root,
+                    &domain_catalog,
+                    publication,
+                    generation,
+                    domains,
+                    &image_index,
+                    b,
+                )?
+            }
+            Some(entry_reuse::SaveReuseSource::Checkpoint(source)) => {
+                entry_reuse::EntryReuse::for_checkpoint_save_proof(
+                    source,
+                    reference,
+                    &root,
+                    &domain_catalog,
+                    publication,
+                    generation,
+                    domains,
+                    &image_index,
+                    b,
+                )?
+            }
             None => None,
         },
     };
@@ -440,10 +558,17 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
     let history = load_history(&mut images, &root.history, publication, limits, b).await?;
     // Every declared image is part of this bounded, verified closure; extra
     // unresolved declarations cannot hide malformed ownership or over-budget IO.
-    for (key, reference) in image_index.entries(b)? {
-        images
-            .verify_declared_image(key, reference, &author_state.catalog, b)
-            .await?;
+    let carry_inventory = if let Some(reuse) = images.entry_reuse.as_mut() {
+        reuse.begin_ready_inventory(&root.catalog, &root.images, b)?
+    } else {
+        false
+    };
+    if !carry_inventory {
+        for (key, reference) in image_index.entries(b)? {
+            images
+                .verify_declared_image(key, reference, &author_state.catalog, b)
+                .await?;
+        }
     }
     let publication_record: PublishedCommit =
         codec::read(storage, publication, project, Role::PublishedCommit, b).await?;
@@ -669,8 +794,28 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
         results.entries(b)?
     };
     for (key, reference) in entries {
-        let terminal: TerminalResult =
-            codec::read(storage, reference, project, Role::TerminalResult, b).await?;
+        let retained = if let Some(reuse) = images.entry_reuse.as_mut() {
+            reuse.retained_terminal_fact(key, reference, b)?
+        } else {
+            None
+        };
+        let terminal = if let Some(terminal) = retained {
+            codec::read_raw(storage, reference, project, Role::TerminalResult, b).await?;
+            terminal
+        } else {
+            let terminal: TerminalResult =
+                codec::read(storage, reference, project, Role::TerminalResult, b).await?;
+            // The original owning decode moves into an Arc; only its exact
+            // new header/layout is allocated in addition to that decode.
+            let metadata = (std::mem::size_of::<TerminalResult>()
+                + 2 * std::mem::size_of::<std::sync::atomic::AtomicUsize>()
+                + std::mem::align_of::<TerminalResult>()
+                - 1) as u64;
+            b.work(metadata)?;
+            b.stage(metadata)?;
+            b.resident(metadata)?;
+            Arc::new(terminal)
+        };
         require(
             key == terminal.command_id.to_string()
                 && terminal.from.session == root.cursor.session
@@ -737,14 +882,7 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
         required.record_verified(reference, b)?;
         result_fact_ledger =
             admit_result_facts(&result_fact_ledger, project, &[reference.clone()], b)?;
-        let metadata = reference
-            .length
-            .checked_add(128)
-            .ok_or_else(|| budget("fact cache metadata"))?;
-        b.work(metadata)?;
-        b.stage(metadata)?;
-        b.resident(metadata)?;
-        result_facts.push(Arc::new(terminal.clone()));
+        result_facts.push(terminal.clone());
         // The exact Terminal remains in ResultIndex. Its Request/Diff fields now
         // act only as commitments for retired result details. Other history,
         // uncovered WAL and latest Save proof readers keep their own dependencies.
@@ -763,7 +901,7 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
             &[terminal.actual_diff.clone(), terminal.request.clone()],
             b,
         )?;
-        match (request, terminal.outcome) {
+        match (request, terminal.outcome.clone()) {
             (
                 RequestData::Author { value: original },
                 TerminalOutcome::Author {
@@ -800,7 +938,7 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
                             from: terminal.from,
                             to: terminal.to,
                             changes,
-                            history: terminal.history_summary,
+                            history: terminal.history_summary.clone(),
                             diagnostics: Vec::new(),
                         },
                     )),
@@ -866,7 +1004,7 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
                                         changes,
                                         history: terminal.history_summary.clone(),
                                     },
-                                    history: terminal.history_summary,
+                                    history: terminal.history_summary.clone(),
                                     diagnostics: Vec::new(),
                                 },
                             },

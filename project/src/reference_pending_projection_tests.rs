@@ -381,6 +381,9 @@ impl Fixture {
         Self::new_in(None).await
     }
     async fn new_in(base: Option<&std::path::Path>) -> Self {
+        Self::new_with_limits(base, db::HistoryLimits::default()).await
+    }
+    async fn new_with_limits(base: Option<&std::path::Path>, limits: db::HistoryLimits) -> Self {
         let temp = match base {
             Some(base) => tempfile::tempdir_in(base).unwrap(),
             None => tempfile::tempdir().unwrap(),
@@ -435,7 +438,7 @@ impl Fixture {
             storage,
             ProjectAccessMode::Writable,
             SystemIdGenerator,
-            db::HistoryLimits::default(),
+            limits,
             vec![Arc::new(Adapter)],
             Some(guard),
         )

@@ -326,6 +326,20 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         // pins and auxiliary data and rechecks current limits/authorizations.
         true
     }
+    fn supports_ready_cold_material_reuse(&self) -> bool {
+        true
+    }
+    fn cold_ready_rules_epoch(&self) -> Option<std::sync::Arc<dyn std::any::Any + Send + Sync>> {
+        self.environment
+            .require()
+            .ok()
+            .map(|epoch| epoch as std::sync::Arc<dyn std::any::Any + Send + Sync>)
+    }
+    fn supports_same_job_checkpoint_save_reuse(&self) -> bool {
+        // The same closed prepared environment also covers exact inputs
+        // shared by a checkpoint and its historical Save proof state.
+        true
+    }
     fn supports_same_job_saved_image_reuse(&self) -> bool {
         // The same immutable PreparedEnvironment closes Full and Delta image
         // validation. Core independently binds this narrower Saved-only borrow

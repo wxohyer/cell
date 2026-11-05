@@ -342,6 +342,22 @@ fn collect_exact_inventory_preserves_complete_refs_and_charges_before_vec_alloca
     assert!(
         after.work < before.work && after.stage < before.stage && after.resident < before.resident
     );
+    let mut borrowed_budget = Budget::cold();
+    let borrowed_before = borrowed_budget.remaining_allowance();
+    let borrowed = refs.borrow_exact_refs(&mut borrowed_budget).unwrap();
+    assert!(borrowed.into_iter().eq(expected.iter()));
+    let borrowed_after = borrowed_budget.remaining_allowance();
+    assert!(borrowed_before.stage - borrowed_after.stage < before.stage - after.stage);
+    assert!(borrowed_before.resident - borrowed_after.resident < before.resident - after.resident);
+    let mut borrowed_starved = Budget::cold()
+        .take_allowance(0, 0, 1 << 20, 1 << 20, 0)
+        .unwrap();
+    assert_eq!(
+        refs.borrow_exact_refs(&mut borrowed_starved)
+            .unwrap_err()
+            .code,
+        crate::ProjectErrorCode::BudgetExceeded,
+    );
     let mut starved = Budget::cold()
         .take_allowance(0, 0, 1 << 20, 1 << 20, 0)
         .unwrap();

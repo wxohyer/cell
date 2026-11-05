@@ -297,7 +297,9 @@ fn array_count_0_1_256_prepaid_growth_dominates_receipt_native_and_allocator_pea
         );
         if count > 0 {
             let bytes = json_len(&result.delta) as u64;
-            let transition = transition_upper(source, &result.delta, bytes, false).unwrap();
+            let transition = transition_upper(source, &result.delta, bytes, false)
+                .unwrap()
+                .peak;
             assert!(
                 transition.work_units <= 256 << 20
                     && transition.staged_bytes <= 64 << 20
@@ -521,7 +523,9 @@ fn pin_shape_replay_budget_covers_actual_target_routes_and_rejects_sequence_delt
             .len(),
         "old route name ".len() * 64
     );
-    let upper = transition_upper(current, &delta, json_len(&delta) as u64, true).unwrap();
+    let upper = transition_upper(current, &delta, json_len(&delta) as u64, true)
+        .unwrap()
+        .peak;
     let (result, peak, allocated) =
         super::super::wire_patch::tests::noalloc_wire_hooks::measured_peak_bytes(|| {
             after.transition(&delta, true)

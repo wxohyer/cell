@@ -2,8 +2,8 @@
 //! Root totals are admission facts; only newly allocated paths consume resident.
 use std::sync::Arc;
 
-use crate::reference_format::{Budget, budget, invalid};
-use crate::{ProjectCommandError, ProjectDomainWorkingState};
+use crate::reference_format::{Budget, BudgetAllowance, budget, invalid};
+use crate::{ProjectCommandError, ProjectDomainTransitionUpperBound, ProjectDomainWorkingState};
 
 // This is an explicit additional admission contract for opted-in typed roots.
 // Reusing the original Cold total does not issue any allowance or promise that
@@ -38,13 +38,13 @@ impl TransitionReservation {
     }
 }
 
-pub(crate) fn reserve_transition(
+fn preflight_transition(
     body: &dyn ProjectDomainWorkingState,
     delta: &serde_json::Value,
     reverse: bool,
     encoded_delta_bytes: u64,
     b: &mut Budget,
-) -> Result<Option<TransitionReservation>, ProjectCommandError> {
+) -> Result<Option<ProjectDomainTransitionUpperBound>, ProjectCommandError> {
     if !body.requires_transition_budget() {
         return Ok(None);
     }
@@ -52,21 +52,40 @@ pub(crate) fn reserve_transition(
     // Root accounting remains cached O(1); failed preflight never refunds input.
     b.work(encoded_delta_bytes)?;
     let upper = body
-        .transition_upper_bound(delta, reverse, encoded_delta_bytes)?
+        .transition_budget_upper_bound(delta, reverse, encoded_delta_bytes)?
         .ok_or_else(|| invalid("required transition upper missing"))?;
-    if upper.work_units > Budget::HOT_WORK_UNITS
-        || upper.staged_bytes > Budget::HOT_STAGED_BYTES
-        || upper.resident_bytes > Budget::HOT_RESIDENT_BYTES
+    let peak = upper.peak;
+    if peak.work_units > Budget::HOT_WORK_UNITS
+        || peak.staged_bytes > Budget::HOT_STAGED_BYTES
+        || peak.resident_bytes > Budget::HOT_RESIDENT_BYTES
     {
         return Err(budget("bounded transition exceeds original Hot profile"));
     }
+    if upper
+        .retained_resident_bytes
+        .is_some_and(|retained| retained > peak.resident_bytes)
+    {
+        return Err(invalid(
+            "bounded transition retained allocation exceeds peak",
+        ));
+    }
     validate_root(body)?;
-    super::charge(
-        b,
-        upper.work_units,
-        upper.staged_bytes,
-        upper.resident_bytes,
-    )?;
+    Ok(Some(upper))
+}
+
+pub(crate) fn reserve_transition(
+    body: &dyn ProjectDomainWorkingState,
+    delta: &serde_json::Value,
+    reverse: bool,
+    encoded_delta_bytes: u64,
+    b: &mut Budget,
+) -> Result<Option<TransitionReservation>, ProjectCommandError> {
+    let Some(upper) = preflight_transition(body, delta, reverse, encoded_delta_bytes, b)? else {
+        return Ok(None);
+    };
+    let peak = upper.peak;
+    // The split reservation has no synchronous reducer scope to settle.
+    super::charge(b, peak.work_units, peak.staged_bytes, peak.resident_bytes)?;
     Ok(Some(TransitionReservation { _prepaid: () }))
 }
 
@@ -112,13 +131,37 @@ pub(crate) fn transition_with_budget_and_validation(
     b: &mut Budget,
     validate: impl FnOnce() -> Result<(), ProjectCommandError>,
 ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
-    let reservation = reserve_transition(body, delta, reverse, encoded_delta_bytes, b)?;
-    validate()?;
-    let candidate = body.transition(delta, reverse)?;
-    if let Some(reservation) = reservation {
-        reservation.validate_candidate(candidate.as_ref())?;
+    let upper = preflight_transition(body, delta, reverse, encoded_delta_bytes, b)?;
+    let run = || {
+        validate()?;
+        let candidate = body.transition(delta, reverse)?;
+        if upper.is_some() {
+            validate_root(candidate.as_ref())?;
+        }
+        Ok(candidate)
+    };
+    if let Some(upper) = upper {
+        let peak = upper.peak;
+        if let Some(retained) = upper.retained_resident_bytes {
+            return super::escrow(
+                b,
+                BudgetAllowance {
+                    work: peak.work_units,
+                    stage: peak.staged_bytes,
+                    resident: peak.resident_bytes,
+                    visits: 0,
+                    logical_io: 0,
+                },
+                |scope| {
+                    let candidate = run()?;
+                    super::charge(scope, peak.work_units, peak.staged_bytes, retained)?;
+                    Ok(candidate)
+                },
+            );
+        }
+        super::charge(b, peak.work_units, peak.staged_bytes, peak.resident_bytes)?;
     }
-    Ok(candidate)
+    run()
 }
 
 #[cfg(test)]
@@ -134,6 +177,7 @@ mod tests {
         upper: Option<ProjectDomainTypedActionUpperBound>,
         retained: Option<u64>,
         candidate_retained: Option<u64>,
+        retained_allocation: Option<u64>,
         fail: bool,
         upper_fail: bool,
         upper_calls: Arc<AtomicUsize>,
@@ -150,6 +194,7 @@ mod tests {
                 }),
                 retained: Some(1024),
                 candidate_retained: Some(2048),
+                retained_allocation: None,
                 fail: false,
                 upper_fail: false,
                 upper_calls: Arc::new(AtomicUsize::new(0)),
@@ -187,6 +232,19 @@ mod tests {
         }
         fn requires_transition_budget(&self) -> bool {
             self.required
+        }
+        fn transition_budget_upper_bound(
+            &self,
+            delta: &serde_json::Value,
+            reverse: bool,
+            bytes: u64,
+        ) -> Result<Option<ProjectDomainTransitionUpperBound>, ProjectCommandError> {
+            Ok(self
+                .transition_upper_bound(delta, reverse, bytes)?
+                .map(|peak| ProjectDomainTransitionUpperBound {
+                    peak,
+                    retained_resident_bytes: self.retained_allocation,
+                }))
         }
         fn retained_root_upper_bound(&self) -> Option<u64> {
             self.retained
@@ -258,6 +316,108 @@ mod tests {
         assert_eq!(before.stage - after.stage, 17);
         assert_eq!(before.resident - after.resident, 19);
         assert_eq!(root.transitions.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn synchronous_success_settles_only_retained_resident_after_peak_admission() {
+        let mut root = Root::bounded();
+        root.retained_allocation = Some(4);
+        let mut b = Budget::cold();
+        let before = b.remaining_allowance();
+        for _ in 0..2 {
+            transition_with_budget(&root, &serde_json::Value::Null, false, 7, &mut b).unwrap();
+        }
+        let after = b.remaining_allowance();
+        assert_eq!(before.work - after.work, 40);
+        assert_eq!(before.stage - after.stage, 34);
+        assert_eq!(before.resident - after.resident, 8);
+        assert_eq!(root.upper_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(root.transitions.load(Ordering::SeqCst), 2);
+
+        b.resident(after.resident - 18).unwrap();
+        let error = transition_with_budget_and_validation(
+            &root,
+            &serde_json::Value::Null,
+            false,
+            7,
+            &mut b,
+            || panic!("retained capacity alone must not admit the decoder"),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.code, crate::ProjectErrorCode::BudgetExceeded);
+        assert_eq!(b.remaining_allowance().resident, 18);
+        assert_eq!(root.transitions.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn synchronous_decoder_reducer_and_candidate_errors_burn_the_entire_peak() {
+        for failure in 0..3 {
+            let mut root = Root::bounded();
+            root.retained_allocation = Some(4);
+            root.fail = failure == 1;
+            if failure == 2 {
+                root.candidate_retained = None;
+            }
+            let mut b = Budget::cold();
+            let before = b.remaining_allowance();
+            assert!(
+                transition_with_budget_and_validation(
+                    &root,
+                    &serde_json::Value::Null,
+                    false,
+                    7,
+                    &mut b,
+                    || if failure == 0 {
+                        Err(invalid("decoder failure"))
+                    } else {
+                        Ok(())
+                    },
+                )
+                .is_err()
+            );
+            let after = b.remaining_allowance();
+            assert_eq!(before.work - after.work, 20);
+            assert_eq!(before.stage - after.stage, 17);
+            assert_eq!(before.resident - after.resident, 19);
+            assert_eq!(
+                root.transitions.load(Ordering::SeqCst),
+                usize::from(failure != 0)
+            );
+        }
+    }
+
+    #[test]
+    fn split_reservation_consumes_peak_and_invalid_retained_bound_never_runs() {
+        let mut root = Root::bounded();
+        root.retained_allocation = Some(4);
+        let mut b = Budget::cold();
+        let before = b.remaining_allowance();
+        assert!(
+            reserve_transition(&root, &serde_json::Value::Null, false, 7, &mut b)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(before.resident - b.remaining_allowance().resident, 19);
+        root.retained_allocation = Some(20);
+        let before = b.remaining_allowance();
+        let error = transition_with_budget_and_validation(
+            &root,
+            &serde_json::Value::Null,
+            false,
+            7,
+            &mut b,
+            || panic!("invalid retained bound must not run the decoder"),
+        )
+        .err()
+        .unwrap();
+        assert_eq!(
+            error.message,
+            "bounded transition retained allocation exceeds peak"
+        );
+        assert_eq!(before.work - b.remaining_allowance().work, 7);
+        assert_eq!(before.resident, b.remaining_allowance().resident);
+        assert_eq!(root.transitions.load(Ordering::SeqCst), 0);
     }
 
     #[test]

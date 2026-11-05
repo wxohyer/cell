@@ -447,6 +447,34 @@ fn insert_inverse_checks_real_attachment_references_and_exact_accepted_binding()
     );
 }
 
+fn budgeted_transition(
+    root: &Arc<dyn ProjectDomainWorkingState>,
+    delta: &serde_json::Value,
+    reverse: bool,
+) -> Arc<dyn ProjectDomainWorkingState> {
+    let budget = root
+        .transition_budget_upper_bound(delta, reverse, json_len(delta) as u64)
+        .unwrap()
+        .unwrap();
+    let retained_upper = budget.retained_resident_bytes.unwrap();
+    #[cfg(not(target_arch = "wasm32"))]
+    let result = {
+        use wire_patch::tests::noalloc_wire_hooks::measured_peak_retained_bytes;
+        let (result, peak, _, retained) =
+            measured_peak_retained_bytes(|| root.transition(delta, reverse));
+        println!(
+            "NODE_TRANSITION reverse={reverse} peak={peak} retained={retained} budget={budget:?}"
+        );
+        assert!(peak as u64 <= budget.peak.staged_bytes);
+        assert!(retained as u64 <= retained_upper);
+        result
+    };
+    #[cfg(target_arch = "wasm32")]
+    let result = root.transition(delta, reverse);
+    assert!(retained_upper <= budget.peak.resident_bytes);
+    result.unwrap()
+}
+
 #[test]
 fn fixed_insert_payload_and_index_paths_remain_local_at_100_and_700_nodes() {
     let mut samples = Vec::new();
@@ -483,8 +511,12 @@ fn fixed_insert_payload_and_index_paths_remain_local_at_100_and_700_nodes() {
                 false,
             )
             .unwrap();
-        let next = body.transition(&prepared.delta, false).unwrap();
+        let next = budgeted_transition(&body, &prepared.delta, false);
         assert_eq!(super::super::COUNTS.with(|counts| counts.get()), (0, 0));
+        assert_eq!(
+            budgeted_transition(&next, &prepared.delta, true).encode(),
+            body.encode()
+        );
         let work = state(&next).collection_edit_stats;
         assert!(
             upper.branch_allocations >= work.branch_nodes_created,
@@ -555,7 +587,11 @@ fn independent_transition_prepays_new_30k_text_and_cow_paths_as_resident() {
         .transition_upper_bound(&prepared.delta, false, wire)
         .unwrap()
         .unwrap();
-    let next = body.transition(&prepared.delta, false).unwrap();
+    let next = budgeted_transition(&body, &prepared.delta, false);
+    assert_eq!(
+        budgeted_transition(&next, &prepared.delta, true).encode(),
+        body.encode()
+    );
     let GraphTarget::Definition { graph, .. } = target;
     let payload = state(&next).indexes().node_payload((graph, id)).unwrap();
     let cow = state(&next).collection_edit_stats.branch_nodes_created as u64 * 256;

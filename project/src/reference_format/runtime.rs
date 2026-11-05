@@ -107,11 +107,17 @@ pub(crate) fn adapter<'a>(
     owner: AssetId,
     domains: &'a [Arc<dyn ProjectDomainAdapter>],
 ) -> Result<&'a Arc<dyn ProjectDomainAdapter>> {
-    let record = state
-        .catalog
+    adapter_for_catalog(&state.catalog, owner, domains)
+}
+pub(crate) fn adapter_for_catalog<'a>(
+    catalog: &db::ResourceCatalog,
+    owner: AssetId,
+    domains: &'a [Arc<dyn ProjectDomainAdapter>],
+) -> Result<&'a Arc<dyn ProjectDomainAdapter>> {
+    let record = catalog
         .assets
         .get(&owner)
-        .or_else(|| state.catalog.retired_assets.get(&owner))
+        .or_else(|| catalog.retired_assets.get(&owner))
         .ok_or_else(|| invalid("image owner missing"))?;
     let mut matching = domains.iter().filter(|d| d.supports(&record.kind));
     let found = matching

@@ -5,7 +5,9 @@ use super::super::node_indexes::AttachmentRef;
 use super::super::wire_state::{self, EdgeKey};
 use super::*;
 use blueprint_definition::{EventHandlerDeclaration, EventId, HandlerId, PortId, SignatureShape};
-use cell_project::ProjectDomainTypedActionUpperBound as Upper;
+use cell_project::{
+    ProjectDomainTransitionUpperBound, ProjectDomainTypedActionUpperBound as Upper,
+};
 use cell_semantics::{SemanticIdentity, SemanticName};
 
 fn add(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
@@ -104,6 +106,7 @@ struct Shape {
     routes: u64,
     aux_rows: u64,
     body_native: u64,
+    retained_payload: u64,
     body_compact: u64,
     row_native: u64,
     row_compact: u64,
@@ -844,7 +847,7 @@ fn combine(
     wire: u64,
     reverse: bool,
     source_plans: u64,
-) -> Result<Upper, ProjectCommandError> {
+) -> Result<ProjectDomainTransitionUpperBound, ProjectCommandError> {
     let (validation_stage, validation_work) =
         attachment_validation_upper(state, graph, &c, reverse)?;
     let nodes = width(c.nodes)?;
@@ -938,9 +941,15 @@ fn combine(
     // exact-comparison serializer, forward/reverse rows and replay verification.
     // Their source terms are native layouts and schema measurements, not JSON
     // bytes rebranded as process memory.
+    // The single-plan persistent reducer does not build either semantic
+    // Diff. Its projection metric is a borrowed count; native typed values
+    // and exact source comparison buffers have their own charges.
+    let emits_diffs = source_plans == 2;
+    let row_layout = mul(c.row_native, 8)?;
+    let row_text = mul(c.row_compact, 16)?;
     let owned = sum(&[
         mul(c.body_native, 12)?,
-        mul(c.row_native, 8)?,
+        if emits_diffs { row_layout } else { 0 },
         mul(c.route_native, 12)?,
         mul(input_native, 6)?,
         mul(slots, 8)?,
@@ -948,7 +957,12 @@ fn combine(
     // Two nested record-string encodings, both Diff directions, and owning
     // Value/canonical comparison buffers. Compact source is separately measured.
     let codec = mul(
-        sum(&[wire, c.body_compact, c.row_compact, c.route_compact])?,
+        sum(&[
+            wire,
+            c.body_compact,
+            if emits_diffs { c.row_compact } else { 0 },
+            c.route_compact,
+        ])?,
         16,
     )?;
     let staged = sum(&[
@@ -1033,11 +1047,18 @@ fn combine(
             parent_locator_remove: c.mutations.parent_ref_remove,
         }))
     });
-    Ok(Upper {
+    let peak = Upper {
         staged_bytes: staged,
         resident_bytes: staged,
         work_units: sum(&[
-            mul(staged, 3)?,
+            mul(
+                if emits_diffs {
+                    staged
+                } else {
+                    sum(&[staged, row_layout, row_text])?
+                },
+                3,
+            )?,
             mul(c.row_work, 8)?,
             mul(mul(items, levels + 1)?, 1024)?,
             mul(source_work, 8)?,
@@ -1047,6 +1068,18 @@ fn combine(
             mul(c.source_work, add(source_plans, 1)?)?,
             source_guard_work,
         ])?,
+    };
+    // One mutation installs these paths and the direction's replacement
+    // values. Forward retirement shares the old Node/handler Arcs. Source
+    // plans, serializers, validation and semantic rows all drop here.
+    let retained = sum(&[
+        paths.retained_shallow_bytes,
+        c.retained_payload,
+        caller_arc_shallow::<Working>()?,
+    ])?;
+    Ok(ProjectDomainTransitionUpperBound {
+        peak,
+        retained_resident_bytes: Some(retained.min(peak.resident_bytes)),
     })
 }
 
@@ -1075,15 +1108,9 @@ pub(super) fn prepare(
     })?;
     prepare_closure(state, graph, request, wire, &mut c)?;
     prepare_consumer_upper(state, graph, request, wire, &mut c)?;
-    Ok(Some(combine(
-        state,
-        graph,
-        c,
-        request_native(request)?,
-        wire,
-        false,
-        2,
-    )?))
+    Ok(Some(
+        combine(state, graph, c, request_native(request)?, wire, false, 2)?.peak,
+    ))
 }
 
 fn array<'a>(
@@ -1101,6 +1128,7 @@ fn raw_node(
     graph: GraphId,
     node: &serde_json::Value,
     c: &mut Shape,
+    reverse: bool,
 ) -> Result<(), ProjectCommandError> {
     let object = node
         .as_object()
@@ -1186,11 +1214,16 @@ fn raw_node(
     c.row_native = add(c.row_native, rows.native)?;
     c.row_compact = add(c.row_compact, rows.compact)?;
     c.row_work = sum(&[c.row_work, rows.measurement_work, rows.materialize_work])?;
-    c.body_native = sum(&[
-        c.body_native,
-        native(node, true)?,
-        size_of::<NodeData>() as u64 + 256,
-    ])?;
+    let body = native(node, true)?;
+    c.body_native = sum(&[c.body_native, body, size_of::<NodeData>() as u64 + 256])?;
+    if reverse {
+        c.retained_payload = sum(&[
+            c.retained_payload,
+            mul(body, 2)?,
+            caller_arc_shallow::<NodeData>()?,
+            caller_arc_shallow::<NodeImage>()?,
+        ])?;
+    }
     c.body_compact = add(c.body_compact, rows.record_canonical)?;
     // Actual dynamic strings plus the original template descriptor cover labels
     // that are not repeated in a static NodeData. Generated numeric suffixes are
@@ -1534,7 +1567,7 @@ pub(super) fn transition(
     raw: &serde_json::Value,
     wire: u64,
     reverse: bool,
-) -> Result<Option<Upper>, ProjectCommandError> {
+) -> Result<Option<ProjectDomainTransitionUpperBound>, ProjectCommandError> {
     let Some(patch) = raw.get("node_delete") else {
         return Ok(None);
     };
@@ -1569,6 +1602,7 @@ pub(super) fn transition(
                     .get("node")
                     .ok_or_else(|| invalid("delete replay node image missing"))?,
                 &mut c,
+                reverse,
             )?;
         }
     }
@@ -1581,6 +1615,14 @@ pub(super) fn transition(
     let routes = array(removal, "routes")?;
     c.routes = add(c.routes, routes.len() as u64)?;
     c.route_native = add(c.route_native, native(routes, true)?)?;
+    if reverse {
+        for route in routes {
+            c.retained_payload = add(
+                c.retained_payload,
+                super::super::wire_patch::route_value_native(route)?,
+            )?;
+        }
+    }
     c.route_compact = add(c.route_compact, compact_count(routes)?)?;
     for name in ["comments", "groups", "group_pins", "events"] {
         let rows = array(patch, name)?;
@@ -1596,6 +1638,12 @@ pub(super) fn transition(
                 mul(add(shape.list_elements, shape.entries)?, 256)?,
             )?;
             raw_aux_mutations(name, row, reverse, &mut c)?;
+            let replacement = &row[if reverse { "before" } else { "after" }];
+            if !replacement.is_null() {
+                // The target row replaces one owning Value-shaped record.
+                // Arc/map shells live in the separately priced COW paths.
+                c.retained_payload = add(c.retained_payload, mul(native(replacement, true)?, 2)?)?;
+            }
             for side in ["before", "after"] {
                 if let Some(value) = row.get(side) {
                     let members = value
@@ -1622,7 +1670,18 @@ pub(super) fn transition(
             add_count(&mut c.mutations.node_ref_remove, handlers.len())?;
         }
         c.reference_updates = add(c.reference_updates, handlers.len() as u64)?;
-        c.body_native = add(c.body_native, native(handlers, true)?)?;
+        let handler_native = native(handlers, true)?;
+        c.body_native = add(c.body_native, handler_native)?;
+        if reverse {
+            c.retained_payload = sum(&[
+                c.retained_payload,
+                mul(handler_native, 2)?,
+                mul(
+                    handlers.len() as u64,
+                    caller_arc_shallow::<EventHandlerDeclaration>()?,
+                )?,
+            ])?;
+        }
         c.body_compact = add(c.body_compact, compact_count(handlers)?)?;
     }
     c.reference_updates = add(c.reference_updates, mul(add(c.edges, c.routes)?, 2)?)?;

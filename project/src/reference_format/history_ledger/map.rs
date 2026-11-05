@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Default)]
 pub(super) struct Map(Option<Arc<Node>>);
+#[derive(Clone)]
 struct Node {
     key: Key,
     value: Value,
@@ -13,6 +14,16 @@ struct Node {
     charged: u128,
     count: usize,
     retained: u128,
+}
+impl Node {
+    fn refresh(&mut self) {
+        self.height = 1 + self.left.height().max(self.right.height());
+        self.charged = self.value.charged() + self.left.charged() + self.right.charged();
+        self.count = 1 + self.left.len() + self.right.len();
+        self.retained = Map::value_retained_upper(&self.value)
+            + self.left.retained_upper()
+            + self.right.retained_upper();
+    }
 }
 impl Map {
     /// 保活的不可变根身份，不能用相同len或逻辑key集合替代。
@@ -48,6 +59,34 @@ impl Map {
     }
     pub(super) fn allocation_bound(&self) -> u64 {
         (u64::from(self.height()) + 3) * 3 * std::mem::size_of::<Node>() as u64
+    }
+    pub(super) fn put_allocation_upper(&self, key: &Key) -> u64 {
+        let mut at = self.0.as_ref();
+        let mut shared = false;
+        let mut allocations = 0;
+        while let Some(node) = at {
+            // Once an ancestor is cloned, it gives its child an additional
+            // owner, even if that child originally had just one strong Arc.
+            // Node is private and the map never creates a Weak.
+            shared |= Arc::strong_count(node) != 1;
+            allocations += u64::from(shared);
+            at = match key.cmp(&node.key) {
+                std::cmp::Ordering::Equal => return allocations * Self::allocation_unit(),
+                std::cmp::Ordering::Less => node.left.0.as_ref(),
+                std::cmp::Ordering::Greater => node.right.0.as_ref(),
+            };
+        }
+        // One new leaf and, on at most one AVL ancestor, up to three
+        // constructors for a double rotation. An existing-key update above
+        // cannot change a height, so it never pays a rotation allowance.
+        allocations += 1 + if self.height() >= 2 { 3 } else { 0 };
+        allocations * Self::allocation_unit()
+    }
+    fn allocation_unit() -> u64 {
+        (std::mem::size_of::<Node>()
+            + 2 * std::mem::size_of::<usize>()
+            + std::mem::align_of::<Node>()
+            - 1) as u64
     }
     pub(super) fn charged(&self) -> u128 {
         self.0.as_ref().map_or(0, |n| n.charged)
@@ -151,28 +190,28 @@ impl Map {
         }
         None
     }
-    // Path-copy updates retain the old ledger root for rejected candidates.
-    pub(super) fn put(&self, key: Key, value: Value) -> Self {
-        let Some(n) = self.0.as_ref() else {
-            return Self::node(key, value, Self::default(), Self::default());
+    // Keep a shared predecessor immutable, but reuse the candidate's uniquely
+    // owned nodes. Each rotation still uses the same AVL construction.
+    pub(super) fn put(&mut self, key: Key, value: Value) {
+        let Some(node) = self.0.as_mut() else {
+            *self = Self::node(key, value, Self::default(), Self::default());
+            return;
         };
-        if key == n.key {
-            return Self::node(key, value, n.left.clone(), n.right.clone());
+        let node = Arc::make_mut(node);
+        match key.cmp(&node.key) {
+            std::cmp::Ordering::Equal => node.value = value,
+            std::cmp::Ordering::Less => node.left.put(key, value),
+            std::cmp::Ordering::Greater => node.right.put(key, value),
         }
-        if key < n.key {
-            Self::balance(
-                n.key.clone(),
-                n.value.clone(),
-                n.left.put(key, value),
-                n.right.clone(),
-            )
+        if node.left.height().abs_diff(node.right.height()) > 1 {
+            *self = Self::balance(
+                node.key,
+                node.value.clone(),
+                node.left.clone(),
+                node.right.clone(),
+            );
         } else {
-            Self::balance(
-                n.key.clone(),
-                n.value.clone(),
-                n.left.clone(),
-                n.right.put(key, value),
-            )
+            node.refresh();
         }
     }
 }

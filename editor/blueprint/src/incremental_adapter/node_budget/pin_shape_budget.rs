@@ -5,7 +5,9 @@ use super::super::node_indexes::AttachmentRef;
 use super::super::wire_state::{self, EdgeKey};
 use super::*;
 use blueprint_definition::SignatureShape;
-use cell_project::ProjectDomainTypedActionUpperBound as Upper;
+use cell_project::{
+    ProjectDomainTransitionUpperBound, ProjectDomainTypedActionUpperBound as Upper,
+};
 use cell_semantics::{SemanticIdentity, SemanticName};
 fn add(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
     a.checked_add(b)
@@ -275,7 +277,7 @@ fn shape_rows(
 }
 enum ResultOwner {
     PreparedDelta,
-    WorkingRoot,
+    WorkingRoot { identity: u64, payload: u64 },
 }
 fn upper(
     state: &Working,
@@ -288,7 +290,7 @@ fn upper(
     reverse: bool,
     selector: (u64, u64),
     result_owner: ResultOwner,
-) -> Result<Upper, ProjectCommandError> {
+) -> Result<ProjectDomainTransitionUpperBound, ProjectCommandError> {
     let (pin_rows, row_work, pin_author, pin_json) = shape_rows(state, shape)?;
     let indexes = state.indexes();
     let raw = indexes
@@ -361,13 +363,18 @@ fn upper(
         c.group_native,
         c.route_native,
     ])?;
-    // Keep every existing DTO, paired-Diff and JSON allowance. In particular,
-    // both directions can own both NodeUpdated rows, while node/group/route
-    // records keep separate JSON strings beside the returned delta Value.
+    // Only the producer materializes Node/Pin semantic rows for the paired
+    // Diff. The reducer's measure_body uses the borrowed row counter, while
+    // its own typed node, decoder/codec, selection, closure and COW costs
+    // remain independent below.
+    let paired_rows = sum(&[mul(node_row, 8)?, mul(pin_rows, 8)?])?;
     let receipt = sum(&[
         mul(body, 8)?,
-        mul(node_row, 8)?,
-        mul(pin_rows, 8)?,
+        if matches!(result_owner, ResultOwner::PreparedDelta) {
+            paired_rows
+        } else {
+            0
+        },
         mul(codec, 4)?,
         mul(closure, 8)?,
     ])?;
@@ -395,7 +402,7 @@ fn upper(
             // would not improve it. No transition may use this output-only bound.
             add(receipt, shell)?.min(native)
         }
-        ResultOwner::WorkingRoot => native,
+        ResultOwner::WorkingRoot { .. } => native,
     };
     let references = state
         .current_members
@@ -410,9 +417,16 @@ fn upper(
         .as_ref()
         .unwrap()
         .library_creation_source_native();
-    Ok(Upper {
+    let peak = Upper {
         work_units: sum(&[
-            mul(native, 3)?,
+            mul(
+                if matches!(result_owner, ResultOwner::WorkingRoot { .. }) {
+                    add(native, paired_rows)?
+                } else {
+                    native
+                },
+                3,
+            )?,
             mul(row_work, 8)?,
             mul(selector.1, 4)?,
             mul(source_work, 8)?,
@@ -423,6 +437,24 @@ fn upper(
         ])?,
         staged_bytes: native,
         resident_bytes: resident,
+    };
+    let retained_resident_bytes = match result_owner {
+        ResultOwner::PreparedDelta => None,
+        ResultOwner::WorkingRoot { identity, payload } => Some(
+            sum(&[
+                paths.retained_shallow_bytes,
+                identity,
+                payload,
+                caller_arc_shallow::<NodeImage>()?,
+                caller_arc_shallow::<crate::NodeData>()?,
+                caller_arc_shallow::<Working>()?,
+            ])?
+            .min(peak.resident_bytes),
+        ),
+    };
+    Ok(ProjectDomainTransitionUpperBound {
+        peak,
+        retained_resident_bytes,
     })
 }
 pub(super) fn prepare(
@@ -436,22 +468,25 @@ pub(super) fn prepare(
     let key =
         ref_key(&request.target).ok_or_else(|| invalid("PinShape fee complete target missing"))?;
     let (a, b, property) = typed_shapes(state, key, request)?;
-    Ok(Some(upper(
-        state,
-        key,
-        combined(a, b)?,
-        wire,
-        request_native(request)?,
-        0,
-        if property.is_some_and(crate::author_signature::signature_preserving_property) {
-            Closure::default()
-        } else {
-            current_closure(state, key)?
-        },
-        false,
-        selection(state, property),
-        ResultOwner::PreparedDelta,
-    )?))
+    Ok(Some(
+        upper(
+            state,
+            key,
+            combined(a, b)?,
+            wire,
+            request_native(request)?,
+            0,
+            if property.is_some_and(crate::author_signature::signature_preserving_property) {
+                Closure::default()
+            } else {
+                current_closure(state, key)?
+            },
+            false,
+            selection(state, property),
+            ResultOwner::PreparedDelta,
+        )?
+        .peak,
+    ))
 }
 
 fn library_header_shape(
@@ -594,7 +629,7 @@ pub(super) fn transition(
     value: &serde_json::Value,
     wire: u64,
     reverse: bool,
-) -> Result<Option<Upper>, ProjectCommandError> {
+) -> Result<Option<ProjectDomainTransitionUpperBound>, ProjectCommandError> {
     let Some(p) = value.get("pin_shape") else {
         return Ok(None);
     };
@@ -670,6 +705,49 @@ pub(super) fn transition(
     // The original Value already owns input bytes. Native sizing borrows it;
     // it cannot omit hostile old layouts/routes/labels just because current is small.
     let incoming = native(value, true)?;
+    let before_image = &p["before"];
+    let after_image = &p["after"];
+    let before_pins = &before_image["node"]["pins"];
+    let after_pins = &after_image["node"]["pins"];
+    let pin_count = |pins: &serde_json::Value| pins.as_array().map_or(0, Vec::len);
+    let side = if reverse { "before" } else { "after" };
+    let (old_pins, new_pins) = if reverse {
+        (after_pins, before_pins)
+    } else {
+        (before_pins, after_pins)
+    };
+    let identity = state.indexes().pin_shape_identity_paths_upper(
+        key.0,
+        pin_count(old_pins),
+        pin_count(new_pins),
+        old_pins != new_pins,
+        before_image["presentation"].is_null() != after_image["presentation"].is_null(),
+    )?;
+    // One typed copy of the selected node survives. The owning raw shape
+    // charges all its dynamic strings, sequences, and map entries. Group
+    // rows are Vec<GroupPin> (two inline IDs), and reverse wires can clone
+    // precisely the recorded route values into the returned state.
+    let mut payload = mul(native(&p[side]["node"], true)?, 2)?;
+    for row in groups {
+        if let Some(pins) = row[side].as_array() {
+            payload = sum(&[
+                payload,
+                128,
+                mul(
+                    pins.len() as u64,
+                    size_of::<blueprint_definition::GroupPin>() as u64,
+                )?,
+            ])?;
+        }
+    }
+    if reverse {
+        for route in p["removal"]["routes"].as_array().into_iter().flatten() {
+            payload = add(
+                payload,
+                super::super::wire_patch::route_value_native(route)?,
+            )?;
+        }
+    }
     let mut upper = upper(
         state,
         key,
@@ -680,9 +758,12 @@ pub(super) fn transition(
         c,
         reverse,
         selection(state, property),
-        ResultOwner::WorkingRoot,
+        ResultOwner::WorkingRoot {
+            identity: identity.retained_shallow_bytes,
+            payload,
+        },
     )?;
-    upper.staged_bytes = add(upper.staged_bytes, mul(incoming, 4)?)?;
-    upper.resident_bytes = add(upper.resident_bytes, mul(incoming, 4)?)?;
+    upper.peak.staged_bytes = add(upper.peak.staged_bytes, mul(incoming, 4)?)?;
+    upper.peak.resident_bytes = add(upper.peak.resident_bytes, mul(incoming, 4)?)?;
     Ok(Some(upper))
 }

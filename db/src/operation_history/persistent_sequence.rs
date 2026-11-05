@@ -429,10 +429,36 @@ impl<O> Sequence<O> {
 /// Owned validated structural import. This preserves a verified persistent
 /// sequence's exact shape; it carries no persistent identity or author proof.
 pub struct HistoryTree<O>(Arc<Node<O>>);
+impl<O> Clone for HistoryTree<O> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
 #[derive(Debug, thiserror::Error)]
 #[error("invalid imported history tree: {0}")]
 pub struct HistoryTreeError(pub &'static str);
 impl<O> HistoryTree<O> {
+    /// Conservative actual Arc layouts for constructing an imported tree.
+    pub fn leaf_allocation_upper() -> u64 {
+        Self::branch_allocation_upper() + arc_layout_upper::<Entry<O>>()
+    }
+    pub fn branch_allocation_upper() -> u64 {
+        arc_layout_upper::<Node<O>>()
+    }
+    pub fn leaf_matches(&self, check: impl FnOnce(&O) -> bool) -> bool {
+        match self.0.as_ref() {
+            Node::Leaf(entry) => check(&entry.operation),
+            Node::Branch { .. } => false,
+        }
+    }
+    pub fn branch_matches(&self, left: &Self, right: &Self) -> bool {
+        match self.0.as_ref() {
+            Node::Branch {
+                left: a, right: b, ..
+            } => Arc::ptr_eq(a, &left.0) && Arc::ptr_eq(b, &right.0),
+            Node::Leaf(_) => false,
+        }
+    }
     pub fn leaf<T>(operation: O) -> Self
     where
         O: super::ReversibleOperation<T>,
@@ -455,6 +481,11 @@ impl<O> HistoryTree<O> {
         Ok(Self(branch(left.0, right.0)))
     }
 }
+fn arc_layout_upper<T>() -> u64 {
+    (std::mem::size_of::<T>() + 2 * std::mem::size_of::<usize>() + std::mem::align_of::<T>() - 1)
+        as u64
+}
+
 impl<O> Sequence<O> {
     pub(super) fn from_tree(tree: Option<HistoryTree<O>>) -> Self {
         Self {

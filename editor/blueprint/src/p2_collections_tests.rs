@@ -113,7 +113,7 @@ fn stable_node_table_preserves_business_order_old_lease_and_p1_wire() {
         let upper = node_budget::transition_upper(original, &value, json_len(&delta) as u64, false)
             .unwrap();
         assert!(
-            upper.resident_bytes
+            upper.peak.resident_bytes
                 >= current
                     .retained_native
                     .saturating_sub(original.retained_native)

@@ -1,19 +1,14 @@
-struct Pixel { sum: vec4<f32>, count: vec4<u32>, catcher: vec4<f32>, albedo: vec4<f32>, normal: vec4<f32>, compensation: vec4<f32> }
 struct Parameters { image: vec4<u32>, display: vec4<f32>, output: vec4<u32> }
 @group(0) @binding(0) var<uniform> params: Parameters;
-@group(0) @binding(1) var<storage, read> pixels: array<Pixel>;
+@group(0) @binding(1) var<storage, read> pixels: array<PresentationPixel>;
 struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }
 fn presentation_pixel(coordinate: vec2<i32>) -> vec4<f32> {
     let xy = vec2<u32>(clamp(coordinate, vec2<i32>(0), vec2<i32>(params.image.xy) - vec2<i32>(1)));
-    let pixel = pixels[xy.y * params.image.x + xy.x];
-    if pixel.count.x == 0u || pixel.count.y != params.image.z { return vec4<f32>(0.0); }
-    return pixel.sum / f32(pixel.count.x);
+    return pixels[xy.y * params.image.x + xy.x].mean;
 }
 fn receiver_pixel(coordinate:vec2<i32>)->vec3<f32> {
     let xy=vec2<u32>(clamp(coordinate,vec2<i32>(0),vec2<i32>(params.image.xy)-vec2<i32>(1)));
-    let pixel=pixels[xy.y*params.image.x+xy.x];
-    if pixel.count.x==0u || pixel.count.y!=params.image.z {return vec3<f32>(0.0);}
-    return pixel.catcher.xyz/f32(pixel.count.x);
+    return pixels[xy.y*params.image.x+xy.x].catcher.xyz;
 }
 @vertex fn vs_main(@builtin(vertex_index) vertex: u32) -> VertexOutput {
     var uv = vec2<f32>(f32((vertex << 1u) & 2u), f32(vertex & 2u));

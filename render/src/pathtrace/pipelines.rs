@@ -32,6 +32,8 @@ const DISPLAY_PIPELINE_KEY_COUNT: usize = 1;
 pub(super) struct TracePipeline {
     pub layout: wgpu::BindGroupLayout,
     pub pipeline: wgpu::ComputePipeline,
+    pub pack_layout: wgpu::BindGroupLayout,
+    pub pack_pipeline: wgpu::ComputePipeline,
 }
 pub(super) struct DisplayPipeline {
     pub shader: wgpu::ShaderModule,
@@ -66,6 +68,12 @@ fn key(family: u8, source: &str) -> PhysicalKey {
 }
 fn trace_key(family: u8, source: &str, advanced_surface: bool) -> PhysicalKey {
     let mut value = key(family, source);
+    // The prepared entry owns both pipelines; either shader must invalidate it.
+    let mut digest = Sha256::new();
+    digest.update((source.len() as u64).to_le_bytes());
+    digest.update(source.as_bytes());
+    digest.update(super::PRESENTATION_PACK_SOURCE.as_bytes());
+    value.digest = digest.finalize().into();
     // The family retains the existing ABI/transport/entry identity. Capability
     // has its own byte so the same source never aliases distinct static constants.
     value.representation[30] = u8::from(advanced_surface);
@@ -166,8 +174,23 @@ impl PipelineCache {
                     },
                     cache: None,
                 });
+                let (pack_layout, pack_pipeline_layout, pack_shader) = pack_pipeline_parts(device);
+                let pack_pipeline =
+                    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                        label: Some("raytrace presentation pack"),
+                        layout: Some(&pack_pipeline_layout),
+                        module: &pack_shader,
+                        entry_point: Some("pack_main"),
+                        compilation_options: Default::default(),
+                        cache: None,
+                    });
                 Ok(PoolValue::with_owned_metadata_upper(
-                    TracePipeline { layout, pipeline },
+                    TracePipeline {
+                        layout,
+                        pipeline,
+                        pack_layout,
+                        pack_pipeline,
+                    },
                     0,
                 ))
             })
@@ -796,7 +819,46 @@ async fn compile_preparation_task(input: PreparationTask) {
     drop(pipeline_layout);
     match result {
         Ok(pipeline) => {
-            let value = PoolValue::with_owned_metadata_upper(TracePipeline { layout, pipeline }, 0);
+            if !state.wanted() {
+                drop(creation);
+                state.publish(PreparationStatus::Unwanted);
+                return;
+            }
+            // Web prepares the small pack pipeline before publishing the same ready ticket.
+            // Cancellation still drains the real Promise before releasing its reservation.
+            let (pack_layout, pack_pipeline_layout, pack_shader) =
+                pack_pipeline_parts(domain.device());
+            let pack_result = domain
+                .device()
+                .create_compute_pipeline_async(&wgpu::ComputePipelineDescriptor {
+                    label: Some("raytrace presentation pack"),
+                    layout: Some(&pack_pipeline_layout),
+                    module: &pack_shader,
+                    entry_point: Some("pack_main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
+                .await;
+            drop(pack_shader);
+            drop(pack_pipeline_layout);
+            let pack_pipeline = match pack_result {
+                Ok(pipeline) => pipeline,
+                Err(error) => {
+                    let text = bounded_pipeline_error(&error);
+                    drop(creation);
+                    state.publish(PreparationStatus::Failed(text));
+                    return;
+                }
+            };
+            let value = PoolValue::with_owned_metadata_upper(
+                TracePipeline {
+                    layout,
+                    pipeline,
+                    pack_layout,
+                    pack_pipeline,
+                },
+                0,
+            );
             if !state.wanted() {
                 drop(value);
                 drop(creation);
@@ -820,6 +882,40 @@ async fn compile_preparation_task(input: PreparationTask) {
             state.publish(PreparationStatus::Failed(text));
         }
     }
+}
+pub(super) fn pack_pipeline_parts(
+    device: &wgpu::Device,
+) -> (wgpu::BindGroupLayout, wgpu::PipelineLayout, wgpu::ShaderModule) {
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("raytrace presentation pack layout"),
+        entries: &[
+            buffer_layout(
+                0,
+                wgpu::ShaderStages::COMPUTE,
+                wgpu::BufferBindingType::Uniform,
+            ),
+            buffer_layout(
+                1,
+                wgpu::ShaderStages::COMPUTE,
+                wgpu::BufferBindingType::Storage { read_only: true },
+            ),
+            buffer_layout(
+                2,
+                wgpu::ShaderStages::COMPUTE,
+                wgpu::BufferBindingType::Storage { read_only: false },
+            ),
+        ],
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("raytrace presentation pack pipeline layout"),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("raytrace presentation pack"),
+        source: wgpu::ShaderSource::Wgsl(super::PRESENTATION_PACK_SOURCE.into()),
+    });
+    (layout, pipeline_layout, shader)
 }
 #[cfg(target_arch = "wasm32")]
 fn bounded_pipeline_error(error: &impl std::fmt::Display) -> String {

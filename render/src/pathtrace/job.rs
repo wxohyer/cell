@@ -1415,7 +1415,7 @@ mod encoded_work_gpu_tests {
                             assert!(work.sampling_tile.is_some());
                             assert_eq!(
                                 work.publication_copy_bytes,
-                                16 * 16 * crate::pathtrace::tracer::ACCUMULATION_PIXEL_BYTES as u64
+                                16 * 16 * crate::pathtrace::tracer::PRESENTATION_PIXEL_BYTES as u64
                             );
                             publication_batches += 1;
                         }

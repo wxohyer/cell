@@ -31,6 +31,8 @@ mod thin_interval_legacy_raw_tests;
 
 #[cfg(test)]
 mod dynamic_admission_tests;
+#[cfg(test)]
+mod presentation_tests;
 
 /// Validate the complete batch before touching an existing pending queue.
 /// Anisotropic energy tables are frozen by (roughness, strength) at prepare;
@@ -461,8 +463,10 @@ fn accumulate_diagnostics(
 
 /// Historical semantic record projection, retained at its original field offsets.
 pub const HISTORICAL_PIXEL_BYTES: usize = 80;
-/// Actual accumulation/presentation/readback storage stride in this renderer.
+/// Actual working accumulation and raw snapshot stride, including guides and diagnostics.
 pub const ACCUMULATION_PIXEL_BYTES: usize = 96;
+/// Published HDR means and receiver statistics; never used for raw snapshots or guides.
+pub const PRESENTATION_PIXEL_BYTES: usize = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -481,6 +485,17 @@ const _: () = {
     assert!(std::mem::offset_of!(Pixel, albedo) == 48);
     assert!(std::mem::offset_of!(Pixel, normal) == 64);
     assert!(std::mem::offset_of!(Pixel, compensation) == HISTORICAL_PIXEL_BYTES);
+};
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+struct PresentationPixel {
+    mean: [f32; 4],
+    catcher: [f32; 4],
+}
+const _: () = {
+    assert!(std::mem::size_of::<PresentationPixel>() == PRESENTATION_PIXEL_BYTES);
+    assert!(std::mem::offset_of!(PresentationPixel, catcher) == 16);
 };
 
 /// Retained callback outcome has no owned diagnostic heap. Keep the original
@@ -1186,6 +1201,8 @@ pub struct PathTracer {
     actual_abi: TraceAbi,
     scene_buffers: Vec<ManagedBuffer>,
     accumulation: ManagedBuffer,
+    /// One already admitted trace uniform, reused by publication without another upload.
+    publication_uniform: Option<ManagedBuffer>,
     presentation_front: ManagedBuffer,
     presentation_back: ManagedBuffer,
     presentation: Option<PresentationMetadata>,
@@ -1352,7 +1369,7 @@ impl PathTracer {
         let presentation_front = allocate_buffer(
             &domain,
             &consumer,
-            std::mem::size_of::<Pixel>() as u64,
+            std::mem::size_of::<PresentationPixel>() as u64,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             ResourceClass::ViewTarget,
             "raytrace complete presentation front",
@@ -1360,7 +1377,7 @@ impl PathTracer {
         let presentation_back = allocate_buffer(
             &domain,
             &consumer,
-            std::mem::size_of::<Pixel>() as u64,
+            std::mem::size_of::<PresentationPixel>() as u64,
             wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             ResourceClass::ViewTarget,
             "raytrace complete presentation back",
@@ -1387,6 +1404,7 @@ impl PathTracer {
             actual_abi: abi,
             scene_buffers,
             accumulation,
+            publication_uniform: None,
             presentation_front,
             presentation_back,
             presentation: None,
@@ -1809,7 +1827,7 @@ impl PathTracer {
         true
     }
     /// Hosts call this only after encoding an entire sweep for one camera/settings/size epoch.
-    /// Copy and sampling share queue order; the front swaps only after the actual copy completes.
+    /// Packing and sampling share queue order; front swaps only after packing completes.
     /// Returns false while an earlier publication is in flight, without discarding its receipt.
     pub fn encode_publish(
         &mut self,
@@ -1850,7 +1868,20 @@ impl PathTracer {
         if !pins.belongs_to(self.domain.budget()) {
             return Err("Raytrace frame belongs to another device".into());
         }
-        let bytes = self.width as u64 * self.height as u64 * std::mem::size_of::<Pixel>() as u64;
+        let uniform = self
+            .publication_uniform
+            .as_ref()
+            .ok_or("Publication requires the current admitted trace parameters")?;
+        let max_dispatch = self.domain.device().limits().max_compute_workgroups_per_dimension;
+        if max_dispatch == 0 {
+            return Err("Presentation packing requires compute dispatch support".into());
+        }
+        let groups = (self.width * self.height).div_ceil(64);
+        let dispatch = (groups.min(max_dispatch), groups.div_ceil(max_dispatch));
+        if dispatch.1 > max_dispatch {
+            return Err("Presentation packing exceeds dispatch limit".into());
+        }
+        let bytes = self.accumulation_copy_bytes();
         if self.presentation_back.buffer.size() < bytes {
             self.presentation_back = allocate_buffer(
                 &self.domain,
@@ -1865,16 +1896,42 @@ impl PathTracer {
             .map_err(|e| e.to_string())?;
         pins.retain_resource(&self.presentation_back.lease)
             .map_err(|e| e.to_string())?;
+        pins.retain_resource(&self.trace.lease)
+            .map_err(|e| e.to_string())?;
+        pins.retain_resource(&uniform.lease)
+            .map_err(|e| e.to_string())?;
+        let group = self
+            .domain
+            .device()
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("raytrace presentation pack bindings"),
+                layout: &self.trace.resource.pack_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform.buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.accumulation.buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: self.presentation_back.buffer.as_entire_binding(),
+                    },
+                ],
+            });
         if let Some(stamp) = validated_stamp {
             self.publication_validation.begin_copy(stamp);
         }
-        encoder.copy_buffer_to_buffer(
-            &self.accumulation.buffer,
-            0,
-            &self.presentation_back.buffer,
-            0,
-            bytes,
-        );
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("raytrace publish HDR means"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.trace.resource.pack_pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.dispatch_workgroups(dispatch.0, dispatch.1, 1);
+        drop(pass);
         let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
         let guard = UploadGuard(state.clone());
         encoder.on_submitted_work_done(upload_completion(guard));
@@ -1907,9 +1964,12 @@ impl PathTracer {
         self.retire_denoise();
         self.epoch = self.epoch.checked_add(1).expect("raytrace epoch exhausted");
         self.configuration = None;
+        self.publication_uniform = None;
     }
+    /// Compatibility name for the Job publication counter: counts packed output bytes,
+    /// not the unchanged Pixel96 raw readback or total pack-pass memory traffic.
     pub(in crate::pathtrace) fn accumulation_copy_bytes(&self) -> u64 {
-        self.width as u64 * self.height as u64 * std::mem::size_of::<Pixel>() as u64
+        self.width as u64 * self.height as u64 * std::mem::size_of::<PresentationPixel>() as u64
     }
     pub fn preparation_progress(&self) -> (u64, u64) {
         (self.uploaded, self.upload_total)
@@ -2051,7 +2111,7 @@ impl PathTracer {
             .upload_remaining()
             .min(budget.cpu_prepare_remaining())
             .min(4 * 1024 * 1024)
-            / std::mem::size_of::<Pixel>() as u64) as usize)
+            / std::mem::size_of::<PresentationPixel>() as u64) as usize)
             .min(total_pixels - first_pixel);
         if count == 0 {
             return Ok(false);
@@ -2060,14 +2120,17 @@ impl PathTracer {
         let serial = upload.serial;
         let _admission = admit(
             count
-                .checked_mul(std::mem::size_of::<Pixel>())
-                .and_then(|n| n.checked_add(std::mem::size_of::<Vec<Pixel>>()))
+                .checked_mul(std::mem::size_of::<PresentationPixel>())
+                .and_then(|n| n.checked_add(std::mem::size_of::<Vec<PresentationPixel>>()))
                 .ok_or("denoised upload layout overflow")?,
         )?;
         let mut packed = Vec::new();
         packed
             .try_reserve_exact(count)
             .map_err(|_| "denoised upload allocation failed")?;
+        if packed.capacity() != count {
+            return Err("Denoised upload capacity exceeds admitted layout".into());
+        }
         for index in first_pixel..first_pixel + count {
             let mean = image.pixels[index];
             let samples = image.samples[index];
@@ -2079,35 +2142,14 @@ impl PathTracer {
                 self.retire_denoise();
                 return Err("Denoised HDR chunk contains invalid pixels or sample counts".into());
             }
-            let sum = [
-                mean[0] * samples as f32,
-                mean[1] * samples as f32,
-                mean[2] * samples as f32,
-                mean[3].min(1.0) * samples as f32,
-            ];
-            if sum.iter().any(|v| !v.is_finite()) {
-                self.retire_denoise();
-                return Err("Denoised HDR accumulation overflow".into());
-            }
             let catcher = image.shadow_catcher.as_ref().map_or([0.; 3], |v| v[index]);
             if let Err(error) = validate_catcher_mean(catcher, mean[3]) {
                 self.retire_denoise();
                 return Err(error.into());
             }
-            let catcher = [
-                catcher[0] * samples as f32,
-                catcher[1] * samples as f32,
-                catcher[2] * samples as f32,
-                0.,
-            ];
-            if catcher.iter().any(|v| !v.is_finite()) {
-                self.retire_denoise();
-                return Err("shadow receiver accumulation overflow".into());
-            }
             let albedo = image.albedo.as_ref().map_or([0.; 3], |v| v[index]);
             let normal = image.normals.as_ref().map_or([0.; 3], |v| v[index]);
-            // Presentation uploads preserve raw guide means; the exact object-only
-            // guide coverage remains in working accumulation, which owns readback.
+            // 派生输入仍校验 guide；展示不保存它们，原始快照只读工作累积。
             let guide_coverage = if image.background_mode == 0 {
                 1.
             } else {
@@ -2117,28 +2159,12 @@ impl PathTracer {
                 self.retire_denoise();
                 return Err(error.into());
             }
-            let albedo = [
-                albedo[0] * samples as f32,
-                albedo[1] * samples as f32,
-                albedo[2] * samples as f32,
-                guide_coverage * samples as f32,
-            ];
-            let normal = [
-                normal[0] * samples as f32,
-                normal[1] * samples as f32,
-                normal[2] * samples as f32,
-                0.,
-            ];
-            packed.push(Pixel {
-                albedo,
-                normal,
-                catcher,
-                sum,
-                count: [samples, self.epoch, 0, 0],
-                compensation: [0.; 4],
+            packed.push(PresentationPixel {
+                mean: [mean[0], mean[1], mean[2], mean[3].min(1.0)],
+                catcher: [catcher[0], catcher[1], catcher[2], 0.],
             });
         }
-        let total_bytes = total_pixels as u64 * std::mem::size_of::<Pixel>() as u64;
+        let total_bytes = total_pixels as u64 * std::mem::size_of::<PresentationPixel>() as u64;
         if self.presentation_back.buffer.size() < total_bytes {
             self.presentation_back = allocate_buffer(
                 &self.domain,
@@ -2178,7 +2204,7 @@ impl PathTracer {
             &staging,
             0,
             &self.presentation_back.buffer,
-            first_pixel as u64 * std::mem::size_of::<Pixel>() as u64,
+            first_pixel as u64 * std::mem::size_of::<PresentationPixel>() as u64,
             bytes.len() as u64,
         );
         let state = Arc::new(std::sync::atomic::AtomicU8::new(0));
@@ -2626,7 +2652,7 @@ impl PathTracer {
         let uniform = self.uniform(bytemuck::bytes_of(&uniform), pins, budget)?;
         let entries = TraceDispatchBindings::new(
             self.actual_abi,
-            &uniform,
+            &uniform.buffer,
             &self.scene_buffers,
             &self.accumulation.buffer,
         )?;
@@ -2647,6 +2673,9 @@ impl PathTracer {
         pass.dispatch_workgroups(tile.count.div_ceil(64), 1, 1);
         drop(pass);
         self.track_scene_use(encoder)?;
+        if self.static_profile.is_none() {
+            self.publication_uniform = Some(uniform);
+        }
         Ok(true)
     }
     fn uniform(
@@ -2654,7 +2683,7 @@ impl PathTracer {
         bytes: &[u8],
         pins: &mut FramePins,
         budget: &mut FrameResourceBudget,
-    ) -> Result<wgpu::Buffer, String> {
+    ) -> Result<ManagedBuffer, String> {
         budget
             .reserve_dynamic_upload(bytes.len() as u64)
             .map_err(|e| e.to_string())?;
@@ -2674,7 +2703,10 @@ impl PathTracer {
             });
         pins.retain_resource(&allocation)
             .map_err(|e| e.to_string())?;
-        Ok(buffer)
+        Ok(ManagedBuffer {
+            buffer,
+            lease: allocation,
+        })
     }
     /// Resolves to a host-provided display target; no queue submission or surface access.
     pub fn encode_resolve(
@@ -2786,7 +2818,7 @@ impl PathTracer {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: uniform.as_entire_binding(),
+                        resource: uniform.buffer.as_entire_binding(),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -2918,13 +2950,13 @@ fn allocate_buffer(
 mod diagnostic_settings_tests {
     use super::*;
     #[test]
-    fn production_trace_controlled_and_resolve_share_actual96_pixel_layout() {
+    fn production_trace_controlled_and_pack_share_actual96_pixel_layout() {
         for source in [
             super::super::INTEGRATOR_SOURCE,
             super::super::EXTENDED_INTEGRATOR_SOURCE,
             super::super::CONTROLLED_R1_COMPACT_SOURCE,
             super::super::CONTROLLED_R1_EXTENDED_SOURCE,
-            super::super::RESOLVE_SOURCE,
+            super::super::PRESENTATION_PACK_SOURCE,
         ] {
             let module = wgpu::naga::front::wgsl::parse_str(source)
                 .unwrap_or_else(|e| panic!("{}", e.emit_to_string(source)));
@@ -3007,8 +3039,8 @@ mod diagnostic_settings_tests {
         assert_eq!(&actual[..HISTORICAL_PIXEL_BYTES], historical);
         assert!(actual[HISTORICAL_PIXEL_BYTES..].iter().all(|v| *v == 0));
         assert!(bytemuck::bytes_of(&Pixel::zeroed()).iter().all(|v| *v == 0));
-        // These are the same sizes used by allocation, copy, staging and upload;
-        // no resource limit changes accompany the additional lane.
+        // Working accumulation and raw snapshots retain the actual 96-byte stride;
+        // publication has its own smaller record and does not change these limits.
         assert_eq!(16 * 16 * std::mem::size_of::<Pixel>(), 24_576);
         assert_eq!(
             (u32::MAX as u64)

@@ -92,3 +92,19 @@ Bash 的 `pipefail` 保留 cargo 的退出码，输出经 `tee` 保存；末尾 
 P00 以两条错误退出回归及专用 CI 的相关检查结果为验收依据。若原 GPU 超时仍发生，保留
 单次失败和原始诊断，不重复放宽超时、不以重试刷绿，也不在本阶段扩展为调度重构。
 未通过项记录为未通过；不能为了关闭阶段降低测试断言或删除原质量门。
+
+## P01：32 字节展示记录
+
+`PresentationPixel` 仅包含 RGBA 均值和 receiver 统计量，各 16 字节。独立 pack pass
+读取 Pixel96 并写入展示 back；完成回执、过期拒收和 front/back 交换沿用原状态机。
+Resolve 仍先插值 receiver 统计量，再计算遮挡比值。Native 与 Web 异步准备都会在 Ready
+前创建 pack pipeline；它与 trace 共用缓存 entry，源代码参与缓存身份。
+
+原始累积、Kahan、guide 和完整快照仍为 96 字节。降噪展示上传直接写均值，不构造
+`mean × SPP` 的合成累积。两次完整发布后的像素负载为 `96N + 32N + 32N = 160N`，
+1080p 为 316.40625 MiB，另有场景、在途资源及一份 256 字节已准入的发布 uniform。
+`publication_copy_bytes` 记录 pack 输出字节，不代表全部 GPU 访存或完成耗时。
+
+新增 ABI/Naga 与实际 GPU pack 测试覆盖 32/96 字节分工、旧 epoch、零样本、receiver
+均值及完整原始像素不变；已有 Job 测试更新了降噪上传额度和发布计数。静态检查通过，
+Rust、GPU、WebAssembly 验证等待本阶段 CI；未填写未测的速度或实际显存改善。

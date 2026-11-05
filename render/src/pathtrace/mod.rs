@@ -144,8 +144,13 @@ pub(super) const CONTROLLED_R1_EXTENDED_SOURCE: &str = concat!(
     include_str!("shaders/clearcoat_controlled_r1.wgsl")
 );
 
+pub(super) const PRESENTATION_PACK_SOURCE: &str = concat!(
+    include_str!("shaders/presentation.wgsl"),
+    include_str!("shaders/presentation_pack.wgsl")
+);
 pub(super) const RESOLVE_SOURCE: &str = concat!(
     include_str!("../shaders/display.wgsl"),
+    include_str!("shaders/presentation.wgsl"),
     include_str!("shaders/resolve.wgsl")
 );
 

@@ -800,7 +800,7 @@ fn denoised_chunk_rejection_keeps_pending_owner_and_can_retry() {
         job.encode_next_with_image_admission(&mut encoder, &mut pins, &mut budget, |bytes| {
             assert_eq!(
                 bytes,
-                render::pathtrace::tracer::ACCUMULATION_PIXEL_BYTES * 1024
+                render::pathtrace::tracer::PRESENTATION_PIXEL_BYTES * 1024
                     + std::mem::size_of::<Vec<u8>>()
             );
             Err::<(), _>("upload rejected".into())
@@ -1564,7 +1564,8 @@ fn display_profiles_resolve_published_hdr_without_reset_and_match_cpu_compositio
         for i in 0..32 {
             image.pixels[i] = [f32::MAX, 1e20, 1e18, 0.25];
         }
-        image.samples.fill(1); // Keep the finite mean representable in the synthetic presentation sum.
+        // Presentation stores finite means directly, even when mean * SPP would overflow.
+        image.samples.fill(64);
         let raw = image.pixels.clone();
         let samples = image.samples.clone();
         job.tracer

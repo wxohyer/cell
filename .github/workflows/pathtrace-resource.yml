@@ -1,0 +1,117 @@
+name: Pathtrace resource refactor
+
+on:
+  push:
+    branches: ["codex/pathtrace-resource-refactor-20261106"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  RUST_BACKTRACE: "1"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  pathtrace:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        lfs: true
+    - name: Prepare log directory
+      run: mkdir -p "$RUNNER_TEMP/pathtrace-logs"
+    - name: Install Linux desktop dependencies
+      if: runner.os == 'Linux'
+      timeout-minutes: 10
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libasound2-dev libudev-dev pkg-config mesa-vulkan-drivers
+    - name: Record checkout and pinned toolchain
+      if: ${{ !cancelled() }}
+      timeout-minutes: 10
+      run: |
+        {
+          git rev-parse HEAD
+          uname -a
+          cat rust-toolchain.toml
+          rustup show active-toolchain
+          rustc --version --verbose
+          cargo --version
+        } 2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/environment.log"
+    - name: Check render formatting
+      if: ${{ !cancelled() }}
+      timeout-minutes: 5
+      run: cargo fmt --package render -- --check 2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/fmt.log"
+    - name: Test readback failure handling without a GPU
+      if: ${{ !cancelled() }}
+      timeout-minutes: 30
+      run: |
+        cargo test --locked -p render --features pathtrace-denoise-oidn --lib \
+          pathtrace::prepare::lights::gpu_tests::readback_ \
+          -- --nocapture --test-threads=1 \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/readback-failure.log"
+    - name: Test remaining pathtrace library cases
+      if: ${{ !cancelled() }}
+      timeout-minutes: 15
+      run: |
+        cargo test --locked -p render --features pathtrace-denoise-oidn --lib \
+          --no-fail-fast pathtrace:: \
+          -- --nocapture --test-threads=1 \
+          --skip pathtrace::prepare::lights::gpu_tests::readback_ \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/pathtrace-lib.log"
+    - name: Test preparation and production jobs
+      if: ${{ !cancelled() }}
+      timeout-minutes: 20
+      run: |
+        cargo test --locked -p render --features pathtrace-denoise-oidn \
+          --test pathtrace_preparation --test pathtrace_image --test pathtrace_oidn \
+          --test pathtrace_job --test pathtrace_sampling_job --test pathtrace_radiometry \
+          --no-fail-fast -- --nocapture --test-threads=1 \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/pathtrace-jobs.log"
+    - name: Test explicit GPU resource lifetimes
+      if: ${{ !cancelled() }}
+      timeout-minutes: 20
+      run: |
+        cargo test --locked -p render --features pathtrace \
+          --test pathtrace_pipeline_cache --test pathtrace_refit \
+          --test pathtrace_cancel_retirement --test pathtrace_fixed_no_wake \
+          --no-fail-fast -- --ignored --nocapture --test-threads=1 \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/pathtrace-lifetimes.log"
+    - name: Validate production shaders on the backend
+      if: ${{ !cancelled() }}
+      timeout-minutes: 10
+      run: |
+        cargo test --locked -p render --features pathtrace --test shader_validation \
+          -- --nocapture --test-threads=1 \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/shader-validation.log"
+    - name: Check pathtrace WebAssembly library
+      if: ${{ !cancelled() }}
+      timeout-minutes: 20
+      run: |
+        cargo check --locked -p render --features pathtrace \
+          --target wasm32-unknown-unknown --lib \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/wasm-check.log"
+    - name: Preserve validation logs
+      if: ${{ always() }}
+      uses: actions/upload-artifact@v4
+      with:
+        name: pathtrace-${{ matrix.os }}-${{ github.sha }}
+        path: ${{ runner.temp }}/pathtrace-logs
+        if-no-files-found: warn
+        retention-days: 14

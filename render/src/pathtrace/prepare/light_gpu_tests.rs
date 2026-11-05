@@ -4,11 +4,13 @@ use super::*;
 use cell_3d::asset::{
     DecodedPrimitive, DecodedTextureMip, FilterMode, Sampler, TextureTransform, WrapMode,
 };
+use std::{sync::mpsc, time::Duration};
 use wgpu::util::DeviceExt;
 
 const SEEDS: u32 = 8;
 const SAMPLES: u32 = 8192;
 const ROWS: usize = 3;
+const READBACK_TIMEOUT: Duration = Duration::from_secs(30);
 const HARNESS: &str = r#"
 @group(1) @binding(0) var<storage,read_write> measurements:array<vec4<f32>>;
 @compute @workgroup_size(64) fn measure_lights(@builtin(global_invocation_id) id:vec3<u32>) {
@@ -140,22 +142,75 @@ fn textured_emitter(mode: &str) -> TraceScene {
     s
 }
 
+type MapResult = Result<(), wgpu::BufferAsyncError>;
+
+fn readback_completion(sender: mpsc::Sender<MapResult>) -> impl FnOnce(MapResult) {
+    move |result| {
+        // 超时退出后回调仍可能到达；接收端已关闭不应引发二次 panic。
+        let _ = sender.send(result);
+    }
+}
+
+fn finish_readback(
+    poll_result: Result<(), String>,
+    receiver: mpsc::Receiver<MapResult>,
+) -> Result<(), String> {
+    poll_result?;
+    // Wait 已驱动映射回调；缺回执直接报错，避免再做无界 recv。
+    receiver
+        .try_recv()
+        .map_err(|error| format!("light readback callback after poll: {error}"))?
+        .map_err(|error| format!("light readback mapping: {error}"))
+}
+
+#[test]
+fn readback_poll_failure_preserves_error_and_allows_late_callback() {
+    let (sender, receiver) = mpsc::channel();
+    let completion = readback_completion(sender);
+    let error = "light readback poll: injected timeout".to_owned();
+    assert_eq!(finish_readback(Err(error.clone()), receiver), Err(error));
+    completion(Ok(()));
+}
+
+#[test]
+fn readback_completion_requires_a_successful_mapping() {
+    let (sender, receiver) = mpsc::channel();
+    readback_completion(sender)(Ok(()));
+    assert_eq!(finish_readback(Ok(()), receiver), Ok(()));
+
+    let (sender, receiver) = mpsc::channel();
+    readback_completion(sender)(Err(wgpu::BufferAsyncError));
+    let error = finish_readback(Ok(()), receiver).unwrap_err();
+    assert!(error.starts_with("light readback mapping:"), "{error}");
+
+    let (sender, receiver) = mpsc::channel();
+    let error = finish_readback(Ok(()), receiver).unwrap_err();
+    assert!(
+        error.starts_with("light readback callback after poll:"),
+        "{error}"
+    );
+    readback_completion(sender)(Err(wgpu::BufferAsyncError));
+}
+
 struct Harness {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
+    adapter_info: wgpu::AdapterInfo,
 }
 impl Harness {
     fn new() -> Self {
-        let (device, queue) = pollster::block_on(async {
+        let (device, queue, adapter_info) = pollster::block_on(async {
             let instance =
                 wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
             let adapter = instance
                 .request_adapter(&Default::default())
                 .await
                 .expect("real GPU adapter");
-            println!("light proposals adapter: {:?}", adapter.get_info());
-            adapter.request_device(&Default::default()).await.unwrap()
+            let adapter_info = adapter.get_info();
+            println!("light proposals adapter: {adapter_info:?}");
+            let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+            (device, queue, adapter_info)
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("production light PDF harness"),
@@ -177,6 +232,7 @@ impl Harness {
             device,
             queue,
             pipeline,
+            adapter_info,
         }
     }
 
@@ -187,7 +243,7 @@ impl Harness {
         rotation: f32,
         back: bool,
         seed: u32,
-    ) -> Vec<[f32; 4]> {
+    ) -> Result<Vec<[f32; 4]>, String> {
         // Sixteen actual vec4 ABI blocks; no synthetic record/material/texel table.
         let mut parameters = [[0u32; 4]; 16];
         parameters[0] = [0., 0., if back { -2f32 } else { 2f32 }, 0.].map(f32::to_bits);
@@ -300,23 +356,28 @@ impl Harness {
             pass.dispatch_workgroups(SEEDS.div_ceil(64), 1, 1);
         }
         encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, size);
-        self.queue.submit([encoder.finish()]);
-        let (sender, receiver) = std::sync::mpsc::channel();
+        let submission = self.queue.submit([encoder.finish()]);
+        let (sender, receiver) = mpsc::channel();
         readback
             .slice(..)
-            .map_async(wgpu::MapMode::Read, move |r| sender.send(r).unwrap());
-        self.device
+            .map_async(wgpu::MapMode::Read, readback_completion(sender));
+        let poll_result = self
+            .device
             .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(30)),
+                submission_index: Some(submission),
+                timeout: Some(READBACK_TIMEOUT),
             })
-            .unwrap();
-        receiver.recv().unwrap().unwrap();
-        let mapped = readback.slice(..).get_mapped_range().unwrap();
+            .map(|_| ())
+            .map_err(|error| format!("light readback poll ({READBACK_TIMEOUT:?}): {error}"));
+        finish_readback(poll_result, receiver)?;
+        let mapped = readback
+            .slice(..)
+            .get_mapped_range()
+            .map_err(|error| format!("light readback mapped range: {error}"))?;
         let values = bytemuck::cast_slice::<u8, [f32; 4]>(&mapped).to_vec();
         drop(mapped);
         readback.unmap();
-        values
+        Ok(values)
     }
 }
 
@@ -329,7 +390,14 @@ fn check(
     back: bool,
     seed: u32,
 ) -> Vec<[f32; 4]> {
-    let values = h.run(scene, scale, rotation, back, seed);
+    let values = h
+        .run(scene, scale, rotation, back, seed)
+        .unwrap_or_else(|error| {
+            panic!(
+                "{label}: adapter={:?} scale={scale} rotation={rotation} back={back} seed={seed}: {error}",
+                h.adapter_info
+            )
+        });
     let expected = if scale == 0. || scene.env_intensity == 0. {
         0f64
     } else {

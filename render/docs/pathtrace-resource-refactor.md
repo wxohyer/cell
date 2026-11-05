@@ -1,0 +1,94 @@
+# Pathtrace 资源改进实施记录
+
+## P00：固定基线与有界验证入口
+
+- 远端基线：Main `27b8704696d42f1467fe773ead6e7f24f585c6a7`。
+- 实施分支：`codex/pathtrace-resource-refactor-20261106`。
+- 本阶段仅修复光源 GPU 测试的失败退出，增加专用 CI，并记录资源布局口径。
+- 工具链沿用根 `rust-toolchain.toml` 的 Rust `1.99.0`；构建和测试使用 `--locked`，
+  不升级依赖、不改变采样、图像质量门、资源上限或生产调度。
+
+本地工作环境只有固定提交的部分源码快照，未安装 `cargo`、`rustc`、`rustfmt`，也不具备
+本次 GPU 执行条件。因此本记录不声明本地编译、格式检查、Rust 回归、GPU 或性能验收通过。
+专用 CI 的结果必须关联它实际检出的提交；基线及其它分支的通过不能替代本阶段验证。
+
+### 已知失败与本次修复
+
+基线 [Rust CI 41997217920](https://github.com/wxohyer/cell/actions/runs/41997217920)
+的 Ubuntu 光源提案测试在 `Device::poll` 返回超时后由 `unwrap` 引发 panic；清理期间，
+迟到的映射回调对已经关闭的接收端执行 `send(...).unwrap()`，再次 panic 并导致进程中止。
+超时的 GPU 执行或后端原因尚未归因；不能将后续清理修复称为根因性能修复。
+
+[光源测试 harness](../src/pathtrace/prepare/light_gpu_tests.rs)现保留原 30 秒 poll 上限，
+等待本次提交并返回有阶段标识的原始错误；测试失败同时记录场景、Adapter、参数与种子。
+成功 poll 后检查映射回执，不再执行无界 `recv`。接收端已关闭时，迟到回调安全结束。
+两条不需要 GPU 的回归覆盖超时后迟到回调、成功映射、映射失败与缺失回执。
+
+### 基线资源公式
+
+以下是源码布局推导，单位 `1 MiB = 1,048,576 B`，不是驱动实际显存、峰值 RSS 或时间测量。
+依据为 [tracer](../src/pathtrace/tracer.rs)、[prepare](../src/pathtrace/prepare.rs)及
+[累积精度与像素布局](pathtrace-accumulation-precision.md)。
+
+设像素数 `N = width × height`：
+
+| 项目 | 基线字节数／边界 | 解释 |
+| --- | --- | --- |
+| 累积 Pixel | `96 B` | sum、count、catcher、albedo、normal、compensation，各 16 B |
+| 累积缓冲 | `96N B` | 生产 storage stride，不能用历史前缀的 80 B 代替 |
+| 单次完整发布复制 | `96N B` | 从累积缓冲复制到 presentation back |
+| 单次完整读回 | `96N B` | readback staging 的内容，另有解码结果及管理开销 |
+| 累积＋两份完整展示缓冲 | `288N B` | 两份展示缓冲都已扩容时；构造时 front/back 各只占 96 B |
+| 三角形记录 | `288 B/triangle` | 400,000 个记录为 115,200,000 B，未包含其它场景缓冲 |
+| 消费者工作集上限 | `512 MiB` | 同时还要计入场景、读回及在途保活资源 |
+| 设备 storage binding 上限 | 读取实际设备限制 | 若为 128 MiB，则单个 `96N` 缓冲必须单独满足该上限 |
+
+| 分辨率 | 像素数 N | 单个 `96N` 缓冲 | `288N` 三份像素缓冲 |
+| --- | ---: | ---: | ---: |
+| 256 × 256 | 65,536 | 6 MiB | 18 MiB |
+| 512 × 512 | 262,144 | 24 MiB | 72 MiB |
+| 1280 × 720 | 921,600 | 84.375 MiB | 253.125 MiB |
+| 1920 × 1080 | 2,073,600 | 189.84375 MiB | 569.53125 MiB |
+
+因此 1080p 在 128 MiB storage binding 上限下已不能分配单份累积缓冲；即使设备允许更大
+binding，两份完整展示缓冲加累积也超过当前 512 MiB 消费者上限。这是给定条件下的布局
+推导，不表示所有设备都具有相同限制，也不表示构造时已经分配三份完整图像。
+读回、resize 旧新共存及在途资源会另占预算，表中三份缓冲不是完整峰值上界。
+
+薄透射当前每个完整 sweep 都读回并验证，随后才能发布及开始下一 sweep；普通快照频率
+不能用于估算这条路径。后续若用 GPU 摘要替代整图验证，仍须保留 owner、epoch、mutation、
+尺寸、SPP 及完整 sweep 关联，保持 reset／cancel／refit 对旧证明的失效语义。
+快照、最终输出和现有 OIDN 输入仍消费完整图像；本阶段未改变这些行为。
+
+### 专用 CI 范围与日志
+
+[pathtrace-resource.yml](../../.github/workflows/pathtrace-resource.yml)只在上述分支 push 时触发，
+同分支新提交取消旧运行；Ubuntu 与 macOS 独立执行且不互相提前取消。
+每个 job 最多 75 分钟，各执行步骤另有时间上限。没有自动重试、全 workspace 测试或 Clippy。
+
+| 验证层 | 实际命令范围 | 边界 |
+| --- | --- | --- |
+| 格式 | `cargo fmt --package render -- --check` | 不受其它包的格式错误阻断；本包失败仍保留为失败 |
+| 失败处理 | lib 中 `pathtrace::prepare::lights::gpu_tests::readback_` | 两条新回归，不申请 GPU |
+| 核心 lib | `pathtrace::`，排除上一行已单独运行的两条 | 含普通 GPU 测试；默认 ignored 仍不计通过 |
+| 输入、图像和正式 Job | preparation、image、oidn、job、sampling_job、radiometry 六个 `pathtrace_*` target | OIDN SDK 的 ignored 用例未启用 |
+| 显式 GPU 生命周期 | pipeline_cache、refit、cancel_retirement、fixed_no_wake 四个 `pathtrace_*` target | 明确传入 `--ignored --test-threads=1` |
+| Shader | 开启 pathtrace 的 `shader_validation` target | 后端编译验证，不是图像质量或浏览器运行证明 |
+| WebAssembly | `cargo check --locked -p render --features pathtrace --target wasm32-unknown-unknown --lib` | 仅编译；没有执行浏览器测试 |
+
+各验证步骤使用 `!cancelled()`，前一步失败后继续收集其它结果；失败状态不被吞掉。
+Bash 的 `pipefail` 保留 cargo 的退出码，输出经 `tee` 保存；末尾 `always()` 上传日志，保留
+14 天。主动取消或 runner 强制终止时，未运行步骤不能视为通过，日志上传也不作必达承诺。
+环境日志记录提交、OS 和工具链；GPU 测试输出实际 Adapter／后端信息。托管 runner 的
+软件后端与共享负载不能作为用户机器的 GPU 性能结论。
+
+### 测量与停止条件
+
+当前已具备上述可复核的字节公式；准备耗时、首图延迟、每 sweep 验证耗时、GPU 完成耗时、
+峰值 RSS／显存尚无本阶段实测值。CI 总时长混有下载、编译和共享 runner 噪声，不作为加速比。
+后续阶段必须在同提交、输入、分辨率、SPP、种子及后端下记录改变的指标，单列编码工作计数
+与完成耗时；既有 `work_summary` 计数不能冒充 GPU 时间。
+
+P00 以两条错误退出回归及专用 CI 的相关检查结果为验收依据。若原 GPU 超时仍发生，保留
+单次失败和原始诊断，不重复放宽超时、不以重试刷绿，也不在本阶段扩展为调度重构。
+未通过项记录为未通过；不能为了关闭阶段降低测试断言或删除原质量门。

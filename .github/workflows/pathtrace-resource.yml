@@ -93,6 +93,14 @@ jobs:
           --test pathtrace_cancel_retirement --test pathtrace_fixed_no_wake \
           --no-fail-fast -- --ignored --nocapture --test-threads=1 \
           2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/pathtrace-lifetimes.log"
+    - name: Test paged snapshots at constrained storage limits
+      if: ${{ !cancelled() }}
+      timeout-minutes: 10
+      run: |
+        cargo test --locked -p render --features pathtrace \
+          --test pathtrace_paged_snapshot \
+          -- --ignored --nocapture --test-threads=1 \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/paged-snapshots.log"
     - name: Validate production shaders on the backend
       if: ${{ !cancelled() }}
       timeout-minutes: 10
@@ -107,6 +115,39 @@ jobs:
         cargo check --locked -p render --features pathtrace \
           --target wasm32-unknown-unknown --lib \
           2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/wasm-check.log"
+    - name: Check desktop assets for affected hosts
+      if: ${{ !cancelled() }}
+      timeout-minutes: 5
+      run: |
+        python3 scripts/check_environment.py \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/host-environment.log"
+    - name: Test native preview snapshot admission
+      if: ${{ !cancelled() }}
+      timeout-minutes: 20
+      run: |
+        cargo test --locked -p asset_preview --features pathtrace --lib \
+          continuing_snapshot_does_not_reserve_its_image_twice \
+          -- --nocapture --test-threads=1 \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/preview-native.log"
+    - name: Check preview WebAssembly host
+      if: ${{ !cancelled() }}
+      timeout-minutes: 20
+      run: |
+        cargo check --locked -p asset_preview --features pathtrace \
+          --target wasm32-unknown-unknown --lib \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/preview-wasm.log"
+    - name: Check standalone raytrace host
+      if: ${{ !cancelled() }}
+      timeout-minutes: 20
+      run: |
+        cargo check --locked --manifest-path arena/raytrace/Cargo.toml \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/arena-check.log"
+    - name: Check native recipe CLI host
+      if: ${{ !cancelled() }}
+      timeout-minutes: 20
+      run: |
+        cargo check --locked -p cell_editor --features pathtrace --lib \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/recipe-cli-check.log"
     - name: Preserve validation logs
       if: ${{ always() }}
       uses: actions/upload-artifact@v4

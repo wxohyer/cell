@@ -184,3 +184,44 @@ reset、类型错误、map 错误及失败提交会丢弃半成品；失败提�
 末页错误 SPP、扩容失败原子性和冻结锁；CPU builder 回归覆盖块顺序、完整性、guide、
 receiver 与诊断。预览 CPU 回归覆盖续块不重复计账。这里只记录源码及静态检查结果，
 没有本地 Rust 编译、格式或 GPU 通过记录。
+
+## P05：定向验收与 Host 接入检查
+
+[分页快照集成测试](../tests/pathtrace_paged_snapshot.rs)包含两项显式 ignored 的 GPU 用例，
+专用 CI 通过 `--ignored --test-threads=1` 执行，未增加自动重试：
+
+| 用例 | 条件与断言 | 用例总 deadline |
+| --- | --- | --- |
+| 1080p 完整快照 | 实际设备限制为 128 MiB storage binding、512 MiB GPU 账本；16 SPP 的首次及最终快照；每块不超过 8 MiB、整图准入各一次、完整 samples/guide/诊断、单次发布为 `32N`；低层大图拒绝不占资源 | 180 秒 |
+| 中途失败与取消 | 512×256；guard 类型变化拒绝、resize 排空后新 epoch 恢复、用户取消完成既有快照、提交失败只排空且保留旧 Arc/serial、采样前取消得到零 SPP 完整图 | 90 秒 |
+
+上述 deadline 覆盖用例内的提交和轮询，单次最终等待仍有界；没有放宽原生产资源上限。
+工作计数核对实际编码字节、ticket、采样及发布事件，不把它们称为 GPU 完成耗时。
+
+CI 还增加以下窄范围 Host 检查，保留原 render 核心、六个普通集成 target、四个生命周期
+target、shader 和 WebAssembly 检查。各步骤独立保留失败状态和日志，总 job 上限仍为
+75 分钟；runner 提前终止时后续步骤属于未执行。
+
+- 构建 EUI Host 前运行仓库现有 `scripts/check_environment.py`。
+- Native `asset_preview` 只执行 `continuing_snapshot_does_not_reserve_its_image_twice`；
+  同次编译覆盖更换 owned admission 后的预览端。
+- `asset_preview` 的 `wasm32-unknown-unknown --lib` 编译。
+- Arena 独立 workspace 的 `cargo check --locked --manifest-path arena/raytrace/Cargo.toml`。
+- Native CLI 所在库的 `cargo check --locked -p cell_editor --features pathtrace --lib`；
+  不执行 editor 的无关测试，不修改其基线错误。
+
+### 本次交付的验证状态
+
+实现提交按 P00–P05 分开；P05 提供验收用例与入口，**不代表未执行的验收已经通过**。
+
+| 项目 | 本次实际状态 |
+| --- | --- |
+| 阶段文件及远端提交差异 | 已逐阶段核对路径、父提交和完整远端 tree；未从部分本地快照覆盖其它仓库文件 |
+| 空白、CI YAML 与 Bash 脚本 | 已做静态检查；不等同于 rustfmt、编译或执行 CI |
+| 本地 Rust／GPU | 无 cargo、rustc、rustfmt；实际 `cargo fmt` 尝试返回命令不存在，未执行 Rust、Naga、GPU 或 WebAssembly 验证 |
+| 远端 CI 证据 | P03 对应 [run 42081447909](https://github.com/wxohyer/cell/actions/runs/42081447909) 的 Ubuntu job 返回 failure、macOS 返回 cancelled，均没有可取得的测试步骤或日志；不能据此归因到某个源码测试 |
+| 性能与内存 | 只给源码布局推导；未取得同机耗时、GPU 时间、RSS 或实际显存测量，不报告加速倍数 |
+
+分支尚需在具备 Rust 1.99.0、仓库依赖与可用 GPU 的环境中执行上述有界验收。
+运行结果须对应确切提交；不以其它版本通过、ignored 数量或无日志的启动失败替代结果。
+P06 之后的独立改进仍按原计划另行推进，本次没有扩大到这些阶段或修改依赖版本。

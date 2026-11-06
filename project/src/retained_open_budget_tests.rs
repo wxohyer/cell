@@ -68,6 +68,8 @@ impl ProjectDomainWorkingState for Root {
     }
 }
 struct Adapter {
+    conservative: AtomicBool,
+    conservative_retained: AtomicBool,
     opt_in: AtomicBool,
     mode: AtomicU8,
     max: AtomicU64,
@@ -79,6 +81,8 @@ struct Adapter {
 impl Adapter {
     fn new() -> Self {
         Self {
+            conservative: AtomicBool::new(false),
+            conservative_retained: AtomicBool::new(false),
             opt_in: AtomicBool::new(true),
             mode: AtomicU8::new(0),
             max: AtomicU64::new(1024),
@@ -137,6 +141,12 @@ impl ProjectDomainAdapter for Adapter {
             max_paired_diff_bytes: 1024,
         })
     }
+    fn conservative_working_state_open_budget(&self) -> bool {
+        self.conservative.load(Ordering::SeqCst)
+    }
+    fn uses_conservative_retained_open_settlement(&self) -> bool {
+        self.conservative_retained.load(Ordering::SeqCst)
+    }
     fn supports_retained_working_state_open(&self) -> bool {
         self.opt_in.load(Ordering::SeqCst)
     }
@@ -185,6 +195,12 @@ impl ProjectDomainAdapter for Adapter {
         }
         if self.mode.load(Ordering::SeqCst) == 3 {
             self.max.store(1, Ordering::SeqCst);
+        }
+        match self.mode.load(Ordering::SeqCst) {
+            5 => self.opt_in.store(false, Ordering::SeqCst),
+            6 => self.conservative.store(false, Ordering::SeqCst),
+            7 => self.conservative_retained.store(false, Ordering::SeqCst),
+            _ => {}
         }
         let len = bytes.len() as u64 + u64::from(self.mode.load(Ordering::SeqCst) == 4);
         Ok(Some((db::BlobId::for_bytes(bytes), len)))
@@ -507,6 +523,123 @@ fn retained_usage_never_lowers_any_original_peak_admission_axis() {
         );
         assert_eq!(adapter.hooks.load(Ordering::SeqCst), 0);
         assert_eq!(adapter.uppers.load(Ordering::SeqCst), 1);
+        assert_eq!(root.encode(), BYTES);
+    }
+}
+
+#[test]
+fn conservative_retained_settlement_requires_both_live_retained_and_conservative_contracts() {
+    let adapter = Adapter::new();
+    adapter.conservative_retained.store(true, Ordering::SeqCst);
+    let root = adapter.open_working_state(asset(), BYTES).unwrap().unwrap();
+    let mut b = Budget::cold();
+    let before = b.remaining_allowance();
+    assert!(
+        validate_retained_open(
+            &adapter,
+            asset(),
+            BYTES,
+            root.as_ref(),
+            db::BlobId::for_bytes(BYTES),
+            &mut b
+        )
+        .is_err()
+    );
+    assert_eq!(before, b.remaining_allowance());
+    assert_eq!(adapter.hooks.load(Ordering::SeqCst), 0);
+    assert_eq!(adapter.uppers.load(Ordering::SeqCst), 0);
+    adapter.opt_in.store(false, Ordering::SeqCst);
+    adapter.conservative.store(true, Ordering::SeqCst);
+    assert!(
+        !validate_retained_open(
+            &adapter,
+            asset(),
+            BYTES,
+            root.as_ref(),
+            db::BlobId::for_bytes(BYTES),
+            &mut b
+        )
+        .unwrap()
+    );
+    assert_eq!(before, b.remaining_allowance());
+}
+#[test]
+fn conservative_retained_success_keeps_complete_upper_work_and_only_proved_stage_can_settle() {
+    for usage in [0, 1] {
+        let adapter = Adapter::new();
+        adapter.conservative.store(true, Ordering::SeqCst);
+        adapter.conservative_retained.store(true, Ordering::SeqCst);
+        adapter.usage.store(usage, Ordering::SeqCst);
+        let root = adapter.open_working_state(asset(), BYTES).unwrap().unwrap();
+        let mut b = Budget::cold();
+        let before = b.remaining_allowance();
+        assert!(
+            validate_retained_open(
+                &adapter,
+                asset(),
+                BYTES,
+                root.as_ref(),
+                db::BlobId::for_bytes(BYTES),
+                &mut b
+            )
+            .unwrap()
+        );
+        let after = b.remaining_allowance();
+        assert_eq!(before.work - after.work, 13 + 16384);
+        assert_eq!(
+            before.stage - after.stage,
+            17 + if usage == 0 { 16384 } else { 23 }
+        );
+        assert_eq!(
+            before.resident - after.resident,
+            19,
+            "only original scanner retention is new; the same root is reused"
+        );
+        assert_eq!(root.encode(), BYTES);
+        assert_eq!(adapter.opens.load(Ordering::SeqCst), 1);
+        assert_eq!(adapter.hooks.load(Ordering::SeqCst), 1);
+    }
+}
+#[test]
+fn conservative_retained_false_revocation_digest_and_oversized_usage_burn_the_whole_peak() {
+    for (mode, usage, bad_digest) in [
+        (1, 0, false),
+        (2, 0, false),
+        (3, 0, false),
+        (4, 0, false),
+        (5, 0, false),
+        (6, 0, false),
+        (7, 0, false),
+        (0, 0, true),
+        (0, 3, false),
+        (0, 4, false),
+    ] {
+        let adapter = Adapter::new();
+        adapter.conservative.store(true, Ordering::SeqCst);
+        adapter.conservative_retained.store(true, Ordering::SeqCst);
+        adapter.usage.store(usage, Ordering::SeqCst);
+        let root = adapter.open_working_state(asset(), BYTES).unwrap().unwrap();
+        adapter.mode.store(mode, Ordering::SeqCst);
+        let mut b = Budget::cold();
+        let before = b.remaining_allowance();
+        let digest = db::BlobId::for_bytes(if bad_digest {
+            b"wrong canonical"
+        } else {
+            BYTES
+        });
+        let result =
+            validate_retained_open(&adapter, asset(), BYTES, root.as_ref(), digest, &mut b);
+        if mode == 2 {
+            assert!(!result.unwrap());
+        } else {
+            assert!(result.is_err());
+        }
+        let after = b.remaining_allowance();
+        assert_eq!(before.work - after.work, 13 + 16384);
+        assert_eq!(before.stage - after.stage, 17 + 16384);
+        assert_eq!(before.resident - after.resident, 19 + 16384);
+        assert_eq!(adapter.hooks.load(Ordering::SeqCst), 1);
+        assert_eq!(adapter.opens.load(Ordering::SeqCst), 1);
         assert_eq!(root.encode(), BYTES);
     }
 }

@@ -581,19 +581,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .ok_or_else(|| refs::budget("author revision"))?,
             dirty: true,
         };
-        Ok(ProjectChangeSet::from_domain_delta(
+        Ok(ProjectChangeSet::from_prepared_domain_delta(
             id,
             &request.label,
             &self.state.catalog,
-            crate::ProjectResourceOperation::ApplyDomainDelta {
-                asset: *asset,
-                schema: profile.working_schema.into(),
-                before: crate::session_recovery::RecoveryCopyMeta::from(copy),
-                after,
-                delta: applied.delta.clone(),
-                reversed: false,
-            },
             *asset,
+            profile.working_schema,
+            crate::session_recovery::RecoveryCopyMeta::from(copy),
+            after,
             applied,
         ))
     }

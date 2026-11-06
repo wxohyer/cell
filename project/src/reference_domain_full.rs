@@ -1,14 +1,22 @@
 //! 原 owned resource prepare 中的完整领域候选；不持 Session 锁、不创建新预算或作者。
 use super::*;
 use crate::{ProjectResourceOperation, reference_format as refs};
+#[path = "hot_typed_ownership.rs"]
+pub(crate) mod hot_typed_ownership;
 #[path = "domain_result_allocation.rs"]
 mod result_allocation;
 pub(crate) use result_allocation::Projection as DomainResultAllocation;
 
+#[cfg(feature = "memory-first-authoring")]
 pub(crate) enum PreparedDomainAction {
     Typed(crate::ProjectDomainDeltaResult),
     Full(refs::DomainStage),
     Noop,
+}
+
+pub(super) fn phase_error(phase: &str, mut error: ProjectCommandError) -> ProjectCommandError {
+    error.message = format!("{phase}: {}", error.message);
+    error
 }
 
 /// 上界只读取已有 owning root 的缓存计数；准入 work 在真实检查前扣。
@@ -52,14 +60,7 @@ pub(crate) fn reserve_typed_try(
     request_bytes: u64,
     b: &mut refs::Budget,
 ) -> Result<Option<crate::ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
-    let upper = if adapter.supports_incremental_action(action) {
-        if body.requires_transition_budget() {
-            b.work(request_bytes)?;
-        }
-        adapter.typed_action_upper_bound(asset, body, revision, action, request_bytes)?
-    } else {
-        None
-    };
+    let upper = typed_try_upper(adapter, asset, body, revision, action, request_bytes, b)?;
     if let Some(upper) = upper {
         typed_allowance(upper)?;
         crate::domain_preparation::charge(
@@ -73,6 +74,110 @@ pub(crate) fn reserve_typed_try(
     Ok(upper)
 }
 
+/// Charge once for the visitor on this root and request. Keep this separate
+/// from optional reuse's handling of a domain quote error: insufficient Work
+/// must propagate before the visitor can run.
+pub(crate) fn scoped_typed_quote<T>(
+    body: &dyn crate::ProjectDomainWorkingState,
+    action: &cell_semantics::SemanticActionRequest,
+    request_bytes: u64,
+    b: &mut refs::Budget,
+    visit: impl FnOnce() -> Result<T, ProjectCommandError>,
+) -> Result<Result<T, ProjectCommandError>, ProjectCommandError> {
+    let work = body.prepare_quote_work_upper(action, request_bytes)?;
+    let input = if body.requires_prepare_input_budget_for(action) {
+        request_bytes
+    } else {
+        0
+    };
+    let scratch = body.prepare_quote_scratch_upper(action, request_bytes)?;
+    crate::domain_preparation::with_quote(b, work.max(input), scratch, visit)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn typed_try_upper(
+    adapter: &dyn ProjectDomainAdapter,
+    asset: db::AssetId,
+    body: &dyn crate::ProjectDomainWorkingState,
+    revision: u64,
+    action: &cell_semantics::SemanticActionRequest,
+    request_bytes: u64,
+    b: &mut refs::Budget,
+) -> Result<Option<crate::ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
+    let upper = if adapter.supports_incremental_action(action) {
+        scoped_typed_quote(body, action, request_bytes, b, || {
+            adapter.typed_action_upper_bound(asset, body, revision, action, request_bytes)
+        })??
+    } else {
+        None
+    };
+    Ok(upper)
+}
+
+/// Phase A of one actual command; no transfer of credit across jobs or awaits.
+/// The Domain consumer separately admits its Core-owned shell and receipt.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn prepare_hot_typed(
+    adapter: &dyn ProjectDomainAdapter,
+    asset: db::AssetId,
+    body: &dyn crate::ProjectDomainWorkingState,
+    revision: u64,
+    action: &cell_semantics::SemanticActionRequest,
+    context: &crate::ProjectDomainPrepareContext,
+    upper: Option<crate::ProjectDomainTypedActionUpperBound>,
+    b: &mut refs::Budget,
+) -> Result<(Option<crate::ProjectDomainDeltaResult>, bool), ProjectCommandError> {
+    let prepare = || {
+        adapter.validate_persistent_action(asset, body, revision, action)?;
+        if adapter.supports_incremental_action(action) {
+            body.prepare_action_with_context(asset, revision, action, Some(context))
+        } else {
+            Ok(None)
+        }
+    };
+    let Some(upper) = upper else {
+        return Ok((prepare()?, false));
+    };
+    let allowance = typed_allowance(upper)?;
+    if !body.supports_native_hot_typed_settlement_for(action) {
+        crate::domain_preparation::charge(b, allowance.work, allowance.stage, allowance.resident)?;
+        return Ok((prepare()?, false));
+    }
+    crate::domain_preparation::escrow(b, allowance, |scope| {
+        let applied = prepare()?;
+        let Some(value) = applied
+            .as_ref()
+            .filter(|v| !v.diff.changes.is_empty() && !v.reverse_diff.changes.is_empty())
+        else {
+            crate::domain_preparation::burn_remaining(scope)?;
+            return Ok((applied, false));
+        };
+        let delta = result_allocation::delta(&value.delta)?;
+        let forward = result_allocation::semantic_diff(&value.diff)?;
+        let reverse = result_allocation::semantic_diff(&value.reverse_diff)?;
+        let bytes = crate::domain_preparation::checked_sum(&[
+            size_of::<crate::ProjectDomainDeltaResult>() as u64,
+            delta.bytes,
+            forward.bytes,
+            reverse.bytes,
+        ])?;
+        // Includes the later forward-Diff sizing walk needed by the history
+        // wrapper. Its work is prepaid before returning to an owned job.
+        scope.work(crate::domain_preparation::checked_sum(&[
+            delta.work,
+            forward.work,
+            reverse.work,
+            forward.work,
+        ])?)?;
+        crate::domain_preparation::charge(
+            scope,
+            scope.remaining_allowance().work,
+            allowance.stage,
+            bytes,
+        )?;
+        Ok((applied, true))
+    })
+}
 fn typed_allowance(
     upper: crate::ProjectDomainTypedActionUpperBound,
 ) -> Result<refs::BudgetAllowance, ProjectCommandError> {
@@ -109,6 +214,15 @@ pub(crate) fn measure_cached_action_request(
     result_allocation::action_request(action)
 }
 
+/// Existing closed borrowed-validator work projection. This performs no
+/// producer, body clone or encoding and grants no source authority.
+pub(crate) fn measure_borrowed_action_validation_work(
+    action: &cell_semantics::SemanticActionRequest,
+    retained_root_upper: u64,
+) -> Result<u64, ProjectCommandError> {
+    result_allocation::action_validation_work(action, retained_root_upper)
+}
+
 /// 实际已存Full端点/双Diff的字节与codec；只借用，不是持久或授权证明。
 pub(crate) struct RetainedFullBounds<'a> {
     pub(crate) codec: &'a refs::CodecIdentity,
@@ -121,9 +235,12 @@ pub(crate) struct RetainedFullBounds<'a> {
 pub(crate) fn native_retained_cause_root_upper(
     adapter: &dyn ProjectDomainAdapter,
     source: &dyn crate::ProjectDomainWorkingState,
+    action: &cell_semantics::SemanticActionRequest,
     full: bool,
 ) -> Option<u64> {
-    if full || !adapter.supports_retained_cause_validation() || !source.requires_transition_budget()
+    if full
+        || !adapter.supports_retained_cause_validation()
+        || !source.supports_native_typed_cause_settlement_for(action)
     {
         return None;
     }
@@ -146,14 +263,7 @@ pub(crate) fn validate_retained_cause(
     full: Option<RetainedFullBounds<'_>>,
     b: &mut refs::Budget,
 ) -> Result<bool, ProjectCommandError> {
-    let upper = if adapter.supports_incremental_action(action) {
-        if source.requires_transition_budget() {
-            b.work(request_bytes)?;
-        }
-        adapter.typed_action_upper_bound(asset, source, revision, action, request_bytes)?
-    } else {
-        None
-    };
+    let upper = typed_try_upper(adapter, asset, source, revision, action, request_bytes, b)?;
     let Some(upper) = upper else {
         // 未opt-in的typed原路径没有新的A/metrics信用；其原generic hook仍运行。
         // Full则保持原完整cause的A/F费用，不能借Full metrics单独变便宜。
@@ -163,9 +273,10 @@ pub(crate) fn validate_retained_cause(
         adapter.validate_persistent_action(asset, source, revision, action)?;
         return Ok(true);
     };
-    if source.preparation_metrics().is_none()
+    if (source.preparation_metrics().is_none()
+        || source.prefers_native_typed_cause_settlement_for(action))
         && let Some(retained_upper) =
-            native_retained_cause_root_upper(adapter, source, full.is_some())
+            native_retained_cause_root_upper(adapter, source, action, full.is_some())
     {
         let allowance = typed_allowance(upper)?;
         if adapter.supports_ready_cold_material_reuse()
@@ -326,14 +437,7 @@ pub(crate) fn replay_typed_cause(
         bool,
     ) -> Result<(ProjectChangeSet, DomainResultAllocation), ProjectCommandError>,
 ) -> Result<ProjectChangeSet, ProjectCommandError> {
-    let upper = if adapter.supports_incremental_action(action) {
-        if body.requires_transition_budget() {
-            b.work(request_bytes)?;
-        }
-        adapter.typed_action_upper_bound(asset, body, revision, action, request_bytes)?
-    } else {
-        None
-    };
+    let upper = typed_try_upper(adapter, asset, body, revision, action, request_bytes, b)?;
     let Some(upper) = upper else {
         adapter.validate_persistent_action(asset, body, revision, action)?;
         return run(b, false).map(|value| value.0);
@@ -341,8 +445,10 @@ pub(crate) fn replay_typed_cause(
     crate::domain_preparation::escrow(b, typed_allowance(upper)?, |scope| {
         adapter.validate_persistent_action(asset, body, revision, action)?;
         let (change, temporary) = run(scope, true)?;
-        let Some(metrics) = body.preparation_metrics() else {
-            if native_retained_cause_root_upper(adapter, body, false).is_some() {
+        let metrics = body.preparation_metrics();
+        if (metrics.is_none() || body.prefers_native_typed_cause_settlement_for(action))
+            && native_retained_cause_root_upper(adapter, body, action, false).is_some()
+        {
                 // Closed typed replay returns only this one DomainDelta shell
                 // and its paired Diff. The original decoded delta was already
                 // charged by the outer codec and moved into the operation;
@@ -363,8 +469,8 @@ pub(crate) fn replay_typed_cause(
                 scope.work(left.work)?;
                 scope.stage(left.stage)?;
                 return Ok(change);
-            }
-            // 宽typed或未给完整受控投影的Adapter不获得新结算信用。
+        }
+        let Some(metrics) = metrics else {
             crate::domain_preparation::burn_remaining(scope)?;
             return Ok(change);
         };
@@ -487,13 +593,18 @@ pub(crate) fn reserve(
 }
 
 /// 单个原owned任务中的尝试结果；不是可序列化证明/权限/新预算。
+#[cfg(feature = "memory-first-authoring")]
 pub(super) enum DomainTypedAttempt {
     DeferredLegacy,
-    Typed(crate::ProjectDomainDeltaResult),
+    Typed {
+        applied: crate::ProjectDomainDeltaResult,
+        paid_typed: Option<crate::ProjectDomainTypedActionUpperBound>,
+    },
     FullNeeded {
         paid_typed: Option<crate::ProjectDomainTypedActionUpperBound>,
     },
 }
+#[cfg(feature = "memory-first-authoring")]
 pub(super) fn try_typed_before_witness(
     input: &mut super::reference_resource_prepare::ResourcePreparationInput,
 ) -> Result<DomainTypedAttempt, ProjectCommandError> {
@@ -524,49 +635,43 @@ pub(super) fn try_typed_before_witness(
         .working_state()
         .filter(|s| s.schema() == profile.working_schema)
         .ok_or_else(|| refs::invalid("Full source owning schema unavailable"))?;
-    let typed_upper = if adapter.supports_incremental_action(action) {
-        if body.requires_transition_budget() {
-            input.budget.work(input.request_bytes)?;
-        }
-        adapter.typed_action_upper_bound(
-            *asset,
-            body.as_ref(),
-            copy.revision,
-            action,
-            input.request_bytes,
-        )?
-    } else {
-        None
-    };
+    let typed_upper = typed_try_upper(
+        adapter.as_ref(),
+        *asset,
+        body.as_ref(),
+        copy.revision,
+        action,
+        input.request_bytes,
+        &mut input.budget,
+    )?;
     if !full_supported && typed_upper.is_none() {
         // Resource-only adapters without a typed A keep their original lane.
         // A resource capability alone never opts into ordinary DomainFull or
         // calls a reducer that was not declared by its bounded typed plan.
         return Ok(DomainTypedAttempt::DeferredLegacy);
     }
-    if let Some(upper) = typed_upper {
-        typed_allowance(upper)?;
-        crate::domain_preparation::charge(
-            &mut input.budget,
-            upper.work_units,
-            upper.staged_bytes,
-            upper.resident_bytes,
-        )?;
-    }
-    adapter.validate_persistent_action(*asset, body.as_ref(), copy.revision, action)?;
-    if adapter.supports_incremental_action(action) {
-        // 唯一 typed prepare；任何 Err 原样返回，只有合法 None 可走 Full。
-        let context = crate::ProjectDomainPrepareContext::new(
-            input.source.catalog.project_id,
-            *asset,
-            input.request.command.command_id,
-            input.request.expected,
-        );
-        if let Some(applied) =
-            body.prepare_action_with_context(*asset, copy.revision, action, Some(&context))?
-        {
-            return Ok(DomainTypedAttempt::Typed(applied));
-        }
+    let context = crate::ProjectDomainPrepareContext::new(
+        input.source.catalog.project_id,
+        *asset,
+        input.request.command.command_id,
+        input.request.expected,
+    );
+    let (applied, settled) = prepare_hot_typed(
+        adapter.as_ref(),
+        *asset,
+        body.as_ref(),
+        copy.revision,
+        action,
+        &context,
+        typed_upper,
+        &mut input.budget,
+    )?;
+    input.hot_typed_settled = settled;
+    if let Some(applied) = applied {
+        return Ok(DomainTypedAttempt::Typed {
+            applied,
+            paid_typed: typed_upper,
+        });
     }
     if !full_supported && !resource_supported {
         return Err(ProjectCommandError::new(
@@ -579,6 +684,7 @@ pub(super) fn try_typed_before_witness(
     })
 }
 
+#[cfg(feature = "memory-first-authoring")]
 pub(crate) async fn prepare_after_witness<S: AsyncStorage>(
     storage: &S,
     input: &mut super::reference_resource_prepare::ResourcePreparationInput,
@@ -588,7 +694,7 @@ pub(crate) async fn prepare_after_witness<S: AsyncStorage>(
 ) -> Result<Option<PreparedDomainAction>, ProjectCommandError> {
     let paid_typed = match attempt {
         DomainTypedAttempt::DeferredLegacy => return Ok(None),
-        DomainTypedAttempt::Typed(applied) => {
+        DomainTypedAttempt::Typed { applied, .. } => {
             return Ok(Some(PreparedDomainAction::Typed(applied)));
         }
         DomainTypedAttempt::FullNeeded { paid_typed } => paid_typed,
@@ -847,3 +953,7 @@ pub(crate) fn cold_diff_projection_for_test(
 #[cfg(test)]
 #[path = "native_retained_cause_tests.rs"]
 mod native_retained_cause_tests;
+
+#[cfg(test)]
+#[path = "native_hot_typed_tests.rs"]
+mod native_hot_typed_tests;

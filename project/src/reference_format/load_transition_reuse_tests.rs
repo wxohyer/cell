@@ -2,6 +2,7 @@
 //! formal cold-open harness separately exercises original causes and full diffs.
 use super::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const SCHEMA: &str = "test.delta-reuse.working";
@@ -147,6 +148,7 @@ struct Fixture {
     source: ResolvedImage,
     result: ResolvedImage,
     delta: ObjectRef,
+    payload: serde_json::Value,
     calls: Arc<AtomicUsize>,
 }
 impl Fixture {
@@ -242,6 +244,7 @@ impl Fixture {
             &record,
             &source_root,
             &result_root,
+            &value,
             &mut b,
         )
         .unwrap();
@@ -258,6 +261,7 @@ impl Fixture {
             source,
             result,
             delta,
+            payload: value,
             calls,
         }
     }
@@ -417,6 +421,7 @@ fn another_resolver_cannot_consume_proof_even_with_identical_shared_roots() {
         &f.result.record,
         f.source.body.working_state().unwrap(),
         f.result.body.working_state().unwrap(),
+        &f.payload,
         &mut Budget::cold(),
     )
     .unwrap();
@@ -485,6 +490,7 @@ fn default_adapter_and_different_adapter_do_not_inherit_transition_authority() {
             &f.result.record,
             f.source.body.working_state().unwrap(),
             f.result.body.working_state().unwrap(),
+            &f.payload,
             &mut b,
         )
         .unwrap()
@@ -513,6 +519,7 @@ fn proof_and_scope_metadata_are_prepaid_before_any_new_cache_is_installed() {
             &f.result.record,
             f.source.body.working_state().unwrap(),
             f.result.body.working_state().unwrap(),
+            &f.payload,
             &mut b,
         )
         .is_err()
@@ -530,10 +537,222 @@ fn proof_and_scope_metadata_are_prepaid_before_any_new_cache_is_installed() {
         &f.result.record,
         f.source.body.working_state().unwrap(),
         f.result.body.working_state().unwrap(),
+        &f.payload,
         &mut b,
     )
     .unwrap();
     assert!(proof.is_some());
     assert!(before.resident > b.remaining_allowance().resident);
     assert!(before.stage > b.remaining_allowance().stage);
+}
+
+struct SelectiveRoot {
+    inner: Root,
+    qualified: Arc<AtomicBool>,
+}
+impl ProjectDomainWorkingState for SelectiveRoot {
+    fn schema(&self) -> &str {
+        SCHEMA
+    }
+    fn encoded_size_upper_bound(&self) -> usize {
+        16
+    }
+    fn prepare_action(
+        &self,
+        _: AssetId,
+        _: u64,
+        _: &cell_semantics::SemanticActionRequest,
+    ) -> Result<Option<crate::ProjectDomainDeltaResult>> {
+        Err(invalid("selective proof fixture"))
+    }
+    fn requires_transition_budget_for(&self, value: &serde_json::Value) -> bool {
+        self.qualified.load(Ordering::SeqCst)
+            && value.get("kind").and_then(serde_json::Value::as_str) == Some("bounded")
+    }
+    fn retained_root_upper_bound(&self) -> Option<u64> {
+        Some(1024)
+    }
+    fn transition_upper_bound(
+        &self,
+        value: &serde_json::Value,
+        reverse: bool,
+        bytes: u64,
+    ) -> Result<Option<crate::ProjectDomainTypedActionUpperBound>> {
+        self.inner.transition_upper_bound(value, reverse, bytes)
+    }
+    fn transition(
+        &self,
+        value: &serde_json::Value,
+        reverse: bool,
+    ) -> Result<Arc<dyn ProjectDomainWorkingState>> {
+        self.inner.transition(value, reverse)?;
+        Ok(Arc::new(Self {
+            inner: Root {
+                value: value["after"].as_u64().unwrap(),
+                calls: self.inner.calls.clone(),
+            },
+            qualified: self.qualified.clone(),
+        }))
+    }
+    fn encode(&self) -> Vec<u8> {
+        self.inner.encode()
+    }
+    fn referenced_assets(&self) -> &[crate::ProjectDomainAssetReference] {
+        &[]
+    }
+}
+
+fn selective_fixture() -> (Fixture, Arc<AtomicBool>) {
+    let mut f = Fixture::new();
+    let qualified = Arc::new(AtomicBool::new(true));
+    let source: Arc<dyn ProjectDomainWorkingState> = Arc::new(SelectiveRoot {
+        inner: Root {
+            value: 0,
+            calls: f.calls.clone(),
+        },
+        qualified: qualified.clone(),
+    });
+    f.calls.store(0, Ordering::SeqCst);
+    f.payload["kind"] = serde_json::json!("bounded");
+    let bytes = serde_json::to_vec(&f.payload).unwrap();
+    f.delta.digest = BlobId::for_bytes(&bytes);
+    f.delta.length = bytes.len() as u64;
+    let Representation::Delta { delta, .. } =
+        &mut Arc::make_mut(&mut f.result.record).representation
+    else {
+        panic!("delta fixture")
+    };
+    *delta = f.delta.clone();
+    let result =
+        crate::domain_preparation::transition_budget::transition_with_budget_and_validation(
+            source.as_ref(),
+            &f.payload,
+            false,
+            f.delta.length,
+            &mut Budget::cold(),
+            || {
+                f.adapter
+                    .validate_persisted_delta(f.source.record.owner, SCHEMA, &f.payload)
+            },
+        )
+        .unwrap();
+    assert!(!source.requires_transition_budget());
+    assert!(!result.requires_transition_budget());
+    f.scope = None;
+    f.result.transition_proof = VerifiedDeltaTransition::capture(
+        &mut f.scope,
+        true,
+        &f.adapter,
+        &f.result.record,
+        &source,
+        &result,
+        &f.payload,
+        &mut Budget::cold(),
+    )
+    .unwrap();
+    f.source.body = ProjectDocumentBytes::from_working_state(source);
+    f.result.body = ProjectDocumentBytes::from_working_state(result);
+    (f, qualified)
+}
+
+#[test]
+fn selective_delta_qualification_reuses_the_original_payload_and_rechecks_revocation() {
+    let (f, qualified) = selective_fixture();
+    assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    assert!(f.matches(&f.source, &f.result));
+    assert_eq!(
+        f.calls.load(Ordering::SeqCst),
+        1,
+        "a match cannot rerun the reducer"
+    );
+    qualified.store(false, Ordering::SeqCst);
+    assert!(
+        !f.matches(&f.source, &f.result),
+        "the exact same roots must recheck current qualification"
+    );
+    assert_eq!(f.calls.load(Ordering::SeqCst), 1);
+    qualified.store(true, Ordering::SeqCst);
+    let mut wrong = f.delta.clone();
+    wrong.digest = BlobId::for_bytes(b"changed actual delta");
+    assert!(
+        !reusable(
+            f.scope.as_ref(),
+            true,
+            &f.adapter,
+            &f.source,
+            &f.result,
+            f.source.record.owner,
+            0,
+            1,
+            &f.source.record.codec,
+            &wrong,
+            &mut Budget::cold()
+        )
+        .unwrap()
+    );
+}
+
+#[test]
+fn unselected_variant_has_no_proof_or_charge_and_selective_payload_storage_is_prepaid() {
+    let (f, _) = selective_fixture();
+    let source = f.source.body.working_state().unwrap();
+    let result = f.result.body.working_state().unwrap();
+    let mut unselected = f.payload.clone();
+    unselected["kind"] = serde_json::json!("ordinary");
+    let mut scope = None;
+    let mut b = Budget::cold();
+    let before = b.remaining_allowance();
+    assert!(
+        VerifiedDeltaTransition::capture(
+            &mut scope,
+            true,
+            &f.adapter,
+            &f.result.record,
+            source,
+            result,
+            &unselected,
+            &mut b
+        )
+        .unwrap()
+        .is_none()
+    );
+    assert!(scope.is_none());
+    assert_eq!(b.remaining_allowance(), before);
+    let native =
+        crate::history::reference_domain_full::temporary_delta_allocation(&f.payload, true)
+            .unwrap();
+    let proof = VerifiedDeltaTransition::capture(
+        &mut scope,
+        true,
+        &f.adapter,
+        &f.result.record,
+        source,
+        result,
+        &f.payload,
+        &mut b,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(proof.payload, f.payload);
+    assert!(before.resident - b.remaining_allowance().resident >= native.bytes);
+    assert!(before.stage - b.remaining_allowance().stage >= native.bytes);
+    let mut exhausted = Budget::cold();
+    exhausted
+        .resident(exhausted.remaining_allowance().resident)
+        .unwrap();
+    let mut failed_scope = None;
+    assert!(
+        VerifiedDeltaTransition::capture(
+            &mut failed_scope,
+            true,
+            &f.adapter,
+            &f.result.record,
+            source,
+            result,
+            &f.payload,
+            &mut exhausted
+        )
+        .is_err()
+    );
+    assert!(failed_scope.is_none());
 }

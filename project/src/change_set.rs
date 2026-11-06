@@ -8,6 +8,27 @@ use crate::{
     ProjectWorkingCopy,
 };
 
+// History admission uses canonical JSON lengths as part of the existing
+// logical charge. Count the exact same serializer output without allocating
+// another complete temporary copy of either directional Diff or the delta.
+pub(crate) fn history_json_len(value: &impl serde::Serialize) -> usize {
+    struct Counting(usize);
+    impl std::io::Write for Counting {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_add(bytes.len())
+                .ok_or(std::io::ErrorKind::InvalidData)?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut out = Counting(0);
+    serde_json::to_writer(&mut out, value).map_or(usize::MAX / 2, |()| out.0)
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ProjectDependencyImpact {
     pub affected_assets: Vec<AssetId>,
@@ -888,6 +909,28 @@ impl ProjectChangeSet {
             semantic_mapping: Vec::new(),
             verified_domain_noop: false,
         })
+    }
+    /// Move a freshly prepared delta directly into its operation. Cold replay
+    /// instead supplies its independently decoded and authenticated value.
+    pub(crate) fn from_prepared_domain_delta(
+        id: ChangeSetId,
+        label: &str,
+        catalog: &db::ResourceCatalog,
+        asset: AssetId,
+        schema: &str,
+        before: crate::session_recovery::RecoveryCopyMeta,
+        after: crate::session_recovery::RecoveryCopyMeta,
+        mut applied: crate::ProjectDomainDeltaResult,
+    ) -> Self {
+        let operation = ProjectResourceOperation::ApplyDomainDelta {
+            asset,
+            schema: schema.into(),
+            before,
+            after,
+            delta: applied.delta.take(),
+            reversed: false,
+        };
+        Self::from_domain_delta(id, label, catalog, operation, asset, applied)
     }
     pub(crate) fn from_domain_delta(
         id: ChangeSetId,
@@ -1972,9 +2015,7 @@ impl ReversibleOperation<ProjectResourceState> for ProjectChangeSet {
                 .iter()
                 .chain(self.reverse_changes.iter())
                 .map(|change| match change {
-                    ProjectChange::Semantic { diff, .. } => {
-                        serde_json::to_vec(diff).map_or(usize::MAX / 2, |bytes| bytes.len())
-                    }
+                    ProjectChange::Semantic { diff, .. } => history_json_len(diff),
                     ProjectChange::AssetDependenciesChanged { before, after, .. } => before
                         .iter()
                         .chain(after)

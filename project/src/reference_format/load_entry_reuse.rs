@@ -2133,16 +2133,21 @@ impl<S: AsyncStorage> Images<'_, S> {
         };
         metadata(256, b)?;
         let typed = if adapter.supports_incremental_action(&action) {
-            if body.requires_transition_budget() {
-                b.work(stored.request.length)?;
-            }
-            match adapter.typed_action_upper_bound(
-                owner,
+            match crate::history::reference_domain_full::scoped_typed_quote(
                 body.as_ref(),
-                revision,
                 &action,
                 stored.request.length,
-            ) {
+                b,
+                || {
+                    adapter.typed_action_upper_bound(
+                        owner,
+                        body.as_ref(),
+                        revision,
+                        &action,
+                        stored.request.length,
+                    )
+                },
+            )? {
                 Ok(upper) => upper,
                 Err(_) => return Ok(()),
             }
@@ -2153,6 +2158,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             if crate::history::reference_domain_full::native_retained_cause_root_upper(
                 adapter.as_ref(),
                 body.as_ref(),
+                &action,
                 full,
             )
             .is_none()
@@ -3103,16 +3109,21 @@ pub(super) fn exact_state_reuse_qualified(
             return Ok(false);
         }
         metadata(256, b)?;
-        if body.requires_transition_budget() {
-            b.work(stored.request.length)?;
-        }
-        let upper = match adapter.typed_action_upper_bound(
-            cause.owner,
+        let upper = match crate::history::reference_domain_full::scoped_typed_quote(
             body.as_ref(),
-            cause.revision,
             &cause.action,
             stored.request.length,
-        ) {
+            b,
+            || {
+                adapter.typed_action_upper_bound(
+                    cause.owner,
+                    body.as_ref(),
+                    cause.revision,
+                    &cause.action,
+                    stored.request.length,
+                )
+            },
+        )? {
             Ok(upper) => upper,
             Err(_) => return Ok(false),
         };
@@ -3120,6 +3131,7 @@ pub(super) fn exact_state_reuse_qualified(
             if crate::history::reference_domain_full::native_retained_cause_root_upper(
                 adapter.as_ref(),
                 body.as_ref(),
+                &cause.action,
                 cause.full,
             )
             .is_none()

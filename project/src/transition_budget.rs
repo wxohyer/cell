@@ -45,15 +45,17 @@ fn preflight_transition(
     encoded_delta_bytes: u64,
     b: &mut Budget,
 ) -> Result<Option<ProjectDomainTransitionUpperBound>, ProjectCommandError> {
-    if !body.requires_transition_budget() {
+    if !body.requires_transition_budget_for(delta) {
         return Ok(None);
     }
-    // Prepay the known input before the hook's allocation-free delta visitor.
-    // Root accounting remains cached O(1); failed preflight never refunds input.
-    b.work(encoded_delta_bytes)?;
-    let upper = body
-        .transition_budget_upper_bound(delta, reverse, encoded_delta_bytes)?
-        .ok_or_else(|| invalid("required transition upper missing"))?;
+    // Quote-only Work always covers the input and any additional source reads.
+    // Failure or a missing required quote cannot refund the accepted charge.
+    let work = body.transition_quote_work_upper(delta, reverse, encoded_delta_bytes)?;
+    let scratch = body.transition_quote_scratch_upper(delta, reverse, encoded_delta_bytes)?;
+    let upper = super::with_quote(b, work.max(encoded_delta_bytes), scratch, || {
+        body.transition_budget_upper_bound(delta, reverse, encoded_delta_bytes)?
+            .ok_or_else(|| invalid("required transition upper missing"))
+    })??;
     let peak = upper.peak;
     if peak.work_units > Budget::HOT_WORK_UNITS
         || peak.staged_bytes > Budget::HOT_STAGED_BYTES
@@ -99,7 +101,7 @@ pub(crate) fn prepare_forward_transition<T>(
     encode: impl FnOnce(&mut Budget) -> Result<(T, u64), ProjectCommandError>,
     validate: impl FnOnce() -> Result<(), ProjectCommandError>,
 ) -> Result<(T, Option<TransitionReservation>), ProjectCommandError> {
-    if !body.requires_transition_budget() {
+    if !body.requires_transition_budget_for(delta) {
         validate()?;
         return encode(b).map(|(value, _)| (value, None));
     }
@@ -269,6 +271,127 @@ mod tests {
         fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
             &[]
         }
+    }
+
+    struct SelectiveRoot(Root);
+    impl ProjectDomainWorkingState for SelectiveRoot {
+        fn schema(&self) -> &str {
+            "qa.selective-transition.v1"
+        }
+        fn encoded_size_upper_bound(&self) -> usize {
+            1
+        }
+        fn prepare_action(
+            &self,
+            _: db::AssetId,
+            _: u64,
+            _: &cell_semantics::SemanticActionRequest,
+        ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+            Ok(None)
+        }
+        fn requires_transition_budget_for(&self, delta: &serde_json::Value) -> bool {
+            delta.get("kind").and_then(serde_json::Value::as_str) == Some("bounded")
+        }
+        fn requires_prepare_input_budget_for(
+            &self,
+            request: &cell_semantics::SemanticActionRequest,
+        ) -> bool {
+            request.operation.as_str() == "qa.scan"
+        }
+        fn transition_budget_upper_bound(
+            &self,
+            delta: &serde_json::Value,
+            reverse: bool,
+            bytes: u64,
+        ) -> Result<Option<ProjectDomainTransitionUpperBound>, ProjectCommandError> {
+            self.0.transition_budget_upper_bound(delta, reverse, bytes)
+        }
+        fn retained_root_upper_bound(&self) -> Option<u64> {
+            self.0.retained_root_upper_bound()
+        }
+        fn transition(
+            &self,
+            delta: &serde_json::Value,
+            reverse: bool,
+        ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+            self.0.transition(delta, reverse)
+        }
+        fn encode(&self) -> Vec<u8> {
+            panic!("selective accounting must not encode the author body")
+        }
+        fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
+            &[]
+        }
+    }
+
+    #[test]
+    fn selective_delta_preserves_other_variants_and_prepays_every_bounded_axis() {
+        let root = SelectiveRoot(Root::bounded());
+        assert!(!root.requires_transition_budget());
+        let mut unchanged = Budget::hot();
+        let before = unchanged.remaining_allowance();
+        transition_with_budget(
+            &root,
+            &serde_json::json!({"kind":"ordinary"}),
+            false,
+            7,
+            &mut unchanged,
+        )
+        .unwrap();
+        assert_eq!(unchanged.remaining_allowance(), before);
+        assert_eq!(root.0.upper_calls.load(Ordering::SeqCst), 0);
+
+        for axis in 0..3 {
+            let root = SelectiveRoot(Root::bounded());
+            let mut b = Budget::hot();
+            let left = b.remaining_allowance();
+            match axis {
+                0 => b.work(left.work - 19).unwrap(),
+                1 => b.stage(left.stage - 16).unwrap(),
+                _ => b.resident(left.resident - 18).unwrap(),
+            }
+            let validations = AtomicUsize::new(0);
+            let error = transition_with_budget_and_validation(
+                &root,
+                &serde_json::json!({"kind":"bounded"}),
+                false,
+                7,
+                &mut b,
+                || {
+                    validations.fetch_add(1, Ordering::SeqCst);
+                    Ok(())
+                },
+            )
+            .err()
+            .unwrap();
+            assert_eq!(error.code, crate::ProjectErrorCode::BudgetExceeded);
+            assert_eq!(validations.load(Ordering::SeqCst), 0);
+            assert_eq!(root.0.transitions.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    #[test]
+    fn selective_forward_validation_follows_input_and_peak_reservation() {
+        let root = SelectiveRoot(Root::bounded());
+        let mut b = Budget::hot();
+        let before = b.remaining_allowance();
+        let (_, reservation) = prepare_forward_transition(
+            &root,
+            &serde_json::json!({"kind":"bounded"}),
+            &mut b,
+            |_| Ok(((), 7)),
+            || {
+                assert_eq!(root.0.upper_calls.load(Ordering::SeqCst), 1);
+                assert_eq!(root.0.transitions.load(Ordering::SeqCst), 0);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(reservation.is_some());
+        let after = b.remaining_allowance();
+        assert_eq!(before.work - after.work, 20);
+        assert_eq!(before.stage - after.stage, 17);
+        assert_eq!(before.resident - after.resident, 19);
     }
 
     #[test]
@@ -751,6 +874,28 @@ mod tests {
             assert_eq!(before.work - after.work, expected_charge);
             assert_eq!(before.stage, after.stage);
             assert_eq!(before.resident, after.resident);
+        }
+        // A root can opt in for a new request family while preserving the
+        // root-wide false contract used by its other reducers and reuse gates.
+        for (input_left, expected_calls, expected_charge) in [(6, 0, 0), (70, 1, 7)] {
+            let root = SelectiveRoot(Root::bounded());
+            assert!(!root.requires_transition_budget());
+            let adapter = PrepareAdapter(AtomicUsize::new(0));
+            let mut b = Budget::hot();
+            b.work(b.remaining_allowance().work - input_left).unwrap();
+            let before = b.remaining_allowance();
+            let error = crate::history::reference_domain_full::reserve_typed_try(
+                &adapter, asset, &root, 0, &request, 7, &mut b,
+            )
+            .err()
+            .unwrap();
+            assert_eq!(adapter.0.load(Ordering::SeqCst), expected_calls);
+            if expected_calls == 0 {
+                assert_eq!(error.code, crate::ProjectErrorCode::BudgetExceeded);
+            }
+            assert_eq!(before.work - b.remaining_allowance().work, expected_charge);
+            assert_eq!(before.stage, b.remaining_allowance().stage);
+            assert_eq!(before.resident, b.remaining_allowance().resident);
         }
     }
 }

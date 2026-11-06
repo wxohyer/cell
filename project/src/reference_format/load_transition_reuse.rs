@@ -17,6 +17,7 @@ pub(super) struct VerifiedDeltaTransition {
     revision: u64,
     codec: CodecIdentity,
     delta: ObjectRef,
+    payload: serde_json::Value,
     reverse: bool,
 }
 
@@ -43,12 +44,13 @@ impl VerifiedDeltaTransition {
         image: &Image,
         source: &Arc<dyn ProjectDomainWorkingState>,
         result: &Arc<dyn ProjectDomainWorkingState>,
+        payload: &serde_json::Value,
         b: &mut Budget,
     ) -> Result<Option<Arc<Self>>> {
         if !local
             || !adapter.supports_same_job_delta_transition_reuse()
-            || !source.requires_transition_budget()
-            || !result.requires_transition_budget()
+            || !source.requires_transition_budget_for(payload)
+            || !result.requires_transition_budget_for(payload)
         {
             return Ok(None);
         }
@@ -60,6 +62,23 @@ impl VerifiedDeltaTransition {
         else {
             return Ok(None);
         };
+        // The caller lends the exact payload just read, hash-checked and
+        // reduced above. Retain it so qualification can be rechecked without
+        // interpreting a domain's tag or treating a global root flag as proof.
+        // Prepay this borrowed measurement before it walks the input. Each
+        // JSON node/key/decoded string byte is bounded by the original wire.
+        let scan = delta
+            .length
+            .checked_mul(4)
+            .and_then(|n| n.checked_add(64))
+            .ok_or_else(|| budget("transition proof payload scan"))?;
+        b.work(scan)?;
+        let allocation =
+            crate::history::reference_domain_full::temporary_delta_allocation(payload, true)?;
+        require(
+            allocation.work <= scan,
+            "transition proof payload measurement exceeds input",
+        )?;
         let scope_bytes = if scope.is_none() {
             (size_of::<TransitionScope>() + 2 * size_of::<usize>()) as u64
         } else {
@@ -70,9 +89,13 @@ impl VerifiedDeltaTransition {
         let metadata = metadata
             .checked_add(codec_width(&image.codec)?)
             .and_then(|n| n.checked_add(scope_bytes))
+            .and_then(|n| n.checked_add(allocation.bytes))
             .ok_or_else(|| budget("transition proof retained metadata"))?;
         // Arc clones share roots already retained by Images; only the new
-        // proof, scope and owned codec text allocate. Pay before constructing.
+        // proof, scope, codec text and actual payload clone allocate. The
+        // existing closed JSON native projection covers nested maps/arrays and
+        // String capacities; no body encoding or second reducer is performed.
+        // Pay before cloning any of these values or installing the scope.
         b.work(metadata)?;
         b.stage(metadata)?;
         b.resident(metadata)?;
@@ -88,6 +111,7 @@ impl VerifiedDeltaTransition {
             revision: image.author_revision,
             codec: image.codec.clone(),
             delta: delta.clone(),
+            payload: payload.clone(),
             reverse: *reverse,
         })))
     }
@@ -190,8 +214,8 @@ pub(super) fn matches_exact_proof(
         && actual == delta
         && !proof.reverse
         && !*reverse
-        && source_root.requires_transition_budget()
-        && result_root.requires_transition_budget()
+        && source_root.requires_transition_budget_for(&proof.payload)
+        && result_root.requires_transition_budget_for(&proof.payload)
         && source_root.schema() == codec.working_schema
         && result_root.schema() == codec.working_schema
         && Arc::ptr_eq(source_root, &proof.source)

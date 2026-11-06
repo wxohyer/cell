@@ -8,7 +8,7 @@ use crate::{
 #[path = "transition_budget.rs"]
 pub(crate) mod transition_budget;
 
-struct Sink<'a>(&'a mut Budget);
+pub(crate) struct Sink<'a>(pub(crate) &'a mut Budget);
 impl ProjectDomainPreparationBudget for Sink<'_> {
     fn reserve(&mut self, work: u64, stage: u64, resident: u64) -> Result<(), ProjectCommandError> {
         self.0.work(work)?;
@@ -29,6 +29,48 @@ pub(crate) fn canonical_upper(
 ) -> Result<Option<usize>, ProjectCommandError> {
     prepare_environment(adapter, budget)?;
     adapter.canonical_document_size_upper_bound(source, &mut Sink(budget))
+}
+/// Each numeric quote belongs to one operation on the original Hot profile,
+/// including when it is replayed against the larger cumulative Cold pool.
+pub(crate) fn with_quote<T>(
+    b: &mut Budget,
+    work: u64,
+    scratch: u64,
+    visit: impl FnOnce() -> Result<T, ProjectCommandError>,
+) -> Result<Result<T, ProjectCommandError>, ProjectCommandError> {
+    if work > Budget::HOT_WORK_UNITS
+        || scratch > Budget::HOT_STAGED_BYTES
+        || scratch > Budget::HOT_RESIDENT_BYTES
+    {
+        return Err(crate::reference_format::budget(
+            "domain quote exceeds Hot profile",
+        ));
+    }
+    if scratch == 0 {
+        b.work(work)?;
+        return Ok(visit());
+    }
+    // The outer Result preserves admission failures even in optional reuse
+    // lanes which legitimately decline a domain quote. Only a number survives
+    // the callback. A failed attempt burns the whole scratch reservation.
+    b.with_escrow(
+        BudgetAllowance {
+            work,
+            stage: scratch,
+            resident: scratch,
+            ..Default::default()
+        },
+        |scope| {
+            let result = visit();
+            charge(
+                scope,
+                work,
+                scratch,
+                if result.is_err() { scratch } else { 0 },
+            )?;
+            Ok(result)
+        },
+    )
 }
 pub(crate) fn checked_sum(values: &[u64]) -> Result<u64, ProjectCommandError> {
     values.iter().try_fold(0u64, |a, v| {
@@ -173,6 +215,12 @@ pub(crate) fn validate_retained_open(
     if !adapter.supports_retained_working_state_open() {
         return Ok(false);
     }
+    let conservative = adapter.uses_conservative_retained_open_settlement();
+    if conservative && !adapter.conservative_working_state_open_budget() {
+        return Err(crate::reference_format::invalid(
+            "conservative retained settlement requires conservative opening",
+        ));
+    }
     let Some(metrics) = retained.preparation_metrics() else {
         return Ok(false);
     };
@@ -212,7 +260,11 @@ pub(crate) fn validate_retained_open(
                     && retained.schema() == profile.working_schema
                     && input <= profile.max_body_bytes
                     && retained.encoded_size_upper_bound() as u64 <= profile.max_body_bytes
-                    && retained.preparation_metrics() == Some(metrics),
+                    && retained.preparation_metrics() == Some(metrics)
+                    && (!conservative
+                        || (adapter.supports_retained_working_state_open()
+                            && adapter.conservative_working_state_open_budget()
+                            && adapter.uses_conservative_retained_open_settlement())),
                 "retained opening current profile/root changed during validation",
             )?;
             crate::reference_format::require(
@@ -223,20 +275,28 @@ pub(crate) fn validate_retained_open(
                     && metrics.snapshot_rows > 0,
                 "retained opening complete current canonical report differs",
             )?;
-            // 没有新费用证明时保守沿原work/stage结算；显式Some只消费已闭合的
-            // 同次实际临时投影。两条路径都不重复收取没有新增的owning root留存。
-            let original_work = checked_sum(&[
-                checked_mul(input, 8)?,
-                checked_mul(metrics.snapshot_bytes, 8)?,
-                checked_mul(metrics.static_schema_bytes, 4)?,
-                checked_mul(metrics.style_work_units, 8)?,
-            ])?;
-            let original_stage = checked_sum(&[
-                checked_mul(input, 16)?,
-                checked_mul(metrics.snapshot_bytes, 4)?,
-                checked_mul(metrics.static_schema_bytes, 4)?,
-                checked_mul(metrics.style_staged_bytes, 8)?,
-            ])?;
+            // A source-priced conservative opener may never construct a rich
+            // query projection. Its complete prepaid peak, not the size of an
+            // unconstructed projection, is its success fee. This choice only
+            // applies to the explicit zero-new-retention contract above.
+            let (original_work, original_stage) = if conservative {
+                (upper.work_units, upper.staged_bytes)
+            } else {
+                (
+                    checked_sum(&[
+                        checked_mul(input, 8)?,
+                        checked_mul(metrics.snapshot_bytes, 8)?,
+                        checked_mul(metrics.static_schema_bytes, 4)?,
+                        checked_mul(metrics.style_work_units, 8)?,
+                    ])?,
+                    checked_sum(&[
+                        checked_mul(input, 16)?,
+                        checked_mul(metrics.snapshot_bytes, 4)?,
+                        checked_mul(metrics.static_schema_bytes, 4)?,
+                        checked_mul(metrics.style_staged_bytes, 8)?,
+                    ])?,
+                )
+            };
             let (work, stage) = if let Some(usage) = report.usage {
                 crate::reference_format::require(
                     usage.work_units > 0

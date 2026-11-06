@@ -11,6 +11,45 @@ struct Root {
     required: bool,
     retained: Option<u64>,
 }
+struct SelectiveRoot(Root);
+impl crate::ProjectDomainWorkingState for SelectiveRoot {
+    fn schema(&self) -> &str {
+        "qa.selective-native-cause"
+    }
+    fn encoded_size_upper_bound(&self) -> usize {
+        1
+    }
+    fn supports_native_typed_cause_settlement_for(
+        &self,
+        request: &cell_semantics::SemanticActionRequest,
+    ) -> bool {
+        request.operation.as_str() == "qa.cause"
+    }
+    fn retained_root_upper_bound(&self) -> Option<u64> {
+        self.0.retained
+    }
+    fn prepare_action(
+        &self,
+        _: db::AssetId,
+        _: u64,
+        _: &cell_semantics::SemanticActionRequest,
+    ) -> Result<Option<crate::ProjectDomainDeltaResult>, ProjectCommandError> {
+        panic!("retained validation must not prepare candidates")
+    }
+    fn transition(
+        &self,
+        _: &serde_json::Value,
+        _: bool,
+    ) -> Result<Arc<dyn crate::ProjectDomainWorkingState>, ProjectCommandError> {
+        panic!("retained validation must not execute a reducer")
+    }
+    fn encode(&self) -> Vec<u8> {
+        panic!("retained validation must not encode")
+    }
+    fn referenced_assets(&self) -> &[crate::ProjectDomainAssetReference] {
+        &[]
+    }
+}
 impl crate::ProjectDomainWorkingState for Root {
     fn schema(&self) -> &str {
         "qa.native-cause"
@@ -149,17 +188,18 @@ fn request() -> (db::AssetId, cell_semantics::SemanticActionRequest) {
 
 #[test]
 fn native_qualification_excludes_unknown_full_and_missing_or_excessive_roots() {
+    let (_, request) = request();
     let adapter = Adapter::new();
     let root = Root {
         required: true,
         retained: Some(1024),
     };
     assert_eq!(
-        native_retained_cause_root_upper(&adapter, &root, false),
+        native_retained_cause_root_upper(&adapter, &root, &request, false),
         Some(1024)
     );
     assert_eq!(
-        native_retained_cause_root_upper(&adapter, &root, true),
+        native_retained_cause_root_upper(&adapter, &root, &request, true),
         None
     );
     for retained in [
@@ -174,6 +214,7 @@ fn native_qualification_excludes_unknown_full_and_missing_or_excessive_roots() {
                     required: true,
                     retained
                 },
+                &request,
                 false
             ),
             None
@@ -186,6 +227,7 @@ fn native_qualification_excludes_unknown_full_and_missing_or_excessive_roots() {
                 required: false,
                 retained: Some(1024)
             },
+            &request,
             false
         ),
         None
@@ -197,8 +239,67 @@ fn native_qualification_excludes_unknown_full_and_missing_or_excessive_roots() {
                 ..Adapter::new()
             },
             &root,
+            &request,
             false
         ),
+        None
+    );
+}
+
+#[test]
+fn selective_native_cause_is_request_scoped_and_keeps_the_original_peak() {
+    use crate::ProjectDomainWorkingState;
+    let adapter = Adapter::new();
+    let root = SelectiveRoot(Root {
+        required: false,
+        retained: Some(1024),
+    });
+    let (asset, mut action) = request();
+    assert!(!root.requires_transition_budget());
+    assert_eq!(
+        native_retained_cause_root_upper(&adapter, &root, &action, false),
+        Some(1024)
+    );
+    assert_eq!(
+        native_retained_cause_root_upper(&adapter, &root, &action, true),
+        None
+    );
+    let mut budget = refs::Budget::cold();
+    let before = budget.remaining_allowance();
+    assert!(
+        validate_retained_cause(&adapter, asset, &root, 0, &action, 512, None, &mut budget)
+            .unwrap()
+    );
+    assert_eq!(adapter.validations.load(Ordering::SeqCst), 1);
+    assert_eq!(before.stage, budget.remaining_allowance().stage);
+    assert_eq!(before.resident, budget.remaining_allowance().resident);
+    assert!(before.work > budget.remaining_allowance().work);
+
+    let mut exhausted = refs::Budget::cold();
+    exhausted
+        .resident(exhausted.remaining_allowance().resident - PEAK + 1)
+        .unwrap();
+    assert!(
+        validate_retained_cause(
+            &adapter,
+            asset,
+            &root,
+            0,
+            &action,
+            512,
+            None,
+            &mut exhausted
+        )
+        .is_err()
+    );
+    assert_eq!(
+        adapter.validations.load(Ordering::SeqCst),
+        1,
+        "the complete original peak is admitted before validation"
+    );
+    action.operation = "qa.other".parse().unwrap();
+    assert_eq!(
+        native_retained_cause_root_upper(&adapter, &root, &action, false),
         None
     );
 }

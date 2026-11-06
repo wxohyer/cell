@@ -209,7 +209,7 @@ pub use domain_query::{
     DOMAIN_QUERY_MAX_BYTES, ProjectDomainOperation, ProjectDomainProjectedNode,
     ProjectDomainProjectedView, ProjectDomainProjection, ProjectDomainProjectionCoverage,
     ProjectDomainQuery, ProjectDomainSchema, ProjectDomainView, domain_operation, domain_parameter,
-    validate_domain_request,
+    filter_domain_snapshot, validate_domain_request,
 };
 pub use domain_relations::{
     ProjectDomainAuthorDescriptor, ProjectDomainDescriptor, ProjectDomainDescriptors,

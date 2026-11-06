@@ -1065,6 +1065,7 @@ impl Runtime {
         _ids: &mut G,
         b: &mut Budget,
         sparse_source: Option<(&FrozenResourceSource, &ObjectBatch)>,
+        hot_typed_settled: bool,
     ) -> Result<DomainStage> {
         b.phase(VisitPhase::Domain);
         use db::ReversibleOperation;
@@ -1179,6 +1180,13 @@ impl Runtime {
                 .is_some_and(|n| n <= limits.max_paired_diff_bytes),
             "paired domain diff budget",
         )?;
+        if hot_typed_settled {
+            crate::history::reference_domain_full::hot_typed_ownership::reserve_delivery(
+                forward.length,
+                &codec.domain,
+                b,
+            )?;
+        }
         let binding = author_binding(request, b)?;
         require(
             change.id

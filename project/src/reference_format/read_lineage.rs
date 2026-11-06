@@ -25,12 +25,35 @@ pub(crate) struct PhysicalReadObservation {
 }
 impl Runtime {
     pub(crate) fn capture_physical_read(&self, b: &mut Budget) -> Result<PhysicalReadCapture> {
+        self.capture_physical_read_inner(b, false)?
+            .ok_or_else(|| invalid("required physical read capture unavailable"))
+    }
+    /// Optional native preparation eligibility. Capacity is tested under the
+    /// same lane lock and before any charge/allocation; no observation is
+    /// installed when the caller must retain its original full-source path.
+    pub(crate) fn try_capture_physical_read(
+        &self,
+        b: &mut Budget,
+    ) -> Result<Option<PhysicalReadCapture>> {
+        self.capture_physical_read_inner(b, true)
+    }
+    fn capture_physical_read_inner(
+        &self,
+        b: &mut Budget,
+        optional: bool,
+    ) -> Result<Option<PhysicalReadCapture>> {
         let mut lane = self
             .lane
             .lock()
             .map_err(|_| invalid("read source lane poisoned"))?;
+        if optional && lane.uncertain() {
+            return Ok(None);
+        }
         require(!lane.uncertain(), "read source publication Unknown")?;
         lane.read_lineages.retain(|weak| weak.strong_count() > 0);
+        if optional && lane.read_lineages.len() >= MAX_OBSERVERS {
+            return Ok(None);
+        }
         require(
             lane.read_lineages.len() < MAX_OBSERVERS,
             "physical read observer bound",
@@ -41,8 +64,14 @@ impl Runtime {
             .checked_add(usize::from(lane.has_recovery_flight()))
             .and_then(|n| n.checked_add(2))
             .ok_or_else(|| budget("read alias slots"))?;
+        if optional && slots > 260 {
+            return Ok(None);
+        }
         require(slots <= 260, "read alias original pending window")?;
         let head_upper = self.control_reservation.head;
+        if optional && self.head.bytes.len() as u64 > head_upper {
+            return Ok(None);
+        }
         require(
             self.head.bytes.len() as u64 <= head_upper,
             "read captured HEAD upper",
@@ -100,7 +129,7 @@ impl Runtime {
             }),
         }));
         lane.read_lineages.push(Arc::downgrade(&capture.0));
-        Ok(capture)
+        Ok(Some(capture))
     }
 }
 impl flush::Lane {

@@ -1151,6 +1151,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                 &image,
                 reducer,
                 &next,
+                &value,
                 b,
             )?;
             // No full-byte encoding for each delta. The actual deterministic

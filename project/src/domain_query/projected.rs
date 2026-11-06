@@ -194,7 +194,7 @@ pub(super) fn validate_projected_size(
 
 /// Field projection occurs only after complete scope traversal/filtering and before paging.
 pub(super) fn projected_page(
-    mut view: ProjectDomainProjectedView,
+    view: ProjectDomainProjectedView,
     schema: &ProjectDomainSchema,
     snapshot: SemanticSnapshot,
     binding: BlobId,
@@ -202,65 +202,72 @@ pub(super) fn projected_page(
     limit: u32,
 ) -> Result<ProjectDomainProjectedView, ProjectCommandError> {
     let total = snapshot.nodes.len();
+    let rows = snapshot.nodes.into_iter().skip(offset).take(limit as usize);
+    projected_rows(view, schema, rows, total, binding, offset, limit)
+}
+
+pub(super) fn projected_rows(
+    mut view: ProjectDomainProjectedView,
+    schema: &ProjectDomainSchema,
+    rows: impl Iterator<Item = SemanticNode>,
+    total: usize,
+    binding: BlobId,
+    offset: usize,
+    limit: u32,
+) -> Result<ProjectDomainProjectedView, ProjectCommandError> {
     view.coverage.matched_nodes = Some(total);
     view.coverage.page_start = offset;
     let projection = &view.coverage.projection;
-    let nodes: Vec<_> = snapshot
-        .nodes
-        .into_iter()
-        .skip(offset)
-        .take(limit as usize)
-        .map(|mut node| {
-            node.state.read_only |= view.read_only;
-            node.state.status = Some(
-                if view.dirty {
-                    "project.dirty"
-                } else {
-                    "project.clean"
-                }
-                .parse()
-                .unwrap(),
-            );
-            let source_omissions = node
-                .properties
-                .iter()
-                .filter(|(name, _)| name.as_str().ends_with(".omitted"))
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect();
-            node.properties.retain(|name, _| {
-                projection
-                    .properties
-                    .as_ref()
-                    .is_none_or(|names| names.contains(name))
-            });
-            ProjectDomainProjectedNode {
-                reference: node.reference,
-                kind: node.kind,
-                label: node.label,
-                state: node.state,
-                properties: node.properties,
-                source_omissions,
-                description: projection
-                    .include_description
-                    .then_some(node.description)
-                    .flatten(),
-                relations: projection.include_relations.then_some(node.relations),
-                affordances: projection.include_affordances.then(|| {
-                    node.affordances
-                        .into_iter()
-                        .filter(|action| {
-                            schema
-                                .operations
-                                .iter()
-                                .any(|op| op.action.operation == action.operation)
-                        })
-                        .map(|action| action.operation)
-                        .collect()
-                }),
-                origin: projection.include_origin.then_some(node.origin).flatten(),
+    let nodes = rows.map(|mut node| {
+        node.state.read_only |= view.read_only;
+        node.state.status = Some(
+            if view.dirty {
+                "project.dirty"
+            } else {
+                "project.clean"
             }
-        })
-        .collect();
+            .parse()
+            .unwrap(),
+        );
+        let source_omissions = node
+            .properties
+            .iter()
+            .filter(|(name, _)| name.as_str().ends_with(".omitted"))
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        node.properties.retain(|name, _| {
+            projection
+                .properties
+                .as_ref()
+                .is_none_or(|names| names.contains(name))
+        });
+        ProjectDomainProjectedNode {
+            reference: node.reference,
+            kind: node.kind,
+            label: node.label,
+            state: node.state,
+            properties: node.properties,
+            source_omissions,
+            description: projection
+                .include_description
+                .then_some(node.description)
+                .flatten(),
+            relations: projection.include_relations.then_some(node.relations),
+            affordances: projection.include_affordances.then(|| {
+                node.affordances
+                    .into_iter()
+                    .filter(|action| {
+                        schema
+                            .operations
+                            .iter()
+                            .any(|op| op.action.operation == action.operation)
+                    })
+                    .map(|action| action.operation)
+                    .collect()
+            }),
+            origin: projection.include_origin.then_some(node.origin).flatten(),
+        }
+    });
     // The cursor and all coverage/schema metadata are part of the requested byte limit.
     // Reserve their complete final shape while measuring candidates linearly.
     let cursor = |kept| {

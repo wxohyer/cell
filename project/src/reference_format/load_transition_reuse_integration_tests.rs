@@ -9,6 +9,14 @@ struct Calls {
     transitions: AtomicUsize,
     validations: AtomicUsize,
     causes: AtomicUsize,
+    revoked: AtomicBool,
+    native_requests: AtomicBool,
+    source_requests: AtomicBool,
+    legacy_delta: AtomicBool,
+    no_retained_validator: AtomicBool,
+    no_typed_upper: AtomicBool,
+    full_supported: AtomicBool,
+    changed_upper: AtomicBool,
 }
 struct CountedBody {
     body: Body,
@@ -28,7 +36,17 @@ impl ProjectDomainWorkingState for CountedBody {
         self.body.encode()
     }
     fn requires_transition_budget(&self) -> bool {
-        true
+        false
+    }
+    fn requires_transition_budget_for(&self, value: &serde_json::Value) -> bool {
+        !self.calls.legacy_delta.load(Ordering::SeqCst)
+            && value.get("schema").and_then(serde_json::Value::as_str) == Some(WORKING)
+    }
+    fn supports_native_typed_cause_settlement_for(&self, request: &SemanticActionRequest) -> bool {
+        self.calls.native_requests.load(Ordering::SeqCst) && request.operation.as_str() == OP
+    }
+    fn supports_native_typed_source_validation_for(&self, request: &SemanticActionRequest) -> bool {
+        self.calls.source_requests.load(Ordering::SeqCst) && request.operation.as_str() == OP
     }
     fn retained_root_upper_bound(&self) -> Option<u64> {
         // Closed scalar Body: two bounded strings, this root and shared counters.
@@ -96,6 +114,9 @@ impl ProjectDomainAdapter for CountedAdapter {
     fn create_document(&self, owner: AssetId) -> std::result::Result<Vec<u8>, ProjectCommandError> {
         Adapter.create_document(owner)
     }
+    fn initial_document_size_upper_bound(&self) -> Option<usize> {
+        Some(MAX as usize)
+    }
     fn validate_document(&self, bytes: &[u8]) -> std::result::Result<(), ProjectCommandError> {
         Adapter.validate_document(bytes)
     }
@@ -141,6 +162,45 @@ impl ProjectDomainAdapter for CountedAdapter {
     fn supports_same_job_delta_transition_reuse(&self) -> bool {
         self.reuse
     }
+    fn supports_retained_cause_validation(&self) -> bool {
+        !self.calls.no_retained_validator.load(Ordering::SeqCst)
+    }
+    fn supports_full_action(&self, request: &SemanticActionRequest) -> bool {
+        self.calls.full_supported.load(Ordering::SeqCst) && request.operation.as_str() == OP
+    }
+    fn typed_action_upper_bound(
+        &self,
+        _: AssetId,
+        _: &dyn ProjectDomainWorkingState,
+        _: u64,
+        _: &SemanticActionRequest,
+        _: u64,
+    ) -> std::result::Result<Option<ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
+        if self.calls.no_typed_upper.load(Ordering::SeqCst) {
+            return Ok(None);
+        }
+        Ok(Some(ProjectDomainTypedActionUpperBound {
+            work_units: (1 << 20) + u64::from(self.calls.changed_upper.load(Ordering::SeqCst)),
+            staged_bytes: 1 << 20,
+            resident_bytes: 1 << 20,
+        }))
+    }
+    fn validate_persistent_action(
+        &self,
+        _: AssetId,
+        _: &dyn ProjectDomainWorkingState,
+        _: u64,
+        _: &SemanticActionRequest,
+    ) -> std::result::Result<(), ProjectCommandError> {
+        if self.calls.revoked.load(Ordering::SeqCst) {
+            Err(ProjectCommandError::new(
+                ProjectErrorCode::PermissionDenied,
+                "current native source rules revoked",
+            ))
+        } else {
+            Ok(())
+        }
+    }
     fn validate_persisted_delta(
         &self,
         owner: AssetId,
@@ -151,6 +211,9 @@ impl ProjectDomainAdapter for CountedAdapter {
         Adapter.validate_persisted_delta(owner, schema, value)
     }
 }
+
+#[path = "native_typed_source_integration_tests.rs"]
+mod native_typed_source_tests;
 
 // Intercept only a selected real CAS read; all IO still uses the existing
 // formal fixture's Fs backend. No production probe or disk rewrite is needed.

@@ -190,20 +190,15 @@ impl<S: AsyncStorage> Images<'_, S> {
                 request_bytes,
             )?
             .ok_or_else(|| invalid("Full cause upper missing"))?;
-            let typed_upper = if adapter.supports_incremental_action(action) {
-                if root.requires_transition_budget() {
-                    b.work(request_bytes)?;
-                }
-                adapter.typed_action_upper_bound(
-                    *owner,
-                    root.as_ref(),
-                    *before_revision,
-                    action,
-                    request_bytes,
-                )?
-            } else {
-                None
-            };
+            let typed_upper = crate::history::reference_domain_full::typed_try_upper(
+                adapter.as_ref(),
+                *owner,
+                root.as_ref(),
+                *before_revision,
+                action,
+                request_bytes,
+                b,
+            )?;
             let upper =
                 crate::history::reference_domain_full::with_typed_admission(upper, typed_upper);
             let allowance = crate::history::reference_domain_full::combined_upper(upper)?;

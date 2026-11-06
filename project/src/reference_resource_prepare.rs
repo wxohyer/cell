@@ -2,6 +2,8 @@
 use super::*;
 use crate::reference_format as refs;
 use db::AssetId;
+#[path = "reference_native_typed_source.rs"]
+mod native_typed_source;
 
 pub(crate) struct ReferenceResourceTask {
     pub(super) input: Box<ResourcePreparationInput>,
@@ -47,6 +49,7 @@ impl ResourcePreparationBudgets {
 }
 
 pub(super) struct ResourcePreparationInput {
+    pub(super) hot_typed_settled: bool,
     pub ticket: super::reference_maintenance::ReferenceMaintenanceTicket,
     pub request: ProjectSessionEditRequest,
     pub request_bytes: u64,
@@ -68,10 +71,14 @@ pub(super) struct ResourcePreparationInput {
     pub history_budget: refs::Budget,
     pub physical_read: Option<refs::PhysicalReadCapture>,
     pub import: Option<super::reference_import::ReferenceImportInput>,
+    native_typed_source: Option<native_typed_source::Capture>,
 }
 pub(super) enum ResourcePreparationOutput {
     /// 无CAS/成员证明信用，仅原RAM typed语义；完整Saved身份在完成端再核。
     SavedPresentTyped(SavedPresentTypedProposal),
+    /// Born-unsaved ordinary typed edit: actual memory author plus freshly
+    /// verified complete source metadata. No archive/history reducer credit.
+    BornUnsavedTyped(native_typed_source::Proposal),
     /// 其它所有路径沿原完整witness，不能用OptionNone绕过。
     WithWitness(ResourceProposalOutput),
 }
@@ -91,6 +98,7 @@ impl ResourcePreparationOutput {
     pub(super) fn into_witness(self) -> Result<ResourceProposalOutput, ProjectCommandError> {
         match self {
             Self::WithWitness(output) => Ok(output),
+            Self::BornUnsavedTyped(output) => Ok(output.output),
             Self::SavedPresentTyped(_) => Err(refs::invalid(
                 "typed RAM proposal cannot replace mandatory resource witness",
             )),
@@ -99,6 +107,7 @@ impl ResourcePreparationOutput {
     pub(super) fn witness(&self) -> Result<&ResourceProposalOutput, ProjectCommandError> {
         match self {
             Self::WithWitness(output) => Ok(output),
+            Self::BornUnsavedTyped(output) => Ok(&output.output),
             Self::SavedPresentTyped(_) => Err(refs::invalid(
                 "SavedAbsent requires original complete witness",
             )),
@@ -110,6 +119,7 @@ impl ResourcePreparationOutput {
     {
         match self {
             Self::WithWitness(output) => Ok(output.domain.take()),
+            Self::BornUnsavedTyped(output) => Ok(output.output.domain.take()),
             Self::SavedPresentTyped(output) => Ok(Some(
                 super::reference_domain_full::PreparedDomainAction::Typed(
                     output
@@ -176,10 +186,7 @@ fn bounded_resource_future<'a, F: std::future::Future>(
     Ok(Box::pin(create(input)))
 }
 
-pub(super) fn phase_error(phase: &str, mut error: ProjectCommandError) -> ProjectCommandError {
-    error.message = format!("{phase}: {}", error.message);
-    error
-}
+use super::reference_domain_full::phase_error;
 
 async fn run_original<S: AsyncStorage>(
     storage: &S,
@@ -195,7 +202,10 @@ async fn run_original<S: AsyncStorage>(
     )?;
     let attempt = super::reference_domain_full::try_typed_before_witness(input)?;
     let attempt = match attempt {
-        super::reference_domain_full::DomainTypedAttempt::Typed(applied) => {
+        super::reference_domain_full::DomainTypedAttempt::Typed {
+            applied,
+            paid_typed,
+        } => {
             let ProjectCommand::ApplySemanticAction { asset, .. } = &input.request.command.command
             else {
                 return Err(refs::invalid("typed attempt action"));
@@ -231,7 +241,10 @@ async fn run_original<S: AsyncStorage>(
                 ));
             }
             // Absent仍须完整来源证明，但保留同一次prepare结果/A，不二次调用。
-            super::reference_domain_full::DomainTypedAttempt::Typed(applied)
+            super::reference_domain_full::DomainTypedAttempt::Typed {
+                applied,
+                paid_typed,
+            }
         }
         other => other,
     };
@@ -420,6 +433,36 @@ async fn run_original<S: AsyncStorage>(
         .await
         .map_err(|e| phase_error("resource frozen source verification", e))?
     };
+    // The current author root was captured by this actual Session, not supplied
+    // by a resource state DTO. Source tables/absence/image metadata were freshly
+    // authenticated above. Ordinary local typed edits need no reconstruction of
+    // the already accepted author history merely because Saved is absent.
+    let attempt = if let super::reference_domain_full::DomainTypedAttempt::Typed {
+        applied,
+        paid_typed,
+    } = attempt
+    {
+        if let Some(output) = native_typed_source::prepare(
+            storage,
+            input,
+            &witness,
+            &verified,
+            paid_typed,
+            resource_action,
+        )
+        .await?
+        {
+            return Ok(ResourcePreparationOutput::BornUnsavedTyped(
+                output.with_applied(applied, witness),
+            ));
+        }
+        super::reference_domain_full::DomainTypedAttempt::Typed {
+            applied,
+            paid_typed,
+        }
+    } else {
+        attempt
+    };
     let pin_capture = if resource_action {
         let ProjectCommand::ApplySemanticAction { asset, .. } = &input.request.command.command
         else {
@@ -481,7 +524,7 @@ async fn run_original<S: AsyncStorage>(
     if resource_action
         && !matches!(
             attempt,
-            super::reference_domain_full::DomainTypedAttempt::Typed(_)
+            super::reference_domain_full::DomainTypedAttempt::Typed { .. }
         )
     {
         let prepared = super::reference_domain_resource::prepare(
@@ -762,6 +805,13 @@ async fn run_original<S: AsyncStorage>(
     ))
 }
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
+    pub(crate) fn validate_born_unsaved_typed(
+        &self,
+        input: &mut ResourcePreparationInput,
+        output: &ResourcePreparationOutput,
+    ) -> Result<(), ProjectCommandError> {
+        native_typed_source::validate(self, input, output)
+    }
     pub(crate) fn capture_reference_resource_task(
         &self,
         request: &ProjectSessionEditRequest,
@@ -836,12 +886,22 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         budget.work(overhead)?;
         budget.stage(overhead)?;
         budget.resident(overhead)?;
-        let physical_read = if matches!(&request.command.command,
-            ProjectCommand::ApplySemanticAction { asset, .. } if runtime.selections.contains_key(asset))
-        {
-            Some(runtime.capture_physical_read(&mut budget)?)
-        } else {
-            None
+        let (native_typed_source, physical_read) = match native_typed_source::capture(
+            self,
+            request,
+            &mut budget,
+        )? {
+            Some((source, physical)) => (Some(source), Some(physical)),
+            None => (
+                None,
+                if matches!(&request.command.command,
+                ProjectCommand::ApplySemanticAction {asset,..} if runtime.selections.contains_key(asset))
+                {
+                    Some(runtime.capture_physical_read(&mut budget)?)
+                } else {
+                    None
+                },
+            ),
         };
         super::reference_dependencies::reserve_owner_metadata(&runtime.owners, 1, &mut budget)?;
         let mut pending = refs::ObjectBatch::default();
@@ -855,6 +915,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         )?;
         Ok(ReferenceResourceTask {
             input: Box::new(ResourcePreparationInput {
+                hot_typed_settled: false,
                 ticket,
                 request: request.clone(),
                 request_bytes: request_bytes.len() as u64,
@@ -885,6 +946,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 history_budget,
                 physical_read,
                 import: None,
+                native_typed_source,
             }),
         })
     }

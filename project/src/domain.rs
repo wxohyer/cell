@@ -69,10 +69,118 @@ pub trait ProjectDomainWorkingState: Send + Sync {
     fn requires_transition_budget(&self) -> bool {
         false
     }
-    /// Core prepays encoded_delta_bytes before calling this hook. A read-only,
-    /// allocation-free O(delta input) visitor may inspect the local payload;
-    /// owning-root accounting must remain cached O(1). Never encode, walk,
-    /// clone or allocate the author body for this bound.
+    /// Select additional accounting for one delta variant without changing the
+    /// accounting contract of the root's other reducers. This discriminator
+    /// may only inspect a fixed local tag; it must not allocate, walk a payload,
+    /// encode a body or perform validation before the input has been prepaid.
+    /// Reuse eligibility remains a separate, conservative root contract.
+    fn requires_transition_budget_for(&self, _delta: &serde_json::Value) -> bool {
+        self.requires_transition_budget()
+    }
+    /// Prepay a borrowed request scan before asking for its numeric typed upper.
+    /// The selector itself only inspects a fixed operation tag, without walking
+    /// arguments or allocating. Existing root-wide accounting keeps its order.
+    fn requires_prepare_input_budget_for(&self, _request: &SemanticActionRequest) -> bool {
+        self.requires_transition_budget()
+    }
+    /// Total Work for one numeric typed-action quote, including the input
+    /// scan and any reads from this exact immutable source. Computing this
+    /// number must itself take O(1) work and allocate nothing: inspect only a
+    /// fixed operation discriminator, the supplied length and cached scalar
+    /// bounds. It cannot look up targets, scan arguments/records or build a
+    /// candidate. Core consumes this Work before the visitor, independently of
+    /// the subsequent producer peak. No result is transferred between calls.
+    fn prepare_quote_work_upper(
+        &self,
+        request: &SemanticActionRequest,
+        request_bytes: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        Ok(if self.requires_prepare_input_budget_for(request) {
+            request_bytes
+        } else {
+            0
+        })
+    }
+    /// Same quote-only contract for a selected bounded transition. The default
+    /// prepays its encoded input. Core keeps that input floor in both directions;
+    /// legacy transitions do not run a numeric quote or call this selector.
+    fn transition_quote_work_upper(
+        &self,
+        _delta: &serde_json::Value,
+        _reverse: bool,
+        encoded_delta_bytes: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        Ok(encoded_delta_bytes)
+    }
+    /// Optional temporary Stage/Resident bound for a numeric quote. The
+    /// selector obeys the same fixed-time cached-input contract as Work. A
+    /// nonzero bound admits only disposable symbolic/request data, never an
+    /// author candidate or a hidden retained cache. The complete scratch must
+    /// drop before the visitor returns its numeric result.
+    fn prepare_quote_scratch_upper(
+        &self,
+        _request: &SemanticActionRequest,
+        _input_bytes: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        Ok(0)
+    }
+    fn transition_quote_scratch_upper(
+        &self,
+        _delta: &serde_json::Value,
+        _reverse: bool,
+        _input_bytes: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        Ok(0)
+    }
+
+    /// Explicit native typed-cause settlement contract for one request family.
+    /// After a successful non-noop prepare, all newly retained allocations are
+    /// confined to its returned delta and paired Diff; no new cache or hidden
+    /// retained state may survive outside that result. Root totals are cached
+    /// complete bounds. Core still reserves the original peak, executes the
+    /// real producer and charges all work/stage. The selector must only borrow
+    /// fixed tags/cached facts and must not construct a candidate or scan a body.
+    fn supports_native_typed_cause_settlement_for(&self, _request: &SemanticActionRequest) -> bool {
+        self.requires_transition_budget()
+    }
+    /// A mixed root can have complete-document metrics and also implement the
+    /// native typed-cause contract for a closed request family. Prefer the native
+    /// route only after its ordinary cause/root prerequisites succeed. Full and
+    /// all other requests still use their original metrics and proof contracts.
+    fn prefers_native_typed_cause_settlement_for(&self, _request: &SemanticActionRequest) -> bool {
+        false
+    }
+    /// Hot prepare may release only unused resident peak after this exact request
+    /// returns a non-empty typed result. The validator and producer must retain
+    /// nothing outside the returned delta and paired Diffs on success. Their
+    /// entire work, staging and temporary peak must fit the separately paid A.
+    /// Inspect only fixed request tags/cached facts. No cold, source or
+    /// transition proof follows from this contract.
+    fn supports_native_hot_typed_settlement_for(&self, _request: &SemanticActionRequest) -> bool {
+        false
+    }
+    /// Candidate opt-in for validating an ordinary typed edit's source from
+    /// the actual current Session root instead of reconstructing its already
+    /// accepted history.
+    /// This is a separate, default-off provenance contract: it grants no cause
+    /// settlement, transition-reuse or persistence credit. Selection may only
+    /// borrow fixed tags and cached facts. The adapter's current persistent
+    /// action validator must be deterministic and purely borrowing for an
+    /// admitted typed request, with no heap allocation, candidate preparation
+    /// or hidden retained effects. Core additionally requires the actual
+    /// already-paid complete typed upper before constructing a source proof;
+    /// None retains the original path and any capture costs already incurred.
+    /// Core still authenticates physical source metadata, exact
+    /// root/ticket identity, current rules and permissions independently.
+    fn supports_native_typed_source_validation_for(
+        &self,
+        _request: &SemanticActionRequest,
+    ) -> bool {
+        false
+    }
+    /// Runs only after Core consumes the source's transition quote Work.
+    /// The visitor may borrow its payload and source records within that prepaid
+    /// bound. Any symbolic scratch must have its own prior reservation; never encode or materialize an author body.
     /// Required when requires_transition_budget is true; returning None in that
     /// mode is a missing accounting contract and cannot select a legacy path.
     fn transition_upper_bound(
@@ -500,6 +608,15 @@ pub trait ProjectDomainAdapter: Send + Sync {
         false
     }
 
+    /// Conservative opening may settle only after explicit, complete retained
+    /// validation succeeds under the locked peak. Keep all Work, and all
+    /// Stage unless a complete usage report accounts for it. The callback
+    /// initializes no roots, environments or projection caches and retains
+    /// zero new bytes. Other adapters keep their existing settlement policy.
+    fn uses_conservative_retained_open_settlement(&self) -> bool {
+        false
+    }
+
     /// 返回Some仅表示当前validate/canonical/opener全部规则仍接受这个完整不可变根。
     /// `(canonical_digest, canonical_bytes)`必须来自当前规则，不得沿用未重核的旧结果。
     /// canonical_bytes须等于该已验证根preparation_metrics中的完整canonical字节数。
@@ -547,9 +664,8 @@ pub trait ProjectDomainAdapter: Send + Sync {
 
     /// 显式为原 typed reducer/合法 None 尝试提供独立费用。Full 的缺失上界、
     /// F 阶段溢出或窄 profile 不得阻止已具备此上界的合法 typed Some。
-    /// source.requires_transition_budget 为 true 时，Core 先按 request_bytes
-    /// 预收输入扫描 work；允许无分配只读 O(request 输入) visitor，作者根统计
-    /// 仍须缓存 O(1)，不能扫描、编码或克隆作者正文来计算上界。
+    /// Core 在每次调用前按 source.prepare_quote_work_upper 独立预收 Work。
+    /// 只可借用已覆盖的输入与来源记录，独立预付的暂存限于报价所需的符号／请求数据；不得构造作品候选或保留隐式缓存。
     fn typed_action_upper_bound(
         &self,
         _asset: AssetId,
@@ -567,7 +683,7 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// 必须由完整request/reference查找、static_schema及style分项覆盖。Core仍先
     /// 锁定原typed A；Full另核当前完整A/F资格并锁定max(Atyped,Afull)。
     /// 未证明此validator闭集的Adapter保持false，沿原完整cause及费用。
-    /// 唯一native例外仅限非Full、requires_transition_budget且缓存retained根上界
+    /// 唯一native例外仅限非Full、请求选择native typed-cause结算且缓存retained根上界
     /// 有效的同作业已完整验证cause：成功validator必须纯借用，不分配heap/JSON/
     /// candidate/Root/Diff或产生全局留存副作用。Core仍核原typed A的Hot可行性。
     /// Ready opt-in还须给出不可变规则epoch，证明validator成功无堆分配；只预付
@@ -865,6 +981,38 @@ pub trait ProjectDomainAdapter: Send + Sync {
         descriptors: &crate::ProjectDomainDescriptors,
     ) -> Result<crate::ProjectDomainRelationCheck, ProjectCommandError> {
         self.query_source_requirements(asset, bytes, descriptors)
+    }
+
+    /// Confirms that this exact typed root was validated under this adapter's
+    /// rules and that document/relation reads need no external descriptors.
+    /// A true result allows Project to return a borrowed immutable body.
+    fn supports_independent_working_read(
+        &self,
+        _asset: AssetId,
+        _root: &dyn ProjectDomainWorkingState,
+    ) -> bool {
+        false
+    }
+
+    /// An accepted, source-independent author root may serve canonical filtered
+    /// rows directly. Only opt in when the complete document and query have no
+    /// external-source requirements and this adapter's current rules accept the
+    /// exact root. Reserve before projecting. None retains the byte path.
+    /// A result contains the requested slice and the count BEFORE slicing.
+    #[allow(clippy::too_many_arguments)]
+    fn query_working_page(
+        &self,
+        _project: db::ProjectId,
+        _asset: AssetId,
+        _revision: u64,
+        _root: &dyn ProjectDomainWorkingState,
+        _query: &cell_semantics::SemanticQuery,
+        _offset: usize,
+        _limit: usize,
+        _projection: Option<&crate::ProjectDomainProjection>,
+        _budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<Option<(cell_semantics::SemanticSnapshot, usize)>, ProjectCommandError> {
+        Ok(None)
     }
 
     fn query_snapshot_with_sources(

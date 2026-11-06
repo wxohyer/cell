@@ -103,7 +103,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         .map_err(|e| crate::ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
         self.verify_read_authority(context).await?;
         context
-            .check(document.bytes.len() as u64)
+            .check(document.bytes.size_upper_bound() as u64)
             .map_err(|e| crate::session_port::storage_port_error(OPERATION, &e))?;
         let asset = &self.state.catalog.assets[&request.asset];
         let adapter = self
@@ -111,9 +111,16 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .iter()
             .find(|adapter| adapter.supports(&asset.kind))
             .ok_or_else(|| error(Code::Unsupported, "asset has no domain adapter"))?;
-        let references = adapter.referenced_assets(&document.bytes).map_err(|e| {
-            crate::ProjectSessionPortError::from_command(OPERATION, e.code, e.message)
-        })?;
+        let references = if let Some(root) = document.bytes.working_state().filter(|r| {
+            r.referenced_assets().is_empty()
+                && adapter.supports_independent_working_read(request.asset, r.as_ref())
+        }) {
+            root.referenced_assets().to_vec()
+        } else {
+            adapter.referenced_assets(&document.bytes).map_err(|e| {
+                crate::ProjectSessionPortError::from_command(OPERATION, e.code, e.message)
+            })?
+        };
         if references.len() > crate::IMPORT_GRAPH_REFERENCES {
             return Err(error(
                 Code::BudgetExceeded,

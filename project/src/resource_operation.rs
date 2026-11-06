@@ -500,7 +500,7 @@ impl ReversibleOperation<ProjectResourceState> for ProjectResourceOperation {
                     schema.len()
                         + before.domain.len()
                         + after.domain.len()
-                        + serde_json::to_vec(delta).map_or(usize::MAX / 2, |bytes| bytes.len())
+                        + crate::change_set::history_json_len(delta)
                 }
                 Self::SetRevisionRecord { before, after, .. } => {
                     before.as_deref().map_or(0, estimate_revision)

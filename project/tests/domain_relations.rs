@@ -210,9 +210,7 @@ impl ProjectDomainAdapter for MemberAdapter {
                 "stale author revision",
             ));
         }
-        let Some(SemanticValue::Text(value)) =
-            request.arguments.get(&"test.document".parse().unwrap())
-        else {
+        let Some(SemanticValue::Text(value)) = request.arguments.get("test.document") else {
             return Err(invalid("missing replacement author document"));
         };
         let document = Document::decode(value.as_bytes())?;

@@ -58,6 +58,36 @@ jobs:
       if: ${{ !cancelled() }}
       timeout-minutes: 5
       run: cargo fmt --package render -- --check 2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/fmt.log"
+    - name: Check desktop assets for affected hosts
+      if: ${{ !cancelled() }}
+      timeout-minutes: 5
+      run: |
+        python3 scripts/check_environment.py \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/host-environment.log"
+    - name: Compile native recipe CLI and editor tests
+      if: ${{ !cancelled() }}
+      timeout-minutes: 20
+      run: |
+        cargo test --locked -p cell_editor --features pathtrace --lib --no-run \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/recipe-cli-check.log"
+    - name: Compile project semantic relation regression
+      if: ${{ !cancelled() }}
+      timeout-minutes: 20
+      run: |
+        cargo test --locked -p cell_project --test domain_relations --no-run \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/semantic-relations-compile.log"
+    - name: Compile blueprint SDK regression
+      if: ${{ !cancelled() }}
+      timeout-minutes: 20
+      run: |
+        cargo test --locked -p blueprint_editor --test generic_sdk_reference --no-run \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/blueprint-sdk-compile.log"
+    - name: Check standalone raytrace host
+      if: ${{ !cancelled() }}
+      timeout-minutes: 20
+      run: |
+        cargo check --locked --manifest-path arena/raytrace/Cargo.toml \
+          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/arena-check.log"
     - name: Test readback failure handling without a GPU
       if: ${{ !cancelled() }}
       timeout-minutes: 30
@@ -115,12 +145,6 @@ jobs:
         cargo check --locked -p render --features pathtrace \
           --target wasm32-unknown-unknown --lib \
           2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/wasm-check.log"
-    - name: Check desktop assets for affected hosts
-      if: ${{ !cancelled() }}
-      timeout-minutes: 5
-      run: |
-        python3 scripts/check_environment.py \
-          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/host-environment.log"
     - name: Test native preview snapshot admission
       if: ${{ !cancelled() }}
       timeout-minutes: 20
@@ -136,18 +160,6 @@ jobs:
         cargo check --locked -p asset_preview --features pathtrace \
           --target wasm32-unknown-unknown --lib \
           2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/preview-wasm.log"
-    - name: Check standalone raytrace host
-      if: ${{ !cancelled() }}
-      timeout-minutes: 20
-      run: |
-        cargo check --locked --manifest-path arena/raytrace/Cargo.toml \
-          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/arena-check.log"
-    - name: Check native recipe CLI host
-      if: ${{ !cancelled() }}
-      timeout-minutes: 20
-      run: |
-        cargo check --locked -p cell_editor --features pathtrace --lib \
-          2>&1 | tee "$RUNNER_TEMP/pathtrace-logs/recipe-cli-check.log"
     - name: Preserve validation logs
       if: ${{ always() }}
       uses: actions/upload-artifact@v4

@@ -64,3 +64,7 @@ opt-level = 2
 # Patch scope and upstream identity are documented in ../../vendor/wgpu/CELL-PATCH.md.
 [patch.crates-io]
 wgpu = { path = "../../vendor/wgpu" }
+# 与主工作区共用同版本字体补丁，保证 Host 使用相同的字体接口。
+harfrust = { path = "../../vendor/harfrust" }
+skrifa = { path = "../../vendor/skrifa" }
+read-fonts = { path = "../../vendor/read-fonts" }

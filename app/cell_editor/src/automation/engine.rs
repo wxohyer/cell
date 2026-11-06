@@ -2817,7 +2817,7 @@ fn validate_command(command: &cell_project::ProjectCommand) -> Result<(), Bridge
             }
             if operation == "ui.property_set"
                 && let Some(cell_semantics::SemanticValue::Text(property)) =
-                    request.arguments.get(&"ui.property_name".parse().unwrap())
+                    request.arguments.get("ui.property_name")
             {
                 let property = property.to_ascii_lowercase();
                 let attribute = property.strip_prefix("attribute.").unwrap_or(&property);
@@ -2830,11 +2830,7 @@ fn validate_command(command: &cell_project::ProjectCommand) -> Result<(), Bridge
                     ));
                 }
             }
-            if operation == "ui.widget_paste"
-                && request
-                    .arguments
-                    .contains_key(&"ui.fragment".parse().unwrap())
-            {
+            if operation == "ui.widget_paste" && request.arguments.contains_key("ui.fragment") {
                 return Err(BridgeError::unsupported(
                     "external UI fragments require a formal behavior-policy adapter; use existing authorized source copy or create typed components",
                 ));

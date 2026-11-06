@@ -529,7 +529,7 @@ impl UiOwningWorking {
         ] {
             semantic
                 .properties
-                .get_mut(&key.parse().unwrap())
+                .get_mut(key)
                 .ok_or_else(|| invalid("UI semantic field missing"))?
                 .value = effect::property_value(node, field)?;
         }
@@ -537,7 +537,7 @@ impl UiOwningWorking {
             let tiny = LayoutDocument::new("", node.clone());
             semantic
                 .properties
-                .get_mut(&"ui.behavior_events".parse().unwrap())
+                .get_mut("ui.behavior_events")
                 .ok_or_else(|| invalid("UI behavior capabilities missing"))?
                 .value = crate::behavior::event_capabilities(&tiny, Some(node.id));
         }

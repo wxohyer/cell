@@ -207,8 +207,9 @@ target、shader 和 WebAssembly 检查。各步骤独立保留失败状态和日
   同次编译覆盖更换 owned admission 后的预览端。
 - `asset_preview` 的 `wasm32-unknown-unknown --lib` 编译。
 - Arena 独立 workspace 的 `cargo check --locked --manifest-path arena/raytrace/Cargo.toml`。
-- Native CLI 所在库的 `cargo check --locked -p cell_editor --features pathtrace --lib`；
-  不执行 editor 的无关测试，不修改其基线错误。
+- Native CLI 与 Editor 测试的 `cargo test --locked -p cell_editor --features pathtrace --lib --no-run`。
+- `cell_project::domain_relations` 与 `blueprint_editor::generic_sdk_reference` 两个现有
+  集成测试目标的 `--no-run` 编译。上述编译及环境检查安排在 GPU 验收之前。
 
 ### 本次交付的验证状态
 
@@ -225,3 +226,26 @@ target、shader 和 WebAssembly 检查。各步骤独立保留失败状态和日
 分支尚需在具备 Rust 1.99.0、仓库依赖与可用 GPU 的环境中执行上述有界验收。
 运行结果须对应确切提交；不以其它版本通过、ignored 数量或无日志的启动失败替代结果。
 P06 之后的独立改进仍按原计划另行推进，本次没有扩大到这些阶段或修改依赖版本。
+
+## 编译跟进：2026-11-06
+
+用户报告编译错误后，从基线 [Rust CI 41997217920](https://github.com/wxohyer/cell/actions/runs/41997217920)
+取得实际 rustc 日志，确认 UI／Scene Editor 和项目关系测试的六处 `E0283`。
+这些位置在实施分支中仍存在；同类源码检查另外发现 Editor 自动化、Plot 和蓝图 SDK
+测试中的七处查询，共修复八个文件中的十三处表达式。
+
+原因是 `SemanticName` 同时支持 `Borrow<str>` 与默认的 `Borrow<Self>`，对字典调用
+`get(&"name".parse().unwrap())` 等方法时，`parse` 的目标类型无法唯一确定。
+修复直接使用已有的字符串借用接口，例如 `get("blueprint.property_value")`。
+这些名称均为合法固定名称；`SemanticName::from_str` 不做规范化，故查询语义和原断言
+保持一致，也不再为查询构造临时名称。
+
+同一基线日志还报告 Arena 独立 workspace 的 `--locked` 失败。其 EUI 锁记录仍是旧字体
+依赖，DB 锁记录缺少 `flate2` 边，独立 manifest 也未继承根 workspace 的字体补丁。
+修复沿用根锁的既有版本，同步这部分依赖闭包以及 harfrust、skrifa、read-fonts 的本地
+path patch；不升级原有第三方依赖。锁引用和校验和只作静态核对，仍需 Cargo 验证。
+
+CI 将 Native Host 和相关现有测试目标的编译提前到 GPU 验收前，使用 `--no-run`，
+避免编译错误留到后面的 Host 步骤才暴露。没有删除失败检查或增加自动重试。
+本地仍无 Cargo／rustc／rustfmt；源码修复、锁图检查及 CI 脚本语法检查均不能替代
+本提交的实际编译通过记录。

@@ -345,8 +345,7 @@ fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_
     );
     let view = query(&mut app, &session, second);
     assert!(view.snapshot.nodes.iter().any(|n| {
-        n.properties
-            .contains_key(&"ui.resource_instance".parse().unwrap())
+        n.properties.contains_key("ui.resource_instance")
     }));
     let revision = view.project_revision;
     let saved = run(
@@ -412,8 +411,7 @@ fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_
             .unwrap();
     assert!(!reopened_ui.dirty);
     assert!(reopened_ui.snapshot.nodes.iter().any(|node| {
-        node.properties
-            .contains_key(&"ui.resource_instance".parse().unwrap())
+        node.properties.contains_key("ui.resource_instance")
     }));
 }
 #[test]

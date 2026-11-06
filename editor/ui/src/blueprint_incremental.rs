@@ -148,7 +148,7 @@ impl Guard {
         if blueprint_editor::function_library::is_context_request(request) {
             let value = request
                 .arguments
-                .get(&"blueprint.property_value".parse().unwrap())
+                .get("blueprint.property_value")
                 .ok_or_else(|| invalid("library context value missing"))?;
             self.context(blueprint_editor::function_library::parse_context_target(
                 value,
@@ -164,10 +164,7 @@ impl Guard {
         {
             return false;
         }
-        match request
-            .arguments
-            .get(&"blueprint.property_name".parse().unwrap())
-        {
+        match request.arguments.get("blueprint.property_name") {
             Some(cell_semantics::SemanticValue::Text(property))
                 if property == "blueprint.title" =>
             {

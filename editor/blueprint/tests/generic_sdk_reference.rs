@@ -351,7 +351,7 @@ fn author_field_snapshot(asset: db::AssetId, source: &ProjectAuthorDocument) -> 
             .unwrap();
         let record = row
             .properties
-            .remove(&"behavior.graph_record".parse().unwrap())
+            .remove("behavior.graph_record")
             .expect("unpruned exact graph record");
         assert_eq!(
             record.value,
@@ -368,7 +368,7 @@ fn author_field_snapshot(asset: db::AssetId, source: &ProjectAuthorDocument) -> 
         .unwrap();
     let record = row
         .properties
-        .remove(&"behavior.attachment_record".parse().unwrap())
+        .remove("behavior.attachment_record")
         .expect("unpruned exact attachment record");
     assert_eq!(
         record.value,

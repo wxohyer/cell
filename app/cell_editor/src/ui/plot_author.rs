@@ -186,7 +186,7 @@ impl CellEditor {
         }
         let property = node
             .properties
-            .get(&"ui.plot_function_catalog".parse().unwrap())
+            .get("ui.plot_function_catalog")
             .ok_or("来源没有完整函数目录")?;
         if property.mutable
             || serde_json::to_vec(&property.value)

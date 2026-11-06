@@ -25,11 +25,12 @@ impl Builder<'_> {
     pub(super) fn build_border_beam(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<BorderBeam, DeclarativeError> {
         validate(element, style)?;
         let config = parameters(element, style)?;
-        let child = self.build_element(only_child(element)?)?;
+        let child = self.build_element(only_child_in(element, children)?)?;
         let mut beam = BorderBeam::new(child);
         beam.set_config(config)
             .map_err(|error| build_error(element, format!("BorderBeam {error}")))?;
@@ -199,21 +200,28 @@ struct ConfigStyleState {
     owned: u16,
 }
 
+pub(super) fn style_fields(style: &ResolvedStyle) -> Result<BorderBeamConfig, DeclarativeError> {
+    let element = UiElement {
+        source_key: None,
+        tag: "BorderBeam".into(),
+        attributes: BTreeMap::new(),
+        children: Vec::new(),
+        text: String::new(),
+    };
+    parameters(&element, style)
+}
+
 /// 先准备完整合法配置，成功后原地替换，不重建内容或重置内容焦点。
 pub(super) fn adapter() -> WidgetStyleAdapter {
     WidgetStyleAdapter::stateful(|widget, style, _, previous| {
-        let element = UiElement {
-            source_key: None,
-            tag: "BorderBeam".into(),
-            attributes: BTreeMap::new(),
-            children: Vec::new(),
-            text: String::new(),
-        };
         let beam = widget
             .as_any()
             .downcast_ref::<BorderBeam>()
-            .ok_or_else(|| build_error(&element, "BorderBeam style target mismatch"))?;
-        let mut config = parameters(&element, style)?;
+            .ok_or_else(|| DeclarativeError::Build {
+                tag: "BorderBeam".into(),
+                message: "style target mismatch".into(),
+            })?;
+        let mut config = style_fields(style)?;
         let previous = previous.and_then(|state| state.downcast_ref::<ConfigStyleState>());
         let mut owned = previous.map_or(0, |state| state.owned);
         if let Some(previous) = previous {

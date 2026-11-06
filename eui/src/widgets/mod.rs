@@ -217,3 +217,5 @@ pub use widget::{
 pub use window::{Window, WindowEvent, WindowStyle};
 
 pub use tooltip::{Tooltip, TooltipPlacement, TooltipStyle, TooltipTrigger};
+
+pub(crate) use label::decimal_places as label_format_precision;

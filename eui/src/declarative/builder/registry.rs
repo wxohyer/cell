@@ -34,25 +34,73 @@ type Factory = dyn Fn(
     &UiElement,
     &ResolvedStyle,
 ) -> Result<WidgetRef, DeclarativeError>;
-type BuiltinFactory =
+pub(super) type BuiltinFactory =
     for<'a> fn(&mut Builder<'a>, &UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError>;
 
+pub(super) type BranchFactory = for<'a> fn(
+    &mut Builder<'a>,
+    &UiElement,
+    &[UiElement],
+    &ResolvedStyle,
+) -> Result<WidgetRef, DeclarativeError>;
+pub(super) type LeafFactory = fn(&UiElement, &ResolvedStyle) -> Result<WidgetRef, DeclarativeError>;
+pub(super) type AuthorValidator = fn(&UiElement) -> Result<(), DeclarativeError>;
+pub(super) type FieldValidator =
+    for<'a> fn(&Builder<'a>, &UiElement, &ResolvedStyle) -> Result<(), DeclarativeError>;
 /// 内置与应用自定义工厂的统一调用表示。
 #[derive(Clone)]
 pub(super) enum RegisteredFactory {
     Builtin(BuiltinFactory),
+    /// The factory consumes resolved node fields and borrows the original
+    /// child slice separately. Token formatting cannot copy descendants.
+    Branch(BranchFactory),
     Custom(Arc<Factory>),
+    FixedLeaf(LeafFactory),
 }
 
 /// 同一标签的工厂、声明合同、布局、绑定、样式和作者校验登记。
 #[derive(Clone)]
 pub(super) struct FactoryRegistration {
     pub(super) build: RegisteredFactory,
+    pub(super) local_build: Option<RegisteredFactory>,
+    pub(super) local_fields: Option<FieldValidator>,
+    pub(super) widget_bytes: u64,
+    pub(super) parser_allocation: ParserAllocation,
+    pub(super) leaf_upper: Option<fn(u64) -> Option<AuthoringValidationUpper>>,
     pub(super) descriptor: WidgetDescriptor,
     pub(super) binding: Option<WidgetBindingAdapter>,
     pub(super) style: Option<WidgetStyleAdapter>,
     pub(super) layout: WidgetLayoutDescriptor,
     pub(super) author_validator: Option<fn(&UiElement) -> Result<(), DeclarativeError>>,
+}
+
+/// A code-registered leaf parser has no build context or child tree. Its parsed
+/// configuration is a Copy value. Its constructor receives only that value.
+/// Implementations supply a bound for parser/constructor-owned allocations
+/// (including diagnostics) before either callback runs.
+pub trait AuthoringLeaf: Widget + Sized + 'static {
+    type Configuration: Copy;
+    fn parse(
+        attributes: &BTreeMap<String, String>,
+        text: &str,
+        style: &ResolvedStyle,
+    ) -> Result<Self::Configuration, DeclarativeError>;
+    fn from_configuration(configuration: Self::Configuration) -> Result<Self, DeclarativeError>;
+    fn factory_upper(input_text_bytes: u64) -> Option<AuthoringValidationUpper>;
+}
+
+/// Process-local dependency contract from the actual factory registration.
+/// `local` covers a shallow node's native parser and separately validated real
+/// outgoing edges. `widget_bytes` is its boxed, shallow native payload only.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct WidgetAuthoringContract {
+    pub local: bool,
+    /// XML token overrides need a full source view for this factory when it
+    /// has children. A caller-installed transform always requires that view.
+    pub subtree_on_attribute_override: bool,
+    pub layout: WidgetLayoutDescriptor,
+    pub child_policy: WidgetChildPolicy,
+    pub widget_bytes: u64,
 }
 
 /// 声明式控件接受的子节点数量与身份策略。
@@ -277,6 +325,7 @@ impl WidgetBindingAdapter {
 pub struct WidgetFactoryRegistry {
     pub(super) registrations: HashMap<String, FactoryRegistration>,
     pub(super) images: HashMap<String, DeclarativeImageResource>,
+    pub(super) catalog: Option<Arc<AuthoringCatalog>>,
 }
 
 /// 已由宿主提供的声明式图片句柄与尺寸，不读取资源文件。
@@ -292,6 +341,7 @@ impl Default for WidgetFactoryRegistry {
         let mut registry = Self {
             registrations: HashMap::new(),
             images: HashMap::new(),
+            catalog: None,
         };
         registry.register_builtins();
         registry
@@ -315,7 +365,65 @@ impl WidgetFactoryRegistry {
 
     /// 读取已登记图片资源的轻量描述；未知名称返回 None。
     pub fn image_resource(&self, name: &str) -> Option<DeclarativeImageResource> {
-        self.images.get(name).copied()
+        self.images
+            .get(name)
+            .or_else(|| self.catalog.as_ref()?.images.get(name))
+            .copied()
+    }
+
+    /// Registers one parser shared by full build and author validation.
+    /// Replacing its style adapter or pure validator retires the local route.
+    pub fn register_authoring_leaf<W: AuthoringLeaf>(
+        &mut self,
+        mut descriptor: WidgetDescriptor,
+        layout: WidgetLayoutDescriptor,
+    ) -> Result<(), DeclarativeError> {
+        descriptor.builtin = false;
+        self.validate_custom_descriptor(&descriptor, false)?;
+        if descriptor.child_policy != WidgetChildPolicy::None
+            || layout.child_topology != LayoutChildTopology::Widgets
+        {
+            return Err(DeclarativeError::InvalidWidgetDescriptor {
+                tag: descriptor.tag,
+                message: "authoring leaf must have no children".into(),
+            });
+        }
+        let build = RegisteredFactory::FixedLeaf(|element, style| {
+            W::parse(&element.attributes, &element.text, style)
+                .and_then(W::from_configuration)
+                .map(|widget| Box::new(widget) as WidgetRef)
+        });
+        self.registrations.insert(
+            descriptor.tag.clone(),
+            FactoryRegistration {
+                build: build.clone(),
+                local_build: Some(build),
+                local_fields: None,
+                widget_bytes: std::mem::size_of::<W>() as u64,
+                parser_allocation: ParserAllocation::Opaque,
+                leaf_upper: Some(W::factory_upper),
+                descriptor,
+                layout,
+                style: None,
+                binding: None,
+                author_validator: Some(|element| {
+                    W::parse(
+                        &element.attributes,
+                        &element.text,
+                        &ResolvedStyle::default(),
+                    )
+                    .map(|_| ())
+                }),
+            },
+        );
+        Ok(())
+    }
+
+    /// Extra factory-owned bytes supplied by a constrained extension, excluding
+    /// its box and generic style/binding/metadata costs. Other callbacks confer
+    /// no bound through this route.
+    pub fn authoring_leaf_allocation_upper(&self, tag: &str, input_text_bytes: u64) -> Option<u64> {
+        Some((self.factory_cost(tag)?.leaf?)(input_text_bytes)?.staged_bytes)
     }
 
     /// 注册无绑定的自定义叶子工厂；重复标签或空标签在插入前拒绝。
@@ -352,6 +460,11 @@ impl WidgetFactoryRegistry {
             FactoryRegistration {
                 style: None,
                 build: RegisteredFactory::Custom(Arc::new(factory)),
+                local_build: None,
+                local_fields: None,
+                widget_bytes: 0,
+                parser_allocation: ParserAllocation::Opaque,
+                leaf_upper: None,
                 descriptor,
                 binding: None,
                 layout: WidgetLayoutDescriptor::default(),
@@ -382,6 +495,11 @@ impl WidgetFactoryRegistry {
             FactoryRegistration {
                 style: None,
                 build: RegisteredFactory::Custom(Arc::new(factory)),
+                local_build: None,
+                local_fields: None,
+                widget_bytes: 0,
+                parser_allocation: ParserAllocation::Opaque,
+                leaf_upper: None,
                 descriptor,
                 binding: Some(binding),
                 layout: WidgetLayoutDescriptor::default(),
@@ -448,6 +566,11 @@ impl WidgetFactoryRegistry {
             FactoryRegistration {
                 style: None,
                 build: RegisteredFactory::Custom(Arc::new(factory)),
+                local_build: None,
+                local_fields: None,
+                widget_bytes: 0,
+                parser_allocation: ParserAllocation::Opaque,
+                leaf_upper: None,
                 descriptor,
                 binding,
                 layout: WidgetLayoutDescriptor::default(),
@@ -468,12 +591,16 @@ impl WidgetFactoryRegistry {
             .get_mut(tag)
             .ok_or_else(|| Self::unavailable_widget_error(tag))?;
         registration.style = Some(adapter);
+        // The new callback can inspect arbitrary widget state.
+        registration.local_build = None;
+        registration.local_fields = None;
+        registration.leaf_upper = None;
         Ok(())
     }
 
     /// 查询标签是否由内置或自定义工厂注册。
     pub fn contains(&self, tag: &str) -> bool {
-        self.registrations.contains_key(tag)
+        self.descriptor_ref(tag).is_some()
     }
 
     /// 查询可选内置标签所需的功能，不论本次构建是否已经启用。
@@ -533,26 +660,34 @@ impl WidgetFactoryRegistry {
             });
         }
         entry.author_validator = Some(validate);
+        entry.local_build = None;
+        entry.local_fields = None;
+        entry.leaf_upper = None;
         Ok(())
     }
 
     /// 判断标签是否有内置或显式注册的纯作者合同；可运行工厂本身不授予此资格。
     pub fn supports_authoring(&self, tag: &str) -> bool {
+        self.descriptor_ref(tag)
+            .is_some_and(|d| d.builtin || self.author_validator(tag).is_some())
+    }
+
+    fn author_validator(&self, tag: &str) -> Option<AuthorValidator> {
         self.registrations
             .get(tag)
-            .is_some_and(|entry| entry.descriptor.builtin || entry.author_validator.is_some())
+            .and_then(|e| e.author_validator)
+            .or_else(|| self.catalog_entry(tag)?.author_validator)
     }
 
     /// 执行自定义纯属性校验；内置控件沿用 EUI 校验器。
     pub fn validate_author_properties(&self, element: &UiElement) -> Result<(), DeclarativeError> {
-        let entry = self
-            .registrations
-            .get(&element.tag)
+        let descriptor = self
+            .descriptor_ref(&element.tag)
             .ok_or_else(|| Self::unavailable_widget_error(&element.tag))?;
-        if let Some(validate) = entry.author_validator {
+        if let Some(validate) = self.author_validator(&element.tag) {
             return validate(element);
         }
-        if entry.descriptor.builtin {
+        if descriptor.builtin {
             if element.tag == "ContextMenu" {
                 builtins::validate_context_menu_properties(element)?;
                 self.validate_author_style(element, &ResolvedStyle::default())?;
@@ -659,16 +794,35 @@ impl WidgetFactoryRegistry {
 
     /// 查询指定已注册标签的完整声明式合同。
     pub fn descriptor(&self, tag: &str) -> Option<WidgetDescriptor> {
+        self.descriptor_ref(tag).cloned()
+    }
+
+    pub fn descriptor_ref(&self, tag: &str) -> Option<&WidgetDescriptor> {
         self.registrations
             .get(tag)
-            .map(|entry| entry.descriptor.clone())
+            .map(|entry| &entry.descriptor)
+            .or_else(|| self.catalog_entry(tag).map(|e| &e.descriptor))
+    }
+
+    pub fn authoring_contract(&self, tag: &str) -> Option<WidgetAuthoringContract> {
+        self.registrations
+            .get(tag)
+            .map(FactoryRegistration::contract)
+            .or_else(|| self.catalog_entry(tag).map(|e| e.contract))
     }
 
     /// 借用当前注册项检查原生工厂身份，不克隆描述、不构建控件或分配查询结果。
     /// wire节点的Builtin分类不替代此判断，自定义组合工厂仍返回false。
     pub fn is_builtin(&self, tag: &str) -> bool {
+        if let Some(entry) = self.catalog_entry(tag) {
+            return entry.descriptor.builtin && entry.full_code_is_builtin();
+        }
         self.registrations.get(tag).is_some_and(|entry| {
-            entry.descriptor.builtin && matches!(&entry.build, RegisteredFactory::Builtin(_))
+            entry.descriptor.builtin
+                && matches!(
+                    &entry.build,
+                    RegisteredFactory::Builtin(_) | RegisteredFactory::Branch(_)
+                )
         })
     }
 
@@ -691,7 +845,7 @@ impl WidgetFactoryRegistry {
                     .checked_add(32)
             }
         }
-        let d = &self.registrations.get(tag)?.descriptor;
+        let d = self.descriptor_ref(tag)?;
         let mut bytes = text(&d.tag)?;
         bytes = bytes
             .checked_add(vector::<BindingProperty>(d.binding_properties.len())?)?
@@ -786,32 +940,31 @@ impl WidgetFactoryRegistry {
     /// 无需构建控件即可查询其原地更新支持的样式字段。
     /// 内置控件与校验器共用允许列表，自定义工厂提供自己的描述合同。
     pub fn supported_style_fields(&self, tag: &str) -> Option<Vec<String>> {
-        self.registrations.get(tag).map(|entry| {
-            if entry.descriptor.builtin {
+        self.descriptor_ref(tag).map(|descriptor| {
+            if descriptor.builtin {
                 styles::supported_fields(tag)
                     .iter()
                     .map(|field| (*field).to_owned())
                     .collect()
             } else {
-                entry.descriptor.style_properties.clone()
+                descriptor.style_properties.clone()
             }
         })
     }
 
     /// 按稳定标签顺序返回全部注册描述。
     pub fn descriptors(&self) -> Vec<WidgetDescriptor> {
-        let mut descriptors = self
-            .registrations
-            .values()
-            .map(|entry| entry.descriptor.clone())
-            .collect::<Vec<_>>();
+        let mut descriptors = self.iter_descriptors().cloned().collect::<Vec<_>>();
         descriptors.sort_by(|left, right| left.tag.cmp(&right.tag));
         descriptors
     }
 
     /// 不实例化控件，直接查询已注册布局合同。
     pub fn layout_descriptor(&self, tag: &str) -> Option<&WidgetLayoutDescriptor> {
-        self.registrations.get(tag).map(|entry| &entry.layout)
+        self.registrations
+            .get(tag)
+            .map(|entry| &entry.layout)
+            .or_else(|| self.catalog_entry(tag).map(|e| &e.layout))
     }
 
     /// 登记自定义工厂必须遵守的布局合同；内置合同与实现同步维护，此入口不允许修改。
@@ -831,6 +984,9 @@ impl WidgetFactoryRegistry {
             });
         }
         entry.layout = descriptor;
+        entry.local_build = None;
+        entry.local_fields = None;
+        entry.leaf_upper = None;
         Ok(())
     }
 
@@ -845,9 +1001,16 @@ impl WidgetFactoryRegistry {
             .collect()
     }
 
-    /// 克隆同一注册项的工厂、描述和适配器，避免构建期间长期借用注册表。
-    pub(super) fn registration(&self, tag: &str) -> Option<FactoryRegistration> {
-        self.registrations.get(tag).cloned()
+    /// Iterates borrowed descriptors without imposing UI palette order.
+    pub fn iter_descriptors(&self) -> impl Iterator<Item = &WidgetDescriptor> {
+        self.registrations
+            .values()
+            .map(|registration| &registration.descriptor)
+            .chain(
+                self.catalog
+                    .iter()
+                    .flat_map(|c| c.entries.values().map(|e| &e.descriptor)),
+            )
     }
 
     /// 只读检查非空唯一标签、默认绑定成员关系及适配器一致性；不调用工厂。
@@ -890,15 +1053,68 @@ impl WidgetFactoryRegistry {
         &mut self,
         descriptor: WidgetDescriptor,
         binding: Option<WidgetBindingAdapter>,
-        build: BuiltinFactory,
+        build: RegisteredFactory,
+        widget_bytes: u64,
+        parser_allocation: ParserAllocation,
     ) {
+        let layout = builtin_layout_descriptor(&descriptor);
+        // These constructors parse their own fields before attaching the children.
+        // Edge parsing is independently checked with the actual projected child.
+        let local_build: Option<RegisteredFactory> =
+            match (descriptor.child_policy, layout.child_slot) {
+                (WidgetChildPolicy::None, _)
+                | (
+                    _,
+                    SlotParentKind::Anchor
+                    | SlotParentKind::Overlay
+                    | SlotParentKind::HorizontalLinear
+                    | SlotParentKind::VerticalLinear
+                    | SlotParentKind::Grid
+                    | SlotParentKind::Wrap
+                    | SlotParentKind::Dock,
+                ) => Some(build.clone()),
+                _ if descriptor.tag == "Visibility" => {
+                    Some(RegisteredFactory::Builtin(|builder, element, _| {
+                        Ok(Box::new(builder.visibility_fields(element)?))
+                    }))
+                }
+                _ if descriptor.tag == "ScrollView" => {
+                    Some(RegisteredFactory::Builtin(|builder, element, style| {
+                        Ok(Box::new(builder.scroll_fields(element, style)?))
+                    }))
+                }
+                _ if matches!(descriptor.tag.as_str(), "SizeBox" | "Canvas") => Some(build.clone()),
+                _ => None,
+            };
         self.registrations.insert(
             descriptor.tag.clone(),
             FactoryRegistration {
                 style: styles::adapter(&descriptor.tag),
-                layout: builtin_layout_descriptor(&descriptor),
+                layout,
+                local_build,
+                local_fields: match descriptor.tag.as_str() {
+                    "Frame" | "FrameContainer" => Some(|builder, element, style| {
+                        let _mount = builder.frame_fields(element, style)?;
+                        if element.tag == "Frame" && !style.sources().is_empty() {
+                            frame_style::initial_style_fields(style)?;
+                        }
+                        Ok(())
+                    }),
+                    #[cfg(feature = "border-beam")]
+                    "BorderBeam" => Some(|_, element, style| {
+                        border_beam::validate(element, style)?;
+                        if !style.sources().is_empty() {
+                            border_beam::style_fields(style)?;
+                        }
+                        Ok(())
+                    }),
+                    _ => None,
+                },
+                widget_bytes,
+                parser_allocation,
+                leaf_upper: None,
                 author_validator: None,
-                build: RegisteredFactory::Builtin(build),
+                build,
                 descriptor,
                 binding,
             },
@@ -922,12 +1138,38 @@ impl WidgetFactoryRegistry {
             KeyedMultiple, Multiple, None as NoChildren, OptionalSingle, Single,
         };
 
+        fn native_size<W: Widget>(
+            _: for<'a> fn(
+                &mut Builder<'a>,
+                &UiElement,
+                &[UiElement],
+                &ResolvedStyle,
+            ) -> Result<W, DeclarativeError>,
+        ) -> u64 {
+            std::mem::size_of::<W>() as u64
+        }
+
         macro_rules! builtin {
-            ($tag:literal, $binding:expr, $adapter:expr, $method:ident, $properties:expr, $actions:expr, $children:expr) => {
+            ($tag:literal, $binding:expr, $adapter:expr, $method:ident, $properties:expr, $actions:expr, $children:expr $(, $allocation:ident)?) => {
                 self.add_builtin(
                     builtin_descriptor($tag, $binding, $properties, $actions, $children),
                     $adapter,
-                    |builder, element, style| Ok(Box::new(builder.$method(element, style)?)),
+                    RegisteredFactory::Builtin(|builder, element, style| Ok(Box::new(builder.$method(element, style)?))),
+                    native_size(|builder, element, _, style| builder.$method(element, style)),
+                    builtin!(@allocation $($allocation)?),
+                );
+            };
+            (@allocation) => {ParserAllocation::Opaque};
+            (@allocation $kind:ident) => {ParserAllocation::$kind};
+        }
+        macro_rules! branch {
+            ($tag:literal, $binding:expr, $adapter:expr, $method:ident, $properties:expr, $actions:expr, $children:expr $(, $allocation:ident)?) => {
+                self.add_builtin(
+                    builtin_descriptor($tag, $binding, $properties, $actions, $children),
+                    $adapter,
+                    RegisteredFactory::Branch(|builder, element, children, style| Ok(Box::new(builder.$method(element, children, style)?))),
+                    native_size(|builder, element, children, style| builder.$method(element, children, style)),
+                    builtin!(@allocation $($allocation)?),
                 );
             };
         }
@@ -935,14 +1177,15 @@ impl WidgetFactoryRegistry {
         let flow_properties = &["padding", "spacing", "row", "column", "size"];
         let single_child_properties = &["width", "height", "padding", "count", "status", "text"];
         #[cfg(feature = "border-beam")]
-        builtin!(
+        branch!(
             "BorderBeam",
             None,
             None,
             build_border_beam,
             border_beam::FIELDS,
             &[],
-            Single
+            Single,
+            Beam
         );
         #[cfg(feature = "date-picker")]
         let date_picker_properties = &[
@@ -968,7 +1211,7 @@ impl WidgetFactoryRegistry {
             "bind",
         ];
 
-        builtin!(
+        branch!(
             "ApplicationLayerHost",
             None,
             None,
@@ -978,35 +1221,38 @@ impl WidgetFactoryRegistry {
             Multiple
         );
 
-        builtin!(
+        branch!(
             "Visibility",
             None,
             None,
             build_visibility,
             &["state"],
             &[],
-            Single
+            Single,
+            LayoutFields
         );
-        builtin!(
+        branch!(
             "AnchorPanel",
             None,
             None,
             build_anchor_panel,
             &["padding"],
             &[],
-            Multiple
+            Multiple,
+            LayoutFields
         );
-        builtin!(
+        branch!(
             "OverlayPanel",
             None,
             None,
             build_overlay_panel,
             &["padding"],
             &[],
-            Multiple
+            Multiple,
+            LayoutFields
         );
 
-        builtin!(
+        branch!(
             "Panel",
             None,
             None,
@@ -1015,14 +1261,15 @@ impl WidgetFactoryRegistry {
             &[],
             Multiple
         );
-        builtin!(
+        branch!(
             "DockPanel",
             None,
             None,
             build_dock,
             flow_properties,
             &[],
-            Multiple
+            Multiple,
+            LayoutFields
         );
         builtin!(
             "Splitter",
@@ -1047,43 +1294,47 @@ impl WidgetFactoryRegistry {
             ],
             Multiple
         );
-        builtin!(
+        branch!(
             "VBox",
             None,
             None,
             build_vbox,
             flow_properties,
             &[],
-            Multiple
+            Multiple,
+            LayoutFields
         );
-        builtin!(
+        branch!(
             "HBox",
             None,
             None,
             build_hbox,
             flow_properties,
             &[],
-            Multiple
+            Multiple,
+            LayoutFields
         );
-        builtin!(
+        branch!(
             "WrapBox",
             None,
             None,
             build_wrap_box,
             &["padding", "spacing", "gap"],
             &[],
-            Multiple
+            Multiple,
+            LayoutFields
         );
-        builtin!(
+        branch!(
             "GridPanel",
             None,
             None,
             build_grid,
             &["padding", "spacing", "gap", "cell-size", "row", "column"],
             &[],
-            Multiple
+            Multiple,
+            LayoutFields
         );
-        builtin!(
+        branch!(
             "UniformGridPanel",
             None,
             None,
@@ -1098,44 +1349,52 @@ impl WidgetFactoryRegistry {
                 "columns"
             ],
             &[],
-            Multiple
+            Multiple,
+            LayoutFields
         );
-        builtin!(
+        branch!(
             "SizeBox",
             None,
             None,
             build_size_box,
             single_child_properties,
             &[],
-            OptionalSingle
+            OptionalSingle,
+            LayoutFields
         );
-        builtin!(
+        branch!(
             "Frame",
             None,
             None,
             build_frame,
             single_child_properties,
             &[],
-            Single
+            Single,
+            LayoutFields
         );
-        builtin!(
+        branch!(
             "FrameContainer",
             None,
             None,
             build_frame,
             single_child_properties,
             &[],
-            Single
+            Single,
+            LayoutFields
         );
         #[cfg(feature = "retainer")]
         for tag in ["Retainer", "RetainerPanel"] {
             self.add_builtin(
                 builtin_descriptor(tag, None, single_child_properties, &[], Single),
                 None,
-                |builder, element, _| Ok(Box::new(builder.build_retainer(element)?)),
+                RegisteredFactory::Builtin(|builder, element, _| {
+                    Ok(Box::new(builder.build_retainer(element)?))
+                }),
+                native_size(|builder, element, _, _| builder.build_retainer(element)),
+                ParserAllocation::Opaque,
             );
         }
-        builtin!(
+        branch!(
             "ScrollView",
             None,
             None,
@@ -1147,16 +1406,18 @@ impl WidgetFactoryRegistry {
                 "background"
             ],
             &[],
-            Single
+            Single,
+            LayoutFields
         );
-        builtin!(
+        branch!(
             "Canvas",
             None,
             None,
             build_canvas,
             single_child_properties,
             &[],
-            OptionalSingle
+            OptionalSingle,
+            LayoutFields
         );
         builtin!(
             "Button",
@@ -1181,7 +1442,8 @@ impl WidgetFactoryRegistry {
                 "semantics-label"
             ],
             &[Activated],
-            NoChildren
+            NoChildren,
+            TextFields
         );
         builtin!(
             "Checkbox",
@@ -1190,7 +1452,8 @@ impl WidgetFactoryRegistry {
             build_checkbox,
             &["text", "checked", "indeterminate", "disabled", "bind"],
             &[ValueChanged],
-            NoChildren
+            NoChildren,
+            TextFields
         );
         builtin!(
             "RadioButton",
@@ -1285,7 +1548,8 @@ impl WidgetFactoryRegistry {
             build_label,
             &["text"],
             &[],
-            NoChildren
+            NoChildren,
+            NumberFormat
         );
         builtin!(
             "Text",
@@ -1304,7 +1568,8 @@ impl WidgetFactoryRegistry {
             build_math_formula,
             &["text", "math-style", "semantics-label", "bind"],
             &[],
-            NoChildren
+            NoChildren,
+            Formula
         );
         let mut typography_descriptor = builtin_descriptor(
             "Typography",
@@ -1364,7 +1629,11 @@ impl WidgetFactoryRegistry {
         self.add_builtin(
             typography_descriptor,
             Some(typography_binding()),
-            |builder, element, style| Ok(Box::new(builder.build_typography(element, style)?)),
+            RegisteredFactory::Builtin(|builder, element, style| {
+                Ok(Box::new(builder.build_typography(element, style)?))
+            }),
+            native_size(|builder, element, _, style| builder.build_typography(element, style)),
+            ParserAllocation::TextFields,
         );
         builtin!(
             "Icon",
@@ -1440,7 +1709,8 @@ impl WidgetFactoryRegistry {
                 "animate",
             ],
             &[],
-            NoChildren
+            NoChildren,
+            TextFields
         );
         builtin!(
             "InputNumber",
@@ -1469,7 +1739,8 @@ impl WidgetFactoryRegistry {
                 EditConfirmed,
                 EditCancelled
             ],
-            NoChildren
+            NoChildren,
+            NumberFormat
         );
         builtin!(
             "TextInput",
@@ -1502,7 +1773,8 @@ impl WidgetFactoryRegistry {
                 "bind"
             ],
             &[ValueChanged, Submitted, Cleared],
-            NoChildren
+            NoChildren,
+            TextFields
         );
         builtin!(
             "AutoComplete",
@@ -1553,7 +1825,8 @@ impl WidgetFactoryRegistry {
                 "bind"
             ],
             &[Opened, Closed, ValueChanged, Cleared],
-            NoChildren
+            NoChildren,
+            Time
         );
         #[cfg(feature = "date-picker")]
         builtin!(
@@ -1610,7 +1883,8 @@ impl WidgetFactoryRegistry {
                 EditConfirmed,
                 EditCancelled
             ],
-            NoChildren
+            NoChildren,
+            Palette
         );
         builtin!(
             "Message",
@@ -1792,9 +2066,15 @@ impl WidgetFactoryRegistry {
             );
             descriptor.style_properties.sort();
             descriptor.style_properties.dedup();
-            self.add_builtin(descriptor, None, |builder, element, style| {
-                Ok(Box::new(builder.build_inspector(element, style)?))
-            });
+            self.add_builtin(
+                descriptor,
+                None,
+                RegisteredFactory::Builtin(|builder, element, style| {
+                    Ok(Box::new(builder.build_inspector(element, style)?))
+                }),
+                native_size(|builder, element, _, style| builder.build_inspector(element, style)),
+                ParserAllocation::Opaque,
+            );
         }
         let mut breadcrumb = builtin_descriptor(
             "Breadcrumb",
@@ -1807,9 +2087,15 @@ impl WidgetFactoryRegistry {
             .iter()
             .map(|field| (*field).to_owned())
             .collect();
-        self.add_builtin(breadcrumb, None, |builder, element, style| {
-            Ok(Box::new(builder.build_breadcrumb(element, style)?))
-        });
+        self.add_builtin(
+            breadcrumb,
+            None,
+            RegisteredFactory::Builtin(|builder, element, style| {
+                Ok(Box::new(builder.build_breadcrumb(element, style)?))
+            }),
+            native_size(|builder, element, _, style| builder.build_breadcrumb(element, style)),
+            ParserAllocation::Opaque,
+        );
         builtin!(
             "TabView",
             None,
@@ -1871,7 +2157,8 @@ impl WidgetFactoryRegistry {
                 Completed,
                 ValueChanged
             ],
-            NoChildren
+            NoChildren,
+            Marks
         );
         builtin!(
             "Switch",
@@ -1892,7 +2179,8 @@ impl WidgetFactoryRegistry {
                 "semantics-label"
             ],
             &[ValueChanged],
-            NoChildren
+            NoChildren,
+            TextFields
         );
     }
 }

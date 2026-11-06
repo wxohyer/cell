@@ -314,3 +314,54 @@ fn raw_shapes_keep_overwritten_clones_tokens_and_native_maps_separate_from_work(
     );
     assert!(sheet.authoring_resolve_shape(&extra).is_ok());
 }
+
+#[test]
+fn prospective_and_parsed_selection_match_real_cascade_including_generated_heads() {
+    let rules = [
+        " L/* join */Abel#entry,Visibility { color: #112233; }",
+        "#/* joined */entry.card.card, .数学 { color: #112233; }",
+        "LEFT,Top,Visibility { color: #112233; }",
+        "* { color: #112233; }",
+        "totally-different { color: #112233; }",
+    ];
+    for source in rules {
+        let parsed = StyleSheet::parse(source);
+        for (tag, id, classes) in [
+            ("Label", "entry", " other\tcard "),
+            ("Left", "", ""),
+            ("Visibility", "", ""),
+            ("Label", "no-match", "数学"),
+        ] {
+            let raw = StyleSheet::authoring_source_may_match_fields(source, tag, id, classes);
+            let Ok(sheet) = &parsed else {
+                assert!(raw.is_err());
+                continue;
+            };
+            let mut element = super::UiElement {
+                tag: tag.into(),
+                attributes: Default::default(),
+                text: String::new(),
+                children: Vec::new(),
+                source_key: None,
+            };
+            if !id.is_empty() {
+                element.attributes.insert("id".into(), id.into());
+            }
+            if !classes.is_empty() {
+                element.attributes.insert("class".into(), classes.into());
+            }
+            let selected = sheet.resolve(&element).unwrap().get("color").is_some();
+            assert_eq!(raw.unwrap(), selected);
+            assert_eq!(sheet.authoring_may_match_fields(tag, id, classes), selected);
+        }
+    }
+    assert!(
+        StyleSheet::authoring_source_may_match_fields(
+            "* {x:1} .broken {no-colon}",
+            "Label",
+            "",
+            ""
+        )
+        .is_err()
+    );
+}

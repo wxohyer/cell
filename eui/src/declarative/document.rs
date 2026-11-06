@@ -17,6 +17,9 @@ pub enum DeclarativeError {
     Xml(String),
     #[error("invalid UI CSS: {0}")]
     Css(String),
+    /// A pre-admission numeric visitor does not allocate a copy of bad input.
+    #[error("invalid UI CSS: {0}")]
+    CssQuote(&'static str),
     #[error("cannot build <{tag}>: {message}")]
     Build { tag: String, message: String },
     #[error("duplicate widget id '{0}'")]

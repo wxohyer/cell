@@ -73,14 +73,24 @@ impl Label {
     /// 设置数字显示格式，支持十进制模式（`0.00`、`#.##`、`%.2f`、`{:.2}`）；
     /// 非数字标签文本保持原样。
     pub fn set_format(&mut self, format: impl Into<String>) {
+        let _ = self.try_set_format(format);
+    }
+
+    /// The pinned Rust formatter accepts a u16 precision. Reject an invalid
+    /// declaration before changing the stored format or formatting numeric text.
+    pub fn try_set_format(&mut self, format: impl Into<String>) -> Result<(), &'static str> {
         let format = format.into();
         let format = format.trim();
+        if decimal_places(format).is_some_and(|n| n > u16::MAX as usize) {
+            return Err("Label format precision exceeds 65535 digits");
+        }
         self.format = (!format.is_empty()).then(|| format.to_owned());
         let current = std::mem::take(&mut self.text);
         self.text = self.format_text(current);
         self.update_text_origin();
         self.dirty = true;
         self.layout_dirty = true;
+        Ok(())
     }
 
     /// 返回当前格式配置。
@@ -172,16 +182,14 @@ impl Label {
     }
 }
 
-fn decimal_places(format: &str) -> Option<usize> {
+pub(crate) fn decimal_places(format: &str) -> Option<usize> {
     if let Some(percent) = format.rfind('%')
         && let Some(dot) = format[percent..].find('.')
     {
-        let digits: String = format[percent + dot + 1..]
-            .chars()
-            .take_while(|ch| ch.is_ascii_digit())
-            .collect();
-        if !digits.is_empty() {
-            return digits.parse().ok();
+        let tail = &format[percent + dot + 1..];
+        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+        if digits > 0 {
+            return tail[..digits].parse().ok();
         }
     }
     let dot = format.rfind('.')?;

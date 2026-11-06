@@ -68,6 +68,13 @@ use super::{
     StyleSource, UiDocument, UiElement, WidgetStyleAdapter,
 };
 
+mod author_catalog;
+mod author_validation;
+pub use author_catalog::AuthoringCatalog;
+mod authoring_cost;
+pub use author_validation::AuthoringParentLayout;
+use authoring_cost::ParserAllocation;
+pub use authoring_cost::{AuthoringInputShape, AuthoringValidationUpper};
 mod bindings;
 #[cfg(feature = "border-beam")]
 mod border_beam;
@@ -110,9 +117,10 @@ fn override_widget_attribute(
     }
 }
 pub use registry::{
-    DeclarativeImageResource, LayoutChildTopology, LayoutUnit, SlotFieldDescriptor, SlotFieldType,
-    SlotParentKind, WidgetBindingAdapter, WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor,
-    WidgetFactoryRegistry, WidgetLayoutCapability, WidgetLayoutDescriptor,
+    AuthoringLeaf, DeclarativeImageResource, LayoutChildTopology, LayoutUnit, SlotFieldDescriptor,
+    SlotFieldType, SlotParentKind, WidgetAuthoringContract, WidgetBindingAdapter,
+    WidgetBuildContext, WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry,
+    WidgetLayoutCapability, WidgetLayoutDescriptor,
 };
 
 /// 绑定目标字段的类型，约束模型值如何投影到控件。
@@ -613,22 +621,7 @@ impl UiDocument {
         theme: &'a Theme,
         transform: Option<&'a mut WidgetTransform<'a>>,
     ) -> Result<BuildOutput, DeclarativeError> {
-        let mut builder = Builder {
-            transform,
-            styles,
-            factories,
-            theme,
-            ids: HashMap::new(),
-            source_widgets: HashMap::new(),
-            attachment_widgets: HashMap::new(),
-            source_keys: SourceKeys::default(),
-            bindings: Vec::new(),
-            binding_adapters: HashMap::new(),
-            style_bindings: HashMap::new(),
-            slot_style_bindings: HashMap::new(),
-            style_diagnostics: Vec::new(),
-            commands: CommandMap::default(),
-        };
+        let mut builder = Builder::new(styles, factories, theme, transform);
         let source_root = builder.source_keys.prepare(&self.root)?;
         let resolved_root = builder.resolve_layout_attributes(&source_root)?;
         if resolved_root
@@ -787,17 +780,43 @@ impl SourceKeys {
     }
 }
 
+impl<'a> Builder<'a> {
+    fn new(
+        styles: &'a StyleSheet,
+        factories: &'a WidgetFactoryRegistry,
+        theme: &'a Theme,
+        transform: Option<&'a mut WidgetTransform<'a>>,
+    ) -> Self {
+        Self {
+            transform,
+            styles,
+            factories,
+            theme,
+            ids: HashMap::new(),
+            source_widgets: HashMap::new(),
+            attachment_widgets: HashMap::new(),
+            source_keys: SourceKeys::default(),
+            bindings: Vec::new(),
+            binding_adapters: HashMap::new(),
+            style_bindings: HashMap::new(),
+            slot_style_bindings: HashMap::new(),
+            style_diagnostics: Vec::new(),
+            commands: CommandMap::default(),
+        }
+    }
+}
+
 impl Builder<'_> {
     /// 先解析父节点拥有的 Slot 字段，再让子工厂消费自己的属性。
     fn resolve_layout_attributes<'e>(
         &self,
         element: &'e UiElement,
     ) -> Result<std::borrow::Cow<'e, UiElement>, DeclarativeError> {
-        let (mut resolved, _, _) = layout_validation::resolve_layout(
+        let (resolved, _, _) = layout_validation::resolve_layout(
             element,
             self.styles,
             self.theme,
-            self.factories.descriptor(&element.tag).as_ref(),
+            self.factories.descriptor_ref(&element.tag),
         )?;
         if resolved.attributes == element.attributes
             && resolved.tag == element.tag
@@ -805,101 +824,64 @@ impl Builder<'_> {
         {
             return Ok(std::borrow::Cow::Borrowed(element));
         }
-        resolved.children = element.children.clone();
-        resolved.text = element.text.clone();
+        // Slot parsers consume only resolved attributes. Never copy a descendant
+        // merely because an incoming edge uses a CSS value.
         Ok(std::borrow::Cow::Owned(resolved))
     }
 
     /// 按 CSS、XML 覆盖、工厂、样式适配、元数据与变换的顺序构建单个源控件。
     /// 绑定仍指向原控件；变换结果必须恰好保留一次原身份，外层只承接父 Slot。
     fn build_element(&mut self, element: &UiElement) -> Result<WidgetRef, DeclarativeError> {
+        let registration = self
+            .factories
+            .local_registration(&element.tag)
+            .ok_or_else(|| WidgetFactoryRegistry::unavailable_widget_error(&element.tag))?;
+        let registration = registration.as_ref();
+        self.build_registered(
+            element,
+            element.children.len(),
+            registration,
+            &registration.build,
+        )
+    }
+
+    fn build_registered(
+        &mut self,
+        element: &UiElement,
+        child_count: usize,
+        registration: &FactoryRegistration,
+        factory: &RegisteredFactory,
+    ) -> Result<WidgetRef, DeclarativeError> {
         let source_key = match element.source_key {
             Some(key) => key,
             None => self.source_keys.allocate()?,
         };
-        // 先解析 CSS，再按标签选择内置构造器或应用注册的自定义工厂。
-        let mut style = self.styles.resolve_with_theme(element, self.theme)?;
-        let registration = self
-            .factories
-            .registration(&element.tag)
-            .ok_or_else(|| WidgetFactoryRegistry::unavailable_widget_error(&element.tag))?;
-        validate_child_count(element, registration.descriptor.child_policy)?;
-        if !matches!(
-            element.tag.as_str(),
-            "AnchorPanel"
-                | "OverlayPanel"
-                | "HBox"
-                | "VBox"
-                | "GridPanel"
-                | "UniformGridPanel"
-                | "DockPanel"
-                | "WrapBox"
-        ) {
-            for child in &element.children {
-                let resolved = self.resolve_layout_attributes(child)?;
-                if resolved
-                    .attributes
-                    .keys()
-                    .any(|name| name.starts_with("slot-"))
+        let children = &element.children;
+        let (resolved, style, binding_sources) =
+            self.factory_inputs(element, child_count, registration)?;
+        let element = resolved.as_ref();
+        let mut widget = match factory {
+            RegisteredFactory::Builtin(build) => build(self, element, &style)?,
+            RegisteredFactory::Branch(build) => build(self, element, children, &style)?,
+            RegisteredFactory::Custom(build) => build(self, element, &style)?,
+            RegisteredFactory::FixedLeaf(build) => {
+                let widget = build(element, &style)?;
+                let capability = match widget.layout_support() {
+                    crate::LayoutSupport::Slot => WidgetLayoutCapability::Slot,
+                    crate::LayoutSupport::LegacyIntrinsic => {
+                        WidgetLayoutCapability::LegacyIntrinsic
+                    }
+                };
+                if registration.layout.capability != capability
+                    || registration.layout.participation != Some(widget.layout_participation())
                 {
                     return Err(build_error(
-                        child,
-                        format!("parent <{}> does not support Slot attributes", element.tag),
+                        element,
+                        "leaf layout differs from registered contract",
                     ));
                 }
+                widget
             }
-        }
-
-        let mut resolved_element = std::borrow::Cow::Borrowed(element);
-        for (name, value) in &element.attributes {
-            if registration.descriptor.style_properties.contains(name)
-                || (registration.descriptor.builtin
-                    && styles::supported_fields(&element.tag).contains(&name.as_str()))
-                || style.sources().contains_key(name)
-            {
-                override_widget_attribute(&mut style, &element.tag, name, value, self.theme)?;
-                if let Some(resolved) = style.get(name)
-                    && resolved != value
-                {
-                    resolved_element
-                        .to_mut()
-                        .attributes
-                        .insert(name.clone(), resolved.to_owned());
-                }
-            }
-        }
-        let element = &resolved_element;
-        let mut binding_sources = style.sources().clone();
-        binding_sources.retain(|field, _| !field.starts_with("slot-"));
-        for (field, source) in style.sources() {
-            if field.starts_with("slot-") {
-                continue;
-            }
-            if !matches!(source, StyleSource::ThemeToken(_)) {
-                continue;
-            }
-            let supported = if registration.descriptor.builtin {
-                styles::supported_fields(&element.tag).contains(&field.as_str())
-            } else {
-                registration.descriptor.style_properties.contains(field)
-            };
-            if !supported || registration.style.is_none() {
-                let message = format!(
-                    "{} style field '{}' has no dynamic style adapter",
-                    element.tag, field
-                );
-                // 共享 CSS 类可能包含仅适用于其他内置标签的字段；报告诊断，不虚构样式合同。
-                if registration.descriptor.builtin && !supported {
-                    self.style_diagnostics.push(message);
-                    binding_sources.remove(field);
-                } else {
-                    return Err(build_error(element, message));
-                }
-            }
-        }
-        let mut widget = match registration.build {
-            RegisteredFactory::Builtin(build) => build(self, element, &style)?,
-            RegisteredFactory::Custom(build) => build(self, element, &style)?,
         };
         let state = if let Some(adapter) = &registration.style
             && !style.sources().is_empty()
@@ -913,7 +895,7 @@ impl Builder<'_> {
             widget.id(),
             ThemeStyleBinding {
                 sources: binding_sources,
-                adapter: registration.style,
+                adapter: registration.style.clone(),
                 tag: element.tag.clone(),
                 state,
             },
@@ -954,6 +936,110 @@ impl Builder<'_> {
         }
     }
 
+    fn factory_inputs<'e>(
+        &mut self,
+        element: &'e UiElement,
+        child_count: usize,
+        registration: &FactoryRegistration,
+    ) -> Result<
+        (
+            std::borrow::Cow<'e, UiElement>,
+            ResolvedStyle,
+            BTreeMap<String, StyleSource>,
+        ),
+        DeclarativeError,
+    > {
+        // 先解析 CSS，再按标签选择内置构造器或应用注册的自定义工厂。
+        let mut style = self.styles.resolve_with_theme(element, self.theme)?;
+        validate_child_count_value(element, registration.descriptor.child_policy, child_count)?;
+        if !matches!(
+            element.tag.as_str(),
+            "AnchorPanel"
+                | "OverlayPanel"
+                | "HBox"
+                | "VBox"
+                | "GridPanel"
+                | "UniformGridPanel"
+                | "DockPanel"
+                | "WrapBox"
+        ) {
+            for child in &element.children {
+                let resolved = self.resolve_layout_attributes(child)?;
+                if resolved
+                    .attributes
+                    .keys()
+                    .any(|name| name.starts_with("slot-"))
+                {
+                    return Err(build_error(
+                        child,
+                        format!("parent <{}> does not support Slot attributes", element.tag),
+                    ));
+                }
+            }
+        }
+
+        let mut resolved_element = std::borrow::Cow::Borrowed(element);
+        for (name, value) in &element.attributes {
+            if registration.descriptor.style_properties.contains(name)
+                || (registration.descriptor.builtin
+                    && styles::supported_fields(&element.tag).contains(&name.as_str()))
+                || style.sources().contains_key(name)
+            {
+                override_widget_attribute(&mut style, &element.tag, name, value, self.theme)?;
+                if let Some(resolved) = style.get(name)
+                    && resolved != value
+                {
+                    if matches!(registration.build, RegisteredFactory::Branch(_))
+                        && self.transform.is_none()
+                        && matches!(resolved_element, std::borrow::Cow::Borrowed(_))
+                    {
+                        resolved_element = std::borrow::Cow::Owned(UiElement {
+                            source_key: element.source_key,
+                            tag: element.tag.clone(),
+                            attributes: element.attributes.clone(),
+                            text: element.text.clone(),
+                            children: Vec::new(),
+                        });
+                    }
+                    resolved_element
+                        .to_mut()
+                        .attributes
+                        .insert(name.clone(), resolved.to_owned());
+                }
+            }
+        }
+        let element = &resolved_element;
+        let mut binding_sources = style.sources().clone();
+        binding_sources.retain(|field, _| !field.starts_with("slot-"));
+        for (field, source) in style.sources() {
+            if field.starts_with("slot-") {
+                continue;
+            }
+            if !matches!(source, StyleSource::ThemeToken(_)) {
+                continue;
+            }
+            let supported = if registration.descriptor.builtin {
+                styles::supported_fields(&element.tag).contains(&field.as_str())
+            } else {
+                registration.descriptor.style_properties.contains(field)
+            };
+            if !supported || registration.style.is_none() {
+                let message = format!(
+                    "{} style field '{}' has no dynamic style adapter",
+                    element.tag, field
+                );
+                // 共享 CSS 类可能包含仅适用于其他内置标签的字段；报告诊断，不虚构样式合同。
+                if registration.descriptor.builtin && !supported {
+                    self.style_diagnostics.push(message);
+                    binding_sources.remove(field);
+                } else {
+                    return Err(build_error(element, message));
+                }
+            }
+        }
+        Ok((resolved_element, style, binding_sources))
+    }
+
     /// 为已构建控件登记 XML id、受支持绑定与应用命令；拒绝重复名称和无合同绑定。
     /// 失败时整个候选构建退出，不能继续使用当前 Builder 的部分索引。
     fn register_metadata(
@@ -968,41 +1054,8 @@ impl Builder<'_> {
         {
             return Err(DeclarativeError::DuplicateId(id.to_string()));
         }
-        if let Some(path) = element.attribute("bind") {
-            let property = match element.attribute("bind-property") {
-                Some("text") => BindingProperty::Text,
-                Some("value") => BindingProperty::Value,
-                Some("checked") => BindingProperty::Checked,
-                Some("selected") => BindingProperty::Selected,
-                Some("icon-ref") => BindingProperty::IconRef,
-                Some(value) => {
-                    return Err(build_error(
-                        element,
-                        format!("unknown bind-property '{value}'"),
-                    ));
-                }
-                None => descriptor.default_binding.ok_or_else(|| {
-                    build_error(element, "bind requires an explicit bind-property")
-                })?,
-            };
-            if !descriptor.binding_properties.contains(&property) {
-                return Err(build_error(
-                    element,
-                    format!(
-                        "{} does not support the {:?} binding property",
-                        descriptor.tag, property
-                    ),
-                ));
-            }
-            let adapter = binding_adapter.ok_or_else(|| {
-                build_error(
-                    element,
-                    format!(
-                        "{} declares binding metadata without an adapter",
-                        descriptor.tag
-                    ),
-                )
-            })?;
+        let (binding, command) = parse_metadata(element, descriptor, binding_adapter)?;
+        if let Some((path, property, adapter)) = binding {
             self.bindings.push(UiBinding {
                 widget,
                 path: path.to_string(),
@@ -1010,28 +1063,82 @@ impl Builder<'_> {
             });
             self.binding_adapters.insert(widget, adapter);
         }
-        if element.attribute("on-click").is_some() && element.attribute("on-activate").is_some() {
-            return Err(build_error(
-                element,
-                "use only one of on-click or on-activate",
-            ));
-        }
-        if let Some(command) = element
-            .attribute("on-click")
-            .or_else(|| element.attribute("on-activate"))
-        {
+        if let Some(command) = command {
             self.commands.commands.insert(widget, command.to_string());
         }
         Ok(())
     }
 }
 
+type ParsedBinding<'a> = (&'a str, BindingProperty, WidgetBindingAdapter);
+fn parse_metadata<'a>(
+    element: &'a UiElement,
+    descriptor: &WidgetDescriptor,
+    binding_adapter: Option<WidgetBindingAdapter>,
+) -> Result<(Option<ParsedBinding<'a>>, Option<&'a str>), DeclarativeError> {
+    let binding = if let Some(path) = element.attribute("bind") {
+        let property = match element.attribute("bind-property") {
+            Some("text") => BindingProperty::Text,
+            Some("value") => BindingProperty::Value,
+            Some("checked") => BindingProperty::Checked,
+            Some("selected") => BindingProperty::Selected,
+            Some("icon-ref") => BindingProperty::IconRef,
+            Some(value) => {
+                return Err(build_error(
+                    element,
+                    format!("unknown bind-property '{value}'"),
+                ));
+            }
+            None => descriptor
+                .default_binding
+                .ok_or_else(|| build_error(element, "bind requires an explicit bind-property"))?,
+        };
+        if !descriptor.binding_properties.contains(&property) {
+            return Err(build_error(
+                element,
+                format!(
+                    "{} does not support the {:?} binding property",
+                    descriptor.tag, property
+                ),
+            ));
+        }
+        let adapter = binding_adapter.ok_or_else(|| {
+            build_error(
+                element,
+                format!(
+                    "{} declares binding metadata without an adapter",
+                    descriptor.tag
+                ),
+            )
+        })?;
+        Some((path, property, adapter))
+    } else {
+        None
+    };
+    if element.attribute("on-click").is_some() && element.attribute("on-activate").is_some() {
+        return Err(build_error(
+            element,
+            "use only one of on-click or on-activate",
+        ));
+    }
+    let command = element
+        .attribute("on-click")
+        .or_else(|| element.attribute("on-activate"));
+    Ok((binding, command))
+}
 /// 在调用工厂前校验描述合同中的子节点数量；KeyedMultiple 的数据行由父工厂继续校验。
 fn validate_child_count(
     element: &UiElement,
     policy: WidgetChildPolicy,
 ) -> Result<(), DeclarativeError> {
-    let count = element.children.len();
+    validate_child_count_value(element, policy, element.children.len())
+}
+
+fn validate_child_count_value(
+    element: &UiElement,
+    policy: WidgetChildPolicy,
+    count: usize,
+) -> Result<(), DeclarativeError> {
     let valid = match policy {
         WidgetChildPolicy::None => count == 0,
         WidgetChildPolicy::Single => count == 1,
@@ -1310,13 +1417,20 @@ fn apply_button_style(
 }
 
 fn only_child(element: &UiElement) -> Result<&UiElement, DeclarativeError> {
-    if element.children.len() != 1 {
+    only_child_in(element, &element.children)
+}
+
+fn only_child_in<'a>(
+    element: &UiElement,
+    children: &'a [UiElement],
+) -> Result<&'a UiElement, DeclarativeError> {
+    if children.len() != 1 {
         return Err(build_error(
             element,
-            format!("expected exactly one child, got {}", element.children.len()),
+            format!("expected exactly one child, got {}", children.len()),
         ));
     }
-    Ok(&element.children[0])
+    Ok(&children[0])
 }
 
 fn build_tree_node(element: &UiElement) -> Result<TreeNode, DeclarativeError> {

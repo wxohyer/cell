@@ -9,7 +9,7 @@ use super::{DeclarativeError, StyleSheet, UiElement};
 use std::mem::{align_of, size_of};
 
 fn overflow() -> DeclarativeError {
-    DeclarativeError::Css("authoring style shape overflow".into())
+    DeclarativeError::CssQuote("authoring style shape overflow")
 }
 fn add(a: u64, b: u64) -> Result<u64, DeclarativeError> {
     a.checked_add(b).ok_or_else(overflow)
@@ -31,12 +31,46 @@ pub struct StyleDeclarationShape {
     pub value_bytes: u64,
     pub maps: u64,
     pub btree_nodes_upper: u64,
+    pub(crate) fields: crate::declarative::AuthoringFieldSources,
 }
 impl StyleDeclarationShape {
-    fn entry(&mut self, key: usize, value: usize) -> Result<(), DeclarativeError> {
+    fn entry(&mut self, key: CssSpan<'_>, value: CssSpan<'_>) -> Result<(), DeclarativeError> {
+        // Normalize the small set of ASCII parser field names without an
+        // allocation. Longer/non-ASCII keys still contribute their full size.
+        let mut key_buf = [0u8; 32];
+        let mut used = 0;
+        for (_, ch) in key.chars() {
+            if !ch.is_ascii() || used == key_buf.len() {
+                used = 0;
+                break;
+            }
+            key_buf[used] = ch.to_ascii_lowercase() as u8;
+            used += 1;
+        }
+        let field = std::str::from_utf8(&key_buf[..used]).expect("ASCII field prefix");
+        let precision = if field == "format" {
+            let raw = &value.source[value.start..value.end];
+            if value.comments && raw.contains("/*") {
+                u16::MAX as u64
+            } else {
+                crate::widgets::label_format_precision(raw)
+                    .unwrap_or(0)
+                    .min(u16::MAX as usize) as u64
+            }
+        } else {
+            0
+        };
+        self.fields
+            .add_value(
+                field,
+                count(value.len())?,
+                value.starts_with("token("),
+                precision,
+            )
+            .ok_or_else(overflow)?;
         self.entries = add(self.entries, 1)?;
-        self.key_bytes = add(self.key_bytes, count(key)?)?;
-        self.value_bytes = add(self.value_bytes, count(value)?)?;
+        self.key_bytes = add(self.key_bytes, count(key.len())?)?;
+        self.value_bytes = add(self.value_bytes, count(value.len())?)?;
         Ok(())
     }
     fn close_map(&mut self) {
@@ -49,6 +83,7 @@ impl StyleDeclarationShape {
             key_bytes: add(self.key_bytes, other.key_bytes)?,
             value_bytes: add(self.value_bytes, other.value_bytes)?,
             maps: add(self.maps, other.maps)?,
+            fields: self.fields.plus(other.fields).ok_or_else(overflow)?,
             btree_nodes_upper: add(self.btree_nodes_upper, other.btree_nodes_upper)?,
         })
     }
@@ -58,6 +93,7 @@ impl StyleDeclarationShape {
             key_bytes: mul(self.key_bytes, times)?,
             value_bytes: mul(self.value_bytes, times)?,
             maps: mul(self.maps, times)?,
+            fields: self.fields.times(times).ok_or_else(overflow)?,
             btree_nodes_upper: mul(self.btree_nodes_upper, times)?,
         })
     }
@@ -180,11 +216,67 @@ pub struct StyleResolveShape {
 }
 
 impl StyleSheet {
+    /// Whether any parsed rule selects this actual head. Generated region
+    /// and Visibility heads pass their own tag and empty id/classes. No AST
+    /// or map is built by this lookup.
+    pub fn authoring_may_match_fields(&self, tag: &str, id: &str, classes: &str) -> bool {
+        self.rules.iter().any(|rule| {
+            rule.selector
+                .matches_fields_observing(tag, Some(id), classes, |_| {})
+        })
+    }
+
+    /// Prospective equivalent for a raw stylesheet. Keep validating grammar
+    /// after a match: an error in a later rule still rejects the source.
+    pub fn authoring_source_may_match_fields(
+        source: &str,
+        tag: &str,
+        id: &str,
+        classes: &str,
+    ) -> Result<bool, DeclarativeError> {
+        let mut matched = false;
+        visit_blocks(
+            CssSpan::commented(source, true)?,
+            |selectors, declarations| {
+                visit_declarations(declarations, |_, _| Ok(()))?;
+                for selector in selectors.split(',') {
+                    let mut selects = true;
+                    visit_selector(selector, |part, span| {
+                        selects &= match part {
+                            SelectorPart::Tag => span
+                                .chars()
+                                .map(|(_, ch)| ch.to_ascii_lowercase())
+                                .eq(tag.chars().map(|ch| ch.to_ascii_lowercase())),
+                            SelectorPart::Id => span.equals(id),
+                            SelectorPart::Class => classes
+                                .split_ascii_whitespace()
+                                .any(|candidate| span.equals(candidate)),
+                        };
+                        Ok(())
+                    })?;
+                    matched |= selects;
+                }
+                Ok(())
+            },
+        )?;
+        Ok(matched)
+    }
+
     /// Counts a prospective stylesheet without an AST or scratch collection.
     /// Success allocates nothing; diagnostics use the ordinary CSS error path.
     /// Comments, whitespace, comma expansion and errors use the parser's visitors.
     pub fn authoring_parse_shape(source: &str) -> Result<StyleParseShape, DeclarativeError> {
-        let source_span = CssSpan::commented(source)?;
+        Self::count_source_shape(source, false)
+    }
+
+    /// Same grammar and counters as authoring_parse_shape; syntax and overflow
+    /// failures use fixed diagnostics and never copy attacker-controlled text.
+    pub fn authoring_quote_parse_shape(source: &str) -> Result<StyleParseShape, DeclarativeError> {
+        Self::count_source_shape(source, true)
+    }
+
+    fn count_source_shape(source: &str, brief: bool) -> Result<StyleParseShape, DeclarativeError> {
+        let source_span = CssSpan::commented(source, brief)?;
         let mut shape = StyleParseShape {
             source_bytes: count(source.len())?,
             uncommented_bytes: count(source_span.len())?,
@@ -194,7 +286,7 @@ impl StyleSheet {
             shape.blocks = add(shape.blocks, 1)?;
             let mut declaration_shape = StyleDeclarationShape::default();
             visit_declarations(declarations, |key, value| {
-                declaration_shape.entry(key.len(), value.len())
+                declaration_shape.entry(key, value)
             })?;
             declaration_shape.close_map();
             shape.block_declarations = shape.block_declarations.checked_add(declaration_shape)?;
@@ -277,7 +369,7 @@ impl StyleSheet {
         }
         if let Some(inline) = element.attribute("style") {
             visit_declarations(CssSpan::literal(inline), |key, value| {
-                shape.inline_declarations.entry(key.len(), value.len())?;
+                shape.inline_declarations.entry(key, value)?;
                 shape.source_value(value)
             })?;
             shape.inline_declarations.close_map();
@@ -313,7 +405,7 @@ impl StyleResolveShape {
 fn declaration_shape(rule: &super::StyleRule) -> Result<StyleDeclarationShape, DeclarativeError> {
     let mut shape = StyleDeclarationShape::default();
     for (key, value) in &rule.declarations {
-        shape.entry(key.len(), value.len())?;
+        shape.entry(CssSpan::literal(key), CssSpan::literal(value))?;
     }
     shape.close_map();
     Ok(shape)
@@ -333,6 +425,7 @@ pub(super) struct CssSpan<'a> {
     start: usize,
     end: usize,
     comments: bool,
+    brief: bool,
 }
 impl<'a> CssSpan<'a> {
     pub(super) fn literal(source: &'a str) -> Self {
@@ -341,21 +434,38 @@ impl<'a> CssSpan<'a> {
             start: 0,
             end: source.len(),
             comments: false,
+            brief: false,
         }
     }
-    fn commented(source: &'a str) -> Result<Self, DeclarativeError> {
+    fn commented(source: &'a str, brief: bool) -> Result<Self, DeclarativeError> {
         let mut rest = source;
         while let Some(start) = rest.find("/*") {
             let after = &rest[start + 2..];
             let Some(end) = after.find("*/") else {
-                return Err(DeclarativeError::Css("unterminated comment".into()));
+                return Err(if brief {
+                    DeclarativeError::CssQuote("unterminated comment")
+                } else {
+                    DeclarativeError::Css("unterminated comment".into())
+                });
             };
             rest = &after[end + 2..];
         }
         Ok(Self {
             comments: true,
+            brief,
             ..Self::literal(source)
         })
+    }
+    fn error(
+        self,
+        brief_message: &'static str,
+        detail: impl FnOnce() -> String,
+    ) -> DeclarativeError {
+        if self.brief {
+            DeclarativeError::CssQuote(brief_message)
+        } else {
+            DeclarativeError::Css(detail())
+        }
     }
     fn chars(self) -> CssChars<'a> {
         CssChars {
@@ -491,10 +601,10 @@ pub(super) fn visit_blocks(
     // commented view here would repeatedly scan every later block.
     while rest.chars().any(|(_, ch)| !ch.is_whitespace()) {
         let Some((selectors, after_open)) = rest.split_once('{') else {
-            return Err(DeclarativeError::Css("missing '{'".into()));
+            return Err(rest.error("missing '{'", || "missing '{'".into()));
         };
         let Some((declarations, tail)) = after_open.split_once('}') else {
-            return Err(DeclarativeError::Css("missing '}'".into()));
+            return Err(rest.error("missing '}'", || "missing '}'".into()));
         };
         visit(selectors.trimmed(), declarations)?;
         rest = tail;
@@ -513,13 +623,15 @@ pub(super) fn visit_selector(
 ) -> Result<(), DeclarativeError> {
     let source = source.trimmed();
     if source.is_empty() {
-        return Err(DeclarativeError::Css("empty selector".into()));
+        return Err(source.error("empty selector", || "empty selector".into()));
     }
     if source.chars().any(|(_, c)| c.is_whitespace()) {
-        return Err(DeclarativeError::Css(format!(
-            "MVP selectors cannot contain descendants: '{}'",
-            source.to_text()
-        )));
+        return Err(source.error("unsupported descendant selector", || {
+            format!(
+                "MVP selectors cannot contain descendants: '{}'",
+                source.to_text()
+            )
+        }));
     }
     let mut markers = source
         .chars()
@@ -535,17 +647,15 @@ pub(super) fn visit_selector(
         let end = markers.peek().map_or(source.end, |(at, _)| *at);
         let value = source.sub(at + marker.len_utf8(), end);
         if value.is_empty() {
-            return Err(DeclarativeError::Css(format!(
-                "invalid selector '{}'",
-                source.to_text()
-            )));
+            return Err(source.error("invalid selector", || {
+                format!("invalid selector '{}'", source.to_text())
+            }));
         }
         let part = if marker == '#' {
             if has_id {
-                return Err(DeclarativeError::Css(format!(
-                    "selector '{}' contains more than one id",
-                    source.to_text()
-                )));
+                return Err(source.error("selector contains more than one id", || {
+                    format!("selector '{}' contains more than one id", source.to_text())
+                }));
             }
             has_id = true;
             SelectorPart::Id
@@ -566,17 +676,15 @@ pub(super) fn visit_declarations(
             continue;
         }
         let Some((key, value)) = declaration.split_once(':') else {
-            return Err(DeclarativeError::Css(format!(
-                "invalid declaration '{}'",
-                declaration.to_text()
-            )));
+            return Err(declaration.error("invalid declaration", || {
+                format!("invalid declaration '{}'", declaration.to_text())
+            }));
         };
         let (key, value) = (key.trimmed(), value.trimmed());
         if key.is_empty() || value.is_empty() {
-            return Err(DeclarativeError::Css(format!(
-                "invalid declaration '{}'",
-                declaration.to_text()
-            )));
+            return Err(declaration.error("invalid declaration", || {
+                format!("invalid declaration '{}'", declaration.to_text())
+            }));
         }
         visit(key, value)?;
     }

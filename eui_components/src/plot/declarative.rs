@@ -25,29 +25,8 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         UiActionKind::Released,
         UiActionKind::Cancelled,
     ];
-    registry.register_composite_descriptor(d, |_, element, _| {
-        let (view, pan, zoom, aspect) = author_values(element)?;
-        let mut p = Plot::new();
-        p.set_tick_placement(tick_placement(element)?);
-        p.set_initial_view(view)
-            .map_err(|e| DeclarativeError::Build {
-                tag: "Plot".into(),
-                message: e.to_string(),
-            })?;
-        p.set_navigation(pan, zoom)
-            .map_err(|e| DeclarativeError::Build {
-                tag: "Plot".into(),
-                message: e.to_string(),
-            })?;
-        p.set_aspect(aspect).map_err(|e| DeclarativeError::Build {
-            tag: "Plot".into(),
-            message: e.to_string(),
-        })?;
-        Ok(Box::new(p))
-    })?;
-    registry.register_author_validator("Plot", |element| author_values(element).map(|_| ()))?;
-    registry.register_layout_descriptor(
-        "Plot",
+    registry.register_authoring_leaf::<Plot>(
+        d,
         WidgetLayoutDescriptor {
             capability: WidgetLayoutCapability::Slot,
             participation: Some(LayoutParticipation::Flow),
@@ -56,31 +35,68 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
     )
 }
 
+impl eui::AuthoringLeaf for Plot {
+    type Configuration = (PlotConfiguration, PlotTickPlacement);
+    fn parse(
+        attributes: &std::collections::BTreeMap<String, String>,
+        _: &str,
+        _: &eui::ResolvedStyle,
+    ) -> Result<Self::Configuration, DeclarativeError> {
+        Ok((author_values(attributes)?, parse_tick(attributes)?))
+    }
+
+    fn from_configuration((config, tick): Self::Configuration) -> Result<Self, DeclarativeError> {
+        let mut plot = Plot::new();
+        let error = |e: PlotError| DeclarativeError::Build {
+            tag: "Plot".into(),
+            message: e.to_string(),
+        };
+        plot.set_tick_placement(tick);
+        plot.set_initial_view(config.view).map_err(error)?;
+        plot.set_navigation(config.pan, config.zoom)
+            .map_err(error)?;
+        plot.set_aspect(config.aspect).map_err(error)?;
+        Ok(plot)
+    }
+
+    fn factory_upper(bytes: u64) -> Option<eui::declarative::AuthoringValidationUpper> {
+        // The projected view, axes, style and tick are inline. The initial
+        // series/annotations/traces Vecs are empty. The only extra Strings
+        // are bounded error messages with static field names (under 128 B).
+        // At most eight parameter lookups and four decimal parses. Charge
+        // each a scan of all input bytes and the scalar view checks.
+        Some(eui::declarative::AuthoringValidationUpper {
+            staged_bytes: 2 * (128 + 32),
+            work_units: bytes.checked_add(128)?.checked_mul(12)?,
+        })
+    }
+}
+
 // Shared by the pure author contract and the actual widget factory.
 fn author_values(
-    element: &eui::UiElement,
-) -> Result<(PlotView, PlotAxes, PlotAxes, PlotAspect), DeclarativeError> {
+    attributes: &std::collections::BTreeMap<String, String>,
+) -> Result<PlotConfiguration, DeclarativeError> {
     let error = |s: String| DeclarativeError::Build {
         tag: "Plot".into(),
         message: s,
     };
     let number = |key: &str, default: f64| -> Result<f64, DeclarativeError> {
-        element
-            .attribute(key)
+        attributes
+            .get(key)
             .map(|s| {
                 s.parse::<f64>()
                     .map_err(|_| error(format!("{key} must be a finite number")))
             })
             .unwrap_or(Ok(default))
     };
-    tick_placement(element)?;
+
     let view = PlotView::new(
         [number("x-min", -10.)?, number("x-max", 10.)?],
         [number("y-min", -6.)?, number("y-max", 6.)?],
     )
     .map_err(|e| error(e.to_string()))?;
     let axes = |key: &str| -> Result<PlotAxes, DeclarativeError> {
-        match element.attribute(key).unwrap_or("both") {
+        match attributes.get(key).map(String::as_str).unwrap_or("both") {
             "both" => Ok(PlotAxes::Both),
             "x" => Ok(PlotAxes::X),
             "y" => Ok(PlotAxes::Y),
@@ -88,30 +104,40 @@ fn author_values(
             _ => Err(error(format!("invalid {key}"))),
         }
     };
-    let aspect = match element.attribute("equal-units") {
+    let aspect = match attributes.get("equal-units").map(String::as_str) {
         Some("true") => PlotAspect::EqualUnits,
         None | Some("false") => PlotAspect::Independent,
         _ => return Err(error("equal-units must be true or false".into())),
     };
-    Ok((view, axes("pan-axes")?, axes("zoom-axes")?, aspect))
+    Ok(PlotConfiguration {
+        view,
+        pan: axes("pan-axes")?,
+        zoom: axes("zoom-axes")?,
+        aspect,
+    })
 }
 
 pub(super) fn configuration(
     element: &eui::UiElement,
 ) -> Result<PlotConfiguration, DeclarativeError> {
-    let (view, pan, zoom, aspect) = author_values(element)?;
-    Ok(PlotConfiguration {
-        view,
-        pan,
-        zoom,
-        aspect,
-    })
+    tick_placement(element)?;
+    author_values(&element.attributes)
 }
 
 pub(super) fn tick_placement(
     element: &eui::UiElement,
 ) -> Result<PlotTickPlacement, DeclarativeError> {
-    match element.attribute("tick-placement").unwrap_or("frame") {
+    parse_tick(&element.attributes)
+}
+
+fn parse_tick(
+    attributes: &std::collections::BTreeMap<String, String>,
+) -> Result<PlotTickPlacement, DeclarativeError> {
+    match attributes
+        .get("tick-placement")
+        .map(String::as_str)
+        .unwrap_or("frame")
+    {
         "axes" => Ok(PlotTickPlacement::Axes),
         "frame" => Ok(PlotTickPlacement::Frame),
         _ => Err(DeclarativeError::Build {

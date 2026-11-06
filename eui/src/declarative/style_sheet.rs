@@ -160,19 +160,34 @@ impl Selector {
     fn matches_observing(
         &self,
         element: &UiElement,
+        observe: impl FnMut(authoring_shape::MatchEvent),
+    ) -> bool {
+        self.matches_fields_observing(
+            &element.tag,
+            element.id(),
+            element.attribute("class").unwrap_or(""),
+            observe,
+        )
+    }
+
+    fn matches_fields_observing(
+        &self,
+        candidate_tag: &str,
+        candidate_id: Option<&str>,
+        classes: &str,
         mut observe: impl FnMut(authoring_shape::MatchEvent),
     ) -> bool {
         if let Some(tag) = &self.tag {
             observe(authoring_shape::MatchEvent::Compare(
                 tag.len(),
-                element.tag.len(),
+                candidate_tag.len(),
             ));
-            if !tag.eq_ignore_ascii_case(&element.tag) {
+            if !tag.eq_ignore_ascii_case(candidate_tag) {
                 return false;
             }
         }
         if let Some(id) = &self.id {
-            let candidate = element.id();
+            let candidate = candidate_id;
             observe(authoring_shape::MatchEvent::Compare(
                 id.len(),
                 candidate.map_or(0, str::len),
@@ -182,10 +197,8 @@ impl Selector {
             }
         }
         self.classes.iter().all(|class| {
-            observe(authoring_shape::MatchEvent::ClassScan(
-                element.attribute("class").map_or(0, str::len),
-            ));
-            element.classes().any(|candidate| {
+            observe(authoring_shape::MatchEvent::ClassScan(classes.len()));
+            classes.split_ascii_whitespace().any(|candidate| {
                 observe(authoring_shape::MatchEvent::Compare(
                     class.len(),
                     candidate.len(),

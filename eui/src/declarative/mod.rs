@@ -20,4 +20,7 @@ pub use builder::{
 };
 pub use document::{DeclarativeError, SourceElementKey, UiDocument, UiElement};
 pub use runtime::{DeclarativeBuildStage, DeclarativeUi, DeclarativeUiResources};
-pub use style_sheet::{ResolvedStyle, StyleSheet, StyleSource};
+pub use style_sheet::{
+    ResolvedStyle, StyleDeclarationShape, StyleMatchWork, StyleParseShape, StyleResolveShape,
+    StyleSheet, StyleSheetShape, StyleSource,
+};

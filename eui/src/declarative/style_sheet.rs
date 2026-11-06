@@ -6,6 +6,12 @@ use crate::style::Theme;
 
 use super::{DeclarativeError, UiElement};
 
+mod authoring_shape;
+use authoring_shape::{CssSpan, SelectorPart, visit_blocks, visit_declarations, visit_selector};
+pub use authoring_shape::{
+    StyleDeclarationShape, StyleMatchWork, StyleParseShape, StyleResolveShape, StyleSheetShape,
+};
+
 /// CSS 级联后字段的作者来源，用于区分继承、字面值和主题令牌。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum StyleSource {
@@ -118,52 +124,19 @@ struct Selector {
 
 impl Selector {
     /// 解析当前支持的类型、id 与 class 组合，拒绝未支持的选择器语法。
-    fn parse(source: &str) -> Result<Self, DeclarativeError> {
-        let source = source.trim();
-        if source.is_empty() {
-            return Err(DeclarativeError::Css("empty selector".into()));
-        }
-        if source.chars().any(char::is_whitespace) {
-            return Err(DeclarativeError::Css(format!(
-                "MVP selectors cannot contain descendants: '{source}'"
-            )));
-        }
-
+    fn parse(source: CssSpan<'_>) -> Result<Self, DeclarativeError> {
         let mut tag = None;
         let mut id = None;
         let mut classes = Vec::new();
-        let bytes = source.as_bytes();
-        let mut cursor = 0;
-        while cursor < bytes.len() && bytes[cursor] != b'.' && bytes[cursor] != b'#' {
-            cursor += 1;
-        }
-        if cursor > 0 && &source[..cursor] != "*" {
-            tag = Some(source[..cursor].to_string());
-        }
-
-        while cursor < bytes.len() {
-            let marker = bytes[cursor];
-            cursor += 1;
-            let start = cursor;
-            while cursor < bytes.len() && bytes[cursor] != b'.' && bytes[cursor] != b'#' {
-                cursor += 1;
+        visit_selector(source, |part, value| {
+            let value = value.to_text();
+            match part {
+                SelectorPart::Tag => tag = Some(value),
+                SelectorPart::Id => id = Some(value),
+                SelectorPart::Class => classes.push(value),
             }
-            if start == cursor {
-                return Err(DeclarativeError::Css(format!(
-                    "invalid selector '{source}'"
-                )));
-            }
-            let value = source[start..cursor].to_string();
-            if marker == b'#' {
-                if id.replace(value).is_some() {
-                    return Err(DeclarativeError::Css(format!(
-                        "selector '{source}' contains more than one id"
-                    )));
-                }
-            } else {
-                classes.push(value);
-            }
-        }
+            Ok(())
+        })?;
 
         Ok(Self { tag, id, classes })
     }
@@ -179,20 +152,47 @@ impl Selector {
 
     /// 匹配当前元素的类型、id 和全部 class；不遍历祖先或后代节点。
     fn matches(&self, element: &UiElement) -> bool {
-        if let Some(tag) = &self.tag
-            && !tag.eq_ignore_ascii_case(&element.tag)
-        {
-            return false;
+        self.matches_observing(element, |_| {})
+    }
+
+    /// The authoring counter and real resolver use this same borrowed matcher.
+    /// Re-scanning borrowed class tokens avoids the former per-rule pointer Vec.
+    fn matches_observing(
+        &self,
+        element: &UiElement,
+        mut observe: impl FnMut(authoring_shape::MatchEvent),
+    ) -> bool {
+        if let Some(tag) = &self.tag {
+            observe(authoring_shape::MatchEvent::Compare(
+                tag.len(),
+                element.tag.len(),
+            ));
+            if !tag.eq_ignore_ascii_case(&element.tag) {
+                return false;
+            }
         }
-        if let Some(id) = &self.id
-            && element.id() != Some(id.as_str())
-        {
-            return false;
+        if let Some(id) = &self.id {
+            let candidate = element.id();
+            observe(authoring_shape::MatchEvent::Compare(
+                id.len(),
+                candidate.map_or(0, str::len),
+            ));
+            if candidate != Some(id.as_str()) {
+                return false;
+            }
         }
-        let element_classes = element.classes().collect::<Vec<_>>();
-        self.classes
-            .iter()
-            .all(|class| element_classes.iter().any(|candidate| *candidate == class))
+        self.classes.iter().all(|class| {
+            observe(authoring_shape::MatchEvent::ClassScan(
+                element.attribute("class").map_or(0, str::len),
+            ));
+            element.classes().any(|candidate| {
+                observe(authoring_shape::MatchEvent::Compare(
+                    class.len(),
+                    candidate.len(),
+                ));
+                candidate == class
+            })
+        })
     }
 }
 
@@ -216,29 +216,22 @@ impl StyleSheet {
     pub fn parse(source: &str) -> Result<Self, DeclarativeError> {
         let source = strip_comments(source)?;
         let mut rules = Vec::new();
-        let mut rest = source.as_str();
         let mut order = 0usize;
-
-        while !rest.trim().is_empty() {
-            let Some(open) = rest.find('{') else {
-                return Err(DeclarativeError::Css("missing '{'".into()));
-            };
-            let Some(close_relative) = rest[open + 1..].find('}') else {
-                return Err(DeclarativeError::Css("missing '}'".into()));
-            };
-            let close = open + 1 + close_relative;
-            let selectors = rest[..open].trim();
-            let declarations = parse_declarations(&rest[open + 1..close])?;
-            for selector in selectors.split(',') {
-                rules.push(StyleRule {
-                    selector: Selector::parse(selector)?,
-                    declarations: declarations.clone(),
-                    order,
-                });
-                order += 1;
-            }
-            rest = &rest[close + 1..];
-        }
+        visit_blocks(
+            CssSpan::literal(&source),
+            |selectors, declaration_source| {
+                let declarations = parse_declaration_span(declaration_source)?;
+                for selector in selectors.split(',') {
+                    rules.push(StyleRule {
+                        selector: Selector::parse(selector)?,
+                        declarations: declarations.clone(),
+                        order,
+                    });
+                    order += 1;
+                }
+                Ok(())
+            },
+        )?;
 
         Ok(Self { rules })
     }
@@ -360,26 +353,17 @@ fn strip_comments(source: &str) -> Result<String, DeclarativeError> {
 
 /// 解析分号分隔的字段声明，同名字段以后者覆盖；非法声明返回语法错误。
 fn parse_declarations(source: &str) -> Result<BTreeMap<String, String>, DeclarativeError> {
+    parse_declaration_span(CssSpan::literal(source))
+}
+
+fn parse_declaration_span(
+    source: CssSpan<'_>,
+) -> Result<BTreeMap<String, String>, DeclarativeError> {
     let mut declarations = BTreeMap::new();
-    for declaration in source.split(';') {
-        let declaration = declaration.trim();
-        if declaration.is_empty() {
-            continue;
-        }
-        let Some((name, value)) = declaration.split_once(':') else {
-            return Err(DeclarativeError::Css(format!(
-                "invalid declaration '{declaration}'"
-            )));
-        };
-        let name = name.trim().to_ascii_lowercase();
-        let value = value.trim();
-        if name.is_empty() || value.is_empty() {
-            return Err(DeclarativeError::Css(format!(
-                "invalid declaration '{declaration}'"
-            )));
-        }
-        declarations.insert(name, value.to_string());
-    }
+    visit_declarations(source, |name, value| {
+        declarations.insert(name.to_ascii_lowercase_text(), value.to_text());
+        Ok(())
+    })?;
     Ok(declarations)
 }
 

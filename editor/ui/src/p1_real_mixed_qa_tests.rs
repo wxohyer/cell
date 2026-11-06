@@ -1,4 +1,4 @@
-//! Three independent move oracles: existing P0 embedded reducer, full bytes, exact whole-document replay and mirror proof.
+//! Current-format move checks: full canonical bytes, exact whole-document replay and complete Diff mirror proof.
 use crate::{UiProjectAdapter, widget_ref};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainAdapter;
@@ -143,22 +143,8 @@ fn real_lesson_mixed_operations_match_p0_sparse_full_body_and_proven_mirrors() {
             .unwrap()
             .expect("mixed warm operation remains typed");
         if revision == 1 {
-            // This unchanged P0 entry is independent of the new owning overlay.
-            let p0 = crate::blueprint_incremental::open(
-                asset,
-                &bytes,
-                before.clone(),
-                adapter.referenced_assets(&bytes).unwrap(),
-            )
-            .unwrap()
-            .unwrap();
-            let legacy = p0.prepare_action(asset, 1, request).unwrap().unwrap();
-            same_diff(&edit.diff, &legacy.diff, "P0 sparse move forward");
-            same_diff(
-                &edit.reverse_diff,
-                &legacy.reverse_diff,
-                "P0 sparse move reverse",
-            );
+            // Compare the current sparse delta with an independent complete
+            // author-body replay; no earlier codec is retained as an oracle.
             let mut replay = before.clone();
             let inline = replay
                 .attachment
@@ -261,13 +247,9 @@ fn real_lesson_mixed_operations_match_p0_sparse_full_body_and_proven_mirrors() {
                     }
                     mirrors
                 };
-            let mirrors = prove_mirrors(&expected.diff, &legacy.diff, &before, &after);
-            let reverse_mirrors = prove_mirrors(
-                &expected.reverse_diff,
-                &legacy.reverse_diff,
-                &after,
-                &before,
-            );
+            let mirrors = prove_mirrors(&expected.diff, &edit.diff, &before, &after);
+            let reverse_mirrors =
+                prove_mirrors(&expected.reverse_diff, &edit.reverse_diff, &after, &before);
             assert_eq!(
                 mirrors, reverse_mirrors,
                 "same exact mirror family in both directions"
@@ -293,8 +275,8 @@ fn real_lesson_mixed_operations_match_p0_sparse_full_body_and_proven_mirrors() {
                 "reversing precisely proven presentation restores every full author field"
             );
             println!(
-                "proved BP mirrors={mirrors:?}; P0 sparse leaves={}; full oracle changes={}",
-                legacy.diff.changes.len(),
+                "proved BP mirrors={mirrors:?}; current sparse leaves={}; full oracle changes={}",
+                edit.diff.changes.len(),
                 expected.diff.changes.len()
             );
         } else {

@@ -1,5 +1,45 @@
 # Cell 当前格式基线
 
+## 2026-11-06：统一 1.0 基线
+
+用户已确认将项目容器、领域作者文档和关联持久化格式全部重置为 **1.0**；现有整数
+wire 字段统一写 `1`，不改为浮点数或字符串。机器登记的全部当前 family 均声明
+整数 `schema_version: 1`。当前完整结构成为初始 1.0，读写双方同步采用同一结构；
+旧格式 reader、迁移、双写、能力协商和升级回退 API 与实现全部移除，不保留退役壳。
+
+| 格式轴 | 重置前当前值 | 新 1.0 基线 |
+| --- | --- | --- |
+| Reference Bootstrap／Manifest 投影／Head／Envelope／ObjectRef | 4 | 整数 `1` |
+| SemanticDiff | 2 | 整数 `1`，保留显式身份与完整 changes |
+| UI runtime | 2 | 整数 `1`，保留当前 runtime 结构与严格校验 |
+| 普通 Blueprint standalone descriptor | `delta_version: 8` | `delta_version: 1` |
+| Blueprint NodeInsert | `schema_version: 2` | `schema_version: 1`，保留来源／birth／身份约束 |
+| Program／Library 及 UI／Scene／Prefab embedded Blueprint working schema | `.v2` | 对应 `.v1` |
+| 纯历史对象 WAL header／单帧与 Sequence WAL 物理 magic | `2`／`CELLWAL2` | `1`／`CELLWAL1` |
+| 其余已登记领域正文、资源、协议与关联对象 | 1 | 保持整数 `1` 及当前完整结构 |
+
+作者 revision、storage generation、命令 sequence、项目或函数库发布版本、Host ABI
+以及第三方格式版本具有各自语义，不属于文档格式重置。各 schema 的身份、领域职责、
+必填字段、严格未知字段拒绝、预算、权限、完整 Diff 和恢复不变量仍独立校验，不能仅凭
+所有数字相同相互替代。
+
+旧 P1 迁移计划／执行／查询／恢复、capability 协商及升级回退 API 与实现已移除，
+对应旧迁移 family 不再登记为当前格式。Reference 只读取当前 Bootstrap／HEAD 选中的
+对象闭包，未被引用的旧迁移残留不作为恢复输入，也不被改写或删除。原项目、课件和旧
+QA 材料不批量改写、不删除，本轮运行使用新建的受控项目。未知版本或不符合当前完整
+结构的输入明确拒绝。
+
+[机器登记](format-baseline-registry.json)仍是当前格式目录的唯一来源，
+`scripts/check_format_baseline.py --check --self-test` 检查源码绑定、当前整数版本和拒绝
+负例；它不能替代编解码、保存重开、Native／Web 后端或 GUI 的实际运行。
+本轮基线、测试命令与实际结果见[重置记录](../development/document-format-reset-2026-11-06.md)。
+
+## 历史演进与阶段登记记录
+
+以下内容保留各阶段当时的版本、实现范围和验证收据。其中“当前”、版本 2／3／4、
+descriptor 5／7／8、旧升级入口及 family 数量均按原记录理解；与本节 1.0 基线冲突时，
+以本节和当前源码／机器登记为准，不能据旧收据声明本次重置已通过运行验收。
+
 2026-11-01 G1真实SDK Reference导入暴露生产缺口，已按[通用资源导入设计](reference-resource-import-design.md)
 统一为单一Reference当前基线v4，Bootstrap/Manifest/Head/ObjectRef/Envelope、
 通用ImportProof强闭包、精确依赖与多role Saved已接入。DB创建/严格拒旧及限定Native
@@ -63,8 +103,8 @@ P1 对项目信封作唯一受控扩展：默认新建项目仍写 Manifest 1 / 
 `cell.project.ui-author-delta.v1`，版本和能力须完全一致。v1 不允许能力字段，v2 缺失、重复或
 未知能力均拒绝。普通打开不会偷偷升级；半态只由原 intent 绑定的显式恢复命令处理。
 迁移保护原作品、历史和恢复材料，取得唯一租约并耐久验证后才接受新 UI property effect。
-详见 [P1 迁移入口](../../app/cell_editor/docs/project-format-upgrade.md)、
-[P1 记录](../development/large-document-p1-progress.md)和
+原 P1 迁移入口文档 `app/cell_editor/docs/project-format-upgrade.md` 已随接口移除；
+其当时范围见 [P1 记录](../development/large-document-p1-progress.md)和
 [ADR-0034](../adr/0034-large-document-roots-and-chunk-storage.md)。
 
 这是现行 v1 项目的单次显式升级，不恢复此前全部历史 decoder。Content 仍是完整 JSON，

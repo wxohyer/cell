@@ -263,7 +263,10 @@ fn event_inventory_is_owner_specific_and_no_entity_events_are_claimed() {
             .iter()
             .find(|node| node.reference.kind.as_str() == "behavior.owner")
             .unwrap();
-        let catalog = &owner.properties[&"behavior.host_events".parse().unwrap()].value;
+        let catalog = &owner.properties[&"behavior.host_events"
+            .parse::<cell_semantics::SemanticName>()
+            .unwrap()]
+            .value;
         let cell_semantics::SemanticValue::List(values) = catalog else {
             panic!("catalog is not a list")
         };
@@ -272,22 +275,30 @@ fn event_inventory_is_owner_specific_and_no_entity_events_are_claimed() {
             panic!("audio event is not an object")
         };
         assert_eq!(
-            audio[&"behavior.event".parse().unwrap()],
+            audio[&"behavior.event"
+                .parse::<cell_semantics::SemanticName>()
+                .unwrap()],
             cell_semantics::SemanticValue::Text("audio.ended".into())
         );
         assert_eq!(
-            audio[&"behavior.target_kind".parse().unwrap()],
+            audio[&"behavior.target_kind"
+                .parse::<cell_semantics::SemanticName>()
+                .unwrap()],
             cell_semantics::SemanticValue::Text("audio_source".into())
         );
         assert_eq!(
-            audio[&"behavior.target_required".parse().unwrap()],
+            audio[&"behavior.target_required"
+                .parse::<cell_semantics::SemanticName>()
+                .unwrap()],
             cell_semantics::SemanticValue::Bool(true)
         );
         let cell_semantics::SemanticValue::Object(first) = &values[0] else {
             panic!("event is not an object")
         };
         assert_eq!(
-            first[&"behavior.event".parse().unwrap()],
+            first[&"behavior.event"
+                .parse::<cell_semantics::SemanticName>()
+                .unwrap()],
             cell_semantics::SemanticValue::Text(
                 if prefab {
                     "prefab.ready"
@@ -298,11 +309,16 @@ fn event_inventory_is_owner_specific_and_no_entity_events_are_claimed() {
             )
         );
         assert_eq!(
-            first[&"behavior.target_allowed".parse().unwrap()],
+            first[&"behavior.target_allowed"
+                .parse::<cell_semantics::SemanticName>()
+                .unwrap()],
             cell_semantics::SemanticValue::Bool(false)
         );
         assert_eq!(
-            owner.properties[&"behavior.local_target_events".parse().unwrap()].value,
+            owner.properties[&"behavior.local_target_events"
+                .parse::<cell_semantics::SemanticName>()
+                .unwrap()]
+                .value,
             cell_semantics::SemanticValue::List(Vec::new())
         );
         let action = owner

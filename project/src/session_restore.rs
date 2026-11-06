@@ -471,7 +471,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             .iter()
                             .find(|adapter| adapter.supports(kind))
                             .ok_or(RecoveryLogError::Validation)?;
-                        self.require_delta_capabilities(adapter.as_ref(), delta)
+                        adapter
+                            .validate_persisted_delta(*asset, schema, delta)
                             .map_err(|_| RecoveryLogError::Validation)?;
                         if adapter.working_state_schema() != Some(schema.as_str())
                             || adapter.domain().as_str() != before.domain
@@ -770,8 +771,12 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         operations: &[crate::ProjectResourceOperation],
     ) -> Result<(), RecoveryLogError> {
         for operation in operations {
-            if let crate::ProjectResourceOperation::ApplyDomainDelta { asset, delta, .. } =
-                operation
+            if let crate::ProjectResourceOperation::ApplyDomainDelta {
+                asset,
+                schema,
+                delta,
+                ..
+            } = operation
             {
                 let kind = &state
                     .catalog
@@ -784,7 +789,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     .iter()
                     .find(|adapter| adapter.supports(kind))
                     .ok_or(RecoveryLogError::Validation)?;
-                self.require_delta_capabilities(adapter.as_ref(), delta)
+                adapter
+                    .validate_persisted_delta(*asset, schema, delta)
                     .map_err(|_| RecoveryLogError::Validation)?;
             }
         }

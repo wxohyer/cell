@@ -417,11 +417,10 @@ fn count_encode() {
     });
 }
 
-pub const UI_EMBEDDED_BLUEPRINT_SCHEMA: &str = "cell.ui.embedded-blueprint-working.v2";
+pub const UI_EMBEDDED_BLUEPRINT_SCHEMA: &str = "cell.ui.embedded-blueprint-working.v1";
 struct UiShell {
     _validated_host: Arc<crate::layout_document::LayoutDocument>,
     guard: Guard,
-    plot_safe_scalars: bool,
 }
 impl EmbeddedBlueprintHost for UiShell {
     fn schema(&self) -> &'static str {
@@ -437,14 +436,14 @@ impl EmbeddedBlueprintHost for UiShell {
         self.guard.location(definitions)
     }
     fn supports_action(&self, request: &SemanticActionRequest) -> bool {
-        // Legacy shells remain geometry-only. Only the P1 owning root opts in;
-        // it always adds the capability-gated wrapper before persistence.
+        // Plot-bound scalar edits require the owning root's explicit wrapper;
+        // geometry moves keep the same current embedded delta.
         self._validated_host.plot_curves.is_empty()
             || matches!(
                 request.operation.as_str(),
                 "blueprint.node_move" | "blueprint.nodes_move" | "blueprint.organize"
             )
-            || (self.plot_safe_scalars && self.guard.supports_plot_scalar(request))
+            || self.guard.supports_plot_scalar(request)
     }
     fn validate_action(
         &self,
@@ -459,11 +458,6 @@ impl EmbeddedBlueprintHost for UiShell {
         delta: &Value,
     ) -> Result<(), ProjectCommandError> {
         if !self._validated_host.plot_curves.is_empty() && delta.get("moves").is_none() {
-            if !self.plot_safe_scalars {
-                return Err(invalid(
-                    "legacy Plot-bound embedded history requires a geometry-only delta",
-                ));
-            }
             self.guard.plot_scalar_delta(delta)?;
         }
         self.guard.delta(definition, delta)
@@ -483,33 +477,13 @@ impl EmbeddedBlueprintHost for UiShell {
         .expect("validated immutable UI shell")
     }
 }
-/// The owning adapter supplied a fully decoded/built host and complete reference
-/// list. ProjectSession authorizes that list and validates resolved relations cold.
-pub(crate) fn open(
-    asset: AssetId,
-    bytes: &[u8],
-    document: crate::layout_document::LayoutDocument,
-    references: Vec<ProjectDomainAssetReference>,
-) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
-    open_mode(asset, bytes, Arc::new(document), references, false)
-}
-/// P1 owning-root-only initializer. Its scalar support is private: the outer
-/// root must capability-gate the strict Plot wrapper and reject every legacy
-/// unwrapped Plot non-geometry delta. `open` remains the strict P0 oracle.
+/// The owning adapter supplied the current decoded host and complete reference
+/// list. ProjectSession authorizes references and validates resolved relations.
 pub(crate) fn open_shared(
     asset: AssetId,
     bytes: &[u8],
     document: Arc<crate::layout_document::LayoutDocument>,
     references: Vec<ProjectDomainAssetReference>,
-) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
-    open_mode(asset, bytes, document, references, true)
-}
-fn open_mode(
-    asset: AssetId,
-    bytes: &[u8],
-    document: Arc<crate::layout_document::LayoutDocument>,
-    references: Vec<ProjectDomainAssetReference>,
-    plot_safe_scalars: bool,
 ) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
     count_cold();
     // A Plot-bound UI may still accept geometry-only deltas. Its frozen shell
@@ -539,7 +513,6 @@ fn open_mode(
     let shell = Arc::new(UiShell {
         _validated_host: document,
         guard,
-        plot_safe_scalars,
     });
     open_embedded_blueprint_working_state(asset, bytes, vec![definition], references, shell)
 }

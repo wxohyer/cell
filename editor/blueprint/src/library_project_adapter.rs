@@ -258,7 +258,7 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
         asset: AssetId,
         schema: &str,
         delta: &serde_json::Value,
-    ) -> Result<&'static [&'static str], ProjectCommandError> {
+    ) -> Result<(), ProjectCommandError> {
         if schema != crate::program_adapter::incremental::LIBRARY_SCHEMA {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,
@@ -272,7 +272,7 @@ impl ProjectDomainAdapter for BlueprintLibraryProjectAdapter {
             ));
         }
         crate::validate_persisted_blueprint_delta(asset, delta)?;
-        Ok(&[])
+        Ok(())
     }
 
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {

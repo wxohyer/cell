@@ -85,7 +85,7 @@ const NODE_UPDATE: u64 = r#"{"change":"node_updated","before":,"after":}"#.len()
 const NODE_ENABLED: u64 =
     r#"{"change":"node_enabled_changed","target":,"before":,"after":}"#.len() as u64;
 const EMPTY_DIFF: u64 =
-    r#"{"schema_id":"cell.semantic_diff","schema_version":2,"changes":[]}"#.len() as u64;
+    r#"{"schema_id":"cell.semantic_diff","schema_version":1,"changes":[]}"#.len() as u64;
 const TITLE_EDIT: u64 =
     r#"{"schema_version":1,"asset":,"target":,"edit":{"field":"Title","before":,"after":}}"#.len()
         as u64;

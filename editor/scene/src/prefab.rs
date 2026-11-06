@@ -156,7 +156,7 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         asset: AssetId,
         schema: &str,
         delta: &serde_json::Value,
-    ) -> Result<&'static [&'static str], ProjectCommandError> {
+    ) -> Result<(), ProjectCommandError> {
         if schema != crate::blueprint_incremental::PREFAB_EMBEDDED_BLUEPRINT_SCHEMA {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,
@@ -168,7 +168,7 @@ impl ProjectDomainAdapter for PrefabProjectAdapter {
         } else {
             blueprint_editor::validate_persisted_blueprint_delta(asset, delta)?;
         }
-        Ok(&[])
+        Ok(())
     }
 
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {

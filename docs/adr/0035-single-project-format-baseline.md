@@ -6,6 +6,21 @@
 - 部分替代：[ADR-0034](0034-large-document-roots-and-chunk-storage.md)中的旧项目兼容读取、
   旧恢复转换、双版本能力升级和兼容迁移退出要求；其作者权威、共享根、预算与故障保护不变。
 
+## 2026-11-06 补充：全部文档格式重置为 1.0
+
+用户已确认项目容器、领域作者文档及其关联持久化格式统一重置为 **1.0**，wire 保留
+整数 `1`。此决策覆盖下文 2026-10-30“版本数字不机械统一”的旧约定；各领域仍拥有
+自己的 schema、当前完整结构与校验职责，数字相同不合并 codec、不替代身份校验。
+
+Reference、SemanticDiff、UI runtime、Blueprint descriptor／NodeInsert／working schema
+以及 WAL header／magic 同步采用新基线；当前映射见[格式基线](../architecture/format-baseline.md)。
+用户进一步明确，以当前完整格式作为初始 1.0；旧格式兼容 reader、迁移计划／执行／
+查询／恢复、capability 协商、升级回退 API 与实现全部移除，不保留退役 API 壳。
+旧项目和未引用的旧迁移材料不作当前 reader 输入，也不自动改写或删除。原有作者权威、
+权限、预算、完整 Diff、保存与恢复不变量继续适用。
+本次验证单独记录于[重置记录](../development/document-format-reset-2026-11-06.md)，
+旧阶段收据不继承为新候选的通过证明。以下原决策文字保留其历史上下文。
+
 ## 背景
 
 P1–P3 先前沿旧 manifest／Head、完整恢复记录与独立对象 codec 逐步演进，要求旧程序拒绝、

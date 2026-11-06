@@ -245,7 +245,6 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     state: ProjectResourceState,
     revision: ProjectRevision,
     state_epoch: u64,
-    required_capabilities: Vec<String>,
     author_lease_lifecycle: Arc<()>,
     #[cfg(feature = "memory-first-authoring")]
     review_allocation_epoch: u64,
@@ -347,7 +346,6 @@ where
             revision: ProjectRevision::INITIAL,
             author_lease_lifecycle: Arc::new(()),
             state_epoch: 0,
-            required_capabilities: Vec::new(),
             #[cfg(feature = "memory-first-authoring")]
             review_allocation_epoch: 0,
             entrypoint_policy_generation: 0,
@@ -788,7 +786,6 @@ where
         }
         // No await after this point: the Host disarms its write guard in the same poll.
         self.install_state(stored.state, stored.revision);
-        self.required_capabilities = installed_head.required_capabilities.unwrap_or_default();
         self.author_lease_lifecycle = Arc::new(());
         #[cfg(feature = "memory-first-authoring")]
         self.edit_delivery_refs.clear();
@@ -2000,7 +1997,6 @@ where
                 operation
             {
                 let adapter = self.adapter_for(*asset)?;
-                self.require_delta_capabilities(adapter.as_ref(), delta)?;
             }
             // Metadata-only creation has an implicit initial author document. Check
             // its format now, before publishing an asset the current Head cannot open.

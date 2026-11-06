@@ -6,7 +6,6 @@ use db::AssetId;
 use serde::{Deserialize, Serialize};
 
 pub const UI_PROPERTY_EFFECT_SCHEMA: &str = "cell.ui.property-effect.v1";
-pub const UI_AUTHOR_CAPABILITY: &str = "cell.project.ui-author-delta.v1";
 pub(crate) fn invalid(message: impl ToString) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message.to_string())
 }

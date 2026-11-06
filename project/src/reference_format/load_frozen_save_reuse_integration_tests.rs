@@ -63,7 +63,7 @@ impl ProjectDomainAdapter for FrozenAdapter {
         owner: AssetId,
         schema: &str,
         value: &serde_json::Value,
-    ) -> std::result::Result<&'static [&'static str], ProjectCommandError> {
+    ) -> std::result::Result<(), ProjectCommandError> {
         Adapter.validate_persisted_delta(owner, schema, value)
     }
     fn validate_persistent_action(

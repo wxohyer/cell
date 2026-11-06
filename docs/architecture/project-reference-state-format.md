@@ -1,5 +1,21 @@
 # 项目引用状态格式
 
+## 当前版本：1.0
+
+2026-11-06 用户确认统一重置全部文档与关联持久化格式。Reference Bootstrap、Manifest
+投影、Head、typed Envelope 和 ObjectRef 统一采用整数 `1`；角色集合、当前字段、
+引用图、完整来源校验、预算及发布／恢复规则保持。领域 canonical codec、working
+schema 与 delta version 同步采用各自当前 1.0 基线，仍逐轴校验，不与作者 revision
+或 storage generation 混同。旧格式不兼容、不迁移，旧项目及保护材料保留原字节。
+
+旧格式兼容、P1 迁移计划／执行／查询／恢复、capability 协商及升级回退 API 与实现
+已移除，不保留退役 API 壳。Reference 不将未引用的旧迁移残留用作恢复输入，也不
+改写或删除这些材料。当前映射见[格式基线](format-baseline.md)，本轮验证见
+[重置记录](../development/document-format-reset-2026-11-06.md)。以下日期段落记录早期
+设计与阶段验收，其中 v3／v4 等数字及“当前”不覆盖本节，也不证明重置后的运行结果。
+
+## 历史设计与实施说明
+
 > 2026-10-29 主线集成更新：用户批准保留现有 typed UI、资源创建及蓝图第四版能力，
 > 在此基础上补齐 D1。Full 首片限制仅用于合法 None 后的 Full 路径；当前实现和验证状态
 > 以[集成记录](../development/domain-full-d1-main-integration.md)为准。下文原阶段状态保留，不回写历史通过。

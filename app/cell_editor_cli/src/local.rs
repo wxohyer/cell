@@ -271,26 +271,6 @@ impl Transport for LocalTransport {
         Ok(value)
     }
 
-    fn local_format(
-        &mut self,
-        input: cell_editor::project_lifecycle_service::FormatMigrationInput,
-    ) -> Reply {
-        if self.binding.is_some() {
-            return Err(BridgeError::new(
-                "conflict",
-                "format migration requires a closed project binding",
-            ));
-        }
-        let value = pollster::block_on(cell_editor::project_lifecycle_service::format_closed(
-            &self.provider,
-            cell_project::ProjectLocator::DesktopPath(self.path.clone()),
-            input,
-        ))
-        .map_err(store_error)?;
-        encode_bounded(&value, MAX_RESULT_BYTES)?;
-        Ok(value)
-    }
-
     fn local_recover_creation(
         &mut self,
         request: cell_project::ProjectCreationRecoveryRequest,

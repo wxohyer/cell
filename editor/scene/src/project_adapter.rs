@@ -670,7 +670,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         asset: AssetId,
         schema: &str,
         delta: &serde_json::Value,
-    ) -> Result<&'static [&'static str], ProjectCommandError> {
+    ) -> Result<(), ProjectCommandError> {
         if schema != crate::blueprint_incremental::SCENE_EMBEDDED_BLUEPRINT_SCHEMA {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,
@@ -682,7 +682,7 @@ impl ProjectDomainAdapter for SceneProjectAdapter {
         } else {
             blueprint_editor::validate_persisted_blueprint_delta(asset, delta)?;
         }
-        Ok(&[])
+        Ok(())
     }
 
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {

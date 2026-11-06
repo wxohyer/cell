@@ -139,10 +139,10 @@ enum NodeContent {
     },
 }
 
-/// Frozen pre-P1 owning serializer, only for independent byte compatibility
-/// tests. Production encoding must use the borrowed author codec.
+/// Independent owning serializer for current-format byte-equivalence tests.
+/// Production encoding uses the borrowed author codec.
 #[cfg(test)]
-pub(crate) fn legacy_encode_oracle(document: &LayoutDocument) -> Vec<u8> {
+pub(crate) fn owned_encode_oracle(document: &LayoutDocument) -> Vec<u8> {
     serde_json::to_vec_pretty(&ResourceDocument {
         plot_curves: document.plot_curves.clone(),
         schema_id: UI_SCHEMA_ID.into(),
@@ -154,7 +154,7 @@ pub(crate) fn legacy_encode_oracle(document: &LayoutDocument) -> Vec<u8> {
         attachment: document.attachment.clone(),
         public_slots: document.public_slots.clone(),
     })
-    .expect("legacy UI serialization oracle")
+    .expect("current UI serialization oracle")
 }
 
 impl LayoutDocument {

@@ -1,5 +1,11 @@
 # Sequence WAL 的连续前缀读取
 
+2026-11-06 当前文档格式为 1.0，payload schema 和物理帧采用下述整数 `1`／
+`CELLWAL1` 新基线。当前映射与本轮验证见
+[格式基线](../../docs/architecture/format-baseline.md)和
+[重置记录](../../docs/development/document-format-reset-2026-11-06.md)。下方 P3.2a 的
+Native／Chrome 收据保留原交付范围，不作为重置候选的新通过结论。
+
 状态：P3.2a [读取器源码](../src/history_sequence_wal.rs)已通过独立源审，以及 Native／真实
 Chrome 同组十四例。它是无 Storage 副作用的字节读取器，输出有条件的连续前缀事实；
 不安装作者状态、不认证 checkpoint 或耐久性。
@@ -7,16 +13,16 @@ Chrome 同组十四例。它是无 Storage 副作用的字节读取器，输出�
 
 ## 格式边界
 
-物理封装沿用 `CELLWAL2`，不增加 magic 或压缩：前八字节为 magic，随后为 LE u64
+物理封装采用新基线 `CELLWAL1`，帧布局与压缩规则保持：前八字节为 magic，随后为 LE u64
 payload 长度、LE u32 CRC32，再接原始 UTF-8 JSON。CRC 覆盖前十六字节和 payload，
 不含 CRC 自身四字节。单完整帧解码拒绝额外字节；前缀读取只在计算出的帧边界前进。
 
 新 payload 的逻辑 family 为 `cell.project.history.sequence-wal-frame`，当前 schema 为 1，
 必填 role 为 `sequence_wal_frame`，profile 为 `sequence_refs_v1`。它们直接位于唯一 DTO
 顶层，和 Project 身份一起显式出现；没有 wire `schema_id` 或共享 Header DTO。
-payload schema 1、物理容器 2 与未来产品 capability 是不同的版本轴。
+payload schema 与物理容器均重置为 1，仍是各自独立校验的格式轴。
 新旧帧 decoder 相互拒绝，不 fallback；原四类[历史 payload](history-payloads-codec.md)
-的角色和旧 `WalFrameV2` 解释不变。
+的角色与当前完整结构保持；`WalFrameV2` 只保留 Rust 类型名，其 wire header 也为 1。
 
 `previous` 绑定前帧**原始 payload 字节**的 digest。合法空白或字段顺序变化也会改变该
 身份，不能用重编码结果代替。digest 链只说明字节关系，不证明认证来源或语义一致。
@@ -66,7 +72,9 @@ work 是保守 reservation units，不是 CPU、指令数或实测峰值内存�
 读取器不调用完整 resolver，不证明右端 entry、实际栈转换、effect／context／auth、
 lineage、64 MiB history ledger 或当前权限。成功 Serde 解码不能制造安装凭据。
 
-## 后续门
+## 历史验证与后续门
+
+以下通过项来自 P3.2a 原交付，不继承为本次 1.0 重置的执行结果。
 
 已执行 Native／真实 Chrome 的同组格式、逐字节截断、CRC／中间损坏、坐标与 CID、
 严格字段、预算提前拒绝、错误材料保留及限额测试，各十四例通过，是同一组十四例。
@@ -81,4 +89,4 @@ lineage、64 MiB history ledger 或当前权限。成功 Serde 解码不能制�
 词法复用只新增 crate-private bridge 和 validate 可见性，原 codec 函数体／角色目录不变。
 
 这些 pure reader 用例不代替实际 Storage read-range／writer、可信闭包、checkpoint 切换、
-耐久 ACK、能力迁移、旧 P1 reader 拒绝或 kill／重开验收。正式容量和预览优化均保持。
+耐久 ACK 或 kill／重开验收。旧格式迁移／能力协商／升级回退 API 与实现已移除。正式容量和预览优化均保持。

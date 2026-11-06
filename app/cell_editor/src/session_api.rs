@@ -103,27 +103,6 @@ pub fn configure_product_provider(
     Ok(())
 }
 
-/// Configure a trusted Provider for closed-project migration from the same
-/// product domain assembly used by Session registration. No project is opened.
-#[deprecated(
-    note = "historical explicit migration only; new format create/open uses configure_product_provider"
-)]
-pub fn configure_product_migration_provider(
-    provider: &dyn cell_project::ProjectStoreProvider,
-) -> Result<(), cell_project::ProjectStoreError> {
-    let domains = product_domains();
-    let registry = cell_project::ProjectMigrationDomainRegistry::new(domains.adapters)
-        .and_then(|registry| registry.with_opaque_kinds(domains.opaque_kinds))
-        .map_err(|error| {
-            cell_project::ProjectStoreError::provider_with_code(
-                cell_project::ProjectStoreErrorCode::InvalidRequest,
-                "assemble product migration domains",
-                error,
-            )
-        })?;
-    provider.configure_migration_domain_registry(registry)
-}
-
 /// Install the editor product's one domain/policy table without a Browser or Tab.
 /// Existing domain implementations are retained; new-format source bindings
 /// must not be rewritten by post-open UI/CLI assembly.

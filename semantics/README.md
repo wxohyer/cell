@@ -24,7 +24,7 @@
 - 不在协议层绕过领域 API 修改状态；
 - 权限、事务、Undo、审计和多个 Provider 的装配属于更高层。
 
-当前Snapshot schema为1，Diff采用独立`cell.semantic_diff` schema2：必填身份、版本和
+当前Snapshot schema为1，Diff采用独立`cell.semantic_diff` 1.0 基线（wire schema_version 为 1）：必填身份、版本和
 changes，严格拒绝旧无头格式、错误/重复/缺失/未知字段。Rust调用面仍为
 `SemanticDiff { changes }`，没有并行旧reader。
 

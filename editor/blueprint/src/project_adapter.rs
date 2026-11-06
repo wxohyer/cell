@@ -457,7 +457,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
         asset: AssetId,
         schema: &str,
         delta: &serde_json::Value,
-    ) -> Result<&'static [&'static str], ProjectCommandError> {
+    ) -> Result<(), ProjectCommandError> {
         if delta.get("property_noop").is_some() || delta.get("wire_noop").is_some() {
             return Err(invalid_request(
                 "property no-op proof cannot enter persistent history",
@@ -501,7 +501,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             }
             crate::validate_persisted_blueprint_delta(asset, delta)?;
         }
-        Ok(&[])
+        Ok(())
     }
 
     fn persistence_descriptor(&self) -> Option<cell_project::ProjectDomainPersistenceDescriptor> {
@@ -509,7 +509,7 @@ impl ProjectDomainAdapter for BlueprintProjectAdapter {
             canonical_codec: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_ID,
             canonical_version: crate::program_document::BLUEPRINT_PROGRAM_SCHEMA_VERSION,
             working_schema: crate::program_adapter::incremental::PROGRAM_SCHEMA,
-            delta_version: 8,
+            delta_version: 1,
             operations: &[
                 "blueprint.node_create",
                 "blueprint.library_call_create",

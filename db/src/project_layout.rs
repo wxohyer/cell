@@ -10,7 +10,7 @@ use thiserror::Error;
 use crate::{AssetId, ProjectId};
 
 pub const PROJECT_FORMAT: &str = "cell-project-refs";
-pub const PROJECT_FORMAT_VERSION: u32 = 4;
+pub const PROJECT_FORMAT_VERSION: u32 = 1;
 
 /// Sole on-disk project bootstrap. Settings live in the HEAD-selected CAS graph.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -95,44 +95,10 @@ impl ProjectContainerKind {
     }
 }
 
-/// First explicitly migrated envelope; content and history codecs stay unchanged.
-pub const PROJECT_CAPABILITY_FORMAT_VERSION: u32 = 2;
-pub const UI_AUTHOR_DELTA_CAPABILITY: &str = "cell.project.ui-author-delta.v1";
-
-/// Supported capability sets are deliberately closed. Future phases extend this
-/// registry rather than treating an unfamiliar requirement as optional metadata.
-pub fn validate_envelope_capabilities(
-    version: u32,
-    capabilities: Option<&[String]>,
-) -> Result<(), String> {
-    match (version, capabilities) {
-        (PROJECT_FORMAT_VERSION, None) => Ok(()),
-        (PROJECT_FORMAT_VERSION, Some(_)) => {
-            Err("reference baseline v4 has no capability envelope".into())
-        }
-        (1, None) => Ok(()),
-        (PROJECT_CAPABILITY_FORMAT_VERSION, Some(values))
-            if values.len() == 1 && values[0] == UI_AUTHOR_DELTA_CAPABILITY =>
-        {
-            Ok(())
-        }
-        (1, Some(_)) => Err("legacy envelope cannot require capabilities".into()),
-        (PROJECT_CAPABILITY_FORMAT_VERSION, None) => {
-            Err("required_capabilities is mandatory for envelope v2".into())
-        }
-        (PROJECT_CAPABILITY_FORMAT_VERSION, Some(_)) => {
-            Err("unknown, duplicate, unsorted or incomplete required capabilities".into())
-        }
-        _ => Err("unsupported project envelope version".into()),
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectManifest {
     pub format: String,
     pub format_version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub required_capabilities: Option<Vec<String>>,
     pub project_id: ProjectId,
     pub name: String,
     #[serde(default)]
@@ -161,7 +127,6 @@ impl ProjectManifest {
         Self {
             format: PROJECT_FORMAT.to_owned(),
             format_version: PROJECT_FORMAT_VERSION,
-            required_capabilities: None,
             project_id,
             name: name.into(),
             author: String::new(),
@@ -223,8 +188,6 @@ impl ProjectManifest {
                 actual: self.format_version,
             });
         }
-        validate_envelope_capabilities(self.format_version, self.required_capabilities.as_deref())
-            .map_err(ProjectLayoutError::InvalidManifest)?;
         if self.name.trim().is_empty() {
             return Err(ProjectLayoutError::InvalidManifest(
                 "project name cannot be empty".to_owned(),
@@ -850,7 +813,7 @@ mod tests {
 
     // 固定wire字段与顺序的独立oracle，不调用被测bootstrap serializer。
     fn canonical_bootstrap_bytes(project: ProjectId) -> Vec<u8> {
-        format!(r#"{{"format":"cell-project-refs","version":4,"project":"{project}"}}"#)
+        format!(r#"{{"format":"cell-project-refs","version":1,"project":"{project}"}}"#)
             .into_bytes()
     }
 
@@ -863,19 +826,18 @@ mod tests {
         keys.sort_unstable();
         assert_eq!(keys, vec!["format", "project", "version"]);
         assert_eq!(object["format"], "cell-project-refs");
-        assert_eq!(object["version"], 4);
+        assert_eq!(object["version"], 1);
         assert_eq!(object["project"], project.to_string());
     }
 
     fn assert_identity(view: &ProjectManifest, project: ProjectId) {
         assert_eq!(view.project_id, project);
         assert_eq!(view.format, "cell-project-refs");
-        assert_eq!(view.format_version, 4);
-        assert_eq!(view.required_capabilities, None);
+        assert_eq!(view.format_version, 1);
     }
 
     #[test]
-    fn reference_v4_bootstrap_and_manifest_round_trip() {
+    fn reference_baseline_bootstrap_and_manifest_round_trip() {
         let mut expected = manifest();
         let mut generator = SequenceIdGenerator::new(10);
         expected.set_entrypoint("main", generator.generate());
@@ -883,12 +845,12 @@ mod tests {
             "vendor.note".into(),
             serde_json::json!({ "source": "round-trip" }),
         );
-        assert_eq!(PROJECT_FORMAT_VERSION, 4);
+        assert_eq!(PROJECT_FORMAT_VERSION, 1);
         assert_identity(&expected, expected.project_id);
         expected.validate().unwrap();
         let manifest_bytes = serde_json::to_vec(&expected).unwrap();
         let manifest_wire: serde_json::Value = serde_json::from_slice(&manifest_bytes).unwrap();
-        assert_eq!(manifest_wire["format_version"], 4);
+        assert_eq!(manifest_wire["format_version"], 1);
         assert!(manifest_wire.get("required_capabilities").is_none());
         let decoded: ProjectManifest = serde_json::from_slice(&manifest_bytes).unwrap();
         decoded.validate().unwrap();
@@ -913,14 +875,12 @@ mod tests {
         assert!(matches!(
             ProjectWorkspace::create(&root, old),
             Err(ProjectLayoutError::UnsupportedVersion {
-                expected: 4,
+                expected: 1,
                 actual: 3
             })
         ));
         assert!(!root.exists());
         assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 0);
-        assert!(validate_envelope_capabilities(3, None).is_err());
-        assert!(validate_envelope_capabilities(4, None).is_ok());
     }
 
     #[test]
@@ -1020,12 +980,12 @@ mod tests {
         let identity = expected.project_id;
         let invalid = [
             format!(
-                r#"{{"format":"cell-project-refs","version":4,"project":"{identity}","vendor.large":"x"}}"#
+                r#"{{"format":"cell-project-refs","version":1,"project":"{identity}","vendor.large":"x"}}"#
             ),
             format!(" {}", String::from_utf8(bytes.clone()).unwrap()),
-            format!(r#"{{"project":"{identity}","version":4,"format":"cell-project-refs"}}"#),
-            format!(r#"{{"format":"cell-project-refs","version":1,"project":"{identity}"}}"#),
-            format!(r#"{{"format":"unknown","version":4,"project":"{identity}"}}"#),
+            format!(r#"{{"project":"{identity}","version":1,"format":"cell-project-refs"}}"#),
+            format!(r#"{{"format":"cell-project-refs","version":4,"project":"{identity}"}}"#),
+            format!(r#"{{"format":"unknown","version":1,"project":"{identity}"}}"#),
             format!(r#"{{"format":"cell-project-refs","version":2,"project":"{identity}"}}"#),
             format!(r#"{{"format":"cell-project-refs","version":3,"project":"{identity}"}}"#),
             format!(r#"{{"format":"cell-project-refs","version":5,"project":"{identity}"}}"#),
@@ -1065,15 +1025,15 @@ mod tests {
         let before = fs::read(&path).unwrap();
         let identity = expected.project_id;
         let invalid = [
-            format!(r#"{{"version":4,"project":"{identity}"}}"#),
+            format!(r#"{{"version":1,"project":"{identity}"}}"#),
             format!(r#"{{"format":"cell-project-refs","project":"{identity}"}}"#),
-            r#"{"format":"cell-project-refs","version":4}"#.into(),
+            r#"{"format":"cell-project-refs","version":1}"#.into(),
             format!(
-                r#"{{"format":"cell-project-refs","version":4,"version":4,"project":"{identity}"}}"#
+                r#"{{"format":"cell-project-refs","version":1,"version":1,"project":"{identity}"}}"#
             ),
-            format!(r#"{{"format":"cell-project-refs","version":"4","project":"{identity}"}}"#),
-            r#"{"format":"cell-project-refs","version":4,"project":null}"#.into(),
-            r#"{"format":"cell-project-refs","version":4,"project":"invalid-id"}"#.into(),
+            format!(r#"{{"format":"cell-project-refs","version":"1","project":"{identity}"}}"#),
+            r#"{"format":"cell-project-refs","version":1,"project":null}"#.into(),
+            r#"{"format":"cell-project-refs","version":1,"project":"invalid-id"}"#.into(),
         ];
         for raw in invalid {
             assert!(matches!(
@@ -1241,62 +1201,32 @@ mod tests {
     }
 
     #[test]
-    fn current_manifest_rejects_legacy_capability_envelopes() {
+    fn manifest_rejects_removed_envelope_fields_instead_of_retaining_them_as_extensions() {
         let current = manifest();
-        assert_eq!(current.format_version, 4);
-        assert_eq!(current.required_capabilities, None);
         current.validate().unwrap();
-        // 当前单一格式拒绝旧v2，即使旧capability集合本身精确合法。
-        for capabilities in [
-            Some(vec![UI_AUTHOR_DELTA_CAPABILITY.into()]),
-            None,
-            Some(vec![]),
-            Some(vec!["unknown.capability".into()]),
-            Some(vec![
-                UI_AUTHOR_DELTA_CAPABILITY.into(),
-                UI_AUTHOR_DELTA_CAPABILITY.into(),
-            ]),
+        for value in [
+            serde_json::json!([]),
+            serde_json::json!(["cell.project.ui-author-delta.v1"]),
+            serde_json::Value::Null,
         ] {
-            let mut invalid = current.clone();
-            invalid.format_version = PROJECT_CAPABILITY_FORMAT_VERSION;
-            invalid.required_capabilities = capabilities;
+            let mut wire = serde_json::to_value(&current).unwrap();
+            wire["required_capabilities"] = value;
+            let decoded: ProjectManifest = serde_json::from_value(wire).unwrap();
             assert!(matches!(
-                invalid.validate(),
-                Err(ProjectLayoutError::UnsupportedVersion {
-                    expected: 4,
-                    actual: 2
-                })
+                decoded.validate(),
+                Err(ProjectLayoutError::InvalidManifest(_))
             ));
-        }
-        for capabilities in [
-            vec![],
-            vec![UI_AUTHOR_DELTA_CAPABILITY.into()],
-            vec!["unknown.capability".into()],
-            vec![
-                UI_AUTHOR_DELTA_CAPABILITY.into(),
-                UI_AUTHOR_DELTA_CAPABILITY.into(),
-            ],
-        ] {
-            let mut invalid = current.clone();
-            invalid.required_capabilities = Some(capabilities);
-            assert!(
-                matches!(
-                    invalid.validate(),
-                    Err(ProjectLayoutError::InvalidManifest(_))
-                ),
-                "current version cannot require old capabilities"
-            );
         }
     }
 
     #[test]
     fn validates_manifest_format_and_entrypoint_roles() {
-        for version in [0, 1, 2, 3, 5, u32::MAX] {
+        for version in [0, 2, 3, 4, 5, u32::MAX] {
             let mut invalid_version = manifest();
             invalid_version.format_version = version;
             assert!(matches!(
                 invalid_version.validate(),
-                Err(ProjectLayoutError::UnsupportedVersion { expected: 4, actual })
+                Err(ProjectLayoutError::UnsupportedVersion { expected: 1, actual })
                     if actual == version
             ));
         }

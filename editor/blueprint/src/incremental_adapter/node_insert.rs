@@ -1138,7 +1138,7 @@ impl NodeInsert {
         Ok(target)
     }
     fn validate(&self, asset: AssetId) -> Result<(), ProjectCommandError> {
-        if self.schema_version != 2 || self.asset != asset || json_len(self) > MAX_MOVE_DELTA_BYTES
+        if self.schema_version != 1 || self.asset != asset || json_len(self) > MAX_MOVE_DELTA_BYTES
         {
             return Err(invalid("insert identity/version/budget differs"));
         }
@@ -1366,7 +1366,7 @@ impl Working {
             return Err(invalid("create request identity already known"));
         }
         let delta = NodeInsert {
-            schema_version: 2,
+            schema_version: 1,
             asset,
             graph: request.target.clone(),
             node_insert: InsertImage {

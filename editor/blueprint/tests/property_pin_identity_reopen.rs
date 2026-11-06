@@ -362,7 +362,6 @@ async fn identity_lifecycle(reopen: bool) {
             backend.record("create_lifecycle_error", &error);
             panic!("formal create did not return Created: {error:?}");
         }
-        ProjectLifecycleOutcome::Migrated(_) => panic!("unexpected migration"),
     };
     assert_eq!(
         session.manifest().format_version,

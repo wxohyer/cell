@@ -8,8 +8,8 @@
 
 独立 Blueprint 只使用 `BlueprintProgramDocument`：必填
 `schema_id=cell.blueprint_program`、`schema_version=1`，
-正文包含当前完整 attachment 和真实 main_graph。Library 同样只接受新基线 schema 1、
-`schema_id=cell.blueprint_library`。版本号从当前结构重新起算；旧格式、旧布局及其版本转换入口已经删除，
+正文包含当前完整 attachment 和真实 main_graph。Library 同样只接受初始格式 schema 1、
+`schema_id=cell.blueprint_library`。当前完整结构即初始 1.0 格式；旧格式、旧布局及其版本转换入口已经删除，
 不会将已有项目正文回退或迁移到新格式。
 正式 JSON 写入使用两空格缩进，保留当前声明和数组次序，检查实际输出字节预算。
 
@@ -26,13 +26,13 @@ Reference 项目的独立 Inline Blueprint 已接入 `blueprint.node_create`、
 新增节点保留真实 Node/Pin 身份，可继续移动、删除；函数入口／返回仍由声明管理。
 删除同事务清理关联连线、展示引用、事件 Handler 与保留入口；Undo 恢复原身份和顺序。
 
-普通独立 Program 的节点创建使用局部 NodeInsert（schema2），以原 Project CID 和
+普通独立 Program 的节点创建使用局部 NodeInsert（schema1），以原 Project CID 和
 source cursor 绑定出生身份，只记录真实新增节点／Pin、presentation 与稳定末尾锚；
 正反 Diff 不携带完整 graph/attachment 或全 node_order。当前成员根同时供字段、移动、
-显式物化与保存使用。当前 standalone descriptor.delta_version 为8，只接受该当前
-codec，不读取此前 descriptor6/7 或内部 delta2/schema1 候选，也不恢复旧 topology node_create 入口。
-canonical program1、working2 保持，Library/embedded 不联动升版。项目容器在 G1
-通用资源导入候选中统一为 Reference4，见[导入设计](../../docs/architecture/reference-resource-import-design.md)；不读取旧容器。
+显式物化与保存使用。当前 standalone descriptor.delta_version 为1，只接受当前完整
+codec；不提供旧 descriptor、内部候选格式或 topology node_create 的兼容 reader。
+canonical program、working schema 与各领域增量均采用初始 1.0 基线。项目容器
+统一为 Reference1，见[导入设计](../../docs/architecture/reference-resource-import-design.md)；不读取旧容器。
 具体已验结果与600冷开、连线剩余首红见
 [700节点实施记录](../../docs/development/blueprint-storage-700-progress.md)；不是700节点完整交付。
 
@@ -99,7 +99,7 @@ Enabled采用显式`NodeEnabledChanged`与真实属性/作者记录，完整Ref�
 NodeUpdated保持完整行语义；G1的公共enabled费用消费实际目标记录与同源行schema，
 不按degree预留全图重建，也不按模板名豁免费用。各操作的大图准入仍以实际闭包与
 本轮收据为准。nestedDiff严格使用`cell.semantic_diff`
-schema2，Snapshot仍1，无旧reader；见[ADR-0053](../../docs/adr/0053-enabled-state-semantic-diff.md)。
+schema1，Snapshot仍1，无旧reader；见[ADR-0053](../../docs/adr/0053-enabled-state-semantic-diff.md)。
 
 其它结构修改仍使用带版本的可逆拓扑前后像，严格校验目标图、现有节点／边、
 展示及事件附属变化；字段和移动 Delta 保持当前格式。单次拓扑 Delta 最多 4 MiB，
@@ -414,16 +414,16 @@ M6D4 显式 Capture Business 仅对独立同步声明错误profile开放，普�
 ## 关闭项目 delta 准入与精确字段比较
 
 `BlueprintProjectAdapter` 与 `BlueprintLibraryProjectAdapter` 实现正式
-`validate_persisted_delta`，分别只接受 `cell.blueprint.program-working.v2` 与
-`cell.blueprint.library-working.v2`。公开的 `validate_persisted_blueprint_delta` 复用
+`validate_persisted_delta`，分别只接受 `cell.blueprint.program-working.v1` 与
+`cell.blueprint.library-working.v1`。公开的 `validate_persisted_blueprint_delta` 复用
 现有严格 `NodeDelta / MoveBatch / MemberDelta` codec，检查版本、完整 owner/scope、
-未知字段、局部载荷与原预算。合法旧 Blueprint delta 返回空 required capabilities；
+未知字段、局部载荷与原预算。合法当前 Blueprint delta 完成结构准入，不返回格式协商 capability；
 未知 variant、错误 schema/owner 或畸形载荷拒绝。UI、Scene、Prefab 的正式 Adapter 复用
-同一 decoder；UI 新 wrapper 的能力要求由 UI Adapter 另行严格判别。
+同一 decoder；UI scalar wrapper 的完整身份与载荷由 UI Adapter 严格判别。
 
 该 hook 只做关闭历史的 codec 准入，不重放历史、不读取完整 Definition，也不声称证明
-exact-old、当前模板、来源或宿主关系。实际 transition 继续负责这些不变量；Project 迁移按
-**原信封**能力检查返回值，不能用迁移后的能力把先前非法的新 delta 洗成合法材料。
+exact-old、当前模板、来源或宿主关系。实际 transition 继续负责这些不变量；
+Project 只接受初始 1.0 格式，旧能力升级和迁移入口已删除。
 
 普通 Float 与 canonical JSON 保留 `-0.0 / +0.0` 的持久字节区别。typed overlay、精确旧值
 与 `behavior.node_property` 等正文记录对触及的单 node/field 比较局部 JSON 字节，不能仅以

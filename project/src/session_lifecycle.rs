@@ -744,7 +744,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 .map_err(|e| persistence_error(e.into()))?;
         let after = crate::publication::ProjectHead {
             schema_version: before.schema_version,
-            required_capabilities: before.required_capabilities.clone(),
             generation: next_revision.value(),
             commit_id: SystemIdGenerator.generate(),
             parent_hash: Some(db::BlobId::for_bytes(

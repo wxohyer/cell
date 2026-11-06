@@ -28,4 +28,4 @@ pub const SEMANTIC_SCHEMA_VERSION: u32 = 1;
 
 /// Independent identity and current wire version of serialized semantic diffs.
 pub const SEMANTIC_DIFF_SCHEMA_ID: &str = "cell.semantic_diff";
-pub const SEMANTIC_DIFF_SCHEMA_VERSION: u32 = 2;
+pub const SEMANTIC_DIFF_SCHEMA_VERSION: u32 = 1;

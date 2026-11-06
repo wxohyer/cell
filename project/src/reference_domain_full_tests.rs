@@ -283,7 +283,7 @@ impl ProjectDomainAdapter for FullAdapter {
         owner: AssetId,
         schema: &str,
         value: &serde_json::Value,
-    ) -> Result<&'static [&'static str], ProjectCommandError> {
+    ) -> Result<(), ProjectCommandError> {
         Adapter.validate_persisted_delta(owner, schema, value)
     }
 }
@@ -739,7 +739,7 @@ fn reference_version3_rejects_old_headers_and_manifest_capability_sets() {
         )
         .await
         .unwrap();
-        for version in [0, 1, 2, 4, u32::MAX] {
+        for version in [0, 2, 3, 4, u32::MAX] {
             let mut wrong = legal.clone();
             wrong.version = version;
             assert!(wrong.check(project, refs::Role::Effect).is_err());
@@ -764,7 +764,7 @@ fn reference_version3_rejects_old_headers_and_manifest_capability_sets() {
                 .unwrap();
             let reference = refs::ObjectRef {
                 role: refs::Role::Effect,
-                version: 3,
+                version: refs::VERSION,
                 project,
                 digest,
                 length: bytes.len() as u64,
@@ -784,15 +784,20 @@ fn reference_version3_rejects_old_headers_and_manifest_capability_sets() {
         }
         let mut bootstrap = db::ProjectBootstrap::new(project);
         assert!(bootstrap.validate().is_ok());
-        for version in [1, 2, 4] {
+        for version in [2, 3, 4] {
             bootstrap.version = version;
             assert!(bootstrap.validate().is_err());
         }
         let mut manifest = db::ProjectManifest::new(project, "strict v3");
         assert!(manifest.validate().is_ok());
-        manifest.required_capabilities = Some(Vec::new());
+        manifest
+            .extensions
+            .insert("required_capabilities".into(), serde_json::json!([]));
         assert!(manifest.validate().is_err());
-        manifest.required_capabilities = Some(vec!["cell.project.ui-author-delta.v1".into()]);
+        manifest.extensions.insert(
+            "required_capabilities".into(),
+            serde_json::json!(["cell.project.ui-author-delta.v1"]),
+        );
         assert!(manifest.validate().is_err());
     });
 }
@@ -912,7 +917,7 @@ fn full_source_publication_is_independent_of_rebound_request_and_nonce_and_reads
             .is_err(),
             "rehashing caller cause cannot manufacture observed publication revision"
         );
-        for version in [1, 2, 4] {
+        for version in [2, 3, 4] {
             let mut changed = source.clone();
             changed.header.history.version = version;
             assert!(

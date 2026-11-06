@@ -338,7 +338,7 @@ impl ProjectDomainAdapter for LiveValidationAdapter {
         a: AssetId,
         s: &str,
         v: &serde_json::Value,
-    ) -> std::result::Result<&'static [&'static str], ProjectCommandError> {
+    ) -> std::result::Result<(), ProjectCommandError> {
         Adapter.validate_persisted_delta(a, s, v)
     }
     fn validate_persistent_action(
@@ -833,7 +833,7 @@ impl ProjectDomainAdapter for CurrentLimitAdapter {
         a: AssetId,
         s: &str,
         v: &serde_json::Value,
-    ) -> std::result::Result<&'static [&'static str], ProjectCommandError> {
+    ) -> std::result::Result<(), ProjectCommandError> {
         Adapter.validate_persisted_delta(a, s, v)
     }
     fn open_working_state(
@@ -1127,7 +1127,7 @@ impl ProjectDomainAdapter for NativeCauseAdapter {
         a: AssetId,
         s: &str,
         v: &serde_json::Value,
-    ) -> std::result::Result<&'static [&'static str], ProjectCommandError> {
+    ) -> std::result::Result<(), ProjectCommandError> {
         Adapter.validate_persisted_delta(a, s, v)
     }
     fn typed_action_upper_bound(

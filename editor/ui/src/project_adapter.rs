@@ -343,7 +343,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         asset: AssetId,
         schema: &str,
         delta: &serde_json::Value,
-    ) -> Result<&'static [&'static str], ProjectCommandError> {
+    ) -> Result<(), ProjectCommandError> {
         crate::owning_working::validate_persisted_ui_delta(asset, schema, delta)
     }
     fn supports_byte_noop_action(&self, request: &SemanticActionRequest) -> bool {
@@ -397,24 +397,6 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     > {
         let input = FullyValidatedOpening::decode(self, asset, bytes)?;
         crate::owning_working::UiOwningWorking::open_completed(input).map(Some)
-    }
-    fn required_capabilities_for_delta(
-        &self,
-        delta: &serde_json::Value,
-    ) -> &'static [&'static str] {
-        if delta.get("schema_id").and_then(serde_json::Value::as_str)
-            == Some(crate::property_effect::UI_PROPERTY_EFFECT_SCHEMA)
-            || delta.get("schema_id").and_then(serde_json::Value::as_str)
-                == Some(crate::owning_working::UI_STRUCTURE_EFFECT_SCHEMA)
-            || delta.get("schema_id").and_then(serde_json::Value::as_str)
-                == Some(crate::owning_working::UI_STRUCTURE_NOOP_SCHEMA)
-            || delta.get("schema_id").and_then(serde_json::Value::as_str)
-                == Some(crate::owning_working::PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA)
-        {
-            &[crate::property_effect::UI_AUTHOR_CAPABILITY]
-        } else {
-            &[]
-        }
     }
     fn action_source_requirements(
         &self,

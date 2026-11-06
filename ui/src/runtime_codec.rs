@@ -13,7 +13,7 @@ use std::{
 };
 
 pub const UI_RUNTIME_SCHEMA_ID: &str = "cell.ui_runtime";
-pub const UI_RUNTIME_SCHEMA_VERSION: u32 = 2;
+pub const UI_RUNTIME_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiRuntimeCodecError {
@@ -375,10 +375,11 @@ mod tests {
         for altered in [
             wire.replacen('{', "{\"schema_id\":\"cell.ui_runtime\",", 1),
             wire.replacen('{', "{\"attachment\":null,", 1),
-            wire.replace("\"schema_version\":2", "\"schema_version\":1"),
+            wire.replace("\"schema_version\":1", "\"schema_version\":2"),
             wire.replace("cell.ui_runtime", "cell.ui"),
             format!("{wire} null"),
         ] {
+            assert_ne!(altered, wire);
             assert!(
                 decode_runtime::<String>(altered.as_bytes(), Default::default()).is_err(),
                 "{altered}"

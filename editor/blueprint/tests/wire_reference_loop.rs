@@ -1,4 +1,4 @@
-//! Current codec4 wire lifecycle through the real Native Provider and Commands.
+//! Current 1.0 wire lifecycle through the real Native Provider and Commands.
 //! Fresh Provider reopen is process-local; this is not GUI/browser acceptance.
 #![cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 use blueprint_editor::*;
@@ -207,7 +207,11 @@ async fn assert_query(
         .unwrap();
     assert_eq!(
         node.properties
-            .get(&"blueprint.connection_count".parse().unwrap())
+            .get(
+                &"blueprint.connection_count"
+                    .parse::<cell_semantics::SemanticName>()
+                    .unwrap()
+            )
             .unwrap()
             .value,
         SemanticValue::Integer(data.connections.len() as i64)
@@ -338,10 +342,13 @@ async fn preserve(
 }
 async fn lifecycle() {
     let adapter = BlueprintProjectAdapter::new();
-    assert_eq!(adapter.persistence_descriptor().unwrap().delta_version, 8);
-    std::fs::create_dir_all(ROOT).unwrap();
+    assert_eq!(adapter.persistence_descriptor().unwrap().delta_version, 1);
+    let root = std::env::var_os("CELL_WIRE_QA_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(ROOT));
+    std::fs::create_dir_all(&root).unwrap();
     let id: ProjectCommandId = SystemIdGenerator.generate();
-    let directory = PathBuf::from(ROOT).join(id.to_string());
+    let directory = root.join(id.to_string());
     std::fs::create_dir(&directory).unwrap();
     println!("WIRE_PROVIDER_ARTIFACT {}", directory.display());
     let store = provider(&directory);
@@ -362,9 +369,6 @@ async fn lifecycle() {
         | ProjectLifecycleOutcome::Unknown(error)
         | ProjectLifecycleOutcome::CreatedNeedsOpen { error, .. } => {
             panic!("real Provider create failed: {error:?}")
-        }
-        ProjectLifecycleOutcome::Migrated(_) => {
-            panic!("unexpected migration from a new current-format project")
         }
     };
     let asset = *session

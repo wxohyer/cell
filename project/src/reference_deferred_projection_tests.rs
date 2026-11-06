@@ -915,12 +915,12 @@ impl ProjectDomainAdapter for WideDeltaAdapter {
         owner: AssetId,
         schema: &str,
         value: &serde_json::Value,
-    ) -> Result<&'static [&'static str], ProjectCommandError> {
+    ) -> Result<(), ProjectCommandError> {
         if schema != WIDE_WORKING {
             return Err(bad());
         }
         checked_wide_delta(owner, value)?;
-        Ok(&[])
+        Ok(())
     }
 }
 struct WideDeltaTemplate;

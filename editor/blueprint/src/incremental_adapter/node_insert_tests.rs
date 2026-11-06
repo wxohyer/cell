@@ -301,7 +301,7 @@ fn inverse_rejects_signed_zero_and_foreign_pins_without_partial_state() {
         .unwrap();
     let next = body.transition(&prepared.delta, false).unwrap();
     let mut old = prepared.delta.clone();
-    old["schema_version"] = serde_json::json!(1);
+    old["schema_version"] = serde_json::json!(2);
     assert!(
         validate_persisted(asset, &old).is_err(),
         "old provisional schema has no compatibility reader"

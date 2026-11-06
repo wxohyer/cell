@@ -349,8 +349,8 @@ fn descriptor_uses_real_canonical_codec_and_does_not_invent_body_ownership() {
         (d.canonical_codec, d.canonical_version),
         ("cell.blueprint_program", 1)
     );
-    assert_eq!(d.working_schema, "cell.blueprint.program-working.v2");
-    assert_eq!(d.delta_version, 8);
+    assert_eq!(d.working_schema, "cell.blueprint.program-working.v1");
+    assert_eq!(d.delta_version, 1);
     assert_eq!(
         d.operations,
         &[
@@ -672,7 +672,7 @@ mod session {
             a: db::AssetId,
             s: &str,
             d: &serde_json::Value,
-        ) -> Result<&'static [&'static str], ProjectCommandError> {
+        ) -> Result<(), ProjectCommandError> {
             self.inner.validate_persisted_delta(a, s, d)
         }
         fn open_working_state(

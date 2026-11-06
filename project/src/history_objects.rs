@@ -22,11 +22,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{ProjectCommandId, ProjectEditSessionId};
 
-/// Future capabilities only. These are NOT in the product's supported set.
-pub const FUTURE_HISTORY_CAPABILITY: &str = "cell.project.history-roots.v2";
-pub const FUTURE_WAL_CAPABILITY: &str = "cell.project.wal.v2";
 pub const OBJECT_SCHEMA_VERSION: u32 = 1;
-pub const WAL_SCHEMA_VERSION: u32 = 2;
+pub const WAL_SCHEMA_VERSION: u32 = 1;
 pub const ACCOUNTING_POLICY_VERSION: u32 = 1;
 pub const HISTORY_MAX_ENTRIES: u64 = 1_000;
 pub const HISTORY_MAX_LOGICAL_BYTES: u64 = 64 * 1024 * 1024;
@@ -43,7 +40,7 @@ pub const TERMINAL_DETAIL_MAX_AGE_SECONDS: u64 = 7 * 24 * 60 * 60;
 /// Single-frame envelope: magic[8], payload_length:u64 LE, CRC32:u32 LE,
 /// payload. CRC32 covers magic + length + payload (everything except CRC).
 /// CRC is corruption detection, not authentication. This differs from CELLRCB1.
-pub const WAL_FRAME_MAGIC: [u8; 8] = *b"CELLWAL2";
+pub const WAL_FRAME_MAGIC: [u8; 8] = *b"CELLWAL1";
 pub const WAL_FRAME_HEADER_BYTES: usize = 20;
 pub const MAX_CODEC_BYTES: u64 = 1024 * 1024;
 /// Reference declaration safety ceiling, matching the existing recovery object's
@@ -120,7 +117,7 @@ pub enum CodecError {
     Overflow,
     #[error("invalid history JSON: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("invalid or incomplete WAL v2 envelope")]
+    #[error("invalid or incomplete WAL 1.0 envelope")]
     Frame,
 }
 fn require(ok: bool, message: &'static str) -> Result<(), CodecError> {
@@ -359,10 +356,7 @@ pub struct PublishedBaseline {
 impl PublishedBaseline {
     fn validate(&self, project: ProjectId) -> Result<(), CodecError> {
         require(self.project == project, "published project")?;
-        require(
-            matches!(self.head_schema_version, 1 | 2),
-            "published Head schema",
-        )?;
+        require(self.head_schema_version == 1, "published Head schema")?;
         require(
             self.head_logical_length > 0 && self.head_logical_length <= MAX_LOGICAL_OBJECT_BYTES,
             "published Head length",

@@ -20,6 +20,12 @@ const TASK: &str =
 const PROFILE: &str = "qa.generic-sdk-reference.v1";
 const LIMIT: usize = 32 << 20;
 
+fn acceptance_root(fallback: impl AsRef<Path>) -> PathBuf {
+    std::env::var_os("CELL_FORMAT_QA_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| fallback.as_ref().to_path_buf())
+}
+
 /// A separate, finite read-oracle job. Its reservations do not credit the
 /// production Command, and are not allocator/performance evidence.
 #[derive(Default)]
@@ -514,12 +520,15 @@ fn expected_author(asset: db::AssetId, before: &[u8], request: &SemanticActionRe
                 request.target,
                 node_semantic_ref(asset.into_raw(), address, node)
             );
-            let SemanticValue::Text(name) =
-                &request.arguments[&"blueprint.property_name".parse().unwrap()]
+            let SemanticValue::Text(name) = &request.arguments[&"blueprint.property_name"
+                .parse::<cell_semantics::SemanticName>()
+                .unwrap()]
             else {
                 panic!("property name")
             };
-            let value = &request.arguments[&"blueprint.property_value".parse().unwrap()];
+            let value = &request.arguments[&"blueprint.property_value"
+                .parse::<cell_semantics::SemanticName>()
+                .unwrap()];
             let data = &mut doc
                 .attachment
                 .inline_definition_mut()
@@ -538,11 +547,15 @@ fn expected_author(asset: db::AssetId, before: &[u8], request: &SemanticActionRe
                     SemanticValue::Object(values),
                 ) => {
                     assert_eq!(values.len(), 2);
-                    let SemanticValue::Text(field) = &values[&"library.field".parse().unwrap()]
+                    let SemanticValue::Text(field) = &values[&"library.field"
+                        .parse::<cell_semantics::SemanticName>()
+                        .unwrap()]
                     else {
                         panic!("field ID")
                     };
-                    let SemanticValue::Number(value) = &values[&"library.value".parse().unwrap()]
+                    let SemanticValue::Number(value) = &values[&"library.value"
+                        .parse::<cell_semantics::SemanticName>()
+                        .unwrap()]
                     else {
                         panic!("this fixture declares Number overrides")
                     };
@@ -566,8 +579,9 @@ fn expected_author(asset: db::AssetId, before: &[u8], request: &SemanticActionRe
                 request.target,
                 graph_semantic_ref(asset.into_raw(), address)
             );
-            let SemanticValue::List(nodes) =
-                &request.arguments[&"blueprint.nodes".parse().unwrap()]
+            let SemanticValue::List(nodes) = &request.arguments[&"blueprint.nodes"
+                .parse::<cell_semantics::SemanticName>()
+                .unwrap()]
             else {
                 panic!("nodes")
             };
@@ -579,8 +593,9 @@ fn expected_author(asset: db::AssetId, before: &[u8], request: &SemanticActionRe
                     node
                 )))]
             );
-            let SemanticValue::List(positions) =
-                &request.arguments[&"blueprint.positions".parse().unwrap()]
+            let SemanticValue::List(positions) = &request.arguments[&"blueprint.positions"
+                .parse::<cell_semantics::SemanticName>()
+                .unwrap()]
             else {
                 panic!("positions")
             };
@@ -1025,7 +1040,10 @@ async fn parent(dir: &Path) {
         .into_session()
         .unwrap();
     let source = *s.current_catalog().unwrap().assets.keys().next().unwrap();
-    let archive = std::fs::read(Path::new(TASK).join("sdk-fixture/affine.cellfn")).unwrap();
+    let archive = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/g2-sdk/affine.cellfn"),
+    )
+    .unwrap();
     let asset = seed(&s, source, &archive, dir).await;
     let before = raw(&author(&s, asset).await);
     let saved_before = saved(&s, asset).await;
@@ -1289,7 +1307,7 @@ fn generic_sdk_reference_save_new_process() {
         std::env::var_os("CELL_GENERIC_SDK_ROOT")
             .expect("set CELL_GENERIC_SDK_ROOT under task acceptance directory"),
     );
-    assert!(root.starts_with(Path::new(TASK).join("acceptance")));
+    assert!(root.starts_with(acceptance_root(Path::new(TASK).join("acceptance"))));
     std::fs::create_dir_all(&root).unwrap();
     let id: ProjectCommandId = SystemIdGenerator.generate();
     let dir = root.join(format!("sdk-{id}"));
@@ -1329,7 +1347,7 @@ fn generic_sdk_reference_native_child() {
         std::env::var_os("CELL_GENERIC_SDK_CHILD")
             .expect("parent must provide CELL_GENERIC_SDK_CHILD"),
     );
-    assert!(dir.starts_with(Path::new(TASK).join("acceptance")));
+    assert!(dir.starts_with(acceptance_root(Path::new(TASK).join("acceptance"))));
     pollster::block_on(child(&dir));
 }
 
@@ -1729,7 +1747,10 @@ async fn g2_package_only_seed(
             .library_imports
             .is_empty()
     );
-    let archive = std::fs::read(Path::new(TASK).join("sdk-fixture/affine.cellfn")).unwrap();
+    let archive = std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/g2-sdk/affine.cellfn"),
+    )
+    .unwrap();
     let descriptor = FunctionPackageDocument::from_archive(&archive).unwrap();
     let package = prepare_function_package_import_retained(
         s.as_ref(),
@@ -1866,7 +1887,7 @@ async fn g2_child(dir: &Path) {
 #[ignore = "formal external SDK create/save/new PID; explicit G2 task directory required"]
 fn g2_formal_sdk_create_save_new_process() {
     let root = PathBuf::from(std::env::var_os("CELL_G2_SDK_ROOT").expect("CELL_G2_SDK_ROOT"));
-    assert!(root.starts_with(G2_TASK));
+    assert!(root.starts_with(acceptance_root(G2_TASK)));
     std::fs::create_dir_all(&root).unwrap();
     let id: ProjectCommandId = SystemIdGenerator.generate();
     let dir = root.join(format!("g2-{id}"));
@@ -1896,7 +1917,7 @@ fn g2_formal_sdk_create_save_new_process() {
 #[ignore = "G2 subprocess entry"]
 fn g2_formal_sdk_native_child() {
     let dir = PathBuf::from(std::env::var_os("CELL_G2_SDK_CHILD").expect("CELL_G2_SDK_CHILD"));
-    assert!(dir.starts_with(G2_TASK));
+    assert!(dir.starts_with(acceptance_root(G2_TASK)));
     pollster::block_on(g2_child(&dir));
 }
 
@@ -1905,7 +1926,7 @@ fn g2_formal_sdk_native_child() {
 fn g2_package_only_gui_seed() {
     let root =
         PathBuf::from(std::env::var_os("CELL_G2_GUI_SEED_ROOT").expect("CELL_G2_GUI_SEED_ROOT"));
-    assert!(root.starts_with(G2_TASK));
+    assert!(root.starts_with(acceptance_root(G2_TASK)));
     std::fs::create_dir_all(&root).unwrap();
     let id: ProjectCommandId = SystemIdGenerator.generate();
     let dir = root.join(format!("package-only-{id}"));
@@ -1971,7 +1992,7 @@ fn g2_package_only_gui_seed() {
 fn g2_readonly_cold_diagnostic() {
     let dir =
         PathBuf::from(std::env::var_os("CELL_G2_READONLY_ROOT").expect("CELL_G2_READONLY_ROOT"));
-    assert!(dir.starts_with(G2_TASK));
+    assert!(dir.starts_with(acceptance_root(G2_TASK)));
     pollster::block_on(async {
         let handoff: serde_json::Value =
             serde_json::from_slice(&std::fs::read(dir.join("g2-handoff.json")).unwrap()).unwrap();

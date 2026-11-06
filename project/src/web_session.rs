@@ -3072,28 +3072,6 @@ impl WebProjectSessionRegistry {
         })
     }
 
-    /// Resolve the registered physical database without opening an author
-    /// Session. Migration must retire every old local Session before leasing.
-    pub(crate) async fn migration_database(
-        &self,
-        project: ProjectId,
-    ) -> Result<String, WebProjectError> {
-        if self.current(project).is_some() {
-            return Err(WebProjectError::SessionBusy);
-        }
-        if !self.index.contains(project).await? {
-            return Err(WebProjectError::ProjectNotIndexed(project));
-        }
-        Ok(self
-            .index
-            .read()
-            .await?
-            .databases
-            .get(&project)
-            .cloned()
-            .unwrap_or_else(|| project_database_name(project)))
-    }
-
     pub async fn projects(&self) -> Result<Vec<WebProjectRecord>, WebProjectError> {
         self.index.projects().await
     }

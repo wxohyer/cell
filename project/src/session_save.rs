@@ -135,7 +135,6 @@ impl IdGenerator for ReservedIds {
 }
 
 struct FrozenAuthor {
-    required_capabilities: Vec<String>,
     history_policy: crate::ProjectSessionSaveHistory,
     last_publication: Option<crate::ProjectPublicationReceipt>,
     state: ProjectResourceState,
@@ -251,7 +250,6 @@ impl FrozenSessionSave {
                 state: author.state,
                 revision: author.revision,
                 state_epoch: author.epoch,
-                required_capabilities: author.required_capabilities,
                 author_lease_lifecycle: Arc::new(()),
                 review_allocation_epoch: 0,
                 entrypoint_policy_generation: author.policy_generation,
@@ -980,7 +978,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             published: self.published_state.as_ref().unwrap_or(&self.state).clone(),
             revision: self.revision,
             epoch: self.state_epoch,
-            required_capabilities: self.required_capabilities.clone(),
             policies: self.entrypoint_policies.clone(),
             policy_generation: self.entrypoint_policy_generation,
             history: self.history.clone(),

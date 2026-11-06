@@ -288,12 +288,12 @@ impl ProjectDomainAdapter for Adapter {
         owner: AssetId,
         schema: &str,
         value: &serde_json::Value,
-    ) -> std::result::Result<&'static [&'static str], ProjectCommandError> {
+    ) -> std::result::Result<(), ProjectCommandError> {
         if schema != WORKING {
             return Err(bad());
         }
         delta(owner, value)?;
-        Ok(&[])
+        Ok(())
     }
 }
 struct Template;

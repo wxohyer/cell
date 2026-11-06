@@ -1409,30 +1409,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     }
 
     #[cfg(feature = "memory-first-authoring")]
-    pub(super) fn require_delta_capabilities(
-        &self,
-        adapter: &dyn ProjectDomainAdapter,
-        delta: &serde_json::Value,
-    ) -> Result<(), ProjectCommandError> {
-        if adapter
-            .required_capabilities_for_delta(delta)
-            .iter()
-            .any(|required| {
-                !self
-                    .required_capabilities
-                    .iter()
-                    .any(|actual| actual == required)
-            })
-        {
-            return Err(ProjectCommandError::new(
-                ProjectErrorCode::Unsupported,
-                "persistent domain delta requires explicit project capability migration",
-            ));
-        }
-        Ok(())
-    }
-
-    #[cfg(feature = "memory-first-authoring")]
     pub(super) async fn prepare_history_body(
         &self,
         principal: &cell_permission::PrincipalContext,
@@ -1441,7 +1417,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         delta: &serde_json::Value,
     ) -> Result<crate::ProjectDocumentBytes, ProjectCommandError> {
         let adapter = self.adapter_for(asset)?;
-        self.require_delta_capabilities(adapter.as_ref(), delta)?;
         let copy = self.state.working_copies.get(&asset).ok_or_else(|| {
             ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,
@@ -1655,21 +1630,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 no_op: true,
                 baseline: None,
             }));
-        }
-        if adapter
-            .required_capabilities_for_delta(&applied.delta)
-            .iter()
-            .any(|required| {
-                !self
-                    .required_capabilities
-                    .iter()
-                    .any(|actual| actual == required)
-            })
-        {
-            // An unchanged v1 project remains on its registered byte adapter path.
-            // Never install or persist the new delta before explicit migration.
-            span.set_typed_admission(ProjectTypedAdmission::UnsupportedTransition);
-            return Ok(None);
         }
         span.set_typed_admission(ProjectTypedAdmission::Typed);
         let before = crate::session_recovery::RecoveryCopyMeta::from(copy);

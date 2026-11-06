@@ -23,8 +23,6 @@ pub enum CellEditorCommand {
     NewProject,
     OpenProject,
     ImportProject,
-    UpgradeProjectFormat,
-    RecoverProjectFormat,
     ImportGlb,
     SaveProject,
     ExportSavedNativeRun,
@@ -84,8 +82,6 @@ impl CellEditorCommand {
             Self::NewProject => "file.new-project",
             Self::OpenProject => "file.open-project",
             Self::ImportProject => "file.import-project",
-            Self::UpgradeProjectFormat => "file.upgrade-project-format",
-            Self::RecoverProjectFormat => "file.recover-project-format",
             Self::ImportGlb => "file.import-glb",
             Self::SaveProject => "file.save-project",
             Self::ExportSavedNativeRun => "file.export-saved-native-run",
@@ -145,8 +141,6 @@ impl CellEditorCommand {
             Self::NewProject => "创建项目",
             Self::OpenProject => "打开项目",
             Self::ImportProject => "导入项目…",
-            Self::UpgradeProjectFormat => "升级项目作者格式…",
-            Self::RecoverProjectFormat => "恢复项目格式升级…",
             Self::ImportGlb => "导入 GLB…",
             Self::SaveProject => "保存项目",
             Self::ExportSavedNativeRun => "发布已保存项目（Native）…",
@@ -230,8 +224,6 @@ impl CellEditorCommand {
             | Self::SetMainEntrypoint
             | Self::ClearMainEntrypoint
             | Self::ImportProject
-            | Self::UpgradeProjectFormat
-            | Self::RecoverProjectFormat
             | Self::ImportGlb
             | Self::Rename
             | Self::ImportImages
@@ -311,8 +303,6 @@ impl CellEditorCommand {
             | Self::SetMainEntrypoint
             | Self::ClearMainEntrypoint
             | Self::ImportProject
-            | Self::UpgradeProjectFormat
-            | Self::RecoverProjectFormat
             | Self::ImportGlb
             | Self::ImportGaussian
             | Self::SceneHierarchy
@@ -332,8 +322,6 @@ pub const FILE_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::NewProject,
     CellEditorCommand::OpenProject,
     CellEditorCommand::ImportProject,
-    CellEditorCommand::UpgradeProjectFormat,
-    CellEditorCommand::RecoverProjectFormat,
     CellEditorCommand::ImportGlb,
     CellEditorCommand::SaveProject,
     CellEditorCommand::ExportSavedNativeRun,
@@ -436,8 +424,6 @@ pub struct CellEditorCommandContext {
 pub enum ProjectSelectionPurpose {
     Create,
     Open,
-    UpgradeFormat,
-    RecoverFormat,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -554,11 +540,7 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::StopProject => project.current_project_id().is_some(),
             CellEditorCommand::NewProject => project.can_select_project(),
             CellEditorCommand::OpenProject => project.can_open_project(),
-            CellEditorCommand::UpgradeProjectFormat | CellEditorCommand::RecoverProjectFormat => {
-                project.project_service_ready()
-                    && !project.has_pending_operation()
-                    && !project.has_pending_publication()
-            }
+
             CellEditorCommand::ImportProject => {
                 project.project_service_ready() && project.can_select_project()
             }
@@ -670,17 +652,7 @@ impl CellEditorCommandRegistry {
                 };
                 project.open_project(selection)
             }
-            CellEditorCommand::UpgradeProjectFormat | CellEditorCommand::RecoverProjectFormat => {
-                let recover = command == CellEditorCommand::RecoverProjectFormat;
-                let Some(selection) = context.open_project else {
-                    return CellEditorCommandExecution::NeedsProjectSelection(if recover {
-                        ProjectSelectionPurpose::RecoverFormat
-                    } else {
-                        ProjectSelectionPurpose::UpgradeFormat
-                    });
-                };
-                project.plan_format_migration(selection, recover)
-            }
+
             CellEditorCommand::SaveProject => project.save_project(),
             CellEditorCommand::ExportSavedNativeRun => {
                 project.export_saved_run_package(cell_blueprint_function::LibraryTarget::Native)

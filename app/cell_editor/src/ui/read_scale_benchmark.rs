@@ -286,7 +286,7 @@ impl Driver {
                 self.report = Some(Report::new(
                     config,
                     fixture,
-                    json!({"create_upgrade_ms":self.cold_started.elapsed().as_secs_f64()*1000.}),
+                    json!({"create_reopen_ms":self.cold_started.elapsed().as_secs_f64()*1000.}),
                 ));
                 let selection = match &self.fixture().locator {
                     cell_project::ProjectLocator::DesktopPath(path) => {

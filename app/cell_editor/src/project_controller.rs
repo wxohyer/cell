@@ -2,7 +2,6 @@ mod automation_port;
 mod browser_port;
 mod entrypoints;
 mod file_manager;
-mod format_migration;
 mod lifecycle_guard;
 mod prefab_author;
 mod recent_projects;
@@ -153,7 +152,6 @@ pub struct ProjectController {
     recovery_pending: bool,
     author_interaction_active: bool,
     lifecycle: lifecycle::LifecycleControllerState,
-    format_migration: format_migration::FormatMigrationControllerState,
     provider: Option<ProjectStoreProviderHandle>,
     recent_projects: recent_projects::RecentProjects,
     tasks: ProjectTaskHost<ProjectTaskEvent>,
@@ -400,16 +398,6 @@ struct WebProjectRuntime {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
-    FormatMigrationReviewed(format_migration::FormatMigrationReview),
-    FormatMigrationExecuted {
-        generation: u64,
-        locator: ProjectLocator,
-        result: cell_project::ProjectLifecycleResult,
-    },
-    FormatMigrationReopened {
-        generation: u64,
-        event: Box<ProjectTaskEvent>,
-    },
     Observed {
         trace: crate::authoring_diagnostics::Trace,
         busy: cell_project::diagnostics::ProjectPerformanceSpan,
@@ -712,7 +700,6 @@ impl ProjectController {
                 recovery_pending: false,
                 author_interaction_active: false,
                 lifecycle: Default::default(),
-                format_migration: Default::default(),
                 provider: Some(provider),
                 recent_projects: Default::default(),
                 tasks: ProjectTaskHost::new(),
@@ -786,7 +773,6 @@ impl ProjectController {
                 recovery_pending: false,
                 author_interaction_active: false,
                 lifecycle: Default::default(),
-                format_migration: Default::default(),
                 provider: None,
                 recent_projects: Default::default(),
                 tasks: ProjectTaskHost::new(),
@@ -4234,29 +4220,6 @@ impl ProjectController {
                 session,
                 result,
             } => self.finish_material_author_apply(*request, session, result),
-            ProjectTaskEvent::FormatMigrationReviewed(review) => {
-                self.finish_format_migration_review(review)
-            }
-            ProjectTaskEvent::FormatMigrationExecuted {
-                generation,
-                locator,
-                result,
-            } => self.finish_format_migration(generation, locator, result),
-            ProjectTaskEvent::FormatMigrationReopened { generation, event } => {
-                if generation != self.session_binding_generation {
-                    return outcome(
-                        "格式迁移结果已确定；当前会话已变化，未替换当前项目。请正常打开原项目。",
-                    );
-                }
-                #[cfg(feature = "memory-authoring-test")]
-                {
-                    self.apply_authoring_task_event(*event)
-                }
-                #[cfg(not(feature = "memory-authoring-test"))]
-                {
-                    self.apply_task_event(*event)
-                }
-            }
             ProjectTaskEvent::LifecycleCompleted {
                 sequence,
                 event,

@@ -651,7 +651,7 @@ mod author_tests {
         let snapshot = adapter
             .query_snapshot_with_project(project, asset, &encoded, 0)
             .unwrap();
-        let capability = "ui.allowed_properties".parse().unwrap();
+        let capability: cell_semantics::SemanticName = "ui.allowed_properties".parse().unwrap();
         let mut covered_tags = std::collections::BTreeSet::new();
         for node in snapshot
             .nodes
@@ -661,7 +661,8 @@ mod author_tests {
             let property = &node.properties[&capability];
             assert!(!property.mutable);
             assert_no_schema_gate(&property.value);
-            let SemanticValue::Text(tag) = &node.properties[&"ui.tag".parse().unwrap()].value
+            let SemanticValue::Text(tag) =
+                &node.properties[&"ui.tag".parse::<cell_semantics::SemanticName>().unwrap()].value
             else {
                 panic!("widget tag must remain discoverable");
             };
@@ -799,7 +800,9 @@ mod author_tests {
             .iter()
             .find(|n| n.reference == crate::project_adapter::widget_ref(asset, doc.root))
             .unwrap()
-            .properties[&"ui.allowed_properties".parse().unwrap()];
+            .properties[&"ui.allowed_properties"
+            .parse::<cell_semantics::SemanticName>()
+            .unwrap()];
         assert!(!cap.mutable);
         let mut bytes = original.clone();
         let mut revision = 0;

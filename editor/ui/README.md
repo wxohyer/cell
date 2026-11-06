@@ -3,7 +3,7 @@
 `ui_editor` 是平台无关的 UI 作者文档与 Project Adapter。当前唯一正文采用完整资源组合结构：
 必填 `schema_id = "cell.ui"`、`schema_version = 1`，不写入格式代际标记。
 正常 codec 拒绝缺失标识、错误领域、旧版本及未知字段，不进行隐式转换。
-旧作者文档代际不受支持；Project 的显式能力升级不改变本文作者正文 schema，归 cell_project 管理。格式契约见
+当前完整作者结构即初始 1.0 格式；旧格式 reader、能力升级、迁移和回退入口均已删除。格式契约见
 [当前格式基线](../../docs/architecture/format-baseline.md)。
 
 `UiProjectAdapter::new/default` 新建当前格式，`encode_layout/decode_layout` 使用同一严格编码。
@@ -117,11 +117,11 @@ Grid 每格一个子项，Dock 每区域一个子项；重排保留显式位置�
 `ui.properties_set`、批量布局、删除、复制、重排和重设父级均发布一次完整 Project Diff。
 
 Plot通过共享可信注册表进入Palette和Inspector，默认范围、平移/缩放轴及等比例策略使用正式属性命令。
-版本化`plot_curves`保存稳定系列/目标/附件/函数/端口和系数变量映射；旧文档缺省为空。
+当前`plot_curves`保存稳定系列/目标/附件/函数/端口和系数变量映射；当前 writer 在空列表时省略该可选字段。
 `ui.plot_curve_set/remove`原子更新绑定，语义快照包含完整列表，删除Plot随同退休其绑定。
 Inline曲线源表单仅保留本地Draft，选择所有系数后“连接函数到Plot”才发送一次正式命令。
 完整资源复制重映射UI、系列及实际来源命名空间中的行为身份；携带行为的局部剪贴板仍明确拒绝。
-带曲线绑定的文档保留严格跨域签名约束；几何与经过 P1 capability gate 的安全 Title/固定
+带曲线绑定的文档保留严格跨域签名约束；几何与显式当前 wrapper 内的安全 Title/固定
 Float/Integer literal 使用同一 typed reducer，其它声明或关系修改走完整 owning 校验。
 
 `author_commands::UiAuthorCommandPlan` 纯构造完整引用与语义参数；GUI、Agent、CLI 经
@@ -214,11 +214,12 @@ UI effect 使用严格 `cell.ui.property-effect.v1`，携带完整 owning Widget
 Unicode、转义、属性增删与反复 Undo 不累计预算漂移。name或其它metadata改变保留完整
 NodeUpdated；仅visible改变时输出NodeEnabledChanged与真实ui.visible属性变化，保留
 所有未变关系和其它状态。其它字段保持完整PropertyChanged；密码属性同步其真实事件
-能力投影。所有nested Diff使用严格cell.semantic_diff schema2，Snapshot仍1，见
+能力投影。所有nested Diff使用严格cell.semantic_diff schema1，Snapshot仍1，见
 [ADR-0053](../../docs/adr/0053-enabled-state-semantic-diff.md)。
 
-Project 接受新 effect 前要求显式项目能力 `cell.project.ui-author-delta.v1`；旧 embedded
-Blueprint working schema/历史 delta 保持原约束。UI 属性与 Blueprint move 交替后仍组合当前
+当前完整结构即初始 1.0 格式。Reference 通过正式 persistence descriptor 与当前
+领域 codec 校验；不存在旧 capability 握手、升级或兼容路径。
+embedded Blueprint working schema 为 `.v1`，历史 delta 仍严格校验当前结构。UI 属性与 Blueprint move 交替后仍组合当前
 两份子根，物化只由同一个 canonical writer 完成。effect 上限仍为 64 KiB；
 单项 `ui.property_set` 完整双向 Diff 上限为 128 KiB，
 原子批次 `ui.properties_set` 的独立完整双向 Diff 上限为 1 MiB。两者的正文仍为 8 MiB，
@@ -314,10 +315,10 @@ Slot 数据归 [cell_ui](../../ui/README.md)；本包以重导出和具体资源
 含 `plot_curves` 的 UI 也可对蓝图节点位置使用会话 typed delta；不涉及折叠组的自动排版、
 对齐、等距分布复用同一 `nodes_move` 历史表示，避免每次移动重复记录课件附件全文。
 Plot 的数值签名、变量默认值、Enabled、Library/context 与其它未证明字段仍走完整 owning
-Adapter 校验，不会因几何或 literal 编辑优化而放宽绑定合同。P1 仅放行 Title 与冷索引确认
+Adapter 校验，不会因几何或 literal 编辑优化而放宽绑定合同。当前 typed 路径仅放行 Title 与冷索引确认
 模板及端口固定的 Float/Integer literal 值；它们使用严格
-`cell.ui.plot-safe-blueprint-effect.v1` owning wrapper，并要求项目已有
-`cell.project.ui-author-delta.v1` 能力。旧 Plot unwrapped 历史仍只能回放 moves。
+`cell.ui.plot-safe-blueprint-effect.v1` owning wrapper，不进行格式 capability 握手。
+当前 unwrapped 几何 delta 只表示 moves，scalar 历史必须使用完整 wrapper。
 该分类检查整个 owning UI 的 `plot_curves` 是否为空；并不按单个图、节点或调用依赖闭包
 给予豁免。因此同一 UI 的普通事件图 Enabled 也会完整回退；同项目的独立 `.bp` 不受此
 UI 宿主门限制。不能把回退分类调用次数当作作者 Command 接受次数，接受以原 CID/cursor 为准。

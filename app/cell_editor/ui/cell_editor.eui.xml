@@ -11,8 +11,6 @@
               <SubMenu key="file.open-recent" label="Open Recent">
                 <MenuItem key="file.recent.empty" label="暂无最近项目" disabled="true"/>
               </SubMenu>
-              <MenuItem key="file.upgrade-project-format" label="升级项目作者格式…"/>
-              <MenuItem key="file.recover-project-format" label="恢复项目格式升级…"/>
               <MenuItem key="file.import-project" icon-ref="cell/navigation/folder-open" label="导入项目…"/>
               <MenuItem key="file.import-function-package" icon-ref="cell/actions/add" label="导入函数包…"/>
               <MenuItem key="file.save-project" icon-ref="cell/actions/save" label="保存项目" extra="Ctrl+S"/>
@@ -179,17 +177,6 @@
           </VBox>
         </Frame>
       </SizeBox>
-    </Modal>
-    <Modal id="format-migration-modal" class="ce-project-modal" open="false" dismiss-on-background="false" dismiss-on-escape="true">
-      <SizeBox width="680" height="560" padding="0"><Frame class="ce-project-dialog"><VBox spacing="16">
-        <Label class="ce-project-dialog-title" bind="format-migration.title"/>
-        <ScrollView horizontal-scroll="false" slot-grow="1" slot-cross-align="stretch"><Typography class="ce-project-dialog-message" variant="paragraph" bind="format-migration.body"/></ScrollView>
-        <HBox class="ce-project-dialog-actions">
-          <Button id="format-migration-cancel" class="ce-project-dialog-button" text="取消"/>
-          <Visibility id="format-migration-rollback-visible"><Button id="format-migration-rollback" class="ce-project-dialog-button" text="回退升级"/></Visibility>
-          <Button id="format-migration-confirm" class="ce-project-dialog-button primary" bind="format-migration.confirm"/>
-        </HBox>
-      </VBox></Frame></SizeBox>
     </Modal>
     <Modal id="project-settings-modal" open="false" dismiss-on-background="true" dismiss-on-escape="true"><Label text="项目设置"/></Modal>
     <Modal id="effect-binding-modal" open="false" dismiss-on-background="false" dismiss-on-escape="true"><Label text="特效绑定"/></Modal>

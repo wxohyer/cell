@@ -488,7 +488,7 @@ fn current_ui_materializes_without_writing_author_bytes_or_losing_slots() {
     let before = adapter.encode_layout(&document).unwrap();
     let prepared =
         PreparedUiDocument::decode(asset, &before, 7, &registry, LayoutBudget::default()).unwrap();
-    assert_eq!(prepared.schema_version, 2);
+    assert_eq!(prepared.schema_version, 1);
     let mut ui = instance(&prepared);
     assert_eq!(ui.get_text(node).unwrap(), "author");
     ui.set_text(node, "run").unwrap();

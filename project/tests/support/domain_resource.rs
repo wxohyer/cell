@@ -245,14 +245,14 @@ impl ProjectDomainAdapter for Adapter {
         owner: AssetId,
         schema: &str,
         delta: &serde_json::Value,
-    ) -> Result<&'static [&'static str], ProjectCommandError> {
+    ) -> Result<(), ProjectCommandError> {
         if schema != SCHEMA {
             return Err(invalid("neutral persisted schema"));
         }
         for field in ["before", "after"] {
             Root::open(owner, &serde_json::to_vec(&delta[field]).map_err(invalid)?)?;
         }
-        Ok(&[])
+        Ok(())
     }
     fn supports_resource_action(&self, r: &SemanticActionRequest) -> bool {
         r.operation.as_str() == "body.bind"

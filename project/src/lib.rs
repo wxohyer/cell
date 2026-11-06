@@ -102,41 +102,13 @@ pub enum ProjectSessionSaveHistory {
     Checkpoint,
     Preserve,
 }
-mod format_migration;
 mod host;
 mod identity;
 mod import_graph;
 #[cfg(not(target_arch = "wasm32"))]
 mod lease;
 mod lifecycle;
-pub use format_migration::{
-    ProjectFormatMigrationDirection, ProjectFormatMigrationPlan, ProjectFormatMigrationProof,
-    ProjectFormatMigrationRecoveryRequest, ProjectFormatMigrationRequest,
-    ProjectFormatMigrationState,
-};
-#[cfg(not(target_arch = "wasm32"))]
-pub use format_migration::{
-    execute_desktop_format_migration, plan_desktop_format_migration,
-    query_desktop_format_migration, recover_desktop_format_migration,
-};
-#[cfg(target_arch = "wasm32")]
-pub use format_migration::{
-    execute_web_format_migration, plan_web_format_migration, query_web_format_migration,
-    recover_web_format_migration,
-};
 mod managed;
-mod migration_domain_validation;
-#[cfg(not(target_arch = "wasm32"))]
-pub use format_migration::{
-    execute_desktop_format_migration_with_domains, plan_desktop_format_migration_with_domains,
-    recover_desktop_format_migration_with_domains,
-};
-#[cfg(target_arch = "wasm32")]
-pub use format_migration::{
-    execute_web_format_migration_with_domains, plan_web_format_migration_with_domains,
-    recover_web_format_migration_with_domains,
-};
-pub use migration_domain_validation::ProjectMigrationDomainRegistry;
 #[cfg(not(target_arch = "wasm32"))]
 mod open;
 mod prepared;

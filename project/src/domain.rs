@@ -786,28 +786,18 @@ pub trait ProjectDomainAdapter: Send + Sync {
     }
 
     /// Strict, domain-owned decoder for a persistent delta from a closed project.
-    /// Returns the capabilities required by the decoded variant only after its
-    /// schema, owner and payload have been validated. Migration compares these
-    /// with the original envelope; unknown codecs fail closed by default.
+    /// Validates schema, owner and complete payload under the current domain contract.
+    /// Unknown codecs fail closed by default.
     fn validate_persisted_delta(
         &self,
         _asset: AssetId,
         _schema: &str,
         _delta: &serde_json::Value,
-    ) -> Result<&'static [&'static str], ProjectCommandError> {
+    ) -> Result<(), ProjectCommandError> {
         Err(ProjectCommandError::new(
             crate::ProjectErrorCode::Unsupported,
             "domain has no registered persistent delta validator",
         ))
-    }
-
-    /// Required project envelope capabilities for this exact persistent delta.
-    /// Existing deltas require none; a new variant must declare its writer gate.
-    fn required_capabilities_for_delta(
-        &self,
-        _delta: &serde_json::Value,
-    ) -> &'static [&'static str] {
-        &[]
     }
 
     /// Stable codec key. Changing adapter configuration may disable/reinitialize typed work.
@@ -1262,7 +1252,7 @@ mod action_context_tests {
 }
 
 /// Open byte-backed bodies before replaying typed recovery operations. Shared by
-/// formal recovery and read-only migration candidate validation; the operation's
+/// formal recovery; the operation's
 /// exact old-value reducer remains ProjectResourceOperation/WorkingState.
 pub(crate) fn initialize_recovery_working_states(
     state: &mut crate::ProjectResourceState,

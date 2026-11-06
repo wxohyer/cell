@@ -37,7 +37,7 @@ fn validation_error(error: impl ToString) -> ProjectCommandError {
     )
 }
 
-/// New capability-gated semantics for the previously geometry-only Plot host.
+/// Explicit current-format wrapper for Plot-safe embedded Blueprint scalar edits.
 pub const PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA: &str = "cell.ui.plot-safe-blueprint-effect.v1";
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,14 +54,14 @@ pub(crate) fn validate_persisted_ui_delta(
     asset: AssetId,
     schema: &str,
     delta: &serde_json::Value,
-) -> Result<&'static [&'static str], ProjectCommandError> {
+) -> Result<(), ProjectCommandError> {
     if schema != crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA {
         return Err(invalid("persistent UI working schema differs"));
     }
     match delta.get("schema_id").and_then(serde_json::Value::as_str) {
         Some(UI_STRUCTURE_EFFECT_SCHEMA) => {
             structure_effect::validate_persisted(asset, delta)?;
-            Ok(&[effect::UI_AUTHOR_CAPABILITY])
+            Ok(())
         }
         Some(structure_effect::UI_STRUCTURE_NOOP_SCHEMA) => {
             Err(invalid("UI no-op proof cannot enter persistent history"))
@@ -87,7 +87,7 @@ pub(crate) fn validate_persisted_ui_delta(
                 effect::validate_value(&edit.property, &edit.before)?;
                 effect::validate_value(&edit.property, &edit.after)?;
             }
-            Ok(&[effect::UI_AUTHOR_CAPABILITY])
+            Ok(())
         }
         Some(PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA) => {
             if serde_json::to_vec(delta).map_err(invalid)?.len() > MAX_PROPERTY_EFFECT_BYTES {
@@ -153,12 +153,12 @@ pub(crate) fn validate_persisted_ui_delta(
                 }
                 _ => return Err(invalid("unsupported persistent Plot scalar field")),
             }
-            Ok(&[effect::UI_AUTHOR_CAPABILITY])
+            Ok(())
         }
         Some(_) => Err(invalid("unknown persistent UI delta variant")),
         None => {
             blueprint_editor::validate_persisted_blueprint_delta(asset, delta)?;
-            Ok(&[])
+            Ok(())
         }
     }
 }
@@ -1269,7 +1269,7 @@ impl ProjectDomainWorkingState for UiOwningWorking {
             }
             if !self.base.plot_curves.is_empty() && delta.get("moves").is_none() {
                 return Err(invalid(
-                    "legacy Plot-bound history requires an unwrapped geometry move; scalar effects require the P1 wrapper",
+                    "Plot-bound scalar history requires the explicit current wrapper; unwrapped deltas are geometry-only",
                 ));
             }
             let mut next = self.clone();

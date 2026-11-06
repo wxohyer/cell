@@ -71,19 +71,30 @@ where
             .await
         {
             Ok(head_bytes) => {
+                // Strict current Head shape projection; the owning Project publisher
+                // validates commit identity, ancestry and session semantics.
                 #[derive(serde::Deserialize)]
+                #[serde(deny_unknown_fields)]
                 struct Head {
                     schema_version: u32,
-                    #[serde(default)]
-                    required_capabilities: Option<Vec<String>>,
+                    generation: u64,
+                    commit_id: String,
+                    parent_hash: Option<BlobId>,
                     catalog_hash: BlobId,
+                    session_hash: BlobId,
                 }
                 let head: Head = serde_json::from_slice(&head_bytes)?;
-                crate::project_layout::validate_envelope_capabilities(
-                    head.schema_version,
-                    head.required_capabilities.as_deref(),
-                )
-                .map_err(ResourceError::InconsistentCatalog)?;
+                if head.schema_version != 1 {
+                    return Err(ResourceError::InconsistentCatalog(
+                        "unsupported publication Head schema version".into(),
+                    ));
+                }
+                let _ = (
+                    &head.generation,
+                    &head.commit_id,
+                    &head.parent_hash,
+                    &head.session_hash,
+                );
                 let bytes = storage
                     .read_async(
                         &VirtualPath::new(
@@ -902,7 +913,7 @@ mod tests {
                 .unwrap();
             let bytes = serde_json::to_vec(repository.catalog()).unwrap();
             let hash = BlobId::for_bytes(&bytes);
-            let head = serde_json::json!({"schema_version":1,"catalog_hash":hash});
+            let head = serde_json::json!({"schema_version":1,"generation":0,"commit_id":"commit","parent_hash":null,"catalog_hash":hash,"session_hash":hash});
             repository
                 .storage()
                 .write_atomic(

@@ -3,6 +3,13 @@
 Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目标是在桌面端与 Web
 端提供统一的节点编辑、执行、调试、输入和渲染体验。
 
+2026-11-06 文档与关联持久化格式统一重置为 **1.0**，wire 版本保持整数 `1`；
+项目容器、领域正文、增量与 working schema 以当前完整格式作为初始基线；旧格式
+兼容、迁移、能力协商和升级回退的 API 与实现移除，不保留退役壳。
+当前映射与拒绝边界见[格式基线](docs/architecture/format-baseline.md)，本轮验证范围见
+[重置记录](docs/development/document-format-reset-2026-11-06.md)。以下历史收据保留当时版本，
+不能替代重置候选的验证。
+
 2026-11-05 已用既有 600／700 节点、各追加 1000 次编辑的项目完成同候选
 四进程冷恢复、1000 次撤销／重做及最终保存重开。原项目保护校验和 74 项定向回归通过，
 实现边界与补充测试限制见[长历史冷恢复记录](docs/development/blueprint-cold-open-resident-accounting.md)。
@@ -237,7 +244,15 @@ cargo test --locked --workspace --all-targets
 | `arena/` | 实验、原型和回归验证程序 |
 
 `db/` 提供资源与存储基础，`cell_project` 拥有项目发布、作者状态与恢复权威。
-各格式的身份、明确版本与完整字段由所属 codec 严格校验，当前事实见[格式登记](docs/architecture/format-baseline.md)。G1 当前候选使用唯一 Reference v4，统一 Bootstrap/Manifest/Head/ObjectRef/Envelope，并补充通用导入证明、精确依赖和多角色 Saved；设计与验收边界见[通用资源导入设计](docs/architecture/reference-resource-import-design.md)及[阶段记录](docs/development/blueprint-storage-700-progress.md)。旧项目严格拒绝，不增加兼容读取或迁移。原作者正文与各领域独立格式保持各自当前版本。此前 Reference v3 的范围见[集成记录](docs/development/domain-full-d1-main-integration.md)；P1 当时的 Manifest/Head 格式 2 显式升级仅作历史记录，见[ADR-0034](docs/adr/0034-large-document-roots-and-chunk-storage.md)及[P1 记录](docs/development/large-document-p1-progress.md)。项目级文档位于 `docs/`。
+各格式的身份、明确版本与完整字段由所属 codec 严格校验。当前所有文档格式以完整现行结构
+作为初始 1.0，wire 使用整数 `1`；当前事实见[格式登记](docs/architecture/format-baseline.md)。
+Reference 仍统一 Bootstrap／Manifest 投影／Head／ObjectRef／Envelope，并保留通用导入证明、
+精确依赖与多角色 Saved。旧格式兼容、迁移、能力协商和升级回退 API 与实现已移除。
+G1 当时的 Reference v4 设计与验收、此前 Reference v3 和 P1 升级只保留历史记录，分别见
+[阶段记录](docs/development/blueprint-storage-700-progress.md)、
+[集成记录](docs/development/domain-full-d1-main-integration.md)与
+[P1 记录](docs/development/large-document-p1-progress.md)，不作为当前入口或重置候选收据。
+项目级文档位于 `docs/`。
 
 ## 文档导航
 

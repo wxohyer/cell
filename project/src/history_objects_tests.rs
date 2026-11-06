@@ -48,7 +48,7 @@ fn node_ref(label: &[u8]) -> StackNodeRef {
 fn baseline() -> PublishedBaseline {
     PublishedBaseline {
         project: project(100),
-        head_schema_version: 2,
+        head_schema_version: 1,
         head_blob: BlobId::for_bytes(b"exact legacy Head"),
         head_logical_length: 17,
         generation: 7,
@@ -551,7 +551,7 @@ fn wal_wire_layout_integrity_every_truncation_and_no_seed() {
     let limits = CodecLimits::default();
     let frame = wal(9);
     let bytes = encode_wal_frame(&frame, limits).unwrap();
-    assert_eq!(&bytes[..8], b"CELLWAL2");
+    assert_eq!(&bytes[..8], b"CELLWAL1");
     assert_eq!(
         u64::from_le_bytes(bytes[8..16].try_into().unwrap()) as usize,
         bytes.len() - 20
@@ -652,7 +652,7 @@ fn wal_sequence_epoch_baseline_cursor_and_checkpoint_coordinates() {
         validate_wal_successor(&max_previous, &next, limits),
         Err(CodecError::Overflow)
     ));
-    rejects_mutation(&first, |v| v["header"]["schema_version"] = json!(1));
+    rejects_mutation(&first, |v| v["header"]["schema_version"] = json!(2));
     rejects_mutation(&first, |v| v["sequence"] = json!(0));
     rejects_mutation(&first, |v| v["request"]["project"] = json!(project(101)));
     rejects_mutation(&first, |v| {

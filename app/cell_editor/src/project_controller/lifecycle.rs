@@ -127,11 +127,6 @@ impl LifecycleCoreReceipt {
             ProjectLifecycleOutcome::Unknown(error) => LifecycleCoreOutcome::Unknown {
                 error: store_error_evidence(error),
             },
-            // This Host submitted Create or RecoverCreation, never migration.
-            // Preserve an unexpected result as unknown rather than claiming rejection.
-            ProjectLifecycleOutcome::Migrated(_) => LifecycleCoreOutcome::Unknown {
-                error: serde_json::json!({"code":"unexpected_outcome","message":"Create returned a migration outcome; inspect original request, never replay"}),
-            },
         };
         Self {
             command_id: result.command_id,

@@ -1,6 +1,6 @@
 //! Real Plot host differential gate. The independent oracle uses the complete
 //! definition in the standalone Blueprint typed reducer, then the full UI codec.
-//! Legacy Plot scalar ApplyResult is intentionally not an oracle for new P1 semantics.
+//! Current Plot scalar deltas are checked against the owning Blueprint reducer.
 #![cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 use blueprint_definition::{BlueprintDefinition, DefinitionId, NodeProperty, NodeTemplate};
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
@@ -295,7 +295,7 @@ fn real_plot_wrapped_scalar_matches_independent_definition_and_rejects_unsafe_hi
         assert!(
             body.transition(&prepared.delta["blueprint_delta"], false)
                 .is_err(),
-            "raw legacy non-move must not bypass the P1 capability wrapper"
+            "raw non-move delta must not bypass the explicit Plot scalar wrapper"
         );
         for key in ["schema_id", "asset", "target"] {
             let mut forged = prepared.delta.clone();

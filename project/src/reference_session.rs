@@ -1197,7 +1197,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                                 undo,
                                 delta_ref.length,
                                 &mut b,
-                                || adapter.validate_persisted_delta(*owner, &codec.working_schema, delta).map(|_| ()),
+                                || adapter.validate_persisted_delta(*owner, &codec.working_schema, delta),
                             )?;
                         let dirty = reference
                             .selections

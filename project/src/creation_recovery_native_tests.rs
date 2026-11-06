@@ -150,9 +150,6 @@ fn native_creation_published_needs_open_recovers_original_context_without_recrea
                 | crate::ProjectLifecycleOutcome::Unknown(error) => {
                     serde_json::json!({"kind":"error","error":format!("{error:?}"),"context":error.creation_recovery()})
                 }
-                crate::ProjectLifecycleOutcome::Migrated(_) => {
-                    serde_json::json!({"kind":"unexpected_migrated"})
-                }
             };
             recovery_materials(
                 &persistent,
@@ -231,9 +228,6 @@ fn recovery_outcome(result: &crate::ProjectLifecycleResult) -> serde_json::Value
         crate::ProjectLifecycleOutcome::Rejected(error)
         | crate::ProjectLifecycleOutcome::Unknown(error) => {
             serde_json::json!({"kind":"error","CID":result.command_id,"error":format!("{error:?}"),"context":error.creation_recovery()})
-        }
-        crate::ProjectLifecycleOutcome::Migrated(_) => {
-            serde_json::json!({"kind":"unexpected_migration"})
         }
     }
 }

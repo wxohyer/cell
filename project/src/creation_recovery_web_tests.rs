@@ -113,7 +113,6 @@ fn lifecycle_receipt(result: &crate::ProjectLifecycleResult) -> serde_json::Valu
         ProjectLifecycleOutcome::Unknown(error) | ProjectLifecycleOutcome::Rejected(error) => {
             serde_json::json!({"kind":"error","error":format!("{error:?}"),"context":error.creation_recovery()})
         }
-        ProjectLifecycleOutcome::Migrated(_) => serde_json::json!({"kind":"unexpected_migration"}),
     };
     serde_json::json!({"CID":result.command_id,"outcome":outcome})
 }

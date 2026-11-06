@@ -136,13 +136,13 @@ impl ProjectDomainAdapter for Adapter {
         _: AssetId,
         schema: &str,
         delta: &serde_json::Value,
-    ) -> Result<&'static [&'static str]> {
+    ) -> Result<()> {
         require(schema == SCHEMA, "inventory delta schema")?;
         require(
             *delta == serde_json::json!({"keep":true}),
             "complete fixture delta",
         )?;
-        Ok(&[])
+        Ok(())
     }
 }
 

@@ -34,8 +34,6 @@ pub(crate) const MAX_IMPORTED_OBJECT_BYTES: u64 = 4 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct ProjectHead {
     pub schema_version: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub required_capabilities: Option<Vec<String>>,
     pub generation: u64,
     pub commit_id: ProjectCommitId,
     pub parent_hash: Option<BlobId>,
@@ -253,23 +251,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     pub(crate) async fn load_state_with_head_image(
         &self,
     ) -> Result<Option<(ProjectHead, Vec<u8>, Vec<u8>, Vec<u8>)>, ProjectCommitError> {
-        self.load_state_with_migration_admission(None).await
-    }
-
-    pub(crate) async fn load_state_for_migration(
-        &self,
-        admission: &crate::format_migration::MigrationJournalAdmission,
-    ) -> Result<Option<(ProjectHead, Vec<u8>, Vec<u8>, Vec<u8>)>, ProjectCommitError> {
-        self.load_state_with_migration_admission(Some(admission))
-            .await
-    }
-
-    async fn load_state_with_migration_admission(
-        &self,
-        admission: Option<&crate::format_migration::MigrationJournalAdmission>,
-    ) -> Result<Option<(ProjectHead, Vec<u8>, Vec<u8>, Vec<u8>)>, ProjectCommitError> {
-        self.ensure_settled_with_migration_admission(None, admission)
-            .await?;
+        self.ensure_settled(None).await?;
         let Some((head, head_bytes)) = self.head_with_image().await? else {
             return Ok(None);
         };
@@ -457,7 +439,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         };
         let after = ProjectHead {
             schema_version: expected.map_or(HEAD_SCHEMA_VERSION, |head| head.schema_version),
-            required_capabilities: expected.and_then(|head| head.required_capabilities.clone()),
             generation,
             commit_id: id,
             parent_hash,
@@ -596,21 +577,12 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             .map_err(|error| incomplete(prepared.0, error))
     }
 
-    /// Read-only gate: callers must recover pending intent while holding a write lease.
+    /// Read-only gate: pending publication requires recovery under the owning writer lease.
     async fn ensure_settled(
         &self,
         except: Option<ProjectCommitId>,
     ) -> Result<(), ProjectCommitError> {
-        self.ensure_settled_with_migration_admission(except, None)
-            .await
-    }
-
-    async fn ensure_settled_with_migration_admission(
-        &self,
-        except: Option<ProjectCommitId>,
-        admission: Option<&crate::format_migration::MigrationJournalAdmission>,
-    ) -> Result<(), ProjectCommitError> {
-        for journal in self.journals_with_migration_admission(admission).await? {
+        for journal in self.journals().await? {
             if Some(journal.after.commit_id) != except
                 && matches!(journal.phase, Phase::Applying | Phase::Applied)
                 && !self.includes(&journal.after).await?
@@ -624,25 +596,15 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     async fn journals(&self) -> Result<Vec<Journal>, ProjectCommitError> {
-        self.journals_with_migration_admission(None).await
-    }
-    async fn journals_with_migration_admission(
-        &self,
-        admission: Option<&crate::format_migration::MigrationJournalAdmission>,
-    ) -> Result<Vec<Journal>, ProjectCommitError> {
         let entries = match self.storage.list_async(&path(JOURNAL)?).await {
             Ok(entries) => entries,
-            Err(StorageError::NotFound(_)) if admission.is_none() => return Ok(Vec::new()),
-            Err(StorageError::NotFound(_)) => {
-                return Err(conflict("admitted migration journal disappeared"));
-            }
+            Err(StorageError::NotFound(_)) => return Ok(Vec::new()),
             Err(error) => return Err(error.into()),
         };
         if entries.len() > 100_000 {
             return Err(conflict("publication journal limit exceeded"));
         }
         let mut journals = Vec::new();
-        let mut admitted_migration = false;
         for entry in entries {
             if entry.is_directory {
                 return Err(conflict("unexpected journal directory"));
@@ -651,15 +613,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
                 .storage
                 .read_async(&entry.path, &OperationContext::default())
                 .await?;
-            if crate::format_migration::is_migration_journal(entry.path.path(), &bytes)? {
-                if admission.is_some_and(|admission| admission.allows(entry.path.path(), &bytes)) {
-                    admitted_migration = true;
-                    continue;
-                }
-                return Err(conflict(
-                    "explicit migration recovery required before publication",
-                ));
-            }
             let journal: Journal = serde_json::from_slice(&bytes)?;
             if journal_path(journal.after.commit_id)? != entry.path {
                 return Err(conflict("journal identity mismatch"));
@@ -667,27 +620,11 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             self.validate_journal(&journal)?;
             journals.push(journal);
         }
-        if admission.is_some() && !admitted_migration {
-            return Err(conflict("admitted migration journal disappeared"));
-        }
         Ok(journals)
     }
 
-    /// Read-only rejection gate, called before acquiring a write lease and before recovery.
+    /// Reject invalid current headers and journals before acquiring a writer lease.
     pub(crate) async fn preflight(&self) -> Result<(), ProjectCommitError> {
-        self.preflight_with_migration_admission(None).await
-    }
-    pub(crate) async fn preflight_for_migration(
-        &self,
-        admission: &crate::format_migration::MigrationJournalAdmission,
-    ) -> Result<(), ProjectCommitError> {
-        self.preflight_with_migration_admission(Some(admission))
-            .await
-    }
-    async fn preflight_with_migration_admission(
-        &self,
-        admission: Option<&crate::format_migration::MigrationJournalAdmission>,
-    ) -> Result<(), ProjectCommitError> {
         let head = self
             .head()
             .await?
@@ -707,7 +644,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
             }
             ancestor = previous;
         }
-        for journal in self.journals_with_migration_admission(admission).await? {
+        for journal in self.journals().await? {
             self.validate_current_state_headers(&journal.after).await?;
             if let Some(before) = journal.before {
                 self.validate_current_state_headers(&before).await?;
@@ -961,11 +898,9 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
     }
 
     fn validate_head(&self, head: &ProjectHead) -> Result<(), ProjectCommitError> {
-        db::project_layout::validate_envelope_capabilities(
-            head.schema_version,
-            head.required_capabilities.as_deref(),
-        )
-        .map_err(|error| conflict(&error))?;
+        if head.schema_version != HEAD_SCHEMA_VERSION {
+            return Err(conflict("unsupported publication Head schema version"));
+        }
         Ok(())
     }
     fn validate_journal(&self, journal: &Journal) -> Result<(), ProjectCommitError> {
@@ -976,7 +911,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         if let Some(before) = &journal.before {
             self.validate_head(before)?;
             if before.schema_version != journal.after.schema_version
-                || before.required_capabilities != journal.after.required_capabilities
                 || before.generation.checked_add(1) != Some(journal.after.generation)
                 || journal.after.parent_hash
                     != Some(BlobId::for_bytes(&serde_json::to_vec(before)?))
@@ -1408,7 +1342,6 @@ fn validate_manifest_image(
     let entries: BTreeMap<String, db::AssetId> =
         serde_json::from_value(session["entrypoints"].clone())?;
     if manifest.format_version != expected_envelope.schema_version
-        || manifest.required_capabilities != expected_envelope.required_capabilities
         || manifest.project_id != catalog.project_id
         || manifest.name != catalog.project_name
         || manifest.settings().metadata() != catalog.project_metadata.unwrap_or_default()

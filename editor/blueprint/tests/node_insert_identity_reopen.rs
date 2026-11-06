@@ -19,9 +19,12 @@ struct Backend {
 
 impl Backend {
     fn new(case: &str) -> Self {
-        std::fs::create_dir_all(ROOT).unwrap();
+        let root = std::env::var_os("CELL_NODE_INSERT_QA_ROOT")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(ROOT));
+        std::fs::create_dir_all(&root).unwrap();
         let unique: ProjectCommandId = SystemIdGenerator.generate();
-        let directory = PathBuf::from(ROOT).join(format!("{case}-{unique}"));
+        let directory = root.join(format!("{case}-{unique}"));
         // Never replace a prior run or project, including failed reproductions.
         std::fs::create_dir(&directory).unwrap();
         let backend = Self { directory };
@@ -197,7 +200,6 @@ async fn identity_lifecycle(reopen: bool) {
             backend.record("create_lifecycle_error", &error);
             panic!("formal create did not return Created: {error:?}");
         }
-        ProjectLifecycleOutcome::Migrated(_) => panic!("unexpected migration instead of create"),
     };
     let asset = *session
         .current_catalog()

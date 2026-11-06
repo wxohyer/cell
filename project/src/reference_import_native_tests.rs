@@ -77,7 +77,7 @@ async fn create() -> (
         .into_session()
         .expect("formal Native Reference create");
     assert!(session.current_catalog().unwrap().assets.is_empty());
-    assert_eq!(session.manifest().format_version, 4);
+    assert_eq!(session.manifest().format_version, 1);
     (dir, provider, session)
 }
 fn destination(session: &ProjectSessionHandle) -> ProjectEntryRef {

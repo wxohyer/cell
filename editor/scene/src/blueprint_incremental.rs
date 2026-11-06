@@ -357,8 +357,8 @@ fn count_encode() {
     });
 }
 
-pub const SCENE_EMBEDDED_BLUEPRINT_SCHEMA: &str = "cell.scene.embedded-blueprint-working.v2";
-pub const PREFAB_EMBEDDED_BLUEPRINT_SCHEMA: &str = "cell.prefab.embedded-blueprint-working.v2";
+pub const SCENE_EMBEDDED_BLUEPRINT_SCHEMA: &str = "cell.scene.embedded-blueprint-working.v1";
+pub const PREFAB_EMBEDDED_BLUEPRINT_SCHEMA: &str = "cell.prefab.embedded-blueprint-working.v1";
 #[derive(Clone)]
 enum HostDocument {
     Scene(cell_3d::document::SceneDocument),

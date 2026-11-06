@@ -383,7 +383,7 @@ fn checked(a: u64, b: u64) -> Result<u64, SequenceWalDecodeErrorV1> {
 }
 fn baseline_shape(b: &PublishedBaseline, project: ProjectId) -> bool {
     b.project == project
-        && matches!(b.head_schema_version, 1 | 2)
+        && b.head_schema_version == 1
         && b.head_logical_length > 0
         && b.head_logical_length <= old::MAX_LOGICAL_OBJECT_BYTES
 }

@@ -1,6 +1,12 @@
 # P3.0a 历史对象与单帧 WAL codec
 
-本模块提供未接线的纯 codec 合同。当前生产历史、保存、恢复、迁移与 capability 支持列表
+2026-11-06 文档格式统一重置为 1.0：对象 header 与 WAL schema 均使用整数 `1`，
+单帧 magic 为 `CELLWAL1`，仅接受当前完整结构。`WalFrameV2` 是保留的 Rust 类型名，
+不代表 wire 仍支持版本 2；旧帧不 fallback、不迁移。映射与本轮验证见
+[格式基线](../../docs/architecture/format-baseline.md)和
+[重置记录](../../docs/development/document-format-reset-2026-11-06.md)。
+
+本模块提供未接线的纯 codec 合同。当前生产历史、保存与恢复路径
 不消费这些对象；普通项目不能仅凭本模块存在就使用新历史格式。后续接入进度见
 [P2／P3 记录](../../docs/development/large-document-p2-p3-progress.md)。
 
@@ -22,7 +28,7 @@
 | AuthorRootSet | author_root_set | 1 | 作者状态及完整资产正文引用集合 |
 | PublicationContext | publication_context | 1 | 独立的发布基线与上下文 |
 | RootDescriptor | root_descriptor | 1 | checkpoint 的作者、历史、saved-through、恢复与结果索引引用 |
-| WalFrameV2 | wal_frame | 2 | 一个已声明 epoch／序列／基线的动作与必要新对象引用 |
+| WalFrameV2 | wal_frame | 1 | 一个已声明 epoch／序列／基线的动作与必要新对象引用 |
 
 对象摘要覆盖原始逻辑 JSON 的完整字节，含 header，且独立于物理压缩。`encode` 返回
 `EncodedObject { reference, bytes }`；对象正文不包含自己的摘要，避免自哈希循环。
@@ -59,7 +65,7 @@ forward/reverse effect、Diff、授权、catalog/session/settings/result-index �
 
 ## 单帧 WAL
 
-单帧外层为：8 字节 `CELLWAL2`、小端 u64 payload 长度、小端 u32 CRC32、payload。
+单帧外层为：8 字节 `CELLWAL1`、小端 u64 payload 长度、小端 u32 CRC32、payload。
 CRC 覆盖 magic、原长度字节和 payload，不包含 CRC 字段本身。CRC 是损坏检测，
 不提供认证。输入必须恰好一整帧；截断、长度错、CRC 错和尾随字节均拒绝。
 
@@ -69,12 +75,14 @@ CRC 覆盖 magic、原长度字节和 payload，不包含 CRC 字段本身。CRC
 
 ## 验证与后续接入
 
+以下为该模块原交付时的验证范围；重置候选的执行结果单独见本轮重置记录。
+
 九组相同用例覆盖八种对象 roundtrip／exact-byte 身份、完整 owner/role/version、
 mandatory nullable、未知字段、前置预算、算术溢出、单帧完整性及相邻坐标检查。
 Native 独立入口为 `cargo test --locked -p cell_project --test history_objects_codec`；
 同一 integration target 使用现有 `wasm-bindgen-test` 在真实 Chrome 执行。
 原 Native lib 用例继续复用同一组案例，不将三个执行入口算为三倍独立测试数量。
 
-本项未开放 `cell.project.history-roots.v2` 或 `cell.project.wal.v2` 产品支持。P3 后续
-须完成持久栈根、effect/resolver、引用 WAL、保存 tail、v2 到 v2 capability 迁移、
-实际旧 P1 reader 拒绝以及 Native/Web 故障恢复，才可宣称生产历史／WAL 能力通过。
+本纯 codec 不因版本重置开放生产历史／WAL 支持。产品接入仍须完成持久栈根、
+effect/resolver、引用 WAL、保存 tail 及 Native/Web 故障恢复等所属阶段门；旧 P1
+迁移／能力协商／升级回退 API 与实现已移除，不再作为后续交付要求。历史收据保留其当时格式与运行范围。

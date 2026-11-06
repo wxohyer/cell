@@ -138,7 +138,7 @@ fn borrowed_canonical_matches_prior_wire_for_composition_variants() {
         let original = encode_document(doc, usize::MAX).unwrap();
         assert_eq!(
             original,
-            crate::layout_document::composition::legacy_encode_oracle(doc)
+            crate::layout_document::composition::owned_encode_oracle(doc)
         );
         let (hinted, initial) =
             encode_document_with_capacity(doc, original.len(), original.len()).unwrap();
@@ -174,7 +174,7 @@ fn borrowed_canonical_matches_prior_wire_for_composition_variants() {
     }
     assert_eq!(
         actual,
-        crate::layout_document::composition::legacy_encode_oracle(&expected)
+        crate::layout_document::composition::owned_encode_oracle(&expected)
     );
     doc.attachment.as_mut().unwrap().source = BehaviorSource::Shared {
         resource: reference,

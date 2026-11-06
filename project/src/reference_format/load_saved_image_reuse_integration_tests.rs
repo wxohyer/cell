@@ -78,7 +78,7 @@ impl ProjectDomainAdapter for SavedAdapter {
         owner: AssetId,
         schema: &str,
         value: &serde_json::Value,
-    ) -> std::result::Result<&'static [&'static str], ProjectCommandError> {
+    ) -> std::result::Result<(), ProjectCommandError> {
         Adapter.validate_persisted_delta(owner, schema, value)
     }
     fn supports_same_job_saved_image_reuse(&self) -> bool {

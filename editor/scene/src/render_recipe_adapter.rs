@@ -151,9 +151,9 @@ impl ProjectDomainAdapter for RenderRecipeProjectAdapter {
         asset: AssetId,
         schema: &str,
         delta: &serde_json::Value,
-    ) -> Result<&'static [&'static str], ProjectCommandError> {
+    ) -> Result<(), ProjectCommandError> {
         working::validate_persisted(asset, schema, delta)?;
-        Ok(&[])
+        Ok(())
     }
     fn supports_incremental_action(&self, request: &SemanticActionRequest) -> bool {
         working::OPERATIONS.contains(&request.operation.as_str())

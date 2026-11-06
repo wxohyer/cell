@@ -500,7 +500,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                     *reverse,
                     delta.length,
                     b,
-                    || adapter.validate_persisted_delta(owner, &record.codec.working_schema, &value).map(|_| ()),
+                    || adapter.validate_persisted_delta(owner, &record.codec.working_schema, &value),
                 )?;
                 require(
                     next.schema() == record.codec.working_schema
@@ -1137,7 +1137,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                 *reverse,
                 delta.length,
                 b,
-                || adapter.validate_persisted_delta(owner, &image.codec.working_schema, &value).map(|_| ()),
+                || adapter.validate_persisted_delta(owner, &image.codec.working_schema, &value),
             )?;
             require(
                 next.schema() == image.codec.working_schema

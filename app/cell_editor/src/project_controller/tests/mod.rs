@@ -641,7 +641,6 @@ fn browser_state_controller(
         #[cfg(feature = "memory-authoring-test")]
         session_saves: ProjectTaskHost::new(),
         lifecycle: Default::default(),
-        format_migration: Default::default(),
         provider: Some(provider.clone()),
         tasks: ProjectTaskHost::new(),
         recent_projects: Default::default(),
@@ -1260,7 +1259,6 @@ fn unified_controller_fills_partial_registry_idempotently_on_one_session() {
         #[cfg(feature = "memory-authoring-test")]
         session_saves: ProjectTaskHost::new(),
         lifecycle: Default::default(),
-        format_migration: Default::default(),
         provider: Some(provider),
         tasks: ProjectTaskHost::new(),
         recent_projects: Default::default(),

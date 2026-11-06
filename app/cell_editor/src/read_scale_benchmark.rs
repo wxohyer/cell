@@ -257,22 +257,6 @@ pub(crate) async fn create_fixture(config: &Config) -> Result<Fixture, String> {
     require_applied(&saved)?;
     drop(session);
     crate::session_api::configure_product_provider(provider.as_ref()).map_err(|e| e.to_string())?;
-    let command_id = SystemIdGenerator.generate();
-    let plan = provider
-        .plan_project_format_migration(locator.clone(), command_id)
-        .await
-        .map_err(|e| e.to_string())?;
-    let migration = ProjectLifecycleCommands::trusted_local(provider.as_ref())
-        .execute(ProjectLifecycleRequest::migrate_format(
-            ProjectFormatMigrationRequest {
-                locator: locator.clone(),
-                plan,
-            },
-        ))
-        .await;
-    if !matches!(migration.outcome, ProjectLifecycleOutcome::Migrated(_)) {
-        return Err("fixture upgrade not conclusive; never retry migration".into());
-    }
     let session = provider
         .open_project(locator.clone(), ProjectAccessMode::Writable)
         .await
@@ -302,7 +286,6 @@ pub(crate) async fn create_fixture(config: &Config) -> Result<Fixture, String> {
             "CreateAsset".into(),
             "ReplaceAssetContent".into(),
             "SaveAll".into(),
-            "MigrateFormat".into(),
         ],
     })
 }
@@ -574,7 +557,7 @@ pub async fn run_command(config: Config) -> Result<String, String> {
     let mut report = Report::new(
         config.clone(),
         fixture,
-        json!({"fixture_create_upgrade_reopen_ms":cold_start.elapsed().as_secs_f64()*1000.,"lifecycle":lifecycle(session.as_ref())?}),
+        json!({"fixture_create_reopen_ms":cold_start.elapsed().as_secs_f64()*1000.,"lifecycle":lifecycle(session.as_ref())?}),
     );
     let empty = AllocationWindow::start().map_err(|_| "empty allocation window busy")?;
     let empty_start = Instant::now();

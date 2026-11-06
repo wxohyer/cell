@@ -167,14 +167,7 @@ pub trait Transport {
             "this transport has no trusted CurrentSaved resource export adapter",
         ))
     }
-    fn local_format(
-        &mut self,
-        _input: cell_editor::project_lifecycle_service::FormatMigrationInput,
-    ) -> Reply {
-        Err(BridgeError::unsupported(
-            "this transport has no trusted closed-project format lifecycle adapter",
-        ))
-    }
+
     fn local_recover_creation(
         &mut self,
         _request: cell_project::ProjectCreationRecoveryRequest,

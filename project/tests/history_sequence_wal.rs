@@ -132,7 +132,7 @@ fn crc(bytes: impl IntoIterator<Item = u8>) -> u32 {
     !c
 }
 fn wrap(raw: &[u8]) -> Vec<u8> {
-    let mut v = b"CELLWAL2".to_vec();
+    let mut v = b"CELLWAL1".to_vec();
     v.extend_from_slice(&(raw.len() as u64).to_le_bytes());
     let checksum = crc(v.iter().copied().chain(raw.iter().copied()));
     v.extend_from_slice(&checksum.to_le_bytes());
@@ -239,7 +239,7 @@ fn t01_header_wire() {
     let p = next(&a, 0);
     let logical = raw(&p);
     let bytes = wrap(&logical);
-    assert_eq!(&bytes[..8], b"CELLWAL2");
+    assert_eq!(&bytes[..8], b"CELLWAL1");
     assert_eq!(
         u64::from_le_bytes(bytes[8..16].try_into().unwrap()),
         logical.len() as u64

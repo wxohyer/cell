@@ -353,7 +353,7 @@ fn enabled_diff_is_narrow_and_metadata_or_descriptor_changes_keep_complete_rows(
 #[test]
 fn semantic_diff_current_wire_has_strict_explicit_headers_and_exact_empty_golden() {
     use cell_semantics::SemanticDiff;
-    let empty = r#"{"schema_id":"cell.semantic_diff","schema_version":2,"changes":[]}"#;
+    let empty = r#"{"schema_id":"cell.semantic_diff","schema_version":1,"changes":[]}"#;
     assert_eq!(empty.len(), 66);
     assert_eq!(
         serde_json::to_string(&SemanticDiff::default()).unwrap(),
@@ -366,15 +366,15 @@ fn semantic_diff_current_wire_has_strict_explicit_headers_and_exact_empty_golden
     for invalid in [
         r#"{"changes":[]}"#,
         r#"{"schema_id":"cell.semantic_diff","changes":[]}"#,
-        r#"{"schema_version":2,"changes":[]}"#,
-        r#"{"schema_id":"cell.semantic_diff","schema_version":2}"#,
-        r#"{"schema_id":"cell.semantic_diff","schema_version":1,"changes":[]}"#,
-        r#"{"schema_id":"cell.semantic_snapshot","schema_version":2,"changes":[]}"#,
-        r#"{"schema_id":"cell.semantic_diff","schema_version":2,"changes":[],"extra":null}"#,
-        r#"{"schema_id":"cell.semantic_diff","schema_id":"cell.semantic_diff","schema_version":2,"changes":[]}"#,
-        r#"{"schema_id":"cell.semantic_diff","schema_version":2,"schema_version":2,"changes":[]}"#,
-        r#"{"schema_id":"cell.semantic_diff","schema_version":2,"changes":[],"changes":[]}"#,
-        r#"["cell.semantic_diff",2,[]]"#,
+        r#"{"schema_version":1,"changes":[]}"#,
+        r#"{"schema_id":"cell.semantic_diff","schema_version":1}"#,
+        r#"{"schema_id":"cell.semantic_diff","schema_version":2,"changes":[]}"#,
+        r#"{"schema_id":"cell.semantic_snapshot","schema_version":1,"changes":[]}"#,
+        r#"{"schema_id":"cell.semantic_diff","schema_version":1,"changes":[],"extra":null}"#,
+        r#"{"schema_id":"cell.semantic_diff","schema_id":"cell.semantic_diff","schema_version":1,"changes":[]}"#,
+        r#"{"schema_id":"cell.semantic_diff","schema_version":1,"schema_version":1,"changes":[]}"#,
+        r#"{"schema_id":"cell.semantic_diff","schema_version":1,"changes":[],"changes":[]}"#,
+        r#"["cell.semantic_diff",1,[]]"#,
         r#"null"#,
     ] {
         assert!(
@@ -382,7 +382,7 @@ fn semantic_diff_current_wire_has_strict_explicit_headers_and_exact_empty_golden
             "accepted {invalid}"
         );
     }
-    // Snapshot has an independent version; the diff migration does not upgrade it.
+    // Snapshot retains its own identity under the same 1.0 baseline.
     assert_eq!(
         SemanticSnapshot::new(name("test.domain"), 0).schema_version,
         1
@@ -464,7 +464,7 @@ fn enabled_target_strictly_decodes_all_identity_shapes_without_changing_wire() {
             "direct accepted {wire}"
         );
         let nested = format!(
-            r#"{{"schema_id":"cell.semantic_diff","schema_version":2,"changes":[{wire}]}}"#
+            r#"{{"schema_id":"cell.semantic_diff","schema_version":1,"changes":[{wire}]}}"#
         );
         assert!(
             serde_json::from_str::<cell_semantics::SemanticDiff>(&nested).is_err(),
@@ -591,7 +591,7 @@ fn enabled_variant_negative_cases_are_identical_directly_and_inside_current_diff
             "direct accepted {wire}"
         );
         let nested = format!(
-            r#"{{"schema_id":"cell.semantic_diff","schema_version":2,"changes":[{wire}]}}"#
+            r#"{{"schema_id":"cell.semantic_diff","schema_version":1,"changes":[{wire}]}}"#
         );
         assert!(
             serde_json::from_str::<SemanticDiff>(&nested).is_err(),

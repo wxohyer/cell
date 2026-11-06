@@ -3,7 +3,7 @@
 `scene_editor` 拥有 Scene/Prefab 的项目 Adapter、语义发现、Command 和资源读取。
 `SceneProjectAdapter::new()` 与 `PrefabProjectAdapter::new()` 使用当前完整格式：
 必填独立 `schema_id` 与 `schema_version = 1`，不写入格式代际标记。
-只读取当前完整作者模型，不提供旧版本或旧布局的隐式转换及显式迁移；旧项目需重新创建。
+当前完整作者模型即初始 1.0 格式；旧版本 reader、布局转换和显式迁移代码均已删除。
 格式契约见 [当前格式基线](../../docs/architecture/format-baseline.md)。
 作者 JSON 使用两空格缩进；紧凑与格式化编码在相同当前合同下具有相同语义和身份。
 
@@ -308,11 +308,11 @@ Project 适配器继续执行原 Session 授权及 generation 检查，缓存命
 ## 关闭项目 typed delta 准入
 
 Scene 与 Prefab 的正式 `validate_persisted_delta` 分别只接受
-`cell.scene.embedded-blueprint-working.v2` 与
-`cell.prefab.embedded-blueprint-working.v2`，复用 Blueprint 的现有严格
-`NodeDelta / MoveBatch / MemberDelta` codec。合法旧 payload 返回空 required capabilities；
+`cell.scene.embedded-blueprint-working.v1` 与
+`cell.prefab.embedded-blueprint-working.v1`，复用 Blueprint 的现有严格
+`NodeDelta / MoveBatch / MemberDelta` codec。合法当前 payload 完成结构准入，不返回格式协商 capability；
 错误 schema/owner、未知 variant/字段和畸形局部载荷拒绝，不借迁移引入 UI wrapper 语义。
 
 该门仅检查关闭历史的格式、完整 scope 与局部预算；不重放整段历史，不 materialize 宿主，
 也不替代 transition 对精确旧值、冻结 attachment/slot、Animator context 或资源来源的验证。
-Project 按原项目信封能力判定迁移材料，不能升级后再解释先前不合法的 payload。
+Project 只接受初始 1.0 格式，旧能力升级和迁移入口已删除。

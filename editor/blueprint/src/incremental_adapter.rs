@@ -15,8 +15,8 @@ use std::{
     sync::Arc,
 };
 
-pub(crate) const PROGRAM_SCHEMA: &str = "cell.blueprint.program-working.v2";
-pub(crate) const LIBRARY_SCHEMA: &str = "cell.blueprint.library-working.v2";
+pub(crate) const PROGRAM_SCHEMA: &str = "cell.blueprint.program-working.v1";
+pub(crate) const LIBRARY_SCHEMA: &str = "cell.blueprint.library-working.v1";
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 const MAX_DELTA_BYTES: usize = 64 * 1024;
 const MAX_DIFF_BYTES: usize = 128 * 1024;

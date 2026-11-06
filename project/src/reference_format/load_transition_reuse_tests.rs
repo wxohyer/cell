@@ -101,13 +101,13 @@ impl ProjectDomainAdapter for Adapter {
         _: AssetId,
         schema: &str,
         delta: &serde_json::Value,
-    ) -> Result<&'static [&'static str]> {
+    ) -> Result<()> {
         require(schema == SCHEMA, "fixture schema")?;
         require(
             delta["before"].is_u64() && delta["after"].is_u64(),
             "fixture complete delta",
         )?;
-        Ok(&[])
+        Ok(())
     }
 }
 
@@ -136,12 +136,7 @@ impl ProjectDomainAdapter for MutableAdapter {
     ) -> Result<crate::ProjectDomainApplyResult> {
         Err(invalid("mutable rule rejected"))
     }
-    fn validate_persisted_delta(
-        &self,
-        _: AssetId,
-        _: &str,
-        _: &serde_json::Value,
-    ) -> Result<&'static [&'static str]> {
+    fn validate_persisted_delta(&self, _: AssetId, _: &str, _: &serde_json::Value) -> Result<()> {
         Err(invalid("mutable rule rejected"))
     }
 }

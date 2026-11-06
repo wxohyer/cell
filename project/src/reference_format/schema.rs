@@ -3,7 +3,7 @@ use db::{AssetId, AssetRevisionId, BlobId, ChangeSetId, ProjectId};
 use serde::{Deserialize, Serialize};
 
 pub(crate) const FORMAT: &str = "cell-project-refs";
-pub(crate) const VERSION: u32 = 4;
+pub(crate) const VERSION: u32 = 1;
 pub(crate) const CONTROL_BYTES: u64 = 1024 * 1024;
 pub(crate) const DATA_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const HISTORY_BYTES: u64 = 64 * 1024 * 1024;

@@ -54,18 +54,7 @@
           "owner": "db/src/resource_repository.rs",
           "type": "Head"
         }
-      ],
-      "supported_versions": [
-        1,
-        2
-      ],
-      "default_write_version": 1,
-      "capability_sets": {
-        "1": null,
-        "2": [
-          "cell.project.ui-author-delta.v1"
-        ]
-      }
+      ]
     },
     {
       "schema_id": "cell.publication_journal",
@@ -539,7 +528,7 @@
     },
     {
       "schema_id": "cell.semantic_diff",
-      "schema_version": 2,
+      "schema_version": 1,
       "owner": "semantics/src/action.rs",
       "type": null,
       "version_field": "schema_version",
@@ -1419,7 +1408,7 @@
     },
     {
       "schema_id": "cell.ui_runtime",
-      "schema_version": 2,
+      "schema_version": 1,
       "owner": "ui/src/runtime_codec.rs",
       "type": "RuntimeWire",
       "version_field": "schema_version",
@@ -1526,40 +1515,6 @@
       "decode_policy": "derived_original_runtime_message_window_only; required explicit String schema_id and u32 schema_version reject foreign family/unknown version through field deserializers; closed Snapshot/Record/Call and typed DebugScope/DebugSource; validate canonical nonzero UUID epoch, exact Run/owner/instance/invocation identity, increasing allocated sequence range, first retained/tail, explicit dropped/saturated counters and complete encoded record byte count;256records/256KiB retained and64KiB per record; eviction/oversize preserve holes; no dedup, writer, persistent log, receipt, recovery, execution grant or latest source lookup"
     },
     {
-      "schema_id": "cell.project_ui_author_delta_migration_journal",
-      "schema_version": 2,
-      "owner": "project/src/format_migration.rs",
-      "type": "MigrationJournalV2",
-      "version_field": "schema_version",
-      "identity_field": null,
-      "identity_mode": "fixed_role",
-      "codec_sources": [
-        "project/src/format_migration.rs"
-      ],
-      "decode_policy": "Exact closed kind ui_author_delta_migration with sealed plan and complete before/after protected images; schema2 only at publication journal/<CID>.json plus immutable attempt intent; header dispatch refuses unknown schemas; ordinary Journal remains1. Ordinary open rejects active guard; only explicit recovery with verified exact CID and digest admits candidate reads. Legacy private unguarded intent path fails closed.",
-      "version_constant": "MIGRATION_JOURNAL_SCHEMA_VERSION",
-      "related_types": [
-        {
-          "owner": "project/src/format_migration.rs",
-          "type": "Header"
-        }
-      ]
-    },
-    {
-      "schema_id": "cell.project_format_migration_proof",
-      "schema_version": 1,
-      "owner": "project/src/format_migration.rs",
-      "type": "ProjectFormatMigrationProof",
-      "version_field": "schema_version",
-      "identity_field": null,
-      "identity_mode": "fixed_role",
-      "version_literal": 1,
-      "codec_sources": [
-        "project/src/format_migration.rs"
-      ],
-      "decode_policy": "bounded exact sealed plan and protected images; explicit migration/recovery only; proof validated against original intent and terminal envelope"
-    },
-    {
       "schema_id": "cell.project_performance_snapshot",
       "schema_version": 1,
       "owner": "project/src/diagnostics.rs",
@@ -1571,34 +1526,6 @@
       "codec_sources": [
         "project/src/diagnostics.rs"
       ]
-    },
-    {
-      "schema_id": "cell.project.format_migration_result",
-      "schema_version": 1,
-      "owner": "app/cell_editor/src/project_lifecycle_service.rs",
-      "version_field": "schema_version",
-      "identity_field": "schema_id",
-      "identity_mode": "wire_field",
-      "version_literal": 1,
-      "codec_sources": [
-        "app/cell_editor/src/project_lifecycle_service.rs",
-        "app/cell_editor_cli/src/output.rs"
-      ],
-      "decode_policy": "manual JSON result schema with explicit literal 1; CLI validates action/status/command identity and typed proof before success classification"
-    },
-    {
-      "schema_id": "cell.project_ui_author_delta_migration_terminal",
-      "schema_version": 1,
-      "owner": "project/src/format_migration.rs",
-      "type": "TerminalIndex",
-      "version_field": "schema_version",
-      "identity_field": null,
-      "identity_mode": "fixed_role",
-      "version_literal": 1,
-      "codec_sources": [
-        "project/src/format_migration.rs"
-      ],
-      "decode_policy": "Fixed terminal.json role with closed kind ui_author_delta_migration_terminal and exact command_id/intent_hash/proof_hash/direction; validates immutable attempt intent and proof before accepting terminal result; active publication guard still requires explicit cleanup."
     },
     {
       "schema_id": "cell.qa.read-scale.config",
@@ -1728,7 +1655,7 @@
         "project/src/history_objects.rs"
       ],
       "status": "codec_only_unwired",
-      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL1 LE length/CRC, not prefix recovery or durability."
     },
     {
       "schema_id": "cell.project.history.effect",
@@ -1754,7 +1681,7 @@
         "project/src/history_objects.rs"
       ],
       "status": "codec_only_unwired",
-      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL1 LE length/CRC, not prefix recovery or durability."
     },
     {
       "schema_id": "cell.project.history.stack_node",
@@ -1780,7 +1707,7 @@
         "project/src/history_objects.rs"
       ],
       "status": "codec_only_unwired",
-      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL1 LE length/CRC, not prefix recovery or durability."
     },
     {
       "schema_id": "cell.project.history.history_root",
@@ -1806,7 +1733,7 @@
         "project/src/history_objects.rs"
       ],
       "status": "codec_only_unwired",
-      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL1 LE length/CRC, not prefix recovery or durability."
     },
     {
       "schema_id": "cell.project.history.author_root_set",
@@ -1832,7 +1759,7 @@
         "project/src/history_objects.rs"
       ],
       "status": "codec_only_unwired",
-      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL1 LE length/CRC, not prefix recovery or durability."
     },
     {
       "schema_id": "cell.project.history.publication_context",
@@ -1858,7 +1785,7 @@
         "project/src/history_objects.rs"
       ],
       "status": "codec_only_unwired",
-      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL1 LE length/CRC, not prefix recovery or durability."
     },
     {
       "schema_id": "cell.project.history.root_descriptor",
@@ -1884,11 +1811,11 @@
         "project/src/history_objects.rs"
       ],
       "status": "codec_only_unwired",
-      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL1 LE length/CRC, not prefix recovery or durability."
     },
     {
       "schema_id": "cell.project.history.wal_frame",
-      "schema_version": 2,
+      "schema_version": 1,
       "owner": "project/src/history_objects.rs",
       "type": "WalFrameV2",
       "version_field": "header.schema_version",
@@ -1910,7 +1837,7 @@
         "project/src/history_objects.rs"
       ],
       "status": "codec_only_unwired",
-      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL2 LE length/CRC, not prefix recovery or durability."
+      "decode_policy": "P3.0a pure codec only, no production capability or writer support. Mandatory header.role/header.schema_version/header.project; original logical-byte SHA256 and exact length, bounded bytes/depth/lexical items/work/encoded strings before serde; per-vector reference fanout. Local shape does not prove existence, domain/source semantics, authorization, trusted provenance, stack closure or recomputed retention accounting. WAL is exact single-frame CELLWAL1 LE length/CRC, not prefix recovery or durability."
     },
     {
       "schema_id": "cell.project.history.entry_with_origin",
@@ -2063,7 +1990,7 @@
         "project/src/history_sequence_wal.rs"
       ],
       "status": "codec_only_unwired",
-      "decode_policy": "P3.2a byte-only CELLWAL2 prefix reader. Mandatory direct role/schema_version/project/profile; one-role sequence_wal_frame and sequence_refs_v1. Strict new/old decoder separation; original payload digest/20-byte framing/CRC, bounded lexical and object-only unique-key/reference discovery before typed Vec decoding. Private conditional prefix facts, structural fences only, independent WAL/cursor coordinates; no current authorization, closure, ledger, author installation, durable checkpoint, writer, migration or capability support."
+      "decode_policy": "P3.2a byte-only CELLWAL1 prefix reader. Mandatory direct role/schema_version/project/profile; one-role sequence_wal_frame and sequence_refs_v1. Strict new/old decoder separation; original payload digest/20-byte framing/CRC, bounded lexical and object-only unique-key/reference discovery before typed Vec decoding. Private conditional prefix facts, structural fences only, independent WAL/cursor coordinates; no current authorization, closure, ledger, author installation, durable checkpoint, writer, migration or capability support."
     },
     {
       "schema_id": "cell.project.history.recovery_record_manifest",
@@ -2105,7 +2032,7 @@
     },
     {
       "schema_id": "cell.project.reference.catalog",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2138,7 +2065,7 @@
     },
     {
       "schema_id": "cell.project.reference.settings",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2171,7 +2098,7 @@
     },
     {
       "schema_id": "cell.project.reference.folders",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2204,7 +2131,7 @@
     },
     {
       "schema_id": "cell.project.reference.resource_archive",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2237,7 +2164,7 @@
     },
     {
       "schema_id": "cell.project.reference.published_commit",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2270,7 +2197,7 @@
     },
     {
       "schema_id": "cell.project.reference.image",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2303,7 +2230,7 @@
     },
     {
       "schema_id": "cell.project.reference.index_node",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2336,7 +2263,7 @@
     },
     {
       "schema_id": "cell.project.reference.author_owner",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2369,7 +2296,7 @@
     },
     {
       "schema_id": "cell.project.reference.saved_owner",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2402,7 +2329,7 @@
     },
     {
       "schema_id": "cell.project.reference.history_entry",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2435,7 +2362,7 @@
     },
     {
       "schema_id": "cell.project.reference.effect",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2468,7 +2395,7 @@
     },
     {
       "schema_id": "cell.project.reference.delta",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2501,7 +2428,7 @@
     },
     {
       "schema_id": "cell.project.reference.diff",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2534,7 +2461,7 @@
     },
     {
       "schema_id": "cell.project.reference.request",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2567,7 +2494,7 @@
     },
     {
       "schema_id": "cell.project.reference.history_node",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2600,7 +2527,7 @@
     },
     {
       "schema_id": "cell.project.reference.history_root",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2633,7 +2560,7 @@
     },
     {
       "schema_id": "cell.project.reference.terminal_result",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2666,7 +2593,7 @@
     },
     {
       "schema_id": "cell.project.reference.state_root",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2699,7 +2626,7 @@
     },
     {
       "schema_id": "cell.project.reference.wal_frame",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2732,7 +2659,7 @@
     },
     {
       "schema_id": "cell.project.reference.checkpoint",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2765,7 +2692,7 @@
     },
     {
       "schema_id": "cell.project.reference.publication_plan",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2798,7 +2725,7 @@
     },
     {
       "schema_id": "cell-project-refs",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "db/src/project_layout.rs",
       "type": "ProjectBootstrap",
       "version_field": "version",
@@ -2820,7 +2747,7 @@
     },
     {
       "schema_id": "cell.project.reference.import_proof",
-      "schema_version": 4,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Envelope",
       "identity_mode": "fixed_role",
@@ -2849,7 +2776,7 @@
         "raw_writer": "ObjectBatch.raw"
       },
       "status": "reference_format_work_in_progress",
-      "decode_policy": "Strict Reference4 typed ImportProof role, CONTROL_BYTES <=1MiB; proof payload schema1 in reference_import_proof.rs holds original raw input refs, original request binding, exact staged inventory and deterministic allocation; codec/closure/cause/planner validation remain separate gates."
+      "decode_policy": "Strict Reference1 typed ImportProof role, CONTROL_BYTES <=1MiB; proof payload schema1 in reference_import_proof.rs holds original raw input refs, original request binding, exact staged inventory and deterministic allocation; codec/closure/cause/planner validation remain separate gates."
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -2960,7 +2887,7 @@
     {
       "owner": "editor/ui/src/property_effect.rs",
       "type": "PropertyBatch",
-      "reason": "Nested typed domain delta carried inside ApplyDomainDelta under exact cell.ui.property-effect.v1 discriminator; no independent schema_version field. Project v2 required capability gates persistence; owning transition strictly dispatches and validates payload."
+      "reason": "Nested typed domain delta carried inside ApplyDomainDelta under exact cell.ui.property-effect.v1 discriminator; no independent schema_version field. The owning transition validates the complete current schema, source, target and payload before persistence."
     },
     {
       "owner": "ui/src/plot.rs",
@@ -3045,7 +2972,7 @@
     {
       "owner": "db/src/project_layout.rs",
       "type": "ProjectManifest",
-      "reason": "Metadata-shaped model used by current reference-session API projections and residual managed/import/migration parsing code. It is not the sole reference project.json file writer (ProjectBootstrap); this review does not claim all residual readers are removed or that legacy project import is supported. No fake retired schema identity is introduced."
+      "reason": "Metadata-shaped current model used by reference-session API projections and bounded managed/import validation. The sole reference project.json writer is ProjectBootstrap; both declarations use initial integer-1 schema. No capability field, legacy reader, migration or format negotiation."
     },
     {
       "owner": "editor/scene/src/recipe_working.rs",
@@ -3070,17 +2997,17 @@
     {
       "owner": "editor/blueprint/src/incremental_adapter/node_insert.rs",
       "type": "NodeInsert",
-      "reason": "Strict current schema-2 standalone Blueprint node insertion delta inside current descriptor delta_version=8; mandatory Project command/source-cursor birth, complete owner/graph/default-node identity and stable NodeId append anchor; no old descriptor/schema fallback, not an author envelope"
+      "reason": "Strict current schema-1 standalone Blueprint node insertion delta inside current descriptor delta_version=1; mandatory Project command/source-cursor birth, complete owner/graph/default-node identity and stable NodeId append anchor; no old descriptor/schema fallback, not an author envelope"
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
       "type": "WireDelta",
-      "reason": "Strict nested schema-1 current standalone descriptor8 local wire patch: complete original request and Pin witnesses, explicit required-nullable stable run anchors, exact removed edges/routes and counts. Borrowed Value preflight precedes the two owned DTO decodes; old standalone topology wire and transient wire_noop are not persisted readers. Not an author envelope."
+      "reason": "Strict nested schema-1 current standalone descriptor1 local wire patch: complete original request and Pin witnesses, explicit required-nullable stable run anchors, exact removed edges/routes and counts. Borrowed Value preflight precedes the two owned DTO decodes; old standalone topology wire and transient wire_noop are not persisted readers. Not an author envelope."
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/pin_shape.rs",
       "type": "PinShapeDelta",
-      "reason": "Current nested PinShape1 inside standalone descriptor8 Project history/recovery. Mandatory asset/complete graph/request/nullable birth and exact target-only before/after PinImage, before Pin/group counts, removed wire runs/routes and target-retirement groupPin rows. Original Project birth and current source bind author-rule reexecution and exact inverse identity; no whole graph image, PropertyTopology1 reader, descriptor8 fallback or standalone envelope."
+      "reason": "Current nested PinShape1 inside standalone descriptor1 Project history/recovery. Mandatory asset/complete graph/request/nullable birth and exact target-only before/after PinImage, before Pin/group counts, removed wire runs/routes and target-retirement groupPin rows. Original Project birth and current source bind author-rule reexecution and exact inverse identity; no whole graph image, PropertyTopology1 reader, descriptor1 fallback or standalone envelope."
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/pin_shape.rs",
@@ -3115,7 +3042,7 @@
     {
       "owner": "project/src/reference_import_proof.rs",
       "type": "ImportProof",
-      "reason": "Actual schema1 typed payload inside registered Reference4 ImportProof Envelope/role, not a second format family or author envelope. freeze/validate require schema_version1/project/original request binding, original raw input refs, deterministic allocation and complete staged inventory; required_option makes nullable package_project and SourceIdentity.revision keys mandatory."
+      "reason": "Actual schema1 typed payload inside registered Reference1 ImportProof Envelope/role, not a second format family or author envelope. freeze/validate require schema_version1/project/original request binding, original raw input refs, deterministic allocation and complete staged inventory; required_option makes nullable package_project and SourceIdentity.revision keys mandatory."
     },
     {
       "owner": "blueprint_definition/src/default_source.rs",
@@ -3130,7 +3057,7 @@
     {
       "owner": "editor/blueprint/src/incremental_adapter/node_delete.rs",
       "type": "LocalNodeDelete",
-      "reason": "Current nested LocalNodeDelete1 in standalone descriptor8 Project history/recovery. Mandatory schema_version=1/asset/complete graph/node_delete with original request, exact full deleted NodeData/presentation, stable Node/Handler run anchors, wire kernel removal, affected comments/groups/groupPins/events/handlers and source counts. Strict typed canonical object comparison rejects omitted nullable fields/sequence alternatives; original source coverage precedes owning source plan, and exact forward/inverse reexecution/output validation remain mandatory. No full graph/order image, old topology nodes_delete reader, descriptor7 fallback, migration or author envelope."
+      "reason": "Current nested LocalNodeDelete1 in standalone descriptor1 Project history/recovery. Mandatory schema_version=1/asset/complete graph/node_delete with original request, exact full deleted NodeData/presentation, stable Node/Handler run anchors, wire kernel removal, affected comments/groups/groupPins/events/handlers and source counts. Strict typed canonical object comparison rejects omitted nullable fields/sequence alternatives; original source coverage precedes owning source plan, and exact forward/inverse reexecution/output validation remain mandatory. No full graph/order image, old topology nodes_delete reader, descriptor7 fallback, migration or author envelope."
     }
   ],
   "codec_entrypoint_audit": [
@@ -3277,7 +3204,7 @@
     {
       "owner": "semantics/src/action.rs",
       "format": "cell.semantic_diff",
-      "policy": "Current nested Diff2 is a manual object-only Serialize/Deserialize boundary: Rust SemanticDiff stores only changes, while its serializer emits required schema_id/schema_version/changes and its MapAccess visitor rejects missing, duplicate, unknown or unsupported headers. There is no version-bearing Rust header struct to register as a fake DTO. SemanticSnapshot remains1. ChangeWire is the closed current change decoder; NodeEnabledChanged additionally uses local strict Ref/identity DTOs and rejects equal before/after. Other existing change payloads retain their original owning-codec/canonical-byte checks. New enabled changes patch state.enabled only under complete identity and original baseline; NodeUpdated remains a complete row. No legacy diff reader, migration or permission credit."
+      "policy": "Current nested Diff1 is a manual object-only Serialize/Deserialize boundary: Rust SemanticDiff stores only changes, while its serializer emits required schema_id/schema_version/changes and its MapAccess visitor rejects missing, duplicate, unknown or unsupported headers. There is no version-bearing Rust header struct to register as a fake DTO. SemanticSnapshot remains1. ChangeWire is the closed current change decoder; NodeEnabledChanged additionally uses local strict Ref/identity DTOs and rejects equal before/after. Other existing change payloads retain their original owning-codec/canonical-byte checks. New enabled changes patch state.enabled only under complete identity and original baseline; NodeUpdated remains a complete row. No legacy diff reader, migration or permission credit."
     },
     {
       "owner": "core/src/control/persistence.rs",
@@ -3671,29 +3598,9 @@
       "policy": "original_Run_read_consumer; project parses the original receipt result output_window as RunOutputWindowSnapshot then calls validate before exact requested Run/source/cursor checks and bounded paging. Cursor binds original Host startup, logical Session, frozen project/fingerprint, Run and window epoch; no fallback to latest, ACK or replay. Observation/check result and original operation_evidence remain nested in existing automation CLI reply/Agent profile; no new persistent report/cursor format. Final observation/check sequencing bounds every later read and original-operation wait by its cooperative deadline; zero time permits one initial snapshot, and minimum duration uses first Run receipt to latest Run request rather than slow RPC/UI elapsed time. Public values are evaluated only after a later same-Run health/source read. GUI diagnostic matching prefers shared typed_kind while preserving the legacy raw kind field."
     },
     {
-      "owner": "project/src/format_migration.rs",
-      "format": "cell.project_ui_author_delta_migration_journal",
-      "policy": "fixed role path and bounded decode; validate schema, exact intent/plan hashes and before/after identity before write; ordinary open refuses pending migration"
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "format": "cell.project_format_migration_proof",
-      "policy": "fixed role path and bounded decode; validate schema, exact intent/plan hashes and before/after identity before write; ordinary open refuses pending migration"
-    },
-    {
       "owner": "project/src/diagnostics.rs",
       "format": "cell.project_performance_snapshot",
       "policy": "derived diagnostic snapshot only; counters do not authorize project writes or establish full lifecycle performance"
-    },
-    {
-      "owner": "app/cell_editor/src/project_lifecycle_service.rs",
-      "format": "cell.project.format_migration_result",
-      "policy": "shared GUI/CLI lifecycle response; stable schema/action and original command ID; Unknown remains non-retry-safe"
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "format": "cell.project_ui_author_delta_migration_terminal",
-      "policy": "fixed terminal index role, closed migration-terminal kind, exact command/intent/proof/direction validation; no generic Journal v2 permission"
     },
     {
       "owner": "app/cell_editor/src/read_scale_benchmark.rs",
@@ -3843,7 +3750,7 @@
     {
       "owner": "project/src/reference_format/schema.rs",
       "format": "cell.project.reference.image",
-      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required. Reference4 requires explicit auxiliary and pinned_content Vec<BlobReference> fields; exact role/hash/len and transitive references belong to closure/source/planner consumers, not presence of these fields alone."
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required. Reference1 requires explicit auxiliary and pinned_content Vec<BlobReference> fields; exact role/hash/len and transitive references belong to closure/source/planner consumers, not presence of these fields alone."
     },
     {
       "owner": "project/src/reference_format/schema.rs",
@@ -3853,7 +3760,7 @@
     {
       "owner": "project/src/reference_format/schema.rs",
       "format": "cell.project.reference.author_owner",
-      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required. Reference4 requires explicit auxiliary and pinned_content Vec<BlobReference> fields; exact role/hash/len and transitive references belong to closure/source/planner consumers, not presence of these fields alone."
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required. Reference1 requires explicit auxiliary and pinned_content Vec<BlobReference> fields; exact role/hash/len and transitive references belong to closure/source/planner consumers, not presence of these fields alone."
     },
     {
       "owner": "project/src/reference_format/schema.rs",
@@ -3868,12 +3775,12 @@
     {
       "owner": "project/src/reference_format/schema.rs",
       "format": "cell.project.reference.effect",
-      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required. Reference4 ResourceContentProof now requires explicit blob_role:String before owner/revision/content. Copy source/output evidence binds the original logical blob role together with owner/revision and RawBody digest/length, rejecting same-digest cross-role substitutions. Saved content uses the same strict proof with blob_role content. This is a required field in the current v4 schema, with no default or compatibility decoder; raw CAS retention still follows the full typed ObjectRef. The same proof revision field is required-nullable via the existing required_option deserializer; None selects original author content and Some the exact owner revision. Logical role validation remains with actual copier/Saved consumers."
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required. Reference1 ResourceContentProof now requires explicit blob_role:String before owner/revision/content. Copy source/output evidence binds the original logical blob role together with owner/revision and RawBody digest/length, rejecting same-digest cross-role substitutions. Saved content uses the same strict proof with blob_role content. This is a required field in the current initial 1.0 schema, with no default or compatibility decoder; raw CAS retention still follows the full typed ObjectRef. The same proof revision field is required-nullable via the existing required_option deserializer; None selects original author content and Some the exact owner revision. Logical role validation remains with actual copier/Saved consumers."
     },
     {
       "owner": "project/src/reference_format/schema.rs",
       "format": "cell.project.reference.delta",
-      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required. Reference4 ResourceContentProof now requires explicit blob_role:String before owner/revision/content. Copy source/output evidence binds the original logical blob role together with owner/revision and RawBody digest/length, rejecting same-digest cross-role substitutions. Saved content uses the same strict proof with blob_role content. This is a required field in the current v4 schema, with no default or compatibility decoder; raw CAS retention still follows the full typed ObjectRef. The same proof revision field is required-nullable via the existing required_option deserializer; None selects original author content and Some the exact owner revision. Logical role validation remains with actual copier/Saved consumers."
+      "policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required. Reference1 ResourceContentProof now requires explicit blob_role:String before owner/revision/content. Copy source/output evidence binds the original logical blob role together with owner/revision and RawBody digest/length, rejecting same-digest cross-role substitutions. Saved content uses the same strict proof with blob_role content. This is a required field in the current initial 1.0 schema, with no default or compatibility decoder; raw CAS retention still follows the full typed ObjectRef. The same proof revision field is required-nullable via the existing required_option deserializer; None selects original author content and Some the exact owner revision. Logical role validation remains with actual copier/Saved consumers."
     },
     {
       "owner": "project/src/reference_format/schema.rs",
@@ -3993,12 +3900,12 @@
     {
       "owner": "editor/blueprint/src/incremental_adapter/wire_patch.rs",
       "format": "cell.blueprint_program",
-      "policy": "Current standalone descriptor8 WireDelta1: allocation-free borrowed Value/layout preflight runs before owned Request/Ref/Wire DTO decoding. decode_persisted and decode_for_transition each call WireDelta::deserialize on borrowed Value after their original caller reservation; neither clones Value. These associated Deserialize entrypoints are explicitly reviewed because the direct serde_json function scanner cannot inventory them. Outer validator and transition remain distinct paid calls; raw duplicate keys are rejected earlier by the Reference codec canonical-byte comparison. prepare_wire_patch may build wire_noop JSON only as an ephemeral request-bound proof; persistent validator and transition reject that marker. No new author envelope, compatibility reader or permission credit."
+      "policy": "Current standalone descriptor1 WireDelta1: allocation-free borrowed Value/layout preflight runs before owned Request/Ref/Wire DTO decoding. decode_persisted and decode_for_transition each call WireDelta::deserialize on borrowed Value after their original caller reservation; neither clones Value. These associated Deserialize entrypoints are explicitly reviewed because the direct serde_json function scanner cannot inventory them. Outer validator and transition remain distinct paid calls; raw duplicate keys are rejected earlier by the Reference codec canonical-byte comparison. prepare_wire_patch may build wire_noop JSON only as an ephemeral request-bound proof; persistent validator and transition reject that marker. No new author envelope, compatibility reader or permission credit."
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/pin_shape.rs",
       "format": "cell.blueprint_program",
-      "policy": "Standalone descriptor8 PinShape1 only. Borrowed exact Value layout preflight precedes serde_json::from_value(value.clone()), an owned clone/DTO decode prepaid by original caller. Custom outer/Patch and strict request/ref plus PropertyPinBirth object helper require original complete identity, revision and required-nullable birth; PinImage and wire/group rows retain mandatory fields. Semantic validate checks target identity, unchanged unrelated fields, fresh Pins iff birth, exact closure/counts/budgets; original reducer/replay independently reexecutes current source and exact inverse restoration. Shared wire_kernel removes/restores only incident runs/routes and affected groupPins from the same Working; no full graph image, old PropertyTopology reader or descriptor8 fallback. Outer Reference canonical-byte gate owns raw duplicate keys. Associated Deserialize boundaries are manual review, not a claim of allocation-free decoding or Rust/data-flow proof."
+      "policy": "Standalone descriptor1 PinShape1 only. Borrowed exact Value layout preflight precedes serde_json::from_value(value.clone()), an owned clone/DTO decode prepaid by original caller. Custom outer/Patch and strict request/ref plus PropertyPinBirth object helper require original complete identity, revision and required-nullable birth; PinImage and wire/group rows retain mandatory fields. Semantic validate checks target identity, unchanged unrelated fields, fresh Pins iff birth, exact closure/counts/budgets; original reducer/replay independently reexecutes current source and exact inverse restoration. Shared wire_kernel removes/restores only incident runs/routes and affected groupPins from the same Working; no full graph image, old PropertyTopology reader or descriptor1 fallback. Outer Reference canonical-byte gate owns raw duplicate keys. Associated Deserialize boundaries are manual review, not a claim of allocation-free decoding or Rust/data-flow proof."
     },
     {
       "owner": "editor/blueprint/src/property_pin_birth.rs",
@@ -4018,12 +3925,12 @@
     {
       "owner": "project/src/reference_format/schema.rs",
       "format": "cell.project.reference.import_proof",
-      "policy": "Strict Reference4 typed ImportProof role, CONTROL_BYTES <=1MiB; proof payload schema1 in reference_import_proof.rs holds original raw input refs, original request binding, exact staged inventory and deterministic allocation; codec/closure/cause/planner validation remain separate gates."
+      "policy": "Strict Reference1 typed ImportProof role, CONTROL_BYTES <=1MiB; proof payload schema1 in reference_import_proof.rs holds original raw input refs, original request binding, exact staged inventory and deterministic allocation; codec/closure/cause/planner validation remain separate gates."
     },
     {
       "owner": "project/src/reference_import_proof.rs",
       "format": "cell.project.reference.import_proof",
-      "policy": "Actual typed payload producer freeze uses ObjectBatch.put(Role::ImportProof); decoder read<ImportProof> owns Reference4 envelope and canonical bounded decode, then validate checks payload schema1/project/request/source before planner reconstruction. required_option makes nullable package_project and SourceIdentity.revision keys mandatory. No raw JSON free-call here, no live import authority from cold proof."
+      "policy": "Actual typed payload producer freeze uses ObjectBatch.put(Role::ImportProof); decoder read<ImportProof> owns Reference1 envelope and canonical bounded decode, then validate checks payload schema1/project/request/source before planner reconstruction. required_option makes nullable package_project and SourceIdentity.revision keys mandatory. No raw JSON free-call here, no live import authority from cold proof."
     },
     {
       "owner": "editor/blueprint/src/function_package_working_state.rs",
@@ -4033,7 +3940,7 @@
     {
       "owner": "editor/blueprint/src/incremental_adapter/node_delete.rs",
       "format": "cell.blueprint_program",
-      "policy": "Standalone descriptor8 LocalNodeDelete1 only. Original caller prepays borrowed raw layout/typed upper; decode requires an object before serde_json::from_value(raw.clone()), then exact serde_json::to_value typed object equality and delta.validate. This is an owning cloned Value/DTO/canonical comparison, not allocation-free deserialization. Strict deny_unknown_fields DTOs, original request/complete Ref/source counts/stable identity runs, live/retired endpoints, source coverage before owning replan, exact original forward/inverse planner and output attachment/parameter rules are separately enforced. Only current nested LocalNodeDelete1 persists; standalone topology nodes_delete and descriptor7 history are rejected. Not a new author envelope or alternate storage path."
+      "policy": "Standalone descriptor1 LocalNodeDelete1 only. Original caller prepays borrowed raw layout/typed upper; decode requires an object before serde_json::from_value(raw.clone()), then exact serde_json::to_value typed object equality and delta.validate. This is an owning cloned Value/DTO/canonical comparison, not allocation-free deserialization. Strict deny_unknown_fields DTOs, original request/complete Ref/source counts/stable identity runs, live/retired endpoints, source coverage before owning replan, exact original forward/inverse planner and output attachment/parameter rules are separately enforced. Only current nested LocalNodeDelete1 persists; standalone topology nodes_delete and descriptor7 history are rejected. Not a new author envelope or alternate storage path."
     }
   ],
   "serialization_boundary_audit": [
@@ -5948,7 +5855,7 @@
     },
     {
       "owner": "project/src/publication.rs",
-      "function": "journals_with_migration_admission",
+      "function": "journals",
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload",
@@ -5959,7 +5866,7 @@
     },
     {
       "owner": "project/src/publication.rs",
-      "function": "preflight_with_migration_admission",
+      "function": "preflight",
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload",
@@ -7235,8 +7142,8 @@
       "owner": "app/cell_editor_cli/src/output.rs",
       "function": "classify",
       "serde_call": "serde_json::from_value",
-      "count": 6,
-      "review": "nested_dto; reads existing Host BridgeError only at reply and operation receipt error positions to derive process status; author payloads are preserved",
+      "count": 2,
+      "review": "Strict current CLI result classification decodes only the existing BridgeError in a top-level protocol error or failed receipt. Removed document-format migration action, state and proof paths are absent; author/query payload status fields are not interpreted.",
       "families": [
         "cell.automation_reply"
       ]
@@ -7777,27 +7684,6 @@
       ]
     },
     {
-      "owner": "app/cell_editor_cli/src/lib.rs",
-      "function": "run",
-      "serde_call": "serde_json::from_value",
-      "count": 1,
-      "review": "typed format lifecycle evidence nested in existing CLI response; preserve original command identity and unknown result",
-      "families": [
-        "cell.project.format_migration_result"
-      ]
-    },
-    {
-      "owner": "app/cell_editor_cli/src/output.rs",
-      "function": "apply_format_agent_evidence",
-      "serde_call": "serde_json::from_value",
-      "count": 5,
-      "review": "strict format lifecycle response and proof interpretation before result classification; unrelated preexisting nested result decoding remains",
-      "families": [
-        "cell.project.format_migration_result",
-        "cell.project_format_migration_proof"
-      ]
-    },
-    {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
       "function": "prepare_organization",
       "serde_call": "serde_json::from_str",
@@ -7810,18 +7696,10 @@
       "function": "validate_envelope_pair",
       "serde_call": "serde_json::from_slice",
       "count": 2,
-      "review": "shared Manifest/Head envelope and project identity pair validation before ordinary author open Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
+      "review": "Current metadata-shaped Manifest/Head and exact project identity pair validation before ordinary author open; both envelopes require the initial integer-1 schema. No format conversion, capability negotiation or migration admission.",
       "families": [
         "cell.project_head"
       ]
-    },
-    {
-      "owner": "project/src/session_refs.rs",
-      "function": "migrate_envelope_session",
-      "serde_call": "serde_json::from_slice",
-      "count": 2,
-      "review": "explicit migration rewrite of existing session record and retained author envelope; validates old generation and adjusts only required manifest-bound identities",
-      "families": []
     },
     {
       "owner": "publish/src/input.rs",
@@ -7892,7 +7770,7 @@
       "function": "plot_effect",
       "serde_call": "serde_json::to_vec",
       "count": 1,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
       "families": []
     },
     {
@@ -7900,7 +7778,7 @@
       "function": "plot_effect",
       "serde_call": "serde_json::from_value",
       "count": 3,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
       "families": []
     },
     {
@@ -7908,7 +7786,7 @@
       "function": "prepare_action",
       "serde_call": "serde_json::to_value",
       "count": 2,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
       "families": [
         "cell.ui"
       ]
@@ -7918,7 +7796,7 @@
       "function": "prepare_action",
       "serde_call": "serde_json::to_vec",
       "count": 4,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
       "families": [
         "cell.ui"
       ]
@@ -7928,7 +7806,7 @@
       "function": "is_noop_action",
       "serde_call": "serde_json::to_vec",
       "count": 2,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
       "families": []
     },
     {
@@ -7936,7 +7814,7 @@
       "function": "transition",
       "serde_call": "serde_json::to_vec",
       "count": 1,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
       "families": [
         "cell.ui"
       ]
@@ -7946,214 +7824,10 @@
       "function": "transition",
       "serde_call": "serde_json::from_value",
       "count": 1,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; original project capability gates persistence",
+      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
       "families": [
         "cell.ui"
       ]
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "lookup_intent",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
-      "families": [
-        "cell.project_head",
-        "cell.project_ui_author_delta_migration_journal",
-        "cell.project_ui_author_delta_migration_terminal",
-        "cell.project_format_migration_proof"
-      ]
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "validate_active_terminal_envelopes",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "plan_with_domains",
-      "serde_call": "serde_json::from_slice",
-      "count": 2,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
-      "families": [
-        "cell.project_head",
-        "cell.project_ui_author_delta_migration_journal",
-        "cell.project_ui_author_delta_migration_terminal",
-        "cell.project_format_migration_proof"
-      ]
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "query",
-      "serde_call": "serde_json::from_slice",
-      "count": 2,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
-      "families": [
-        "cell.project_head",
-        "cell.project_ui_author_delta_migration_journal",
-        "cell.project_format_migration_proof"
-      ]
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "execute_with_domains",
-      "serde_call": "serde_json::from_slice",
-      "count": 2,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
-      "families": [
-        "cell.project_head",
-        "cell.project_ui_author_delta_migration_journal",
-        "cell.project_ui_author_delta_migration_terminal",
-        "cell.project_format_migration_proof"
-      ]
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "execute_with_domains",
-      "serde_call": "serde_json::to_vec",
-      "count": 3,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "validate_recovery_with_domains",
-      "serde_call": "serde_json::from_slice",
-      "count": 6,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
-      "families": [
-        "cell.project_head",
-        "cell.project_ui_author_delta_migration_journal",
-        "cell.project_ui_author_delta_migration_terminal",
-        "cell.project_format_migration_proof"
-      ]
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "validate_recovery_with_domains",
-      "serde_call": "serde_json::to_vec",
-      "count": 3,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "validate_session_rewrite",
-      "serde_call": "serde_json::from_slice",
-      "count": 4,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
-      "families": [
-        "cell.project_head",
-        "cell.project_ui_author_delta_migration_journal",
-        "cell.project_format_migration_proof"
-      ]
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "validate_session_rewrite",
-      "serde_call": "serde_json::from_value",
-      "count": 2,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
-      "families": [
-        "cell.project_head",
-        "cell.project_ui_author_delta_migration_journal",
-        "cell.project_format_migration_proof"
-      ]
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "validate_session_rewrite",
-      "serde_call": "serde_json::to_value",
-      "count": 2,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
-      "families": [
-        "cell.project_head",
-        "cell.project_ui_author_delta_migration_journal",
-        "cell.project_format_migration_proof"
-      ]
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "recover_with_domains",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "recover_desktop_format_migration_with_domains",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "recover_web_format_migration_with_domains",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "bounded original intent/proof/envelope reads; explicit domains registry validates before-cap retained/recovery history before migration; terminal direction and exact sealed source checked",
-      "families": []
-    },
-    {
-      "owner": "project/src/migration_domain_validation.rs",
-      "function": "from_head",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "canonical before Head digest binds executable recovery source; domain-owned delta validation after bounded materialization and original capability admission; no parallel author writer",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration_qa.rs",
-      "function": "fixture_on",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "external cfg(test) fault/terminal/rollback fixture module only, no production writer",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration_qa.rs",
-      "function": "native_migration_kill_child",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "external cfg(test) fault/terminal/rollback fixture module only, no production writer",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration_qa.rs",
-      "function": "native_sigkill_on_both_envelope_writes_and_flushes_keeps_original_or_explicitly_recovers",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "external cfg(test) fault/terminal/rollback fixture module only, no production writer",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration_qa.rs",
-      "function": "active_terminal_direction_rejects_opposite_supported_envelopes_without_writes_but_old_query_stays_exact",
-      "serde_call": "serde_json::from_slice",
-      "count": 2,
-      "review": "external cfg(test) fault/terminal/rollback fixture module only, no production writer",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration_qa.rs",
-      "function": "active_terminal_direction_rejects_opposite_supported_envelopes_without_writes_but_old_query_stays_exact",
-      "serde_call": "serde_json::to_vec",
-      "count": 2,
-      "review": "external cfg(test) fault/terminal/rollback fixture module only, no production writer",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration_qa.rs",
-      "function": "rollback_allows_normal_v1_edit_save_then_new_migration_preserves_old_terminal_proof",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "external cfg(test) fault/terminal/rollback fixture module only, no production writer",
-      "families": []
     },
     {
       "owner": "app/cell_editor/src/project_controller/blueprint_author.rs",
@@ -8277,7 +7951,7 @@
     },
     {
       "owner": "editor/ui/src/blueprint_incremental.rs",
-      "function": "open_mode",
+      "function": "open_shared",
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "bounded owning UI decode and strict Plot scalar inner target/asset decode; no standalone wrapper envelope, guard validated before persistence",
@@ -8296,7 +7970,7 @@
       "function": "validate_persisted_ui_delta",
       "serde_call": "serde_json::to_vec",
       "count": 2,
-      "review": "closed-history nested UI property/Plot scalar encoded-size admission; 64 KiB budget before strict variant decode and before-envelope capability comparison",
+      "review": "closed-history nested UI property/Plot scalar encoded-size admission; 64 KiB budget before strict variant decode and current-schema and owning action validation",
       "families": []
     },
     {
@@ -8304,7 +7978,7 @@
       "function": "validate_persisted_ui_delta",
       "serde_call": "serde_json::from_value",
       "count": 6,
-      "review": "closed-history strict PropertyBatch/PlotSafeBlueprintEffect and inner typed property decode; exact working schema, asset/target, unique fields and finite/type rules; required capability returned only after validation",
+      "review": "closed-history strict PropertyBatch/PlotSafeBlueprintEffect and inner typed property decode; exact working schema, asset/target, unique fields and finite/type rules; returns validation success only after the complete current structure and owner checks",
       "families": []
     },
     {
@@ -8321,69 +7995,6 @@
       "serde_call": "serde_json::to_string",
       "count": 2,
       "review": "derived Blueprint content receipt compares exact nested NodeProperty wire images before/after applying a source-bound projection; handles signed zero, no author write or independent envelope",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "terminal_result",
-      "serde_call": "serde_json::from_slice",
-      "count": 3,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
-      "families": [
-        "cell.project_head",
-        "cell.project_ui_author_delta_migration_journal",
-        "cell.project_ui_author_delta_migration_terminal",
-        "cell.project_format_migration_proof"
-      ]
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "decode_migration_journal",
-      "serde_call": "serde_json::from_slice",
-      "count": 2,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
-      "families": [
-        "cell.project_head",
-        "cell.project_ui_author_delta_migration_journal",
-        "cell.project_ui_author_delta_migration_terminal",
-        "cell.project_format_migration_proof"
-      ]
-    },
-    {
-      "owner": "project/src/format_migration.rs",
-      "function": "confirm_result",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "bounded exact migration journal schema2 role dispatch and closed kind; immutable attempt/terminal/proof identity checked; original before-capability domain admission retained; ordinary publication Journal stays1 and only verified exact CID plus digest bypasses explicit recovery candidate scan Residual legacy/managed or migration metadata-shaped code remains compiled; it is not a reference-bootstrap writer/readiness claim. Removed dangling retired cell-project family reference; other registered enclosing families retain their exact review.",
-      "families": [
-        "cell.project_head",
-        "cell.project_ui_author_delta_migration_journal",
-        "cell.project_ui_author_delta_migration_terminal",
-        "cell.project_format_migration_proof"
-      ]
-    },
-    {
-      "owner": "project/src/format_migration_qa.rs",
-      "function": "every_migration_write_and_flush_before_after_failure_is_recoverable_or_keeps_old_envelopes",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "QA fixture producer/readback for migration fail-closed roles and durable failure recovery",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration_qa.rs",
-      "function": "unshipped_unguarded_intent_and_unknown_migration_roles_fail_closed_without_writes",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "QA fixture producer/readback for migration fail-closed roles and durable failure recovery",
-      "families": []
-    },
-    {
-      "owner": "project/src/format_migration_qa.rs",
-      "function": "unshipped_unguarded_intent_and_unknown_migration_roles_fail_closed_without_writes",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "QA fixture producer/readback for migration fail-closed roles and durable failure recovery",
       "families": []
     },
     {
@@ -8907,7 +8518,7 @@
       "function": "validate_persisted",
       "serde_call": "serde_json::from_value",
       "count": 1,
-      "review": "Strict bounded current NodeInsert schema-2 decode; mandatory birth from Project command/source cursor, exact owner/complete GraphRef/original request/default NodeData/presentation/stable count-tail anchor. Only standalone descriptor8 admits; cold source reprepare independently binds actual original Project context, not payload assertions.",
+      "review": "Strict bounded current NodeInsert schema-1 decode; mandatory birth from Project command/source cursor, exact owner/complete GraphRef/original request/default NodeData/presentation/stable count-tail anchor. Only standalone descriptor1 admits; cold source reprepare independently binds actual original Project context, not payload assertions.",
       "families": []
     },
     {
@@ -8955,7 +8566,7 @@
       "function": "wire_compact",
       "serde_call": "serde_json::to_string",
       "count": 1,
-      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor8 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
+      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor1 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
       "families": []
     },
     {
@@ -9075,7 +8686,7 @@
       "function": "wire_compact",
       "serde_call": "serde_json::to_string",
       "count": 1,
-      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor8 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
+      "review": "Local typed WireDelta, existing ConnectionData/WireRoute, stable OrderAnchor and complete SemanticRef compact encoding for current descriptor1 nested delta, exact author Diff witnesses and deterministic local record sort keys. Actual serializer byte work is counted. No full graph/attachment/order-array author writer or old fallback reader.",
       "families": []
     },
     {

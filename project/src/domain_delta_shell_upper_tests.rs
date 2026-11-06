@@ -45,7 +45,7 @@ fn fresh_owning_shell_is_bounded_for_empty_ascii_and_utf8_byte_labels() {
     ];
     let schemas = [
         "".to_string(),
-        "cell.blueprint.program-working.v2".to_string(),
+        "cell.blueprint.program-working.v1".to_string(),
         "schema.".repeat(173),
     ];
     for label in labels {

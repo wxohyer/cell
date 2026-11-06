@@ -94,8 +94,9 @@ a fresh authorized read; unchanged metadata may renew the view lease. These chec
 do not decode, hash, encode or write the author body.
 
 Tests live in `src/project_controller/blueprint_read_lease_tests.rs`. Focused native
-coverage is not whole-App or real-window acceptance. Execution/display separation,
-format migration and the remaining UI refactor have separate implementation gates.
+coverage is not whole-App or real-window acceptance. Execution/display separation
+and the remaining UI refactor have separate implementation gates. Current documents
+use the initial 1.0 format without a format migration path.
 
 ## Fixed-type literal receipts in embedded behavior
 

@@ -561,7 +561,7 @@ fn local_delete_strict_shape_scope_tampering_and_original_ref_semantics() {
 fn local_delete_descriptor_is_the_only_current_standalone_variant() {
     use cell_project::ProjectDomainAdapter;
     let adapter = BlueprintProjectAdapter::new();
-    assert_eq!(adapter.persistence_descriptor().unwrap().delta_version, 8);
+    assert_eq!(adapter.persistence_descriptor().unwrap().delta_version, 1);
     let (asset, doc, target, ids) = fixture(false);
     let body = open_program(asset, &encode_program(&doc).unwrap())
         .unwrap()

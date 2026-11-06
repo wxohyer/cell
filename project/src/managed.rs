@@ -19,7 +19,6 @@ pub(crate) async fn preflight_with_read_admission<S: AsyncStorage>(
     storage: &S,
     admission: Option<&crate::ProjectReadAdmissionHandle>,
 ) -> Result<(), ProjectCommitError> {
-    crate::format_migration::ordinary_open_gate(storage).await?;
     let publisher =
         ProjectPublisher::with_head_read_admission(BorrowedStorage(storage), admission.cloned());
     validate_envelope_pair(storage, &publisher).await?;
@@ -84,8 +83,7 @@ pub(crate) async fn initialize<S: AsyncStorage>(
     Ok(())
 }
 
-/// Ordinary opens reject a valid but mismatched migration half-state before
-/// writer admission. Only the explicit migration recovery command may repair it.
+/// Ordinary opens verify that current Manifest and Head describe the same project.
 async fn validate_envelope_pair<S: AsyncStorage, T: AsyncStorage>(
     storage: &S,
     publisher: &ProjectPublisher<T>,
@@ -112,11 +110,9 @@ async fn validate_envelope_pair<S: AsyncStorage, T: AsyncStorage>(
                 "Manifest and Head catalog belong to different projects".into(),
             ));
         }
-        if manifest.format_version != head.schema_version
-            || manifest.required_capabilities != head.required_capabilities
-        {
+        if manifest.format_version != head.schema_version {
             return Err(ProjectCommitError::InvalidPlan(
-                "project envelope mismatch; explicit migration recovery required".into(),
+                "project envelope version mismatch".into(),
             ));
         }
     }

@@ -2,12 +2,14 @@ use blueprint_editor::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::{ProjectDocumentIdentityMap, ProjectDomainAdapter};
 use serde_json::Value;
+#[path = "support/format_environment.rs"]
+mod format_environment;
 
 #[test]
 fn program_and_library_require_exact_schema_one_and_explicit_schema_identity() {
     let mut ids = SequenceIdGenerator::new(4_980_000);
     let asset = ids.generate();
-    let program = BlueprintProjectAdapter::new()
+    let program = format_environment::prepared_adapter()
         .create_document(asset)
         .unwrap();
     let library = BlueprintLibraryProjectAdapter::new()
@@ -86,7 +88,7 @@ fn program_and_library_require_exact_schema_one_and_explicit_schema_identity() {
 fn retired_node_layout_is_rejected_even_with_the_current_version_and_identity() {
     let mut ids = SequenceIdGenerator::new(4_984_000);
     let asset = ids.generate();
-    let program = BlueprintProjectAdapter::new()
+    let program = format_environment::prepared_adapter()
         .create_document(asset)
         .unwrap();
     let mut program = decode_program(&program).unwrap();
@@ -150,7 +152,7 @@ fn new_program_owns_one_event_canvas_and_copy_remaps_it_without_touching_source(
     let mut ids = SequenceIdGenerator::new(4_981_000);
     let asset = ids.generate();
     let destination = ids.generate();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let bytes = adapter.create_document(asset).unwrap();
     assert_eq!(bytes, adapter.create_document(asset).unwrap());
     let source = decode_program(&bytes).unwrap();
@@ -199,7 +201,7 @@ fn new_program_owns_one_event_canvas_and_copy_remaps_it_without_touching_source(
 fn program_cannot_revive_events_without_a_main_canvas() {
     let asset = SequenceIdGenerator::new(4_982_000).generate();
     let mut doc = decode_program(
-        &BlueprintProjectAdapter::new()
+        &format_environment::prepared_adapter()
             .create_document(asset)
             .unwrap(),
     )
@@ -217,7 +219,7 @@ fn deleting_default_ready_entry_atomically_clears_handlers_retains_declaration_a
     use cell_semantics::{SemanticActionRequest, SemanticValue};
     let mut ids = SequenceIdGenerator::new(4_983_000);
     let asset = ids.generate();
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let source = adapter.create_document(asset).unwrap();
     let original = decode_program(&source).unwrap();
     let def = original.attachment.inline_definition().unwrap();
@@ -310,4 +312,30 @@ fn deleting_default_ready_entry_atomically_clears_handlers_retains_declaration_a
         assert_ne!(body.handlers[0].entry, entry);
         assert!(body.events.iter().any(|e| e.id == event.id));
     }
+}
+
+#[test]
+fn current_persistence_descriptor_and_working_schemas_use_reset_baseline() {
+    let program = BlueprintProjectAdapter::new()
+        .persistence_descriptor()
+        .unwrap();
+    let library = BlueprintLibraryProjectAdapter::new();
+    assert_eq!(
+        (
+            program.canonical_codec,
+            program.canonical_version,
+            program.working_schema,
+            program.delta_version
+        ),
+        (
+            "cell.blueprint_program",
+            1,
+            "cell.blueprint.program-working.v1",
+            1
+        )
+    );
+    assert_eq!(
+        library.working_state_schema(),
+        Some("cell.blueprint.library-working.v1")
+    );
 }

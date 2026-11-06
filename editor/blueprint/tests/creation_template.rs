@@ -6,6 +6,8 @@ use std::sync::Mutex;
 #[cfg(target_arch = "wasm32")]
 wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 static WINDOW: Mutex<()> = Mutex::new(());
+#[path = "support/format_environment.rs"]
+mod format_environment;
 fn spec(path: &str, name: &str) -> ProjectTemplateAsset {
     ProjectTemplateAsset {
         kind: db::AssetKind::Blueprint,
@@ -38,7 +40,7 @@ fn trusted_metadata_and_core_owner_namespaces_produce_real_canonical_programs() 
     assert_eq!(factory.asset_specs()[0].display_name, "First visible name");
     let a = id(841_000_000);
     let b = id(842_000_000);
-    let adapter = BlueprintProjectAdapter::new();
+    let adapter = format_environment::prepared_adapter();
     let first = factory.create_document(0, a).unwrap();
     let second = factory.create_document(1, b).unwrap();
     assert_ne!(first, second);
@@ -83,10 +85,14 @@ fn trusted_metadata_and_core_owner_namespaces_produce_real_canonical_programs() 
         (
             "cell.blueprint_program",
             1,
-            "cell.blueprint.program-working.v2"
+            "cell.blueprint.program-working.v1"
         )
     );
-    assert_eq!(d.operations, &["blueprint.nodes_move"]);
+    assert_eq!(
+        d.operations,
+        adapter.persistence_descriptor().unwrap().operations
+    );
+    assert!(d.operations.contains(&"blueprint.nodes_move"));
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]

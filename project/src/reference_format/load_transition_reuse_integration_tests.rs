@@ -17,6 +17,10 @@ struct Calls {
     no_typed_upper: AtomicBool,
     full_supported: AtomicBool,
     changed_upper: AtomicBool,
+    forward_enabled: AtomicBool,
+    frozen_enabled: AtomicBool,
+    count_forward_owner: std::sync::OnceLock<AssetId>,
+    verified_pairs: AtomicUsize,
 }
 struct CountedBody {
     body: Body,
@@ -25,6 +29,9 @@ struct CountedBody {
 impl ProjectDomainWorkingState for CountedBody {
     fn schema(&self) -> &str {
         self.body.schema()
+    }
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
     fn encoded_size_upper_bound(&self) -> usize {
         self.body.encoded_size_upper_bound()
@@ -162,6 +169,72 @@ impl ProjectDomainAdapter for CountedAdapter {
     fn supports_same_job_delta_transition_reuse(&self) -> bool {
         self.reuse
     }
+    fn supports_same_job_frozen_save_reuse(&self) -> bool {
+        self.calls.frozen_enabled.load(Ordering::SeqCst)
+    }
+    fn supports_ready_cold_material_reuse(&self) -> bool {
+        self.calls.forward_enabled.load(Ordering::SeqCst)
+    }
+    fn cold_ready_rules_epoch(&self) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        self.supports_ready_cold_material_reuse()
+            .then(|| self.calls.clone() as Arc<dyn std::any::Any + Send + Sync>)
+    }
+    fn supports_verified_forward_cause_for(&self, request: &SemanticActionRequest) -> bool {
+        self.calls.forward_enabled.load(Ordering::SeqCst) && request.operation.as_str() == OP
+    }
+    fn verified_forward_cause_upper_bound(
+        &self,
+        _: &ProjectDomainVerifiedForwardCause<'_>,
+        _: &mut dyn ProjectDomainPreparationBudget,
+    ) -> std::result::Result<ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+        Ok(ProjectDomainTypedActionUpperBound {
+            work_units: 4096,
+            staged_bytes: 4096,
+            resident_bytes: 4096,
+        })
+    }
+    fn verify_forward_cause(
+        &self,
+        cause: &ProjectDomainVerifiedForwardCause<'_>,
+    ) -> std::result::Result<ProjectDomainVerifiedForwardDiffs, ProjectCommandError> {
+        let get = |state: &dyn ProjectDomainWorkingState| {
+            state
+                .as_any()
+                .and_then(|root| root.downcast_ref::<CountedBody>())
+                .map(|root| (root.body.owner, root.body.value))
+        };
+        let owner = cause.context.asset();
+        let (Some((source_owner, before)), Some((result_owner, after))) =
+            (get(cause.source), get(cause.result))
+        else {
+            return Err(bad());
+        };
+        let actual = delta(owner, cause.delta)?;
+        if source_owner != owner
+            || result_owner != owner
+            || actual.before != before
+            || actual.after != after
+            || before == after
+            || cause.request.target != target(owner)
+            || cause.request.operation.as_str() != OP
+            || cause.request.expected_revision != Some(cause.before_revision)
+            || cause.request.dry_run
+            || cause.request.arguments.len() != 2
+            || cause.request.arguments.get("scalar.before")
+                != Some(&SemanticValue::Integer(before as i64))
+            || cause.request.arguments.get("scalar.after")
+                != Some(&SemanticValue::Integer(after as i64))
+        {
+            return Err(bad());
+        }
+        if self.calls.count_forward_owner.get() == Some(&owner) {
+            self.calls.verified_pairs.fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(ProjectDomainVerifiedForwardDiffs {
+            forward: diff(owner, before, after),
+            reverse: diff(owner, after, before),
+        })
+    }
     fn supports_retained_cause_validation(&self) -> bool {
         !self.calls.no_retained_validator.load(Ordering::SeqCst)
     }
@@ -225,6 +298,7 @@ struct ReadFaultFs {
     reads: Arc<AtomicUsize>,
     fired: Arc<AtomicBool>,
     calls: Arc<Calls>,
+    arm_on_state: Option<(VirtualPath, Arc<AtomicBool>)>,
 }
 impl Storage for ReadFaultFs {
     fn capabilities(
@@ -239,13 +313,24 @@ impl Storage for ReadFaultFs {
         c: &OperationContext,
     ) -> std::result::Result<Vec<u8>, StorageError> {
         let mut bytes = self.inner.read(p, c)?;
-        if p == &self.target && self.reads.fetch_add(1, Ordering::SeqCst) + 1 == self.on_read {
-            assert_eq!(
-                self.calls.transitions.load(Ordering::SeqCst),
-                3,
-                "all current Image delta roots must already have been successfully derived"
-            );
-            assert_eq!(self.calls.validations.load(Ordering::SeqCst), 3);
+        let active = self.arm_on_state.as_ref().is_none_or(|(state, armed)| {
+            if p == state {
+                armed.store(true, Ordering::SeqCst);
+            }
+            armed.load(Ordering::SeqCst)
+        });
+        if active
+            && p == &self.target
+            && self.reads.fetch_add(1, Ordering::SeqCst) + 1 == self.on_read
+        {
+            if self.arm_on_state.is_none() {
+                assert_eq!(
+                    self.calls.transitions.load(Ordering::SeqCst),
+                    3,
+                    "all current Image delta roots must already have been successfully derived"
+                );
+                assert_eq!(self.calls.validations.load(Ordering::SeqCst), 3);
+            }
             assert!(!bytes.is_empty());
             bytes[0] ^= 1; // Same length, different original-byte identity.
             self.fired.store(true, Ordering::SeqCst);
@@ -454,6 +539,7 @@ fn cold_transition_reuse_still_authenticates_fresh_delta_cause_and_both_diffs() 
                 reads: Arc::new(AtomicUsize::new(0)),
                 fired: Arc::new(AtomicBool::new(false)),
                 calls: calls.clone(),
+                arm_on_state: None,
             };
             let original = fs
                 .inner

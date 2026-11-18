@@ -41,6 +41,267 @@ async fn born() -> (Fixture, AssetId, Arc<Calls>) {
     (f, owner, calls)
 }
 
+async fn preserve_save(f: &mut Fixture, owner: AssetId) {
+    let mut save = f.request(owner, 0).await;
+    save.command.command = ProjectCommand::SaveAll;
+    let plan = f
+        .session
+        .prepare_session_save_with_history(
+            &save.command,
+            save.expected,
+            ProjectSessionSaveHistory::Preserve,
+        )
+        .await
+        .unwrap();
+    let result = f.session.apply_prepared_session_save(plan).await;
+    assert_eq!(
+        result.command.status,
+        ProjectCommandStatus::Applied,
+        "{result:?}"
+    );
+}
+
+async fn exact_save_roots(f: &Fixture) -> (refs::ObjectRef, refs::StateRoot, refs::StateRoot) {
+    let runtime = f.session.reference.as_ref().unwrap();
+    let mut b = refs::Budget::cold();
+    let pending = refs::ObjectBatch::default();
+    let checkpoint: refs::Checkpoint = refs::read_mixed(
+        &f.session.storage,
+        &pending,
+        &runtime.head.head.root_view.checkpoint,
+        runtime.project,
+        refs::Role::Checkpoint,
+        &mut b,
+    )
+    .await
+    .unwrap();
+    let frame: refs::WalFrame = refs::read_mixed(
+        &f.session.storage,
+        &pending,
+        checkpoint.save_proof.as_ref().unwrap(),
+        runtime.project,
+        refs::Role::WalFrame,
+        &mut b,
+    )
+    .await
+    .unwrap();
+    assert_eq!(checkpoint.state, frame.state);
+    assert_eq!(checkpoint.covered_sequence, frame.sequence);
+    let proof = frame.save.as_ref().unwrap();
+    assert_eq!(proof.history, refs::SavePolicy::Preserve);
+    assert!(proof.tail.is_empty() && proof.checkpoint_entry.is_none());
+    assert_ne!(proof.frozen_state, frame.state);
+    let frozen: refs::StateRoot = refs::read_mixed(
+        &f.session.storage,
+        &pending,
+        &proof.frozen_state,
+        runtime.project,
+        refs::Role::StateRoot,
+        &mut b,
+    )
+    .await
+    .unwrap();
+    let after: refs::StateRoot = refs::read_mixed(
+        &f.session.storage,
+        &pending,
+        &frame.state,
+        runtime.project,
+        refs::Role::StateRoot,
+        &mut b,
+    )
+    .await
+    .unwrap();
+    assert_eq!(frozen.cursor, after.cursor);
+    (proof.frozen_state.clone(), frozen, after)
+}
+
+#[test]
+fn frozen_save_mixed_history_pairs_saved_absent_causes_and_reuses_saved_present_entries() {
+    pollster::block_on(async {
+        use crate::reference_format::{self as refs, Effect};
+        let (mut f, owner, _) = born().await;
+        for next in 1..=5 {
+            let request = f.request(owner, next).await;
+            f.accept(&request).await;
+        }
+        let edits: Vec<_> = f
+            .session
+            .history
+            .iter_undo()
+            .filter_map(|change| match &change.reference_entry().unwrap().effect {
+                Effect::Domain {
+                    source,
+                    saved_image_at_creation,
+                    ..
+                } => Some((source, saved_image_at_creation)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(edits.len(), 5);
+        assert!(
+            edits
+                .iter()
+                .all(|(source, saved)| source.is_some() && saved.is_none())
+        );
+        let original_source = edits[0].0.as_ref().unwrap().source.clone();
+
+        // Publish the original Born metadata. A later Save can then keep the
+        // same selected resource projection while retaining the original
+        // SavedAbsent entries and adding edits on a previously saved owner.
+        preserve_save(&mut f, owner).await;
+        let (_, before_publish, after_publish) = exact_save_roots(&f).await;
+        assert_ne!(
+            before_publish.selected_resource_catalog,
+            after_publish.selected_resource_catalog
+        );
+        for next in 1..=2 {
+            let request = f.request(f.a, next).await;
+            f.accept(&request).await;
+        }
+        preserve_save(&mut f, owner).await;
+        let (frozen_ref, frozen, after) = exact_save_roots(&f).await;
+        assert_eq!(
+            frozen.selected_resource_catalog,
+            after.selected_resource_catalog
+        );
+        let project = f.session.reference.as_ref().unwrap().project;
+        let mut b = refs::Budget::cold();
+        let frozen_images = refs::Index::load(&f.session.storage, &frozen.images, project, &mut b)
+            .await
+            .unwrap();
+        let after_images = refs::Index::load(&f.session.storage, &after.images, project, &mut b)
+            .await
+            .unwrap();
+        let whole_present_shapes = f
+            .session
+            .history
+            .iter_undo()
+            .filter_map(|change| match &change.reference_entry().unwrap().effect {
+                Effect::Domain {
+                    owner,
+                    before,
+                    after,
+                    saved_image_at_creation: Some(saved),
+                    source: None,
+                    ..
+                } if *owner == f.a => Some([*before, *after, *saved]),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(whole_present_shapes.len(), 2);
+        let exact_present_entries = whole_present_shapes
+            .into_iter()
+            .filter(|ids| {
+                ids.iter().all(|id| {
+                    let key = id.to_string();
+                    let frozen = frozen_images.get(&key, &mut b).unwrap();
+                    frozen.is_some() && frozen == after_images.get(&key, &mut b).unwrap()
+                })
+            })
+            .count() as u64;
+        assert_eq!(
+            exact_present_entries, 1,
+            "the last saved-present edit changed representation"
+        );
+
+        // Ready opens with an uncovered WAL suffix. Use a real topology edit
+        // so ordinary WAL history reuse cannot increment the Frozen counters.
+        let mut tail = f.request(owner, 0).await;
+        tail.command.command = ProjectCommand::CreateAsset {
+            parent: ProjectEntryRef::Project { id: project },
+            name: "after-save.bin".into(),
+            kind: AssetKind::Binary,
+        };
+        f.accept(&tail).await;
+        f.session.flush_recovery().await.unwrap();
+        let head = &f.session.reference.as_ref().unwrap().head.head.root_view;
+        assert_eq!(head.covered_sequence + 1, head.last_sequence);
+
+        let open = |frozen_enabled| {
+            let calls = Arc::new(Calls::default());
+            calls.forward_enabled.store(true, Ordering::SeqCst);
+            calls.native_requests.store(true, Ordering::SeqCst);
+            calls.frozen_enabled.store(frozen_enabled, Ordering::SeqCst);
+            calls.count_forward_owner.set(owner).unwrap();
+            let adapter = Arc::new(CountedAdapter {
+                reuse: true,
+                calls: calls.clone(),
+            });
+            let opened = ProjectResourceSession::open_with_domains(
+                FaultFs::new(&f.root),
+                ProjectAccessMode::ReadOnly,
+                SystemIdGenerator,
+                db::HistoryLimits::default(),
+                vec![adapter],
+                None,
+            );
+            (calls, opened)
+        };
+        refs::reset_cold_reuse_probe();
+        let (disabled, without) = open(false);
+        let without = without.await.unwrap();
+        assert_eq!(refs::cold_reuse_probe().2, 0);
+
+        refs::reset_cold_reuse_probe();
+        let (enabled, with) = open(true);
+        let with = with.await.unwrap();
+        let (_, whole_entries, images) = refs::cold_reuse_probe();
+        assert_eq!(whole_entries, exact_present_entries);
+        assert!(
+            images > 0,
+            "the exact FrozenSave intersection must borrow closed images"
+        );
+        let born_pairs = enabled.verified_pairs.load(Ordering::SeqCst);
+        assert!(born_pairs > 5);
+        assert_eq!(
+            born_pairs,
+            disabled.verified_pairs.load(Ordering::SeqCst),
+            "the opted-in path must independently pair the same SavedAbsent causes"
+        );
+        assert!(
+            enabled.transitions.load(Ordering::SeqCst) + (exact_present_entries as usize)
+                < disabled.transitions.load(Ordering::SeqCst),
+            "at least one transition must be borrowed for a SavedAbsent cause"
+        );
+        assert_eq!(with.history_state(), without.history_state());
+        assert_eq!(with.edit_cursor(), without.edit_cursor());
+        assert_eq!(with.state, without.state);
+
+        // The after-state passes. Corrupt only the original resource source
+        // read performed by the independently opened frozen state.
+        assert_ne!(frozen_ref, original_source);
+        let calls = Arc::new(Calls::default());
+        calls.forward_enabled.store(true, Ordering::SeqCst);
+        calls.native_requests.store(true, Ordering::SeqCst);
+        calls.frozen_enabled.store(true, Ordering::SeqCst);
+        let fs = ReadFaultFs {
+            inner: FaultFs::new(&f.root),
+            target: crate::publication::resource_object_path(original_source.digest).unwrap(),
+            on_read: 1,
+            reads: Arc::new(AtomicUsize::new(0)),
+            fired: Arc::new(AtomicBool::new(false)),
+            calls: calls.clone(),
+            arm_on_state: Some((
+                crate::publication::resource_object_path(frozen_ref.digest).unwrap(),
+                Arc::new(AtomicBool::new(false)),
+            )),
+        };
+        let fault = ProjectResourceSession::open_with_domains(
+            fs.clone(),
+            ProjectAccessMode::ReadOnly,
+            SystemIdGenerator,
+            db::HistoryLimits::default(),
+            vec![Arc::new(CountedAdapter { reuse: true, calls })],
+            None,
+        )
+        .await
+        .err()
+        .expect("the frozen source must still be physically checked");
+        assert!(fs.fired.load(Ordering::SeqCst));
+        assert!(format!("{fault:?}").contains("cold Save frozen state validation"));
+    });
+}
+
 #[test]
 fn born_unsaved_native_typed_commands_keep_one_reducer_and_author_history_per_command() {
     pollster::block_on(async {

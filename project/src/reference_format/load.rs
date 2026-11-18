@@ -171,6 +171,7 @@ struct Images<'a, S> {
 
 enum EntryDeltaProof<'a> {
     Local(&'a transition_reuse::VerifiedDeltaTransition),
+    Frozen(&'a transition_reuse::VerifiedDeltaTransition),
     Checkpoint,
 }
 
@@ -206,7 +207,7 @@ impl<S: AsyncStorage> Images<'_, S> {
     }
     #[allow(clippy::too_many_arguments)]
     fn entry_transition_proof<'a>(
-        &self,
+        &'a self,
         adapter: &Arc<dyn ProjectDomainAdapter>,
         before: &ResolvedImage,
         after: &'a ResolvedImage,
@@ -215,6 +216,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         after_revision: u64,
         codec: &CodecIdentity,
         delta: &ObjectRef,
+        frozen_forward_cause: bool,
         b: &mut Budget,
     ) -> Result<Option<EntryDeltaProof<'a>>> {
         if let Some(proof) = transition_reuse::exact_local_proof(
@@ -235,8 +237,23 @@ impl<S: AsyncStorage> Images<'_, S> {
         let Some(reuse) = &self.entry_reuse else {
             return Ok(None);
         };
+        if frozen_forward_cause
+            && let Some(proof) = reuse.frozen_delta_proof(
+                adapter,
+                before,
+                after,
+                owner,
+                before_revision,
+                after_revision,
+                codec,
+                delta,
+                b,
+            )?
+        {
+            return Ok(Some(EntryDeltaProof::Frozen(proof)));
+        }
         Ok(reuse
-            .reusable_checkpoint_delta(
+            .checkpoint_delta_proof(
                 adapter,
                 before,
                 after,
@@ -1652,6 +1669,12 @@ impl<S: AsyncStorage> Images<'_, S> {
                     .body
                     .working_state()
                     .ok_or_else(|| invalid("entry before reducer"))?;
+                let supports_verified = adapter.supports_verified_forward_cause_for(action);
+                // This flag is derived only after the complete SavedAbsent
+                // original source and both archives have been checked above.
+                let frozen_forward_cause = supports_verified
+                    && saved_image_at_creation.is_none()
+                    && original_source.is_some();
                 let transition_proof = self.entry_transition_proof(
                     &adapter,
                     &old,
@@ -1661,30 +1684,23 @@ impl<S: AsyncStorage> Images<'_, S> {
                     *after_revision,
                     codec,
                     delta,
+                    frozen_forward_cause,
                     b,
                 )?;
                 let verified_forward_proof = match &transition_proof {
-                    Some(EntryDeltaProof::Local(proof))
-                        if adapter.supports_verified_forward_cause_for(action) =>
+                    Some(EntryDeltaProof::Local(proof) | EntryDeltaProof::Frozen(proof))
+                        if supports_verified =>
                     {
                         Some(*proof)
                     }
                     _ => None,
                 };
-                let transition_reservation = if transition_proof.is_some() {
-                    None
-                } else {
-                    let reservation =
-                        crate::domain_preparation::transition_budget::reserve_transition(
-                            body.as_ref(),
-                            &value,
-                            false,
-                            delta.length,
-                            b,
-                        )?;
+                let bounded_transition =
+                    transition_proof.is_none() && body.requires_transition_budget_for(&value);
+                if transition_proof.is_none() && !bounded_transition {
+                    // Preserve the original validator order for legacy roots.
                     adapter.validate_persisted_delta(*owner, &codec.working_schema, &value)?;
-                    reservation
-                };
+                }
                 let action_bytes = if adapter.supports_full_action(action)
                     || adapter.supports_incremental_action(action)
                 {
@@ -1821,8 +1837,8 @@ impl<S: AsyncStorage> Images<'_, S> {
                     )?
                 };
                 // 原codec读入的delta已移入operation；不克隆第二份，也不在A结算
-                // 中重复认其或已缓存old/new root为新留存。只复用本resolver已完整
-                // 验证的同源Delta；其它transition仍走原独立验证。
+                // 中重复认其或已缓存old/new root为新留存。同一resolver的证明与
+                // 已鲜读精确端点的冻结Save证明各自准入；其余transition独立执行。
                 let [crate::ProjectResourceOperation::ApplyDomainDelta { delta: value, .. }] =
                     change.operations()
                 else {
@@ -1831,7 +1847,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                 let next = if transition_proof.is_some() {
                     // The original cause above is checked independently against
                     // the freshly read delta. Recheck the private transition
-                    // proof, including its local provenance for verified causes.
+                    // proof, including its exact provenance for verified causes.
                     let current = self.entry_transition_proof(
                         &adapter,
                         &old,
@@ -1841,12 +1857,13 @@ impl<S: AsyncStorage> Images<'_, S> {
                         *after_revision,
                         codec,
                         delta,
+                        frozen_forward_cause,
                         b,
                     )?;
                     require(
                         match verified_forward_proof {
                             Some(original) => {
-                                matches!(current, Some(EntryDeltaProof::Local(proof)) if std::ptr::eq(original, proof))
+                                matches!(current, Some(EntryDeltaProof::Local(proof) | EntryDeltaProof::Frozen(proof)) if std::ptr::eq(original, proof))
                             }
                             None => current.is_some(),
                         },
@@ -1856,12 +1873,18 @@ impl<S: AsyncStorage> Images<'_, S> {
                         .working_state()
                         .ok_or_else(|| invalid("verified delta successor root missing"))?
                         .clone()
+                } else if bounded_transition {
+                    crate::domain_preparation::transition_budget::transition_with_budget_and_validation(
+                        body.as_ref(),
+                        value,
+                        false,
+                        delta.length,
+                        b,
+                        || adapter.validate_persisted_delta(*owner, &codec.working_schema, value),
+                    )?
                 } else {
                     body.transition(value, false)?
                 };
-                if let Some(reservation) = transition_reservation {
-                    reservation.validate_candidate(next.as_ref())?;
-                }
                 match &new.record.representation {
                     Representation::Delta {
                         base,
@@ -1908,6 +1931,13 @@ impl<S: AsyncStorage> Images<'_, S> {
                     b,
                 )
                 .map_err(|error| exact_context(error, "cold load.rs original L817: "))?;
+                if let Some(EntryDeltaProof::Frozen(proof)) = transition_proof {
+                    proof.require_cause_rules(b)?;
+                    self.entry_reuse
+                        .as_mut()
+                        .ok_or_else(|| invalid("frozen delta resolver missing"))?
+                        .note_frozen_delta(*owner, &adapter, b)?;
+                }
                 change
             }
             Effect::DomainFull { .. } => {

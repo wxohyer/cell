@@ -246,7 +246,8 @@ pub(super) struct EntryReuse<'a> {
     frozen_profiles: Option<Vec<FrozenImageProfile<'a>>>,
     frozen_committed: bool,
     ready: Option<ReadyOrdinary<'a>>,
-    checkpoint_delta_audit: Option<&'a super::ready_audit::ReadyAudit>,
+    save_delta_audit: Option<&'a super::ready_audit::ReadyAudit>,
+    frozen_delta_adapters: AppendOnlyReuseMap<AssetId, Arc<dyn ProjectDomainAdapter>>,
     terminal_facts: Option<AppendOnlyReuseMap<crate::ProjectCommandId, &'a Arc<TerminalResult>>>,
 }
 
@@ -266,6 +267,7 @@ pub(super) struct FrozenSaveSource<'a> {
     frame: &'a WalFrame,
     publication: &'a ObjectRef,
     generation: u64,
+    audit: Option<&'a super::ready_audit::ReadyAudit>,
 }
 impl<'a> FrozenSaveSource<'a> {
     pub(super) fn new(
@@ -274,6 +276,7 @@ impl<'a> FrozenSaveSource<'a> {
         published: &PublishedCommit,
         publication: &'a ObjectRef,
         generation: u64,
+        audit: Option<&'a super::ready_audit::ReadyAudit>,
         b: &mut Budget,
     ) -> Result<Option<Self>> {
         let Some(proof) = &frame.save else {
@@ -310,6 +313,7 @@ impl<'a> FrozenSaveSource<'a> {
             frame,
             publication,
             generation,
+            audit,
         }))
     }
 }
@@ -825,6 +829,53 @@ fn closed_frozen_image(image: &ResolvedImage) -> bool {
             .body
             .working_state()
             .is_some_and(|body| body.referenced_assets().is_empty())
+}
+
+fn frozen_absent_delta_candidate(
+    prior: &ValidatedState,
+    audit: Option<&super::ready_audit::ReadyAudit>,
+    adapter: &Arc<dyn ProjectDomainAdapter>,
+    cause: &RetainedCause,
+    effect: &Effect,
+    b: &mut Budget,
+) -> Result<Option<(ImageId, ImageId)>> {
+    let Effect::Domain {
+        owner,
+        before,
+        after,
+        before_revision,
+        saved_image_at_creation: None,
+        source: Some(_),
+        ..
+    } = effect
+    else {
+        return Ok(None);
+    };
+    if cause.full
+        || cause.owner != *owner
+        || cause.before != *before
+        || cause.revision != *before_revision
+        || !adapter.supports_verified_forward_cause_for(&cause.action)
+    {
+        return Ok(None);
+    }
+    let Some(audit) = audit else {
+        return Ok(None);
+    };
+    if !audit.permits(adapter, b)? {
+        return Ok(None);
+    }
+    let levels = u64::from(usize::BITS - prior.resolved_images.len().max(1).leading_zeros()) + 2;
+    b.work(2 * levels * (size_of::<ImageId>() + size_of::<ResolvedImage>()) as u64)?;
+    let candidate = prior
+        .resolved_images
+        .get(before)
+        .is_some_and(closed_frozen_image)
+        && prior
+            .resolved_images
+            .get(after)
+            .is_some_and(|image| closed_frozen_image(image) && image.transition_proof.is_some());
+    Ok(candidate.then_some((*before, *after)))
 }
 
 fn current_frozen_profiles(
@@ -1388,7 +1439,8 @@ impl<'a> EntryReuse<'a> {
             frozen_profiles: None,
             frozen_committed: false,
             ready: None,
-            checkpoint_delta_audit: None,
+            save_delta_audit: None,
+            frozen_delta_adapters: Default::default(),
             terminal_facts: None,
         }))
     }
@@ -1422,6 +1474,7 @@ impl<'a> EntryReuse<'a> {
             state,
             domains,
             images,
+            source.audit,
             b,
         )
     }
@@ -1453,18 +1506,15 @@ impl<'a> EntryReuse<'a> {
         {
             return Ok(None);
         }
-        let mut reuse = Self::for_closed_save(
+        Self::for_closed_save(
             before,
             ReuseKind::CheckpointSaveProof,
             state,
             domains,
             images,
+            source.audit,
             b,
-        )?;
-        if let Some(reuse) = reuse.as_mut() {
-            reuse.checkpoint_delta_audit = source.audit;
-        }
-        Ok(reuse)
+        )
     }
 
     fn for_closed_save(
@@ -1473,6 +1523,7 @@ impl<'a> EntryReuse<'a> {
         state: &ProjectResourceState,
         domains: &[Arc<dyn ProjectDomainAdapter>],
         images: &'a Index,
+        save_delta_audit: Option<&'a super::ready_audit::ReadyAudit>,
         b: &mut Budget,
     ) -> Result<Option<Self>> {
         // Unknown adapters and histories without an eligible typed cause take
@@ -1485,16 +1536,32 @@ impl<'a> EntryReuse<'a> {
             };
             let Effect::Domain {
                 owner,
-                source: None,
-                saved_image_at_creation: Some(_),
+                source,
+                saved_image_at_creation,
                 ..
             } = &stored.effect
             else {
                 continue;
             };
-            if before.causes.contains_key(&stored.reference.digest)
-                && runtime::adapter(state, *owner, domains)
-                    .is_ok_and(|adapter| kind.supports(adapter.as_ref()))
+            let Some(cause) = before.causes.get(&stored.reference.digest) else {
+                continue;
+            };
+            let Ok(adapter) = runtime::adapter(state, *owner, domains) else {
+                continue;
+            };
+            if cause.reference == stored.reference
+                && kind.supports(adapter.as_ref())
+                && ((source.is_none() && saved_image_at_creation.is_some())
+                    || (kind == ReuseKind::FrozenSave
+                        && frozen_absent_delta_candidate(
+                            before,
+                            save_delta_audit,
+                            adapter,
+                            cause,
+                            &stored.effect,
+                            b,
+                        )?
+                        .is_some()))
             {
                 eligible = true;
                 break;
@@ -1521,9 +1588,11 @@ impl<'a> EntryReuse<'a> {
             frozen_profiles: Some(profiles),
             frozen_committed: false,
             ready: None,
-            checkpoint_delta_audit: None,
+            save_delta_audit,
+            frozen_delta_adapters: Default::default(),
             terminal_facts: None,
         };
+        let mut has_absent_delta = false;
         for change in before.history.iter_undo().chain(before.history.iter_redo()) {
             let Some(stored) = change.reference_entry() else {
                 continue;
@@ -1531,15 +1600,43 @@ impl<'a> EntryReuse<'a> {
             let Some(cause) = before.causes.get(&stored.reference.digest) else {
                 continue;
             };
-            if cause.reference == stored.reference
-                && reuse.frozen_entry_inputs(cause, &stored.effect, b)?
-            {
+            if cause.reference != stored.reference {
+                continue;
+            }
+            if reuse.frozen_entry_inputs(cause, &stored.effect, b)? {
                 reuse
                     .entries
                     .insert_new(stored.reference.digest, change, b)?;
+            } else if kind == ReuseKind::FrozenSave
+                && save_delta_audit.is_some()
+                && !has_absent_delta
+                && reuse.entries.is_empty()
+                && matches!(
+                    stored.effect,
+                    Effect::Domain {
+                        saved_image_at_creation: None,
+                        source: Some(_),
+                        ..
+                    }
+                )
+                && let Ok(adapter) = runtime::adapter(state, cause.owner, domains)
+                && let Some((old, new)) = frozen_absent_delta_candidate(
+                    before,
+                    save_delta_audit,
+                    adapter,
+                    cause,
+                    &stored.effect,
+                    b,
+                )?
+            {
+                has_absent_delta = reuse.frozen_image_reference(cause.owner, old, b)?.is_some()
+                    && reuse.frozen_image_reference(cause.owner, new, b)?.is_some();
             }
         }
-        if reuse.entries.is_empty() && kind == ReuseKind::FrozenSave {
+        if reuse.entries.is_empty() && kind == ReuseKind::FrozenSave && !has_absent_delta {
+            // Starting with an unsaved owner does not need any retained whole
+            // Entry. Establish only the closed image intersection when a
+            // specific absent cause has both exact endpoint mappings.
             return Ok(None);
         }
         Ok(Some(reuse))
@@ -1620,7 +1717,8 @@ impl<'a> EntryReuse<'a> {
             frozen_profiles: Some(profiles),
             frozen_committed: false,
             ready: None,
-            checkpoint_delta_audit: None,
+            save_delta_audit: None,
+            frozen_delta_adapters: Default::default(),
             terminal_facts: None,
         }))
     }
@@ -1715,7 +1813,7 @@ impl<'a> EntryReuse<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn reusable_checkpoint_delta(
+    pub(super) fn checkpoint_delta_proof(
         &self,
         adapter: &Arc<dyn ProjectDomainAdapter>,
         before: &ResolvedImage,
@@ -1727,43 +1825,44 @@ impl<'a> EntryReuse<'a> {
         delta: &ObjectRef,
         b: &mut Budget,
     ) -> Result<bool> {
-        let Some(audit) = self.checkpoint_delta_audit else {
-            return Ok(false);
-        };
-        if self.kind != ReuseKind::CheckpointSaveProof
-            || !self.frozen_committed
-            || !audit.permits(adapter, b)?
-        {
+        if self.kind != ReuseKind::CheckpointSaveProof {
             return Ok(false);
         }
-        let (Some(old), Some(new)) = (
-            self.prior.resolved_images.get(&before.record.id),
-            self.prior.resolved_images.get(&after.record.id),
-        ) else {
-            return Ok(false);
-        };
-        let Some(proof) = &new.transition_proof else {
-            return Ok(false);
-        };
-        for (prior, receiving) in [(old, before), (new, after)] {
-            if !Arc::ptr_eq(&prior.record, &receiving.record) || !prior.body.ptr_eq(&receiving.body)
-            {
-                return Ok(false);
-            }
-            let Some(reference) = self.frozen_image_reference(owner, receiving.record.id, b)?
-            else {
-                return Ok(false);
-            };
-            if !self
-                .scratch
-                .markers
-                .bytes_were_read(&self.prior.history_ledger, &reference, b)?
-            {
-                return Ok(false);
-            }
+        Ok(self
+            .fresh_save_delta_proof(
+                adapter,
+                before,
+                after,
+                owner,
+                before_revision,
+                after_revision,
+                codec,
+                delta,
+                b,
+            )?
+            .is_some())
+    }
+
+    /// Called only after the receiving Entry revalidates its original complete
+    /// SavedAbsent source. The after-state lends just the forward transition;
+    /// the receiving resolver freshly verifies its own material and cause.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn frozen_delta_proof(
+        &self,
+        adapter: &Arc<dyn ProjectDomainAdapter>,
+        before: &ResolvedImage,
+        after: &ResolvedImage,
+        owner: AssetId,
+        before_revision: u64,
+        after_revision: u64,
+        codec: &CodecIdentity,
+        delta: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<Option<&'a super::transition_reuse::VerifiedDeltaTransition>> {
+        if self.kind != ReuseKind::FrozenSave {
+            return Ok(None);
         }
-        super::transition_reuse::matches_exact_proof(
-            proof,
+        self.fresh_save_delta_proof(
             adapter,
             before,
             after,
@@ -1774,6 +1873,69 @@ impl<'a> EntryReuse<'a> {
             delta,
             b,
         )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fresh_save_delta_proof(
+        &self,
+        adapter: &Arc<dyn ProjectDomainAdapter>,
+        before: &ResolvedImage,
+        after: &ResolvedImage,
+        owner: AssetId,
+        before_revision: u64,
+        after_revision: u64,
+        codec: &CodecIdentity,
+        delta: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<Option<&'a super::transition_reuse::VerifiedDeltaTransition>> {
+        let Some(audit) = self.save_delta_audit else {
+            return Ok(None);
+        };
+        if !self.frozen_committed || !audit.permits(adapter, b)? {
+            return Ok(None);
+        }
+        let levels =
+            u64::from(usize::BITS - self.prior.resolved_images.len().max(1).leading_zeros()) + 2;
+        b.work(2 * levels * (size_of::<ImageId>() + size_of::<ResolvedImage>()) as u64)?;
+        let (Some(old), Some(new)) = (
+            self.prior.resolved_images.get(&before.record.id),
+            self.prior.resolved_images.get(&after.record.id),
+        ) else {
+            return Ok(None);
+        };
+        let Some(proof) = &new.transition_proof else {
+            return Ok(None);
+        };
+        for (prior, receiving) in [(old, before), (new, after)] {
+            if !Arc::ptr_eq(&prior.record, &receiving.record) || !prior.body.ptr_eq(&receiving.body)
+            {
+                return Ok(None);
+            }
+            let Some(reference) = self.frozen_image_reference(owner, receiving.record.id, b)?
+            else {
+                return Ok(None);
+            };
+            if !self
+                .scratch
+                .markers
+                .bytes_were_read(&self.prior.history_ledger, &reference, b)?
+            {
+                return Ok(None);
+            }
+        }
+        Ok(super::transition_reuse::matches_exact_proof(
+            proof,
+            adapter,
+            before,
+            after,
+            owner,
+            before_revision,
+            after_revision,
+            codec,
+            delta,
+            b,
+        )?
+        .then_some(proof.as_ref()))
     }
 
     fn frozen_plan_matches(&self, b: &mut Budget) -> Result<bool> {
@@ -1835,6 +1997,36 @@ impl<'a> EntryReuse<'a> {
         Ok(true)
     }
 
+    pub(super) fn note_frozen_delta(
+        &mut self,
+        owner: AssetId,
+        adapter: &Arc<dyn ProjectDomainAdapter>,
+        b: &mut Budget,
+    ) -> Result<()> {
+        let audit = self
+            .save_delta_audit
+            .ok_or_else(|| invalid("frozen delta rule fence missing"))?;
+        require(
+            self.kind == ReuseKind::FrozenSave
+                && self.frozen_committed
+                && audit.permits(adapter, b)?,
+            "frozen delta source or rules changed",
+        )?;
+        let levels =
+            u64::from(usize::BITS - self.frozen_delta_adapters.len().max(1).leading_zeros()) + 2;
+        b.work(
+            levels * (size_of::<AssetId>() + size_of::<Arc<dyn ProjectDomainAdapter>>()) as u64,
+        )?;
+        if let Some(known) = self.frozen_delta_adapters.get(&owner) {
+            return require(
+                Arc::ptr_eq(known, adapter),
+                "frozen delta owner adapter changed",
+            );
+        }
+        self.frozen_delta_adapters
+            .insert_new(owner, adapter.clone(), b)
+    }
+
     pub(super) fn finish_reuse_validation(
         &self,
         state: &ProjectResourceState,
@@ -1848,6 +2040,19 @@ impl<'a> EntryReuse<'a> {
                 self.current_frozen_rules(state, domains, None, b)?,
                 self.kind.rules_changed(),
             )?;
+        }
+        if !self.frozen_delta_adapters.is_empty() {
+            let audit = self
+                .save_delta_audit
+                .ok_or_else(|| invalid("frozen delta final rule fence missing"))?;
+            for (owner, adapter) in self.frozen_delta_adapters.iter() {
+                b.work((size_of::<AssetId>() + size_of::<Arc<dyn ProjectDomainAdapter>>()) as u64)?;
+                require(
+                    Arc::ptr_eq(runtime::adapter(state, *owner, domains)?, adapter)
+                        && audit.permits(adapter, b)?,
+                    self.kind.rules_changed(),
+                )?;
+            }
         }
         Ok(())
     }

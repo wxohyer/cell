@@ -508,7 +508,7 @@ pub(crate) fn replay_typed_cause(
     })
 }
 
-/// The caller has matched the freshly read Delta to its local forward proof.
+/// The caller matched the freshly read Delta to an exact forward proof.
 /// Quote original Hot A eligibility without taking its former producer peak,
 /// then reserve only the work and scratch of this independent cause proof.
 pub(crate) fn replay_verified_forward_cause(

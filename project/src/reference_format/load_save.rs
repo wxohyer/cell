@@ -170,12 +170,16 @@ pub(super) async fn verify<S: AsyncStorage>(
     )?;
     let binding = save_binding(&request, expected, policy, b)?;
     require(binding == frame.binding, "Save original binding")?;
+    if let Some(audit) = ready.as_deref() {
+        audit.check(storage, project, b)?;
+    }
     let frozen_source = entry_reuse::FrozenSaveSource::new(
         after,
         frame,
         &published,
         parent,
         previous.publication_generation,
+        ready.as_deref(),
         b,
     )?;
     let frozen = state_for_save_diff_loan(

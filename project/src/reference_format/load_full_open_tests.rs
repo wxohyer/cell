@@ -60,6 +60,7 @@ struct CombinedOpeningCalls {
     extra_capacity: AtomicUsize,
     changed_current_canonical: AtomicBool,
     changed_combined_canonical: AtomicBool,
+    retained_root: AtomicUsize,
 }
 
 impl ProjectDomainAdapter for OpeningAdapter {
@@ -146,6 +147,15 @@ impl ProjectDomainAdapter for OpeningAdapter {
             working_state: Arc::new(Body),
             canonical,
         })
+    }
+    fn full_image_open_retained_root_upper_bound(
+        &self,
+        _: AssetId,
+        _: ProjectDomainFullImageOpenKind,
+        _: &dyn crate::ProjectDomainWorkingState,
+    ) -> Option<u64> {
+        let bytes = self.combined.as_ref()?.retained_root.load(Ordering::SeqCst);
+        (bytes != 0).then_some(bytes as u64)
     }
     fn apply_action(
         &self,
@@ -701,6 +711,106 @@ fn combined_full_rejects_excess_canonical_capacity_and_wrong_semantic_digest() {
         );
         assert!(!images.resolved.contains_key(&id));
     });
+}
+
+#[test]
+fn combined_full_resident_settles_after_core_checks_and_keeps_full_peak_admission() {
+    use crate::domain_preparation::{charge, with_full_image_open_budget};
+    const PEAK: u64 = 1024;
+    const RETAINED: usize = 128;
+    const CAPACITY: u64 = 16;
+    let (f, calls, _, _) = pollster::block_on(combined_full_fixture());
+    let adapter = f.domains[0].as_ref();
+    let profile = adapter.persistence_descriptor().unwrap();
+    calls
+        .extra_capacity
+        .store((CAPACITY - 4) as usize, Ordering::SeqCst);
+    for (kind, bytes) in [
+        (ProjectDomainFullImageOpenKind::Current, b"body"),
+        (ProjectDomainFullImageOpenKind::Exact, b"old!"),
+    ] {
+        for (reported, reject) in [
+            (0, false),
+            (1024, false),
+            (RETAINED, false),
+            (RETAINED, true),
+        ] {
+            calls.retained_root.store(reported, Ordering::SeqCst);
+            let mut b = Budget::cold();
+            let before = b.remaining_allowance();
+            let bytes = bytes.to_vec();
+            let raw = bytes.capacity() as u64;
+            if kind == ProjectDomainFullImageOpenKind::Exact {
+                b.resident(bytes.len() as u64).unwrap();
+            }
+            let result = with_full_image_open_budget(
+                adapter,
+                f.owner,
+                bytes,
+                kind,
+                profile,
+                &mut b,
+                |b, _, opened| {
+                    assert_eq!(opened.canonical.capacity() as u64, CAPACITY);
+                    assert_eq!(
+                        b.remaining_allowance().resident,
+                        before.resident - raw - PEAK
+                    );
+                    charge(b, 3, 5, 7)?;
+                    require(!reject, "fixture Core output check")
+                },
+                |_, _, _| panic!("combined opening may not fall back"),
+            );
+            assert_eq!(result.is_err(), reject);
+            let after = b.remaining_allowance();
+            let settled = if reported == RETAINED && !reject {
+                RETAINED as u64 + CAPACITY
+            } else {
+                PEAK
+            };
+            assert_eq!(before.work - after.work, PEAK + 3);
+            assert_eq!(before.stage - after.stage, PEAK + 5);
+            assert_eq!(before.resident - after.resident, raw + settled + 7);
+        }
+    }
+
+    let mut b = Budget::cold();
+    let before = b.remaining_allowance();
+    let raw = b"bad!".to_vec();
+    let raw_capacity = raw.capacity() as u64;
+    let rejected = with_full_image_open_budget(
+        adapter,
+        f.owner,
+        raw,
+        ProjectDomainFullImageOpenKind::Current,
+        profile,
+        &mut b,
+        |_, _, _| -> Result<()> { panic!("failed opener must not finish") },
+        |_, _, _| panic!("failed opener must not fall back"),
+    );
+    assert!(rejected.is_err());
+    let after = b.remaining_allowance();
+    assert_eq!(before.work - after.work, PEAK);
+    assert_eq!(before.stage - after.stage, PEAK);
+    assert_eq!(before.resident - after.resident, PEAK + raw_capacity);
+
+    let mut b = Budget::cold();
+    let raw = b"body".to_vec();
+    b.resident(b.remaining_allowance().resident - (PEAK + raw.capacity() as u64 - 1))
+        .unwrap();
+    let before = calls.current.load(Ordering::SeqCst);
+    let rejected = with_full_image_open_budget(
+        adapter,
+        f.owner,
+        raw,
+        ProjectDomainFullImageOpenKind::Current,
+        profile,
+        &mut b,
+        |_, _, _| -> Result<()> { panic!("peak must be prepaid") },
+        |_, _, _| panic!("failed peak must not fall back"),
+    );
+    assert!(rejected.is_err());
+    assert_eq!(calls.current.load(Ordering::SeqCst), before);
 }
 
 #[test]

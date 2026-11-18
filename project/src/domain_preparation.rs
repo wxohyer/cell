@@ -306,47 +306,70 @@ pub(crate) fn with_full_image_open_budget<T>(
         ProjectDomainFullImageOpenKind::Exact => bytes.capacity() as u64 - input,
     };
     b.resident(raw_resident)?;
-    let opening = escrow(
-        b,
-        BudgetAllowance {
-            work: upper.work_units,
-            stage: upper.staged_bytes,
-            resident: upper.resident_bytes,
-            ..Default::default()
-        },
-        |scope| {
-            let opening = adapter.open_full_image(asset, &bytes, kind)?;
-            let root = &opening.working_state;
-            let root_upper = root.encoded_size_upper_bound() as u64;
-            let canonical_upper = match kind {
-                ProjectDomainFullImageOpenKind::Current => profile.max_body_bytes,
-                ProjectDomainFullImageOpenKind::Exact => input.max(root_upper),
-            };
-            let len = opening.canonical.len() as u64;
-            let capacity = opening.canonical.capacity() as u64;
-            let capacity_upper = checked_sum(&[checked_mul(canonical_upper, 2)?, 128])?;
-            refs::require(
-                adapter.persistence_descriptor() == Some(profile)
-                    && root.schema() == profile.working_schema
-                    && canonical_upper <= profile.max_body_bytes
-                    && len > 0
-                    && len <= canonical_upper,
-                "combined Full current codec/root/canonical bound",
-            )?;
-            if capacity > capacity_upper
-                || capacity > upper.staged_bytes
-                || capacity > upper.resident_bytes
-            {
-                return Err(refs::budget("combined Full canonical returned capacity"));
-            }
-            // The complete domain quote includes the root and canonical output.
-            // Keep that charge on success and on errors, just as for the
-            // existing conservative opener. Core work is accounted separately.
-            burn_remaining(scope)?;
-            Ok(opening)
-        },
-    )?;
-    finish(b, bytes, opening)
+    let mut reservation = b
+        .take_allowance(
+            0,
+            0,
+            upper.work_units,
+            upper.staged_bytes,
+            upper.resident_bytes,
+        )
+        .map_err(|mut error| {
+            error.message.insert_str(0, "synchronous domain escrow: ");
+            error
+        })?;
+    let result = (|| {
+        let opening = adapter.open_full_image(asset, &bytes, kind)?;
+        let root = opening.working_state.as_ref();
+        let root_upper = root.encoded_size_upper_bound() as u64;
+        let canonical_upper = match kind {
+            ProjectDomainFullImageOpenKind::Current => profile.max_body_bytes,
+            ProjectDomainFullImageOpenKind::Exact => input.max(root_upper),
+        };
+        let len = opening.canonical.len() as u64;
+        let capacity = opening.canonical.capacity() as u64;
+        let capacity_upper = checked_sum(&[checked_mul(canonical_upper, 2)?, 128])?;
+        refs::require(
+            adapter.persistence_descriptor() == Some(profile)
+                && root.schema() == profile.working_schema
+                && canonical_upper <= profile.max_body_bytes
+                && len > 0
+                && len <= canonical_upper,
+            "combined Full current codec/root/canonical bound",
+        )?;
+        if capacity > capacity_upper
+            || capacity > upper.staged_bytes
+            || capacity > upper.resident_bytes
+        {
+            return Err(refs::budget("combined Full canonical returned capacity"));
+        }
+        let retained = adapter
+            .full_image_open_retained_root_upper_bound(asset, kind, root)
+            .filter(|bytes| *bytes > 0)
+            .and_then(|bytes| bytes.checked_add(capacity))
+            .filter(|total| *total <= upper.resident_bytes)
+            .unwrap_or(upper.resident_bytes);
+        charge(
+            &mut reservation,
+            upper.work_units,
+            upper.staged_bytes,
+            retained,
+        )?;
+        let output = finish(b, bytes, opening)?;
+        // Core's independent output checks use the same pre-existing allowance
+        // while the opener's full peak remains locked. Move only unspent
+        // resident allowance from that same job once those checks succeed.
+        let unused = reservation.remaining_allowance().resident;
+        if unused != 0 {
+            let resident = checked_sum(&[b.remaining_allowance().resident, unused])?;
+            b.fund_from(&mut reservation, 0, 0, 0, 0, resident)?;
+        }
+        Ok(output)
+    })();
+    if result.is_err() {
+        burn_remaining(&mut reservation)?;
+    }
+    result
 }
 
 /// 同一Images/state内完整Full身份已匹配后，重核显式retained-opener合同。

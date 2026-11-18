@@ -235,7 +235,8 @@ pub struct ProjectDomainDeltaResult {
 /// Borrowed inputs for verifying a cold history entry's original domain cause.
 /// Core supplies the exact action from the stored Author request and its
 /// original prepare context, independently of the authenticated delta. Both
-/// roots belong to the same local resolver's successful forward transition.
+/// roots belong to one successful forward transition. A frozen Save may lend
+/// that exact pair through its separately verified physical image intersection.
 pub struct ProjectDomainVerifiedForwardCause<'a> {
     pub request: &'a SemanticActionRequest,
     pub context: ProjectDomainPrepareContext,
@@ -659,6 +660,23 @@ pub trait ProjectDomainAdapter: Send + Sync {
         ))
     }
 
+    /// Optional resident settlement for this combined opener's exact freshly
+    /// returned root. The bound covers the whole owning root and all other
+    /// allocations from the opener that survive its return, apart from the
+    /// returned canonical Vec and previously charged input. The query uses
+    /// cached root facts and allocates nothing. Core charges canonical capacity
+    /// separately, keeps the full Work/Stage and original resident admission,
+    /// and settles only after its synchronous output checks succeed. Missing
+    /// or unusable bounds keep the full resident charge.
+    fn full_image_open_retained_root_upper_bound(
+        &self,
+        _asset: AssetId,
+        _kind: ProjectDomainFullImageOpenKind,
+        _root: &dyn ProjectDomainWorkingState,
+    ) -> Option<u64> {
+        None
+    }
+
     /// Explicit conservative opener accounting, independent of cached metrics.
     /// Requires a complete working_state_open_upper_bound; Core consumes that
     /// entire reservation even on success. The opener must itself enforce its
@@ -771,8 +789,8 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// and hashes the original delta again, checks the complete codec, owner,
     /// revisions, direction, source/result root identity and current adapter,
     /// and independently validates the original cause, permissions and both
-    /// semantic diffs. This does not permit cross-resolver or persisted proof
-    /// reuse, Full endpoint shortcuts, or reusing a root after rules change.
+    /// semantic diffs. This opt-in alone grants no cross-resolver or persisted
+    /// proof, Full endpoint shortcut or reuse after a rule change.
     /// No second transition is performed or charged; actual proof storage and
     /// comparisons retain their own prepayment in the original cold budget.
     fn supports_same_job_delta_transition_reuse(&self) -> bool {
@@ -781,12 +799,14 @@ pub trait ProjectDomainAdapter: Send + Sync {
 
     /// Separately opt in for this operation's cold source→result cause proof.
     /// Selection inspects only a fixed operation tag. Core also requires an
-    /// exact successful forward transition from the same Images resolver and
-    /// this adapter's unchanged `cold_ready_rules_epoch`. That epoch must
-    /// cover this selector, the preparation and pairing rules, the complete
-    /// persistence profile and the validation and reducer used for the roots.
-    /// The default preserves ordinary preparation. Once selected with a local
-    /// transition proof, a missing epoch, bound, or valid pair rejects the entry.
+    /// exact successful forward transition and this adapter's unchanged
+    /// `cold_ready_rules_epoch`. Core normally uses the local resolver's proof.
+    /// The closed frozen Save intersection can separately lend the exact pair
+    /// after the original complete SavedAbsent source has been checked. The
+    /// epoch must cover this selector, preparation, pairing, the persistence
+    /// profile and the validation and reducer used for the roots. The default
+    /// preserves ordinary preparation. After an exact proof is selected, a
+    /// missing epoch, bound, or valid pair rejects the entry.
     fn supports_verified_forward_cause_for(&self, _request: &SemanticActionRequest) -> bool {
         false
     }
@@ -847,9 +867,13 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// auxiliary data qualify. Every material is read and hashed in the frozen
     /// resolver; current opening limits, cause validators and permissions are
     /// checked again. Its coverage, Saved interpretation and history ledger
-    /// remain independent. Unknown adapters, Full actions and SavedAbsent
-    /// causes keep the complete original path. This grants neither persistent
-    /// proof credit nor the same-resolver delta-transition token's authority.
+    /// remain independent. Whole-entry reuse requires SavedPresent. For a
+    /// SavedAbsent cause, Core still checks the complete original source and
+    /// resolves its archives. A separately opted-in verification hook may use
+    /// the prior exact forward transition for fresh cause and Diff verification
+    /// after both endpoint materials have been freshly checked in this resolver.
+    /// Core checks the frozen rule epoch after the Diff reads and at resolver
+    /// completion. This opt-in grants no persistent or local token credit.
     fn supports_same_job_frozen_save_reuse(&self) -> bool {
         false
     }

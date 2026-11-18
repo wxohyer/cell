@@ -113,7 +113,7 @@ impl PrefixAmounts {
             "projection original prefix capacity",
         )?;
         // 输入队列的64MiB约束不等于作业驻留上限：两份聚合metadata加缺失行
-        // 输出最多预留3*retained<=192MiB。仍从原Cold的256MiB轴划拨，
+        // 输出最多预留3*retained<=192MiB，从同一Cold Resident轴划拨，
         // publication的原4MiB floor另由父级同一次take_pair锁定，不增额度。
         // quota不是encoding：普通发布按实际refs锁定原maintenance slice；
         // Coverage/SaveTail直接复用既有配额根，不能预支131328份quota额度。

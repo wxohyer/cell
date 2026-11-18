@@ -234,7 +234,7 @@ impl Budget {
             visits: 1_000_000,
             logical_io: 2 << 30,
             work: 16 << 30,
-            staged: 2 << 30,
+            staged: 4 << 30,
             resident: Self::COLD_RESIDENT_BYTES,
         }
     }

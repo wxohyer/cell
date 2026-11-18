@@ -146,7 +146,7 @@ split／min／max、count／height，校验不交叠、计数、高度及平衡�
 | Data | 独立 role 默认 64 MiB／安全硬限 512 MiB、depth 至多 127；领域限额更严，BP 正文 32 MiB、move 4 MiB／paired Diff 8 MiB |
 | Index | reachable records／base closure 最多 262144，叶 16、高度 32 |
 | Hot | node visits 256、新投影 node／object 512、旧节点 cache miss 0；超限在接受前显式 NeedsCold／背压 |
-| Cold | visits 1000000、delta lineage 4096、逻辑 IO 2 GiB、modeled staging 2 GiB、decoded Resident 512 MiB；work 默认 16 GiB／硬限 256 GiB |
+| Cold | visits 1000000、delta lineage 4096、逻辑 IO 2 GiB、modeled staging 4 GiB、decoded Resident 512 MiB；work 默认 16 GiB／硬限 256 GiB |
 | History | Undo＋Redo 1000，实际验证 charged closure 64 MiB，不能信任磁盘自报数字 |
 | WAL | uncovered 256 frames／8 MiB 触发 checkpoint，64 MiB payload 硬背压 |
 | Results | 完整已终结详情 4096／16 MiB，binding／expiry markers 最多 262144；Unknown 不淘汰 |

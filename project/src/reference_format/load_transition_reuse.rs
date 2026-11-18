@@ -2,6 +2,7 @@
 //! No serialized marker, cross-state cache or inferred ImageId equivalence.
 use super::*;
 use crate::ProjectDomainWorkingState;
+use std::any::Any;
 use std::mem::size_of;
 
 pub(super) struct TransitionScope(());
@@ -19,6 +20,7 @@ pub(super) struct VerifiedDeltaTransition {
     delta: ObjectRef,
     payload: serde_json::Value,
     reverse: bool,
+    cause_rules: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 fn codec_width(codec: &CodecIdentity) -> Result<u64> {
@@ -30,6 +32,14 @@ fn codec_width(codec: &CodecIdentity) -> Result<u64> {
                 .and_then(|n| n.checked_add(32))
                 .ok_or_else(|| budget("transition proof codec metadata"))
         })
+}
+
+pub(super) fn sample_cause_rules(
+    adapter: &dyn ProjectDomainAdapter,
+    b: &mut Budget,
+) -> Result<Option<Arc<dyn Any + Send + Sync>>> {
+    b.work(size_of::<crate::ProjectDomainPersistenceDescriptor>() as u64)?;
+    Ok(adapter.cold_ready_rules_epoch())
 }
 
 impl VerifiedDeltaTransition {
@@ -45,6 +55,7 @@ impl VerifiedDeltaTransition {
         source: &Arc<dyn ProjectDomainWorkingState>,
         result: &Arc<dyn ProjectDomainWorkingState>,
         payload: &serde_json::Value,
+        cause_rules: Option<Arc<dyn Any + Send + Sync>>,
         b: &mut Budget,
     ) -> Result<Option<Arc<Self>>> {
         if !local
@@ -113,38 +124,52 @@ impl VerifiedDeltaTransition {
             delta: delta.clone(),
             payload: payload.clone(),
             reverse: *reverse,
+            cause_rules,
         })))
+    }
+
+    /// Only the exact-local route may use this check to admit a cause. The
+    /// stored token was sampled before validation and the reducer ran.
+    pub(super) fn require_cause_rules(&self, b: &mut Budget) -> Result<()> {
+        let now = sample_cause_rules(self.adapter.as_ref(), b)?;
+        require(
+            self.cause_rules
+                .as_ref()
+                .zip(now.as_ref())
+                .is_some_and(|(before, now)| Arc::ptr_eq(before, now)),
+            "verified forward cause requires unchanged frozen domain rules",
+        )
     }
 }
 
 /// The caller has freshly read/hash-verified the exact `delta` ObjectRef.
 /// The original cause and paired diffs remain mandatory after this lookup.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn reusable(
+pub(super) fn exact_local_proof<'a>(
     scope: Option<&Arc<TransitionScope>>,
     local: bool,
     adapter: &Arc<dyn ProjectDomainAdapter>,
     source: &ResolvedImage,
-    result: &ResolvedImage,
+    result: &'a ResolvedImage,
     owner: AssetId,
     before_revision: u64,
     after_revision: u64,
     codec: &CodecIdentity,
     delta: &ObjectRef,
     b: &mut Budget,
-) -> Result<bool> {
+) -> Result<Option<&'a VerifiedDeltaTransition>> {
     if !local || !adapter.supports_same_job_delta_transition_reuse() {
-        return Ok(false);
+        return Ok(None);
     }
     let (Some(scope), Some(proof)) = (scope, result.transition_proof.as_ref()) else {
-        return Ok(false);
+        return Ok(None);
     };
     // Check resolver identity first: proofs can be carried in a cloned
     // ValidatedState, but a different Images instance can never consume them.
     if !Arc::ptr_eq(scope, &proof.scope) {
-        return Ok(false);
+        return Ok(None);
     }
-    matches_exact_proof(
+    Ok(matches_exact_proof(
         proof,
         adapter,
         source,
@@ -155,7 +180,8 @@ pub(super) fn reusable(
         codec,
         delta,
         b,
-    )
+    )?
+    .then_some(proof.as_ref()))
 }
 
 /// An independent resolver calls this only after binding its actual Save

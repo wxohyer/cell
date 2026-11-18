@@ -508,6 +508,112 @@ pub(crate) fn replay_typed_cause(
     })
 }
 
+/// The caller has matched the freshly read Delta to its local forward proof.
+/// Quote original Hot A eligibility without taking its former producer peak,
+/// then reserve only the work and scratch of this independent cause proof.
+pub(crate) fn replay_verified_forward_cause(
+    adapter: &dyn ProjectDomainAdapter,
+    cause: &crate::ProjectDomainVerifiedForwardCause<'_>,
+    b: &mut refs::Budget,
+) -> Result<crate::ProjectDomainVerifiedForwardDiffs, ProjectCommandError> {
+    let owner = cause.context.asset();
+    let original = typed_try_upper(
+        adapter,
+        owner,
+        cause.source,
+        cause.before_revision,
+        cause.request,
+        cause.request_bytes,
+        b,
+    )?
+    .ok_or_else(|| refs::invalid("verified forward cause requires original typed A"))?;
+    typed_allowance(original)?;
+
+    use crate::domain_preparation::{charge, checked_sum as sum, escrow, with_quote_budget};
+    let allowance = with_quote_budget(b, |budget| {
+        let upper = adapter.verified_forward_cause_upper_bound(cause, budget)?;
+        let allowance = typed_allowance(upper)?;
+        refs::require(
+            allowance.work >= sum(&[cause.request_bytes, cause.delta_bytes])?,
+            "verified forward cause input work upper",
+        )?;
+        Ok(allowance)
+    })?;
+    escrow(b, allowance, |scope| {
+        adapter.validate_persistent_action(
+            owner,
+            cause.source,
+            cause.before_revision,
+            cause.request,
+        )?;
+        let pair = adapter.verify_forward_cause(cause)?;
+        refs::require(
+            !pair.forward.changes.is_empty() && !pair.reverse.changes.is_empty(),
+            "verified forward cause requires nonempty paired diffs",
+        )?;
+        let forward = result_allocation::semantic_diff(&pair.forward)?;
+        let reverse = result_allocation::semantic_diff(&pair.reverse)?;
+        let retained = sum(&[forward.bytes, reverse.bytes])?;
+        refs::require(
+            sum(&[forward.work, reverse.work])? <= allowance.work && retained <= allowance.stage,
+            "verified forward cause returned diffs exceed declared upper",
+        )?;
+        charge(scope, allowance.work, allowance.stage, retained)?;
+        Ok(pair)
+    })
+    .map_err(|error| phase_error("cold verified forward cause", error))
+}
+
+/// Separate the change shell and authorization requirement allocations from
+/// the domain's quote. The operation moves the already metered raw delta and
+/// verified diffs without allocating a second body, delta or Diff owner.
+pub(crate) fn build_verified_forward_change(
+    codec: &refs::CodecIdentity,
+    label: &str,
+    source: &dyn crate::ProjectDomainWorkingState,
+    b: &mut refs::Budget,
+    build: impl FnOnce() -> ProjectChangeSet,
+) -> Result<ProjectChangeSet, ProjectCommandError> {
+    use crate::domain_preparation::{charge, checked_mul as mul, checked_sum as sum, escrow};
+    let shell = crate::project_domain_delta_shell_upper_bound(
+        &codec.domain,
+        &codec.working_schema,
+        label.len(),
+    )?;
+    let requirements = source
+        .referenced_assets()
+        .len()
+        .checked_add(2)
+        .ok_or_else(|| refs::budget("verified forward change requirements"))?;
+    let auth = hot_typed_ownership::requirements(requirements)?;
+    let bytes = sum(&[shell, auth])?;
+    let sort = mul(
+        mul(
+            requirements as u64,
+            u64::from(usize::BITS - requirements.leading_zeros()),
+        )?,
+        256,
+    )?;
+    let work = sum(&[bytes, sort])?;
+    escrow(
+        b,
+        refs::BudgetAllowance {
+            work,
+            stage: bytes,
+            resident: bytes,
+            ..Default::default()
+        },
+        |scope| {
+            let change = build();
+            let retained = change
+                .domain_replay_shell_allocation()
+                .ok_or_else(|| refs::invalid("verified forward change has unrelated ownership"))?;
+            charge(scope, work, bytes, retained)?;
+            Ok(change)
+        },
+    )
+}
+
 /// Full 资格与 F 上界只能在 typed 合法 None 后检查；只补 A 的各轴差额。
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn admit_full_after_typed(

@@ -232,6 +232,28 @@ pub struct ProjectDomainDeltaResult {
     pub reverse_diff: SemanticDiff,
 }
 
+/// Borrowed inputs for verifying a cold history entry's original domain cause.
+/// Core supplies the exact action from the stored Author request and its
+/// original prepare context, independently of the authenticated delta. Both
+/// roots belong to the same local resolver's successful forward transition.
+pub struct ProjectDomainVerifiedForwardCause<'a> {
+    pub request: &'a SemanticActionRequest,
+    pub context: ProjectDomainPrepareContext,
+    pub before_revision: u64,
+    pub after_revision: u64,
+    pub source: &'a dyn ProjectDomainWorkingState,
+    pub result: &'a dyn ProjectDomainWorkingState,
+    pub delta: &'a serde_json::Value,
+    pub request_bytes: u64,
+    pub delta_bytes: u64,
+}
+
+/// Complete actual semantic diffs of a verified, non-noop forward cause.
+pub struct ProjectDomainVerifiedForwardDiffs {
+    pub forward: SemanticDiff,
+    pub reverse: SemanticDiff,
+}
+
 /// Original typed-prepare identity data, not an authorization or publication
 /// token. Replay reconstructs it from the stored Author request, never a delta.
 /// Construction neither allocates an identity nor advances any revision/cursor.
@@ -441,6 +463,19 @@ pub struct ProjectDomainWorkingStateOpenUpperBound {
     pub resident_bytes: u64,
 }
 
+/// The original Current index or an independently named historical Full image.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectDomainFullImageOpenKind {
+    Current,
+    Exact,
+}
+
+/// A complete domain opening of one freshly read raw Full body.
+pub struct ProjectDomainFullImageOpening {
+    pub working_state: std::sync::Arc<dyn ProjectDomainWorkingState>,
+    pub canonical: Vec<u8>,
+}
+
 /// 显式retained-opening验证过程的受控成功费用；不改变原opening峰值上界。
 /// Some只能来自已闭合的同次实际验证，不是作者参数或可转移的预算信用。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -591,6 +626,39 @@ pub trait ProjectDomainAdapter: Send + Sync {
         Ok(None)
     }
 
+    /// Prepay a domain's combined Full opening after environment preparation.
+    /// The budget sink covers any quote scan and its scratch. `Some` admits
+    /// exactly one complete opener and must bound its work, cumulative Stage
+    /// and peak Resident, including canonical bytes and the retained root.
+    /// `None` selects the original separate validation, canonical and opening
+    /// callbacks. Core still verifies the physical body and semantic identity.
+    fn full_image_open_upper_bound(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+        _kind: ProjectDomainFullImageOpenKind,
+        _budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<Option<ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError> {
+        Ok(None)
+    }
+
+    /// Apply the complete current validation, canonical serialization and
+    /// working-root rules to this owner and fresh raw input. `Exact` includes
+    /// the canonical author-content rules of a separately stored historical
+    /// Full image. Core checks the returned schema, lengths, capacity, digest,
+    /// and current-image equivalence separately. An admitted callback error
+    /// rejects the image. It cannot select the old opening path.
+    fn open_full_image(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+        _kind: ProjectDomainFullImageOpenKind,
+    ) -> Result<ProjectDomainFullImageOpening, ProjectCommandError> {
+        Err(crate::reference_format::invalid(
+            "combined Full opener missing",
+        ))
+    }
+
     /// Explicit conservative opener accounting, independent of cached metrics.
     /// Requires a complete working_state_open_upper_bound; Core consumes that
     /// entire reservation even on success. The opener must itself enforce its
@@ -709,6 +777,53 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// comparisons retain their own prepayment in the original cold budget.
     fn supports_same_job_delta_transition_reuse(&self) -> bool {
         false
+    }
+
+    /// Separately opt in for this operation's cold source→result cause proof.
+    /// Selection inspects only a fixed operation tag. Core also requires an
+    /// exact successful forward transition from the same Images resolver and
+    /// this adapter's unchanged `cold_ready_rules_epoch`. That epoch must
+    /// cover this selector, the preparation and pairing rules, the complete
+    /// persistence profile and the validation and reducer used for the roots.
+    /// The default preserves ordinary preparation. Once selected with a local
+    /// transition proof, a missing epoch, bound, or valid pair rejects the entry.
+    fn supports_verified_forward_cause_for(&self, _request: &SemanticActionRequest) -> bool {
+        false
+    }
+
+    /// Work, cumulative Stage and peak Resident for the ordinary persistent
+    /// action validator and the verification hook below. Include local record
+    /// reads, input checks, comparisons, diff production and measurement of
+    /// returned deep allocations, including on failure. Quote work beyond a
+    /// fixed operation/length/cached-scalar check must be reserved through the
+    /// sink before visiting request, delta or source/result records. This
+    /// quote may only keep numeric bounds. All scratch must drop before it
+    /// returns. Core accounts for its own change shell.
+    fn verified_forward_cause_upper_bound(
+        &self,
+        _cause: &ProjectDomainVerifiedForwardCause<'_>,
+        _budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+        Err(crate::reference_format::invalid(
+            "verified forward cause upper missing",
+        ))
+    }
+
+    /// Prove that ordinary typed preparation of the complete original request
+    /// at this project/owner/revision/command/cursor would produce exactly this
+    /// delta and both actual semantic diffs of these immutable roots. Check all
+    /// domain action, target, effect and identity rules. Use bit-exact value
+    /// comparison wherever the codec distinguishes encodings. The already
+    /// validated delta and exact reducer result alone cannot prove its cause.
+    /// Success retains only the two returned diffs. No side effects, root
+    /// construction, full-body encoding or fallback are permitted on this path.
+    fn verify_forward_cause(
+        &self,
+        _cause: &ProjectDomainVerifiedForwardCause<'_>,
+    ) -> Result<ProjectDomainVerifiedForwardDiffs, ProjectCommandError> {
+        Err(crate::reference_format::invalid(
+            "verified forward cause hook missing",
+        ))
     }
 
     /// Defaults to false. A separate, closed contract for borrowing immutable

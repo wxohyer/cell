@@ -12,7 +12,7 @@ fn overflow() -> ProjectCommandError {
 // Only fresh asset-scoped domain.edit/asset.view requirements are built here.
 // charge the initial scope plus intermediate child construction, final vec
 // growth, the sort/dedup and subsequent Entry/review requirement copies.
-fn requirements(count: usize) -> Result<u64, ProjectCommandError> {
+pub(super) fn requirements(count: usize) -> Result<u64, ProjectCommandError> {
     let measure = || {
         let mut row = Native(0);
         row.vector::<String>(8)?;

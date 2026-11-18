@@ -197,10 +197,12 @@ pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
     ProjectDocumentIdentityMap, ProjectDomainActionContext, ProjectDomainAdapter,
     ProjectDomainApplyResult, ProjectDomainAssetReference, ProjectDomainDeltaResult,
-    ProjectDomainFullActionUpperBound, ProjectDomainPersistenceDescriptor,
+    ProjectDomainFullActionUpperBound, ProjectDomainFullImageOpenKind,
+    ProjectDomainFullImageOpening, ProjectDomainPersistenceDescriptor,
     ProjectDomainPreparationBudget, ProjectDomainPreparationMetrics, ProjectDomainPrepareContext,
     ProjectDomainRetainedOpenReport, ProjectDomainRetainedOpenUsage,
     ProjectDomainTransitionUpperBound, ProjectDomainTypedActionUpperBound,
+    ProjectDomainVerifiedForwardCause, ProjectDomainVerifiedForwardDiffs,
     ProjectDomainWorkingState, ProjectDomainWorkingStateOpenUpperBound, ProjectImportBlobValidator,
     derive_domain_local_identity,
 };

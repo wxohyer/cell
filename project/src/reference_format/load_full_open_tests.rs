@@ -49,7 +49,19 @@ struct OpeningAdapter {
     calls: Arc<AtomicUsize>,
     denied: Arc<AtomicBool>,
     enabled: bool,
+    combined: Option<Arc<CombinedOpeningCalls>>,
 }
+
+#[derive(Default)]
+struct CombinedOpeningCalls {
+    current: AtomicUsize,
+    exact: AtomicUsize,
+    standalone_canonical: AtomicUsize,
+    extra_capacity: AtomicUsize,
+    changed_current_canonical: AtomicBool,
+    changed_combined_canonical: AtomicBool,
+}
+
 impl ProjectDomainAdapter for OpeningAdapter {
     fn domain(&self) -> cell_semantics::SemanticName {
         "test.full_open".parse().unwrap()
@@ -61,7 +73,10 @@ impl ProjectDomainAdapter for OpeningAdapter {
         Err(invalid("not an author fixture"))
     }
     fn validate_document(&self, bytes: &[u8]) -> Result<()> {
-        require(bytes == b"body", "test opener complete bytes")
+        require(
+            bytes == b"body" || (self.combined.is_some() && (bytes == b"old!" || bytes == b"diff")),
+            "test opener complete bytes",
+        )
     }
     fn open_working_state(
         &self,
@@ -76,7 +91,61 @@ impl ProjectDomainAdapter for OpeningAdapter {
     }
     fn canonical_image_bytes(&self, _: AssetId, bytes: &[u8]) -> Result<Vec<u8>> {
         self.validate_document(bytes)?;
+        if let Some(combined) = &self.combined {
+            combined.standalone_canonical.fetch_add(1, Ordering::SeqCst);
+            return Ok(
+                if combined.changed_current_canonical.load(Ordering::SeqCst) {
+                    b"diff".to_vec()
+                } else {
+                    b"body".to_vec()
+                },
+            );
+        }
         Ok(bytes.to_vec())
+    }
+    fn full_image_open_upper_bound(
+        &self,
+        _: AssetId,
+        _: &[u8],
+        _: ProjectDomainFullImageOpenKind,
+        _: &mut dyn crate::ProjectDomainPreparationBudget,
+    ) -> Result<Option<crate::ProjectDomainWorkingStateOpenUpperBound>> {
+        Ok(self
+            .combined
+            .as_ref()
+            .map(|_| crate::ProjectDomainWorkingStateOpenUpperBound {
+                work_units: 1024,
+                staged_bytes: 1024,
+                resident_bytes: 1024,
+            }))
+    }
+    fn open_full_image(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+        kind: ProjectDomainFullImageOpenKind,
+    ) -> Result<ProjectDomainFullImageOpening> {
+        let calls = self.combined.as_ref().expect("combined fixture opt-in");
+        match kind {
+            ProjectDomainFullImageOpenKind::Current => {
+                require(bytes == b"body", "combined fixture current bytes")?;
+                calls.current.fetch_add(1, Ordering::SeqCst);
+            }
+            ProjectDomainFullImageOpenKind::Exact => {
+                require(bytes == b"old!", "combined fixture history bytes")?;
+                calls.exact.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let mut canonical = Vec::with_capacity(4 + calls.extra_capacity.load(Ordering::SeqCst));
+        canonical.extend_from_slice(if calls.changed_combined_canonical.load(Ordering::SeqCst) {
+            b"diff"
+        } else {
+            b"body"
+        });
+        Ok(ProjectDomainFullImageOpening {
+            working_state: Arc::new(Body),
+            canonical,
+        })
     }
     fn apply_action(
         &self,
@@ -152,6 +221,7 @@ impl Fixture {
             calls: calls.clone(),
             denied: denied.clone(),
             enabled,
+            combined: None,
         })];
         let codec = runtime::descriptor(domains[0].as_ref()).unwrap();
         let mut catalog = db::ResourceCatalog::new(project, "primitive");
@@ -285,6 +355,7 @@ fn cold_full_complete_owner_codec_raw_ref_semantic_and_adapter_identity_are_requ
         calls: f.calls.clone(),
         denied: f.denied.clone(),
         enabled: true,
+        combined: None,
     });
     assert!(
         images
@@ -509,6 +580,126 @@ fn cold_full_resolver_fresh_image_and_raw_cas_are_required_even_with_a_matching_
             1,
             "a missing new Image cannot be fabricated from an old owning root"
         );
+    });
+}
+
+async fn combined_full_fixture() -> (Fixture, Arc<CombinedOpeningCalls>, ImageId, ObjectRef) {
+    let mut f = Fixture::new(false);
+    let calls = Arc::new(CombinedOpeningCalls::default());
+    f.domains[0] = Arc::new(OpeningAdapter {
+        enabled: false,
+        calls: f.calls.clone(),
+        denied: f.denied.clone(),
+        combined: Some(calls.clone()),
+    });
+    let id: ImageId = SequenceIdGenerator::new(0x0f017).generate();
+    let mut batch = ObjectBatch::default();
+    let mut b = Budget::cold();
+    let mut image = |bytes: &[u8]| {
+        let body = batch.raw(f.project, Arc::from(bytes), &mut b).unwrap();
+        let record = Image {
+            id,
+            owner: f.owner,
+            author_revision: 1,
+            codec: f.codec.clone(),
+            pinned_content: Vec::new(),
+            auxiliary: Vec::new(),
+            representation: Representation::Full {
+                body,
+                semantic_digest: f.raw.digest,
+            },
+        };
+        batch.put(f.project, Role::Image, &record, &mut b).unwrap()
+    };
+    let current = image(b"body");
+    let exact = image(b"old!");
+    f.index = f.index.put(id.to_string(), current, &mut b).unwrap();
+    batch.persist(&f.storage, &mut b).await.unwrap();
+    (f, calls, id, exact)
+}
+
+#[test]
+fn combined_full_reuses_only_verified_old_canonical_and_recomputes_current() {
+    pollster::block_on(async {
+        let (f, calls, id, exact) = combined_full_fixture().await;
+        let mut images = f.images();
+        let resolved = images
+            .get_exact(&exact, id, f.owner, &mut Budget::cold())
+            .await
+            .unwrap();
+        assert_eq!(resolved.body.materialize(4).unwrap(), b"old!");
+        assert_eq!(calls.current.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.exact.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.standalone_canonical.load(Ordering::SeqCst), 1);
+
+        calls
+            .changed_current_canonical
+            .store(true, Ordering::SeqCst);
+        let mut images = f.images();
+        let error = images
+            .get_exact(&exact, id, f.owner, &mut Budget::cold())
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .message
+                .contains("exact historical/current image canonical equivalence")
+        );
+        assert!(images.exact.is_empty());
+        assert_eq!(calls.standalone_canonical.load(Ordering::SeqCst), 2);
+    });
+}
+
+#[test]
+fn combined_full_rejects_excess_canonical_capacity_and_wrong_semantic_digest() {
+    pollster::block_on(async {
+        let (f, calls, id, exact) = combined_full_fixture().await;
+        calls.extra_capacity.store(256, Ordering::SeqCst);
+        let mut images = f.images();
+        let error = images
+            .get(id, f.owner, &mut Budget::cold())
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .message
+                .contains("combined Full canonical returned capacity")
+        );
+        assert!(!images.resolved.contains_key(&id));
+
+        calls.extra_capacity.store(134, Ordering::SeqCst);
+        let error = images
+            .get_exact(&exact, id, f.owner, &mut Budget::cold())
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .message
+                .contains("combined Full canonical returned capacity")
+        );
+        assert!(images.resolved.contains_key(&id));
+        assert!(images.exact.is_empty());
+        assert_eq!(calls.standalone_canonical.load(Ordering::SeqCst), 0);
+
+        calls.extra_capacity.store(0, Ordering::SeqCst);
+        calls
+            .changed_combined_canonical
+            .store(true, Ordering::SeqCst);
+        let mut images = f.images();
+        let error = images
+            .get(id, f.owner, &mut Budget::cold())
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .message
+                .contains("combined Full semantic image digest")
+        );
+        assert!(!images.resolved.contains_key(&id));
     });
 }
 

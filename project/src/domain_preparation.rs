@@ -1,8 +1,9 @@
 //! 有界同步领域阶段：原 Budget escrow 保峰值，成功只消耗实际已验证输入投影。
 use crate::reference_format::{Budget, BudgetAllowance};
 use crate::{
-    ProjectCommandError, ProjectDomainAdapter, ProjectDomainPreparationBudget,
-    ProjectDomainPreparationMetrics,
+    ProjectCommandError, ProjectDomainAdapter, ProjectDomainFullImageOpenKind,
+    ProjectDomainFullImageOpening, ProjectDomainPersistenceDescriptor,
+    ProjectDomainPreparationBudget, ProjectDomainPreparationMetrics,
 };
 
 #[path = "transition_budget.rs"]
@@ -72,6 +73,54 @@ pub(crate) fn with_quote<T>(
         },
     )
 }
+
+struct QuoteSink<'a> {
+    scope: &'a mut Budget,
+    scratch: u64,
+}
+
+impl ProjectDomainPreparationBudget for QuoteSink<'_> {
+    fn reserve(&mut self, work: u64, stage: u64, resident: u64) -> Result<(), ProjectCommandError> {
+        let scratch = checked_sum(&[self.scratch, resident])?;
+        if scratch > self.scope.remaining_allowance().resident {
+            return Err(crate::reference_format::budget(
+                "domain quote resident scratch",
+            ));
+        }
+        self.scope.work(work)?;
+        self.scope.stage(stage)?;
+        self.scratch = scratch;
+        Ok(())
+    }
+}
+
+/// A bounded quote may reserve its actual record visits as their shape becomes
+/// known. Only the current original job's available allowance is borrowed.
+/// Work and Stage are consumed immediately, and declared scratch is held until
+/// the numeric result settles. Errors keep the already reserved scratch.
+pub(crate) fn with_quote_budget<T>(
+    b: &mut Budget,
+    visit: impl FnOnce(&mut dyn ProjectDomainPreparationBudget) -> Result<T, ProjectCommandError>,
+) -> Result<T, ProjectCommandError> {
+    let remaining = b.remaining_allowance();
+    b.with_escrow(
+        BudgetAllowance {
+            work: remaining.work.min(Budget::HOT_WORK_UNITS),
+            stage: remaining.stage.min(Budget::HOT_STAGED_BYTES),
+            resident: remaining.resident.min(Budget::HOT_RESIDENT_BYTES),
+            ..Default::default()
+        },
+        |scope| {
+            let mut sink = QuoteSink { scope, scratch: 0 };
+            let result = visit(&mut sink);
+            if result.is_err() {
+                sink.scope.resident(sink.scratch)?;
+            }
+            result
+        },
+    )
+}
+
 pub(crate) fn checked_sum(values: &[u64]) -> Result<u64, ProjectCommandError> {
     values.iter().try_fold(0u64, |a, v| {
         a.checked_add(*v)
@@ -130,6 +179,20 @@ pub(crate) fn with_open_budget<T, B: AsRef<[u8]>>(
     ) -> Result<(T, Option<ProjectDomainPreparationMetrics>), ProjectCommandError>,
 ) -> Result<T, ProjectCommandError> {
     prepare_environment(adapter, b)?;
+    with_prepared_open_budget(adapter, asset, bytes, b, run)
+}
+
+fn with_prepared_open_budget<T, B: AsRef<[u8]>>(
+    adapter: &dyn ProjectDomainAdapter,
+    asset: db::AssetId,
+    bytes: B,
+    b: &mut Budget,
+    run: impl FnOnce(
+        &mut Budget,
+        B,
+        bool,
+    ) -> Result<(T, Option<ProjectDomainPreparationMetrics>), ProjectCommandError>,
+) -> Result<T, ProjectCommandError> {
     let conservative = adapter.conservative_working_state_open_budget();
     let upper = adapter.working_state_open_upper_bound(asset, bytes.as_ref(), &mut Sink(b))?;
     let Some(upper) = upper else {
@@ -198,6 +261,92 @@ pub(crate) fn with_open_budget<T, B: AsRef<[u8]>>(
             Ok(value)
         },
     )
+}
+
+/// Fresh Full images may combine the domain passes. The legacy path uses the
+/// same environment setup, quote, callbacks and settlement as before.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn with_full_image_open_budget<T>(
+    adapter: &dyn ProjectDomainAdapter,
+    asset: db::AssetId,
+    bytes: Vec<u8>,
+    kind: ProjectDomainFullImageOpenKind,
+    profile: ProjectDomainPersistenceDescriptor,
+    b: &mut Budget,
+    finish: impl FnOnce(
+        &mut Budget,
+        Vec<u8>,
+        ProjectDomainFullImageOpening,
+    ) -> Result<T, ProjectCommandError>,
+    legacy: impl FnOnce(
+        &mut Budget,
+        Vec<u8>,
+        bool,
+    )
+        -> Result<(T, Option<ProjectDomainPreparationMetrics>), ProjectCommandError>,
+) -> Result<T, ProjectCommandError> {
+    use crate::reference_format as refs;
+    prepare_environment(adapter, b)?;
+    let Some(upper) = adapter.full_image_open_upper_bound(asset, &bytes, kind, &mut Sink(b))?
+    else {
+        return with_prepared_open_budget(adapter, asset, bytes, b, legacy);
+    };
+    let input = bytes.len() as u64;
+    refs::require(
+        adapter.persistence_descriptor() == Some(profile)
+            && input > 0
+            && input <= profile.max_body_bytes
+            && profile.max_body_bytes <= refs::Role::RawBody.cap(),
+        "combined Full input bound",
+    )?;
+    // Exact already reserved the raw logical length before reading. Current's
+    // raw bytes were staged by the reader but have not been charged as retained.
+    let raw_resident = match kind {
+        ProjectDomainFullImageOpenKind::Current => bytes.capacity() as u64,
+        ProjectDomainFullImageOpenKind::Exact => bytes.capacity() as u64 - input,
+    };
+    b.resident(raw_resident)?;
+    let opening = escrow(
+        b,
+        BudgetAllowance {
+            work: upper.work_units,
+            stage: upper.staged_bytes,
+            resident: upper.resident_bytes,
+            ..Default::default()
+        },
+        |scope| {
+            let opening = adapter.open_full_image(asset, &bytes, kind)?;
+            let root = &opening.working_state;
+            let root_upper = root.encoded_size_upper_bound() as u64;
+            let canonical_upper = match kind {
+                ProjectDomainFullImageOpenKind::Current => profile.max_body_bytes,
+                ProjectDomainFullImageOpenKind::Exact => input.max(root_upper),
+            };
+            let len = opening.canonical.len() as u64;
+            let capacity = opening.canonical.capacity() as u64;
+            let capacity_upper = checked_sum(&[checked_mul(canonical_upper, 2)?, 128])?;
+            refs::require(
+                adapter.persistence_descriptor() == Some(profile)
+                    && root.schema() == profile.working_schema
+                    && canonical_upper <= profile.max_body_bytes
+                    && len > 0
+                    && len <= canonical_upper,
+                "combined Full current codec/root/canonical bound",
+            )?;
+            if capacity > capacity_upper
+                || capacity > upper.staged_bytes
+                || capacity > upper.resident_bytes
+            {
+                return Err(refs::budget("combined Full canonical returned capacity"));
+            }
+            // The complete domain quote includes the root and canonical output.
+            // Keep that charge on success and on errors, just as for the
+            // existing conservative opener. Core work is accounted separately.
+            burn_remaining(scope)?;
+            Ok(opening)
+        },
+    )?;
+    finish(b, bytes, opening)
 }
 
 /// 同一Images/state内完整Full身份已匹配后，重核显式retained-opener合同。
@@ -365,6 +514,51 @@ pub(crate) fn open_canonical_root(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "retained_open_budget_tests.rs"]
 mod retained_open_budget_tests;
+
+#[cfg(test)]
+mod quote_budget_tests {
+    use super::*;
+
+    #[test]
+    fn bounded_quote_charges_visits_and_keeps_only_failed_scratch() {
+        for reject in [false, true] {
+            let mut b = Budget::cold();
+            let before = b.remaining_allowance();
+            let result = with_quote_budget(&mut b, |budget| {
+                budget.reserve(3, 5, 7)?;
+                budget.reserve(11, 13, 17)?;
+                if reject {
+                    return Err(crate::reference_format::invalid("quote rejected"));
+                }
+                Ok(())
+            });
+            assert_eq!(result.is_err(), reject);
+            let after = b.remaining_allowance();
+            assert_eq!(before.work - after.work, 14);
+            assert_eq!(before.stage - after.stage, 18);
+            assert_eq!(
+                before.resident - after.resident,
+                if reject { 24 } else { 0 }
+            );
+        }
+    }
+
+    #[test]
+    fn bounded_quote_cannot_use_cold_budget_above_the_original_hot_axes() {
+        for [work, stage, resident] in [
+            [Budget::HOT_WORK_UNITS + 1, 0, 0],
+            [0, Budget::HOT_STAGED_BYTES + 1, 0],
+            [0, 0, Budget::HOT_RESIDENT_BYTES + 1],
+        ] {
+            assert!(
+                with_quote_budget(&mut Budget::cold(), |budget| {
+                    budget.reserve(work, stage, resident)
+                })
+                .is_err()
+            );
+        }
+    }
+}
 
 #[cfg(test)]
 mod conservative_open_budget_tests {

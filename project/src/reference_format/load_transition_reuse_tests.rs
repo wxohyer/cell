@@ -71,7 +71,12 @@ impl ProjectDomainWorkingState for Root {
     }
 }
 
-struct Adapter;
+const VERIFY_ALLOWANCE: u64 = 4096;
+#[derive(Default)]
+struct Adapter {
+    rules: Option<Arc<()>>,
+    pairing_calls: AtomicUsize,
+}
 impl ProjectDomainAdapter for Adapter {
     fn domain(&self) -> cell_semantics::SemanticName {
         "test.delta_reuse".parse().unwrap()
@@ -96,6 +101,68 @@ impl ProjectDomainAdapter for Adapter {
     }
     fn supports_same_job_delta_transition_reuse(&self) -> bool {
         true
+    }
+    fn cold_ready_rules_epoch(&self) -> Option<Arc<dyn Any + Send + Sync>> {
+        self.rules.clone().map(|rules| rules as _)
+    }
+    fn supports_verified_forward_cause_for(
+        &self,
+        request: &cell_semantics::SemanticActionRequest,
+    ) -> bool {
+        request.operation.as_str() == "test.pair"
+    }
+    fn typed_action_upper_bound(
+        &self,
+        _: AssetId,
+        _: &dyn ProjectDomainWorkingState,
+        _: u64,
+        _: &cell_semantics::SemanticActionRequest,
+        _: u64,
+    ) -> Result<Option<crate::ProjectDomainTypedActionUpperBound>> {
+        Ok(Some(crate::ProjectDomainTypedActionUpperBound {
+            work_units: 1 << 20,
+            staged_bytes: 1 << 20,
+            resident_bytes: 1 << 20,
+        }))
+    }
+    fn verified_forward_cause_upper_bound(
+        &self,
+        _: &crate::ProjectDomainVerifiedForwardCause<'_>,
+        budget: &mut dyn crate::ProjectDomainPreparationBudget,
+    ) -> Result<crate::ProjectDomainTypedActionUpperBound> {
+        budget.reserve(8, 16, 32)?;
+        Ok(crate::ProjectDomainTypedActionUpperBound {
+            work_units: VERIFY_ALLOWANCE,
+            staged_bytes: VERIFY_ALLOWANCE,
+            resident_bytes: VERIFY_ALLOWANCE,
+        })
+    }
+    fn verify_forward_cause(
+        &self,
+        cause: &crate::ProjectDomainVerifiedForwardCause<'_>,
+    ) -> Result<crate::ProjectDomainVerifiedForwardDiffs> {
+        use cell_semantics::{SemanticChange, SemanticDiff, SemanticValue};
+        self.pairing_calls.fetch_add(1, Ordering::SeqCst);
+        require(
+            cause.request.expected_revision == Some(cause.before_revision),
+            "pairing fixture original revision mismatch",
+        )?;
+        let diff = |before, after| SemanticDiff {
+            changes: vec![SemanticChange::PropertyChanged {
+                target: cause.request.target.clone(),
+                property: "test.value".parse().unwrap(),
+                before: Some(SemanticValue::Integer(before)),
+                after: Some(SemanticValue::Integer(after)),
+            }],
+        };
+        Ok(crate::ProjectDomainVerifiedForwardDiffs {
+            forward: diff(0, 1),
+            reverse: if cause.request.dry_run {
+                SemanticDiff::default()
+            } else {
+                diff(1, 0)
+            },
+        })
     }
     fn validate_persisted_delta(
         &self,
@@ -153,13 +220,15 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_adapter(Arc::new(Adapter::default()))
+    }
+    fn with_adapter(adapter: Arc<dyn ProjectDomainAdapter>) -> Self {
         let mut ids = SequenceIdGenerator::new(0x0d317a);
         let project = ids.generate();
         let owner = ids.generate();
         let before = ids.generate();
         let after = ids.generate();
         let calls = Arc::new(AtomicUsize::new(0));
-        let adapter: Arc<dyn ProjectDomainAdapter> = Arc::new(Adapter);
         let source_root: Arc<dyn ProjectDomainWorkingState> = Arc::new(Root {
             value: 0,
             calls: calls.clone(),
@@ -181,6 +250,7 @@ impl Fixture {
             delta_version: 1,
         };
         let mut b = Budget::cold();
+        let cause_rules = sample_cause_rules(adapter.as_ref(), &mut b).unwrap();
         let result_root =
             crate::domain_preparation::transition_budget::transition_with_budget_and_validation(
                 source_root.as_ref(),
@@ -245,6 +315,7 @@ impl Fixture {
             &source_root,
             &result_root,
             &value,
+            cause_rules,
             &mut b,
         )
         .unwrap();
@@ -266,7 +337,7 @@ impl Fixture {
         }
     }
     fn matches(&self, source: &ResolvedImage, result: &ResolvedImage) -> bool {
-        reusable(
+        exact_local_proof(
             self.scope.as_ref(),
             true,
             &self.adapter,
@@ -280,6 +351,7 @@ impl Fixture {
             &mut Budget::cold(),
         )
         .unwrap()
+        .is_some()
     }
 }
 
@@ -292,7 +364,7 @@ fn exact_completed_transition_reuses_only_its_immutable_successor() {
     let mut b = Budget::cold();
     let before = b.remaining_allowance();
     assert!(
-        reusable(
+        exact_local_proof(
             f.scope.as_ref(),
             true,
             &f.adapter,
@@ -306,6 +378,7 @@ fn exact_completed_transition_reuses_only_its_immutable_successor() {
             &mut b,
         )
         .unwrap()
+        .is_some()
     );
     let after = b.remaining_allowance();
     assert!(before.work > after.work);
@@ -314,6 +387,98 @@ fn exact_completed_transition_reuses_only_its_immutable_successor() {
         "borrowed comparison retains no new root"
     );
     assert_eq!(before.stage, after.stage);
+}
+
+#[test]
+fn forward_cause_requires_the_exact_reducer_rules_epoch() {
+    let mut f = Fixture::with_adapter(Arc::new(Adapter {
+        rules: Some(Arc::new(())),
+        ..Adapter::default()
+    }));
+    let proof = Arc::get_mut(f.result.transition_proof.as_mut().unwrap()).unwrap();
+    assert!(proof.require_cause_rules(&mut Budget::cold()).is_ok());
+    proof.cause_rules = Some(Arc::new(()));
+    assert!(proof.require_cause_rules(&mut Budget::cold()).is_err());
+    proof.cause_rules = None;
+    assert!(proof.require_cause_rules(&mut Budget::cold()).is_err());
+}
+
+#[test]
+fn forward_cause_only_reserves_its_actual_phase_and_burns_a_failed_pair() {
+    use crate::history::reference_domain_full::replay_verified_forward_cause;
+    let adapter = Arc::new(Adapter {
+        rules: Some(Arc::new(())),
+        ..Adapter::default()
+    });
+    let f = Fixture::with_adapter(adapter.clone());
+    let owner = f.source.record.owner;
+    let mut ids = SequenceIdGenerator::new(0x0d417c);
+    let context = crate::ProjectDomainPrepareContext::new(
+        f.delta.project,
+        owner,
+        ids.generate(),
+        crate::ProjectEditCursor {
+            session: ids.generate(),
+            seq: 3,
+        },
+    );
+    let mut request = cell_semantics::SemanticActionRequest {
+        request_id: ids.generate(),
+        target: cell_semantics::SemanticRef::persistent(
+            "test.asset".parse().unwrap(),
+            *owner.as_raw(),
+        ),
+        operation: "test.pair".parse().unwrap(),
+        arguments: Default::default(),
+        expected_revision: Some(0),
+        dry_run: false,
+    };
+    assert!(adapter.supports_verified_forward_cause_for(&request));
+    for (stage, success) in [
+        (VERIFY_ALLOWANCE - 1, false),
+        (VERIFY_ALLOWANCE, true),
+        (VERIFY_ALLOWANCE, false),
+        (VERIFY_ALLOWANCE, false),
+    ] {
+        let calls = adapter.pairing_calls.load(Ordering::SeqCst);
+        let cause = crate::ProjectDomainVerifiedForwardCause {
+            request: &request,
+            context,
+            before_revision: 0,
+            after_revision: 1,
+            source: f.source.body.working_state().unwrap().as_ref(),
+            result: f.result.body.working_state().unwrap().as_ref(),
+            delta: &f.payload,
+            request_bytes: 128,
+            delta_bytes: f.delta.length,
+        };
+        let mut b = Budget::cold();
+        b.stage(b.remaining_allowance().stage - stage - 16).unwrap();
+        let before = b.remaining_allowance();
+        assert_eq!(
+            replay_verified_forward_cause(adapter.as_ref(), &cause, &mut b).is_ok(),
+            success
+        );
+        let after = b.remaining_allowance();
+        if stage < VERIFY_ALLOWANCE {
+            assert_eq!(adapter.pairing_calls.load(Ordering::SeqCst), calls);
+            assert_eq!(before.work - after.work, 128 + 8);
+            assert_eq!(before.stage - after.stage, 16);
+            assert_eq!(before.resident, after.resident);
+            continue;
+        }
+        assert_eq!(adapter.pairing_calls.load(Ordering::SeqCst), calls + 1);
+        assert_eq!(before.work - after.work, 128 + 8 + VERIFY_ALLOWANCE);
+        assert_eq!(before.stage - after.stage, 16 + VERIFY_ALLOWANCE);
+        if success {
+            assert!(before.resident - after.resident < VERIFY_ALLOWANCE);
+            request.dry_run = true;
+        } else {
+            assert_eq!(before.resident - after.resident, VERIFY_ALLOWANCE);
+            request.expected_revision = Some(10);
+        }
+    }
+    assert_eq!(f.calls.load(Ordering::SeqCst), 1);
 }
 
 #[test]
@@ -422,6 +587,7 @@ fn another_resolver_cannot_consume_proof_even_with_identical_shared_roots() {
         f.source.body.working_state().unwrap(),
         f.result.body.working_state().unwrap(),
         &f.payload,
+        None,
         &mut Budget::cold(),
     )
     .unwrap();
@@ -437,7 +603,7 @@ fn another_resolver_cannot_consume_proof_even_with_identical_shared_roots() {
         (f.scope.as_ref(), false),
     ] {
         assert!(
-            !reusable(
+            exact_local_proof(
                 scope,
                 local,
                 &f.adapter,
@@ -451,6 +617,7 @@ fn another_resolver_cannot_consume_proof_even_with_identical_shared_roots() {
                 &mut Budget::cold(),
             )
             .unwrap()
+            .is_none()
         );
     }
 }
@@ -460,10 +627,10 @@ fn default_adapter_and_different_adapter_do_not_inherit_transition_authority() {
     let f = Fixture::new();
     let default: Arc<dyn ProjectDomainAdapter> = Arc::new(MutableAdapter);
     assert!(!default.supports_same_job_delta_transition_reuse());
-    let other: Arc<dyn ProjectDomainAdapter> = Arc::new(Adapter);
+    let other: Arc<dyn ProjectDomainAdapter> = Arc::new(Adapter::default());
     for adapter in [default.clone(), other] {
         assert!(
-            !reusable(
+            exact_local_proof(
                 f.scope.as_ref(),
                 true,
                 &adapter,
@@ -477,6 +644,7 @@ fn default_adapter_and_different_adapter_do_not_inherit_transition_authority() {
                 &mut Budget::cold(),
             )
             .unwrap()
+            .is_none()
         );
     }
     let mut scope = None;
@@ -491,6 +659,7 @@ fn default_adapter_and_different_adapter_do_not_inherit_transition_authority() {
             f.source.body.working_state().unwrap(),
             f.result.body.working_state().unwrap(),
             &f.payload,
+            None,
             &mut b,
         )
         .unwrap()
@@ -520,6 +689,7 @@ fn proof_and_scope_metadata_are_prepaid_before_any_new_cache_is_installed() {
             f.source.body.working_state().unwrap(),
             f.result.body.working_state().unwrap(),
             &f.payload,
+            None,
             &mut b,
         )
         .is_err()
@@ -538,6 +708,7 @@ fn proof_and_scope_metadata_are_prepaid_before_any_new_cache_is_installed() {
         f.source.body.working_state().unwrap(),
         f.result.body.working_state().unwrap(),
         &f.payload,
+        None,
         &mut b,
     )
     .unwrap();
@@ -647,6 +818,7 @@ fn selective_fixture() -> (Fixture, Arc<AtomicBool>) {
         &source,
         &result,
         &f.payload,
+        None,
         &mut Budget::cold(),
     )
     .unwrap();
@@ -675,7 +847,7 @@ fn selective_delta_qualification_reuses_the_original_payload_and_rechecks_revoca
     let mut wrong = f.delta.clone();
     wrong.digest = BlobId::for_bytes(b"changed actual delta");
     assert!(
-        !reusable(
+        exact_local_proof(
             f.scope.as_ref(),
             true,
             &f.adapter,
@@ -689,6 +861,7 @@ fn selective_delta_qualification_reuses_the_original_payload_and_rechecks_revoca
             &mut Budget::cold()
         )
         .unwrap()
+        .is_none()
     );
 }
 
@@ -711,6 +884,7 @@ fn unselected_variant_has_no_proof_or_charge_and_selective_payload_storage_is_pr
             source,
             result,
             &unselected,
+            None,
             &mut b
         )
         .unwrap()
@@ -729,6 +903,7 @@ fn unselected_variant_has_no_proof_or_charge_and_selective_payload_storage_is_pr
         source,
         result,
         &f.payload,
+        None,
         &mut b,
     )
     .unwrap()
@@ -750,6 +925,7 @@ fn unselected_variant_has_no_proof_or_charge_and_selective_payload_storage_is_pr
             source,
             result,
             &f.payload,
+            None,
             &mut exhausted
         )
         .is_err()

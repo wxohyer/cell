@@ -182,7 +182,7 @@ fn typed_allowance(
     upper: crate::ProjectDomainTypedActionUpperBound,
 ) -> Result<refs::BudgetAllowance, ProjectCommandError> {
     refs::require(
-        upper.work_units <= 256 << 20
+        upper.work_units <= refs::Budget::HOT_WORK_UNITS
             && upper.staged_bytes <= 64 << 20
             && upper.resident_bytes <= 64 << 20,
         "typed A exceeds original Hot profile",
@@ -676,7 +676,9 @@ pub(crate) fn combined_upper(
         .checked_add(upper.resident_bytes)
         .ok_or_else(|| refs::budget("Full combined resident upper"))?;
     refs::require(
-        work <= 256 << 20 && stage <= 64 << 20 && resident <= 64 << 20,
+        work <= refs::Budget::HOT_WORK_UNITS
+            && stage <= 64 << 20
+            && resident <= 64 << 20,
         "Full phases exceed original Hot profile",
     )?;
     Ok(refs::BudgetAllowance {

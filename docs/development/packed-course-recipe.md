@@ -61,6 +61,26 @@ python3 scripts/packed_course_recipe.py replay "$qa/parabola-command-recipe-v1.j
 若写入已全部完成而量具在终态查询停止，`finish` 使用与 `replay` 相同的参数打开已有目标目录。
 它复核已发出的全部命令、接受回执、四次保存和最终 `RecoverySynced`，由独立只读进程确认
 正式 Saved 游标与正文后，才执行尚未开始的 Undo／Redo。原始回放及收尾分别记录。
+若正式 RecoverySynced 已到 2873，而后一作者进程在冷开阶段停止，先用 `audit-cut` 离线复核
+原轨迹、每次同步、三次保存、关闭和失败收据。原 `replay.jsonl` 保留在原位置。
+获得已验证的修复构建后，用 `resume` 续跑同一工程。它先只读冷开，核对 HEAD、同步游标、
+脏 Author 和精确 Saved 的完整正文，再让新 writer 核对相同来源，从下一条尚未发出的命令继续。
+两份切点正文源记录分别来自原正式拒绝前的已接受诊断和游标 453 的 Plot 保存收据，摘要由工具校验。
+
+```sh
+digest=0e8644294edba4565e2fd9320166d6f5481d10be2351613e85a6a5bc161c2c93
+python3 scripts/packed_course_recipe.py audit-cut "$qa/parabola-command-recipe-v1.jsonl.gz" \
+  "$qa/B-cell_editor_cli" "$qa/B-session" "$qa/B" "$digest"
+python3 scripts/packed_course_recipe.py resume "$qa/parabola-command-recipe-v1.jsonl.gz" \
+  "$qa/B2-cell_editor_cli" "$qa/B2-session" "$qa/B" "$digest" \
+  --previous-cli "$qa/B-cell_editor_cli" --previous-session "$qa/B-session" \
+  --prefix-author "$qa/sealed-cut-2873/Author.json" --prefix-saved "$qa/sealed-cut-2873/Saved.json"
+```
+
+`continuations/` 中的收据记录两次构建的摘要、原轨迹及失败摘要和新冷开正文。全部作者命令完成后，
+`replay-complete.jsonl` 合并两段已核轨迹，可用它逐项核对持久双栈。中途已发出作者命令的续跑会留下
+原来源及派发证据，避免对未知结果重复发出请求。
+
 运行收据保存在同一个本机目录。若重放完整，逐步收据还会提供所有正式命令、Save、同步、
 每步历史和终态冷开的证据。关闭收据分别记录释放会话和等待原生维护的时间。回放累计用时与
 普通打开性能分开统计。运行时交互和可见性仍需

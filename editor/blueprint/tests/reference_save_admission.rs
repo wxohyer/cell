@@ -102,7 +102,14 @@ fn relink_bytes(bytes: &[u8], old: &Ref, new: &Ref) -> Vec<u8> {
     );
     assert_ne!(old.digest, new.digest);
     if bytes.starts_with(b"CELLOB\x01\0") {
-        return replace_once(bytes, old.digest.as_bytes(), new.digest.as_bytes());
+        // The packed v1 field table assigns 72 to ObjectRef.digest. A bare
+        // commitment elsewhere in the parent can hold exactly the same hash.
+        let token = |id: db::BlobId| {
+            let mut span = vec![0x8c, 72, 0x8e];
+            span.extend_from_slice(id.as_bytes());
+            span
+        };
+        return replace_once(bytes, &token(old.digest), &token(new.digest));
     }
     let needle = format!("\"digest\":{}", serde_json::to_string(&old.digest).unwrap());
     let replacement = format!("\"digest\":{}", serde_json::to_string(&new.digest).unwrap());

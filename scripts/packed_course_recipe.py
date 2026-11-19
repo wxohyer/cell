@@ -290,6 +290,25 @@ def course_shape(body):
             "connections": sum(len(graph["data"]["connections"]) for graph in graphs)}
 
 
+def compare_saved_body(expected, observed, ids):
+    # LayoutDocument::nodes is a keyed table. Its wire array is sorted by the
+    # physical UiNodeId, independently of the ordered children in each row.
+    for body in (expected, observed):
+        keys = [row["id"] for row in body["nodes"]]
+        require(keys == sorted(set(keys)), "invalid canonical layout node table")
+    translated = ids.translate(expected)
+    translated["nodes"].sort(key=lambda row: row["id"])
+    require(encode(translated) == encode(observed), "frozen full Saved body differs by semantic content")
+
+
+def load_recipe(path, digest):
+    require(sha256(path) == digest, "frozen recipe digest mismatch")
+    with gzip.open(path, "rt") as recipe:
+        header = json.loads(next(recipe))
+        require(header["version"] == RECIPE_VERSION, "unsupported recipe version")
+        return header, [json.loads(line) for line in recipe]
+
+
 def reference(args):
     require(sha256(args.recipe) == args.sha256, "frozen recipe digest mismatch")
     with gzip.open(args.recipe, "rt") as recipe:
@@ -328,13 +347,9 @@ def build(args):
 
 
 def replay(args):
-    require(sha256(args.recipe) == args.sha256, "frozen recipe digest mismatch")
+    header, rows = load_recipe(args.recipe, args.sha256)
     args.output.mkdir(parents=False)
     project = args.output / "Reader.cell"
-    with gzip.open(args.recipe, "rt") as recipe:
-        header = json.loads(next(recipe))
-        require(header["version"] == RECIPE_VERSION, "unsupported recipe version")
-        rows = [json.loads(line) for line in recipe]
     start = time.monotonic()
     env = dict(os.environ, CELL_USER_DATA_PATH=str(args.output / "user-state"))
     command = [args.cli, "--project", project, "--name", header["project_name"], "--json", "project", "create"]
@@ -353,10 +368,7 @@ def replay(args):
             record("flush", call("flush"))
         result = call("save", sequence=row["sequence"], revision=plan["before"], phase=SAVE_PHASES[row["sequence"]])
         record("save", result)
-        observed = result["command"]
-        require(observed["status"] == plan["status"] and observed["revision"] == plan["after"], observed)
-        require(observed["history"] == plan["history"], observed)
-        require([item["change"] for item in observed["diff"]["changes"]] == plan["changes"], observed)
+        compare_save_receipt(row, result)
         if plan["after"] in row["flush"]:
             record("flush", call("flush"))
 
@@ -399,13 +411,61 @@ def replay(args):
         if last == 453:
             with session(args.session, project, args.output, "preserve-recovery-anchor") as call:
                 preserve(call, rows[last - 1])
-    with session(args.session, project, args.output, "saved-cold", "read") as call:
+    authoring_wall = time.monotonic() - start
+    terminal_checks(args, project, header, ids, record, start, authoring_wall)
+
+
+def compare_save_receipt(row, result):
+    plan = row["save"]
+    observed = result["command"]
+    require(result["saved_through"]["seq"] == row["sequence"], result["saved_through"])
+    require(observed["status"] == plan["status"] and observed["revision"] == plan["after"], observed)
+    require(observed["history"] == plan["history"], observed)
+    require([item["change"] for item in observed["diff"]["changes"]] == plan["changes"], observed)
+
+
+def finish(args):
+    """Continue only the terminal checks of a fully saved and verified authoring trace."""
+    header, rows = load_recipe(args.recipe, args.sha256)
+    project = args.output / "Reader.cell"
+    require(project.is_dir() and not (args.output / "summary.json").exists(), "a stopped replay is required")
+    history = []
+    with (args.output / "replay.jsonl").open() as proof:
+        for event in map(json.loads, proof):
+            history.append(event)
+    require(not any(row["event"] in {"undo", "redo"} for row in history), "tail operation already started")
+    expected = [edit for row in rows for edit in row["edits"]]
+    sent = [event["receipt"] for event in history if event["event"] == "command"]
+    received = [event["receipt"] for event in history if event["event"] == "command-result"]
+    ids = Identity()
+    for edit, command, receipt in zip(expected, sent, received, strict=True):
+        ids.receipt(edit["result"], receipt)
+        require(command["sequence"] == receipt["from"]["seq"] and command["revision"] == receipt["published_revision"],
+                "dispatched command has a different source")
+        require(command["label"] == edit["label"] and encode(command["command"]) == encode(ids.translate(edit["command"])),
+                f"dispatched command differs at {command['sequence']}")
+    saves = [event for event in history if event["event"] == "save"]
+    for row, saved in zip((row for row in rows if row["save"] is not None), saves, strict=True):
+        compare_save_receipt(row, saved["receipt"])
+    require(history[-1]["event"] == "flush" and history[-1]["receipt"]["recovery_synced"] == FINAL_SEQUENCE,
+            "last author prefix is missing its recovery receipt")
+    start = time.monotonic()
+    with (args.output / "terminal-check.jsonl").open("x", encoding="utf-8") as proof:
+        def record(event, receipt):
+            proof.write(encode({"event": event, "elapsed_s": round(time.monotonic() - start, 6), "receipt": receipt}) + "\n")
+            proof.flush()
+
+        terminal_checks(args, project, header, ids, record, start, history[-1]["elapsed_s"], resumed=True)
+
+
+def terminal_checks(args, project, header, ids, record, start, authoring_wall, resumed=False):
+    name = "saved-cold-resumed" if resumed else "saved-cold"
+    with session(args.session, project, args.output, name, "read") as call:
         before = call("document", include_saved=True)
+    write(args.output / f"{name}.json", before)
     assert_source(before, FINAL_SEQUENCE, 5, 1000, 0, False)
-    require(encode(ids.translate(header["saved_author"])) == encode(before["saved"]),
-            "frozen full Saved body differs by semantic content")
+    compare_saved_body(header["saved_author"], before["saved"], ids)
     require(before["saved_hash"] == before["state"]["author_hash"], "Saved and clean Author bytes differ")
-    write(args.output / "saved-cold.json", before)
 
     with session(args.session, project, args.output, "tail") as call:
         for index, action in enumerate(header["terminal_history"], start=1):
@@ -427,7 +487,10 @@ def replay(args):
     write(args.output / "identities.json", ids.forward)
     write(args.output / "summary.json", {"recipe_sha256": args.sha256, "cli_sha256": sha256(args.cli),
           "session_sha256": sha256(args.session), "logical_tail": header["terminal_history"],
-          "replay_wall_s": time.monotonic() - start, "matched_identities": len(ids.forward),
+          "authoring_wall_s": authoring_wall, "resumed_terminal_checks": resumed,
+          "replay_wall_s": None if resumed else time.monotonic() - start,
+          "terminal_check_wall_s": time.monotonic() - start if resumed else time.monotonic() - start - authoring_wall,
+          "matched_identities": len(ids.forward),
           "course_shape": course_shape(cold["saved"]),
           "final_source": {key: val for key, val in cold["state"].items() if key != "author"}})
 
@@ -439,6 +502,7 @@ def main():
         ("freeze", freeze, ("source", "intent", "output"), ()),
         ("build", build, ("artifacts", "output"), ()),
         ("replay", replay, ("recipe", "cli", "session", "output"), ("sha256",)),
+        ("finish", finish, ("recipe", "cli", "session", "output"), ("sha256",)),
         ("reference", reference, ("recipe", "session", "project", "output"), ("sha256",)),
     ]:
         command = commands.add_parser(name)

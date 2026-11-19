@@ -1,6 +1,6 @@
 import unittest
 
-from packed_course_recipe import Identity, encode, normalize_membership
+from packed_course_recipe import Identity, compare_saved_body, encode, normalize_membership
 
 
 def node(name):
@@ -28,6 +28,25 @@ class MembershipDiffTests(unittest.TestCase):
         different = [insert("return"), insert("entry", previous="return")]
         with self.assertRaisesRegex(ValueError, "complete semantic Diff pairing"):
             Identity().pair_records(normalize_membership(forward), normalize_membership(different))
+
+
+class SavedBodyTests(unittest.TestCase):
+    def test_remapped_node_table_reencodes_keys_and_preserves_child_order(self):
+        old_root = "00000001-0000-0000-0000-000000000000"
+        old_child = "00000002-0000-0000-0000-000000000000"
+        new_child = "00000003-0000-0000-0000-000000000000"
+        new_root = "00000004-0000-0000-0000-000000000000"
+        ids = Identity()
+        ids.bind(old_root, new_root)
+        ids.bind(old_child, new_child)
+        expected = {"nodes": [{"id": old_root, "children": [{"child": old_child}, {"child": "third"}]},
+                              {"id": old_child, "children": []}]}
+        observed = {"nodes": [{"id": new_child, "children": []},
+                              {"id": new_root, "children": [{"child": new_child}, {"child": "third"}]}]}
+        compare_saved_body(expected, observed, ids)
+        observed["nodes"][1]["children"].reverse()
+        with self.assertRaisesRegex(ValueError, "full Saved body differs"):
+            compare_saved_body(expected, observed, ids)
 
 
 if __name__ == "__main__":

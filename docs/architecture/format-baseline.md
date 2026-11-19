@@ -1,5 +1,15 @@
 # Cell 当前格式基线
 
+## 2026-11-19：新建工程的 HEAD 读取协议
+
+正式创建写入 `.cell/HEAD.json` 的 `version: 2` 与
+`reader_protocol: "object_collection_v1"`。新 HEAD 要求支持该读取协议的程序打开，
+旧版程序在读取 CAS 前拒绝该 HEAD。任何发布和 Intent 恢复都要求源、Intent 与结果使用
+同一 HEAD 协议。已经存在的 `version: 1` HEAD 省略协议字段，现行 reader 可继续打开、
+编辑和保存这些工程，且它们继续写入 v1。自动回收只接受有新协议的 Ready HEAD。
+`project.json`、CAS `ObjectRef` 和 typed `Envelope` 的版本仍为整数 `1`。
+具体打开和发布边界见[项目引用状态格式](project-reference-state-format.md)。
+
 ## 2026-11-06：统一 1.0 基线
 
 用户已确认将项目容器、领域作者文档和关联持久化格式全部重置为 **1.0**；现有整数

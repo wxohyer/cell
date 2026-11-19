@@ -128,7 +128,8 @@ fn formal_project_has_only_current_reference_headers_and_reopens_without_writes(
         assert_eq!(bootstrap["format"], "cell-project-refs");
         assert_eq!(bootstrap["version"], 1);
         assert_eq!(head["format"], "cell-project-refs");
-        assert_eq!(head["version"], 1);
+        assert_eq!(head["version"], 2);
+        assert_eq!(head["reader_protocol"], "object_collection_v1");
         assert_eq!(head["phase"], "ready");
         assert_eq!(head["project"], bootstrap["project"]);
         assert!(head["storage_generation"].as_u64().unwrap() > 0);

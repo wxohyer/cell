@@ -107,11 +107,22 @@ pub(crate) struct HeadView {
     pub last_sequence: u64,
     pub wal_tip: Option<ObjectRef>,
 }
+
+pub(crate) const HEAD_COLLECTION_VERSION: u32 = 2;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ReaderProtocol {
+    ObjectCollectionV1,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Head {
     pub format: String,
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reader_protocol: Option<ReaderProtocol>,
     pub project: ProjectId,
     pub phase: Phase,
     pub storage_generation: u64,
@@ -119,10 +130,21 @@ pub(crate) struct Head {
     pub pending_plan: Option<ObjectRef>,
 }
 impl Head {
+    pub(crate) fn supports_object_collection(&self) -> bool {
+        self.version == HEAD_COLLECTION_VERSION
+            && self.reader_protocol == Some(ReaderProtocol::ObjectCollectionV1)
+    }
+
+    pub(super) fn same_reader_protocol(&self, other: &Self) -> bool {
+        self.version == other.version && self.reader_protocol == other.reader_protocol
+    }
+
     pub fn validate(&self) -> Result<()> {
         require(
-            self.format == FORMAT && self.version == VERSION,
-            "unsupported project format",
+            self.format == FORMAT
+                && ((self.version == VERSION && self.reader_protocol.is_none())
+                    || self.supports_object_collection()),
+            "unsupported project HEAD format or reader protocol",
         )?;
         require(self.storage_generation > 0, "zero storage generation")?;
         self.root_view

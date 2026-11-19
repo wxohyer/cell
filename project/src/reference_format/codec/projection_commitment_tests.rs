@@ -226,6 +226,7 @@ fn controls(project: db::ProjectId) -> ControlReservation {
     let head = Head {
         format: FORMAT.into(),
         version: VERSION,
+        reader_protocol: None,
         project,
         phase: Phase::Ready,
         storage_generation: 1,

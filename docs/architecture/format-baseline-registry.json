@@ -2766,18 +2766,32 @@
       "identity_field": "format",
       "version_constant": "PROJECT_FORMAT_VERSION",
       "constant_source": "db/src/project_layout.rs",
-      "related_types": [
-        {
-          "owner": "project/src/reference_format/schema.rs",
-          "type": "Head",
-          "identity_type": "String"
-        }
-      ],
       "codec_sources": [
         "project/src/reference_format/schema.rs",
         "project/src/reference_format/codec.rs"
       ],
       "status": "reference_format_work_in_progress"
+    },
+    {
+      "schema_id": "cell.project.reference.head",
+      "schema_version": 2,
+      "owner": "project/src/reference_format/schema.rs",
+      "type": "Head",
+      "version_field": "version",
+      "identity_field": null,
+      "identity_mode": "fixed_role",
+      "version_constant": "HEAD_COLLECTION_VERSION",
+      "constant_source": "project/src/reference_format/schema.rs",
+      "reader_profiles": [
+        {"version": 1, "reader_protocol": null},
+        {"version": 2, "reader_protocol": "object_collection_v1"}
+      ],
+      "codec_sources": [
+        "project/src/reference_format/runtime.rs",
+        "project/src/reference_format/publication.rs",
+        "project/src/reference_format/retention.rs"
+      ],
+      "decode_policy": "Fixed .cell/HEAD.json with mandatory format cell-project-refs. New creation uses HEAD v2 with the object collection reader protocol. A v1 HEAD omits the marker and all existing publications preserve their source profile. Both profiles reference the same version-1 Bootstrap and CAS schema."
     },
     {
       "schema_id": "cell.project.reference.import_proof",
@@ -3080,6 +3094,11 @@
     }
   ],
   "codec_entrypoint_audit": [
+    {
+      "owner": "project/src/reference_format/schema.rs",
+      "format": "cell.project.reference.head",
+      "policy": "Strict HEAD decoder with closed wire-version/reader-protocol pairs. The creation producer emits only version 2; preparation and Intent reconciliation enforce the same profile across published states. No existing project upgrade or CAS/Bootstrap format change."
+    },
     {
       "owner": "app/cell_editor/src/debug_breakpoints.rs",
       "format": "cell.blueprint_breakpoints",
@@ -3983,6 +4002,14 @@
     }
   ],
   "serialization_boundary_audit": [
+    {
+      "owner": "project/src/reference_format/retention.rs",
+      "function": "apparent_role",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "A bounded CAS envelope role token is decoded for candidate classification. The original digest and canonical typed envelope are verified before the candidate is eligible; no payload string supplies a retention edge.",
+      "families": []
+    },
     {
       "owner": "app/cell_editor/src/automation/breakpoint_protocol.rs",
       "function": "tool_request",

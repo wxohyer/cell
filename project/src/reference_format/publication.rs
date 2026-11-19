@@ -129,11 +129,17 @@ impl PreparedPublication {
             let old: Head = decode(bytes, Role::PublicationPlan, b)?;
             old.validate()?;
             require(
-                old.project == project && old.phase == Phase::Ready,
-                "publication source identity/phase",
+                old.project == project
+                    && old.phase == Phase::Ready
+                    && old.same_reader_protocol(&final_head),
+                "publication source identity/phase/reader protocol",
             )?;
             old.storage_generation
         } else {
+            require(
+                final_head.supports_object_collection(),
+                "new publication requires the current reader protocol",
+            )?;
             0
         };
         final_head.phase = Phase::Ready;
@@ -620,15 +626,18 @@ impl RestartIntent {
         require(
             candidate.project == head.project
                 && candidate.phase == Phase::Ready
-                && candidate.pending_plan.is_none(),
+                && candidate.pending_plan.is_none()
+                && candidate.same_reader_protocol(head),
             "plan candidate identity",
         )?;
         let source_generation = if let Some(source) = &plan.source {
             let source: Head = decode(source, Role::PublicationPlan, b)?;
             source.validate()?;
             require(
-                source.project == head.project && source.phase == Phase::Ready,
-                "plan source identity",
+                source.project == head.project
+                    && source.phase == Phase::Ready
+                    && source.same_reader_protocol(head),
+                "plan source identity/reader protocol",
             )?;
             source.storage_generation
         } else {

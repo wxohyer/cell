@@ -477,7 +477,8 @@ impl Runtime {
         )?;
         let head = Head {
             format: FORMAT.into(),
-            version: VERSION,
+            version: HEAD_COLLECTION_VERSION,
+            reader_protocol: Some(ReaderProtocol::ObjectCollectionV1),
             project,
             phase: Phase::Ready,
             storage_generation: 2,

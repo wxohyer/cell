@@ -261,7 +261,8 @@ impl LongAudit {
             serde_json::from_slice(&self.file(".cell/HEAD.json").await).unwrap();
         assert_eq!(value["project"], serde_json::json!(self.project));
         assert_eq!(value["format"], "cell-project-refs");
-        assert_eq!(value["version"], 1);
+        assert_eq!(value["version"], 2);
+        assert_eq!(value["reader_protocol"], "object_collection_v1");
         value
     }
     fn reference(&self, value: &serde_json::Value, role: &str) -> LongRef {

@@ -10,6 +10,10 @@ pub use crate::reference_format::retention::{
     ReferenceRetentionInventory, ReferenceRetentionObject, ReferenceRetentionReason,
     ReferenceRetentionRole, reference_retention_inventory,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use crate::reference_format::retention::{
+    reference_collection_head, validate_reference_collection_source,
+};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct ProjectObjectRetention {

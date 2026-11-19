@@ -35,10 +35,11 @@ Core 还要求本次真实 typed 尝试已经支付完整 `Some(A)`，并重新�
 它不授予 cause 留存结算或 transition 复用信用；无 A 时仍走完整原路径，已消费的
 捕获费用不会退回。证明不可序列化，也不能从调用方提供的作者 DTO 构造。
 
-2026-11-06 当前文档格式为 **1.0**，wire 使用整数 `1`。Reference Bootstrap／Head／
-Envelope／ObjectRef、领域 codec 及历史关联格式以当前完整格式作为初始基线。旧格式
-兼容、迁移、能力协商、升级回退 API 与实现全部移除，不保留退役壳；旧项目和未引用的
-旧迁移材料不作当前 reader 输入，也不被自动改写或删除。当前格式映射见
+2026-11-19 起，新建工程使用带 `object_collection_v1` 读取协议的 HEAD v2。
+已有 HEAD v1 工程可以照常保存和恢复，并继续使用 v1。对象回收只接收新协议工程。
+Reference Bootstrap／Envelope／ObjectRef、领域 codec 及历史关联 wire 保持
+2026-11-06 确立的整数 `1`。重置时移除了更早格式的兼容、迁移、能力协商和升级回退实现。
+重置前的项目和未引用的迁移材料保留原字节。当前格式映射见
 [格式基线](../docs/architecture/format-baseline.md)，本轮测试见
 [重置记录](../docs/development/document-format-reset-2026-11-06.md)。下方日期、提交和
 Reference v4 等表述属于各阶段收据，不表示重置后的版本或新的通过结论。

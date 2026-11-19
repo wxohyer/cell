@@ -1,6 +1,14 @@
 # 项目引用状态格式
 
-## 当前版本：1.0
+## 当前读取协议
+
+新建工程写入 HEAD `version: 2` 与 `reader_protocol: "object_collection_v1"`。
+该协议为支持本机对象读者隔离和回收的版本建立持久边界。尚未实现这种隔离的旧版程序
+读取 HEAD 时拒绝新工程。1.0 工程的 HEAD 保持 `version: 1`，省略 `reader_protocol`，
+仍可打开、保存和恢复。普通保存、WAL 刷写和未决发布恢复沿用源 HEAD 的协议。
+`project.json` 和 CAS 对象继续使用 1.0。回收需要新协议，以及宿主对读写者的排他保护。
+
+## 2026-11-06：1.0 基线
 
 2026-11-06 用户确认统一重置全部文档与关联持久化格式。Reference Bootstrap、Manifest
 投影、Head、typed Envelope 和 ObjectRef 统一采用整数 `1`；角色集合、当前字段、
@@ -54,7 +62,7 @@ ProjectSession／Project Command 继续拥有作者、历史、保存和恢复�
 | 位置／对象 | 责任 |
 | --- | --- |
 | `project.json` | 唯一 `format=cell-project-refs`、`version=1` 与 ProjectId，引导身份 |
-| `.cell/HEAD.json` | 唯一可变持久根；Ready／Intent、storage generation、发布 commit、checkpoint、WAL 位置及可选 pending plan |
+| `.cell/HEAD.json` | 唯一可变持久根。Ready／Intent、storage generation、发布 commit、checkpoint、WAL 位置及可选 pending plan。新建工程 HEAD v2 另带必填的读取协议。 |
 | `.cell/objects/<sha 前两位>/<sha>` | 全部不可变对象的单一 CAS；ID 为精确逻辑字节 SHA-256，物理压缩不改变身份 |
 | Content／导出路径 | 如保留，仅为派生投影，不能成为第二作者或保存权威 |
 

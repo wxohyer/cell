@@ -265,10 +265,20 @@ async fn source<S: AsyncStorage>(storage: &S, expected_head: BlobId) -> Result<H
             }
         }
     }
+    let (head, _) = ready_head(storage, Some(expected_head)).await?;
+    codec::verify_bootstrap(storage, head.project, &OperationContext::default()).await?;
+    Ok(head)
+}
+
+async fn ready_head<S: AsyncStorage>(
+    storage: &S,
+    expected_head: Option<BlobId>,
+) -> Result<(Head, BlobId)> {
     let bytes = codec::head_bytes(storage)
         .await?
         .ok_or_else(head_conflict)?;
-    if BlobId::for_bytes(&bytes) != expected_head {
+    let digest = BlobId::for_bytes(&bytes);
+    if expected_head.is_some_and(|expected| expected != digest) {
         return Err(head_conflict());
     }
     let head: Head = decode(&bytes, Role::PublicationPlan, &mut Budget::hot())?;
@@ -279,8 +289,34 @@ async fn source<S: AsyncStorage>(storage: &S, expected_head: BlobId) -> Result<H
             "pending publication blocks reference retention",
         ));
     }
-    codec::verify_bootstrap(storage, head.project, &OperationContext::default()).await?;
-    Ok(head)
+    Ok((head, digest))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn require_collection_profile(head: &Head) -> Result<()> {
+    if !head.supports_object_collection() {
+        return Err(crate::ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "project HEAD predates the object collection reader protocol",
+        ));
+    }
+    Ok(())
+}
+
+/// Observe a settled HEAD for automatic collection planning. The caller binds
+/// the resulting digest to its guarded source check before every deletion batch.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn reference_collection_head<S: AsyncStorage>(
+    storage: &S,
+    project: ProjectId,
+    minimum_generation: u64,
+) -> Result<BlobId> {
+    let (head, digest) = ready_head(storage, None).await?;
+    require_collection_profile(&head)?;
+    if head.project != project || head.storage_generation < minimum_generation {
+        return Err(head_conflict());
+    }
+    Ok(digest)
 }
 
 /// Cheap recheck of the durable root boundary for a host holding maintenance exclusion.
@@ -289,6 +325,17 @@ pub(crate) async fn validate_reference_retention_source<S: AsyncStorage>(
     expected_head: BlobId,
 ) -> Result<ProjectId> {
     Ok(source(storage, expected_head).await?.project)
+}
+
+/// Recheck the exact durable source and its reader protocol for a deletion batch.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn validate_reference_collection_source<S: AsyncStorage>(
+    storage: &S,
+    expected_head: BlobId,
+) -> Result<ProjectId> {
+    let head = source(storage, expected_head).await?;
+    require_collection_profile(&head)?;
+    Ok(head.project)
 }
 
 #[derive(Default)]

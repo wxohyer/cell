@@ -105,9 +105,10 @@ fn context_error(cause: cell_storage::StorageError) -> ResourceError {
         StorageError::NotFound(_) => ResourceErrorCode::NotFound,
         StorageError::Unsupported(_) => ResourceErrorCode::Unsupported,
         StorageError::PathEscape(_) => ResourceErrorCode::PermissionDenied,
-        StorageError::Io { .. } | StorageError::InjectedFailure(_) | StorageError::Unmounted(_) => {
-            ResourceErrorCode::StorageUnavailable
-        }
+        StorageError::Io { .. }
+        | StorageError::InjectedFailure(_)
+        | StorageError::Unmounted(_)
+        | StorageError::MountBusy(_) => ResourceErrorCode::StorageUnavailable,
         StorageError::InvalidPath(_)
         | StorageError::AlreadyExists(_)
         | StorageError::InvalidRange { .. }

@@ -6,6 +6,8 @@ pub enum StorageError {
     InvalidPath(String),
     #[error("storage mount is not configured for {0}")]
     Unmounted(String),
+    #[error("storage mount for {0} is in use")]
+    MountBusy(crate::StorageScheme),
     #[error("storage object does not exist: {0}")]
     NotFound(VirtualPath),
     #[error("storage object already exists: {0}")]

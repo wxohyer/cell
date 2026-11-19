@@ -1551,6 +1551,9 @@ mod desktop {
             DesktopProjectOpenError::Lease(ProjectLeaseError::Busy(_)) => {
                 ProjectStoreErrorCode::LeaseBusy
             }
+            DesktopProjectOpenError::Storage(StorageError::MountBusy(StorageScheme::Project)) => {
+                ProjectStoreErrorCode::LeaseBusy
+            }
             DesktopProjectOpenError::Permission(_) => ProjectStoreErrorCode::PermissionDenied,
             DesktopProjectOpenError::ReadAdmission(
                 crate::ProjectReadAdmissionError::BudgetExceeded

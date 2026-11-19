@@ -113,6 +113,8 @@ mod managed;
 mod open;
 mod prepared;
 mod project_import;
+#[cfg(not(target_arch = "wasm32"))]
+mod project_object_lease;
 mod read_admission;
 pub use project_import::{
     PROJECT_IMPORT_MAX_BYTES, PROJECT_IMPORT_MAX_FILE_BYTES, PROJECT_IMPORT_MAX_FILES,

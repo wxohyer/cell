@@ -75,7 +75,7 @@ impl ProjectWriteLease {
             project_id,
             current_host_name(),
             &probe,
-            HEARTBEAT_INTERVAL,
+            Some(HEARTBEAT_INTERVAL),
         )
     }
 
@@ -84,8 +84,9 @@ impl ProjectWriteLease {
         project_id: ProjectId,
         host: String,
         probe: &dyn ProcessProbe,
-        heartbeat_interval: Duration,
+        heartbeat_interval: Option<Duration>,
     ) -> Result<Self, ProjectLeaseError> {
+        let path = layout.resource_storage_root().join(LEASE_FILE);
         let identity = probe
             .current_identity()
             .map_err(ProjectLeaseError::ProcessIdentity)?;
@@ -94,14 +95,12 @@ impl ProjectWriteLease {
                 "unsupported or malformed current process identity".into(),
             ));
         }
-        let path = layout.resource_storage_root().join(LEASE_FILE);
         let timestamp = unix_ms()?;
-        let mut ids = SystemIdGenerator;
         let record = ProjectWriteLeaseRecord {
             version: LEASE_FORMAT_VERSION,
-            lease_id: ids.generate(),
+            lease_id: SystemIdGenerator.generate(),
             project_id,
-            host: host.clone(),
+            host,
             process_id: std::process::id(),
             process_start_token: Some(identity.start_token),
             boot_id: identity.boot_id,
@@ -131,7 +130,7 @@ impl ProjectWriteLease {
                 }
                 Err(error) => return Err(error),
             };
-            if !lease_is_reclaimable(&existing, &host, probe) {
+            if !lease_is_reclaimable(&existing, &record.host, probe) {
                 return Err(ProjectLeaseError::Busy(Box::new(existing)));
             }
             if try_archive_stale_lease(layout, &path, &existing, record.lease_id)? {
@@ -144,40 +143,74 @@ impl ProjectWriteLease {
         })
     }
 
+    /// Reserve the normal writer record while already excluding contemporary
+    /// backends with the OS mount lock. Reuse the same proven-dead takeover
+    /// protocol but leave no heartbeat, since ownership depends on live process
+    /// identity. An interrupted sweep therefore follows normal stale recovery.
+    pub(crate) fn try_reserve_for_object_maintenance(
+        layout: &ProjectLayout,
+        project: ProjectId,
+    ) -> Result<Option<Self>, ProjectLeaseError> {
+        match Self::acquire_with_probe(
+            layout,
+            project,
+            current_host_name(),
+            &SystemProcessProbe,
+            None,
+        ) {
+            Ok(lease) => Ok(Some(lease)),
+            Err(ProjectLeaseError::Busy(_) | ProjectLeaseError::Contention { .. }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) fn verify_object_maintenance_owner(&self) -> Result<(), ProjectLeaseError> {
+        if self.creation_cleanup_identity.as_ref() == Some(&read_record(&self.path)?) {
+            Ok(())
+        } else {
+            Err(ProjectLeaseError::ProcessIdentity(
+                "project object maintenance writer owner changed".into(),
+            ))
+        }
+    }
+
     fn finish_acquire(
         path: PathBuf,
         record: ProjectWriteLeaseRecord,
-        heartbeat_interval: Duration,
+        heartbeat_interval: Option<Duration>,
     ) -> Result<Self, ProjectLeaseError> {
         let heartbeat_path = heartbeat_path(&path, record.lease_id);
-        if let Err(error) =
-            write_heartbeat_if_owner(&path, &heartbeat_path, &record, record.heartbeat_unix_ms)
-        {
-            remove_owner_if_matches(&path, &record);
-            return Err(error);
-        }
-
         let health_error = Arc::new(Mutex::new(None));
-        let heartbeat_worker = match LeaseHeartbeatWorker::spawn(
-            path.clone(),
-            heartbeat_path.clone(),
-            record.clone(),
-            heartbeat_interval,
-            Arc::clone(&health_error),
-        ) {
-            Ok(worker) => worker,
-            Err(error) => {
+        let heartbeat_worker = if let Some(interval) = heartbeat_interval {
+            if let Err(error) =
+                write_heartbeat_if_owner(&path, &heartbeat_path, &record, record.heartbeat_unix_ms)
+            {
                 remove_owner_if_matches(&path, &record);
-                let _ = fs::remove_file(&heartbeat_path);
-                return Err(ProjectLeaseError::HeartbeatWorker(error.to_string()));
+                return Err(error);
             }
+            match LeaseHeartbeatWorker::spawn(
+                path.clone(),
+                heartbeat_path.clone(),
+                record.clone(),
+                interval,
+                Arc::clone(&health_error),
+            ) {
+                Ok(worker) => Some(worker),
+                Err(error) => {
+                    remove_owner_if_matches(&path, &record);
+                    let _ = fs::remove_file(&heartbeat_path);
+                    return Err(ProjectLeaseError::HeartbeatWorker(error.to_string()));
+                }
+            }
+        } else {
+            None
         };
         let original_owner = record.clone();
         Ok(Self {
             path,
             heartbeat_path,
             record,
-            heartbeat_worker: Some(heartbeat_worker),
+            heartbeat_worker,
             health_error,
             cleanup_on_drop: true,
             creation_cleanup_identity: Some(original_owner),
@@ -517,12 +550,25 @@ fn try_archive_stale_lease(
     let claim_path = path.with_extension(format!("reclaim-{}", expected.lease_id.as_raw()));
     // Keep the coordination inode: unlinking it would let contenders lock different
     // files at the same path. The OS releases the lock even if recovery crashes.
-    let mut claim = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(&claim_path)?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut claim = options.open(&claim_path)?;
+    let claim_metadata = claim.metadata()?;
+    if !claim_metadata.is_file() {
+        return Err(std::io::Error::other("lease reclaim claim is not a file").into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if claim_metadata.nlink() != 1 {
+            return Err(std::io::Error::other("lease reclaim claim has multiple links").into());
+        }
+    }
     match claim.try_lock() {
         Ok(()) => {}
         Err(std::fs::TryLockError::WouldBlock) => return Ok(false),
@@ -1177,7 +1223,7 @@ mod tests {
             project,
             host.into(),
             probe,
-            Duration::from_secs(60),
+            Some(Duration::from_secs(60)),
         )
     }
 
@@ -1398,7 +1444,7 @@ mod tests {
             project,
             "host-a".into(),
             &probe,
-            Duration::from_secs(60),
+            Some(Duration::from_secs(60)),
         )
         .unwrap();
         let worker = lease.heartbeat_worker.as_ref().unwrap();
@@ -1475,7 +1521,7 @@ mod tests {
             project,
             "host-a".into(),
             &probe,
-            Duration::from_millis(10),
+            Some(Duration::from_millis(10)),
         )
         .unwrap();
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -1520,7 +1566,7 @@ mod tests {
             project,
             "host-a".into(),
             &probe,
-            Duration::from_millis(10),
+            Some(Duration::from_millis(10)),
         )
         .unwrap();
         let mut ids = SequenceIdGenerator::new(10_000);

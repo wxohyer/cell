@@ -16,6 +16,11 @@ const TEMPORARY_CREATE_ATTEMPTS: usize = 16;
 static PROCESS_NONCE: OnceLock<Result<u64, String>> = OnceLock::new();
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(1);
 
+#[path = "desktop_mount_lease.rs"]
+mod mount_lease;
+pub use mount_lease::DesktopExclusiveMount;
+use mount_lease::MountLease;
+
 #[derive(Clone, Debug)]
 struct Mount {
     root: PathBuf,
@@ -59,12 +64,11 @@ impl DesktopFsStorageBuilder {
             }
             mounts.insert(scheme, Mount { root, read_only });
         }
-        Ok(DesktopFsStorage {
-            mounts,
-            limits: self.limits,
-            process_nonce: process_nonce()?,
-            fail_next_replace: AtomicBool::new(false),
-        })
+        let project_lease = match mounts.get(&StorageScheme::Project) {
+            Some(mount) => MountLease::try_shared(&mount.root)?,
+            None => None,
+        };
+        DesktopFsStorage::from_mounts(mounts, self.limits, project_lease)
     }
 }
 
@@ -73,11 +77,32 @@ pub struct DesktopFsStorage {
     limits: StorageLimits,
     process_nonce: u64,
     fail_next_replace: AtomicBool,
+    _project_lease: Option<MountLease>,
 }
 
 impl DesktopFsStorage {
     pub fn builder() -> DesktopFsStorageBuilder {
         DesktopFsStorageBuilder::default()
+    }
+
+    /// Whether this project mount participates in native maintenance exclusion.
+    /// Other schemes and filesystems can still provide ordinary byte storage.
+    pub fn has_project_mount_lease(&self) -> bool {
+        self._project_lease.is_some()
+    }
+
+    fn from_mounts(
+        mounts: BTreeMap<StorageScheme, Mount>,
+        limits: StorageLimits,
+        project_lease: Option<MountLease>,
+    ) -> Result<Self, StorageError> {
+        Ok(Self {
+            mounts,
+            limits,
+            process_nonce: process_nonce()?,
+            fail_next_replace: AtomicBool::new(false),
+            _project_lease: project_lease,
+        })
     }
 
     pub fn inject_next_replace_failure(&self) {

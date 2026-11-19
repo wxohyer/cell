@@ -249,7 +249,10 @@ pub use import_graph::{
 #[cfg(not(target_arch = "wasm32"))]
 pub use lease::{ProjectLeaseError, ProjectLeaseId, ProjectWriteLease, ProjectWriteLeaseRecord};
 #[cfg(not(target_arch = "wasm32"))]
-pub use open::{DesktopProjectCommandError, DesktopProjectOpenError, DesktopProjectSession};
+pub use open::{
+    DesktopProjectCommandError, DesktopProjectOpenError, DesktopProjectSession,
+    finish_idle_project_object_collection,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use registry::DesktopProjectSessionRegistry;
 pub use remote_http::{

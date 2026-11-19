@@ -122,5 +122,8 @@ fn main() -> std::process::ExitCode {
         let _ = std::io::stderr().lock().flush();
         std::process::exit(i32::from(exit_code));
     }
+    drop(recipe_execution);
+    #[cfg(not(target_arch = "wasm32"))]
+    cell_project::finish_idle_project_object_collection();
     std::process::ExitCode::from(exit_code)
 }

@@ -1,3 +1,5 @@
+#[cfg(feature = "memory-first-authoring")]
+pub(crate) mod post_save_gc;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -18,6 +20,13 @@ use crate::{
     ProjectSessionPortError, ProjectSessionQueryPort, ProjectWriteLease,
     project_browser_snapshot_from_resource_state, project_explorer_snapshot_from_resource_state,
 };
+
+/// Finish eligible saved-project maintenance after this Host has released its
+/// project handles. A busy project remains eligible on its next writable open.
+pub fn finish_idle_project_object_collection() {
+    #[cfg(feature = "memory-first-authoring")]
+    post_save_gc::finish_idle();
+}
 
 pub struct DesktopProjectSession {
     root: PathBuf,
@@ -1673,6 +1682,7 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
             let mut resource = self.import_resource("apply prepared session save", false)?;
             let result = resource.complete_session_save(completed);
             if result.command.status == crate::ProjectCommandStatus::Applied {
+                resource.queue_saved_object_collection(&self.root);
                 self.external
                     .lock()
                     .map_err(|_| {
@@ -1821,6 +1831,7 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
             let mut resource = self.import_resource("save all session edits", false)?;
             let result = resource.complete_session_save(completed);
             if result.command.status == crate::ProjectCommandStatus::Applied {
+                resource.queue_saved_object_collection(&self.root);
                 self.external
                     .lock()
                     .map_err(|_| {
@@ -1950,6 +1961,7 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
             let mut resource = self.import_resource("save document session edits", false)?;
             let result = resource.complete_session_save(completed);
             if result.command.status == crate::ProjectCommandStatus::Applied {
+                resource.queue_saved_object_collection(&self.root);
                 self.external
                     .lock()
                     .map_err(|_| {
@@ -2768,6 +2780,11 @@ impl DesktopProjectSession {
         manifest.created_at = authority.state().catalog.created_at;
         manifest.updated_at = authority.state().catalog.updated_at;
         let canonical_root = workspace.layout().root().canonicalize()?;
+        // A previous process may have exited with an unfinished background pass.
+        #[cfg(feature = "memory-first-authoring")]
+        if access_mode == ProjectAccessMode::Writable && authority.revision().value() > 1 {
+            authority.queue_saved_object_collection(&canonical_root);
+        }
         let mut external = DesktopProjectWatcher::new(&canonical_root)?;
         external.initialize_from_publication(
             authority

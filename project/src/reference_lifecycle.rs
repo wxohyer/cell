@@ -593,3 +593,36 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         ))
     }
 }
+
+#[cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+impl ProjectResourceSession<cell_storage::DesktopFsStorage> {
+    pub(crate) fn queue_saved_object_collection(&self, root: &std::path::Path) {
+        let Some(runtime) = &self.reference else {
+            return;
+        };
+        if !runtime.head.head.supports_object_collection()
+            || self.access_mode != ProjectAccessMode::Writable
+        {
+            return;
+        }
+        let mount = match self.storage.project_mount_identity() {
+            Ok(Some(mount)) => mount,
+            Ok(None) => return,
+            Err(error) => {
+                eprintln!("Project object collection could not pin its mount: {error}");
+                return;
+            }
+        };
+        crate::open::post_save_gc::schedule(
+            root,
+            crate::open::post_save_gc::CollectionRequest {
+                project: runtime.project,
+                mount,
+                head: db::BlobId::for_bytes(&runtime.head.bytes),
+                generation: runtime.head.head.storage_generation,
+                limits: self.history.limits(),
+                adapters: self.domain_adapters.clone(),
+            },
+        );
+    }
+}

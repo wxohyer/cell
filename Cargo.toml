@@ -235,6 +235,21 @@ opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
 
+# Interactive debug opens run the same checked history and domain replay as a
+# release build. Optimize the crates doing that work while keeping debug symbols
+# and assertions available in the desktop editor.
+[profile.dev.package.cell_project]
+opt-level = 1
+
+[profile.dev.package.blueprint_editor]
+opt-level = 1
+
+[profile.dev.package.ui_editor]
+opt-level = 1
+
+[profile.dev.package.serde_json]
+opt-level = 2
+
 # Large imported textures are resized for Project Browser previews on a background task.
 [profile.dev.package.image]
 opt-level = 3

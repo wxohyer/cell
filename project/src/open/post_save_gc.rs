@@ -238,18 +238,27 @@ fn collect(root: &Path, request: &CollectionRequest, worker: &Worker) -> Result<
             }
             Err(error) => return Err(error.to_string()),
         };
-        let project = pollster::block_on(validate_reference_collection_source(
-            protected.storage(),
-            head,
-        ))
-        .map_err(|e| e.to_string())?;
-        if project != request.project {
-            return Err("project identity changed".into());
-        }
-        for batch in inventory.remove.chunks(BATCH_OBJECTS) {
-            protected
-                .remove_objects(batch.iter())
+        for directory in inventory.sweep_directories() {
+            let shards = pollster::block_on(directory.shards(protected.storage()))
                 .map_err(|e| e.to_string())?;
+            for shard in shards {
+                let candidates =
+                    pollster::block_on(directory.candidates(protected.storage(), &shard))
+                        .map_err(|e| e.to_string())?;
+                for batch in candidates.chunks(BATCH_OBJECTS) {
+                    let project = pollster::block_on(validate_reference_collection_source(
+                        protected.storage(),
+                        head,
+                    ))
+                    .map_err(|e| e.to_string())?;
+                    if project != request.project {
+                        return Err("project identity changed".into());
+                    }
+                    protected
+                        .remove_objects(batch.iter())
+                        .map_err(|e| e.to_string())?;
+                }
+            }
         }
         return Ok(());
     }

@@ -1,16 +1,15 @@
 use super::*;
 
-struct PhysicalFiles {
-    pages: BTreeMap<BlobId, StorageMetadata>,
-    segments: BTreeMap<BlobId, StorageMetadata>,
-}
+const INDEX_PAGES: &str = ".cell/pack-index";
+const SEGMENTS: &str = ".cell/segments";
+#[cfg(not(target_arch = "wasm32"))]
+const PUBLISH_PLANS: &str = ".cell/publish-plans";
 
-async fn scan_files<S: AsyncStorage>(
+async fn list_shards<S: AsyncStorage>(
     storage: &S,
     directory: &str,
-    b: &mut Budget,
-) -> Result<BTreeMap<BlobId, StorageMetadata>> {
-    let mut files = BTreeMap::new();
+) -> Result<BTreeSet<VirtualPath>> {
+    let mut shards = BTreeSet::new();
     for shard in list(storage, directory).await? {
         let prefix = shard.path.path().rsplit('/').next().unwrap_or_default();
         require(
@@ -21,51 +20,79 @@ async fn scan_files<S: AsyncStorage>(
                     .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)),
             "noncanonical packed directory shard",
         )?;
-        for file in list(storage, shard.path.path()).await? {
-            b.visit()?;
-            b.stage(192)?;
-            require(
-                files.len() < MAX_INVENTORY_OBJECTS,
-                "pack file inventory bound",
-            )?;
-            let digest = pack_store::collectible_path_digest(&file.path)
-                .ok_or_else(|| control(&file.path))?;
-            require(
-                !file.is_directory && file.len > 0,
-                "invalid packed physical file",
-            )?;
-            require(
-                files.insert(digest, file).is_none(),
-                "duplicate packed physical file",
-            )?;
-        }
+        require(
+            shards.insert(shard.path),
+            "duplicate packed directory shard",
+        )?;
     }
-    Ok(files)
+    Ok(shards)
 }
 
-impl PhysicalFiles {
-    async fn read<S: AsyncStorage>(
-        storage: &S,
-        index: &pack_store::Inventory,
-        b: &mut Budget,
-    ) -> Result<Self> {
-        let pages = scan_files(storage, ".cell/pack-index", b).await?;
-        let segments = scan_files(storage, ".cell/segments", b).await?;
-        for (&id, loc) in &index.entries {
-            let file = segments
-                .get(&loc.segment)
-                .ok_or_else(|| invalid(format!("missing segment for packed object {id}")))?;
-            require(
-                loc.end() <= file.len,
-                "packed object location exceeds segment",
-            )?;
-        }
+async fn scan_shard<S: AsyncStorage>(
+    storage: &S,
+    shard: &VirtualPath,
+    mut visit: impl FnMut(BlobId, VirtualPath),
+) -> Result<()> {
+    // Each canonical digest belongs to a single shard. A sorted shard is
+    // enough to detect duplicates from a backend without retaining all files.
+    let mut files = list(storage, shard.path()).await?;
+    files.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+    let mut previous = None;
+    for file in files {
+        let digest =
+            pack_store::collectible_path_digest(&file.path).ok_or_else(|| control(&file.path))?;
         require(
-            index.pages.iter().all(|id| pages.contains_key(id)),
-            "missing packed index page",
+            !file.is_directory && file.len > 0,
+            "invalid packed physical file",
         )?;
-        Ok(Self { pages, segments })
+        require(previous != Some(digest), "duplicate packed physical file")?;
+        previous = Some(digest);
+        visit(digest, file.path);
     }
+    Ok(())
+}
+
+async fn preflight<S: AsyncStorage>(storage: &S, directories: &[&str]) -> Result<()> {
+    for directory in directories {
+        for shard in list_shards(storage, directory).await? {
+            scan_shard(storage, &shard, |_, _| {}).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn verified_segment_lengths<S: AsyncStorage>(
+    storage: &S,
+    index: &pack_store::Inventory,
+    b: &mut Budget,
+) -> Result<BTreeMap<BlobId, u64>> {
+    use std::collections::btree_map::Entry;
+
+    // The index traversal already read and verified every selected page.
+    // Only segments selected by that index are needed for checking ranges
+    // and choosing which segments to repack.
+    let mut lengths = BTreeMap::new();
+    for location in index.entries.values() {
+        let length = match lengths.entry(location.segment) {
+            Entry::Occupied(slot) => *slot.get(),
+            Entry::Vacant(slot) => {
+                b.visit()?;
+                b.stage(64)?;
+                let path = pack_store::segment_path(location.segment)?;
+                let file = storage.metadata_async(&path).await.map_err(io)?;
+                require(
+                    file.path == path && !file.is_directory && file.len > 0,
+                    "invalid packed segment file",
+                )?;
+                *slot.insert(file.len)
+            }
+        };
+        require(
+            location.end() <= length,
+            "packed object location exceeds segment",
+        )?;
+    }
+    Ok(lengths)
 }
 
 fn classify(
@@ -148,7 +175,8 @@ pub(super) async fn report<S: AsyncStorage>(
 ) -> Result<ReferenceRetentionInventory> {
     let mut b = Budget::cold();
     let index = pack_store::inventory(storage, root(head)?, MAX_INVENTORY_OBJECTS, &mut b).await?;
-    PhysicalFiles::read(storage, &index, &mut b).await?;
+    verified_segment_lengths(storage, &index, &mut b).await?;
+    preflight(storage, &[INDEX_PAGES, SEGMENTS]).await?;
     let (report, _) = classify(head, head_digest, &index, obligations)?;
     Ok(report)
 }
@@ -157,7 +185,14 @@ pub(super) async fn report<S: AsyncStorage>(
 pub(crate) struct PackedCollection {
     source: BlobId,
     update: Option<(pack_store::PreparedPack, Vec<u8>)>,
-    pub remove: Vec<VirtualPath>,
+    live_segments: BTreeSet<BlobId>,
+    live_pages: BTreeSet<BlobId>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct PackedSweepDirectory<'a> {
+    directory: &'static str,
+    live: Option<&'a BTreeSet<BlobId>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -172,21 +207,12 @@ pub(crate) async fn plan_packed_collection<S: AsyncStorage>(
     let mut b = Budget::cold();
     let current = root(&head)?;
     let index = pack_store::inventory(storage, current, MAX_INVENTORY_OBJECTS, &mut b).await?;
-    let physical = PhysicalFiles::read(storage, &index, &mut b).await?;
+    let lengths = verified_segment_lengths(storage, &index, &mut b).await?;
     let (_, live) = classify(&head, expected_head, &index, obligations)?;
-    let lengths = physical
-        .segments
-        .iter()
-        .map(|(&id, meta)| (id, meta.len))
-        .collect();
     let (pack, live_segments, live_pages) = if head.storage_generation == 2 {
         // Preserve the exact initial HEAD while a retained creation receipt may
         // still need to acknowledge its original directory handoff.
-        let segments = index
-            .entries
-            .values()
-            .map(|location| location.segment)
-            .collect();
+        let segments = lengths.into_keys().collect();
         (None, segments, index.pages)
     } else {
         let (pack, segments, pages) =
@@ -194,19 +220,6 @@ pub(crate) async fn plan_packed_collection<S: AsyncStorage>(
                 .await?;
         ((current != pack.root).then_some(pack), segments, pages)
     };
-    let remove = physical
-        .pages
-        .into_iter()
-        .filter(|(id, _)| !live_pages.contains(id))
-        .chain(
-            physical
-                .segments
-                .into_iter()
-                .filter(|(id, _)| !live_segments.contains(id)),
-        )
-        .chain(scan_files(storage, ".cell/publish-plans", &mut b).await?)
-        .map(|(_, metadata)| metadata.path)
-        .collect();
     let update = if let Some(pack) = pack {
         head.pack_index = Some(pack.root);
         head.storage_generation = head
@@ -223,7 +236,8 @@ pub(crate) async fn plan_packed_collection<S: AsyncStorage>(
     Ok(PackedCollection {
         source: expected_head,
         update,
-        remove,
+        live_segments,
+        live_pages,
     })
 }
 
@@ -232,6 +246,10 @@ impl PackedCollection {
     /// Called with the native project mount exclusively held. If any write or
     /// readback fails, the caller must leave every source file intact.
     pub(crate) async fn publish<S: AsyncStorage>(&self, storage: &S) -> Result<BlobId> {
+        validate_reference_collection_source(storage, self.source).await?;
+        // A foreign path in any shard must stop the sweep before publication
+        // or deletion. Inventory one shard at a time while writers are excluded.
+        preflight(storage, &[INDEX_PAGES, SEGMENTS, PUBLISH_PLANS]).await?;
         validate_reference_collection_source(storage, self.source).await?;
         let Some((pack, bytes)) = &self.update else {
             return Ok(self.source);
@@ -250,6 +268,48 @@ impl PackedCollection {
         let digest = BlobId::for_bytes(bytes);
         validate_reference_collection_source(storage, digest).await?;
         Ok(digest)
+    }
+
+    pub(crate) fn sweep_directories(&self) -> [PackedSweepDirectory<'_>; 3] {
+        [
+            PackedSweepDirectory {
+                directory: INDEX_PAGES,
+                live: Some(&self.live_pages),
+            },
+            PackedSweepDirectory {
+                directory: SEGMENTS,
+                live: Some(&self.live_segments),
+            },
+            PackedSweepDirectory {
+                directory: PUBLISH_PLANS,
+                live: None,
+            },
+        ]
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PackedSweepDirectory<'_> {
+    pub(crate) async fn shards<S: AsyncStorage>(
+        &self,
+        storage: &S,
+    ) -> Result<BTreeSet<VirtualPath>> {
+        list_shards(storage, self.directory).await
+    }
+
+    pub(crate) async fn candidates<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        shard: &VirtualPath,
+    ) -> Result<Vec<VirtualPath>> {
+        let mut candidates = Vec::new();
+        scan_shard(storage, shard, |digest, path| {
+            if self.live.is_none_or(|live| !live.contains(&digest)) {
+                candidates.push(path);
+            }
+        })
+        .await?;
+        Ok(candidates)
     }
 }
 
@@ -280,20 +340,33 @@ mod tests {
             let plan = plan_packed_collection(&storage, &[], db::HistoryLimits::default(), source)
                 .await
                 .unwrap();
-            assert!(!plan.remove.is_empty());
             let (pack, _) = plan
                 .update
                 .as_ref()
                 .expect("sparse segment requires an index switch");
+            let mut remove = Vec::new();
+            for directory in plan.sweep_directories() {
+                for shard in directory.shards(&storage).await.unwrap() {
+                    remove.extend(directory.candidates(&storage, &shard).await.unwrap());
+                }
+            }
+            assert!(!remove.is_empty());
+            let foreign = path(".cell/publish-plans/ff/foreign").unwrap();
+            storage
+                .write_atomic(&foreign, b"foreign", &OperationContext::default())
+                .unwrap();
+            assert_eq!(
+                plan.publish(&storage).await.unwrap_err().code,
+                ProjectErrorCode::RecoveryRequired,
+            );
+            assert_eq!(ready_head(&storage, Some(source)).await.unwrap().1, source);
+            storage.remove(&foreign).unwrap();
+
             pack.persist(&storage, &mut b).await.unwrap();
             storage.inject_next_write_failure();
             assert!(plan.publish(&storage).await.is_err());
             assert_eq!(ready_head(&storage, Some(source)).await.unwrap().1, source);
-            assert!(
-                plan.remove
-                    .iter()
-                    .all(|path| storage.metadata(path).is_ok())
-            );
+            assert!(remove.iter().all(|path| storage.metadata(path).is_ok()));
             b.bind_pack(&head).unwrap();
             assert_eq!(
                 codec::read_raw(&storage, &retained, retained.project, Role::RawBody, &mut b)
@@ -305,7 +378,7 @@ mod tests {
             assert_ne!(source, final_digest);
             let (final_head, _) = ready_head(&storage, Some(final_digest)).await.unwrap();
             assert_eq!(head.root_view, final_head.root_view);
-            for path in plan.remove {
+            for path in remove {
                 storage.remove(&path).unwrap();
             }
             b.bind_pack(&final_head).unwrap();

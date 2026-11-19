@@ -1,0 +1,79 @@
+# 二次函数课件对照配方 v1
+
+配方为[工程格式 A/B 验收](packed-project-format-plan.md)重建两份独立的 `Reader.cell`。
+它来自[正式命令课件重建](parabola-command-rebuild-validation.md)和
+[课件回收验收](post-save-object-collection-validation.md)的实际命令收据。对照组 A 使用
+`f84f424be4de92306fbc0957eb0cf042e09fc0f9`，B 使用验收时固定的新格式候选。
+
+## 固定输入与比较点
+
+| 内容 | 固定标识或设置 |
+| --- | --- |
+| 配方文件 | `parabola-command-recipe-v1.jsonl.gz`，SHA-256 `0e8644294edba4565e2fd9320166d6f5481d10be2351613e85a6a5bc161c2c93` |
+| 最终课件意图 | `full-intents-05-delivery.json`，SHA-256 `6bf86617a43f37e93f280f4e4e4d994e928de2b79e1fbac0d7dd48bdc7cdfe46` |
+| 封存来源的精确 `Main.eui` | SHA-256 `346568339266e137db4bbe358fb03a085fd5dcad651e05a619d532bc4c68222c` |
+| 请求与资源 | 3,670 条正式已接受请求，其中 90 条无作者变化。逻辑作者游标最终为 3580。工程名、内置库和具体调用规范取自冻结请求。工程不依赖额外导入文件。 |
+| 选定的 Preserve Save | 200（UI 树）、443（Plot）、453（冷继续前锚点）、3580（最终）。发布修订依次为 2、3、4、5。 |
+| 继续作者工作前的进程边界 | 游标 453 先同步并重开完成 Preserve Save，再由新进程继续。游标 2873 同步后重开，继续尚未接受的节点构造。 |
+| 比较点后的恢复尾部 | 最终比较点执行 Undo、同步、Redo、同步，保留已发布修订 5、Saved 游标 3580，恢复到作者游标 3582。Undo 后 999/1 与脏状态，Redo 后 1000/0 与恢复到 Saved 内容。 |
+| 权限和资源预算 | 原生本机用户以正式 `Writable` Session 执行，冷核对使用 `ReadOnly`。Provider 使用其默认权限、历史保留、工作与冷恢复预算。 |
+
+历史作者在 453 遇到签名来源测量拒绝、在 2873 遇到 `NeedsCold`。两份拒绝均有原始收据，
+没有产生接受游标或 Diff。本配方在相同的已同步前缀显式重开，每条已接受的请求只分派一次。
+回放遇到新的拒绝或回执不明即停止，保留原请求与全部已取得的结果。
+
+## 生成和执行
+
+工具为[配方冻结与回放](../../scripts/packed_course_recipe.py)和
+[公开 Project Session 客户端](../../scripts/packed_course_session.rs)。它们是本机验收工具。
+记录文件内的旧回执和完整正文只作只读核对。项目先由对应版本 `cell_editor_cli project create`
+创建，再通过同版本产品公开的 Project Session Command/Save 路径逐条执行。回执里的 Asset、
+控件、图、节点、Pin 及其它领域身份逐项绑定，后续请求携带已确认的完整引用。
+新增多条记录时，Diff 的中间定位步骤可随生成 ID 的排序变化。本工具先从原完整 Diff 重组
+邻接关系，核对前后记录内容、图节点顺序及连接。协议比较保留 UI 子级顺序和未受影响的
+既有邻居。
+
+从工作区根目录执行以下冻结步骤。两个产品版本使用同一个输出文件。
+
+```sh
+qa=/Volumes/App/codex/cell-packed-rollout/recipe
+source=/Volumes/App/codex/cell-postsave-gc-20261119/real-parabola/candidate/new-course-gc01
+intent=/Volumes/App/codex/cell-parabola-initial-20261106/inputs/full-intents-05-delivery.json
+python3 scripts/packed_course_recipe.py freeze "$source" "$intent" "$qa/parabola-command-recipe-v1.jsonl.gz"
+```
+
+各自构建 `cargo build --locked --offline --target-dir "$target" -p cell_editor_cli --message-format=json`，
+将 `$target` 设在本机生成物目录，保存 Cargo 产物、锁文件与 CLI 二进制摘要。用相同构建
+返回的 `.rlib` 链接 QA 客户端。两个重建的
+目标目录都必须尚未创建。以下用对应版本命名的命令文件和产物记录示例。
+
+```sh
+python3 scripts/packed_course_recipe.py build "$qa/A-cargo.jsonl" "$qa/A-session"
+python3 scripts/packed_course_recipe.py replay "$qa/parabola-command-recipe-v1.jsonl.gz" \
+  "$qa/A-cell_editor_cli" "$qa/A-session" "$qa/A" \
+  0e8644294edba4565e2fd9320166d6f5481d10be2351613e85a6a5bc161c2c93
+```
+
+用 `reference` 子命令只读打开从归档解出的独立副本，核对精确保存正文、最新恢复正文和主入口身份。
+运行收据保存在同一个本机目录。若重放完整，逐步收据还会提供所有正式命令、Save、同步、
+每步历史和终态冷开的证据。关闭收据分别记录释放会话和等待原生维护的时间。回放累计用时与
+普通打开性能分开统计。运行时交互和可见性仍需
+按[实施计划](packed-project-format-plan.md)使用实际应用和可独立验证的运行包验收。
+
+## 2026-11-19 归档复核
+
+在分离工作树以 Rust 1.99.0、`--locked --offline` 构建 `f84f424be` 的 CLI，Cargo 用时
+3 分 54 秒。冻结的 CLI SHA-256 为 `a75eb180f2d08d4bcc7c5a90ecec8733040e0b2761a58209af883c4ab4726695`。
+独立进程只读打开归档的解包副本，确认 `Main.eui` 的精确 Saved 和最新 Author 字节摘要均为
+`346568339266e137db4bbe358fb03a085fd5dcad651e05a619d532bc4c68222c`。主入口指向该资产，
+无外部资产引用。发布修订为 5，作者游标为 3582，正文修订为 3578，Undo/Redo 为 1000/0。
+归档和解包 HEAD 的摘要在核对前后相同。原始返回保存在本机任务目录下
+`frozen-reference/frozen-reference.json`，构建及摘要记录为 `A-source.txt`、`A-build.sha256`。
+内容寻址核对确认 checkpoint 覆盖 3674，之后连续提交 3675 的 Undo 与 3676 的 Redo。
+逐项比对 Saved、Undo 和 Redo 的双栈顺序、命令 ID、标签及游标，均与冻结轨迹一致。
+独立物理核对见 `frozen-reference/wal-tail.json` 和 `frozen-reference/history.json`。
+
+首次 A 回放完成 200 的 Preserve Save，正式接受第 237 个游标推进。核对器原先把
+同一函数入口／返回节点的不同 Diff 插入步骤当作作者顺序差异。改为重组邻接链后，封存的
+3,670 条收据和首次 A 的 238 条实收据全部复核通过。保留 `A` 的首跑收据，另从空工程启动
+`A2`，两次使用相同的冻结配方及旧可执行文件。

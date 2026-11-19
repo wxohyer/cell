@@ -4,6 +4,8 @@
 //! Raw mutation is confined to this test's fresh, released-writer Fs fixture.
 #![cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 
+mod packed_fixture;
+
 use blueprint_editor::*;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::*;
@@ -14,7 +16,6 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Write,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -48,13 +49,11 @@ fn reference(value: &Value, role: &str, project: db::ProjectId) -> Ref {
     assert!(r.length > 0 && r.length <= CAP);
     r
 }
-fn object_path(root: &Path, digest: db::BlobId) -> PathBuf {
-    let hex = digest.hex();
-    root.join(".cell/objects").join(&hex[..2]).join(hex)
-}
 fn read_object(root: &Path, r: Ref) -> Object {
-    let physical = fs::read(object_path(root, r.digest)).unwrap();
-    let bytes = db::publication_object_codec::decode(physical, r.digest, CAP).unwrap();
+    let bytes = packed_fixture::read(root, r.project, r.digest, r.length);
+    decode_object(r, bytes)
+}
+fn decode_object(r: Ref, bytes: Vec<u8>) -> Object {
     assert_eq!(bytes.len() as u64, r.length);
     assert_eq!(db::BlobId::for_bytes(&bytes), r.digest);
     let value = cell_project::inspect_packed_object_for_test(&bytes).unwrap();
@@ -161,27 +160,18 @@ fn wrong_revision_owner(
     );
     bytes
 }
-fn write_variant(root: &Path, old: &Object, bytes: Vec<u8>, journal: &mut Vec<Value>) -> Object {
+fn write_variant(
+    records: &mut packed_fixture::Records,
+    old: &Object,
+    bytes: Vec<u8>,
+    journal: &mut Vec<Value>,
+) -> Object {
     assert_eq!(bytes.len(), old.bytes.len());
     let mut r = old.reference.clone();
     r.digest = db::BlobId::for_bytes(&bytes);
     assert_ne!(r.digest, old.reference.digest);
-    let path = object_path(root, r.digest);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    // New immutable address only. Never overwrite original CAS objects.
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-    {
-        Ok(mut file) => file.write_all(&bytes).unwrap(),
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            assert_eq!(fs::read(&path).unwrap(), bytes);
-        }
-        Err(error) => panic!("new task-owned CAS object: {error}"),
-    }
-    let readback = read_object(root, r.clone());
-    assert_eq!(readback.bytes, bytes);
+    packed_fixture::add(records, r.digest, &bytes);
+    let readback = decode_object(r.clone(), bytes);
     journal.push(
         json!({"before":old.reference,"after":r,"same_logical_length":true,
         "same_role_version_project":true,"original_field_order_preserved":true}),
@@ -256,16 +246,11 @@ fn verify_reachable_bytes(root: &Path, head: &[u8], project: db::ProjectId) -> u
         assert_eq!(r.version, 1);
         assert!(r.length > 0 && r.length <= CAP);
         // Check every edge's full identity even when a digest was visited.
-        let bytes = db::publication_object_codec::decode(
-            fs::read(object_path(root, r.digest)).unwrap(),
-            r.digest,
-            CAP,
-        )
-        .unwrap();
+        let bytes = packed_fixture::read(root, r.project, r.digest, r.length);
         assert_eq!(bytes.len() as u64, r.length);
         assert_eq!(db::BlobId::for_bytes(&bytes), r.digest);
         if r.role != "raw_body" {
-            let object = read_object(root, r.clone());
+            let object = decode_object(r.clone(), bytes);
             if seen.insert(r.digest) {
                 visit_refs(&object.value["payload"], &mut queue);
             }
@@ -292,7 +277,13 @@ fn snapshot_files(root: &Path) -> BTreeMap<PathBuf, db::BlobId> {
         }
     }
     let mut files = BTreeMap::new();
-    collect(root, &mut files);
+    for directory in ["segments", "pack-index", "publish-plans", "creation-plans"] {
+        let path = root.join(".cell").join(directory);
+        if path.is_dir() {
+            collect(&path, &mut files);
+        }
+    }
+    assert!(!files.is_empty());
     files
 }
 
@@ -423,6 +414,7 @@ fn cold_open_rejects_hash_valid_scoped_save_diff_with_foreign_owner() {
             ProjectLifecycleOutcome::Created(session) => session,
             _ => panic!("formal Pair creation failed; no fallback fixture"),
         };
+        let _read_generation = packed_fixture::pin(&root);
         let project = session.manifest().project_id;
         let catalog = session.current_catalog().unwrap();
         let owner = |path: &str| {
@@ -511,16 +503,17 @@ fn cold_open_rejects_hash_valid_scoped_save_diff_with_foreign_owner() {
         );
         let wrong_diff = wrong_revision_owner(&diff, &saved.command.diff.changes, a, b);
 
-        let original_files = snapshot_files(&root.join(".cell/objects"));
+        let original_files = snapshot_files(&root);
         let original_bootstrap = fs::read(root.join("project.json")).unwrap();
         let original_closure = verify_reachable_bytes(&root, &original_head, project);
         fs::write(directory.join("original-head.json"), &original_head).unwrap();
         fs::write(directory.join("original-state-root.bin"), &state.bytes).unwrap();
         fs::write(directory.join("original-save-actual-diff.bin"), &diff.bytes).unwrap();
         let mut journal = Vec::new();
-        let changed_diff = write_variant(&root, &diff, wrong_diff, &mut journal);
+        let mut variants = packed_fixture::Records::new();
+        let changed_diff = write_variant(&mut variants, &diff, wrong_diff, &mut journal);
         let mut child = write_variant(
-            &root,
+            &mut variants,
             &terminal,
             relink_bytes(&terminal.bytes, &diff.reference, &changed_diff.reference),
             &mut journal,
@@ -528,7 +521,7 @@ fn cold_open_rejects_hash_valid_scoped_save_diff_with_foreign_owner() {
         let mut old_child = terminal.reference.clone();
         for parent in path.iter().rev() {
             let next = write_variant(
-                &root,
+                &mut variants,
                 parent,
                 relink_bytes(&parent.bytes, &old_child, &child.reference),
                 &mut journal,
@@ -537,7 +530,7 @@ fn cold_open_rejects_hash_valid_scoped_save_diff_with_foreign_owner() {
             child = next;
         }
         let changed_state = write_variant(
-            &root,
+            &mut variants,
             &state,
             relink_bytes(&state.bytes, &old_child, &child.reference),
             &mut journal,
@@ -551,7 +544,7 @@ fn cold_open_rejects_hash_valid_scoped_save_diff_with_foreign_owner() {
             }
         }
         let changed_checkpoint = write_variant(
-            &root,
+            &mut variants,
             &checkpoint,
             relink_bytes(
                 &checkpoint.bytes,
@@ -565,6 +558,7 @@ fn cold_open_rejects_hash_valid_scoped_save_diff_with_foreign_owner() {
             &checkpoint.reference,
             &changed_checkpoint.reference,
         );
+        let wrong_head = packed_fixture::select(&root, &original_head, wrong_head, &variants);
         let wrong_closure = verify_reachable_bytes(&root, &wrong_head, project);
         // All original bodies, canonical source bindings, proof witnesses and
         // unrelated metadata are byte-identical. Only new addresses were added.
@@ -579,10 +573,9 @@ fn cold_open_rejects_hash_valid_scoped_save_diff_with_foreign_owner() {
         fs::write(directory.join("mutation-evidence.json"), serde_json::to_vec_pretty(&json!({
             "project":project,"save_cid":save_cid,"wrong_owner_before":a,"wrong_owner_after":b,
             "original_closure_objects":original_closure,"mutated_closure_objects":wrong_closure,
-            "all_original_cas_files_unchanged":true,"mutated_objects":journal,
+            "all_original_pack_files_unchanged":true,"mutated_objects":journal,
             "note":"raw fixed-length span mutations; no Value-based object rewriting; existing save_proof untouched"
         })).unwrap()).unwrap();
-        fs::write(&head_path, &wrong_head).unwrap();
         let store = provider(&directory);
         let result = store
             .open_project(locator.clone(), ProjectAccessMode::Writable)
@@ -723,16 +716,11 @@ fn verify_later_reachable_bytes(root: &Path, head: &[u8], project: db::ProjectId
         assert_eq!(r.project, project);
         assert_eq!(r.version, 1);
         assert!(r.length > 0 && r.length <= CAP);
-        let bytes = db::publication_object_codec::decode(
-            fs::read(object_path(root, r.digest)).unwrap(),
-            r.digest,
-            CAP,
-        )
-        .unwrap();
+        let bytes = packed_fixture::read(root, r.project, r.digest, r.length);
         assert_eq!(bytes.len() as u64, r.length);
         assert_eq!(db::BlobId::for_bytes(&bytes), r.digest);
         if r.role != "raw_body" {
-            let object = read_object(root, r.clone());
+            let object = decode_object(r.clone(), bytes);
             if seen.insert(r.digest) {
                 visit_refs(&object.value["payload"], &mut queue);
             }
@@ -771,6 +759,7 @@ fn later_ordinary_checkpoint_rejects_rebound_save_diff_with_original_proof_uncha
             ProjectLifecycleOutcome::Created(session) => session,
             _ => panic!("formal later-CP Pair creation failed; no fallback"),
         };
+        let _read_generation = packed_fixture::pin(&root);
         let project = session.manifest().project_id;
         let catalog = session.current_catalog().unwrap();
         let owner = |path: &str| {
@@ -837,11 +826,20 @@ fn later_ordinary_checkpoint_rejects_rebound_save_diff_with_original_proof_uncha
                 project,
             ),
         );
-        let proof_physical = fs::read(object_path(&root, proof_ref.digest)).unwrap();
-        let proof_state_physical =
-            fs::read(object_path(&root, proof_state.reference.digest)).unwrap();
-        let proof_terminal_physical =
-            fs::read(object_path(&root, proof_terminal.reference.digest)).unwrap();
+        let proof_physical =
+            packed_fixture::read(&root, project, proof_ref.digest, proof_ref.length);
+        let proof_state_physical = packed_fixture::read(
+            &root,
+            project,
+            proof_state.reference.digest,
+            proof_state.reference.length,
+        );
+        let proof_terminal_physical = packed_fixture::read(
+            &root,
+            project,
+            proof_terminal.reference.digest,
+            proof_terminal.reference.length,
+        );
 
         // Public ordinary recovery only. No second Save/private checkpoint
         // helper/custom threshold. Flush each move to avoid pending backpressure;
@@ -965,7 +963,7 @@ fn later_ordinary_checkpoint_rejects_rebound_save_diff_with_original_proof_uncha
         assert_eq!(terminal.value["payload"]["outcome"]["kind"], "publication");
         assert_eq!(terminal.value["payload"]["command_id"], json!(save_cid));
         let wrong_diff = wrong_revision_owner(&diff, &saved.command.diff.changes, a, b);
-        let original_files = snapshot_files(&root.join(".cell/objects"));
+        let original_files = snapshot_files(&root);
         let original_bootstrap = fs::read(root.join("project.json")).unwrap();
         let original_closure = verify_later_reachable_bytes(&root, &original_head, project);
         fs::write(directory.join("original-head.json"), &original_head).unwrap();
@@ -986,9 +984,10 @@ fn later_ordinary_checkpoint_rejects_rebound_save_diff_with_original_proof_uncha
         )
         .unwrap();
         let mut journal = Vec::new();
-        let changed_diff = write_variant(&root, &diff, wrong_diff, &mut journal);
+        let mut variants = packed_fixture::Records::new();
+        let changed_diff = write_variant(&mut variants, &diff, wrong_diff, &mut journal);
         let mut child = write_variant(
-            &root,
+            &mut variants,
             &terminal,
             relink_bytes(&terminal.bytes, &diff.reference, &changed_diff.reference),
             &mut journal,
@@ -996,7 +995,7 @@ fn later_ordinary_checkpoint_rejects_rebound_save_diff_with_original_proof_uncha
         let mut old_child = terminal.reference.clone();
         for parent in path.iter().rev() {
             let next = write_variant(
-                &root,
+                &mut variants,
                 parent,
                 relink_bytes(&parent.bytes, &old_child, &child.reference),
                 &mut journal,
@@ -1005,7 +1004,7 @@ fn later_ordinary_checkpoint_rejects_rebound_save_diff_with_original_proof_uncha
             child = next;
         }
         let changed_state = write_variant(
-            &root,
+            &mut variants,
             &state,
             relink_bytes(&state.bytes, &old_child, &child.reference),
             &mut journal,
@@ -1016,7 +1015,7 @@ fn later_ordinary_checkpoint_rejects_rebound_save_diff_with_original_proof_uncha
             }
         }
         let changed_checkpoint = write_variant(
-            &root,
+            &mut variants,
             &checkpoint,
             relink_bytes(
                 &checkpoint.bytes,
@@ -1038,17 +1037,28 @@ fn later_ordinary_checkpoint_rejects_rebound_save_diff_with_original_proof_uncha
             &checkpoint.reference,
             &changed_checkpoint.reference,
         );
+        let wrong_head = packed_fixture::select(&root, &original_head, wrong_head, &variants);
         let wrong_closure = verify_later_reachable_bytes(&root, &wrong_head, project);
         assert_eq!(
-            fs::read(object_path(&root, proof_ref.digest)).unwrap(),
+            packed_fixture::read(&root, project, proof_ref.digest, proof_ref.length),
             proof_physical
         );
         assert_eq!(
-            fs::read(object_path(&root, proof_state.reference.digest)).unwrap(),
+            packed_fixture::read(
+                &root,
+                project,
+                proof_state.reference.digest,
+                proof_state.reference.length
+            ),
             proof_state_physical
         );
         assert_eq!(
-            fs::read(object_path(&root, proof_terminal.reference.digest)).unwrap(),
+            packed_fixture::read(
+                &root,
+                project,
+                proof_terminal.reference.digest,
+                proof_terminal.reference.length
+            ),
             proof_terminal_physical
         );
         assert_eq!(read_object(&root, proof_ref.clone()).bytes, proof.bytes);
@@ -1064,12 +1074,11 @@ fn later_ordinary_checkpoint_rejects_rebound_save_diff_with_original_proof_uncha
             "project":project,"save_cid":save_cid,"actual_public_move_flush_count":actual_moves,
             "save_proof_sequence":proof_sequence,"ordinary_checkpoint_covered_sequence":covered,
             "save_proof":proof_ref,"proof_state":proof_state.reference,"proof_terminal":proof_terminal.reference,
-            "proof_frame_state_terminal_physical_bytes_unchanged":true,"original_cas_files_unchanged":true,
+            "proof_frame_state_terminal_physical_bytes_unchanged":true,"original_pack_files_unchanged":true,
             "original_closure_objects":original_closure,"mutated_closure_objects":wrong_closure,
             "mutated_current_results_objects":journal,"wrong_owner_before":a,"wrong_owner_after":b,
             "note":"public ordinary recovery after exactly one Save; original proof closure untouched; fixed-length spans"
         })).unwrap()).unwrap();
-        fs::write(&head_path, &wrong_head).unwrap();
         let store = provider(&directory);
         let error = match store
             .open_project(locator.clone(), ProjectAccessMode::Writable)

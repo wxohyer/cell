@@ -2,6 +2,8 @@
 //! Initial connected/routed seeds are explicit trusted templates. Child recovery
 //! uses a true new PID; this does not claim an empty OS disk cache.
 #![cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+mod packed_fixture;
+
 use blueprint_editor::*;
 use cell_id::{IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
 use cell_project::*;
@@ -336,10 +338,9 @@ async fn create(
             PROFILE.into(),
         ))
         .await;
-    let s = match result.outcome {
-        ProjectLifecycleOutcome::Created(s) => s,
-        _ => panic!("formal current-format creation failed"),
-    };
+    let s = result
+        .into_session()
+        .expect("formal current-format creation failed");
     let a = *s.current_catalog().unwrap().assets.keys().next().unwrap();
     (p, s, a)
 }
@@ -532,9 +533,8 @@ fn property_birth_native_child() {
 }
 
 // Hash-valid cold negative: change only one birth cursor, then readdress the
-// Delta and its ancestor reference chain without reserializing their JSON.
-// Reference-format CAS stores raw envelope bytes; its length and digest both
-// describe those bytes, not publication_object_codec's compressed representation.
+// Delta and its ancestor reference chain without reserializing their wire bytes.
+// The selected pack index authenticates each complete envelope by length and digest.
 // The failure must be semantic replay/cause/endpoint validation.
 #[derive(Clone, serde::Deserialize)]
 struct CasRef {
@@ -543,10 +543,6 @@ struct CasRef {
     project: db::ProjectId,
     digest: db::BlobId,
     length: u64,
-}
-fn cas_path(root: &Path, digest: db::BlobId) -> PathBuf {
-    let hex = digest.hex();
-    root.join(".cell/objects").join(&hex[..2]).join(hex)
 }
 fn refs(value: &serde_json::Value, out: &mut Vec<CasRef>) {
     match value {
@@ -590,10 +586,7 @@ fn replace_raw(bytes: &[u8], old: &[u8], new: &[u8], exact: Option<usize>) -> Ve
     result
 }
 fn read_cas(root: &Path, r: &CasRef) -> Vec<u8> {
-    let path = cas_path(root, r.digest);
-    let bytes =
-        db::publication_object_codec::decode(std::fs::read(path).unwrap(), r.digest, 64 << 20)
-            .unwrap();
+    let bytes = packed_fixture::read(root, r.project, r.digest, r.length);
     assert_eq!(bytes.len() as u64, r.length);
     assert_eq!(db::BlobId::for_bytes(&bytes), r.digest);
     bytes
@@ -640,6 +633,7 @@ fn recas(
     root: &Path,
     r: &CasRef,
     memo: &mut BTreeMap<db::BlobId, CasRef>,
+    variants: &mut packed_fixture::Records,
     changed: &mut usize,
     journal: &mut Vec<serde_json::Value>,
     depth: usize,
@@ -685,7 +679,7 @@ fn recas(
             unique.entry(child.digest).or_insert(child);
         }
         for child in unique.values() {
-            let next = recas(root, child, memo, changed, journal, depth + 1);
+            let next = recas(root, child, memo, variants, changed, journal, depth + 1);
             if next.digest != child.digest {
                 bytes = readdress(&bytes, child, &next);
             }
@@ -696,21 +690,8 @@ fn recas(
     next.length = bytes.len() as u64;
     assert_eq!(next.length, r.length);
     if next.digest != r.digest {
-        let path = cas_path(root, next.digest);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        if path.exists() {
-            assert_eq!(read_cas(root, &next), bytes);
-        } else {
-            use std::io::Write;
-            let mut file = std::fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&path)
-                .unwrap();
-            file.write_all(&bytes).unwrap();
-        }
-        assert_eq!(read_cas(root, &next), bytes);
-        journal.push(serde_json::json!({"role":r.role,"old":r.digest,"new":next.digest,"version":r.version,"length":next.length,"stored_length":std::fs::metadata(&path).unwrap().len(),"hash_valid":true}));
+        packed_fixture::add(variants, next.digest, &bytes);
+        journal.push(serde_json::json!({"role":r.role,"old":r.digest,"new":next.digest,"version":r.version,"length":next.length,"hash_valid":true}));
     }
     memo.insert(r.digest, next.clone());
     next
@@ -723,18 +704,29 @@ fn property_birth_single_cas_rehash_still_rejects_cold_replay() {
     let directory = PathBuf::from(ROOT).join(format!("cas-negative-{id}"));
     std::fs::create_dir(&directory).unwrap();
     pollster::block_on(parent(&directory, false));
+    finish_idle_project_object_collection();
     let project_root = directory.join("birth.cell");
+    let _read_generation = packed_fixture::pin(&project_root);
     let head_path = project_root.join(".cell/HEAD.json");
     let original_head = std::fs::read(&head_path).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&original_head).unwrap();
     let mut roots = Vec::new();
     refs(&value, &mut roots);
     let mut memo = BTreeMap::new();
+    let mut variants = packed_fixture::Records::new();
     let mut changed = 0;
     let mut journal = Vec::new();
     let mut head = original_head.clone();
     for r in roots {
-        let next = recas(&project_root, &r, &mut memo, &mut changed, &mut journal, 0);
+        let next = recas(
+            &project_root,
+            &r,
+            &mut memo,
+            &mut variants,
+            &mut changed,
+            &mut journal,
+            0,
+        );
         if next.digest != r.digest {
             head = readdress(&head, &r, &next);
         }
@@ -752,6 +744,7 @@ fn property_birth_single_cas_rehash_still_rejects_cold_replay() {
     }
     assert_eq!(changed, 1);
     assert!(journal.iter().any(|r| r["role"] == "delta"));
+    let head = packed_fixture::select(&project_root, &original_head, head, &variants);
     let mut audited = BTreeMap::new();
     let mut rewritten_roots = Vec::new();
     refs(
@@ -763,7 +756,9 @@ fn property_birth_single_cas_rehash_still_rejects_cold_replay() {
     }
     assert!(journal.iter().all(|entry| {
         let digest = serde_json::from_value::<db::BlobId>(entry["new"].clone()).unwrap();
-        audited.contains_key(&digest) && entry["length"] == entry["stored_length"]
+        audited
+            .get(&digest)
+            .is_some_and(|reference| entry["length"] == reference.length)
     }));
     std::fs::write(directory.join("original-HEAD.json"), original_head).unwrap();
     std::fs::write(
@@ -771,7 +766,6 @@ fn property_birth_single_cas_rehash_still_rejects_cold_replay() {
         serde_json::to_vec_pretty(&journal).unwrap(),
     )
     .unwrap();
-    std::fs::write(&head_path, &head).unwrap();
     let p = provider(&directory, false);
     let result = pollster::block_on(p.open_project(
         ProjectLocator::DesktopPath(project_root),
@@ -786,8 +780,9 @@ fn property_birth_single_cas_rehash_still_rejects_cold_replay() {
     println!("PROPERTY_BIRTH_CAS_REJECTION {text}");
     assert!(
         !text.contains("hash mismatch")
-            && !text.contains("CAS logical length")
-            && !text.contains("CAS original byte identity"),
+            && !text.contains("packed object logical length")
+            && !text.contains("packed object original byte identity")
+            && !text.contains("object digest missing from HEAD pack index"),
         "negative must pass byte/CAS identity and reach semantic validation"
     );
     assert!(

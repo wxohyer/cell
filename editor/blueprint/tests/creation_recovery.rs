@@ -3,7 +3,7 @@
 use blueprint_editor::{BlueprintCreationTemplate, BlueprintProjectAdapter, decode_program};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::*;
-use cell_storage::OperationContext;
+use cell_storage::{DesktopFsStorage, OperationContext, StorageScheme};
 use std::{
     collections::BTreeMap,
     os::unix::fs::PermissionsExt,
@@ -60,7 +60,7 @@ impl ProjectCreationTemplate for CountedTemplate {
         Ok(bytes)
     }
 }
-fn objects(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+fn packed_files(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
@@ -74,9 +74,11 @@ fn objects(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
             }
         }
     }
-    let base = root.join(".cell/objects");
+    let base = root.join(".cell");
     let mut out = BTreeMap::new();
-    walk(&base, &base, &mut out);
+    for kind in ["segments", "pack-index", "creation-plans"] {
+        walk(&base, &base.join(kind), &mut out);
+    }
     assert!(!out.is_empty());
     out
 }
@@ -196,7 +198,7 @@ async fn fault_fixture() -> Fixture {
         db::BlobId::for_bytes(&head),
         context.publication().final_head()
     );
-    let cas = objects(&retained);
+    let cas = packed_files(&retained);
     let generated = template.generated.lock().unwrap().clone();
     assert_eq!(generated.len(), 2);
     // 此处导出的真实 context 与原 CAS 可由独立验收读取。
@@ -207,26 +209,21 @@ async fn fault_fixture() -> Fixture {
     .unwrap();
     println!("genuine creation context case={}", case.display());
 
-    // 校验所有真实 CAS 对象；原 plan 是已经持久化的对象，不从 hint 重造。
-    for (relative, encoded) in &cas {
-        let digest: db::BlobId =
-            format!("blob:{}", relative.file_name().unwrap().to_str().unwrap())
-                .parse()
-                .unwrap();
-        let decoded =
-            db::publication_object_codec::decode(encoded.clone(), digest, 64 << 20).unwrap();
-        assert_eq!(db::BlobId::for_bytes(&decoded), digest);
-    }
-    let plan_hex = context.publication().plan().hex();
-    let plan_path = PathBuf::from(&plan_hex[..2]).join(&plan_hex);
-    let plan_bytes = db::publication_object_codec::decode(
-        cas[&plan_path].clone(),
-        context.publication().plan(),
-        64 << 20,
-    )
-    .unwrap();
-    let envelope: serde_json::Value =
-        cell_project::inspect_packed_object_for_test(&plan_bytes).unwrap();
+    // Read the source receipt from its separately stored creation address.
+    // Resolve its promised StateRoot through the selected physical pack index.
+    let selected: serde_json::Value = serde_json::from_slice(&head).unwrap();
+    let index: db::BlobId = serde_json::from_value(selected["pack_index"].clone()).unwrap();
+    let artifact_path = |kind: &str, id: db::BlobId| {
+        let hex = id.hex();
+        PathBuf::from(kind).join(&hex[..2]).join(hex)
+    };
+    let index_bytes = &cas[&artifact_path("pack-index", index)];
+    assert!(index_bytes.starts_with(b"CPI1"));
+    assert_eq!(db::BlobId::for_bytes(index_bytes), index);
+    let plan_digest = context.publication().plan();
+    let plan_bytes = &cas[&artifact_path("creation-plans", plan_digest)];
+    assert_eq!(db::BlobId::for_bytes(plan_bytes), plan_digest);
+    let envelope = cell_project::inspect_packed_object_for_test(plan_bytes).unwrap();
     assert_eq!(
         envelope["project"],
         serde_json::json!(context.publication().project())
@@ -246,7 +243,28 @@ async fn fault_fixture() -> Fixture {
         serde_json::from_value::<Vec<u8>>(plan["final_head"].clone()).unwrap(),
         head
     );
-    assert!(!plan["roots"].as_array().unwrap().is_empty());
+    let roots = plan["roots"].as_array().unwrap();
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0]["role"], "state_root");
+    let storage = DesktopFsStorage::builder()
+        .mount_read_only(StorageScheme::Project, &retained)
+        .build()
+        .unwrap();
+    for reference in [
+        &selected["root_view"]["published_commit"],
+        &selected["root_view"]["checkpoint"],
+        &roots[0],
+    ] {
+        let digest = serde_json::from_value(reference["digest"].clone()).unwrap();
+        let length = reference["length"].as_u64().unwrap();
+        let bytes =
+            read_packed_object_for_test(&storage, context.publication().project(), digest, length)
+                .await
+                .unwrap();
+        let value = cell_project::inspect_packed_object_for_test(&bytes).unwrap();
+        assert_eq!(value["role"], reference["role"]);
+        assert_eq!(value["project"], reference["project"]);
+    }
     Fixture {
         case,
         target,
@@ -289,7 +307,7 @@ fn original_blueprint_pair_recovers_without_factory_replay_or_identity_change() 
         );
         let catalog = verify(&session, &generated).await;
         assert_eq!(std::fs::read(target.join(".cell/HEAD.json")).unwrap(), head);
-        assert_eq!(objects(&target), cas);
+        assert_eq!(packed_files(&target), cas);
         assert_eq!(template.generated.lock().unwrap().len(), 2);
         drop(session);
         drop(original);
@@ -317,7 +335,7 @@ fn original_blueprint_pair_recovers_without_factory_replay_or_identity_change() 
             .unwrap();
         assert_eq!(verify(&reopened, &generated).await, catalog);
         assert_eq!(std::fs::read(target.join(".cell/HEAD.json")).unwrap(), head);
-        assert_eq!(objects(&target), cas);
+        assert_eq!(packed_files(&target), cas);
         assert_eq!(template.generated.lock().unwrap().len(), 2);
         drop(reopened);
     });
@@ -345,7 +363,7 @@ fn generate_independent_first_recovery_fixtures_for_actual_cli_and_gui() {
             std::fs::create_dir(&evidence).unwrap();
             std::fs::write(evidence.join("HEAD.json"), &head).unwrap();
             for (relative, bytes) in &cas {
-                let path = evidence.join("objects").join(relative);
+                let path = evidence.join(".cell").join(relative);
                 std::fs::create_dir_all(path.parent().unwrap()).unwrap();
                 std::fs::write(path, bytes).unwrap();
             }

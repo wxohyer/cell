@@ -368,6 +368,35 @@ async fn core_saved(s: &Core, p: &cell_permission::PrincipalContext, a: db::Asse
 fn evidence(key: &str, value: serde_json::Value) {
     keepEvidence(key, &serde_json::to_string(&value).unwrap()).unwrap();
 }
+fn pending_save_plan(head: &serde_json::Value) -> (VirtualPath, db::BlobId) {
+    assert_eq!(head["phase"], "intent");
+    assert_eq!(head["pending_plan"]["role"], "publication_plan");
+    let digest: db::BlobId =
+        serde_json::from_value(head["pending_plan"]["digest"].clone()).unwrap();
+    let hex = digest.hex();
+    let path = format!("project://.cell/publish-plans/{}/{}", &hex[..2], hex)
+        .parse()
+        .unwrap();
+    (path, digest)
+}
+
+fn inspect_save_plan(
+    head: &serde_json::Value,
+    files: &BTreeMap<String, Vec<u8>>,
+) -> serde_json::Value {
+    let (path, digest) = pending_save_plan(head);
+    let bytes = &files[&path.to_string()];
+    assert_eq!(
+        bytes.len() as u64,
+        head["pending_plan"]["length"].as_u64().unwrap()
+    );
+    assert_eq!(db::BlobId::for_bytes(bytes), digest);
+    let plan = cell_project::inspect_packed_object_for_test(bytes).unwrap();
+    assert_eq!(plan["project"], head["project"]);
+    assert_eq!(plan["role"], "publication_plan");
+    plan
+}
+
 async fn case(mode: &str, fixture_only: bool) {
     let backend = Backend::new(mode);
     let provider = backend.provider().await;
@@ -473,12 +502,7 @@ async fn case(mode: &str, fixture_only: bool) {
     drop(s);
     if fixture_only {
         assert_eq!(mode, "intent");
-        let digest: db::BlobId =
-            serde_json::from_value(head_json["pending_plan"]["digest"].clone()).unwrap();
-        let hex = digest.hex();
-        let path = format!("project://.cell/objects/{}/{}", &hex[..2], hex);
-        let plan: serde_json::Value =
-            cell_project::inspect_packed_object_for_test(&interrupted[&path]).unwrap();
+        let plan = inspect_save_plan(&head_json, &interrupted);
         let final_bytes: Vec<u8> =
             serde_json::from_value(plan["payload"]["final_head"].clone()).unwrap();
         assert_eq!(
@@ -506,13 +530,9 @@ async fn case(mode: &str, fixture_only: bool) {
     if mode == "intent" {
         // Both negatives target the actual pending plan required by restart. Restore
         // its original immutable bytes before the positive-control recovery.
-        let digest: db::BlobId =
-            serde_json::from_value(head_json["pending_plan"]["digest"].clone()).unwrap();
-        let hex = digest.hex();
-        let path: VirtualPath = format!("project://.cell/objects/{}/{}", &hex[..2], hex)
-            .parse()
-            .unwrap();
+        let (path, digest) = pending_save_plan(&head_json);
         let original = interrupted[&path.to_string()].clone();
+        assert_eq!(db::BlobId::for_bytes(&original), digest);
         for malformed in [false, true] {
             if malformed {
                 storage
@@ -588,12 +608,7 @@ async fn case(mode: &str, fixture_only: bool) {
     );
     let after = files(&storage).await;
     if mode == "intent" {
-        let digest: db::BlobId =
-            serde_json::from_value(head_json["pending_plan"]["digest"].clone()).unwrap();
-        let hex = digest.hex();
-        let path = format!("project://.cell/objects/{}/{}", &hex[..2], hex);
-        let plan: serde_json::Value =
-            cell_project::inspect_packed_object_for_test(&interrupted[&path]).unwrap();
+        let plan = inspect_save_plan(&head_json, &interrupted);
         let expected_final: Vec<u8> =
             serde_json::from_value(plan["payload"]["final_head"].clone()).unwrap();
         assert_eq!(

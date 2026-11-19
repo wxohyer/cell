@@ -602,6 +602,7 @@ struct FaultFs {
     block_cas_reads: Arc<AtomicBool>,
     blocked_cas_attempts: Arc<std::sync::atomic::AtomicUsize>,
     head_during_read: Arc<Mutex<Option<Vec<u8>>>>,
+    packed_record_fault: Arc<Mutex<Option<(BlobId, u64, bool)>>>,
 }
 impl FaultFs {
     fn new(root: &std::path::Path) -> Self {
@@ -620,6 +621,7 @@ impl FaultFs {
             block_cas_reads: Arc::new(AtomicBool::new(false)),
             blocked_cas_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             head_during_read: Arc::new(Mutex::new(None)),
+            packed_record_fault: Arc::default(),
         }
     }
     fn check_publication_read(&self, path: &VirtualPath) -> Result<(), StorageError> {
@@ -679,7 +681,20 @@ impl Storage for FaultFs {
         c: &OperationContext,
     ) -> std::result::Result<Vec<u8>, StorageError> {
         self.check_publication_read(p)?;
-        self.fs.read_range(p, r, c)
+        let mut bytes = self.fs.read_range(p, r, c)?;
+        let mut fault = self.packed_record_fault.lock().unwrap();
+        if let Some((digest, length, corrupt)) = *fault
+            && p.path().starts_with(".cell/segments/")
+            && r.length == length
+            && BlobId::for_bytes(&bytes) == digest
+        {
+            *fault = None;
+            if !corrupt {
+                return Err(StorageError::NotFound(p.clone()));
+            }
+            *bytes.last_mut().expect("packed records are nonempty") ^= 1;
+        }
+        Ok(bytes)
     }
     fn write_atomic(
         &self,

@@ -347,9 +347,16 @@ fn folders_checkpoint_folder_and_reverse_diff_missing_corrupt_restore_exact_cold
         assert_eq!(refs[1].role, crate::reference_format::Role::Diff);
         for r in refs {
             assert_eq!(r.project, f.session.state.catalog.project_id);
-            let hex = r.digest.hex();
-            let path = f.root.join(".cell/objects").join(&hex[..2]).join(&hex);
-            let bytes = std::fs::read(&path).unwrap();
+            let bytes = crate::reference_format::read_packed_resource(
+                &storage,
+                r.project,
+                r.digest,
+                r.length,
+                &mut crate::reference_format::Budget::cold(),
+                &OperationContext::default(),
+            )
+            .await
+            .unwrap();
             assert_eq!(bytes.len() as u64, r.length);
             assert_eq!(BlobId::for_bytes(&bytes), r.digest);
             let envelope: crate::reference_format::Envelope<serde_json::Value> =
@@ -364,16 +371,10 @@ fn folders_checkpoint_folder_and_reverse_diff_missing_corrupt_restore_exact_cold
                 );
             }
             for corrupt in [false, true] {
-                if corrupt {
-                    let mut bad = bytes.clone();
-                    let last = bad.len() - 1;
-                    bad[last] ^= 1;
-                    std::fs::write(&path, bad).unwrap();
-                } else {
-                    std::fs::remove_file(&path).unwrap();
-                }
+                let reader = FaultFs::new(&f.root);
+                *reader.packed_record_fault.lock().unwrap() = Some((r.digest, r.length, corrupt));
                 let failed = ProjectResourceSession::open_with_domains(
-                    FaultFs::new(&f.root),
+                    reader.clone(),
                     ProjectAccessMode::ReadOnly,
                     SystemIdGenerator,
                     db::HistoryLimits::default(),
@@ -381,7 +382,10 @@ fn folders_checkpoint_folder_and_reverse_diff_missing_corrupt_restore_exact_cold
                     None,
                 )
                 .await;
-                std::fs::write(&path, &bytes).unwrap();
+                assert!(
+                    reader.packed_record_fault.lock().unwrap().is_none(),
+                    "cold open must read the targeted record"
+                );
                 assert!(
                     failed.is_err(),
                     "role={:?} corrupt={corrupt} must fail cold",

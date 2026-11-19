@@ -277,6 +277,19 @@ impl WidgetFactoryRegistry {
         shape: AuthoringInputShape,
         sheet: StyleSheetShape,
     ) -> Option<AuthoringValidationUpper> {
+        self.authoring_node_upper_for_position(tag, shape, sheet, true)
+    }
+
+    /// A caller with the actual lowering position can say whether it invokes
+    /// validate_authoring_edge(None, ...). Parent-owned edges are billed by
+    /// their real caller. Unknown positions retain the possible root edge.
+    pub fn authoring_node_upper_for_position(
+        &self,
+        tag: &str,
+        shape: AuthoringInputShape,
+        sheet: StyleSheetShape,
+        root_edge: bool,
+    ) -> Option<AuthoringValidationUpper> {
         let entry = self.factory_cost(tag)?;
         if !self.authoring_contract(tag)?.local {
             return None;
@@ -288,22 +301,28 @@ impl WidgetFactoryRegistry {
         raw.slot_bytes = 0;
         raw.slot_attributes = 0;
         let mut cost = self.field_pass(tag, raw, sheet)?;
-        // At most five effective-style passes: domain raw style, pure author
-        // validator's initial default/style checks, shallow layout, native
-        // build+style preparation and the root's incoming edge. The two pure
-        // calls may each clone their effective maps; include those separately.
-        // Only the real layout and factory heads contain the incoming Slot.
-        // Raw domain/property/style checks run before edge lowering. Root-slot
-        // preflight has no incoming edge. Keep seven stage envelopes, but give
-        // each the shape it can actually receive.
+        // validate_record resolves raw attributes once. Its optional style
+        // validator clones the resolved map only on its XML-override branch.
+        // validate_author_properties' default-style check sees no stylesheet.
+        let effective_clone = Self::clones_author_style(tag);
+        let default_clone =
+            self.descriptor_ref(tag)?.builtin && Self::default_author_style_check(tag);
+        let raw_passes = 1 + u64::from(effective_clone) + u64::from(root_edge);
+        // resolve_layout and factory_inputs each consume the lowered head,
+        // including any incoming Slot fields.
         cost.staged_bytes = cost
             .staged_bytes
-            .checked_mul(5)?
+            .checked_mul(raw_passes)?
             .checked_add(layout.staged_bytes.checked_mul(2)?)?;
         cost.work_units = cost
             .work_units
-            .checked_mul(5)?
+            .checked_mul(raw_passes)?
             .checked_add(layout.work_units.checked_mul(2)?)?;
+        if default_clone {
+            let empty = self.field_pass(tag, raw, StyleSheetShape::default())?;
+            cost.staged_bytes = cost.staged_bytes.checked_add(empty.staged_bytes)?;
+            cost.work_units = cost.work_units.checked_add(empty.work_units)?;
+        }
         let (font, measure) = crate::author_validation_empty_font_allocation()?;
         let (builder, row) = author_validation_builder_allocation();
         // Empty tables on this one-node builder grow to four buckets. Includes
@@ -335,18 +354,54 @@ impl WidgetFactoryRegistry {
             )?)?;
         }
         let parser = if let Some(upper) = entry.leaf {
+            // One registered raw author parser (empty style), followed by a
+            // parsed factory configuration and construction. No style adapter.
+            let raw_bytes = raw
+                .text_bytes
+                .checked_add(raw.attributes.checked_mul(48)?)?;
+            let property = upper(raw_bytes)?;
             let factory = upper(dynamic)?;
             cost.work_units = cost
                 .work_units
-                .checked_add(factory.work_units.checked_mul(4)?)?;
-            factory.staged_bytes
+                .checked_add(property.work_units)?
+                .checked_add(factory.work_units)?;
+            property.staged_bytes.checked_add(factory.staged_bytes)?
         } else {
-            entry.parser.extra(inputs, measure)?
+            // The constructor and prepared style adapter are separate consumers.
+            // Pure decoration fields can also produce an initial style state.
+            let effective_passes = 1
+                + u64::from(entry.pure_fields || entry.style_adapter)
+                + u64::from(
+                    effective_clone || (cfg!(feature = "descriptions") && tag == "Descriptions"),
+                );
+            let mut parsed = entry
+                .parser
+                .extra(inputs, measure)?
+                .checked_mul(effective_passes)?;
+            if matches!(
+                tag,
+                "ContextMenu"
+                    | "TextInput"
+                    | "TimePicker"
+                    | "Switch"
+                    | "SegmentedControl"
+                    | "Splitter"
+                    | "ProgressBar"
+                    | "BorderBeam"
+                    | "Descriptions"
+            ) {
+                // The extra property parser uses only the raw author's fields.
+                parsed = parsed.checked_add(entry.parser.extra(own, measure)?)?;
+            }
+            let kind = self.layout_descriptor(tag)?.child_slot;
+            if !matches!(kind, SlotParentKind::None | SlotParentKind::Unsupported) {
+                // validate_container_fields parses geometry ahead of the factory.
+                parsed =
+                    parsed.checked_add(ParserAllocation::LayoutFields.extra(inputs, measure)?)?;
+            }
+            parsed
         };
-        // The raw author-property and style validators and the real constructor
-        // and prepared style adapter may each parse these fields. Include a
-        // widget-sized state and patch capture as well as the actual widget.
-        let native = parser.checked_mul(4)?.checked_add(if entry.pure_fields {
+        let native = parser.checked_add(if entry.pure_fields {
             0
         } else {
             4 * (entry.widget_bytes + 32)

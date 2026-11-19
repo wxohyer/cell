@@ -679,6 +679,28 @@ impl WidgetFactoryRegistry {
             .or_else(|| self.catalog_entry(tag)?.author_validator)
     }
 
+    pub(super) fn default_author_style_check(tag: &str) -> bool {
+        matches!(tag, "ContextMenu" | "ProgressBar" | "BorderBeam")
+    }
+
+    pub(super) fn clones_author_style(tag: &str) -> bool {
+        if cfg!(feature = "descriptions") && tag == "Descriptions" {
+            return false;
+        }
+        matches!(
+            tag,
+            "ContextMenu"
+                | "TextInput"
+                | "TimePicker"
+                | "Switch"
+                | "SegmentedControl"
+                | "Splitter"
+                | "ProgressBar"
+                | "BorderBeam"
+                | "Descriptions"
+        )
+    }
+
     /// 执行自定义纯属性校验；内置控件沿用 EUI 校验器。
     pub fn validate_author_properties(&self, element: &UiElement) -> Result<(), DeclarativeError> {
         let descriptor = self
@@ -690,7 +712,6 @@ impl WidgetFactoryRegistry {
         if descriptor.builtin {
             if element.tag == "ContextMenu" {
                 builtins::validate_context_menu_properties(element)?;
-                self.validate_author_style(element, &ResolvedStyle::default())?;
             }
 
             #[cfg(feature = "descriptions")]
@@ -718,7 +739,7 @@ impl WidgetFactoryRegistry {
             if element.tag == "Splitter" {
                 builtins::validate_splitter_properties(element)?;
             }
-            if matches!(element.tag.as_str(), "ProgressBar" | "BorderBeam") {
+            if Self::default_author_style_check(&element.tag) {
                 self.validate_author_style(element, &ResolvedStyle::default())?;
             }
             return Ok(());
@@ -744,18 +765,7 @@ impl WidgetFactoryRegistry {
             let mut target = DescriptionsStyle::from_theme(&Theme::default());
             return styles::apply_descriptions_style(element, style, &mut target);
         }
-        if matches!(
-            element.tag.as_str(),
-            "ContextMenu"
-                | "TextInput"
-                | "TimePicker"
-                | "Switch"
-                | "SegmentedControl"
-                | "Splitter"
-                | "ProgressBar"
-                | "BorderBeam"
-                | "Descriptions"
-        ) {
+        if Self::clones_author_style(&element.tag) {
             // 与构建器保持相同的 XML 覆盖 CSS 优先级和令牌解析规则。
             let theme = Theme::default();
             let mut resolved = style.clone();
@@ -940,16 +950,27 @@ impl WidgetFactoryRegistry {
     /// 无需构建控件即可查询其原地更新支持的样式字段。
     /// 内置控件与校验器共用允许列表，自定义工厂提供自己的描述合同。
     pub fn supported_style_fields(&self, tag: &str) -> Option<Vec<String>> {
-        self.descriptor_ref(tag).map(|descriptor| {
-            if descriptor.builtin {
-                styles::supported_fields(tag)
-                    .iter()
-                    .map(|field| (*field).to_owned())
-                    .collect()
-            } else {
-                descriptor.style_properties.clone()
-            }
-        })
+        Some(
+            self.supported_style_field_names(tag)?
+                .map(str::to_owned)
+                .collect(),
+        )
+    }
+    /// Borrow the same resolved style allowlist when discovery only needs
+    /// to visit or measure the field names.
+    pub fn supported_style_field_names(&self, tag: &str) -> Option<impl Iterator<Item = &str>> {
+        let d = self.descriptor_ref(tag)?;
+        let (builtin, registered) = if d.builtin {
+            (styles::supported_fields(tag), &[][..])
+        } else {
+            (&[][..], d.style_properties.as_slice())
+        };
+        Some(
+            builtin
+                .iter()
+                .copied()
+                .chain(registered.iter().map(String::as_str)),
+        )
     }
 
     /// 按稳定标签顺序返回全部注册描述。

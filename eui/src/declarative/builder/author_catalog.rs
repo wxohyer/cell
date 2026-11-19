@@ -33,6 +33,7 @@ pub(super) struct FactoryCost {
     pub leaf: Option<fn(u64) -> Option<AuthoringValidationUpper>>,
     pub widget_bytes: u64,
     pub pure_fields: bool,
+    pub style_adapter: bool,
 }
 
 pub(super) struct CatalogEntry {
@@ -73,6 +74,7 @@ impl FactoryRegistration {
             leaf: self.leaf_upper,
             widget_bytes: self.widget_bytes,
             pure_fields: self.local_fields.is_some(),
+            style_adapter: self.style.is_some(),
         }
     }
     pub(super) fn contract(&self) -> WidgetAuthoringContract {

@@ -215,6 +215,35 @@ pub struct StyleResolveShape {
     pub source_token_count_upper: u64,
 }
 
+fn matching_selector_count(
+    selectors: CssSpan<'_>,
+    tag: &str,
+    id: &str,
+    classes: &str,
+) -> Result<u64, DeclarativeError> {
+    let mut count = 0;
+    for selector in selectors.split(',') {
+        let mut matches = true;
+        visit_selector(selector, |part, span| {
+            matches &= match part {
+                SelectorPart::Tag => span
+                    .chars()
+                    .map(|(_, ch)| ch.to_ascii_lowercase())
+                    .eq(tag.chars().map(|ch| ch.to_ascii_lowercase())),
+                SelectorPart::Id => span.equals(id),
+                SelectorPart::Class => classes
+                    .split_ascii_whitespace()
+                    .any(|candidate| span.equals(candidate)),
+            };
+            Ok(())
+        })?;
+        if matches {
+            count = add(count, 1)?;
+        }
+    }
+    Ok(count)
+}
+
 impl StyleSheet {
     /// Whether any parsed rule selects this actual head. Generated region
     /// and Visibility heads pass their own tag and empty id/classes. No AST
@@ -239,27 +268,42 @@ impl StyleSheet {
             CssSpan::commented(source, true)?,
             |selectors, declarations| {
                 visit_declarations(declarations, |_, _| Ok(()))?;
-                for selector in selectors.split(',') {
-                    let mut selects = true;
-                    visit_selector(selector, |part, span| {
-                        selects &= match part {
-                            SelectorPart::Tag => span
-                                .chars()
-                                .map(|(_, ch)| ch.to_ascii_lowercase())
-                                .eq(tag.chars().map(|ch| ch.to_ascii_lowercase())),
-                            SelectorPart::Id => span.equals(id),
-                            SelectorPart::Class => classes
-                                .split_ascii_whitespace()
-                                .any(|candidate| span.equals(candidate)),
-                        };
-                        Ok(())
-                    })?;
-                    matched |= selects;
-                }
+                matched |= matching_selector_count(selectors, tag, id, classes)? != 0;
                 Ok(())
             },
         )?;
         Ok(matched)
+    }
+
+    /// Count declaration maps that may be cloned for this rendered head.
+    /// Comma selectors each emit a rule. Overridden keys still contribute to
+    /// the bound, and unmatched blocks are checked for syntax errors.
+    pub fn authoring_source_declarations_for_fields(
+        source: &str,
+        tag: &str,
+        id: &str,
+        classes: &str,
+    ) -> Result<StyleDeclarationShape, DeclarativeError> {
+        let mut total = StyleDeclarationShape::default();
+        visit_blocks(
+            CssSpan::commented(source, true)?,
+            |selectors, declarations| {
+                let matched = matching_selector_count(selectors, tag, id, classes)?;
+                let mut block = StyleDeclarationShape::default();
+                visit_declarations(declarations, |key, value| {
+                    if matched != 0 {
+                        block.entry(key, value)?;
+                    }
+                    Ok(())
+                })?;
+                if matched != 0 {
+                    block.close_map();
+                    total = total.checked_add(block.checked_mul(matched)?)?;
+                }
+                Ok(())
+            },
+        )?;
+        Ok(total)
     }
 
     /// Counts a prospective stylesheet without an AST or scratch collection.

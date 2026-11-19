@@ -18,7 +18,6 @@ pub(super) struct VerifiedDeltaTransition {
     revision: u64,
     codec: CodecIdentity,
     delta: ObjectRef,
-    payload: serde_json::Value,
     reverse: bool,
     cause_rules: Option<Arc<dyn Any + Send + Sync>>,
 }
@@ -73,23 +72,9 @@ impl VerifiedDeltaTransition {
         else {
             return Ok(None);
         };
-        // The caller lends the exact payload just read, hash-checked and
-        // reduced above. Retain it so qualification can be rechecked without
-        // interpreting a domain's tag or treating a global root flag as proof.
-        // Prepay this borrowed measurement before it walks the input. Each
-        // JSON node/key/decoded string byte is bounded by the original wire.
-        let scan = delta
-            .length
-            .checked_mul(4)
-            .and_then(|n| n.checked_add(64))
-            .ok_or_else(|| budget("transition proof payload scan"))?;
-        b.work(scan)?;
-        let allocation =
-            crate::history::reference_domain_full::temporary_delta_allocation(payload, true)?;
-        require(
-            allocation.work <= scan,
-            "transition proof payload measurement exceeds input",
-        )?;
+        // The caller lends the exact payload just read, decoded and reduced.
+        // Subsequent selectors borrow the canonical value authenticated by the
+        // consuming Entry. The proof retains only immutable endpoint identity.
         let scope_bytes = if scope.is_none() {
             (size_of::<TransitionScope>() + 2 * size_of::<usize>()) as u64
         } else {
@@ -100,13 +85,9 @@ impl VerifiedDeltaTransition {
         let metadata = metadata
             .checked_add(codec_width(&image.codec)?)
             .and_then(|n| n.checked_add(scope_bytes))
-            .and_then(|n| n.checked_add(allocation.bytes))
             .ok_or_else(|| budget("transition proof retained metadata"))?;
-        // Arc clones share roots already retained by Images; only the new
-        // proof, scope, codec text and actual payload clone allocate. The
-        // existing closed JSON native projection covers nested maps/arrays and
-        // String capacities; no body encoding or second reducer is performed.
-        // Pay before cloning any of these values or installing the scope.
+        // Arc clones share roots already retained by Images. Prepay the
+        // proof shell, scope and codec metadata before constructing them.
         b.work(metadata)?;
         b.stage(metadata)?;
         b.resident(metadata)?;
@@ -122,13 +103,21 @@ impl VerifiedDeltaTransition {
             revision: image.author_revision,
             codec: image.codec.clone(),
             delta: delta.clone(),
-            payload: payload.clone(),
             reverse: *reverse,
             cause_rules,
         })))
     }
 
-    /// Only the exact-local route may use this check to admit a cause. The
+    /// Called only with the canonical payload already bound to this entire
+    /// physical ObjectRef. Both selective roots must still qualify.
+    pub(super) fn exact_selectors(&self, delta: &ObjectRef, payload: &serde_json::Value) -> bool {
+        &self.delta == delta
+            && self.adapter.supports_same_job_delta_transition_reuse()
+            && self.source.requires_transition_budget_for(payload)
+            && self.result.requires_transition_budget_for(payload)
+    }
+
+    /// Use only after matching the exact local or qualified frozen proof. The
     /// stored token was sampled before validation and the reducer ran.
     pub(super) fn require_cause_rules(&self, b: &mut Budget) -> Result<()> {
         let now = sample_cause_rules(self.adapter.as_ref(), b)?;
@@ -140,9 +129,23 @@ impl VerifiedDeltaTransition {
             "verified forward cause requires unchanged frozen domain rules",
         )
     }
+
+    pub(super) fn supports_cause_for(
+        &self,
+        request: &cell_semantics::SemanticActionRequest,
+        b: &mut Budget,
+    ) -> Result<bool> {
+        self.require_cause_rules(b)?;
+        Ok(self.adapter.supports_verified_forward_cause_for_result(
+            request,
+            self.source.as_ref(),
+            self.result.as_ref(),
+        ))
+    }
 }
 
-/// The caller has freshly read/hash-verified the exact `delta` ObjectRef.
+/// The borrowed payload came from a fresh read and canonical decoder of the
+/// exact `delta` ObjectRef, including after it moves into the checked operation.
 /// The original cause and paired diffs remain mandatory after this lookup.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn exact_local_proof<'a>(
@@ -156,6 +159,7 @@ pub(super) fn exact_local_proof<'a>(
     after_revision: u64,
     codec: &CodecIdentity,
     delta: &ObjectRef,
+    payload: &serde_json::Value,
     b: &mut Budget,
 ) -> Result<Option<&'a VerifiedDeltaTransition>> {
     if !local || !adapter.supports_same_job_delta_transition_reuse() {
@@ -179,6 +183,7 @@ pub(super) fn exact_local_proof<'a>(
         after_revision,
         codec,
         delta,
+        payload,
         b,
     )?
     .then_some(proof.as_ref()))
@@ -186,7 +191,9 @@ pub(super) fn exact_local_proof<'a>(
 
 /// An independent resolver calls this only after binding its actual Save
 /// proof source, checking the exact closed source/result Image references,
-/// and freshly reading both material closures and the current Delta.
+/// and freshly reading both material closures. The selected payload belongs
+/// to this exact Delta reference, freshly decoded or borrowed from the closed
+/// FrozenAbsent result with an obligatory raw authentication before reuse.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn matches_exact_proof(
     proof: &VerifiedDeltaTransition,
@@ -198,6 +205,7 @@ pub(super) fn matches_exact_proof(
     after_revision: u64,
     codec: &CodecIdentity,
     delta: &ObjectRef,
+    payload: &serde_json::Value,
     b: &mut Budget,
 ) -> Result<bool> {
     if !adapter.supports_same_job_delta_transition_reuse() || !Arc::ptr_eq(adapter, &proof.adapter)
@@ -236,16 +244,14 @@ pub(super) fn matches_exact_proof(
         && &proof.codec == codec
         && &source.record.codec == codec
         && &result.record.codec == codec
-        && &proof.delta == delta
         && actual == delta
         && !proof.reverse
         && !*reverse
-        && source_root.requires_transition_budget_for(&proof.payload)
-        && result_root.requires_transition_budget_for(&proof.payload)
         && source_root.schema() == codec.working_schema
         && result_root.schema() == codec.working_schema
         && Arc::ptr_eq(source_root, &proof.source)
-        && Arc::ptr_eq(result_root, &proof.result))
+        && Arc::ptr_eq(result_root, &proof.result)
+        && proof.exact_selectors(delta, payload))
 }
 
 #[cfg(test)]

@@ -116,7 +116,7 @@ async fn exact_save_roots(f: &Fixture) -> (refs::ObjectRef, refs::StateRoot, ref
 }
 
 #[test]
-fn frozen_save_mixed_history_pairs_saved_absent_causes_and_reuses_saved_present_entries() {
+fn frozen_save_mixed_history_loans_exact_results_with_and_without_a_wal_tail() {
     pollster::block_on(async {
         use crate::reference_format::{self as refs, Effect};
         let (mut f, owner, _) = born().await;
@@ -132,8 +132,17 @@ fn frozen_save_mixed_history_pairs_saved_absent_causes_and_reuses_saved_present_
                 Effect::Domain {
                     source,
                     saved_image_at_creation,
+                    before_revision,
+                    delta,
+                    forward_diff,
+                    reverse_diff,
                     ..
-                } => Some((source, saved_image_at_creation)),
+                } => Some((
+                    source,
+                    saved_image_at_creation,
+                    before_revision,
+                    [delta, forward_diff, reverse_diff],
+                )),
                 _ => None,
             })
             .collect();
@@ -141,9 +150,14 @@ fn frozen_save_mixed_history_pairs_saved_absent_causes_and_reuses_saved_present_
         assert!(
             edits
                 .iter()
-                .all(|(source, saved)| source.is_some() && saved.is_none())
+                .all(|(source, saved, _, _)| source.is_some() && saved.is_none())
         );
-        let original_source = edits[0].0.as_ref().unwrap().source.clone();
+        let (source, _, _, materials) = edits
+            .iter()
+            .find(|(_, _, revision, _)| **revision == 2)
+            .unwrap();
+        let original_source = source.as_ref().unwrap().source.clone();
+        let original_materials = materials.map(Clone::clone);
 
         // Publish the original Born metadata. A later Save can then keep the
         // same selected resource projection while retaining the original
@@ -204,20 +218,7 @@ fn frozen_save_mixed_history_pairs_saved_absent_causes_and_reuses_saved_present_
             "the last saved-present edit changed representation"
         );
 
-        // Ready opens with an uncovered WAL suffix. Use a real topology edit
-        // so ordinary WAL history reuse cannot increment the Frozen counters.
-        let mut tail = f.request(owner, 0).await;
-        tail.command.command = ProjectCommand::CreateAsset {
-            parent: ProjectEntryRef::Project { id: project },
-            name: "after-save.bin".into(),
-            kind: AssetKind::Binary,
-        };
-        f.accept(&tail).await;
-        f.session.flush_recovery().await.unwrap();
-        let head = &f.session.reference.as_ref().unwrap().head.head.root_view;
-        assert_eq!(head.covered_sequence + 1, head.last_sequence);
-
-        let open = |frozen_enabled| {
+        let open = |f: &Fixture, frozen_enabled| {
             let calls = Arc::new(Calls::default());
             calls.forward_enabled.store(true, Ordering::SeqCst);
             calls.native_requests.store(true, Ordering::SeqCst);
@@ -237,68 +238,93 @@ fn frozen_save_mixed_history_pairs_saved_absent_causes_and_reuses_saved_present_
             );
             (calls, opened)
         };
-        refs::reset_cold_reuse_probe();
-        let (disabled, without) = open(false);
-        let without = without.await.unwrap();
-        assert_eq!(refs::cold_reuse_probe().2, 0);
+        for with_tail in [false, true] {
+            if with_tail {
+                // A real topology edit keeps ordinary WAL history reuse from
+                // incrementing the Frozen whole-entry and image counters.
+                let mut tail = f.request(owner, 0).await;
+                tail.command.command = ProjectCommand::CreateAsset {
+                    parent: ProjectEntryRef::Project { id: project },
+                    name: "after-save.bin".into(),
+                    kind: AssetKind::Binary,
+                };
+                f.accept(&tail).await;
+                f.session.flush_recovery().await.unwrap();
+            }
+            let head = &f.session.reference.as_ref().unwrap().head.head.root_view;
+            assert_eq!(
+                head.covered_sequence + u64::from(with_tail),
+                head.last_sequence
+            );
 
-        refs::reset_cold_reuse_probe();
-        let (enabled, with) = open(true);
-        let with = with.await.unwrap();
-        let (_, whole_entries, images) = refs::cold_reuse_probe();
-        assert_eq!(whole_entries, exact_present_entries);
-        assert!(
-            images > 0,
-            "the exact FrozenSave intersection must borrow closed images"
-        );
-        let born_pairs = enabled.verified_pairs.load(Ordering::SeqCst);
-        assert!(born_pairs > 5);
-        assert_eq!(
-            born_pairs,
-            disabled.verified_pairs.load(Ordering::SeqCst),
-            "the opted-in path must independently pair the same SavedAbsent causes"
-        );
-        assert!(
-            enabled.transitions.load(Ordering::SeqCst) + (exact_present_entries as usize)
-                < disabled.transitions.load(Ordering::SeqCst),
-            "at least one transition must be borrowed for a SavedAbsent cause"
-        );
-        assert_eq!(with.history_state(), without.history_state());
-        assert_eq!(with.edit_cursor(), without.edit_cursor());
-        assert_eq!(with.state, without.state);
+            refs::reset_cold_reuse_probe();
+            let (disabled, without) = open(&f, false);
+            let without = without.await.unwrap();
+            assert_eq!(refs::cold_reuse_probe().2, 0);
 
-        // The after-state passes. Corrupt only the original resource source
-        // read performed by the independently opened frozen state.
-        assert_ne!(frozen_ref, original_source);
-        let calls = Arc::new(Calls::default());
-        calls.forward_enabled.store(true, Ordering::SeqCst);
-        calls.native_requests.store(true, Ordering::SeqCst);
-        calls.frozen_enabled.store(true, Ordering::SeqCst);
-        let fs = ReadFaultFs {
-            inner: FaultFs::new(&f.root),
-            target: crate::publication::resource_object_path(original_source.digest).unwrap(),
-            on_read: 1,
-            reads: Arc::new(AtomicUsize::new(0)),
-            fired: Arc::new(AtomicBool::new(false)),
-            calls: calls.clone(),
-            arm_on_state: Some((
-                crate::publication::resource_object_path(frozen_ref.digest).unwrap(),
-                Arc::new(AtomicBool::new(false)),
-            )),
-        };
-        let fault = ProjectResourceSession::open_with_domains(
-            fs.clone(),
-            ProjectAccessMode::ReadOnly,
-            SystemIdGenerator,
-            db::HistoryLimits::default(),
-            vec![Arc::new(CountedAdapter { reuse: true, calls })],
-            None,
-        )
-        .await
-        .err()
-        .expect("the frozen source must still be physically checked");
-        assert!(fs.fired.load(Ordering::SeqCst));
-        assert!(format!("{fault:?}").contains("cold Save frozen state validation"));
+            refs::reset_cold_reuse_probe();
+            let (enabled, with) = open(&f, true);
+            let with = with.await.unwrap();
+            let (_, whole_entries, images) = refs::cold_reuse_probe();
+            assert_eq!(whole_entries, exact_present_entries);
+            assert!(
+                images > 0,
+                "the FrozenSave intersection must borrow closed images"
+            );
+            let born_pairs = enabled.verified_pairs.load(Ordering::SeqCst);
+            assert!(
+                born_pairs > 0,
+                "the original after-state still independently reconstructs Born causes"
+            );
+            assert!(
+                born_pairs < disabled.verified_pairs.load(Ordering::SeqCst),
+                "the Frozen lane must borrow already verified SavedAbsent results"
+            );
+            assert!(
+                enabled.transitions.load(Ordering::SeqCst) + (exact_present_entries as usize)
+                    < disabled.transitions.load(Ordering::SeqCst)
+            );
+            assert_eq!(with.history_state(), without.history_state());
+            assert_eq!(with.edit_cursor(), without.edit_cursor());
+            assert_eq!(with.state, without.state);
+        }
+
+        // The after-state passes each time. Fault only an original object
+        // read performed by the receiving frozen state, with its length held.
+        for object in [original_source].into_iter().chain(original_materials) {
+            assert_ne!(frozen_ref, object);
+            let calls = Arc::new(Calls::default());
+            calls.forward_enabled.store(true, Ordering::SeqCst);
+            calls.native_requests.store(true, Ordering::SeqCst);
+            calls.frozen_enabled.store(true, Ordering::SeqCst);
+            let fs = ReadFaultFs {
+                inner: FaultFs::new(&f.root),
+                target: crate::publication::resource_object_path(object.digest).unwrap(),
+                on_read: 1,
+                reads: Arc::new(AtomicUsize::new(0)),
+                fired: Arc::new(AtomicBool::new(false)),
+                calls: calls.clone(),
+                arm_on_state: Some((
+                    crate::publication::resource_object_path(frozen_ref.digest).unwrap(),
+                    Arc::new(AtomicBool::new(false)),
+                )),
+            };
+            let fault = ProjectResourceSession::open_with_domains(
+                fs.clone(),
+                ProjectAccessMode::ReadOnly,
+                SystemIdGenerator,
+                db::HistoryLimits::default(),
+                vec![Arc::new(CountedAdapter { reuse: true, calls })],
+                None,
+            )
+            .await
+            .err()
+            .expect("the frozen material must still be physically checked");
+            assert!(fs.fired.load(Ordering::SeqCst), "{:?}", object.role);
+            let diagnostic = format!("{fault:?}");
+            assert!(diagnostic.contains("cold Save frozen state validation"));
+            assert!(diagnostic.contains("CAS original byte identity"));
+        }
     });
 }
 

@@ -71,6 +71,7 @@ pub(super) struct ResourcePreparationInput {
     pub history_budget: refs::Budget,
     pub physical_read: Option<refs::PhysicalReadCapture>,
     pub import: Option<super::reference_import::ReferenceImportInput>,
+    pub(super) clean_saved_entrypoint: Option<Arc<refs::CleanSavedEntrypointSource>>,
     native_typed_source: Option<native_typed_source::Capture>,
 }
 pub(super) enum ResourcePreparationOutput {
@@ -489,9 +490,13 @@ async fn run_original<S: AsyncStorage>(
     } else {
         None
     };
-    let (mut verified_sources, verified_pins) = {
+    let (mut verified_sources, verified_pins, reused_saved_entrypoint) = {
         #[cfg(all(test, not(target_arch = "wasm32")))]
         let _scope = refs::Budget::visit_scope_for_test("resource.archive_context");
+        let clean_saved = input.clean_saved_entrypoint.as_deref().and_then(|proof| {
+            let copy = input.source.working_copies.get(&proof.owner())?;
+            Some((proof, copy, &verified))
+        });
         refs::verify_resource_archive_context(
             storage,
             &input.pending,
@@ -503,11 +508,15 @@ async fn run_original<S: AsyncStorage>(
             &witness.related_images,
             warm_images,
             pin_capture,
+            clean_saved,
             &mut input.budget,
         )
         .await
         .map_err(|e| phase_error("resource archive context verification", e))?
     };
+    if !reused_saved_entrypoint {
+        input.clean_saved_entrypoint = None;
+    }
     if matches!(
         input.request.command.command,
         ProjectCommand::ImportResourceGraph { .. }
@@ -682,6 +691,30 @@ async fn run_original<S: AsyncStorage>(
             continue;
         };
         let adapter = refs::adapter(state, id, &input.domains)?;
+        if let Some(proof) = input
+            .clean_saved_entrypoint
+            .as_deref()
+            .filter(|proof| proof.owner() == id)
+        {
+            refs::require(
+                candidate.catalog.assets.contains_key(&id)
+                    && proof.matches_copy(copy)
+                    && proof.matches_adapter(adapter),
+                "Saved entrypoint unchanged resource footprint",
+            )?;
+            let root = copy
+                .bytes
+                .working_state()
+                .ok_or_else(|| refs::invalid("Saved entrypoint footprint root missing"))?;
+            super::reference_dependencies::validate_current_owner(
+                &state.catalog,
+                id,
+                adapter.domain().as_str(),
+                root.referenced_assets(),
+                &mut input.budget,
+            )?;
+            continue;
+        }
         let descriptor = adapter
             .persistence_descriptor()
             .ok_or_else(|| refs::invalid("resource source codec unavailable"))?;
@@ -913,6 +946,17 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             &runtime.catalog,
             &mut budget,
         )?;
+        let clean_saved_entrypoint = match &request.command.command {
+            ProjectCommand::SetEntrypoint {
+                role,
+                asset: Some(asset),
+            } if role == "main" => runtime
+                .clean_saved_entrypoint
+                .as_ref()
+                .filter(|proof| *asset == proof.owner() && proof.matches_runtime(runtime))
+                .cloned(),
+            _ => None,
+        };
         Ok(ReferenceResourceTask {
             input: Box::new(ResourcePreparationInput {
                 hot_typed_settled: false,
@@ -946,6 +990,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 history_budget,
                 physical_read,
                 import: None,
+                clean_saved_entrypoint,
                 native_typed_source,
             }),
         })

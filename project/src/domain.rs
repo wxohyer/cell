@@ -805,10 +805,25 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// after the original complete SavedAbsent source has been checked. The
     /// epoch must cover this selector, preparation, pairing, the persistence
     /// profile and the validation and reducer used for the roots. The default
-    /// preserves ordinary preparation. After an exact proof is selected, a
-    /// missing epoch, bound, or valid pair rejects the entry.
+    /// preserves ordinary preparation. With an exact proof, Core requires the
+    /// matching epoch before asking whether its endpoints qualify.
     fn supports_verified_forward_cause_for(&self, _request: &SemanticActionRequest) -> bool {
         false
+    }
+
+    /// Refine an opted-in operation using the actual immutable endpoints of the
+    /// verified forward reducer. Inspect only constant-time, allocation-free
+    /// tags or cached scalars. Traversal, decoding and cause verification belong
+    /// in the separately budgeted hooks below. The rules epoch covers this
+    /// selector. Returning false keeps the exact transition proof and performs
+    /// ordinary typed cause replay. The default keeps existing opt-ins.
+    fn supports_verified_forward_cause_for_result(
+        &self,
+        _request: &SemanticActionRequest,
+        _source: &dyn ProjectDomainWorkingState,
+        _result: &dyn ProjectDomainWorkingState,
+    ) -> bool {
+        true
     }
 
     /// Work, cumulative Stage and peak Resident for the ordinary persistent
@@ -1211,14 +1226,16 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// The query itself must be allocation-free and stable for this adapter instance.
     /// With empty context.blobs and context.bindings, a successful begin call must
     /// return None without allocating a heap buffer, validator or working root,
-    /// retaining borrowed inputs/owned clones, or initializing per-call/global caches.
+    /// staging document data, retaining borrowed inputs/owned clones, or
+    /// initializing per-call/global caches.
     /// This does not cover prepare_environment, which keeps its own actual charges.
     /// It grants no credit from the Saved-image reuse contracts and skips no validation.
-    /// Core still calls begin, pays the original Work/Stage and auxiliary costs, and
-    /// holds the original document Resident peak unavailable throughout preparation
-    /// and begin. Only a fresh successful None with the opt-in still present leaves
-    /// that reservation unconsumed. Errors or unexpected Some retain the full charge;
-    /// Some still finishes and is then rejected. Nonempty auxiliary data is unchanged.
+    /// Core still calls begin, pays the original Work and fixed auxiliary costs, and
+    /// holds the original document Stage and Resident reservations outside the
+    /// callback throughout preparation and begin. Only a fresh successful None
+    /// with the opt-in still present leaves those reservations unconsumed. Errors
+    /// or unexpected Some retain the full charge; Some still finishes and is then
+    /// rejected. Nonempty auxiliary data is unchanged.
     fn supports_allocation_free_empty_import_blob_validation(&self) -> bool {
         false
     }

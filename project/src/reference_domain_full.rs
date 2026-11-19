@@ -263,11 +263,61 @@ pub(crate) fn validate_retained_cause(
     full: Option<RetainedFullBounds<'_>>,
     b: &mut refs::Budget,
 ) -> Result<bool, ProjectCommandError> {
+    validate_retained_cause_inner(
+        adapter,
+        asset,
+        source,
+        revision,
+        action,
+        request_bytes,
+        full,
+        false,
+        b,
+    )
+}
+
+/// Recheck native admission for a frozen SavedAbsent result independently of
+/// its earlier successful cause. The loan requires an actual original Hot A.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn validate_frozen_typed_cause(
+    adapter: &dyn ProjectDomainAdapter,
+    asset: db::AssetId,
+    source: &dyn crate::ProjectDomainWorkingState,
+    revision: u64,
+    action: &cell_semantics::SemanticActionRequest,
+    request_bytes: u64,
+    b: &mut refs::Budget,
+) -> Result<bool, ProjectCommandError> {
+    validate_retained_cause_inner(
+        adapter,
+        asset,
+        source,
+        revision,
+        action,
+        request_bytes,
+        None,
+        true,
+        b,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_retained_cause_inner(
+    adapter: &dyn ProjectDomainAdapter,
+    asset: db::AssetId,
+    source: &dyn crate::ProjectDomainWorkingState,
+    revision: u64,
+    action: &cell_semantics::SemanticActionRequest,
+    request_bytes: u64,
+    full: Option<RetainedFullBounds<'_>>,
+    require_frozen_native: bool,
+    b: &mut refs::Budget,
+) -> Result<bool, ProjectCommandError> {
     let upper = typed_try_upper(adapter, asset, source, revision, action, request_bytes, b)?;
     let Some(upper) = upper else {
         // 未opt-in的typed原路径没有新的A/metrics信用；其原generic hook仍运行。
         // Full则保持原完整cause的A/F费用，不能借Full metrics单独变便宜。
-        if full.is_some() {
+        if full.is_some() || require_frozen_native {
             return Ok(false);
         }
         adapter.validate_persistent_action(asset, source, revision, action)?;
@@ -289,8 +339,11 @@ pub(crate) fn validate_retained_cause(
             // No producer runs in this closed admission. Retain its original
             // Hot eligibility, prepay the actual borrowed validator's whole
             // work upper, and do not escrow space for a nonexistent DTO/root.
-            let request_work = result_allocation::action_validation_work(action, retained_upper)?;
             use crate::domain_preparation::{checked_mul as mul, checked_sum as sum};
+            if require_frozen_native {
+                b.work(mul(request_bytes, 2)?)?;
+            }
+            let request_work = result_allocation::action_validation_work(action, retained_upper)?;
             let work = sum(&[mul(request_bytes, 4)?, mul(request_work, 4)?])?;
             refs::require(
                 work <= allowance.work,
@@ -299,6 +352,9 @@ pub(crate) fn validate_retained_cause(
             b.work(work)?;
             adapter.validate_persistent_action(asset, source, revision, action)?;
             return Ok(true);
+        }
+        if require_frozen_native {
+            return Ok(false);
         }
         return crate::domain_preparation::escrow(b, allowance, |scope| {
             refs::require(
@@ -326,6 +382,9 @@ pub(crate) fn validate_retained_cause(
             );
             error
         });
+    }
+    if require_frozen_native {
+        return Ok(false);
     }
     let Some(metrics) = source.preparation_metrics() else {
         return Ok(false);
@@ -676,9 +735,7 @@ pub(crate) fn combined_upper(
         .checked_add(upper.resident_bytes)
         .ok_or_else(|| refs::budget("Full combined resident upper"))?;
     refs::require(
-        work <= refs::Budget::HOT_WORK_UNITS
-            && stage <= 64 << 20
-            && resident <= 64 << 20,
+        work <= refs::Budget::HOT_WORK_UNITS && stage <= 64 << 20 && resident <= 64 << 20,
         "Full phases exceed original Hot profile",
     )?;
     Ok(refs::BudgetAllowance {

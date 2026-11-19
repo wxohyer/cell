@@ -315,7 +315,7 @@ fn spent(before: BudgetAllowance, after: BudgetAllowance) -> BudgetAllowance {
 }
 
 #[test]
-fn empty_auxiliary_explicit_none_preserves_prepare_and_only_unused_document_resident() {
+fn empty_auxiliary_explicit_none_consumes_only_actual_stage_and_resident() {
     let f = Fixture::new();
     let mut document = vec![b'x'; 1 << 20];
     document[0] = b'"';
@@ -339,11 +339,14 @@ fn empty_auxiliary_explicit_none_preserves_prepare_and_only_unused_document_resi
     assert_eq!(
         spent(before, after),
         BudgetAllowance {
+            stage: 4096 + ENVIRONMENT.stage,
             resident: 4096 + ENVIRONMENT.resident,
             ..needed
         }
     );
+    assert_eq!(after.stage, document_peak(&document));
     assert_eq!(after.resident, document_peak(&document));
+    assert_eq!(initial.stage - after.stage, 19 + 4096 + ENVIRONMENT.stage);
     assert_eq!(
         initial.resident - after.resident,
         23 + 4096 + ENVIRONMENT.resident
@@ -355,7 +358,7 @@ fn empty_auxiliary_explicit_none_preserves_prepare_and_only_unused_document_resi
 }
 
 #[test]
-fn empty_auxiliary_default_adapter_keeps_full_resident_for_none_and_some() {
+fn empty_auxiliary_default_adapter_keeps_full_charge_for_none_and_some() {
     let f = Fixture::new();
     let document = b"{}";
     for mode in [Mode::None, Mode::Some] {
@@ -454,10 +457,16 @@ fn empty_auxiliary_short_axes_match_legacy_before_begin() {
                 let mut budget = limited(allowance);
                 let error = f.run(document, &[], adapter, &mut budget).unwrap_err();
                 assert_eq!(error.code, ProjectErrorCode::BudgetExceeded);
+                let expected = ["object pass work", "staging", "decoded resident"][axis];
+                assert!(error.message.starts_with(expected), "{error:?}");
                 assert_eq!(probe.calls.begin.load(Ordering::SeqCst), 0);
                 assert_eq!(
                     probe.calls.prepare.load(Ordering::SeqCst),
                     usize::from(phase == 2)
+                );
+                assert_eq!(
+                    probe.calls.eligibility.load(Ordering::SeqCst),
+                    usize::from(opt_in && (phase != 0 || axis == 2))
                 );
                 costs.push(spent(allowance, budget.remaining_allowance()));
             }

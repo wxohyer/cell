@@ -99,6 +99,7 @@ pub(super) async fn verify<S: AsyncStorage>(
     domains: &[Arc<dyn ProjectDomainAdapter>],
     limits: db::HistoryLimits,
     mut ready: Option<&mut ready_audit::ReadyAudit>,
+    frozen_only: Option<&ready_audit::ReadyAudit>,
     b: &mut Budget,
 ) -> Result<VerifiedCoverage> {
     frame_ref.check(project, Role::WalFrame)?;
@@ -170,7 +171,8 @@ pub(super) async fn verify<S: AsyncStorage>(
     )?;
     let binding = save_binding(&request, expected, policy, b)?;
     require(binding == frame.binding, "Save original binding")?;
-    if let Some(audit) = ready.as_deref() {
+    let frozen_rules = ready.as_deref().or(frozen_only);
+    if let Some(audit) = frozen_rules {
         audit.check(storage, project, b)?;
     }
     let frozen_source = entry_reuse::FrozenSaveSource::new(
@@ -179,7 +181,7 @@ pub(super) async fn verify<S: AsyncStorage>(
         &published,
         parent,
         previous.publication_generation,
-        ready.as_deref(),
+        frozen_rules,
         b,
     )?;
     let frozen = state_for_save_diff_loan(

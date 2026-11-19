@@ -1188,6 +1188,20 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             .reference
             .as_ref()
             .ok_or_else(|| refs::invalid("resource authority missing"))?;
+        if let Some(proof) = &input.clean_saved_entrypoint {
+            let owner = proof.owner();
+            let adapter = self.adapter_for(owner)?;
+            refs::require(
+                proof.matches_runtime(runtime)
+                    && proof.matches_adapter(&adapter)
+                    && self
+                        .state
+                        .working_copies
+                        .get(&owner)
+                        .is_some_and(|copy| proof.matches_copy(copy)),
+                "Saved entrypoint original live source changed",
+            )?;
+        }
         let original_proposal = output
             .proposal
             .ok_or_else(|| refs::invalid("topology materialization has no proposal"))?;

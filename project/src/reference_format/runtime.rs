@@ -16,6 +16,7 @@ mod history_admission;
 pub(crate) use history_admission::HistoryAdmissionTask;
 
 pub(crate) struct Runtime {
+    pub(crate) clean_saved_entrypoint: Option<Arc<CleanSavedEntrypointSource>>,
     pub creation_publication: Option<crate::ProjectReferencePublicationRecovery>,
     pub project: ProjectId,
     pub head: publication::ConfirmedHead,
@@ -539,6 +540,7 @@ impl Runtime {
         *ids = next_ids;
 
         Ok(Self {
+            clean_saved_entrypoint: None,
             control_reservation,
             maintenance_requested: false,
             creation_publication: Some(publication.recovery_context()),

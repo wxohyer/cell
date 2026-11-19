@@ -26,7 +26,7 @@ pub(crate) use live_source::{LiveSource, ProjectionSource};
 pub(crate) use read_lineage::{PhysicalReadCapture, PhysicalReadObservation};
 mod index;
 mod load;
-pub(crate) use load::verify_resource_archive_context;
+pub(crate) use load::{CleanSavedEntrypointSource, verify_resource_archive_context};
 #[cfg(test)]
 pub(crate) use load::{
     cold_ready_final_reads_active, cold_ready_final_receipt, cold_ready_moved_reads_active,

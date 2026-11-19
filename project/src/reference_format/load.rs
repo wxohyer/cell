@@ -20,6 +20,9 @@ mod image_record;
 mod ready_audit;
 #[path = "load_saved_baseline.rs"]
 mod saved_baseline;
+#[path = "load_saved_entrypoint.rs"]
+mod saved_entrypoint;
+pub(crate) use saved_entrypoint::CleanSavedEntrypointSource;
 #[path = "load_state.rs"]
 mod state_validation;
 use state_validation::{
@@ -172,7 +175,7 @@ struct Images<'a, S> {
 enum EntryDeltaProof<'a> {
     Local(&'a transition_reuse::VerifiedDeltaTransition),
     Frozen(&'a transition_reuse::VerifiedDeltaTransition),
-    Checkpoint,
+    Checkpoint(&'a transition_reuse::VerifiedDeltaTransition),
 }
 
 impl<S: AsyncStorage> Images<'_, S> {
@@ -216,6 +219,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         after_revision: u64,
         codec: &CodecIdentity,
         delta: &ObjectRef,
+        payload: &serde_json::Value,
         frozen_forward_cause: bool,
         b: &mut Budget,
     ) -> Result<Option<EntryDeltaProof<'a>>> {
@@ -230,6 +234,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             after_revision,
             codec,
             delta,
+            payload,
             b,
         )? {
             return Ok(Some(EntryDeltaProof::Local(proof)));
@@ -247,6 +252,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                 after_revision,
                 codec,
                 delta,
+                payload,
                 b,
             )?
         {
@@ -262,9 +268,10 @@ impl<S: AsyncStorage> Images<'_, S> {
                 after_revision,
                 codec,
                 delta,
+                payload,
                 b,
             )?
-            .then_some(EntryDeltaProof::Checkpoint))
+            .map(EntryDeltaProof::Checkpoint))
     }
 
     async fn verify_declared_image(
@@ -1378,10 +1385,16 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     related_images: &[IndexMembership],
     warm_images: Box<super::warm_image_lookup::WarmImageLookup>,
     capture: Option<crate::history::reference_domain_resource::ResourcePinsRequest>,
+    clean_saved: Option<(
+        &CleanSavedEntrypointSource,
+        &crate::ProjectWorkingCopy,
+        &VerifiedResourceSource,
+    )>,
     b: &mut Budget,
 ) -> Result<(
     ObjectBatch,
     Option<crate::history::reference_domain_resource::VerifiedResourcePins>,
+    bool,
 )> {
     codec::expected_reference(project, Role::Catalog, catalog, &header.catalog, b)
         .map_err(|error| exact_context(error, "cold load.rs original L520: "))?;
@@ -1432,7 +1445,25 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     )
     .await?;
     let mut verified_pins = None;
+    let mut reused_saved = false;
     for (id, (reference, image)) in related {
+        if let Some((proof, copy, tables)) = clean_saved
+            && proof.qualifies(source, copy, tables, &reference, &image)
+        {
+            let adapter = runtime::adapter(&context, image.owner, domains)?;
+            boxed_cold_state_future(b, |b| proof.refresh(storage, adapter, &context, copy, b))?
+                .await?;
+            let facts = (3
+                * (std::mem::size_of::<history_ledger::Key>()
+                    + std::mem::size_of::<history_ledger::Fact>())
+                + 1024) as u64;
+            b.work(facts)?;
+            b.stage(facts)?;
+            b.resident(facts)?;
+            images.ledger.ledger_image(&reference, &image);
+            reused_saved = true;
+            continue;
+        }
         let found = images.get_exact(&reference, id, image.owner, b).await?;
         if let Some(capture) = images
             .pin_capture
@@ -1487,7 +1518,10 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     images
         .hydrate_archive(&header.selected_archive, layer.as_ref(), b)
         .await?;
-    Ok((images.ledger, verified_pins))
+    if let Some((proof, _, _)) = clean_saved.filter(|_| reused_saved) {
+        proof.recheck_head(storage, b).await?;
+    }
+    Ok((images.ledger, verified_pins, reused_saved))
 }
 
 pub(crate) struct Loaded {
@@ -1663,8 +1697,6 @@ impl<S: AsyncStorage> Images<'_, S> {
                     })?
                     .await?;
                 }
-                let value: serde_json::Value =
-                    codec::read(self.storage, delta, self.project, Role::Delta, b).await?;
                 let body = old
                     .body
                     .working_state()
@@ -1675,6 +1707,81 @@ impl<S: AsyncStorage> Images<'_, S> {
                 let frozen_forward_cause = supports_verified
                     && saved_image_at_creation.is_none()
                     && original_source.is_some();
+                if frozen_forward_cause
+                    && delta.length <= limits.max_delta_bytes
+                    && forward_diff
+                        .length
+                        .checked_add(reverse_diff.length)
+                        .is_some_and(|bytes| bytes <= limits.max_paired_diff_bytes)
+                    && let Some(reuse) = &self.entry_reuse
+                    && let Some(prior) = reuse.frozen_absent_result(
+                        reference,
+                        &entry,
+                        &effect,
+                        &old,
+                        &original.command.principal,
+                        b,
+                    )?
+                    && let Some(proof) = reuse.frozen_absent_delta_proof(
+                        &prior,
+                        &adapter,
+                        &old,
+                        &new,
+                        *owner,
+                        *before_revision,
+                        *after_revision,
+                        codec,
+                        delta,
+                        b,
+                    )?
+                    && proof.supports_cause_for(action, b)?
+                {
+                    let action_bytes = codec::encode(&original, DATA_BYTES, b)?.len() as u64;
+                    if crate::history::reference_domain_full::validate_frozen_typed_cause(
+                        adapter.as_ref(),
+                        *owner,
+                        body.as_ref(),
+                        *before_revision,
+                        action,
+                        action_bytes,
+                        b,
+                    )? {
+                        authorize_entry(
+                            self.state,
+                            &original.command.principal,
+                            prior.change(),
+                            false,
+                        )?;
+                        // The earlier validated Entry already bound these full
+                        // refs to its canonical payload and complete paired
+                        // Diff. This state must still freshly authenticate all
+                        // three original physical objects before taking it.
+                        for (object, role) in [
+                            (delta, Role::Delta),
+                            (forward_diff, Role::Diff),
+                            (reverse_diff, Role::Diff),
+                        ] {
+                            codec::read_raw(self.storage, object, self.project, role, b).await?;
+                        }
+                        proof.require_cause_rules(b)?;
+                        require(
+                            prior.exact_selectors(delta, proof, b)?,
+                            "frozen delta selectivity changed during cause validation",
+                        )?;
+                        let (change, retained) = prior.retain(b)?;
+                        self.entry_reuse
+                            .as_mut()
+                            .ok_or_else(|| invalid("frozen result resolver missing"))?
+                            .note_frozen_delta(*owner, &adapter, b)?;
+                        // Retain N's original final-cause audit obligation.
+                        // This private Frozen lane never creates a Ready
+                        // carry entry or inherits material coverage from M.
+                        self.causes.insert_new(reference.digest, retained, b)?;
+                        return Ok(change);
+                    }
+                }
+                let value: serde_json::Value =
+                    codec::read(self.storage, delta, self.project, Role::Delta, b).await?;
                 let transition_proof = self.entry_transition_proof(
                     &adapter,
                     &old,
@@ -1684,15 +1791,16 @@ impl<S: AsyncStorage> Images<'_, S> {
                     *after_revision,
                     codec,
                     delta,
+                    &value,
                     frozen_forward_cause,
                     b,
                 )?;
-                let verified_forward_proof = match &transition_proof {
-                    Some(EntryDeltaProof::Local(proof) | EntryDeltaProof::Frozen(proof))
-                        if supports_verified =>
-                    {
-                        Some(*proof)
-                    }
+                let exact_forward_proof = match &transition_proof {
+                    Some(
+                        EntryDeltaProof::Local(proof)
+                        | EntryDeltaProof::Frozen(proof)
+                        | EntryDeltaProof::Checkpoint(proof),
+                    ) if supports_verified => Some(*proof),
                     _ => None,
                 };
                 let bounded_transition =
@@ -1748,8 +1856,11 @@ impl<S: AsyncStorage> Images<'_, S> {
                     )
                 };
                 use crate::history::reference_domain_full as cause;
+                let verified_forward_proof = match exact_forward_proof {
+                    Some(proof) if proof.supports_cause_for(action, b)? => Some(proof),
+                    _ => None,
+                };
                 let change = if let Some(proof) = verified_forward_proof {
-                    proof.require_cause_rules(b)?;
                     // codec::read already compared the decoded value's
                     // canonical encoding to the fresh physical bytes in full.
                     // The proof binds that complete reference, and the domain
@@ -1857,13 +1968,21 @@ impl<S: AsyncStorage> Images<'_, S> {
                         *after_revision,
                         codec,
                         delta,
+                        value,
                         frozen_forward_cause,
                         b,
                     )?;
                     require(
                         match verified_forward_proof {
                             Some(original) => {
-                                matches!(current, Some(EntryDeltaProof::Local(proof) | EntryDeltaProof::Frozen(proof)) if std::ptr::eq(original, proof))
+                                matches!(
+                                    current,
+                                    Some(
+                                        EntryDeltaProof::Local(proof)
+                                        | EntryDeltaProof::Frozen(proof)
+                                        | EntryDeltaProof::Checkpoint(proof),
+                                    ) if std::ptr::eq(original, proof)
+                                )
                             }
                             None => current.is_some(),
                         },
@@ -1931,7 +2050,16 @@ impl<S: AsyncStorage> Images<'_, S> {
                     b,
                 )
                 .map_err(|error| exact_context(error, "cold load.rs original L817: "))?;
-                if let Some(EntryDeltaProof::Frozen(proof)) = transition_proof {
+                let borrowed_proof = match transition_proof {
+                    Some(EntryDeltaProof::Frozen(proof)) => Some(proof),
+                    Some(EntryDeltaProof::Checkpoint(proof))
+                        if verified_forward_proof.is_some() =>
+                    {
+                        Some(proof)
+                    }
+                    _ => None,
+                };
+                if let Some(proof) = borrowed_proof {
                     proof.require_cause_rules(b)?;
                     self.entry_reuse
                         .as_mut()
@@ -2906,6 +3034,7 @@ async fn verify_frame<S: AsyncStorage>(
             after,
             domains,
             before.history.limits(),
+            None,
             None,
             b,
         ))
@@ -3954,6 +4083,22 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         } else {
             None
         };
+    // Only this closed, no-tail open can issue a warm Saved entrypoint proof.
+    // Its stamp is taken before any Full opener and never enters Ready reuse.
+    let saved_entrypoint_audit = if access == crate::ProjectAccessMode::Writable
+        && restart.is_none()
+        && head.root_view.last_sequence == checkpoint.covered_sequence
+        && published.owners.count == 1
+        && domains.len() <= MAX_ACTIVE_AUTHORS
+        && domains
+            .iter()
+            .any(|adapter| adapter.supports_same_job_saved_image_reuse())
+    {
+        ready_audit::ReadyAudit::new(storage, project, &original_head, domains, b)?
+    } else {
+        None
+    };
+    let mut frozen_only_audit = None;
     let mut current = state(
         storage,
         project,
@@ -4071,6 +4216,26 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             eprintln!("COLD_EXACT_STATE_BORROWED");
         }
         let proof_state = separate_proof_state.as_ref().unwrap_or(&current);
+        if refreshed
+            && restart.is_none()
+            && head.phase == Phase::Ready
+            && head.root_view.last_sequence == checkpoint.covered_sequence
+            && frame.sequence == checkpoint.covered_sequence
+            && frame.save.as_ref().is_some_and(|proof| {
+                proof.history == SavePolicy::Preserve
+                    && proof.tail.is_empty()
+                    && proof.checkpoint_entry.is_none()
+            })
+            && domains
+                .iter()
+                .any(|adapter| adapter.supports_same_job_frozen_save_reuse())
+            && entry_reuse::has_frozen_forward_cause(&current, domains, b)?
+        {
+            // A real zero-tail Ready HEAD can supply just the Frozen rule
+            // fence. This audit is never offered to ordinary WAL/saved reuse.
+            frozen_only_audit =
+                ready_audit::ReadyAudit::new(storage, project, &original_head, domains, b)?;
+        }
         // Save proof future 的union布局也会抬高初始冷开的调用栈；
         // 沿原固定容器上限，先在同预算付费，再构造和轮询该验证器。
         let verified_save = boxed_cold_state_future(&mut b, |b| {
@@ -4083,6 +4248,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                 domains,
                 limits,
                 ready_audit.as_mut(),
+                frozen_only_audit.as_ref(),
                 b,
             )
         })?
@@ -4482,6 +4648,20 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
     } else {
         false
     };
+    let clean_saved_entrypoint = if let Some(audit) = &saved_entrypoint_audit {
+        CleanSavedEntrypointSource::capture(
+            &current,
+            &physical_selections,
+            &physical,
+            &published,
+            &head.root_view.published_commit,
+            &original_head,
+            audit,
+            b,
+        )?
+    } else {
+        None
+    };
     // Saved 已拥有自己的不可变 Arc，且最后一次当前规则复核已完成。
     // 验证期载体到此结束，避免与下方历史投影／运行态组装同时占用峰值。
     drop(images);
@@ -4527,6 +4707,9 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                 "HEAD changed during cold validation",
             )?;
         }
+        if let Some(audit) = &frozen_only_audit {
+            audit.recheck_state_rules(b)?;
+        }
         publication::ConfirmedHead {
             head: head.clone(),
             bytes: Arc::from(original_head),
@@ -4562,6 +4745,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         .map(|fact| (fact.command_id, fact))
         .collect();
     let runtime = Runtime {
+        clean_saved_entrypoint: clean_saved_entrypoint.filter(|proof| proof.rules_current()),
         control_reservation,
         maintenance_requested: false,
         creation_publication: None,

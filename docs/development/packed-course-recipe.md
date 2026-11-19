@@ -122,3 +122,20 @@ python3 scripts/packed_course_recipe.py resume "$qa/parabola-command-recipe-v1.j
 完整有序双栈与实际收据匹配。原始收据为 `A2/replay.jsonl`、`A2/terminal-check.jsonl`、
 `A2/saved-cold-resumed.json`、`A2/final-cold.json`、`A2/history.json`、`A2/summary.json`。
 冻结归档、CLI、QA 程序和配方摘要再次核对通过。
+
+## B2 续跑收据
+
+B 的原候选在游标 2873 已 RecoverySynced 后停止。独立冷开达到了原 100 万对象访问上限，
+源 HEAD 保留。`B-cut-verified.json` 逐项复核了原前缀，包括三次 Preserve Save、所有同步、
+原关闭与失败收据。`sealed-cut-2873/SHA256SUMS` 固定了同期的脏 Author 与精确 Saved 源。
+
+修复构建 B2 在同一 HEAD 重新通过完整冷恢复。`B/continuations/` 保留前后构建摘要和独立
+只读文件证据。只读进程确认切点 Author、Saved 全文及相同 HEAD 后，writer 从相同 Project、
+游标 2873、发布修订 4、1000 Undo／0 Redo 继续。其后 707 个作者游标和最后一次 Preserve Save
+通过；`B/replay-complete.jsonl` 重新复核累计 3,670 条已接受请求，绑定 7,203 个对应身份。
+
+最终公开查询核对 100 个控件、8 条曲线、19 张图、908 个图节点和 1,013 条连线的完整正文。
+Undo 3581、Redo 3582 分别达到 RecoverySynced。新进程恢复发布修订 5、正文修订 3578，
+1000 Undo／0 Redo，最新 Author 字节等于精确 Saved。收据见 `B/summary.json`、
+`B/terminal-check.jsonl`、`B/final-cold.json`。用于此续跑的 CLI SHA-256 为
+`6b8e34d7e15afa937e3b3cc39c50ca1f11d0a8b4837bc99c483ccc1960ed257f`。

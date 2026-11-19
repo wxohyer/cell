@@ -4201,6 +4201,21 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
     } else {
         None
     };
+    // Capture rules before validating the Checkpoint Save's after-state.
+    // ReadyAudit prepares the adapter environment before taking its stamp.
+    // The exact-state and frozen adapter opt-in checks follow that preparation.
+    let checkpoint_frozen_audit = if restart.is_none()
+        && head.phase == Phase::Ready
+        && head.root_view.last_sequence == checkpoint.covered_sequence
+        && checkpoint
+            .save_proof
+            .as_ref()
+            .is_some_and(|reference| checkpoint.covered_frame_id == Some(reference.digest))
+    {
+        ready_audit::ReadyAudit::new(storage, project, &original_head, domains, b)?
+    } else {
+        None
+    };
     let mut frozen_only_audit = None;
     let mut current = state(
         storage,
@@ -4324,20 +4339,22 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             && head.phase == Phase::Ready
             && head.root_view.last_sequence == checkpoint.covered_sequence
             && frame.sequence == checkpoint.covered_sequence
-            && frame.save.as_ref().is_some_and(|proof| {
-                proof.history == SavePolicy::Preserve
-                    && proof.tail.is_empty()
-                    && proof.checkpoint_entry.is_none()
-            })
             && domains
                 .iter()
                 .any(|adapter| adapter.supports_same_job_frozen_save_reuse())
-            && entry_reuse::has_frozen_forward_cause(&current, domains, b)?
+            && let Some(proof) = frame.save.as_ref().filter(|proof| proof.tail.is_empty())
         {
             // A real zero-tail Ready HEAD can supply just the Frozen rule
             // fence. This audit is never offered to ordinary WAL/saved reuse.
-            frozen_only_audit =
-                ready_audit::ReadyAudit::new(storage, project, &original_head, domains, b)?;
+            frozen_only_audit = match (proof.history, &proof.checkpoint_entry) {
+                (SavePolicy::Preserve, None)
+                    if entry_reuse::has_frozen_forward_cause(&current, domains, b)? =>
+                {
+                    ready_audit::ReadyAudit::new(storage, project, &original_head, domains, b)?
+                }
+                (SavePolicy::Checkpoint, Some(_)) => checkpoint_frozen_audit,
+                _ => None,
+            };
         }
         // Save proof future 的union布局也会抬高初始冷开的调用栈；
         // 沿原固定容器上限，先在同预算付费，再构造和轮询该验证器。

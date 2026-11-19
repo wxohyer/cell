@@ -171,7 +171,10 @@ pub(super) async fn verify<S: AsyncStorage>(
     )?;
     let binding = save_binding(&request, expected, policy, b)?;
     require(binding == frame.binding, "Save original binding")?;
-    let frozen_rules = ready.as_deref().or(frozen_only);
+    let frozen_rules = match proof.history {
+        SavePolicy::Preserve => ready.as_deref().or(frozen_only),
+        SavePolicy::Checkpoint => frozen_only,
+    };
     if let Some(audit) = frozen_rules {
         audit.check(storage, project, b)?;
     }

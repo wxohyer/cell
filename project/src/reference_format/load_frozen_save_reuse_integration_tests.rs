@@ -1,4 +1,4 @@
-//! Real Preserve Save recovery: the independently validated frozen N borrows
+//! Real Save recovery: the independently validated frozen N borrows
 //! only exact materials from after M. The original formal fixture creates every
 //! object; these tests neither manufacture a private proof nor rewrite a head.
 use super::*;
@@ -720,6 +720,97 @@ fn ready_final_audit_rereads_old_save_material_and_rejects_corruption() {
                 .unwrap();
             f.session.storage.remove(&forged_path).unwrap();
         }
+    });
+}
+
+#[test]
+fn frozen_checkpoint_save_reuses_only_the_closed_history_intersection() {
+    pollster::block_on(async {
+        let limits = db::HistoryLimits::new(4, db::HistoryLimits::default().max_bytes()).unwrap();
+        let mut f = Fixture::new_with_limits(None, limits).await;
+        let request = f.request(f.a, 1).await;
+        f.accept(&request).await;
+        fixture_save(&mut f, ProjectSessionSaveHistory::Checkpoint).await;
+        for value in 2..=5 {
+            let request = f.request(f.a, value).await;
+            f.accept(&request).await;
+        }
+        let frozen_entries = identities(&f.session);
+        fixture_save(&mut f, ProjectSessionSaveHistory::Checkpoint).await;
+        let saved_entries = identities(&f.session);
+        assert_eq!(frozen_entries.len(), 4);
+        assert_eq!(saved_entries.len(), 4);
+        let intersection = frozen_entries
+            .iter()
+            .filter(|entry| saved_entries.contains(entry))
+            .count();
+        assert_eq!(intersection, 3, "the real Save trims one old Entry");
+
+        let runtime = f.session.reference.as_ref().unwrap();
+        let mut budget = refs::Budget::cold();
+        let checkpoint: refs::Checkpoint = refs::read_mixed(
+            &f.session.storage,
+            &refs::ObjectBatch::default(),
+            &runtime.head.head.root_view.checkpoint,
+            runtime.project,
+            refs::Role::Checkpoint,
+            &mut budget,
+        )
+        .await
+        .unwrap();
+        let save_ref = checkpoint.save_proof.as_ref().unwrap();
+        let frame: refs::WalFrame = refs::read_mixed(
+            &f.session.storage,
+            &refs::ObjectBatch::default(),
+            save_ref,
+            runtime.project,
+            refs::Role::WalFrame,
+            &mut budget,
+        )
+        .await
+        .unwrap();
+        let proof = frame.save.unwrap();
+        assert_eq!(proof.history, refs::SavePolicy::Checkpoint);
+        assert!(proof.checkpoint_entry.is_some() && proof.tail.is_empty());
+        assert_eq!(checkpoint.state, frame.state);
+        assert_eq!(checkpoint.covered_frame_id, Some(save_ref.digest));
+        assert_eq!(checkpoint.covered_sequence, frame.sequence);
+        assert_eq!(
+            runtime.head.head.root_view.last_sequence,
+            checkpoint.covered_sequence,
+        );
+
+        let open = |enabled, has_stamp: bool| {
+            ProjectResourceSession::open_with_domains(
+                f.session.storage.clone(),
+                ProjectAccessMode::ReadOnly,
+                SystemIdGenerator,
+                limits,
+                vec![Arc::new(FrozenAdapter {
+                    enabled,
+                    checkpoint_enabled: false,
+                    ready_epoch: has_stamp.then(|| Arc::new(())),
+                    reject: Arc::new(AtomicBool::new(false)),
+                    max_body: Arc::new(AtomicUsize::new(MAX as usize)),
+                })],
+                None,
+            )
+        };
+        refs::reset_cold_reuse_probe();
+        let ordinary = open(false, true).await.unwrap();
+        let (_, entries, images) = refs::cold_reuse_probe();
+        assert_eq!((entries, images), (0, 0));
+        refs::reset_cold_reuse_probe();
+        let unstamped = open(true, false).await.unwrap();
+        let (_, entries, images) = refs::cold_reuse_probe();
+        assert_eq!((entries, images), (0, 0));
+        assert_same_session(&ordinary, &unstamped);
+        refs::reset_cold_reuse_probe();
+        let reused = open(true, true).await.unwrap();
+        let (_, entries, images) = refs::cold_reuse_probe();
+        assert!(entries > 0 && entries <= intersection as u64 && images > 0);
+        assert_same_session(&ordinary, &reused);
+        assert_eq!(identities(&reused), saved_entries);
     });
 }
 

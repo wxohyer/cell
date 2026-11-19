@@ -306,7 +306,8 @@ pub(super) struct FrozenSaveSource<'a> {
     frame: &'a WalFrame,
     publication: &'a ObjectRef,
     generation: u64,
-    audit: Option<&'a super::ready_audit::ReadyAudit>,
+    checkpoint_audit: Option<&'a super::ready_audit::ReadyAudit>,
+    delta_audit: Option<&'a super::ready_audit::ReadyAudit>,
 }
 impl<'a> FrozenSaveSource<'a> {
     pub(super) fn new(
@@ -322,10 +323,14 @@ impl<'a> FrozenSaveSource<'a> {
             return Ok(None);
         };
         b.work(2048)?;
+        let eligible_policy = match (proof.history, &proof.checkpoint_entry) {
+            (SavePolicy::Preserve, None) => true,
+            (SavePolicy::Checkpoint, Some(_)) => audit.is_some(),
+            _ => false,
+        };
         if !matches!(frame.kind, WalKind::Save)
-            || proof.history != SavePolicy::Preserve
+            || !eligible_policy
             || !proof.tail.is_empty()
-            || proof.checkpoint_entry.is_some()
             || frame.state != after.reference
             || frame.source != proof.frozen_state
             || proof.through_state != proof.frozen_state
@@ -352,7 +357,10 @@ impl<'a> FrozenSaveSource<'a> {
             frame,
             publication,
             generation,
-            audit,
+            // A Checkpoint Save lends exact closed entries and images only.
+            // The special SavedAbsent forward proof is for Preserve Save.
+            checkpoint_audit: audit.filter(|_| proof.history == SavePolicy::Checkpoint),
+            delta_audit: audit.filter(|_| proof.history == SavePolicy::Preserve),
         }))
     }
 }
@@ -1528,13 +1536,26 @@ impl<'a> EntryReuse<'a> {
         )? {
             return Ok(None);
         }
+        if let Some(audit) = source.checkpoint_audit {
+            // The closed intersection can resolve images from several owners.
+            // Fall back if any adapter that could lend material lacks a stamp
+            // from before the checkpoint after-state was validated.
+            for adapter in domains
+                .iter()
+                .filter(|adapter| adapter.supports_same_job_frozen_save_reuse())
+            {
+                if !audit.permits(adapter, b)? {
+                    return Ok(None);
+                }
+            }
+        }
         Self::for_closed_save(
             source.after,
             ReuseKind::FrozenSave,
             state,
             domains,
             images,
-            source.audit,
+            source.delta_audit,
             b,
         )
     }

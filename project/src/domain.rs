@@ -863,7 +863,9 @@ pub trait ProjectDomainAdapter: Send + Sync {
 
     /// Defaults to false. A separate, closed contract for borrowing immutable
     /// roots and already verified typed entries while the same cold load checks
-    /// an empty-tail Preserve Save's frozen source. Full document decoding,
+    /// an empty-tail Save's frozen source. A Checkpoint Save with a selection
+    /// entry also requires a Ready rule stamp captured before its exact
+    /// after-state validation. Full document decoding,
     /// validation, canonicalization and opening (including validation with an
     /// empty auxiliary/import binding set), persisted-delta validation, root
     /// transitions, typed cause preparation and paired semantic-Diff production
@@ -882,9 +884,9 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// auxiliary data qualify. Every material is read and hashed in the frozen
     /// resolver; current opening limits, cause validators and permissions are
     /// checked again. Its coverage, Saved interpretation and history ledger
-    /// remain independent. Whole-entry reuse requires SavedPresent. For a
-    /// SavedAbsent cause, Core still checks the complete original source and
-    /// resolves its archives. A separately opted-in verification hook may use
+    /// remain independent. Whole-entry reuse requires SavedPresent. For
+    /// SavedAbsent in a Preserve Save, Core checks the complete original source
+    /// and resolves its archives. A separately opted-in verification hook may use
     /// the prior exact forward transition for fresh cause and Diff verification
     /// after both endpoint materials have been freshly checked in this resolver.
     /// Core checks the frozen rule epoch after the Diff reads and at resolver

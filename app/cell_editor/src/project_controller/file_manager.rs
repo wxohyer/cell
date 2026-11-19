@@ -4,6 +4,33 @@ use super::*;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum LocalRevealTarget {
+    Entry(std::path::PathBuf),
+    ContainingProject(std::path::PathBuf),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl LocalRevealTarget {
+    pub(super) fn reveal_with(
+        self,
+        name: &str,
+        reveal: impl FnOnce(&std::path::Path) -> Result<String, String>,
+    ) -> Result<String, String> {
+        match self {
+            Self::Entry(path) => reveal(&path).map(|status| format!("{status} · {name}")),
+            Self::ContainingProject(path) => {
+                let package = path
+                    .file_name()
+                    .unwrap_or(path.as_os_str())
+                    .to_string_lossy();
+                reveal(&path).map(|status| format!("{name} 存储在工程内。{status} · {package}"))
+            }
+        }
+    }
+}
+
 impl ProjectController {
     pub(crate) fn file_manager_label(&self) -> Option<&'static str> {
         #[cfg(not(target_arch = "wasm32"))]
@@ -53,15 +80,9 @@ impl ProjectController {
             };
             self.dispatch_task(
                 move || async move {
-                    let result =
-                        match resolve_local_entry(session.as_ref(), &target, source_generation)
-                            .await
-                        {
-                            Ok((path, name)) => {
-                                native::reveal(&path).map(|status| format!("{status} · {name}"))
-                            }
-                            Err(error) => Err(error),
-                        };
+                    let result = resolve_local_entry(session.as_ref(), &target, source_generation)
+                        .await
+                        .and_then(|(location, name)| location.reveal_with(&name, native::reveal));
                     ProjectTaskEvent::FileManagerRevealed {
                         host_generation,
                         result,
@@ -85,7 +106,7 @@ pub(super) async fn resolve_local_entry(
     session: &dyn cell_project::ProjectSessionPort,
     target: &ProjectBrowserEntryRef,
     generation: u64,
-) -> Result<(std::path::PathBuf, String), String> {
+) -> Result<(LocalRevealTarget, String), String> {
     if target.source_id != PROJECT_BROWSER_SOURCE_ID {
         return Err("资源不属于当前项目来源".into());
     }

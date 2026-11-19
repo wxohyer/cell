@@ -2,11 +2,13 @@
 
 ## 使用行为
 
-对资源、文件夹、项目根，或Asset View空白处的当前目录打开右键菜单。
-macOS显示 **Show in Finder** 并请求Finder选中真实条目；Windows使用Shell单项选中；
-Linux先用FileManager1选中定位，服务不可用时打开所在文件夹并明确提示未选中。
+对资源、文件夹、项目根，或 Asset View 空白处的当前目录打开右键菜单。
+macOS 显示 **Show Location in Finder**。有独立本机文件的资源、实体目录和项目根可直接选中。
+当获授权的逻辑资源缺少独立本机文件时，定位已核实的工程包，状态栏说明资源位于该工程内。
+Windows 使用 Shell 单项选中；Linux 先用 FileManager1 选中定位，服务不可用时打开所在文件夹并明确提示未选中。
 只读项目可用，Web、Remote与没有本机定位能力的Provider隐藏入口。
-路径不存在、类型不符或经过符号链接时停止并报告错误；不自动保存、创建目录、打开旧名文件。
+项目根或所选文件夹不存在、路径类型不符、经过符号链接或遇到其它读取错误时，报告失败。
+定位操作只读，无需保存或生成任何文件。
 
 ## 边界
 
@@ -18,9 +20,9 @@ source root/generation或host epoch变化关闭旧菜单，迟到动作不能定
 Controller核实当前session epoch、project root、source generation与来源，再在已有Native
 ProjectTaskHost中执行只读定位。Session可选`query_local_project_root`核实project.view、完整
 身份、精确PR、recovery和当前settled Head；它不依赖main权限，不读取作者正文。
-当前Explorer快照按持久EntryRef解析目标，asset另核实asset.view。物理位置为绑定根目录下
-`Content/<AssetPath>`，不是展示名称，也不是启动环境变量或最近项目记录推断的路径。
-逐段拒绝符号链接，canonical后校验Content边界，并核实文件／目录类型。
+当前 Explorer 快照按持久 EntryRef 解析目标，asset 另核实 asset.view。有实体投影的资源位置为
+绑定根目录下的 `Content/<AssetPath>`。逐段检查实际文件／目录类型、拒绝符号链接，
+canonical 后校验 Content 边界。仅当资产路径组件确实不存在时，使用已授权的工程根。
 后台结果携带原host epoch，切换后的窗口不把旧结果报告为当前项目成功。
 预览读取导致Busy时，每个定位／快照／授权读取阶段复用Project既有有界只读退避，
 保持原身份和PR；不重放已经完成的读取，也不重试OS启动或任何作者写入。
@@ -44,12 +46,12 @@ ProjectTaskHost中执行只读定位。Session可选`query_local_project_root`�
 
 ## 验证
 
-相关回归覆盖Tiles／List实际右键目标、节点与当前目录、只读、多选保持、generation／epoch
-退休、授权与main权限独立、路径存在／类型／符号链接、Unicode和空格参数、Linux选中与降级，
-以及定位前后HEAD、dirty和history不变。测试入口为eui_components的project_browser、
-cell_project的local_root、cell_editor的file_manager。
+相关回归覆盖 Tiles／List 实际右键目标、节点与当前目录、只读、多选保持、generation／epoch
+退休、授权与 main 权限独立、路径存在／类型／符号链接、Unicode 和空格参数、Linux 选中与降级。
+定位测试也检查逻辑资源的目标工程包、提示和定位前后的 HEAD、dirty、history。
+测试入口为 eui_components 的 project_browser、cell_project 的 local_root、cell_editor 的 file_manager。
 
-当前工作包证据保存在`/Volumes/App/codex/Cell-project-browser-reveal-20261014/`。
+2026-10-14 的历史工作包证据保存在`/Volumes/App/codex/Cell-project-browser-reveal-20261014/`。
 Native真实菜单与Finder选中、Windows／Linux实机、Web运行各自记录，不以编译或模拟启动器
 替代平台验收。
 

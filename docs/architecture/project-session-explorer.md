@@ -587,7 +587,7 @@ Inspector subject；Snapshot/Diff 和 source 后台刷新不能抢走当前编�
 | --- | --- | --- |
 | 工程容器 | 本地 `.cell/` 目录 | IndexedDB/宿主目录授权映射 |
 | 单写者 | 锁文件/宿主租约 | generation + Tab 租约 |
-| RevealNative | Finder/Explorer | 不可用或宿主提供 |
+| RevealNative | Finder/Explorer 定位实体条目，缺独立文件的逻辑资产定位工程包 | 不可用或宿主提供 |
 | 外部监控 | 文件 watcher | IndexedDB/宿主事件 |
 | 外部拖入 | 文件系统路径/句柄 | Browser File API |
 | 原子发布 | staging + rename + journal | IndexedDB transaction |

@@ -24,9 +24,9 @@
 
 默认 Native 构建的源码警告清理及验证范围见[编译警告清理记录](docs/compiler-warning-cleanup.md)。
 
-Project Browser右键在macOS提供 **Show in Finder**，Windows提供“在文件资源管理器中显示”，
-Linux提供“在文件管理器中显示”。支持资源、目录与项目根，只读项目也可定位。
-Web／Remote无本机路径时隐藏；未保存的新路径或丢失文件提示后停止，不自动保存。
+Project Browser 右键可在系统文件管理器中显示位置，macOS 菜单为 **Show Location in Finder**。
+有独立本机文件的资源、实体目录和项目根可直接定位。逻辑资源缺少独立文件时，定位到工程包，
+状态栏会说明实际目标。只读项目也可定位。Web／Remote 无本机路径时隐藏入口。
 语义意图、授权定位、平台Host与验收边界见[文件管理器定位](docs/project-browser-file-manager.md)。
 
 第一次使用蓝图函数库，请先读[快速上手](docs/blueprint-function-library-quickstart.md)：

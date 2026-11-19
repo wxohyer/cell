@@ -1,67 +1,84 @@
 //! OS file-manager adapter. No shell interpolation, saving or project mutation.
+use super::LocalRevealTarget;
 use cell_project::{ProjectEntryKind, ProjectEntrySnapshot};
-use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
 use std::{
     ffi::OsString,
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+use std::{io::ErrorKind, path::Path};
 
 pub(super) fn label() -> Option<&'static str> {
     if cfg!(target_os = "macos") {
-        Some("Show in Finder")
+        Some("Show Location in Finder")
     } else if cfg!(target_os = "windows") {
-        Some("在文件资源管理器中显示")
+        Some("在文件资源管理器中显示位置")
     } else if cfg!(target_os = "linux") {
-        Some("在文件管理器中显示")
+        Some("在文件管理器中显示位置")
     } else {
         None
     }
 }
 
-pub(super) fn checked_path(root: &Path, entry: &ProjectEntrySnapshot) -> Result<PathBuf, String> {
+pub(super) fn checked_path(
+    root: &Path,
+    entry: &ProjectEntrySnapshot,
+) -> Result<LocalRevealTarget, String> {
+    let metadata = root
+        .symlink_metadata()
+        .map_err(|e| format!("项目目录无法定位：{e}"))?;
+    if !metadata.is_dir() {
+        return Err("项目路径必须是实际目录".into());
+    }
     let root = root
         .canonicalize()
         .map_err(|e| format!("项目目录无法定位：{e}"))?;
-    let (candidate, directory) = match entry.kind {
-        ProjectEntryKind::ProjectRoot => (root.clone(), true),
-        ProjectEntryKind::Folder | ProjectEntryKind::Asset { .. } => {
-            let relative = entry
-                .relative_path
-                .as_ref()
-                .ok_or("资源没有有效的项目相对路径")?;
-            let content = root.join("Content");
-            reject_symlinks(&content)?;
-            let mut path = content.clone();
-            for component in relative.as_str().split('/') {
-                path.push(component);
-                reject_symlinks(&path)?;
-            }
-            let canonical = path
-                .canonicalize()
-                .map_err(|e| format!("资源尚未保存到本机，或文件已不存在：{e}"))?;
-            if !canonical.starts_with(&content) {
-                return Err("资源路径超出项目 Content 目录".into());
-            }
-            (canonical, matches!(entry.kind, ProjectEntryKind::Folder))
-        }
+    let is_asset = match entry.kind {
+        ProjectEntryKind::ProjectRoot => return Ok(LocalRevealTarget::Entry(root)),
+        ProjectEntryKind::Folder => false,
+        ProjectEntryKind::Asset { .. } => true,
         _ => return Err("当前条目没有可定位的资源文件".into()),
     };
-    if (directory && !candidate.is_dir()) || (!directory && !candidate.is_file()) {
+    let relative = entry
+        .relative_path
+        .as_ref()
+        .ok_or("资源没有有效的项目相对路径")?;
+    let mut components = std::iter::once("Content")
+        .chain(relative.as_str().split('/'))
+        .peekable();
+    let mut path = root.clone();
+    while let Some(component) = components.next() {
+        path.push(component);
+        let metadata = match path.symlink_metadata() {
+            Ok(metadata) => metadata,
+            // The authorized asset can exist only in the project. A missing
+            // path can use the verified root, but an invalid path cannot.
+            Err(error) if is_asset && error.kind() == ErrorKind::NotFound => {
+                return Ok(LocalRevealTarget::ContainingProject(root));
+            }
+            Err(error) => return Err(format!("无法定位本机资源路径：{error}")),
+        };
+        if metadata.file_type().is_symlink() {
+            return Err("不能定位经过符号链接的项目资源".into());
+        }
+        if components.peek().is_some() && !metadata.is_dir() {
+            return Err("资源的本机文件类型与项目条目不一致".into());
+        }
+    }
+    let canonical = path
+        .canonicalize()
+        .map_err(|e| format!("无法定位本机资源路径：{e}"))?;
+    if !canonical.starts_with(root.join("Content")) {
+        return Err("资源路径超出项目 Content 目录".into());
+    }
+    let metadata = canonical
+        .metadata()
+        .map_err(|e| format!("无法定位本机资源路径：{e}"))?;
+    if (is_asset && !metadata.is_file()) || (!is_asset && !metadata.is_dir()) {
         return Err("资源的本机文件类型与项目条目不一致".into());
     }
-    Ok(candidate)
-}
-
-fn reject_symlinks(path: &Path) -> Result<(), String> {
-    let metadata = path
-        .symlink_metadata()
-        .map_err(|e| format!("资源尚未保存到本机，或文件已不存在：{e}"))?;
-    if metadata.file_type().is_symlink() {
-        return Err("不能定位经过符号链接的项目资源".into());
-    }
-    Ok(())
+    Ok(LocalRevealTarget::Entry(canonical))
 }
 
 #[cfg(any(target_os = "macos", target_os = "linux", test))]
@@ -272,21 +289,30 @@ mod tests {
         std::fs::write(root.join("Content").join(name), b"audio").unwrap();
         assert_eq!(
             checked_path(&root, &entry(name, false)).unwrap(),
-            root.join("Content").join(name).canonicalize().unwrap()
+            LocalRevealTarget::Entry(root.join("Content").join(name).canonicalize().unwrap())
         );
         assert_eq!(
             checked_path(&root, &entry("资源, 文件夹", true)).unwrap(),
-            root.join("Content/资源, 文件夹").canonicalize().unwrap()
+            LocalRevealTarget::Entry(root.join("Content/资源, 文件夹").canonicalize().unwrap())
         );
         let mut project = entry("unused", true);
         project.kind = ProjectEntryKind::ProjectRoot;
         project.relative_path = None;
         assert_eq!(
             checked_path(&root, &project).unwrap(),
-            root.canonicalize().unwrap()
+            LocalRevealTarget::Entry(root.canonicalize().unwrap())
         );
-        assert!(checked_path(&root, &entry("missing.wav", false)).is_err());
+        for missing in ["Main.eui", "Missing/Main.eui"] {
+            assert_eq!(
+                checked_path(&root, &entry(missing, false)).unwrap(),
+                LocalRevealTarget::ContainingProject(root.canonicalize().unwrap())
+            );
+        }
+        assert!(checked_path(&root, &entry("missing", true)).is_err());
         assert!(checked_path(&root, &entry(name, true)).is_err());
+        assert!(checked_path(&root, &entry("资源, 文件夹", false)).is_err());
+        assert!(checked_path(&root, &entry(&format!("{name}/missing"), false)).is_err());
+        assert!(checked_path(&root.join("missing.cell"), &entry("Main.eui", false)).is_err());
         assert!(db::AssetPath::new("../outside").is_err());
     }
 
@@ -303,6 +329,9 @@ mod tests {
         assert!(checked_path(&root, &entry("link/file", false)).is_err());
         symlink(outside.join("file"), root.join("Content/leaf")).unwrap();
         assert!(checked_path(&root, &entry("leaf", false)).is_err());
+        symlink(outside.join("missing"), root.join("Content/dangling")).unwrap();
+        assert!(checked_path(&root, &entry("dangling", false)).is_err());
+        std::fs::remove_file(root.join("Content/dangling")).unwrap();
         std::fs::remove_file(root.join("Content/link")).unwrap();
         std::fs::remove_file(root.join("Content/leaf")).unwrap();
         std::fs::remove_dir(root.join("Content")).unwrap();

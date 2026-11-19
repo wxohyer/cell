@@ -68,8 +68,7 @@ impl ProjectDomainAdapter for Editable {
         r: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
         assert_eq!(r.expected_revision, Some(rev));
-        let Some(SemanticValue::Text(value)) = r.arguments.get(&"test.document".parse().unwrap())
-        else {
+        let Some(SemanticValue::Text(value)) = r.arguments.get("test.document") else {
             panic!("missing fixture body")
         };
         let doc: support::TestDocument = serde_json::from_str(value).unwrap();

@@ -712,33 +712,33 @@ pub(crate) mod session_tests {
         // still returns the fully qualified package root above.
         assert_eq!(view.snapshot.scope, None);
         assert_eq!(
-            root.properties[&"function_package.project".parse().unwrap()].value,
+            root.properties["function_package.project"].value,
             SemanticValue::Reference(Box::new(SemanticRef::persistent(
                 "project.project".parse().unwrap(),
                 project.into_raw()
             )))
         );
         assert_eq!(
-            root.properties[&"function_package.asset".parse().unwrap()].value,
+            root.properties["function_package.asset"].value,
             SemanticValue::Reference(Box::new(SemanticRef::persistent(
                 "project.asset".parse().unwrap(),
                 identity.asset.into_raw()
             )))
         );
         assert_eq!(
-            root.properties[&"function_package.package_digest".parse().unwrap()].value,
+            root.properties["function_package.package_digest"].value,
             SemanticValue::Text(descriptor.package_digest.clone())
         );
         assert_eq!(
-            root.properties[&"function_package.archive_sha256".parse().unwrap()].value,
+            root.properties["function_package.archive_sha256"].value,
             SemanticValue::Text(descriptor.archive_sha256.clone())
         );
         assert_eq!(
-            root.properties[&"function_package.archive_bytes".parse().unwrap()].value,
+            root.properties["function_package.archive_bytes"].value,
             SemanticValue::Integer(bytes.len() as i64)
         );
         assert_eq!(
-            root.properties[&"function_package.chunk_count".parse().unwrap()].value,
+            root.properties["function_package.chunk_count"].value,
             SemanticValue::Integer(2)
         );
         assert!(root.state.read_only);

@@ -252,7 +252,7 @@ impl Fixture {
         ));
         if plan.operation == "blueprint.property_set" {
             assert_eq!(
-                plan.arguments[&"blueprint.property_name".parse().unwrap()],
+                plan.arguments["blueprint.property_name"],
                 SemanticValue::Text("blueprint.library_input".into())
             );
         }

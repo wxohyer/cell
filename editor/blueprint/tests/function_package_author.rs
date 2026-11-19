@@ -73,9 +73,7 @@ async fn action(
         ]),
     };
     if entry.package_source.is_none() {
-        request
-            .arguments
-            .remove(&"blueprint.package_source".parse().unwrap());
+        request.arguments.remove("blueprint.package_source");
     }
     request
 }

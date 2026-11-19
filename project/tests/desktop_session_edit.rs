@@ -37,9 +37,7 @@ impl ProjectDomainAdapter for TextAdapter {
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
         assert_eq!(request.expected_revision, Some(revision));
-        let Some(SemanticValue::Text(value)) =
-            request.arguments.get(&"test.value".parse().unwrap())
-        else {
+        let Some(SemanticValue::Text(value)) = request.arguments.get("test.value") else {
             panic!("fixture value missing");
         };
         Ok(ProjectDomainApplyResult {

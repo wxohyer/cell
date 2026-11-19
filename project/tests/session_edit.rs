@@ -69,9 +69,7 @@ impl ProjectDomainAdapter for LinkAdapter {
         _: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
-        let Some(SemanticValue::Text(value)) =
-            request.arguments.get(&"test.value".parse().unwrap())
-        else {
+        let Some(SemanticValue::Text(value)) = request.arguments.get("test.value") else {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,
                 "missing value",
@@ -174,9 +172,7 @@ impl ProjectDomainAdapter for CounterAdapter {
                 "stale author revision",
             ));
         }
-        let Some(SemanticValue::Integer(value)) =
-            request.arguments.get(&"test.value".parse().unwrap())
-        else {
+        let Some(SemanticValue::Integer(value)) = request.arguments.get("test.value") else {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,
                 "missing value",

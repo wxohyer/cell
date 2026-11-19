@@ -858,7 +858,7 @@ mod session {
             .snapshot
             .nodes
             .iter()
-            .find_map(|n| n.properties.get(&"behavior.library_types".parse().unwrap()))
+            .find_map(|n| n.properties.get("behavior.library_types"))
             .expect("complete readonly library type metadata");
         assert!(!metadata.mutable);
         let SemanticValue::List(libraries) = &metadata.value else {
@@ -996,7 +996,7 @@ fn oversized_readonly_library_metadata_is_omitted_without_truncating_author_cont
         document.attachment.slot_id,
         document.attachment.inline_definition().unwrap(),
     );
-    let metadata = &snapshot.nodes[0].properties[&"behavior.library_types".parse().unwrap()];
+    let metadata = &snapshot.nodes[0].properties["behavior.library_types"];
     assert_eq!(metadata.value, SemanticValue::Null);
     assert!(!metadata.mutable);
     assert_eq!(encode_program(&document).unwrap(), bytes);

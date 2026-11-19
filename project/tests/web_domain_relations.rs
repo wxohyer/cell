@@ -180,9 +180,7 @@ impl ProjectDomainAdapter for MemberAdapter {
         _: u64,
         request: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
-        let Some(SemanticValue::Text(document)) =
-            request.arguments.get(&"test.document".parse().unwrap())
-        else {
+        let Some(SemanticValue::Text(document)) = request.arguments.get("test.document") else {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::InvalidRequest,
                 "missing test document",

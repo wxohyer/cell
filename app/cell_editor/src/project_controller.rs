@@ -5,8 +5,12 @@ mod file_manager;
 mod lifecycle_guard;
 mod prefab_author;
 mod recent_projects;
+#[cfg(not(target_arch = "wasm32"))]
+mod saved_open;
 #[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
 pub(crate) use entrypoints::main_entrypoint_policy;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use saved_open::SavedOpenPreview;
 mod lifecycle;
 #[cfg(feature = "memory-authoring-test")]
 mod production_authoring;
@@ -143,6 +147,10 @@ pub struct ProjectController {
     session: Option<ProjectSessionHandle>,
     access_presentation: std::cell::RefCell<Option<ProjectAccessPresentation>>,
     session_binding_generation: u64,
+    #[cfg(not(target_arch = "wasm32"))]
+    saved_preview: Option<SavedOpenPreview>,
+    #[cfg(not(target_arch = "wasm32"))]
+    open_preview_generation: u64,
     /// Disposable directory invalidation projection, derived from an already
     /// read Explorer snapshot. It never authorizes or resolves an implementation.
     function_package_stamp: Vec<(AssetId, String)>,
@@ -509,6 +517,16 @@ enum ProjectTaskEvent {
         provider: ProjectStoreProviderHandle,
         projects: Vec<ProjectStoreRecord>,
     },
+    #[cfg(not(target_arch = "wasm32"))]
+    SavedPreviewAvailable {
+        preview: Box<SavedOpenPreview>,
+        open: saved_open::NativeOpen,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    NativeOpenFinished {
+        event: Box<ProjectTaskEvent>,
+        main: Option<AssetId>,
+    },
     ProjectOpened {
         session: ProjectSessionHandle,
         projects: Vec<ProjectStoreRecord>,
@@ -693,6 +711,8 @@ impl ProjectController {
                 session: None,
                 access_presentation: Default::default(),
                 session_binding_generation: 0,
+                saved_preview: None,
+                open_preview_generation: 0,
                 function_package_stamp: Vec::new(),
                 #[cfg(feature = "memory-authoring-test")]
                 authoring_activation_retry: Default::default(),
@@ -3174,6 +3194,7 @@ impl ProjectController {
         label: &str,
         access_mode: ProjectAccessMode,
     ) -> ProjectControllerOutcome {
+        let selected_at = std::time::Instant::now();
         if !self
             .browser_state_writer
             .flush_blocking(Duration::from_secs(2))
@@ -3187,9 +3208,13 @@ impl ProjectController {
             return outcome("项目存储服务未就绪");
         };
         let old_session = self.session.clone();
-        let locator = ProjectLocator::DesktopPath(path.to_owned());
-        let label = label.to_owned();
+        let open = saved_open::NativeOpen::new(provider, path, access_mode, label);
         let pending_status = format!("{label}…");
+        if self.tasks.is_pending() {
+            return outcome("项目操作正在进行，请稍候");
+        }
+        self.open_preview_generation = self.open_preview_generation.wrapping_add(1);
+        let generation = self.open_preview_generation;
         self.dispatch_task(
             move || async move {
                 if let Err(error) = lifecycle_guard::guard_author_state(
@@ -3201,28 +3226,7 @@ impl ProjectController {
                 {
                     return ProjectTaskEvent::Failed(error);
                 }
-                match provider.open_project(locator, access_mode).await {
-                    Ok(session) => {
-                        let project = session.manifest().project_id;
-                        let browser_state = provider
-                            .read_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY)
-                            .await
-                            .ok()
-                            .flatten()
-                            .and_then(|bytes| decode_browser_state(&bytes));
-                        let (scene_tool_state, scene_tool_warning) =
-                            read_scene_tool_state(&provider, project).await;
-                        ProjectTaskEvent::ProjectOpened {
-                            label: format!("{label} · {}", session.manifest().name),
-                            session,
-                            projects: Vec::new(),
-                            browser_state,
-                            scene_tool_state,
-                            scene_tool_warning,
-                        }
-                    }
-                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
-                }
+                open.start(generation, selected_at).await
             },
             pending_status,
         )
@@ -4408,6 +4412,32 @@ impl ProjectController {
                     ..ProjectControllerOutcome::default()
                 }
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            ProjectTaskEvent::SavedPreviewAvailable { preview, open } => {
+                saved_open::trace_stage(preview.selected_at, "controller_received");
+                if preview.proof.recheck().is_ok() {
+                    self.saved_preview = Some(*preview);
+                }
+                let status = if self.saved_preview.is_some() {
+                    "已保存版本 · 正在恢复编辑状态"
+                } else {
+                    "正在打开项目…"
+                };
+                let result = self.dispatch_task(move || async move { open.restore().await }, status.into());
+                if result.error_code.is_some() {
+                    self.saved_preview = None;
+                }
+                result
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ProjectTaskEvent::NativeOpenFinished { event, main } => {
+                self.saved_preview = None;
+                #[cfg(feature = "memory-authoring-test")]
+                let result = self.apply_native_open_activation(*event, main);
+                #[cfg(not(feature = "memory-authoring-test"))]
+                let result = self.apply_task_event(*event);
+                self.open_recovered_main(result, main)
+            }
             ProjectTaskEvent::ProjectOpened {
                 session,
                 projects,
@@ -5275,6 +5305,10 @@ impl ProjectController {
                     }
                 }
                 Err(error) => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        self.saved_preview = None;
+                    }
                     self.ui_task_failed();
                     self.blueprint_task_failed();
                     self.scene.pending_read = None;

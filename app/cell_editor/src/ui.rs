@@ -153,6 +153,9 @@ mod render_recipe_author_tests;
 mod run_messages;
 #[path = "ui/run_targets.rs"]
 mod run_targets;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "ui/saved_open_preview.rs"]
+mod saved_open_preview;
 #[path = "ui/scene_create.rs"]
 mod scene_create;
 #[path = "ui/scene_display_panel.rs"]
@@ -340,6 +343,8 @@ pub struct CellEditor {
     plot_author: plot_author::PlotAuthorUi,
     editor_titlebar: Option<(WidgetId, crate::titlebar_toolbar::ToolbarOwner)>,
     editor_documents: crate::editor_documents::EditorDocuments,
+    #[cfg(not(target_arch = "wasm32"))]
+    saved_open_preview: Option<saved_open_preview::MountedPreview>,
     structure_editor: Option<crate::editor_registry::EditorKind>,
     presented_document: Option<(
         db::ProjectId,
@@ -720,6 +725,8 @@ impl CellEditor {
             plot_author: Default::default(),
             editor_titlebar: None,
             editor_documents,
+            #[cfg(not(target_arch = "wasm32"))]
+            saved_open_preview: None,
             structure_editor: None,
             presented_document: None,
             preview_error: None,
@@ -1106,6 +1113,8 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, mut outcome: ProjectControllerOutcome) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let preview_detached = self.sync_saved_open_preview();
         if outcome.asset_creation_capabilities_changed {
             self.sync_command_states();
             return;
@@ -1302,6 +1311,15 @@ impl CellEditor {
         if outcome.restore_browser_state {
             self.restore_scene_tool_state();
             self.persist_browser_state();
+            #[cfg(not(target_arch = "wasm32"))]
+            if preview_detached
+                && outcome.error_code.is_none()
+                && self.project_controller.active_ui_asset().is_some()
+            {
+                // Reveal the newly opened Main tab even if the restored browser
+                // preference had covered the entire editor.
+                self.reveal_saved_preview_handoff();
+            }
         }
     }
 
@@ -4738,6 +4756,8 @@ impl EuiApplication for CellEditor {
     }
 
     fn observe_host_frame(&mut self, stats: eui_winit::HostFrameStats) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.observe_saved_open_preview_frame();
         self.authoring_observations.observe_host_frame(stats);
     }
 

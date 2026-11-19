@@ -520,6 +520,10 @@ impl CellEditorCommandRegistry {
         context: &CellEditorCommandContext,
         project: &ProjectController,
     ) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if project.saved_open_preview().is_some() {
+            return false;
+        }
         match command {
             CellEditorCommand::BlueprintMaximize => project.blueprint_snapshot().is_some(),
             CellEditorCommand::ManageFunctionLibraries => project.has_open_project(),
@@ -621,6 +625,13 @@ impl CellEditorCommandRegistry {
         context: CellEditorCommandContext,
         project: &mut ProjectController,
     ) -> CellEditorCommandExecution {
+        #[cfg(not(target_arch = "wasm32"))]
+        if project.saved_open_preview().is_some() {
+            return CellEditorCommandExecution::Completed(ProjectControllerOutcome {
+                status: "正在恢复项目，当前仅可查看已保存版本".into(),
+                ..Default::default()
+            });
+        }
         let outcome = match command {
             CellEditorCommand::ProjectSettings => {
                 return CellEditorCommandExecution::NeedsProjectSettings;

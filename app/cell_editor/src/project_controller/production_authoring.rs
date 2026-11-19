@@ -78,6 +78,8 @@ struct DeferredProjectOpen {
     binding: ProjectSessionHandle,
     generation: u64,
     already_open: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    main: Option<AssetId>,
     lifecycle_sequence: Option<u64>,
 }
 
@@ -1290,9 +1292,28 @@ impl ProjectController {
                 generation: self.session_binding_generation,
                 already_open,
                 lifecycle_sequence: None,
+                #[cfg(not(target_arch = "wasm32"))]
+                main: None,
             });
         }
         outcome
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn apply_native_open_activation(
+        &mut self,
+        event: ProjectTaskEvent,
+        main: Option<AssetId>,
+    ) -> ProjectControllerOutcome {
+        let is_open = matches!(&event, ProjectTaskEvent::ProjectOpened { .. });
+        let result = self.apply_authoring_task_event(event);
+        if is_open && result.error_code.is_some()
+            && let Some(open) = self.authoring_activation_retry.deferred_open.as_mut()
+            && open.generation == self.session_binding_generation
+        {
+            open.main = main;
+        }
+        result
     }
 
     fn finish_deferred_project_open(
@@ -1367,6 +1388,8 @@ impl ProjectController {
             restore_browser_state: true,
             ..Default::default()
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let result = self.open_recovered_main(result, open.main);
         if let Some(sequence) = open.lifecycle_sequence {
             self.complete_automation_lifecycle(sequence, result.error_code, result.status.clone());
         }

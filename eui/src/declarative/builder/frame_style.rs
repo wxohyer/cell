@@ -7,6 +7,70 @@ struct FrameStyleState {
     owned: HashSet<&'static str>,
 }
 
+pub(super) struct FrameStyleFields {
+    inner: Option<Margin>,
+    outer: Option<Margin>,
+    fill: Option<Option<Color32>>,
+    border: Option<Option<Color32>>,
+    width: Option<f32>,
+    rounding: Option<CornerRadii>,
+    shadow_color: Option<Option<Color32>>,
+    shadow_offset: Option<Vec2>,
+    shadow_blur: Option<f32>,
+    shadow_spread: Option<f32>,
+    tint: Option<Color32>,
+    sdf_fill: Option<Color32>,
+    sdf_stroke_color: Option<Option<Color32>>,
+    sdf_stroke_width: Option<f32>,
+    sdf_glow_color: Option<Option<Color32>>,
+    sdf_glow_width: Option<f32>,
+}
+pub(super) fn initial_style_fields(
+    style: &ResolvedStyle,
+) -> Result<FrameStyleFields, DeclarativeError> {
+    let element = UiElement {
+        source_key: None,
+        tag: "Frame".into(),
+        attributes: BTreeMap::new(),
+        children: Vec::new(),
+        text: String::new(),
+    };
+    let inner = margin(&element, style, "padding")?;
+    let outer = margin(&element, style, "outer-margin")?;
+    let fill = color(&element, style, "background")?;
+    let border = color(&element, style, "border-color")?;
+    let width = number(&element, style, "border-width")?;
+    let rounding = number(&element, style, "corner-radius")?.map(CornerRadii::same);
+    let shadow_color = color(&element, style, "shadow-color")?;
+    let shadow_offset = optional_vector(&element, style, "shadow-offset")?;
+    let shadow_blur = number(&element, style, "shadow-blur")?;
+    let shadow_spread = number(&element, style, "shadow-spread")?;
+    let tint = color(&element, style, "image-tint")?.flatten();
+    let sdf_fill = color(&element, style, "sdf-fill")?.flatten();
+    let sdf_stroke_color = color(&element, style, "sdf-stroke-color")?;
+    let sdf_stroke_width = number(&element, style, "sdf-stroke-width")?;
+    let sdf_glow_color = color(&element, style, "sdf-glow-color")?;
+    let sdf_glow_width = number(&element, style, "sdf-glow-width")?;
+    Ok(FrameStyleFields {
+        inner,
+        outer,
+        fill,
+        border,
+        width,
+        rounding,
+        shadow_color,
+        shadow_offset,
+        shadow_blur,
+        shadow_spread,
+        tint,
+        sdf_fill,
+        sdf_stroke_color,
+        sdf_stroke_width,
+        sdf_glow_color,
+        sdf_glow_width,
+    })
+}
+
 /// 为 FrameContainer 准备保留内容身份的主题样式补丁；解析只操作候选，应用时更新现有外观。
 pub(super) fn adapter() -> WidgetStyleAdapter {
     WidgetStyleAdapter::stateful(|widget, style, theme, previous| {
@@ -17,13 +81,6 @@ pub(super) fn adapter() -> WidgetStyleAdapter {
                 tag: "Frame".into(),
                 message: "style adapter widget type mismatch".into(),
             })?;
-        let element = UiElement {
-            source_key: None,
-            tag: "Frame".into(),
-            attributes: BTreeMap::new(),
-            children: Vec::new(),
-            text: String::new(),
-        };
         let previous = previous.and_then(|state| state.downcast_ref::<FrameStyleState>());
         let mut owned = previous
             .map(|state| state.owned.clone())
@@ -49,22 +106,24 @@ pub(super) fn adapter() -> WidgetStyleAdapter {
                 }
             }
         }
-        let inner = margin(&element, style, "padding")?;
-        let outer = margin(&element, style, "outer-margin")?;
-        let fill = color(&element, style, "background")?;
-        let border = color(&element, style, "border-color")?;
-        let width = number(&element, style, "border-width")?;
-        let rounding = number(&element, style, "corner-radius")?.map(CornerRadii::same);
-        let shadow_color = color(&element, style, "shadow-color")?;
-        let shadow_offset = optional_vector(&element, style, "shadow-offset")?;
-        let shadow_blur = number(&element, style, "shadow-blur")?;
-        let shadow_spread = number(&element, style, "shadow-spread")?;
-        let tint = color(&element, style, "image-tint")?.flatten();
-        let sdf_fill = color(&element, style, "sdf-fill")?.flatten();
-        let sdf_stroke_color = color(&element, style, "sdf-stroke-color")?;
-        let sdf_stroke_width = number(&element, style, "sdf-stroke-width")?;
-        let sdf_glow_color = color(&element, style, "sdf-glow-color")?;
-        let sdf_glow_width = number(&element, style, "sdf-glow-width")?;
+        let FrameStyleFields {
+            inner,
+            outer,
+            fill,
+            border,
+            width,
+            rounding,
+            shadow_color,
+            shadow_offset,
+            shadow_blur,
+            shadow_spread,
+            tint,
+            sdf_fill,
+            sdf_stroke_color,
+            sdf_stroke_width,
+            sdf_glow_color,
+            sdf_glow_width,
+        } = initial_style_fields(style)?;
         let mut frame = container.frame_for_theme(theme);
         let mut groups = HashSet::new();
         macro_rules! update {
@@ -126,7 +185,7 @@ pub(super) fn adapter() -> WidgetStyleAdapter {
                     if let Some(tint) = tint {
                         brush.tint = tint;
                     }
-                    if property(&element, style, "background-image").is_some() || tint.is_some() {
+                    if style.get("background-image").is_some() || tint.is_some() {
                         frame = frame.with_brush(FrameBrush::NineSlice(brush));
                         groups.insert("brush");
                     }
@@ -157,7 +216,7 @@ pub(super) fn adapter() -> WidgetStyleAdapter {
                                     .unwrap_or(0.0),
                             });
                     }
-                    if property(&element, style, "background-image").is_some()
+                    if style.get("background-image").is_some()
                         || sdf_fill.is_some()
                         || tint.is_some()
                         || sdf_stroke_color.is_some()

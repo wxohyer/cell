@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cell_project::{
-    ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult, ProjectErrorCode,
+    ProjectCommandError, ProjectDomainAdapter, ProjectDomainApplyResult,
+    ProjectDomainFullImageOpenKind, ProjectDomainFullImageOpening,
+    ProjectDomainVerifiedForwardCause, ProjectDomainVerifiedForwardDiffs, ProjectErrorCode,
 };
 use cell_semantics::{
     SemanticActionRequest, SemanticChange, SemanticIdentity, SemanticName, SemanticNode,
@@ -12,6 +14,7 @@ use db::{AssetId, AssetKind};
 use serde::Serialize;
 
 use crate::NodeId;
+use crate::property_effect::budget;
 
 #[path = "layout_adapter.rs"]
 mod layout_adapter;
@@ -19,15 +22,15 @@ mod layout_adapter;
 pub(crate) mod retained_open_proof;
 #[path = "retained_open_usage.rs"]
 mod retained_open_usage;
-pub(crate) use layout_adapter::FullyValidatedOpening;
 pub use layout_adapter::LabelFontPatch;
+pub(crate) use layout_adapter::{FullyValidatedOpening, default_widget_text, widget_row};
 #[path = "attachment_adapter.rs"]
 mod attachment_adapter;
 #[path = "domain_full.rs"]
 pub(crate) mod domain_full;
 #[cfg(test)]
 #[path = "domain_full_oracle_tests.rs"]
-mod domain_full_oracle_tests;
+pub(crate) mod domain_full_oracle_tests;
 #[path = "font_edit_cache.rs"]
 mod font_edit_cache;
 #[path = "resource_relations.rs"]
@@ -45,7 +48,59 @@ pub(crate) fn query_projection_value(
 
 #[derive(Default)]
 pub struct UiProjectAdapter {
+    environment: std::sync::Arc<blueprint_editor::BlueprintDefinitionEnvironment>,
+    seed_open: std::sync::Arc<std::sync::OnceLock<crate::owning_working::SeedOpening>>,
+    ready_environment: std::sync::OnceLock<std::sync::Arc<retained_open_proof::RuleKey>>,
     font_cache: font_edit_cache::FontEditCache,
+    #[cfg(test)]
+    transition_reuse_for_test: Option<bool>,
+    #[cfg(test)]
+    frozen_save_reuse_for_test: Option<bool>,
+    #[cfg(test)]
+    checkpoint_save_reuse_for_test: Option<bool>,
+    #[cfg(test)]
+    saved_image_reuse_for_test: Option<bool>,
+    #[cfg(test)]
+    body_limit_for_test: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
+}
+#[cfg(test)]
+pub(crate) fn prepared_test_adapter() -> UiProjectAdapter {
+    struct Hot([u64; 3]);
+    impl cell_project::ProjectDomainPreparationBudget for Hot {
+        fn reserve(&mut self, w: u64, s: u64, r: u64) -> Result<(), ProjectCommandError> {
+            for (left, used) in self.0.iter_mut().zip([w, s, r]) {
+                *left = left.checked_sub(used).ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::BudgetExceeded,
+                        "test environment exceeds original Hot pool",
+                    )
+                })?;
+            }
+            Ok(())
+        }
+    }
+    let adapter = UiProjectAdapter::new();
+    adapter
+        .prepare_environment(&mut Hot([256 << 20, 64 << 20, 64 << 20]))
+        .unwrap();
+    adapter
+}
+/// Byte-backed queries have no working-root lease. They resolve widget facts
+/// against their freshly decoded document and borrow the adapter environment.
+struct DecodedQueryNodes<'a> {
+    document: &'a crate::layout_document::LayoutDocument,
+    environment: &'a blueprint_editor::BlueprintDefinitionEnvironment,
+}
+impl crate::behavior::UiBehaviorNodes for DecodedQueryNodes<'_> {
+    fn widget(&self, id: crate::UiNodeId) -> Option<&crate::layout_document::UiLayoutNode> {
+        self.document.node(id)
+    }
+    fn prepared_host_specs(&self) -> Option<&[blueprint_editor::behavior::HostOperationSpec]> {
+        self.environment.host_specs().ok()
+    }
+    fn prepared_semantic_registry(&self) -> Option<&blueprint_editor::BlueprintNodeRegistry> {
+        self.environment.semantic_registry().ok()
+    }
 }
 impl UiProjectAdapter {
     fn current_snapshot_base(
@@ -54,16 +109,135 @@ impl UiProjectAdapter {
         bytes: &[u8],
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        let mut snapshot = layout_adapter::snapshot(asset, revision, &self.decode_layout(bytes)?)?;
+        let document = self.decode_layout(bytes)?;
+        let nodes = self.query_nodes(&document);
+        let mut snapshot = layout_adapter::snapshot_in(asset, revision, &document, true, &nodes)?;
         blueprint_editor::behavior::prune_behavior_snapshot_for_query(&mut snapshot);
         bound_ui_query_projections(&mut snapshot)?;
         Ok(snapshot)
     }
+    #[cfg(test)]
     pub(crate) fn owning_snapshot(
         asset: AssetId,
         document: &crate::layout_document::LayoutDocument,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
         layout_adapter::snapshot(asset, 0, document)
+    }
+    #[cfg(test)]
+    pub(crate) fn cached_widget_snapshot(
+        asset: AssetId,
+        document: &crate::layout_document::LayoutDocument,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        layout_adapter::cached_widget_snapshot(asset, 0, document)
+    }
+    fn query_nodes<'a>(
+        &'a self,
+        document: &'a crate::layout_document::LayoutDocument,
+    ) -> DecodedQueryNodes<'a> {
+        DecodedQueryNodes {
+            document,
+            environment: &self.environment,
+        }
+    }
+    pub(crate) fn query_layout_document(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        revision: u64,
+        document: &crate::layout_document::LayoutDocument,
+        behavior_nodes: &dyn crate::behavior::UiBehaviorNodes,
+    ) -> Result<SemanticSnapshot, ProjectCommandError> {
+        let mut snapshot =
+            layout_adapter::snapshot_in(asset, revision, document, true, behavior_nodes)?;
+        blueprint_editor::behavior::prune_behavior_snapshot_for_query(&mut snapshot);
+        bound_ui_query_projections(&mut snapshot)?;
+        {
+            if let Some(definition) = document
+                .attachment
+                .as_ref()
+                .and_then(|a| a.source.inline_definition())
+            {
+                blueprint_editor::public_interface::enrich_attachment_public_interface_query(
+                    &mut snapshot,
+                    project.into_raw(),
+                    asset.into_raw(),
+                    document.attachment.as_ref().unwrap(),
+                    definition,
+                    blueprint_definition::DeclarationSource {
+                        project: project.into_raw(),
+                        asset: asset.into_raw(),
+                        definition: definition.id,
+                        pinned_revision: None,
+                    },
+                );
+                let exports = resource_relations::exports_value(
+                    project,
+                    asset,
+                    definition,
+                    Some(blueprint_definition::DeclarationSource {
+                        project: project.into_raw(),
+                        asset: asset.into_raw(),
+                        definition: definition.id,
+                        pinned_revision: None,
+                    }),
+                )?;
+                if let Some(root) = snapshot
+                    .nodes
+                    .iter_mut()
+                    .find(|n| n.reference == widget_ref(asset, document.root))
+                {
+                    root.properties.insert(
+                        name("ui.constructor_exports"),
+                        SemanticProperty {
+                            value: exports,
+                            mutable: false,
+                            sensitive: false,
+                        },
+                    );
+                }
+            }
+        }
+        bound_ui_query_projections(&mut snapshot)?;
+        Ok(snapshot)
+    }
+
+    pub(crate) fn document_references(
+        document: &crate::layout_document::LayoutDocument,
+    ) -> Vec<cell_project::ProjectDomainAssetReference> {
+        resource_relations::references(document)
+    }
+    pub(crate) fn argument_json(
+        value: &SemanticValue,
+    ) -> Result<serde_json::Value, ProjectCommandError> {
+        layout_adapter::semantic_json(value)
+    }
+    #[cfg(test)]
+    pub(crate) fn with_body_limit_for_test(
+        mut self,
+        limit: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    ) -> Self {
+        self.body_limit_for_test = Some(limit);
+        self
+    }
+    #[cfg(test)]
+    pub(crate) fn with_checkpoint_save_reuse_for_test(mut self, reuse: bool) -> Self {
+        self.checkpoint_save_reuse_for_test = Some(reuse);
+        self
+    }
+    #[cfg(test)]
+    pub(crate) fn with_saved_image_reuse_for_test(mut self, reuse: bool) -> Self {
+        self.saved_image_reuse_for_test = Some(reuse);
+        self
+    }
+    #[cfg(test)]
+    pub(crate) fn with_frozen_save_reuse_for_test(mut self, reuse: bool) -> Self {
+        self.frozen_save_reuse_for_test = Some(reuse);
+        self
+    }
+    #[cfg(test)]
+    pub(crate) fn with_transition_reuse_for_test(mut self, reuse: bool) -> Self {
+        self.transition_reuse_for_test = Some(reuse);
+        self
     }
     pub fn new() -> Self {
         Self::default()
@@ -74,23 +248,70 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn prepare_environment(
+        &self,
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<(), ProjectCommandError> {
+        if !cell_ui_eui::authoring_catalog_ready() {
+            let (work, stage, resident) = cell_ui_eui::authoring_catalog_bootstrap_upper();
+            budget.reserve(work, stage, resident)?;
+            cell_ui_eui::prepare_authoring_catalog().map_err(adapter_error)?;
+        }
+        crate::discovery::prepare(budget)?;
+        blueprint_editor::behavior::prepare_authoring_environment(budget)?;
+        self.environment.prepare(budget)?;
+        if self.seed_open.get().is_none() {
+            // Same factory field counts and fixed-width typed identities as a
+            // confirmed first attachment. No real author identity is reserved.
+            budget.reserve(16 * 1024, 16 * 1024, 128)?;
+            let fixed = cell_id::CellId::from_bytes([1; 16]).expect("valid codec width marker");
+            let seed = blueprint_editor::behavior::deterministic_initial_behavior::<
+                crate::behavior::UiBehaviorResource,
+                crate::behavior::UiBehaviorTarget,
+            >(fixed);
+            let raw = serde_json::to_vec(&seed.definition).map_err(adapter_error)?;
+            let upper = self.environment.opening_upper(&raw, budget)?;
+            let attachment = blueprint_definition::BehaviorAttachment::from_inline(
+                blueprint_definition::BehaviorSlotId::from_raw(fixed),
+                seed,
+            );
+            let shape = blueprint_editor::BlueprintDefinitionWitnessShape::from_value(&attachment)?;
+            let _ = self.seed_open.set(crate::owning_working::SeedOpening {
+                open: upper,
+                shape,
+                retained: self.environment.new_component_retained_upper(upper)?,
+            });
+        }
+        if self.ready_environment.get().is_none() {
+            if let Some(rules) = retained_open_proof::current_rules(self) {
+                let bytes = std::mem::size_of_val(&rules) as u64 + 96;
+                budget.reserve(bytes, bytes, bytes)?;
+                let _ = self.ready_environment.set(std::sync::Arc::new(rules));
+            }
+        }
+        Ok(())
+    }
+    fn supports_allocation_free_empty_import_blob_validation(&self) -> bool {
+        // The default begin hook returns None without reading or retaining
+        // the document. Environment preparation keeps its separate charges.
+        true
+    }
     fn persistence_descriptor(&self) -> Option<cell_project::ProjectDomainPersistenceDescriptor> {
+        let max_body_bytes = crate::layout_document::LayoutBudget::default().max_bytes as u64;
+        #[cfg(test)]
+        let max_body_bytes = self
+            .body_limit_for_test
+            .as_ref()
+            .map_or(max_body_bytes, |limit| {
+                limit.load(std::sync::atomic::Ordering::SeqCst)
+            });
         Some(cell_project::ProjectDomainPersistenceDescriptor {
             canonical_codec: crate::layout_document::UI_SCHEMA_ID,
             canonical_version: crate::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION,
             working_schema: crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA,
             delta_version: 1,
-            operations: &[
-                "ui.property_set",
-                "ui.properties_set",
-                "ui.widget_create",
-                "ui.widget_replace_content",
-                "ui.widget_delete",
-                "ui.widget_reparent",
-                "ui.widget_reorder",
-                "ui.layout_set",
-            ],
-            max_body_bytes: crate::layout_document::LayoutBudget::default().max_bytes as u64,
+            operations: crate::owning_working::authoring_effect::OPERATIONS,
+            max_body_bytes,
             max_delta_bytes: crate::owning_working::MAX_STRUCTURE_EFFECT_BYTES as u64,
             max_paired_diff_bytes: crate::owning_working::MAX_STRUCTURE_DIFF_BYTES as u64,
         })
@@ -106,7 +327,15 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         _: AssetId,
         bytes: &[u8],
     ) -> Result<Vec<u8>, ProjectCommandError> {
-        self.encode_layout(&self.decode_layout(bytes)?)
+        let validated = self.decode_layout(bytes)?;
+        crate::author_codec::encode_document(
+            &validated,
+            crate::layout_document::LayoutBudget::default().max_bytes,
+        )
+        .map_err(adapter_error)
+    }
+    fn conservative_working_state_open_budget(&self) -> bool {
+        true
     }
     fn working_state_open_upper_bound(
         &self,
@@ -115,7 +344,85 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
     ) -> Result<Option<cell_project::ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError>
     {
-        domain_full::working_open_upper(bytes, budget)
+        domain_full::working_open_upper_in(bytes, budget, Some(&self.environment))
+    }
+    fn full_image_open_upper_bound(
+        &self,
+        _asset: AssetId,
+        bytes: &[u8],
+        kind: ProjectDomainFullImageOpenKind,
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<Option<cell_project::ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError>
+    {
+        domain_full::working_full_open_upper_in(bytes, budget, &self.environment, kind).map(Some)
+    }
+    fn open_full_image(
+        &self,
+        asset: AssetId,
+        bytes: &[u8],
+        kind: ProjectDomainFullImageOpenKind,
+    ) -> Result<ProjectDomainFullImageOpening, ProjectCommandError> {
+        let input = FullyValidatedOpening::decode(self, asset, bytes)?;
+        let canonical = input.canonical_bytes()?;
+        let working_state = crate::owning_working::UiOwningWorking::open_completed(
+            input,
+            self.environment.clone(),
+            self.seed_open.clone(),
+        )?;
+        if kind == ProjectDomainFullImageOpenKind::Exact {
+            let maximum = self
+                .persistence_descriptor()
+                .ok_or_else(|| invalid("UI exact Full descriptor missing"))?
+                .max_body_bytes;
+            let bound = bytes.len().max(working_state.encoded_size_upper_bound()) as u64;
+            let capacity = bound
+                .checked_mul(2)
+                .and_then(|n| n.checked_add(128))
+                .ok_or_else(|| budget("UI exact Full canonical capacity overflow"))?;
+            if bytes.is_empty()
+                || bound > maximum
+                || canonical.is_empty()
+                || canonical.len() as u64 > bound
+            {
+                return Err(invalid("UI exact Full canonical body bound"));
+            }
+            if canonical.capacity() as u64 > capacity {
+                return Err(budget("UI exact Full canonical capacity bound"));
+            }
+            // A different wire image still goes through the formal decoder and
+            // full UI validation. Byte equality reuses this call's raw validation
+            // under the same code-owned registry and layout budget.
+            if canonical.as_slice() != bytes {
+                self.decode_layout(&canonical)?;
+            }
+        }
+        Ok(ProjectDomainFullImageOpening {
+            working_state,
+            canonical,
+        })
+    }
+    fn full_image_open_retained_root_upper_bound(
+        &self,
+        asset: AssetId,
+        _: ProjectDomainFullImageOpenKind,
+        root: &dyn cell_project::ProjectDomainWorkingState,
+    ) -> Option<u64> {
+        let owning = root
+            .as_any()?
+            .downcast_ref::<crate::owning_working::UiOwningWorking>()?;
+        if owning.owning_asset() != asset
+            || root.schema() != crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA
+        {
+            return None;
+        }
+        // The environment was admitted before the opener. If an inline
+        // definition exists, require its own whole-root evidence as well.
+        if let Some(definition) = root.component(root.schema()) {
+            definition
+                .downcast_ref::<blueprint_editor::BlueprintWorkingDefinition>()?
+                .retained_upper()?;
+        }
+        root.retained_root_upper_bound()
     }
     fn supports_retained_working_state_open(&self) -> bool {
         true
@@ -141,21 +448,27 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         {
             return Ok(None);
         }
-        // 与当前opener共用完整decode/tree/build/CSS规则；只支持无附件的Builtin，
-        // open_shared必None，其余maps/names/snapshot/metadata是同一不可变Doc+owner
-        // 与代码内registry/discovery的纯投影。font_cache不参与open_working_state。
         let document = self.decode_layout(bytes)?;
         domain_full::validate_profile(&document)?;
-        let canonical = self.encode_layout(&document)?;
-        // 当前canonical规则和全部作者字段都重核，不靠旧hash/长度近似等价。
-        // 这里编码既有根，不构造第二份UiOwningWorking或语义snapshot。
-        if canonical != retained.encode() {
+        let (canonical, _) = crate::author_codec::encode_document_with_capacity(
+            &document,
+            crate::layout_document::LayoutBudget::default().max_bytes,
+            bytes.len(),
+        )
+        .map_err(adapter_error)?;
+        let (current, _) = owning
+            .encode_retained_validation(bytes.len())
+            .map_err(adapter_error)?;
+        if canonical != current {
             return Err(invalid("UI retained opening complete author body differs"));
         }
         Ok(Some((
             db::BlobId::for_bytes(&canonical),
             canonical.len() as u64,
         )))
+    }
+    fn uses_conservative_retained_open_settlement(&self) -> bool {
+        true
     }
     fn validate_retained_working_state_open_with_usage(
         &self,
@@ -180,101 +493,28 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         }
         if let Some(rules) = retained_open_proof::current_rules(self)
             && let Some(digest) = owning.opening_rule_match(asset, bytes, rules)
-            && let Some(metrics) = retained.preparation_metrics()
-            && let Some(work_units) = retained_open_proof::work(metrics, bytes.len())
-            && let Some(old_stage) = retained_open_proof::old_stage(metrics, bytes.len())
-            && retained_open_proof::check_frame_bytes() <= old_stage
         {
+            let frame = retained_open_proof::check_frame_bytes();
             return Ok(Some(cell_project::ProjectDomainRetainedOpenReport {
                 canonical_digest: digest,
                 canonical_bytes: bytes.len() as u64,
                 usage: Some(cell_project::ProjectDomainRetainedOpenUsage {
-                    work_units,
-                    staged_bytes: retained_open_proof::check_frame_bytes(),
+                    work_units: 4 * bytes.len() as u64 + frame,
+                    staged_bytes: frame,
                 }),
             }));
         }
-        let registry = cell_ui_eui::author_registry();
-        let retained_native = owning.nodes().all(|node| registry.is_builtin(&node.tag));
-        let decoded = crate::layout_document::composition::RetainedDecoded::decode(
-            bytes,
-            &registry,
-            crate::layout_document::LayoutBudget::default(),
-        )
-        .map_err(adapter_error)?;
-        let document = decoded.document();
-        let native = retained_native
-            && document
-                .nodes
-                .values()
-                .all(|node| registry.is_builtin(&node.tag));
-        // 已构造这份registry就是原decode侧，fallback不能再解码/构造第三份registry。
-        let ir_stage = if native {
-            layout_adapter::validate_build_with_stage(&decoded)?
-        } else {
-            layout_adapter::validate_build(&document, &registry)?;
-            None
-        };
-        domain_full::validate_profile(&document)?;
-        if !native {
-            // 保原custom两build/两registry语义：本侧decode/build已完成，后半原public encode。
-            let canonical = self.encode_layout(&document)?;
-            if canonical != retained.encode() {
-                return Err(invalid("UI retained opening complete author body differs"));
-            }
-            return Ok(Some(cell_project::ProjectDomainRetainedOpenReport {
-                canonical_digest: db::BlobId::for_bytes(&canonical),
-                canonical_bytes: canonical.len() as u64,
-                usage: None,
-            }));
-        }
-        // 同次同registry、Doc未修改，当前原生完整build只执行一次。
-        // decode+build已经完整校验这个未修改Doc；沿原author writer，不再重复tree/lower。
-        let (canonical, canonical_initial) = crate::author_codec::encode_document_with_capacity(
-            &document,
-            decoded.budget().max_bytes,
-            bytes.len(),
-        )
-        .map_err(adapter_error)?;
-        let (previous, previous_initial) = owning
-            .encode_retained_validation(bytes.len())
-            .map_err(adapter_error)?;
-        if canonical != previous {
-            return Err(invalid("UI retained opening complete author body differs"));
-        }
-        // 不可证明/投影比原成功费用更大时沿原结算，不改变合法作者的能力。
-        let usage = retained.preparation_metrics().and_then(|metrics| {
-            let staged_bytes = retained_open_usage::stage(
-                bytes,
-                &document,
-                &registry,
-                &canonical,
-                &previous,
-                ir_stage?,
-                (canonical_initial, previous_initial),
-            )?;
-            let old_stage = (bytes.len() as u64)
-                .checked_mul(16)?
-                .checked_add(metrics.snapshot_bytes.checked_mul(4)?)?
-                .checked_add(metrics.static_schema_bytes.checked_mul(4)?)?
-                .checked_add(metrics.style_staged_bytes.checked_mul(8)?)?;
-            let original_work = (bytes.len() as u64)
-                .checked_mul(8)?
-                .checked_add(metrics.snapshot_bytes.checked_mul(8)?)?
-                .checked_add(metrics.static_schema_bytes.checked_mul(4)?)?
-                .checked_add(metrics.style_work_units.checked_mul(8)?)?;
-            (staged_bytes > 0 && staged_bytes <= old_stage).then_some(
-                cell_project::ProjectDomainRetainedOpenUsage {
-                    work_units: original_work,
-                    staged_bytes,
-                },
-            )
-        });
-        Ok(Some(cell_project::ProjectDomainRetainedOpenReport {
-            canonical_digest: db::BlobId::for_bytes(&canonical),
-            canonical_bytes: canonical.len() as u64,
-            usage,
-        }))
+        // Fresh parse, validation and ephemeral canonical projections all belong
+        // to this reversible check. No new owner or UI row cache is retained.
+        Ok(self
+            .validate_retained_working_state_open(asset, bytes, retained)?
+            .map(|(canonical_digest, canonical_bytes)| {
+                cell_project::ProjectDomainRetainedOpenReport {
+                    canonical_digest,
+                    canonical_bytes,
+                    usage: None,
+                }
+            }))
     }
     fn typed_action_upper_bound(
         &self,
@@ -294,48 +534,100 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         if owning.owning_asset() != asset {
             return Err(invalid("UI typed source owner differs"));
         }
-        // 本片只为同一可证明 Builtin profile 增加 A/escrow 预算合同。
-        // 宽 typed 根在任何 A 算术之前沿原路径，既不被 Full 预算拒绝，也不
-        // 在 cold history 中借 metrics=None 触发逐条 burn 的新计费。
-        if !owning.full_metadata().supported() {
-            return Ok(None);
+        if crate::owning_working::authoring_effect::handles(request.operation.as_str()) {
+            return crate::owning_working::authoring_effect::typed_upper(
+                source,
+                request,
+                request_bytes,
+            )
+            .map(Some);
         }
-        Ok(Some(domain_full::typed_upper_bound(
-            source,
-            request,
-            request_bytes,
-        )?))
+        crate::owning_working::authoring_effect::property_prepare(owning, request, request_bytes)
     }
-    fn supports_full_action(&self, request: &SemanticActionRequest) -> bool {
-        domain_full::OPERATIONS.contains(&request.operation.as_str())
-    }
-    fn requires_local_identity_allocation(&self, request: &SemanticActionRequest) -> bool {
-        request.operation.as_str() == "ui.widget_create"
-    }
-    fn full_action_upper_bound(
-        &self,
-        _asset: AssetId,
-        source: &dyn cell_project::ProjectDomainWorkingState,
-        _revision: u64,
-        request: &SemanticActionRequest,
-        request_bytes: u64,
-    ) -> Result<Option<cell_project::ProjectDomainFullActionUpperBound>, ProjectCommandError> {
-        domain_full::upper_bound(source, request, request_bytes)
-    }
+    // Ordinary author requests only produce current typed records. Full
+    // resource images used by project creation, Save or source resolution
+    // have independent codec and opening contracts.
     fn validate_full_action(
         &self,
-        asset: AssetId,
-        source: &dyn cell_project::ProjectDomainWorkingState,
-        revision: u64,
-        request: &SemanticActionRequest,
+        _asset: AssetId,
+        _source: &dyn cell_project::ProjectDomainWorkingState,
+        _revision: u64,
+        _request: &SemanticActionRequest,
     ) -> Result<(), ProjectCommandError> {
-        domain_full::validate_action(asset, source, revision, request)
+        Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "UI history requires a current typed record",
+        ))
+    }
+    fn supports_ready_cold_material_reuse(&self) -> bool {
+        // Core first prepares this same adapter and subsequently requires its
+        // exact immutable epoch. The catalog and empty-font author validator
+        // are code-owned. No mutable font edit hint participates in opening.
+        true
+    }
+    fn cold_ready_rules_epoch(&self) -> Option<std::sync::Arc<dyn std::any::Any + Send + Sync>> {
+        let epoch = self.ready_environment.get()?;
+        (retained_open_proof::current_rules(self).as_ref() == Some(epoch.as_ref()))
+            .then(|| epoch.clone() as std::sync::Arc<dyn std::any::Any + Send + Sync>)
+    }
+    fn supports_same_job_delta_transition_reuse(&self) -> bool {
+        // Core also requires this exact payload's selective transition contract.
+        // Only current local authoring records opt in at the root; legacy UI
+        // property/structure families cannot borrow this verification proof.
+        #[cfg(test)]
+        if let Some(reuse) = self.transition_reuse_for_test {
+            return reuse;
+        }
+        true
+    }
+    fn supports_verified_forward_cause_for(&self, request: &SemanticActionRequest) -> bool {
+        crate::owning_working::authoring_effect::forward_cause::supports(request)
+    }
+    fn verified_forward_cause_upper_bound(
+        &self,
+        cause: &ProjectDomainVerifiedForwardCause<'_>,
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+        crate::owning_working::authoring_effect::forward_cause::quote(cause, budget)
+    }
+    fn verify_forward_cause(
+        &self,
+        cause: &ProjectDomainVerifiedForwardCause<'_>,
+    ) -> Result<ProjectDomainVerifiedForwardDiffs, ProjectCommandError> {
+        crate::owning_working::authoring_effect::forward_cause::verify(cause)
+    }
+    fn supports_same_job_checkpoint_save_reuse(&self) -> bool {
+        #[cfg(test)]
+        if let Some(reuse) = self.checkpoint_save_reuse_for_test {
+            return reuse;
+        }
+        self.cold_ready_rules_epoch().is_some()
+    }
+    fn supports_same_job_frozen_save_reuse(&self) -> bool {
+        #[cfg(test)]
+        if let Some(reuse) = self.frozen_save_reuse_for_test {
+            return reuse;
+        }
+        self.cold_ready_rules_epoch().is_some()
+    }
+    fn supports_same_job_saved_image_reuse(&self) -> bool {
+        #[cfg(test)]
+        if let Some(reuse) = self.saved_image_reuse_for_test {
+            return reuse;
+        }
+        // The owning UI codec, code-owned registry and logical authoring build
+        // are immutable for this adapter. A formal source opening has already
+        // initialized shared empty font control state; validation adds no faces
+        // or hidden author state. Core keeps exact Full-ancestor eligibility,
+        // fresh physical reads, current metadata/profile and permission checks.
+        true
     }
     fn supports_retained_cause_validation(&self) -> bool {
         // 通用准入沿 Trait 默认 Ok；Full 仅检查缓存资格、当前 request schema 与
         // 本地 Ref 查找，不执行 reducer、不扫描完整作者正文或构造新 Root/Diff。
-        // Core 仍先锁原 A 峰值，并仅在同一 Builtin metricsSome 资格下结算；
-        // 宽 typed 的 A/metrics None 路径不因这个 validator opt-in 获得信用。
+        // Core 仍先锁原 A 峰值；Builtin metrics 与显式 native producer 的
+        // 非空 returned-allocation 合同各自独立，不能由此 validator opt-in
+        // 单独授予任意旧 scalar/structure 的结算信用。
         true
     }
     fn validate_persisted_delta(
@@ -354,38 +646,13 @@ impl ProjectDomainAdapter for UiProjectAdapter {
     }
 
     fn supports_noop_action(&self, request: &SemanticActionRequest) -> bool {
-        matches!(
-            request.operation.as_str(),
-            "ui.property_set" | "ui.properties_set"
-        ) || crate::owning_working::is_structure_operation(request.operation.as_str())
-            || request.operation.as_str() == "blueprint.property_set"
-            || request.operation.as_str() == "blueprint.library_error_mode"
-            || blueprint_editor::function_library::is_context_request(request)
+        self.supports_incremental_action(request)
     }
     fn working_state_schema(&self) -> Option<&str> {
         Some(crate::blueprint_incremental::UI_EMBEDDED_BLUEPRINT_SCHEMA)
     }
     fn supports_incremental_action(&self, request: &SemanticActionRequest) -> bool {
-        if request.operation.as_str().starts_with("ui.")
-            && !matches!(
-                request.operation.as_str(),
-                "ui.property_set" | "ui.properties_set"
-            )
-        {
-            crate::owning_working::record_work(|s| {
-                if request.operation.as_str() == "ui.binding_set" {
-                    s.fallback_host_sensitive += 1;
-                } else {
-                    s.fallback_structural += 1;
-                }
-            });
-        }
-        matches!(
-            request.operation.as_str(),
-            "ui.property_set" | "ui.properties_set"
-        ) || crate::owning_working::is_structure_operation(request.operation.as_str())
-            || request.operation.as_str().starts_with("behavior.")
-            || request.target.kind.as_str().starts_with("blueprint.")
+        crate::owning_working::authoring_effect::OPERATIONS.contains(&request.operation.as_str())
     }
     fn open_working_state(
         &self,
@@ -396,7 +663,12 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         ProjectCommandError,
     > {
         let input = FullyValidatedOpening::decode(self, asset, bytes)?;
-        crate::owning_working::UiOwningWorking::open_completed(input).map(Some)
+        crate::owning_working::UiOwningWorking::open_completed(
+            input,
+            self.environment.clone(),
+            self.seed_open.clone(),
+        )
+        .map(Some)
     }
     fn action_source_requirements(
         &self,
@@ -405,6 +677,17 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         request: &SemanticActionRequest,
         descriptors: &cell_project::ProjectDomainDescriptors,
     ) -> Result<cell_project::ProjectDomainRelationCheck, ProjectCommandError> {
+        if request.operation.as_str() == "behavior.graph_actions" {
+            let requirements = blueprint_editor::behavior::graph_actions::source_requirements(
+                request,
+                descriptors,
+            )?;
+            if requirements != cell_project::ProjectDomainRelationCheck::Complete {
+                return Err(invalid(
+                    "confirmed local UI graph actions require builtin-only callable sources",
+                ));
+            }
+        }
         let current = resource_relations::action_source_requirements(
             self,
             asset,
@@ -442,8 +725,9 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         revision: u64,
         descriptors: &cell_project::ProjectDomainDescriptors,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        let mut snapshot = self.query_snapshot_with_project(project, asset, bytes, revision)?;
         let doc = self.decode_layout(bytes)?;
+        let nodes = self.query_nodes(&doc);
+        let mut snapshot = self.query_layout_document(project, asset, revision, &doc, &nodes)?;
         for node in &mut snapshot.nodes {
             if let Ok(id) = reference_widget(&node.reference)
                 && let Some(instance) = doc
@@ -511,7 +795,7 @@ impl ProjectDomainAdapter for UiProjectAdapter {
                 ),
                 &crate::behavior::UiBehaviorHost {
                     asset: Some(asset),
-                    document: &doc,
+                    document: &nodes,
                 },
             )?;
             if let Some(requirements) = &resolved.requirements {
@@ -583,6 +867,44 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         }
         Ok(schema)
     }
+    fn supports_independent_working_read(
+        &self,
+        asset: AssetId,
+        root: &dyn cell_project::ProjectDomainWorkingState,
+    ) -> bool {
+        root.as_any()
+            .and_then(|r| r.downcast_ref::<crate::owning_working::UiOwningWorking>())
+            .is_some_and(|r| {
+                r.owning_asset() == asset
+                    && root.referenced_assets().is_empty()
+                    && self
+                        .persistence_descriptor()
+                        .is_some_and(|c| root.encoded_size_upper_bound() as u64 <= c.max_body_bytes)
+            })
+    }
+    fn query_working_page(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        revision: u64,
+        root: &dyn cell_project::ProjectDomainWorkingState,
+        query: &cell_semantics::SemanticQuery,
+        offset: usize,
+        limit: usize,
+        projection: Option<&cell_project::ProjectDomainProjection>,
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<Option<(SemanticSnapshot, usize)>, ProjectCommandError> {
+        let Some(root) = root
+            .as_any()
+            .and_then(|r| r.downcast_ref::<crate::owning_working::UiOwningWorking>())
+        else {
+            return Ok(None);
+        };
+        root.current_query_page(
+            self, project, asset, revision, query, offset, limit, projection, budget,
+        )
+    }
+
     fn query_snapshot_with_project(
         &self,
         project: db::ProjectId,
@@ -590,56 +912,8 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         bytes: &[u8],
         revision: u64,
     ) -> Result<SemanticSnapshot, ProjectCommandError> {
-        let mut snapshot = self.current_snapshot_base(asset, bytes, revision)?;
-        {
-            let document = self.decode_layout(bytes)?;
-            if let Some(definition) = document
-                .attachment
-                .as_ref()
-                .and_then(|a| a.source.inline_definition())
-            {
-                blueprint_editor::public_interface::enrich_attachment_public_interface_query(
-                    &mut snapshot,
-                    project.into_raw(),
-                    asset.into_raw(),
-                    document.attachment.as_ref().unwrap(),
-                    definition,
-                    blueprint_definition::DeclarationSource {
-                        project: project.into_raw(),
-                        asset: asset.into_raw(),
-                        definition: definition.id,
-                        pinned_revision: None,
-                    },
-                );
-                let exports = resource_relations::exports_value(
-                    project,
-                    asset,
-                    definition,
-                    Some(blueprint_definition::DeclarationSource {
-                        project: project.into_raw(),
-                        asset: asset.into_raw(),
-                        definition: definition.id,
-                        pinned_revision: None,
-                    }),
-                )?;
-                if let Some(root) = snapshot
-                    .nodes
-                    .iter_mut()
-                    .find(|n| n.reference == widget_ref(asset, document.root))
-                {
-                    root.properties.insert(
-                        name("ui.constructor_exports"),
-                        SemanticProperty {
-                            value: exports,
-                            mutable: false,
-                            sensitive: false,
-                        },
-                    );
-                }
-            }
-        }
-        bound_ui_query_projections(&mut snapshot)?;
-        Ok(snapshot)
+        let doc = self.decode_layout(bytes)?;
+        self.query_layout_document(project, asset, revision, &doc, &self.query_nodes(&doc))
     }
 
     fn domain(&self) -> SemanticName {
@@ -809,16 +1083,15 @@ impl ProjectDomainAdapter for UiProjectAdapter {
         Ok(resource_relations::references(&self.decode_layout(bytes)?))
     }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
-        if self.font_cache.validated(bytes) {
-            return Ok(());
-        }
         self.decode_layout(bytes).map(|_| ())
     }
     fn validate_commit(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         self.decode_layout(bytes).map(|_| ())
     }
 }
-fn bound_ui_query_projections(snapshot: &mut SemanticSnapshot) -> Result<(), ProjectCommandError> {
+pub(crate) fn bound_ui_query_projections(
+    snapshot: &mut SemanticSnapshot,
+) -> Result<(), ProjectCommandError> {
     for node in &mut snapshot.nodes {
         for (key, property) in &mut node.properties {
             if matches!(

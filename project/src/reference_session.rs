@@ -190,12 +190,13 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
     }
     pub(crate) fn continue_reference_resource(
         &mut self,
-        completion: super::reference_resource_prepare::ReferenceResourceCompletion,
+        mut completion: super::reference_resource_prepare::ReferenceResourceCompletion,
     ) -> Result<super::ReferencePrepareStep<G>, ProjectCommandError> {
         self.validate_reference_maintenance(&completion.input.ticket, &completion.input.request)?;
         let request = completion.input.request.clone();
         let output = completion.result?;
         self.validate_saved_present_typed(&completion.input, &output)?;
+        self.validate_born_unsaved_typed(&mut completion.input, &output)?;
         let candidate =
             self.prepare_reference_candidate_inner(&request, Some((completion.input, output)))?;
         let task = candidate.history_task();
@@ -668,6 +669,9 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     &command.principal,
                     body.referenced_assets(),
                 )?;
+                let mut settled_request_bytes = resource
+                    .as_ref()
+                    .and_then(|(input, _)| input.hot_typed_settled.then_some(input.request_bytes));
                 let owned = resource
                     .as_mut()
                     .map(|(_, output)| output.take_domain())
@@ -693,7 +697,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         // 或第二次hook猜上界。DefaultNone不新增A/Full，validator/reducer各一次。
                         let request_bytes =
                             refs::encode(request, refs::DATA_BYTES, &mut b)?.len() as u64;
-                        super::reference_domain_full::reserve_typed_try(
+                        let upper = super::reference_domain_full::typed_try_upper(
                             adapter.as_ref(),
                             *asset,
                             body.as_ref(),
@@ -708,20 +712,23 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             command.command_id,
                             request.expected,
                         );
-                        Some(
-                            body.prepare_action_with_context(
-                                *asset,
-                                copy.revision,
-                                action,
-                                Some(&context),
-                            )?
-                            .ok_or_else(|| {
-                                ProjectCommandError::new(
-                                    ProjectErrorCode::Unsupported,
-                                    "unsupported typed action",
-                                )
-                            })?,
-                        )
+                        let (applied, settled) = super::reference_domain_full::prepare_hot_typed(
+                            adapter.as_ref(),
+                            *asset,
+                            body.as_ref(),
+                            copy.revision,
+                            action,
+                            &context,
+                            upper,
+                            &mut b,
+                        )?;
+                        settled_request_bytes = settled.then_some(request_bytes);
+                        Some(applied.ok_or_else(|| {
+                            ProjectCommandError::new(
+                                ProjectErrorCode::Unsupported,
+                                "unsupported typed action",
+                            )
+                        })?)
                     }
                 };
                 let noop = if let Some(applied) = applied.as_ref() {
@@ -769,6 +776,27 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     } else {
                         let applied =
                             applied.ok_or_else(|| refs::invalid("typed candidate missing"))?;
+                        let sparse_source = resource
+                            .as_ref()
+                            .filter(|_| !reference.selections.contains_key(asset))
+                            .map(|(_, output)| {
+                                output
+                                    .witness()
+                                    .map(|output| (&output.witness, &output.verified_sources))
+                            })
+                            .transpose()?;
+                        if let Some(bytes) = settled_request_bytes {
+                            super::reference_domain_full::hot_typed_ownership::reserve(
+                                &applied,
+                                request,
+                                body.as_ref(),
+                                &copy.domain,
+                                profile,
+                                bytes,
+                                sparse_source.map(|(source, _)| source),
+                                &mut b,
+                            )?;
+                        }
                         let before = crate::session_recovery::RecoveryCopyMeta::from(copy);
                         let after = crate::session_recovery::RecoveryCopyMeta {
                             domain: copy.domain.clone(),
@@ -778,14 +806,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                                 .ok_or_else(|| refs::budget("author revision exhausted"))?,
                             dirty: true,
                         };
-                        let operation = ProjectResourceOperation::ApplyDomainDelta {
-                            asset: *asset,
-                            schema: profile.working_schema.into(),
-                            before,
-                            after,
-                            delta: applied.delta.clone(),
-                            reversed: false,
-                        };
+
                         let binding = refs::author_binding(request, &mut b)?;
                         let before_image = reference
                             .owners
@@ -799,12 +820,14 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             *asset,
                             before_image,
                         );
-                        let change = ProjectChangeSet::from_domain_delta(
+                        let change = ProjectChangeSet::from_prepared_domain_delta(
                             logical_id,
                             &command.label,
                             &self.state.catalog,
-                            operation,
                             *asset,
+                            profile.working_schema,
+                            before,
+                            after,
                             applied,
                         )
                         .with_source_reads(
@@ -826,15 +849,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                             adapter.as_ref(),
                             &mut ids,
                             &mut b,
-                            resource
-                                .as_ref()
-                                .filter(|_| !reference.selections.contains_key(asset))
-                                .map(|(_, output)| {
-                                    output
-                                        .witness()
-                                        .map(|output| (&output.witness, &output.verified_sources))
-                                })
-                                .transpose()?,
+                            sparse_source,
+                            settled_request_bytes.is_some(),
                         )?
                     };
                     let changes = stage.change.forward_changes().to_vec();

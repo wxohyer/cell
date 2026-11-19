@@ -148,6 +148,7 @@ impl PreparedCanonical {
     pub(super) fn owner(&self) -> db::AssetId {
         self.owner
     }
+    #[cfg(feature = "memory-first-authoring")]
     pub(super) fn validate<'a>(
         &'a self,
         input: &super::reference_resource_prepare::ResourcePreparationInput,
@@ -411,7 +412,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
         )
         .await
         .map_err(|e| {
-            super::reference_resource_prepare::phase_error("resource before source closure", e)
+            super::reference_domain_full::phase_error("resource before source closure", e)
         })?;
         sources
     };
@@ -484,7 +485,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
         },
     )
     .map_err(|e| {
-        super::reference_resource_prepare::phase_error("resource action canonical owner open", e)
+        super::reference_domain_full::phase_error("resource action canonical owner open", e)
     })?;
     refs::require(
         after_root.schema() == profile.working_schema
@@ -517,7 +518,7 @@ pub(crate) async fn prepare<S: AsyncStorage>(
             )
             .await
             .map_err(|e| {
-                super::reference_resource_prepare::phase_error("resource after source closure", e)
+                super::reference_domain_full::phase_error("resource after source closure", e)
             })?;
             (after_sources, Some(before_assets))
         };

@@ -360,6 +360,11 @@ async fn lifecycle_case() {
     let provider = backend.provider().await;
     let s = backend.create(&provider, true).await;
     let initial = sources(&s).await;
+    assert!(
+        initial
+            .iter()
+            .all(|view| view.source_token == initial[0].source_token)
+    );
     let catalog = s.current_catalog().unwrap();
     let ids: Vec<_> = catalog.assets.keys().copied().collect();
     assert_eq!(ids.len(), 2);
@@ -432,11 +437,9 @@ async fn lifecycle_case() {
             .source_token,
         initial[1].source_token
     );
-    assert!(
-        paths(&s, ProjectAssetPathsSource::Author)
-            .await
-            .author_dirty_vs_selected
-    );
+    let author_before_save = paths(&s, ProjectAssetPathsSource::Author).await;
+    assert!(author_before_save.author_dirty_vs_selected);
+    assert_ne!(author_before_save.source_token, initial[1].source_token);
     let original_fact = match s
         .query_command_result(&query, &OperationContext::default())
         .unwrap()
@@ -447,7 +450,23 @@ async fn lifecycle_case() {
         } => fact,
         other => panic!("original path result before save: {other:?}"),
     };
-    save(&s, false).await;
+    let resource_selection_changes = |changes: &[ProjectChange]| {
+        changes
+            .iter()
+            .filter_map(|change| match change {
+                ProjectChange::ResourceSavedSelectionChanged { before, after } => {
+                    Some((*before, *after))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let save_result = save(&s, false).await;
+    let save_selection_changes = resource_selection_changes(&save_result.command.diff.changes);
+    let [(saved_before, saved_after)] = save_selection_changes.as_slice() else {
+        panic!("expected one resource Saved selection change: {save_selection_changes:?}");
+    };
+    assert_ne!(saved_before, saved_after);
     assert_eq!(
         s.query_command_result(&query, &OperationContext::default())
             .unwrap(),
@@ -457,15 +476,22 @@ async fn lifecycle_case() {
         }
     );
     let saved = sources(&s).await;
-    assert!(
-        saved
-            .iter()
-            .all(|v| v.records == saved[0].records && !v.author_dirty_vs_selected)
-    );
+    assert!(saved.iter().all(|v| v.records == saved[0].records
+        && v.source_token == author_before_save.source_token
+        && !v.author_dirty_vs_selected));
     assert_eq!(s.current_catalog().unwrap().revisions, catalog.revisions);
     let (_provider, s) = cold(&backend, provider, s, Some(query)).await;
     let undo = edit(&s, ProjectCommand::Undo).await;
-    assert!(undo.changes.iter().any(|c|matches!(c,ProjectChange::AssetPathsSavedSelectionChanged {before,after} if *before==saved[0].source_token && *after==initial[1].source_token)));
+    assert_eq!(
+        resource_selection_changes(&undo.changes),
+        vec![(*saved_after, *saved_before)]
+    );
+    assert_eq!(
+        paths(&s, ProjectAssetPathsSource::SelectedSaved)
+            .await
+            .source_token,
+        initial[1].source_token
+    );
     assert_eq!(
         paths(&s, ProjectAssetPathsSource::Author).await.records,
         saved[0].records

@@ -519,13 +519,18 @@ impl<'a> CreationPlan<'a> {
         imports: &'a [LibraryImport],
         entry: &'a LibraryCatalogEntry,
     ) -> Result<Self, ProjectCommandError> {
+        Self::new_iter(imports.iter(), entry)
+    }
+    pub(crate) fn new_iter(
+        imports: impl Iterator<Item = &'a LibraryImport>,
+        entry: &'a LibraryCatalogEntry,
+    ) -> Result<Self, ProjectCommandError> {
         let key = blueprint_definition::LibraryImportSourceKey::for_callable(
             &entry.library,
             entry.package_source,
             &entry.reference.implementation,
         );
         let retained = imports
-            .iter()
             .enumerate()
             .find_map(|(i, import)| match import.source_key() {
                 Ok(source) if source == key => Some(Ok((i, import))),
@@ -629,7 +634,7 @@ impl<'a> CreationPlan<'a> {
         let presentation = crate::NodePresentation::for_node(&node, position);
         Ok((node, presentation))
     }
-    fn metadata(
+    pub(crate) fn metadata(
         &self,
         fresh_import: crate::LibraryImportId,
     ) -> Option<(Option<usize>, LibraryImport)> {
@@ -676,6 +681,60 @@ pub(crate) fn create_confirmed(
     install_call(definition, graph, &entry, position, id, import).map(|_| ())
 }
 
+/// Same author construction plan on the disposable outer behavior candidate.
+/// The caller has already checked exact sources and owns final whole-definition
+/// validation and rollback, so no second complete Definition clone is needed.
+pub(crate) fn create_confirmed_in_candidate(
+    definition: &mut BlueprintDefinition,
+    graph: GraphId,
+    request: &SemanticActionRequest,
+    birth: &crate::program_adapter::incremental::node_insert::NodeCreateBirth,
+) -> Result<(), ProjectCommandError> {
+    let (entry, position) = creation_request(request)?;
+    let id = crate::project_adapter::confirmed_create_id(request, birth)?;
+    let import = NamespacedIdGenerator::new(*id.as_raw()).derive("library-import");
+    if definition
+        .graph(graph)
+        .is_none_or(|data| data.nodes.iter().any(|n| n.id == id))
+    {
+        return Err(fail(
+            "library node graph is absent or identity already exists",
+        ));
+    }
+    let plan = CreationPlan::new(&definition.library_imports, &entry)?;
+    let (node, presentation) = plan.materialize(id, import, position)?;
+    let metadata = plan.metadata(import);
+    install_materialized(definition, graph, node, presentation, metadata)?;
+    definition
+        .validate(Default::default())
+        .map_err(|e| fail(e.to_string()))
+}
+
+fn install_materialized(
+    definition: &mut BlueprintDefinition,
+    graph: GraphId,
+    node: NodeData,
+    presentation: crate::NodePresentation,
+    metadata: Option<(Option<usize>, LibraryImport)>,
+) -> Result<(), ProjectCommandError> {
+    if let Some((index, import)) = metadata {
+        if let Some(index) = index {
+            definition.library_imports[index] = import;
+        } else {
+            definition.library_imports.push(import);
+        }
+    }
+    let data = &mut definition
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == graph)
+        .ok_or_else(|| fail("library node graph is absent"))?
+        .data;
+    data.presentation.nodes.insert(node.id, presentation);
+    data.nodes.push(node);
+    Ok(())
+}
+
 fn install_call(
     definition: &mut BlueprintDefinition,
     graph: GraphId,
@@ -691,21 +750,7 @@ fn install_call(
     let (node, presentation) = plan.materialize(id, import_id, position)?;
     let metadata = plan.metadata(import_id);
     let mut candidate = definition.clone();
-    if let Some((index, import)) = metadata {
-        if let Some(index) = index {
-            candidate.library_imports[index] = import;
-        } else {
-            candidate.library_imports.push(import);
-        }
-    }
-    let data = &mut candidate
-        .graphs
-        .iter_mut()
-        .find(|g| g.id == graph)
-        .unwrap()
-        .data;
-    data.nodes.push(node);
-    data.presentation.nodes.insert(id, presentation);
+    install_materialized(&mut candidate, graph, node, presentation, metadata)?;
     candidate
         .validate(Default::default())
         .map_err(|e| fail(e.to_string()))?;
@@ -766,14 +811,28 @@ pub fn apply_context(
     property: &mut NodeProperty,
     value: &SemanticValue,
 ) -> Result<(), ProjectCommandError> {
+    apply_context_with_bindings(definition, property, value, |id| {
+        definition
+            .bindings
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| b.kind)
+    })
+}
+pub(crate) fn apply_context_with_bindings(
+    definition: &BlueprintDefinition,
+    property: &mut NodeProperty,
+    value: &SemanticValue,
+    binding_kind: impl Fn(crate::BindingId) -> Option<crate::BindingKind>,
+) -> Result<(), ProjectCommandError> {
     let target = parse_context_target(value)?;
     let NodeProperty::LibraryCall(call) = property else {
         return Err(fail("library context requires a library call"));
     };
-    validate_context_edit_target(definition, call)?;
+    validate_context_edit_target_with_bindings(definition, call, &binding_kind)?;
     let previous = call.context_target;
     call.context_target = target;
-    if let Err(error) = definition.validate_library_context_target(call) {
+    if let Err(error) = definition.validate_library_context_with_bindings(call, binding_kind) {
         call.context_target = previous;
         return Err(fail(error.to_string()));
     }
@@ -798,6 +857,19 @@ pub(crate) fn validate_context_edit_target(
     definition: &BlueprintDefinition,
     call: &LibraryCallProperty,
 ) -> Result<(), ProjectCommandError> {
+    validate_context_edit_target_with_bindings(definition, call, |id| {
+        definition
+            .bindings
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| b.kind)
+    })
+}
+pub(crate) fn validate_context_edit_target_with_bindings(
+    definition: &BlueprintDefinition,
+    call: &LibraryCallProperty,
+    binding_kind: impl Fn(crate::BindingId) -> Option<crate::BindingKind>,
+) -> Result<(), ProjectCommandError> {
     let (_, spec, _) = definition
         .library_callable(call)
         .map_err(|error| fail(error.to_string()))?;
@@ -805,7 +877,7 @@ pub(crate) fn validate_context_edit_target(
         return Err(fail("this function declares no bound object context"));
     }
     definition
-        .validate_library_context_target(call)
+        .validate_library_context_with_bindings(call, binding_kind)
         .map_err(|error| fail(error.to_string()))
 }
 /// Decode an existing exact author declaration identity. The owning Definition and
@@ -1040,6 +1112,7 @@ pub(crate) fn validate_override_delta(
     definition: &BlueprintDefinition,
     before: &NodeProperty,
     after: &NodeProperty,
+    binding_kind: impl Fn(crate::BindingId) -> Option<crate::BindingKind>,
 ) -> Result<(), ProjectCommandError> {
     let (NodeProperty::LibraryCall(old), NodeProperty::LibraryCall(new)) = (before, after) else {
         return Err(fail("library delta requires library call properties"));
@@ -1057,7 +1130,7 @@ pub(crate) fn validate_override_delta(
             return Err(fail("a context delta cannot change library data overrides"));
         }
         definition
-            .validate_library_context_target(new)
+            .validate_library_context_with_bindings(new, binding_kind)
             .map_err(|error| fail(error.to_string()))?;
         return Ok(());
     }

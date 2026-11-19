@@ -805,6 +805,48 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         }
         let context =
             OperationContext::default().with_budget((*remaining).min(64 * 1024 * 1024) as u64);
+        if let Some((registered, copy, root)) = crate::domain_query::working_query_source(
+            state,
+            principal,
+            &self.domain_adapters,
+            asset,
+        )? && std::ptr::eq(adapter, registered)
+        {
+            let bound = copy.bytes.size_upper_bound();
+            if bound > *remaining {
+                return Err(budget());
+            }
+            let mut job = crate::reference_format::Budget::cold();
+            crate::domain_preparation::prepare_environment(registered, &mut job)?;
+            if let Some((mut snapshot, total)) = registered.query_working_page(
+                state.catalog.project_id,
+                asset,
+                copy.revision,
+                root,
+                &Default::default(),
+                0,
+                *remaining_nodes,
+                None,
+                &mut crate::domain_preparation::Sink(&mut job),
+            )? {
+                if snapshot.nodes.len() != total
+                    || total > *remaining_nodes
+                    || total > MAX_DISCARD_NODES
+                    || snapshot.next_cursor.is_some()
+                    || snapshot.scope.is_some()
+                    || snapshot.revision != copy.revision
+                    || snapshot.domain != registered.domain()
+                {
+                    return Err(budget());
+                }
+                let left = remaining.checked_sub(bound).ok_or_else(budget)?;
+                let bytes = super::super::bounded_json(&snapshot, left.min(MAX_DISCARD_BYTES))?;
+                *remaining = left.checked_sub(bytes.len()).ok_or_else(budget)?;
+                *remaining_nodes -= total;
+                snapshot.canonicalize();
+                return Ok(Some(snapshot));
+            }
+        }
         let document = crate::domain_query::read_document_with_context(
             &self.storage,
             state,

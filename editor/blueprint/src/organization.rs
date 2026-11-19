@@ -126,7 +126,7 @@ impl OrganizationOperation {
 fn point_valid(p: [f32; 2]) -> bool {
     p.iter().all(|v| v.is_finite() && v.abs() <= MAX_COORDINATE)
 }
-fn geometry_valid(position: [f32; 2], size: [f32; 2]) -> bool {
+pub(crate) fn geometry_valid(position: [f32; 2], size: [f32; 2]) -> bool {
     point_valid(position)
         && size
             .iter()
@@ -557,6 +557,26 @@ fn translate_complete_groups(
 
 /// Shared MoveMany implementation: a whole-group translation also moves its card.
 /// The caller owns the one Project Command/Transaction and complete semantic Diff.
+pub(crate) fn moved_group_position(
+    group: &CollapsedGroup,
+    deltas: &BTreeMap<NodeId, [f32; 2]>,
+) -> [f32; 2] {
+    let Some(delta) = group.members.first().and_then(|id| deltas.get(id)).copied() else {
+        return group.position;
+    };
+    if group.members.iter().all(|id| {
+        deltas
+            .get(id)
+            .is_some_and(|d| (d[0] - delta[0]).abs() <= 0.01 && (d[1] - delta[1]).abs() <= 0.01)
+    }) {
+        [group.position[0] + delta[0], group.position[1] + delta[1]]
+    } else {
+        group.position
+    }
+}
+pub(crate) fn moved_group_valid(group: &CollapsedGroup, new_position: [f32; 2]) -> bool {
+    text_valid(&group.title) && geometry_valid(new_position, group.size)
+}
 pub fn apply_member_move(
     editor: &mut crate::BlueprintEditor,
     positions: &[(NodeId, math::Vec2)],
@@ -583,18 +603,7 @@ pub fn apply_member_move(
         node.position = [position.x, position.y];
     }
     for group in graph.presentation.groups.values_mut() {
-        let Some(delta) = group.members.first().and_then(|id| deltas.get(id)).copied() else {
-            continue;
-        };
-        if group.members.iter().all(|id| {
-            deltas
-                .get(id)
-                .is_some_and(|d| (d[0] - delta[0]).abs() <= 0.01 && (d[1] - delta[1]).abs() <= 0.01)
-        }) {
-            for (position, change) in group.position.iter_mut().zip(delta.iter()) {
-                *position += *change;
-            }
-        }
+        group.position = moved_group_position(group, &deltas);
     }
     validate_organization(&graph, &graph.presentation).map_err(|error| error.to_string())?;
     install_presentation(editor, graph.presentation);

@@ -388,6 +388,37 @@ impl ReverseReferences {
         }
         Ok((next, work))
     }
+    pub(super) fn node_mutation_paths_after_growth(
+        &self,
+        added: usize,
+        removed: usize,
+        prior: usize,
+    ) -> Result<u64, ProjectCommandError> {
+        let heights = |height: usize, len: usize| {
+            height
+                .checked_add(prior)
+                .zip(len.checked_add(prior))
+                .ok_or_else(|| invalid("declaration reverse reference extent overflow"))
+        };
+        let (height, len) = heights(self.nodes.height(), self.nodes.len())?;
+        let replacements = added
+            .checked_add(removed)
+            .ok_or_else(|| invalid("declaration reverse reference count overflow"))?;
+        let outer = wire_state::map_operations_at::<NodeKey, Refs>(
+            height,
+            len,
+            added,
+            replacements,
+            removed,
+        )?;
+        let (height, len) = heights(self.max_node_height, self.max_node_len)?;
+        let inner =
+            wire_state::map_operations_at::<AttachmentRef, ()>(height, len, added, 0, removed)?;
+        Ok(outer
+            .checked_add(inner)
+            .map_err(|_| invalid("declaration reference allocation overflow"))?
+            .retained_shallow_bytes)
+    }
     pub(super) fn delete_mutation_paths_upper(
         &self,
         n: &super::current_members::DeleteAuxMutations,

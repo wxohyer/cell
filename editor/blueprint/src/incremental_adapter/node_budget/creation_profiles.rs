@@ -231,6 +231,7 @@ pub(super) fn prepare(
         profiles.insert(
             key.to_owned(),
             CreateProfile {
+                witness: BlueprintDefinitionWitnessShape::from_value(&node)?,
                 node: node_native,
                 family,
                 #[cfg(test)]

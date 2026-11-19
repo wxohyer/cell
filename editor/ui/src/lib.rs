@@ -18,3 +18,6 @@ pub use project_adapter::{FontEditStats, LabelFontPatch, UiProjectAdapter, widge
 
 #[cfg(all(test, feature = "memory-first-authoring"))]
 mod p1_real_mixed_qa_tests;
+
+#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
+mod reference_current_recovery_tests;

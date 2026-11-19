@@ -1,5 +1,28 @@
 # cell_project
 
+不可变领域根可以通过 `requires_transition_budget_for(delta)` 为特定增量请求额外的
+预付费用；默认实现保留原根级契约。该选择器只检查固定局部标记，不执行验证、分配或
+遍历正文。前向持久校验、正反重放均先预付相同规则的输入和峰值，再执行原 reducer。
+未选中的既有增量保留原顺序与收费；验证复用的资格继续独立、保守判定。
+数值上界的访客通过 `prepare_quote_work_upper` 或 `transition_quote_work_upper`
+预付本次读取请求及精确来源记录所需的总 Work。两个预付方法只读取固定标签、输入长度和
+当前根的 O(1) 缓存统计。Core 保留已有请求选择器或增量编码长度的收费下限，在真正访客
+之前扣费。热准备、冷重演及来源复核各自收费，合法 None 与失败均保留已消费的 Work。
+
+完整根的保守 opener 若按当前来源和实际校验范围报价，可以另行声明
+`uses_conservative_retained_open_settlement`。Core 在同一份原始正文已鲜读、当前
+owner／profile／digest／完整根校验成功且回调没有新增留存后，按此次 opener 的完整
+Work 和 Stage 结算。若返回覆盖全部临时分配的报告，只按该报告结算 Stage；旧查询行
+大小不再代替实际 opener 的成本。此合同独立于普通保守打开，默认关闭；超界、资格撤销
+与失败照常消费原预留。
+
+当前 Session 的未保存作者来源可以独立选择
+`supports_native_typed_source_validation_for(request)`，默认关闭。它只提供候选资格：
+Core 还要求本次真实 typed 尝试已经支付完整 `Some(A)`，并重新核对原 ticket、实际
+不可变根、owner／Image／codec、当前权限与规则，以及鲜读的来源表和物理提交边界。
+它不授予 cause 留存结算或 transition 复用信用；无 A 时仍走完整原路径，已消费的
+捕获费用不会退回。证明不可序列化，也不能从调用方提供的作者 DTO 构造。
+
 2026-11-06 当前文档格式为 **1.0**，wire 使用整数 `1`。Reference Bootstrap／Head／
 Envelope／ObjectRef、领域 codec 及历史关联格式以当前完整格式作为初始基线。旧格式
 兼容、迁移、能力协商、升级回退 API 与实现全部移除，不保留退役壳；旧项目和未引用的
@@ -91,21 +114,28 @@ root reducer 对完整输入确定、没有可变外部规则或必需副作用�
 原 `Images` 实例、Adapter、owner、完整 codec／ObjectRef、前后 image／revision 和
 两端 root 的实际身份。历史 entry 仍新读并验证原 Delta、重建原 cause、复核当前权限
 及完整双向 Diff；命中才省去第二次 validator／transition 和未发生工作的预算。
-证明自身的分配和比较照常预收，Full 及未命中路径保留原独立验证，不跨 resolver
-继承证明，不改变格式、历史或任何预算总量。实现见
+证明自身的分配和比较照常预收，Full 及未命中路径保留独立验证。局部证明保留在
+原 resolver 内，格式、历史和预算总量沿用原口径。实现见
 [冷恢复 Delta 复用](src/reference_format/load_transition_reuse.rs)。
 
 冻结 Save N 的恢复另有默认关闭的 `supports_same_job_frozen_save_reuse` 合同。
 它只在同一次冷恢复中，对无并发 tail 的 `Preserve` 保存、同一 Adapter 实例与稳定
 作者业务／权限上下文，借用已验证的闭合 Domain 历史。领域必须保证固定环境中完整
 Full 解码／规范化／打开、Delta 派生和原 typed cause／双向 Diff 的结果确定；这个
-合同覆盖 Delta 链中的 Full 祖先，不沿用上面的单 resolver 证明。完整 Image 引用
-不相同、Full action、SavedAbsent、外部资源引用、pin 或 auxiliary 材料继续走原路径。
+合同覆盖 Delta 链中的 Full 祖先。完整 Image 引用不相同、Full action、外部资源
+引用、pin 或 auxiliary 材料继续走原路径。完整 Entry 复用要求 SavedPresent。
+
+SavedAbsent 的完整原始来源仍独立验证，包括 cursor、owner／revision、Saved 缺席
+和两份 Archive。如同一冷作业的 Save 后态已完成前向 reducer，且 N 对完全相同的
+前后 Image 闭包鲜读并核 hash，可在两端根、完整 Delta 和当前 Adapter 精确匹配时
+借用该次 transition。仅显式启用 `supports_verified_forward_cause_for` 的操作可用该
+证明重新验证原始请求并产生双 Diff。物理 Diff 仍鲜读并逐字节比较。Core 在 Diff
+读取后和 N 完成时重核不可变规则代次。
 
 N 仍独立读取自己的 StateRoot、Catalog、Saved、索引与历史，并建立自己的完整
-RequiredCollector／HistoryLedger／coverage。只有前后 Image、创建时 Saved 和闭包内
-Image 别名均为完整 ObjectRef 交集时才借用；每份材料在 N 中鲜读并核 hash，读取前后
-核当前 opening profile，当前原因 validator 和 N 权限仍执行。已有借用后规则变化会
+RequiredCollector／HistoryLedger／coverage。完整 Entry 仅在前后 Image、创建时
+Saved 和闭包内 Image 别名均为完整 ObjectRef 交集时借用。每份材料在 N 中鲜读并核
+hash，读取前后核当前 opening profile，当前原因 validator 和 N 权限仍执行。已有借用后规则变化会
 明确拒绝，N 返回前还会复核一次。新分配与比较从原 Cold
 预算预收，不继承 M 的库存信用，也不改变保存语义、持久格式或预算总量。实现见
 [冷恢复原因复用](src/reference_format/load_entry_reuse.rs)。

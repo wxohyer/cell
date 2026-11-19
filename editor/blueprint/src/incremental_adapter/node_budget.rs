@@ -19,14 +19,20 @@ pub(super) fn common_fields_fit(
 mod json_owning;
 #[path = "node_budget/move_budget.rs"]
 mod move_budget;
+pub(super) use move_budget::{
+    inline_prepare as indexed_move_prepare_upper,
+    inline_transition as indexed_move_transition_upper,
+};
 #[path = "node_budget/node_delete_budget.rs"]
 mod node_delete_budget;
+pub(super) use node_delete_budget::delete_witness_shape;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(super) fn delete_components_for_test() -> serde_json::Value {
     node_delete_budget::components_for_test()
 }
 #[path = "node_budget/pin_shape_budget.rs"]
 mod pin_shape_budget;
+pub(super) use pin_shape_budget::pin_witness_shape;
 #[path = "node_budget/property_growth.rs"]
 mod property_growth;
 #[path = "node_budget/property_relations.rs"]
@@ -42,6 +48,8 @@ pub(crate) mod domain_environment;
 pub(super) mod type_resolution_cost;
 #[path = "node_budget/type_resolution_raw.rs"]
 pub(super) mod type_resolution_raw;
+#[path = "node_budget/ui_validation_budget.rs"]
+mod ui_validation_budget;
 use serde::{
     de::{DeserializeSeed, MapAccess, SeqAccess, Visitor},
     ser::{
@@ -529,6 +537,11 @@ struct Shape {
     wire_route_string_count: u64,
     current_items: u64,
     current_strings: u64,
+    current_presentation: current_members::OpeningPresentation,
+    nominal_keys: u64,
+    library_pin_type_tags: u64,
+    groups: u64,
+    group_members: u64,
 }
 // Current derive decoders accept both named fields and positional structs.
 // These are the same owning field positions used by the existing row/signature
@@ -543,10 +556,18 @@ enum CurrentPlace {
     Graph,
     GraphData,
     Presentation,
+    CommentTable,
+    CommentRow,
+    CommentMembers,
+    GroupTable,
+    GroupRow,
+    GroupMembers,
+    GroupPinTable,
+    GroupPinRows,
     Other,
 }
 impl CurrentPlace {
-    fn field(self, key: u16) -> Self {
+    fn field(self, key: u32) -> Self {
         match (self, key) {
             (Self::Program, 256) => Self::Attachment,
             (Self::Attachment, 512) => Self::Source,
@@ -554,6 +575,14 @@ impl CurrentPlace {
             (Self::Definition, 2048) => Self::Graphs,
             (Self::Graph, 4096) => Self::GraphData,
             (Self::GraphData, 8192) => Self::Presentation,
+            (Self::Presentation, 65664) => Self::CommentTable,
+            (Self::Presentation, 16512) => Self::GroupTable,
+            (Self::Presentation, 131200) => Self::GroupPinTable,
+            (Self::CommentTable, _) => Self::CommentRow,
+            (Self::CommentRow, 32768) => Self::CommentMembers,
+            (Self::GroupTable, _) => Self::GroupRow,
+            (Self::GroupRow, 32768) => Self::GroupMembers,
+            (Self::GroupPinTable, _) => Self::GroupPinRows,
             _ => Self::Other,
         }
     }
@@ -569,10 +598,14 @@ impl CurrentPlace {
             (Self::Definition, 5 | 7) => 128, // events / handlers
             (Self::Graph, 3) => 4096,
             (Self::GraphData, 2) => 8192,
-            (Self::Presentation, 1..=3) => 128, // comments / groups / group_pins
+            (Self::Presentation, 1) => 65664,
+            (Self::Presentation, 2) => 16512,
+            (Self::Presentation, 3) => 131200,
+            (Self::CommentRow, 5) => 32768,
+            (Self::GroupRow, 2) => 32768,
             _ => 0,
         };
-        (self.field(key), key == 128)
+        (self.field(key), key & 128 != 0)
     }
 }
 // Any owning field addition requires reauditing the positional projection.
@@ -639,23 +672,29 @@ struct Seed<'a> {
 }
 struct ShapeKey<'a>(&'a mut Shape);
 impl<'de> DeserializeSeed<'de> for ShapeKey<'_> {
-    type Value = u16;
-    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<u16, D::Error> {
+    type Value = u32;
+    fn deserialize<D: serde::Deserializer<'de>>(self, d: D) -> Result<u32, D::Error> {
         d.deserialize_str(self)
     }
 }
 impl<'de> Visitor<'de> for ShapeKey<'_> {
-    type Value = u16;
+    type Value = u32;
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("JSON object key")
     }
-    fn visit_str<E: serde::de::Error>(self, key: &str) -> Result<u16, E> {
+    fn visit_str<E: serde::de::Error>(self, key: &str) -> Result<u32, E> {
         self.0.strings = self
             .0
             .strings
             .checked_add(key.len() as u64)
             .ok_or_else(|| E::custom("key size overflow"))?;
         self.0.string_count += 1;
+        if key == "library_type" {
+            self.0.nominal_keys += 1;
+        }
+        if matches!(key, "library_type" | "imported_library_type") {
+            self.0.library_pin_type_tags += 1;
+        }
         Ok(match key {
             "from_node" => 1,
             "from_pin" => 2,
@@ -664,7 +703,11 @@ impl<'de> Visitor<'de> for ShapeKey<'_> {
             "id" => 16,
             "connection" => 32,
             "points" => 64,
-            "comments" | "groups" | "group_pins" | "events" | "handlers" => 128,
+            "groups" => 16512,
+            "members" => 32768,
+            "events" | "handlers" => 128,
+            "comments" => 65664,
+            "group_pins" => 131200,
             "attachment" => 256,
             "source" => 512,
             "definition" => 1024,
@@ -767,6 +810,10 @@ impl<'de> Visitor<'de> for Seed<'_> {
             .is_some()
         {
             self.shape.items += 1;
+            if matches!(self.place, CurrentPlace::GroupMembers) {
+                self.shape.group_members += 1;
+                self.shape.current_presentation.group_members += 1;
+            }
             if self.current_members {
                 self.shape.current_items =
                     self.shape.current_items.checked_add(1).ok_or_else(|| {
@@ -774,6 +821,13 @@ impl<'de> Visitor<'de> for Seed<'_> {
                     })?;
             }
             count += 1;
+        }
+        match self.place {
+            CurrentPlace::CommentMembers => {
+                self.shape.current_presentation.comment_members += count
+            }
+            CurrentPlace::GroupPinRows => self.shape.current_presentation.exposed_pins += count,
+            _ => {}
         }
         if self.points_array {
             self.shape.wire_points = self
@@ -800,7 +854,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
             self.shape.string_count,
             self.shape.wire_points,
         );
-        let mut fields = 0u16;
+        let mut fields = 0u32;
         if self.current_members {
             self.shape.current_items = self
                 .shape
@@ -809,6 +863,15 @@ impl<'de> Visitor<'de> for Seed<'_> {
                 .ok_or_else(|| serde::de::Error::custom("current map count overflow"))?;
         }
         while let Some(key) = map.next_key_seed(ShapeKey(self.shape))? {
+            match self.place {
+                CurrentPlace::CommentTable => self.shape.current_presentation.comments += 1,
+                CurrentPlace::GroupTable => {
+                    self.shape.groups += 1;
+                    self.shape.current_presentation.groups += 1;
+                }
+                CurrentPlace::GroupPinTable => self.shape.current_presentation.pin_rows += 1,
+                _ => {}
+            }
             fields |= key;
             self.shape.entries += 1;
             if self.current_members {
@@ -823,7 +886,7 @@ impl<'de> Visitor<'de> for Seed<'_> {
                 depth: self.depth + 1,
                 array_item: false,
                 points_array: key == 64,
-                current_members: self.current_members || key == 128,
+                current_members: self.current_members || key & 128 != 0,
                 place: self.place.field(key),
             })?;
         }
@@ -972,6 +1035,14 @@ pub(crate) fn opening_upper(
     budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
     environment: &domain_environment::PreparedEnvironment,
 ) -> Result<cell_project::ProjectDomainWorkingStateOpenUpperBound, ProjectCommandError> {
+    opening_upper_for(bytes, budget, environment, OpeningRoot::Program)
+}
+pub(super) fn opening_upper_for(
+    bytes: &[u8],
+    budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    environment: &domain_environment::PreparedEnvironment,
+    root: OpeningRoot,
+) -> Result<cell_project::ProjectDomainWorkingStateOpenUpperBound, ProjectCommandError> {
     environment.require_record_construction_plan()?;
     let len = bytes.len() as u64;
     if bytes.len() > MAX_BODY_BYTES {
@@ -987,7 +1058,7 @@ pub(crate) fn opening_upper(
             .ok_or_else(|| invalid("scanner allocation overflow"))?,
         0,
     )?;
-    opening_analysis(bytes, environment, |charge| {
+    opening_analysis_for(bytes, environment, root, |charge| {
         budget.reserve(charge.work_units, charge.staged_bytes, 0)
     })
     .map(|analysis| analysis.0)
@@ -998,9 +1069,29 @@ pub(super) fn opening_bound_after_reservation(
     let environment = domain_environment::PreparedEnvironment::utility_only()?;
     opening_analysis(bytes, &environment, |_| Ok(())).map(|analysis| analysis.0)
 }
+#[derive(Clone, Copy)]
+pub(super) enum OpeningRoot {
+    Program,
+    Definition,
+}
 pub(super) fn opening_analysis(
     bytes: &[u8],
     environment: &domain_environment::PreparedEnvironment,
+    reserve: impl FnMut(blueprint::CatalogPreparationCost) -> Result<(), ProjectCommandError>,
+) -> Result<
+    (
+        cell_project::ProjectDomainWorkingStateOpenUpperBound,
+        type_resolution_cost::TypeResolutionMetrics,
+        crate::action_schema_source::SchemaPreparationCost,
+    ),
+    ProjectCommandError,
+> {
+    opening_analysis_for(bytes, environment, OpeningRoot::Program, reserve)
+}
+pub(super) fn opening_analysis_for(
+    bytes: &[u8],
+    environment: &domain_environment::PreparedEnvironment,
+    root: OpeningRoot,
     mut reserve: impl FnMut(blueprint::CatalogPreparationCost) -> Result<(), ProjectCommandError>,
 ) -> Result<
     (
@@ -1019,7 +1110,10 @@ pub(super) fn opening_analysis(
         array_item: false,
         points_array: false,
         current_members: false,
-        place: CurrentPlace::Program,
+        place: match root {
+            OpeningRoot::Program => CurrentPlace::Program,
+            OpeningRoot::Definition => CurrentPlace::Definition,
+        },
     }
     .deserialize(&mut decoder)
     .map_err(|e| invalid(e.to_string()))?;
@@ -1036,13 +1130,28 @@ pub(super) fn opening_analysis(
             .and_then(|n| n.checked_add(8192))
             .ok_or_else(|| invalid("signature raw scanner scratch overflow"))?,
     })?;
-    let signature_counts =
-        signature_cache_budget::raw_program_counts_after_scan_reservation(bytes)?;
+    let signature_counts = match root {
+        OpeningRoot::Program => {
+            signature_cache_budget::raw_program_counts_after_scan_reservation(bytes)?
+        }
+        OpeningRoot::Definition => {
+            signature_cache_budget::raw_definition_counts_after_scan_reservation(bytes)?
+        }
+    };
+    let headers = match root {
+        OpeningRoot::Definition => {
+            signature_counts.header_opening_cost(shape.nominal_keys, shape.strings)?
+        }
+        OpeningRoot::Program => Default::default(),
+    };
     let signature_cache =
         signature_cache_budget::cache_upper(signature_counts, environment.signature_sources())?;
     let raw_rows = crate::node_row_raw::scan_node_row_shapes(
         bytes,
-        crate::node_row_raw::RowRawRoot::Program,
+        match root {
+            OpeningRoot::Program => crate::node_row_raw::RowRawRoot::Program,
+            OpeningRoot::Definition => crate::node_row_raw::RowRawRoot::Definition,
+        },
         environment.record_schemas(),
         crate::action_schema_source::current_source(
             crate::action_schema_source::ActionSchemaFlavor::Behavior,
@@ -1056,6 +1165,30 @@ pub(super) fn opening_analysis(
         },
     )
     .map_err(super::node_projection_metrics::row_error)?;
+    let witness = if matches!(root, OpeningRoot::Definition) {
+        let count = sum(&[
+            signature_counts.header_row_count()?,
+            raw_rows
+                .records
+                .checked_mul(2)
+                .ok_or_else(|| invalid("witness node row count overflow"))?,
+            shape.current_items,
+            shape.wire_connections,
+            shape.wire_routes,
+        ])?;
+        let count = usize::try_from(count).map_err(|_| invalid("witness row target width"))?;
+        let map = definition_record_witness::WitnessRowShapes::opening_upper(count)?;
+        let unit = definition_record_witness::WitnessRowShapes::opening_upper(1)?;
+        let resident = sum(&[
+            unit.retained_shallow_bytes
+                .checked_mul(count as u64)
+                .ok_or_else(|| invalid("witness retained rows overflow"))?,
+            caller_arc_shallow::<definition_record_witness::WitnessRowShapes>()?,
+        ])?;
+        (sum(&[map.staged_shallow_bytes, resident])?, resident)
+    } else {
+        (0, 0)
+    };
     let mut row_credit = crate::node_row_schema_plan::records_upper(raw_rows);
     let lookup = signature_counts.library_lookup_upper(shape.strings)?;
     row_credit.work_units = sum(&[
@@ -1072,7 +1205,7 @@ pub(super) fn opening_analysis(
             .checked_mul(lookup.1)
             .ok_or_else(|| invalid("row lookup scratch overflow"))?,
     ])?;
-    let resolution = type_resolution_raw::inspect(bytes, &mut reserve)?
+    let resolution = type_resolution_raw::inspect_root(bytes, root, &mut reserve)?
         .for_source_uses(environment.catalog_cost.actual.type_source_occurrences)?;
     // The document decoder and the retained resolved-signature factory each
     // perform one exact source conversion. Their scratch lifetimes are serial.
@@ -1098,6 +1231,10 @@ pub(super) fn opening_analysis(
         shape.current_items,
         shape.current_strings,
         raw_rows.records,
+    )?;
+    let current_stage = current_members::opening_path_stage(
+        signature_counts.current_opening_rows(raw_rows.records),
+        shape.current_presentation,
     )?;
     // Every actual author NodeData may carry one Parameter-reference role.
     // The index itself filters the role during the same cold node traversal;
@@ -1172,6 +1309,8 @@ pub(super) fn opening_analysis(
     Ok((
         cell_project::ProjectDomainWorkingStateOpenUpperBound {
             work_units: sum(&[
+                headers.stage,
+                witness.0,
                 current_paths,
                 parameter_consumer_paths.staged_shallow_bytes,
                 u64::try_from(parameter_consumer_paths.branch_allocations)
@@ -1203,7 +1342,9 @@ pub(super) fn opening_analysis(
                     .ok_or_else(|| invalid("open native work overflow"))?,
             ])?,
             staged_bytes: sum(&[
-                current_paths,
+                headers.stage,
+                witness.0,
+                current_stage,
                 parameter_consumer_paths.staged_shallow_bytes,
                 RECORD_SCALAR_SCRATCH,
                 row_credit.staged_bytes,
@@ -1218,6 +1359,8 @@ pub(super) fn opening_analysis(
                     .ok_or_else(|| invalid("open stage overflow"))?,
             ])?,
             resident_bytes: sum(&[
+                headers.retained,
+                witness.1,
                 resident,
                 signature_cache.resident_bytes,
                 host_signatures.resident_bytes,
@@ -1232,6 +1375,7 @@ pub(super) fn opening_analysis(
 
 #[derive(Clone, Copy)]
 pub(super) struct CreateProfile {
+    witness: BlueprintDefinitionWitnessShape,
     node: u64,
     family: u64,
     #[cfg(test)]
@@ -1338,29 +1482,23 @@ pub(crate) fn schema_raw_shape<T: ?Sized + Serialize>(
         containers: sum(&[s.values, s.objects])?,
     })
 }
-fn library_create_profile(
+fn newborn_rows(
     state: &Working,
+    mut row: crate::node_row_schema_plan::RawNodeRowShape,
+    shape: blueprint_definition::SignatureShape,
 ) -> Result<
-    Option<(
-        CreateProfile,
-        cell_project::ProjectDomainTypedActionUpperBound,
-    )>,
+    (
+        crate::node_row_schema_plan::RawNodeRowShape,
+        crate::node_row_schema_plan::RawRowAggregate,
+        crate::pin_row_source::PinRowMetrics,
+    ),
     ProjectCommandError,
 > {
-    let Some(metric) = state
-        .signature_metrics
-        .as_ref()
-        .and_then(|s| s.library_creation_profile())
-    else {
-        return Ok(None);
-    };
     let environment = state
         .base
         .environment
         .as_ref()
-        .ok_or_else(|| invalid("creation row environment missing"))?;
-    let shape = metric.shape;
-    let mut row = metric.row;
+        .ok_or_else(|| invalid("birth schema source absent"))?;
     row.record
         .merge(
             environment
@@ -1400,6 +1538,44 @@ fn library_create_profile(
             document_width,
         )
         .map_err(invalid)?;
+    Ok((row, rows, pins))
+}
+
+fn library_create_profile(
+    state: &Working,
+) -> Result<
+    Option<(
+        CreateProfile,
+        cell_project::ProjectDomainTypedActionUpperBound,
+    )>,
+    ProjectCommandError,
+> {
+    let Some(metric) = state
+        .signature_metrics
+        .as_ref()
+        .and_then(|s| s.library_creation_profile())
+    else {
+        return Ok(None);
+    };
+    library_profile_from_metrics(state, *metric).map(Some)
+}
+fn library_profile_from_metrics(
+    state: &Working,
+    metric: LibraryCreationMetrics,
+) -> Result<
+    (
+        CreateProfile,
+        cell_project::ProjectDomainTypedActionUpperBound,
+    ),
+    ProjectCommandError,
+> {
+    let environment = state
+        .base
+        .environment
+        .as_ref()
+        .ok_or_else(|| invalid("creation row environment missing"))?;
+    let shape = metric.shape;
+    let (row, rows, pins) = newborn_rows(state, metric.row, shape)?;
     let definitions = environment
         .pin_definition_schema()
         .author_upper(shape.pins, shape.id_bytes, shape.label_bytes)
@@ -1458,8 +1634,17 @@ fn library_create_profile(
         ])?,
         resident_bytes: 0,
     };
-    Ok(Some((
+    Ok((
         CreateProfile {
+            witness: BlueprintDefinitionWitnessShape {
+                records: 1,
+                compact_bytes: rows.record_canonical,
+                objects: row.record.containers,
+                fields: row.record.entries,
+                arrays: row.record.containers,
+                items: row.record.items,
+                strings: sum(&[row.record.strings, row.record.entries])?,
+            },
             node,
             family,
             #[cfg(test)]
@@ -1470,7 +1655,7 @@ fn library_create_profile(
             wire: sum(&[rows.record_canonical, 256])?,
         },
         cost,
-    )))
+    ))
 }
 
 /// Program-only profile owner. The Base field becomes one nullable Box word
@@ -1482,6 +1667,15 @@ struct ProgramProfiles {
     profiles: Arc<BTreeMap<String, CreateProfile>>,
     resolution: type_resolution_cost::TypeResolutionMetrics,
     scope: property_scope_budget::ScopeShape,
+}
+impl CreateProfiles {
+    pub(super) fn sequence_profile(
+        &self,
+        kind: &str,
+    ) -> Option<(BlueprintDefinitionWitnessShape, u64, usize)> {
+        let p = self.get(kind)?;
+        Some((p.witness, p.family, p.pins))
+    }
 }
 impl std::ops::Deref for CreateProfiles {
     type Target = BTreeMap<String, CreateProfile>;
@@ -2078,6 +2272,52 @@ pub(super) fn transition_upper(
         peak,
         retained_resident_bytes: retained.map(|bytes| bytes.min(peak.resident_bytes)),
     })
+}
+/// Compact row-family/record envelope from the exact prepared creation source.
+/// Unavailable creations have no prospective record ownership.
+pub(super) fn witness_created_node_shape(
+    state: &Working,
+    request: &SemanticActionRequest,
+) -> Result<BlueprintDefinitionWitnessShape, ProjectCommandError> {
+    if request.operation.as_str() == "blueprint.library_call_create" {
+        return Ok(library_create_profile(state)?.map_or_else(Default::default, |(p, _)| p.witness));
+    }
+    let template = request
+        .arguments
+        .iter()
+        .find(|(k, _)| k.as_str() == "blueprint.node_kind")
+        .and_then(|(_, v)| {
+            if let SemanticValue::Text(name) = v {
+                Some(name.as_str())
+            } else {
+                None
+            }
+        });
+    Ok(template
+        .and_then(|t| state.base.create_profiles.get(t))
+        .map_or_else(Default::default, |p| p.witness))
+}
+pub(super) fn witness_created_node_bytes(
+    state: &Working,
+    request: &SemanticActionRequest,
+) -> Result<u64, ProjectCommandError> {
+    if request.operation.as_str() == "blueprint.library_call_create" {
+        return Ok(library_create_profile(state)?.map_or(0, |(p, _)| p.wire));
+    }
+    let template = request
+        .arguments
+        .iter()
+        .find(|(k, _)| k.as_str() == "blueprint.node_kind")
+        .and_then(|(_, v)| {
+            if let SemanticValue::Text(name) = v {
+                Some(name.as_str())
+            } else {
+                None
+            }
+        });
+    Ok(template
+        .and_then(|t| state.base.create_profiles.get(t))
+        .map_or(0, |profile| profile.wire))
 }
 pub(super) fn prepare_upper(
     state: &Working,
@@ -3132,3 +3372,502 @@ mod type_resolution_cost_tests;
 #[cfg(test)]
 #[path = "node_budget/current_shape_tests.rs"]
 mod current_shape_tests;
+
+pub(super) fn library_source_epoch_upper(
+    state: &Working,
+    incoming: BlueprintDefinitionWitnessShape,
+    functions: u64,
+    ports: u64,
+    types: u64,
+    fields: u64,
+    variants: u64,
+    exact: u64,
+    text: u64,
+) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+    state.library_epoch_update_upper_from(
+        state.current_published_metadata_size()?,
+        incoming,
+        functions,
+        ports,
+        types,
+        fields,
+        variants,
+        exact,
+        text,
+    )
+}
+impl Working {
+    pub(super) fn current_published_metadata_size(
+        &self,
+    ) -> Result<definition_library_sources::PublishedMetadataSize, ProjectCommandError> {
+        let h = self
+            .headers
+            .as_ref()
+            .ok_or_else(|| invalid("current publication source absent"))?;
+        Ok(self
+            .library_epoch
+            .as_ref()
+            .map_or(h.original_metadata, |s| s.size))
+    }
+    pub(super) fn library_epoch_update_upper_from(
+        &self,
+        current: definition_library_sources::PublishedMetadataSize,
+        incoming: BlueprintDefinitionWitnessShape,
+        functions: u64,
+        ports: u64,
+        types: u64,
+        fields: u64,
+        variants: u64,
+        exact: u64,
+        text: u64,
+    ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+        let state = self;
+        let env = state
+            .base
+            .environment
+            .as_ref()
+            .ok_or_else(|| invalid("current catalogue absent"))?;
+        let counts = current
+            .counts
+            .with_incoming_library(functions, ports, types, fields, variants, exact, text)?;
+        let cache = signature_cache_budget::cache_upper(counts, env.signature_sources())?;
+        let raw = current.shape.checked_add(incoming)?;
+        let (types, members) = counts.type_members()?;
+        // Each typed spec/field/callable is one Value in the counted publication
+        // schema. A sparse BTree or Vec may have spare inline slots; the largest
+        // owning author container and its key are charged per item, independently
+        // of the output UTF-8. Publication input text is counted separately.
+        let count = sum(&[raw.fields, raw.items, raw.objects, raw.arrays, 1])?;
+        let item = std::mem::size_of::<LibraryImport>()
+            .max(std::mem::size_of::<
+                blueprint_definition::function_library::CallableSpec,
+            >())
+            .max(std::mem::size_of::<blueprint_definition::TypeDeclaration>())
+            .max(std::mem::size_of::<blueprint_definition::InterfaceImport>())
+            .max(std::mem::size_of::<
+                blueprint_definition::function_library::ExactCallableRef,
+            >());
+        let native = sum(&[
+            count
+                .checked_mul((item + 2 * std::mem::size_of::<usize>() + 128) as u64)
+                .ok_or_else(|| invalid("publication layout overflow"))?,
+            raw.compact_bytes
+                .checked_mul(2)
+                .ok_or_else(|| invalid("publication name capacity overflow"))?,
+        ])?;
+        let conversion = env.catalog_cost.signature_conversion_upper(1, 0)?;
+        let nominal = if env.catalog_cost.actual.type_source_occurrences == 0 {
+            Default::default()
+        } else {
+            type_resolution_cost::digest_bound(
+                json_owning::JsonOwning {
+                    bytes: native,
+                    strings: raw.strings,
+                    string_bytes: raw.compact_bytes,
+                    values: count,
+                    entries: raw.fields,
+                    objects: raw.objects,
+                    list_elements: raw.items,
+                },
+                types,
+                members,
+            )?
+            .for_source_uses(env.catalog_cost.actual.type_source_occurrences)?
+            .scans(1)?
+        };
+        let stage = sum(&[
+            native,
+            cache.staged_bytes,
+            conversion.staged_bytes,
+            nominal.stage,
+            node_budget::caller_arc_shallow::<definition_library_sources::LibraryEpoch>()?,
+            node_budget::caller_arc_shallow::<BlueprintDefinition>()?,
+        ])?;
+        Ok(cell_project::ProjectDomainTypedActionUpperBound {
+            work_units: sum(&[
+                cache.work_units,
+                conversion.work_units,
+                nominal.work,
+                stage,
+                raw.compact_bytes
+                    .checked_mul(6)
+                    .ok_or_else(|| invalid("publication traversal overflow"))?,
+            ])?,
+            staged_bytes: stage,
+            resident_bytes: sum(&[
+                native,
+                cache.resident_bytes,
+                conversion.resident_bytes,
+                node_budget::caller_arc_shallow::<definition_library_sources::LibraryEpoch>()?,
+                node_budget::caller_arc_shallow::<BlueprintDefinition>()?,
+            ])?,
+        })
+    }
+}
+
+/// One owning UI validation pass: decode the Definition, validate its Slot
+/// and graph once, then resolve and verify the concrete host ABI.
+/// No persistence indexes, row projections, library epochs or candidate roots
+/// are installed. The UI separately pays for the slot and its concrete targets.
+pub(super) fn ui_validation_upper(
+    raw: &[u8],
+    budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    env: &domain_environment::PreparedEnvironment,
+) -> Result<cell_project::ProjectDomainWorkingStateOpenUpperBound, ProjectCommandError> {
+    let len = raw.len() as u64;
+    if raw.len() > MAX_BODY_BYTES {
+        return Err(invalid("inline Definition validation body exceeds limit"));
+    }
+    let mul = |n: u64, k: u64| {
+        n.checked_mul(k)
+            .ok_or_else(|| invalid("inline Definition validation cost overflow"))
+    };
+    let prepay = |b: &mut dyn cell_project::ProjectDomainPreparationBudget| {
+        b.reserve(mul(len, 4)?, sum(&[mul(len, 2)?, 8192])?, 0)
+    };
+    prepay(budget)?;
+    let mut shape = Shape::default();
+    let mut d = serde_json::Deserializer::from_slice(raw);
+    Seed {
+        shape: &mut shape,
+        depth: 0,
+        array_item: false,
+        points_array: false,
+        current_members: false,
+        place: CurrentPlace::Definition,
+    }
+    .deserialize(&mut d)
+    .and_then(|_| d.end())
+    .map_err(|e| invalid(e.to_string()))?;
+    prepay(budget)?;
+    let counts = signature_cache_budget::raw_definition_counts_after_scan_reservation(raw)?;
+    let (nodes, decl, fields, types, longest, handlers) = counts.validation_counts()?;
+    let resolution = type_resolution_raw::inspect_root(raw, OpeningRoot::Definition, |cost| {
+        budget.reserve(cost.work_units, cost.staged_bytes, 0)
+    })?
+    .for_source_uses(env.catalog_cost.actual.type_source_occurrences)?;
+    let convert = env.catalog_cost.signature_conversion_upper(1, nodes)?;
+    // Same native decoded-container components as the complete opening
+    // preflight. The immutable root and caches are excluded.
+    let decoded = sum(&[
+        mul(shape.strings, 4)?,
+        mul(shape.item_inline, 8)?,
+        mul(shape.entries, 512)?,
+        mul(shape.objects, 512)?,
+        mul(len, 2)?,
+        size_of::<BlueprintDefinition>() as u64,
+    ])?;
+    let entries = sum(&[
+        shape.items,
+        shape.objects,
+        shape.wire_connections,
+        shape.wire_routes,
+        decl,
+        fields,
+        1,
+    ])?;
+    let depth = u64::from(u64::BITS - entries.leading_zeros()) + 1;
+    let validation_scratch = sum(&[mul(len, 2)?, 8192])?;
+    budget.reserve(mul(len, 4)?, validation_scratch, validation_scratch)?;
+    let validation = ui_validation_budget::paths(raw)?;
+    let group_checks = mul(shape.groups, shape.groups)?;
+    let group_members = mul(shape.group_members, shape.group_members)?;
+    // A successful resolved signature has exactly the persisted dynamic Pin
+    // inventory. At most one failing expected layout can exceed that inventory.
+    // Each declaration port and each exact SDK field has a bounded spelling;
+    // closed collection/host recipes retain their own protocol arity limits.
+    let rejected = if nodes == 0 {
+        0
+    } else {
+        let width = sum(&[
+            size_of::<PinDefinition>() as u64,
+            2 * 64,
+            2 * longest.min(1024),
+            1024,
+        ])?;
+        mul(518, width)?
+    };
+    let signatures = sum(&[
+        mul(shape.items, (size_of::<PinDefinition>() + 128) as u64)?,
+        mul(shape.strings, 4)?,
+        rejected,
+    ])?;
+    let nominal = match validation.nominal_visits {
+        Some(0) => 0,
+        Some(visits) => {
+            let (types, members) = counts.type_members()?;
+            mul(visits, validation.nominal_pair_stage(types, members)?)?
+        }
+        // A static signature outside the proven projection retains the
+        // full comparison reservation for all candidate connections.
+        None if types == 0 => 0,
+        None => mul(resolution.stage, sum(&[shape.wire_connections, fields, 1])?)?,
+    };
+    let stage = sum(&[
+        decoded,
+        validation.stage,
+        nominal,
+        signatures,
+        signatures,
+        convert.staged_bytes,
+        resolution.stage,
+    ])?;
+    let work = sum(&[
+        stage,
+        mul(len, 16)?,
+        convert.work_units,
+        resolution.scans(1)?.work,
+        mul(mul(entries, depth)?, 256)?,
+        mul(
+            mul(nodes, sum(&[decl, fields, 1])?)?,
+            sum(&[depth, longest, 64])?,
+        )?,
+        mul(mul(group_members, sum(&[shape.groups, 1])?)?, 64)?,
+        mul(mul(group_checks, sum(&[shape.groups, 1])?)?, depth)?,
+        mul(mul(handlers, decl)?, 64)?,
+    ])?;
+    Ok(cell_project::ProjectDomainWorkingStateOpenUpperBound {
+        work_units: work,
+        staged_bytes: stage,
+        resident_bytes: decoded,
+    })
+}
+
+impl Working {
+    pub(super) fn newborn_family_upper(
+        &self,
+        template: NodeTemplate,
+        title_bytes: u64,
+        property: crate::node_row_schema_plan::RawJsonShape,
+        record: crate::node_row_schema_plan::RawJsonShape,
+        pins: u64,
+        id_bytes: u64,
+        label_bytes: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        let row = crate::node_row_schema_plan::RawNodeRowShape {
+            template,
+            title_utf8: title_bytes,
+            property,
+            record,
+            dynamic_pins: pins,
+            persistent_pins: pins,
+            record_sequence: false,
+            property_sequence: false,
+        };
+        // Every output has the possible connect affordance; use the schema's
+        // upper for unknown direction until the actual target is materialized.
+        let shape = blueprint_definition::SignatureShape {
+            pins,
+            inputs: 0,
+            outputs: pins,
+            id_bytes,
+            label_bytes,
+            ..Default::default()
+        };
+        let (_, nodes, ports) = newborn_rows(self, row, shape)?;
+        sum(&[
+            creation_profiles::family_header(
+                usize::try_from(pins)
+                    .ok()
+                    .and_then(|n| n.checked_add(1))
+                    .ok_or_else(|| invalid("birth family width overflow"))?,
+            )?,
+            nodes.native,
+            ports.native_bytes,
+        ])
+    }
+}
+
+pub(super) fn symbolic_pin_reference_metrics(
+    state: &Working,
+) -> Result<
+    (
+        crate::node_row_source::ReferenceProjection,
+        crate::node_row_source::ReferenceProjection,
+        u64,
+    ),
+    ProjectCommandError,
+> {
+    property_growth::context(state)
+}
+
+/// Owning payload upper from a counted NodeData/semantic request/incident
+/// record. The widths correspond to the concrete serde containers of these
+/// grammars. External arbitrary Serialize implementations do not get this fee.
+pub(super) fn sequence_shape_native(
+    s: BlueprintDefinitionWitnessShape,
+) -> Result<u64, ProjectCommandError> {
+    let mul = |x: u64, y: u64| {
+        x.checked_mul(y)
+            .ok_or_else(|| invalid("symbolic owning shape overflow"))
+    };
+    let width = size_of::<PinDefinition>()
+        .max(size_of::<AuthorValue>())
+        .max(size_of::<SemanticValue>())
+        .max(size_of::<NodeData>()) as u64;
+    let branches = sum(&[s.objects, s.fields / 5])?;
+    let map = mul(
+        branches,
+        11 * (width + size_of::<String>() as u64) + 12 * size_of::<usize>() as u64 + 256,
+    )?;
+    sum(&[
+        width,
+        mul(s.compact_bytes, 2)?,
+        mul(s.strings, 64)?,
+        mul(s.items, 4 * width + 64)?,
+        mul(s.arrays, 64)?,
+        map,
+    ])
+}
+pub(super) fn sequence_nominal_comparison(
+    size: definition_library_sources::PublishedMetadataSize,
+) -> Result<u64, ProjectCommandError> {
+    let (types, members) = size.counts.type_members()?;
+    // library_type_tables_equivalent borrows declaration payloads. It indexes
+    // ID->field/variant refs and compares source IDs/names and member rows.
+    // Only static publication text and nominal table widths, never graph bodies.
+    let entries = sum(&[types, members])?;
+    sum(&[
+        map::<cell_id::CellId, &blueprint_definition::TypeDeclaration>(
+            usize::try_from(entries).map_err(|_| invalid("nominal table width"))?,
+        )?,
+        size.shape.compact_bytes,
+        1024,
+    ])
+}
+
+impl BlueprintWorkingDefinition {
+    pub fn sequence_existing_mode_shape(
+        &self,
+        g: GraphId,
+        id: NodeId,
+        mode: LibraryErrorMode,
+    ) -> Result<blueprint_definition::SignatureShape, ProjectCommandError> {
+        let n = self
+            .state
+            .node_tables
+            .get(&g)
+            .and_then(|rows| rows.get(&id))
+            .ok_or_else(|| invalid("current error-mode node missing"))?;
+        self.state
+            .signature_metrics
+            .as_ref()
+            .ok_or_else(|| invalid("current callable source missing"))?
+            .mode_shape(&n.node, mode)
+            .map_err(|e| invalid(e.to_string()))
+    }
+    /// Additional allowance when an explicitly preceding installation can
+    /// change the maximum library-creation profile used by ordinary retained
+    /// node inserts. Source-independent request and COW path fees remain with
+    /// the enclosing ordinary/sequence fee, as do metadata installs themselves.
+    pub fn sequence_library_node_extra(
+        &self,
+        library: &SequenceLibraryGrowth,
+    ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+        use crate::node_row_schema_plan::{RawJsonShape, RawNodeRowShape};
+        let zero = cell_project::ProjectDomainTypedActionUpperBound {
+            work_units: 0,
+            staged_bytes: 0,
+            resident_bytes: 0,
+        };
+        if !library.has_source_edits() {
+            return Ok(zero);
+        }
+        let origin = library.source_size(self)?;
+        let (ports, text, max_text) = origin.counts.callable_birth_dimensions();
+        let mul = |a: u64, b: u64| {
+            a.checked_mul(b)
+                .ok_or_else(|| invalid("prospective callable width overflow"))
+        };
+        // An import can retain a new exact spec even if another callable had
+        // already established the row. Take the most expensive possible live
+        // callable shape within both the actual publication and validated ABI.
+        let n = sum(&[ports.min(512), 4])?;
+        let ids = mul(256, n)?;
+        let labels = sum(&[mul(1024, n)?.min(text), mul(n, 32)?])?;
+        let shape = blueprint_definition::SignatureShape {
+            pins: n,
+            inputs: 0,
+            outputs: n,
+            id_bytes: ids,
+            label_bytes: labels,
+            generated_work: sum(&[mul(n, 256)?, ids, labels])?,
+        };
+        let kind = &self
+            .state
+            .base
+            .registry
+            .definition(NodeTemplate::LibraryCall)
+            .kind;
+        let cold = self
+            .state
+            .base
+            .create_profiles
+            .get(kind.as_str())
+            .ok_or_else(|| invalid("registered callable creation template absent"))?;
+        let birth = cold.witness;
+        // The immutable default record is the actual registered empty
+        // LibraryCall. Selecting a callable replaces its import and function
+        // text, preserving empty overrides and the default error mode.
+        let metadata = RawJsonShape {
+            decoded_string_bytes: sum(&[birth.compact_bytes, mul(2, max_text)?, 64])?,
+            strings: sum(&[birth.strings, 2])?,
+            scalars: sum(&[birth.fields, birth.items, 2])?,
+            values: sum(&[birth.objects, birth.arrays, birth.fields, birth.items, 2])?,
+            entries: birth.fields,
+            items: birth.items,
+            containers: sum(&[birth.objects, birth.arrays])?,
+        };
+        let record = RawNodeRowShape {
+            template: NodeTemplate::LibraryCall,
+            title_utf8: max_text,
+            property: metadata,
+            record: metadata,
+            dynamic_pins: n,
+            persistent_pins: n,
+            property_sequence: false,
+            record_sequence: false,
+        };
+        let source_native = sequence_shape_native(origin.shape)?;
+        let (profile, work) = library_profile_from_metrics(
+            &self.state,
+            LibraryCreationMetrics {
+                shape,
+                row: record,
+                node_native: sum(&[cold.node, mul(4, max_text)?, 256])?,
+            },
+        )?;
+        // The regular node prepare allocates four author nodes, three families
+        // and sixteen compact-buffer widths. Replay also parses the frozen
+        // record, validates the same creation source and can rebuild these rows.
+        let stage = sum(&[
+            work.staged_bytes,
+            mul(profile.node, 4)?,
+            mul(profile.family, 3)?,
+            mul(profile.wire, 16)?,
+            source_native,
+        ])?;
+        let (comparison, cmp_temp) = origin.counts.library_lookup_upper(max_text)?;
+        let stage = sum(&[stage, cmp_temp])?;
+        Ok(cell_project::ProjectDomainTypedActionUpperBound {
+            work_units: sum(&[
+                stage,
+                work.work_units,
+                mul(comparison, 4)?,
+                mul(source_native, 8)?,
+            ])?,
+            staged_bytes: stage,
+            resident_bytes: stage,
+        })
+    }
+}
+impl BlueprintWorkingDefinition {
+    pub fn sequence_template_family(&self, template: NodeTemplate) -> Option<u64> {
+        let kind = &self.state.base.registry.definition(template).kind;
+        self.state
+            .base
+            .create_profiles
+            .get(kind.as_str())
+            .map(|p| p.family)
+    }
+}

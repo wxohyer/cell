@@ -295,9 +295,13 @@ fn decode_ui_author_snapshot(
     }
     let adapter = ui_editor::UiProjectAdapter::new();
     let layout =
-        Some(adapter.decode_layout(&document.bytes).map_err(|error| {
-            failure(ProjectSessionErrorCode::InvalidRequest, error.to_string())
-        })?);
+        if let Some(current) = ui_editor::owning_working::project_working_layout(&document.bytes) {
+            Some(current.layout_projection())
+        } else {
+            Some(adapter.decode_layout(&document.bytes).map_err(|error| {
+                failure(ProjectSessionErrorCode::InvalidRequest, error.to_string())
+            })?)
+        };
     Ok(Arc::new(UiAuthorSnapshot {
         project,
         asset,
@@ -325,6 +329,12 @@ fn added_ui_nodes(changes: &[cell_project::ProjectChange], asset: AssetId) -> BT
             continue;
         }
         for change in &diff.changes {
+            if let Some(id) =
+                ui_editor::owning_working::UiWorkingLayout::created_widget_record(asset, change)
+            {
+                added.insert(id);
+                continue;
+            }
             let cell_semantics::SemanticChange::NodeAdded { node } = change else {
                 continue;
             };
@@ -346,6 +356,49 @@ fn added_ui_nodes(changes: &[cell_project::ProjectChange], asset: AssetId) -> BT
         }
     }
     added
+}
+impl UiControllerState {
+    fn sync_layout_selection(&mut self, s: &UiAuthorSnapshot) {
+        if self.selected.is_some_and(|id| {
+            !s.document
+                .as_ref()
+                .is_some_and(|d| d.nodes.contains_key(&id))
+        }) {
+            self.selected = None;
+        }
+        self.selected_nodes.retain(|id| {
+            s.document
+                .as_ref()
+                .is_some_and(|d| d.nodes.contains_key(id))
+        });
+        if self.selected.is_none() {
+            self.selected = self.selected_nodes.first().copied();
+        }
+        if let Some(UiCreatedSelection {
+            key,
+            applied: Some((revision, added)),
+        }) = self.select_created.take()
+            && key.project == s.project
+            && key.asset == s.asset
+            && revision == s.project_revision
+            && let Some(document) = s.document.as_ref()
+        {
+            let roots: Vec<_> = added
+                .iter()
+                .copied()
+                .filter(|id| {
+                    document.nodes.contains_key(id)
+                        && document
+                            .parent_of(*id)
+                            .is_some_and(|parent| !added.contains(&parent))
+                })
+                .collect();
+            if !roots.is_empty() {
+                self.selected = roots.first().copied();
+                self.selected_nodes = roots;
+            }
+        }
+    }
 }
 #[cfg(test)]
 impl UiControllerState {
@@ -1793,6 +1846,27 @@ impl ProjectController {
         ))
     }
 
+    pub(crate) fn ui_create_plot_curve(
+        &mut self,
+        context: Option<UiResourceAuthorContext>,
+        curve: ui_editor::plot_authoring::PendingPlotCurve,
+    ) -> ProjectControllerOutcome {
+        if let Some(context) = context
+            && (self.ui_resource_author_context() != Some(context) || context.node != curve.target)
+        {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "函数目录的作者来源已变化，请重新读取",
+            );
+        }
+        let Some(asset) = self.active_ui_asset() else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::InvalidTarget,
+                "未打开 UI 资源",
+            );
+        };
+        self.ui_apply_plan(UiAuthorCommandPlan::plot_curve_create(asset, curve))
+    }
     pub fn ui_set_plot_curve(
         &mut self,
         curve: ui_editor::plot_authoring::PlotCurveBinding,
@@ -2147,6 +2221,7 @@ impl ProjectController {
             self.ui_author.refresh_requested = false;
             return Ok(true);
         }
+        let mut record_diff = None;
         let mut targets = BTreeSet::new();
         let mut enabled_changes = BTreeMap::new();
         let mut revision = None;
@@ -2163,6 +2238,10 @@ impl ProjectController {
                 {
                     if revision.replace(*after_author_revision).is_some() {
                         return Ok(false);
+                    }
+                    if diff.changes.iter().any(|c|matches!(c,cell_semantics::SemanticChange::PropertyChanged{property,..} if property.as_str()=="ui.authoring_record")){
+                        record_diff=Some(diff);
+                        continue;
                     }
                     for change in &diff.changes {
                         let target = match change {
@@ -2236,7 +2315,7 @@ impl ProjectController {
         let Some(Some(revision)) = revision else {
             return Ok(false);
         };
-        if targets.is_empty() || targets.len() > 256 {
+        if (targets.is_empty() && record_diff.is_none()) || targets.len() > 256 {
             return Ok(false);
         }
         let lease = session.session_author_root_lease(
@@ -2246,7 +2325,7 @@ impl ProjectController {
             accepted.to,
             LayoutBudget::default().max_bytes as u64,
         )?;
-        if lease.author_revision() != revision {
+        if lease.author_revision() != revision || dirty.is_some_and(|v| v != lease.dirty()) {
             return Ok(false);
         }
         let Some(component) = lease.read_component(
@@ -2263,6 +2342,75 @@ impl ProjectController {
         let Some(document) = snapshot.document.as_ref() else {
             return Ok(false);
         };
+        if let Some(diff) = record_diff {
+            let Some(update) = layout.layout_read_patch(document, diff) else {
+                return Ok(false);
+            };
+            let property_patches = update
+                .property_rows()
+                .map(|rows| {
+                    rows.map(|after| {
+                        Some(ui_editor_frontend::UiPropertyNodePatch {
+                            before: document.nodes.get(&after.id)?.clone(),
+                            after: after.clone(),
+                        })
+                    })
+                    .collect::<Option<Vec<_>>>()
+                })
+                .unwrap_or(Some(Vec::new()));
+            let Some(patches) = property_patches else {
+                return Ok(false);
+            };
+            let property_only = update.property_rows().is_some();
+            let Some(snapshot) = self.ui_author.snapshot.as_mut().and_then(Arc::get_mut) else {
+                return Ok(false);
+            };
+            let before_revision = snapshot.document_revision;
+            update.apply(snapshot.document.as_mut().expect("verified layout source"));
+            snapshot.document_revision = revision;
+            snapshot.project_revision = accepted.published_revision;
+            snapshot.edit_cursor = Some(accepted.to);
+            snapshot.dirty = lease.dirty();
+            self.ui_author.property_receipt =
+                property_only.then_some(ui_editor_frontend::UiPropertyReceipt {
+                    project: key.project,
+                    asset: key.asset,
+                    project_revision: accepted.published_revision,
+                    before_revision,
+                    after_revision: revision,
+                    before_cursor: accepted.from,
+                    after_cursor: accepted.to,
+                    nodes: patches,
+                });
+            self.ui_author.font_receipt = None;
+            self.ui_author.embedded_content_receipt = None;
+            self.ui_author.root_lease = Some(lease.clone());
+            self.ui_author.error = None;
+            self.ui_author.refresh_requested = false;
+            if self
+                .ui_author
+                .select_created
+                .as_ref()
+                .is_some_and(|selection| selection.key == key)
+            {
+                self.ui_author.select_created = Some(UiCreatedSelection {
+                    key,
+                    applied: Some((
+                        accepted.published_revision,
+                        added_ui_nodes(&accepted.changes, key.asset),
+                    )),
+                });
+            }
+            let current = self
+                .ui_author
+                .snapshot
+                .as_ref()
+                .expect("installed UI projection")
+                .clone();
+            self.ui_author.sync_layout_selection(&current);
+            self.rebind_session_blueprint_ui_fields(accepted, lease);
+            return Ok(true);
+        }
         let font_patch = accepted.changes.iter().find_map(|change| match change {
             cell_project::ProjectChange::Semantic { asset, diff, .. } if *asset == key.asset => {
                 ui_editor::LabelFontPatch::prepare(key.asset, document, diff).ok()
@@ -3265,47 +3413,7 @@ impl ProjectController {
                             }
                         }
                         self.clear_ui_snapshot_qualification();
-                        if self.ui_author.selected.is_some_and(|id| {
-                            !s.document
-                                .as_ref()
-                                .is_some_and(|d| d.nodes.contains_key(&id))
-                        }) {
-                            self.ui_author.selected = None;
-                        }
-                        self.ui_author.selected_nodes.retain(|id| {
-                            s.document
-                                .as_ref()
-                                .is_some_and(|d| d.nodes.contains_key(id))
-                        });
-                        if self.ui_author.selected.is_none() {
-                            self.ui_author.selected =
-                                self.ui_author.selected_nodes.first().copied();
-                        }
-                        if let Some(UiCreatedSelection {
-                            key,
-                            applied: Some((revision, added)),
-                        }) = self.ui_author.select_created.take()
-                            && key.project == s.project
-                            && key.asset == s.asset
-                            && revision == s.project_revision
-                            && let Some(document) = s.document.as_ref()
-                        {
-                            let roots: Vec<_> = document
-                                .nodes
-                                .keys()
-                                .copied()
-                                .filter(|id| {
-                                    added.contains(id)
-                                        && document
-                                            .parent_of(*id)
-                                            .is_some_and(|parent| !added.contains(&parent))
-                                })
-                                .collect();
-                            if !roots.is_empty() {
-                                self.ui_author.selected = roots.first().copied();
-                                self.ui_author.selected_nodes = roots;
-                            }
-                        }
+                        self.ui_author.sync_layout_selection(&s);
                         self.ui_author.font_receipt = None;
                         self.ui_author.snapshot = Some(s);
                         self.ui_author.error = None;

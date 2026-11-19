@@ -145,15 +145,16 @@ split／min／max、count／height，校验不交叠、计数、高度及平衡�
 | Control | 每对象 1 MiB、depth 32、items 100000、字符串 4096、ref fanout 4096 |
 | Data | 独立 role 默认 64 MiB／安全硬限 512 MiB、depth 至多 127；领域限额更严，BP 正文 32 MiB、move 4 MiB／paired Diff 8 MiB |
 | Index | reachable records／base closure 最多 262144，叶 16、高度 32 |
-| Hot | node visits 256、新投影 node／object 512、旧节点 cache miss 0；超限在接受前显式 NeedsCold／背压 |
-| Cold | visits 1000000、delta lineage 4096、逻辑 IO 2 GiB、modeled staging 2 GiB、decoded cache 256 MiB；work 默认 16 GiB／硬限 256 GiB |
+| Hot | node visits 256、新投影 node／object 512、旧节点 cache miss 0、Work 512 MiB、Stage／Resident 各 64 MiB；超限在接受前显式 NeedsCold／背压 |
+| Cold | visits 1000000、delta lineage 4096、逻辑 IO 2 GiB、modeled staging 8 GiB、decoded Resident 2 GiB；work 默认 64 GiB／硬限 256 GiB |
 | History | Undo＋Redo 1000，实际验证 charged closure 64 MiB，不能信任磁盘自报数字 |
 | WAL | uncovered 256 frames／8 MiB 触发 checkpoint，64 MiB payload 硬背压 |
 | Results | 完整已终结详情 4096／16 MiB，binding／expiry markers 最多 262144；Unknown 不淘汰 |
 
 冷开按实际闭包重建可信派生 ledger；运行时沿验证过的新边、trim 与变化路径更新，shared
 positive reachability 可停止递归。ImageId 外键同样计入闭包。越过 hot 预算的级联清理／
-重锚在显式 cold 任务进行。上述 IO／staging／work 分轴限制不是总 RSS 的测量或承诺。
+重锚在显式 cold 任务进行。有界 typed 作者根的留存上限与 Cold Resident 共用 2 GiB。
+IO、Stage、Work 和 Resident 各自计量。进程 RSS 通过实际运行测量。
 
 ## WAL 声明与实际覆盖合同
 

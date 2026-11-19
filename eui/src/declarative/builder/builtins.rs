@@ -926,7 +926,17 @@ impl Builder<'_> {
     pub(super) fn build_visibility(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         _style: &ResolvedStyle,
+    ) -> Result<crate::Visibility, DeclarativeError> {
+        let mut visibility = self.visibility_fields(element)?;
+        visibility.set_child(self.build_element(only_child_in(element, children)?)?);
+        Ok(visibility)
+    }
+
+    pub(super) fn visibility_fields(
+        &self,
+        element: &UiElement,
     ) -> Result<crate::Visibility, DeclarativeError> {
         let state = match element.attribute("state").unwrap_or("visible") {
             "visible" => crate::WidgetVisibility::Visible,
@@ -939,15 +949,14 @@ impl Builder<'_> {
                 ));
             }
         };
-        let mut visibility = crate::Visibility::new(state);
-        visibility.set_child(self.build_element(only_child(element)?)?);
-        Ok(visibility)
+        Ok(crate::Visibility::new(state))
     }
 
     /// 先解析锚点 Slot，再构建并挂载子控件，登记父拥有的 Slot 主题来源。
     pub(super) fn build_anchor_panel(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<crate::AnchorPanel, DeclarativeError> {
         let mut panel = crate::AnchorPanel::new();
@@ -956,7 +965,7 @@ impl Builder<'_> {
                 .set_padding(layout_slots::parse_insets(element, "padding", value)?)
                 .map_err(|error| build_error(element, error.to_string()))?;
         }
-        for source_child in &element.children {
+        for source_child in children {
             let child = self.resolve_layout_attributes(source_child)?;
             let slot = layout_slots::parse_anchor_slot(&child)?;
             let widget = self.build_element(source_child)?;
@@ -977,6 +986,7 @@ impl Builder<'_> {
     pub(super) fn build_overlay_panel(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<crate::OverlayPanel, DeclarativeError> {
         let mut panel = crate::OverlayPanel::new();
@@ -985,7 +995,7 @@ impl Builder<'_> {
                 .set_padding(layout_slots::parse_insets(element, "padding", value)?)
                 .map_err(|error| build_error(element, error.to_string()))?;
         }
-        for source_child in &element.children {
+        for source_child in children {
             let child = self.resolve_layout_attributes(source_child)?;
             let slot = layout_slots::parse_overlay_slot(&child)?;
             let widget = self.build_element(source_child)?;
@@ -1006,11 +1016,12 @@ impl Builder<'_> {
     pub(super) fn build_application_layer_host(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         _style: &ResolvedStyle,
     ) -> Result<ApplicationLayerHost, DeclarativeError> {
         let mut content = None;
         let mut global_overlays = None;
-        for region in &element.children {
+        for region in children {
             match region.tag.as_str() {
                 "Content" if content.is_none() => content = Some(region),
                 "GlobalOverlays" if global_overlays.is_none() => global_overlays = Some(region),
@@ -1054,6 +1065,7 @@ impl Builder<'_> {
     pub(super) fn build_panel(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<Panel, DeclarativeError> {
         let mut panel = Panel::new();
@@ -1071,7 +1083,7 @@ impl Builder<'_> {
         ) {
             styles::apply_panel_style(element, style, panel.style_mut())?;
         }
-        for child in &element.children {
+        for child in children {
             panel.add_child(self.build_element(child)?);
         }
         Ok(panel)
@@ -1095,10 +1107,21 @@ impl Builder<'_> {
     pub(super) fn build_scroll_view(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<ScrollView, DeclarativeError> {
-        let content = self.build_element(only_child(element)?)?;
-        let mut scroll = ScrollView::with_content(content);
+        let content = self.build_element(only_child_in(element, children)?)?;
+        let mut scroll = self.scroll_fields(element, style)?;
+        scroll.set_content(content);
+        Ok(scroll)
+    }
+
+    pub(super) fn scroll_fields(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<ScrollView, DeclarativeError> {
+        let mut scroll = ScrollView::new();
         scroll.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(8.0)));
         scroll.set_allow_horizontal_scroll(
             bool_property(element, style, "horizontal-scroll")?.unwrap_or(true),
@@ -1113,6 +1136,7 @@ impl Builder<'_> {
     pub(super) fn build_dock(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<DockPanel, DeclarativeError> {
         let mut dock = DockPanel::new();
@@ -1143,7 +1167,7 @@ impl Builder<'_> {
             dock.set_padding(padding)
                 .map_err(|error| build_error(element, error.to_string()))?;
         }
-        for region in &element.children {
+        for region in children {
             let resolved_region = self.resolve_layout_attributes(region)?;
             if resolved_region
                 .attributes
@@ -1219,6 +1243,7 @@ impl Builder<'_> {
     pub(super) fn build_vbox(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<VBox, DeclarativeError> {
         let mut box_layout = VBox::new();
@@ -1261,7 +1286,7 @@ impl Builder<'_> {
             };
             box_layout.set_distribution(distribution);
         }
-        for source_child in &element.children {
+        for source_child in children {
             let child = self.resolve_layout_attributes(source_child)?;
             let widget = self.build_element(source_child)?;
             if child
@@ -1290,6 +1315,7 @@ impl Builder<'_> {
     pub(super) fn build_hbox(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<HBox, DeclarativeError> {
         let mut box_layout = HBox::new();
@@ -1332,7 +1358,7 @@ impl Builder<'_> {
             };
             box_layout.set_distribution(distribution);
         }
-        for source_child in &element.children {
+        for source_child in children {
             let child = self.resolve_layout_attributes(source_child)?;
             let widget = self.build_element(source_child)?;
             if child
@@ -1361,6 +1387,7 @@ impl Builder<'_> {
     pub(super) fn build_wrap_box(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<WrapBox, DeclarativeError> {
         let mut wrap = WrapBox::new();
@@ -1382,7 +1409,7 @@ impl Builder<'_> {
                     .unwrap_or(Vec2::splat(8.0)),
             );
         }
-        for child in &element.children {
+        for child in children {
             let resolved = self.resolve_layout_attributes(child)?;
             let widget = self.build_element(child)?;
             if resolved
@@ -1405,6 +1432,7 @@ impl Builder<'_> {
     pub(super) fn build_grid(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<GridPanel, DeclarativeError> {
         let mut grid = GridPanel::new();
@@ -1428,7 +1456,7 @@ impl Builder<'_> {
             "cell-size",
         )?)
         .map_err(|error| build_error(element, error.to_string()))?;
-        for child in &element.children {
+        for child in children {
             layout_slots::validate_grid_indices(child)?;
             let row = usize_attribute(child, "row")?.unwrap_or(0);
             let column = usize_attribute(child, "column")?.unwrap_or(0);
@@ -1455,6 +1483,7 @@ impl Builder<'_> {
     pub(super) fn build_uniform_grid(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<UniformGridPanel, DeclarativeError> {
         let mut grid = UniformGridPanel::new();
@@ -1479,7 +1508,7 @@ impl Builder<'_> {
         )?)
         .map_err(|error| build_error(element, error.to_string()))?;
         let columns = layout_slots::uniform_columns(element)?;
-        for (index, child) in element.children.iter().enumerate() {
+        for (index, child) in children.iter().enumerate() {
             layout_slots::validate_grid_indices(child)?;
             let row = usize_attribute(child, "row")?.unwrap_or(index / columns);
             let column = usize_attribute(child, "column")?.unwrap_or(index % columns);
@@ -1506,6 +1535,7 @@ impl Builder<'_> {
     pub(super) fn build_size_box(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<SizeBox, DeclarativeError> {
         let mut size_box = SizeBox::new();
@@ -1516,8 +1546,8 @@ impl Builder<'_> {
         size_box.set_min_height(number(element, style, "min-height")?);
         size_box.set_max_width(number(element, style, "max-width")?);
         size_box.set_max_height(number(element, style, "max-height")?);
-        if !element.children.is_empty() {
-            size_box.set_child(self.build_element(only_child(element)?)?);
+        if !children.is_empty() {
+            size_box.set_child(self.build_element(only_child_in(element, children)?)?);
         }
         Ok(size_box)
     }
@@ -1526,26 +1556,31 @@ impl Builder<'_> {
     pub(super) fn build_frame(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<FrameContainer, DeclarativeError> {
-        let child = self.build_element(only_child(element)?)?;
+        let child = self.build_element(only_child_in(element, children)?)?;
+        Ok(self.frame_fields(element, style)?(child))
+    }
+
+    /// Prepare every decoration field independently of the uniquely mounted
+    /// content. Validation drops this constructor; the actual build supplies
+    /// the real child. Neither path invents a placeholder.
+    pub(super) fn frame_fields(
+        &self,
+        element: &UiElement,
+        style: &ResolvedStyle,
+    ) -> Result<impl FnOnce(WidgetRef) -> FrameContainer + use<>, DeclarativeError> {
         let role = property(element, style, "frame-role")
             .map(|value| parse_frame_role(value, element))
             .transpose()?;
-        let mut container = match role {
-            Some(role) => FrameContainer::themed(role, child),
-            None => FrameContainer::new(Frame::none(), child),
-        };
-        if let Some(value) = margin(element, style, "padding")? {
-            container.set_inner_margin(value);
-        }
-        if let Some(value) = margin(element, style, "outer-margin")? {
-            container.set_outer_margin(value);
-        }
-        if let Some(value) = color(element, style, "background")? {
-            container.set_fill(value);
-        }
-        if let Some(name) = property(element, style, "background-image") {
+        let baseline = role.map_or_else(Frame::none, |role| {
+            Frame::from_role(role, &Theme::default())
+        });
+        let inner = margin(element, style, "padding")?;
+        let outer = margin(element, style, "outer-margin")?;
+        let fill = color(element, style, "background")?;
+        let brush = if let Some(name) = property(element, style, "background-image") {
             let resource = self.factories.image_resource(name).ok_or_else(|| {
                 build_error(
                     element,
@@ -1569,7 +1604,7 @@ impl Builder<'_> {
                 let stroke_width = number(element, style, "sdf-stroke-width")?.unwrap_or(0.0);
                 let glow_color = color(element, style, "sdf-glow-color")?.flatten();
                 let glow_width = number(element, style, "sdf-glow-width")?.unwrap_or(0.0);
-                container.set_brush(FrameBrush::SdfNineSlice(SdfBrush {
+                Some(FrameBrush::SdfNineSlice(SdfBrush {
                     image: resource.handle,
                     slice,
                     distance_range,
@@ -1583,36 +1618,38 @@ impl Builder<'_> {
                             color,
                             width: glow_width,
                         }),
-                }));
+                }))
             } else {
-                container.set_brush(FrameBrush::NineSlice(NineSliceBrush {
+                Some(FrameBrush::NineSlice(NineSliceBrush {
                     image: resource.handle,
                     slice,
                     tint,
-                }));
+                }))
             }
-        }
+        } else {
+            None
+        };
         let border_color = color(element, style, "border-color")?;
         let border_width = number(element, style, "border-width")?;
-        if border_color.is_some() || border_width.is_some() {
-            let current = container.frame().stroke();
+        let stroke = if border_color.is_some() || border_width.is_some() {
+            let current = baseline.stroke();
             let resolved_color = match border_color {
                 Some(color) => color,
                 None => current.map(|stroke| stroke.color),
             };
-            container.set_stroke(resolved_color.map(|color| {
+            Some(resolved_color.map(|color| {
                 Stroke::new(
                     border_width
                         .or_else(|| current.map(|stroke| stroke.width))
                         .unwrap_or(1.0),
                     color,
                 )
-            }));
-        }
-        if let Some(value) = number(element, style, "corner-radius")? {
-            container.set_rounding(CornerRadii::same(value));
-        }
-        if has_any_property(
+            }))
+        } else {
+            None
+        };
+        let rounding = number(element, style, "corner-radius")?.map(CornerRadii::same);
+        let shadow = if has_any_property(
             element,
             style,
             &[
@@ -1622,35 +1659,66 @@ impl Builder<'_> {
                 "shadow-spread",
             ],
         ) {
-            let current = container.frame().shadow();
+            let current = baseline.shadow();
             let offset =
                 optional_vector(element, style, "shadow-offset")?.unwrap_or(current.offset);
             let color = color(element, style, "shadow-color")?
                 .unwrap_or(Some(current.color))
                 .unwrap_or(Color32::transparent());
-            container.set_shadow(Shadow {
+            Some(Shadow {
                 offset,
                 blur: number(element, style, "shadow-blur")?.unwrap_or(current.blur),
                 spread: number(element, style, "shadow-spread")?.unwrap_or(current.spread),
                 color,
-            });
-        }
-        if bool_property(element, style, "clip-content")?.unwrap_or(false) {
-            container.set_clip(FrameClip::FillRect);
-        }
-        Ok(container)
+            })
+        } else {
+            None
+        };
+        let clip = bool_property(element, style, "clip-content")?.unwrap_or(false);
+        Ok(move |child| {
+            let mut container = match role {
+                Some(role) => FrameContainer::themed(role, child),
+                None => FrameContainer::new(Frame::none(), child),
+            };
+            if let Some(value) = inner {
+                container.set_inner_margin(value);
+            }
+            if let Some(value) = outer {
+                container.set_outer_margin(value);
+            }
+            if let Some(value) = fill {
+                container.set_fill(value);
+            }
+            if let Some(value) = brush {
+                container.set_brush(value);
+            }
+            if let Some(value) = stroke {
+                container.set_stroke(value);
+            }
+            if let Some(value) = rounding {
+                container.set_rounding(value);
+            }
+            if let Some(value) = shadow {
+                container.set_shadow(value);
+            }
+            if clip {
+                container.set_clip(FrameClip::FillRect);
+            }
+            container
+        })
     }
 
     /// 创建局部画布并挂载可选单子树；不要求内容具备特定 XML id。
     pub(super) fn build_canvas(
         &mut self,
         element: &UiElement,
+        children: &[UiElement],
         style: &ResolvedStyle,
     ) -> Result<Canvas, DeclarativeError> {
-        let mut canvas = if element.children.is_empty() {
+        let mut canvas = if children.is_empty() {
             Canvas::new()
         } else {
-            Canvas::with_content(self.build_element(only_child(element)?)?)
+            Canvas::with_content(self.build_element(only_child_in(element, children)?)?)
         };
         canvas.set_padding(vector(element, style, "padding")?.unwrap_or(Vec2::splat(12.0)));
         if let Some(size) = optional_vector(element, style, "content-size")? {
@@ -1964,7 +2032,9 @@ impl Builder<'_> {
             Label::new(element_text(element))
         };
         if let Some(format) = element.attribute("format") {
-            label.set_format(format);
+            label
+                .try_set_format(format)
+                .map_err(|message| build_error(element, message))?;
         }
         Ok(label)
     }

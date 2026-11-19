@@ -1,10 +1,24 @@
 //! 普通 Builtin UI 的 Reference 准入与完整准备费用；不另建作者模型。
 use super::*;
-use crate::{layout_document::LayoutDocument, owning_working::UiOwningWorking};
+use crate::layout_document::LayoutDocument;
+#[cfg(test)]
+use crate::owning_working::UiOwningWorking;
 use cell_project::ProjectDomainWorkingState;
 use std::io;
+#[path = "current_open.rs"]
+mod current_open;
+#[path = "property_scope.rs"]
+mod property_scope;
+#[cfg(test)]
+pub(super) fn property_cache_opening_fee(
+    nodes: u64,
+    body: u64,
+) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+    property_scope::opening_upper(nodes, body)
+}
 #[path = "source_shape_allocation.rs"]
 mod source_shape_allocation;
+use blueprint_definition::author_collections::PersistentAuthorMap;
 #[cfg(test)]
 #[path = "source_shape_allocation_tests.rs"]
 mod source_shape_allocation_tests;
@@ -13,22 +27,12 @@ thread_local! {
     static SOURCE_SHAPE_PARSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-pub(super) const OPERATIONS: &[&str] = &[
-    "ui.widget_create",
-    "ui.widget_delete",
-    "ui.widget_reorder",
-    "ui.widget_reparent",
-    "ui.layout_set",
-    "ui.property_set",
-];
-pub(super) const MAX_PAIRED_DIFF_BYTES: u64 = 1024 * 1024;
 // 固定注册表元数据的源码闭集上界；独立 oracle 必须对当前 features 的全部
 // Builtin、完整事件/属性合同及未过滤 affordances 核验。它不是作者规模限制。
 // 独立完整默认/all-widgets 注册表探针已推翻旧 64 KiB（TextInput > 85 KiB）。
 // 修正内部静态分项并真实预收；原 Hot/Cold/History 总池和动态作者预算不变。
 // 完整闭集 oracle 持续检查此界，新增 Widget/Schema 越界须重新审阅而非裁剪行。
 pub(crate) const MAX_BUILTIN_METADATA_BYTES: u64 = 128 * 1024;
-pub(crate) const MAX_STRUCTURAL_ROW_BYTES: u64 = 128 * 1024;
 
 fn unsupported() -> ProjectCommandError {
     ProjectCommandError::new(
@@ -43,7 +47,7 @@ fn overflow() -> ProjectCommandError {
     )
 }
 
-fn attribute_supported(key: &str) -> bool {
+pub(crate) fn attribute_supported(key: &str) -> bool {
     !key.starts_with("bind")
         && (!key.starts_with("on") || key == "on-color")
         && !key.starts_with("command")
@@ -87,74 +91,138 @@ pub(crate) struct UiFullMetadata {
     style: StyleProjection,
     class_bytes: u64,
     class_items: u64,
+    property_scopes: PersistentAuthorMap<crate::UiNodeId, property_scope::PropertyScope>,
+    property_scope_native: u64,
 }
 impl UiFullMetadata {
+    #[cfg(test)]
     pub(crate) fn new(
         document: &LayoutDocument,
         references: &[cell_project::ProjectDomainAssetReference],
-        snapshot: &SemanticSnapshot,
+        _: &SemanticSnapshot,
     ) -> Result<Self, ProjectCommandError> {
-        // 包含非 widget 的 behavior.owner 固定行和完整外层信封；之后只替换已变
-        // widget row 的计数字节，不能把过滤后的 node map 当作完整 snapshot。
-        let snapshot_bytes = count_json(snapshot)?;
-        let static_schema_bytes = count_json(&crate::discovery::schema())?;
-        let style = stylesheet_projection(&document.stylesheet)?;
-        let (class_bytes, class_items) =
-            document
-                .nodes
-                .values()
-                .try_fold((0u64, 0u64), |(bytes, items), node| {
-                    let (b, i) = node_classes(node);
-                    Ok::<_, ProjectCommandError>((
-                        bytes.checked_add(b).ok_or_else(overflow)?,
-                        items.checked_add(i).ok_or_else(overflow)?,
-                    ))
-                })?;
-        Ok(Self {
-            shell_supported: shell_supported(document) && references.is_empty(),
-            bad_nodes: document
-                .nodes
-                .values()
-                .filter(|node| !node_supported(node))
-                .count(),
-            snapshot_bytes,
-            snapshot_rows: snapshot.nodes.len() as u64,
-            static_schema_bytes,
-            style,
-            class_bytes,
-            class_items,
-        })
+        Self::from_document(document, references)
     }
-    pub(crate) fn replace_node(
-        &mut self,
-        before: &crate::layout_document::UiLayoutNode,
-        after: &crate::layout_document::UiLayoutNode,
-        before_semantic: &SemanticNode,
-        after_semantic: &SemanticNode,
-    ) -> Result<(), ProjectCommandError> {
-        let (old_bytes, old_items) = node_classes(before);
-        let (new_bytes, new_items) = node_classes(after);
-        self.class_bytes = self
-            .class_bytes
-            .checked_sub(old_bytes)
-            .and_then(|n| n.checked_add(new_bytes))
-            .ok_or_else(overflow)?;
-        self.class_items = self
-            .class_items
-            .checked_sub(old_items)
-            .and_then(|n| n.checked_add(new_items))
+    pub(crate) fn from_document(
+        document: &LayoutDocument,
+        references: &[cell_project::ProjectDomainAssetReference],
+    ) -> Result<Self, ProjectCommandError> {
+        let static_schema_bytes = count_json(crate::discovery::schema_ref())?;
+        let rows = document.nodes.len() + document.public_slots.len() + 1;
+        let mut metadata = Self {
+            shell_supported: shell_supported(document) && references.is_empty(),
+            bad_nodes: 0,
+            snapshot_rows: rows as u64,
+            snapshot_bytes: 0,
+            static_schema_bytes,
+            style: stylesheet_projection(&document.stylesheet)?,
+            class_bytes: 0,
+            class_items: 0,
+            property_scopes: property_scope::build(document)?,
+            property_scope_native: 0,
+        };
+        for node in document.nodes.values() {
+            let (bytes, items) = node_classes(node);
+            metadata.class_bytes += bytes;
+            metadata.class_items += items;
+            metadata.bad_nodes += usize::from(!node_supported(node));
+        }
+        metadata.refresh_totals()?;
+        Ok(metadata)
+    }
+    fn refresh_totals(&mut self) -> Result<(), ProjectCommandError> {
+        let slot = PersistentAuthorMap::<crate::UiNodeId, property_scope::PropertyScope>::default()
+            .insert_value_upper()
+            .map_err(|_| overflow())?;
+        self.property_scope_native = (self.property_scopes.len() as u64)
+            .checked_mul(slot.retained_shallow_bytes)
             .ok_or_else(overflow)?;
         self.snapshot_bytes = self
-            .snapshot_bytes
-            .checked_sub(count_json(before_semantic)?)
-            .and_then(|n| n.checked_add(count_json(after_semantic).ok()?))
-            .ok_or_else(overflow)?;
-        self.bad_nodes = self
-            .bad_nodes
-            .checked_sub(usize::from(!node_supported(before)))
-            .and_then(|n| n.checked_add(usize::from(!node_supported(after))))
+            .snapshot_rows
+            .checked_mul(MAX_BUILTIN_METADATA_BYTES)
             .ok_or_else(overflow)?;
         Ok(())
+    }
+    pub(crate) fn update_node(
+        &mut self,
+        before: Option<&crate::layout_document::UiLayoutNode>,
+        after: Option<&crate::layout_document::UiLayoutNode>,
+    ) -> Result<(), ProjectCommandError> {
+        if let Some(node) = before {
+            let (bytes, items) = node_classes(node);
+            self.class_bytes -= bytes;
+            self.class_items -= items;
+            self.bad_nodes -= usize::from(!node_supported(node));
+            self.snapshot_rows -= 1;
+            if after.is_none() {
+                self.property_scopes = self.property_scopes.removed(&node.id).0;
+            }
+        }
+        if let Some(node) = after {
+            let (bytes, items) = node_classes(node);
+            self.class_bytes += bytes;
+            self.class_items += items;
+            self.bad_nodes += usize::from(!node_supported(node));
+            self.snapshot_rows += 1;
+            self.property_scopes = self
+                .property_scopes
+                .inserted(node.id, property_scope::PropertyScope::measure(node)?)
+                .0;
+        }
+        self.refresh_totals()
+    }
+    pub(crate) fn scope_path_upper(
+        &self,
+        id: crate::UiNodeId,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        blueprint_definition::author_collections::CollectionError,
+    > {
+        self.property_scopes.replace_value_upper(&id)
+    }
+    pub(crate) fn local_fields_supported(&self, id: crate::UiNodeId) -> bool {
+        self.property_scopes.get(&id).is_some_and(|s| s.local)
+    }
+    pub(crate) fn field_bytes(&self, id: crate::UiNodeId) -> Option<u64> {
+        self.property_scopes.get(&id).map(|s| s.node_bytes)
+    }
+    pub(crate) fn changed_scopes_upper(
+        &self,
+        n: usize,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        self.property_scopes
+            .operations_upper(n, n, n)
+            .map_err(|_| overflow())
+    }
+    pub(crate) fn replace_stylesheet(&mut self, css: &str) -> Result<(), ProjectCommandError> {
+        self.style = stylesheet_projection(css)?;
+        Ok(())
+    }
+    #[cfg(test)]
+    pub(crate) fn authoring_diagnostic(&self) -> (u64, u64, u64, u64) {
+        (
+            self.snapshot_bytes,
+            self.snapshot_rows,
+            self.static_schema_bytes,
+            self.style.retained,
+        )
+    }
+    pub(crate) fn scope_native(&self) -> u64 {
+        self.property_scope_native
+    }
+    pub(crate) fn note_attachment(
+        &mut self,
+        present: bool,
+        references: bool,
+        public_slots: bool,
+        curves: bool,
+        stylesheet: &str,
+    ) {
+        self.shell_supported =
+            !present && !references && !public_slots && !curves && stylesheet_supported(stylesheet);
     }
     pub(crate) fn supported(&self) -> bool {
         self.shell_supported && self.bad_nodes == 0
@@ -171,8 +239,8 @@ impl UiFullMetadata {
         }
         let retained_bytes = canonical_bytes
             .checked_mul(6)?
-            .checked_add(self.snapshot_bytes.checked_mul(4)?)?
             .checked_add(self.snapshot_rows.checked_mul(1024)?)?
+            .checked_add(self.property_scope_native)?
             .checked_add(4096)?;
         let (style_work_units, style_staged_bytes, _) = self
             .style
@@ -180,7 +248,9 @@ impl UiFullMetadata {
             .ok()?;
         Some(cell_project::ProjectDomainPreparationMetrics {
             canonical_bytes,
-            snapshot_bytes: self.snapshot_bytes,
+            snapshot_bytes: self
+                .snapshot_bytes
+                .checked_add(canonical_bytes.checked_mul(16)?)?,
             snapshot_rows: self.snapshot_rows,
             retained_bytes,
             static_schema_bytes: self.static_schema_bytes,
@@ -646,10 +716,10 @@ pub(super) fn stylesheet_projection(source: &str) -> Result<StyleProjection, Pro
     Ok(StyleProjection { retained: total })
 }
 
-pub(super) fn working_open_upper(
+pub(super) fn prepaid_source_shape(
     bytes: &[u8],
     budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
-) -> Result<Option<cell_project::ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError> {
+) -> Result<UiRootSourceShape, ProjectCommandError> {
     let body = bytes.len() as u64;
     let add = |a: u64, b: u64| a.checked_add(b).ok_or_else(overflow);
     let mul = |a: u64, b: u64| a.checked_mul(b).ok_or_else(overflow);
@@ -670,37 +740,40 @@ pub(super) fn working_open_upper(
         )?;
         count_source_shape(bytes)?
     };
-    if !shape.builtin_profile {
-        return Ok(None);
-    }
-    let structural = mul(
-        add(shape.nodes, 2)?,
-        add(MAX_BUILTIN_METADATA_BYTES, MAX_STRUCTURAL_ROW_BYTES)?,
+    // This new cached local closure is constructed by every owning opener,
+    // including the legacy wide-profile path. Pay its real separate Work /
+    // Stage / Resident before returning None; no Full eligibility is granted.
+    let scope_cache = property_scope::opening_upper(shape.nodes, body)?;
+    budget.reserve(
+        scope_cache.work_units,
+        scope_cache.staged_bytes,
+        scope_cache.resident_bytes,
     )?;
-    let fixed = mul(MAX_BUILTIN_METADATA_BYTES, 16)?;
-    let (style_work, style_stage, scratch) =
-        shape
-            .style
-            .usage(add(shape.nodes, 2)?, shape.class_bytes, shape.class_items)?;
-    Ok(Some(
-        cell_project::ProjectDomainWorkingStateOpenUpperBound {
-            work_units: add(
-                add(add(mul(body, 64)?, mul(structural, 32)?)?, fixed)?,
-                mul(style_work, 64)?,
-            )?,
-            staged_bytes: add(
-                add(add(mul(body, 32)?, mul(structural, 12)?)?, fixed)?,
-                mul(style_stage, 32)?,
-            )?,
-            resident_bytes: add(
-                add(
-                    add(add(mul(body, 24)?, mul(structural, 8)?)?, fixed)?,
-                    mul(shape.style.retained, 8)?,
-                )?,
-                scratch,
-            )?,
-        },
-    ))
+    Ok(shape)
+}
+#[cfg(test)]
+pub(super) fn working_open_upper(
+    bytes: &[u8],
+    budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+) -> Result<Option<cell_project::ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError> {
+    working_open_upper_in(bytes, budget, None)
+}
+pub(super) fn working_open_upper_in(
+    bytes: &[u8],
+    budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    environment: Option<&blueprint_editor::BlueprintDefinitionEnvironment>,
+) -> Result<Option<cell_project::ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError> {
+    let shape = prepaid_source_shape(bytes, budget)?;
+    current_open::quote(bytes, shape.nodes, budget, environment, None).map(Some)
+}
+pub(super) fn working_full_open_upper_in(
+    bytes: &[u8],
+    budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    environment: &blueprint_editor::BlueprintDefinitionEnvironment,
+    kind: cell_project::ProjectDomainFullImageOpenKind,
+) -> Result<cell_project::ProjectDomainWorkingStateOpenUpperBound, ProjectCommandError> {
+    let shape = prepaid_source_shape(bytes, budget)?;
+    current_open::quote(bytes, shape.nodes, budget, Some(environment), Some(kind))
 }
 fn count_json(value: &impl Serialize) -> Result<u64, ProjectCommandError> {
     let mut counter = CountingWriter(0);
@@ -720,224 +793,4 @@ impl io::Write for CountingWriter {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
-}
-
-fn root(source: &dyn ProjectDomainWorkingState) -> Result<&UiOwningWorking, ProjectCommandError> {
-    source
-        .as_any()
-        .and_then(|value| value.downcast_ref())
-        .ok_or_else(unsupported)
-}
-pub(super) fn validate_action(
-    asset: AssetId,
-    source: &dyn ProjectDomainWorkingState,
-    revision: u64,
-    request: &SemanticActionRequest,
-) -> Result<(), ProjectCommandError> {
-    let source = root(source)?;
-    if source.owning_asset() != asset
-        || !source.full_metadata().supported()
-        || !OPERATIONS.contains(&request.operation.as_str())
-    {
-        return Err(unsupported());
-    }
-    if request.expected_revision != Some(revision) {
-        return Err(ProjectCommandError::new(
-            ProjectErrorCode::RevisionConflict,
-            "current UI revision required",
-        ));
-    }
-    if request.dry_run {
-        return Err(invalid("semantic dry-run must use the Project envelope"));
-    }
-    cell_project::validate_domain_request(&crate::discovery::schema(), request)?;
-    let target = crate::property_effect::node_ref(asset, &request.target)?;
-    if source.node(target).is_none() {
-        return Err(invalid("UI target missing"));
-    }
-    if request.operation.as_str() == "ui.property_set" {
-        let property = request.arguments.get(&name("ui.property_name"));
-        if !matches!(property, Some(SemanticValue::Text(key)) if matches!(key.as_str(), "text" | "name" | "visible"))
-        {
-            return Err(unsupported());
-        }
-    }
-    // 这里只验证完整 owning 引用；树/Slot/循环规则仍由原 reducer 执行。
-    fn references(
-        asset: AssetId,
-        source: &UiOwningWorking,
-        value: &SemanticValue,
-        depth: usize,
-    ) -> Result<(), ProjectCommandError> {
-        if depth > 128 {
-            return Err(overflow());
-        }
-        match value {
-            SemanticValue::Reference(reference) => {
-                let id = crate::property_effect::node_ref(asset, reference)?;
-                if source.node(id).is_none() {
-                    return Err(invalid("UI argument target missing"));
-                }
-            }
-            SemanticValue::List(values) => {
-                for value in values {
-                    references(asset, source, value, depth + 1)?;
-                }
-            }
-            SemanticValue::Object(values) => {
-                for value in values.values() {
-                    references(asset, source, value, depth + 1)?;
-                }
-            }
-            _ => {}
-        }
-        Ok(())
-    }
-    for value in request.arguments.values() {
-        references(asset, source, value, 0)?;
-    }
-    Ok(())
-}
-
-pub(super) fn typed_upper_bound(
-    source: &dyn ProjectDomainWorkingState,
-    request: &SemanticActionRequest,
-    request_bytes: u64,
-) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
-    let source = root(source)?;
-    let body = source.encoded_size_upper_bound() as u64;
-    let add = |a: u64, b: u64| a.checked_add(b).ok_or_else(overflow);
-    let mul = |a: u64, b: u64| a.checked_mul(b).ok_or_else(overflow);
-    // typed prepare 也可能先读取/克隆旧大字段和完整 semantic row，再因 delta/Diff
-    // 超限返回 None；不能只按小的新 request 收取其原有工作。
-    let static_work = mul(MAX_BUILTIN_METADATA_BYTES, 16)?;
-    let admission = add(
-        add(mul(request_bytes, 32)?, mul(body, 32)?)?,
-        add(mul(source.full_metadata().snapshot_bytes, 16)?, static_work)?,
-    )?;
-    let admission_staged = add(
-        add(
-            mul(body, 16)?,
-            mul(source.full_metadata().snapshot_bytes, 8)?,
-        )?,
-        add(mul(request_bytes, 16)?, static_work)?,
-    )?;
-    let admission_resident = add(
-        add(
-            mul(body, 8)?,
-            mul(source.full_metadata().snapshot_bytes, 4)?,
-        )?,
-        add(mul(request_bytes, 8)?, static_work)?,
-    )?;
-    // A 必须覆盖原 typed prepare 以及其真正 transition 对候选 class 的 CSS 匹配。
-    // 仅读取操作及一个固定参数；不在预收前扫描 batch/编码或复制作者数据。
-    // request_bytes 是 Core 原输入作业已收费的编码长度，至少覆盖其所有新 class 字符。
-    let class_growth = match request.operation.as_str() {
-        "ui.property_set" if matches!(request.arguments.get(&name("ui.property_name")), Some(SemanticValue::Text(field)) if field == "attribute.class") => {
-            request_bytes
-        }
-        // 批量请求保守覆盖全部输入，而非在 hook 中遍历一份未预收的作者请求树。
-        "ui.properties_set" => request_bytes,
-        _ => 0,
-    };
-    let added_rows = u64::from(matches!(
-        request.operation.as_str(),
-        "ui.widget_create" | "ui.widget_replace_content"
-    )) * 2;
-    let metadata = source.full_metadata();
-    let old_style = metadata.style.usage(
-        metadata.snapshot_rows,
-        metadata.class_bytes,
-        metadata.class_items,
-    )?;
-    let new_style = metadata.style.usage(
-        add(metadata.snapshot_rows, added_rows)?,
-        add(metadata.class_bytes, class_growth)?,
-        add(metadata.class_items, class_growth)?,
-    )?;
-    let admission_style_work = old_style.0.max(new_style.0);
-    let admission_style_stage = old_style.1.max(new_style.1);
-    let class_scratch = old_style.2.max(new_style.2);
-    Ok(cell_project::ProjectDomainTypedActionUpperBound {
-        work_units: add(admission, mul(admission_style_work, 16)?)?,
-        staged_bytes: add(admission_staged, mul(admission_style_stage, 8)?)?,
-        resident_bytes: add(
-            add(
-                admission_resident,
-                mul(source.full_metadata().style.retained, 4)?,
-            )?,
-            class_scratch,
-        )?,
-    })
-}
-
-pub(super) fn upper_bound(
-    source: &dyn ProjectDomainWorkingState,
-    request: &SemanticActionRequest,
-    request_bytes: u64,
-) -> Result<Option<cell_project::ProjectDomainFullActionUpperBound>, ProjectCommandError> {
-    if !OPERATIONS.contains(&request.operation.as_str()) {
-        return Ok(None);
-    }
-    let source = root(source)?;
-    let body = source.encoded_size_upper_bound() as u64;
-    let add = |a: u64, b: u64| a.checked_add(b).ok_or_else(overflow);
-    let mul = |a: u64, b: u64| a.checked_mul(b).ok_or_else(overflow);
-    let created_rows = if request.operation.as_str() == "ui.widget_create" {
-        2
-    } else {
-        0
-    };
-    // Text/name/visible 的值在请求中已经采用 JSON 字符串转义，原作者 codec
-    // 对同一字符串只编码一次；不能再次按每个原字节六倍放大来拒绝合法 typed fallback。
-    // 结构/Slot 的动态语义值仍按原保守扩张计算。
-    let string_property = request.operation.as_str() == "ui.property_set"
-        && matches!(request.arguments.get(&name("ui.property_name")),
-            Some(SemanticValue::Text(field)) if matches!(field.as_str(), "text" | "name" | "visible"));
-    let request_expansion = if string_property {
-        request_bytes
-    } else {
-        mul(request_bytes, 6)?
-    };
-    let output = add(add(body, request_expansion)?, 16 * 1024)?.min(8 * 1024 * 1024);
-    // 包含原完整 snapshot 的 behavior.owner 行，并额外留一个固定信封行。
-    // 未过滤 affordance 的闭集 T 对所有 row 收费，覆盖删除/重挂父级后重新出现
-    // 的 create 等 affordance；16O 另外覆盖原模型字符串和父边精确文本的转义。
-    let rows = add(add(source.full_metadata().snapshot_rows, created_rows)?, 1)?;
-    let snapshot = source.full_metadata().snapshot_bytes.max(add(
-        mul(rows, MAX_BUILTIN_METADATA_BYTES)?,
-        mul(output, 16)?,
-    )?);
-    let diff = MAX_PAIRED_DIFF_BYTES;
-    let admission = typed_upper_bound(source, request, request_bytes)?;
-    let resident = add(
-        add(add(mul(body, 12)?, mul(snapshot, 8)?)?, mul(output, 4)?)?,
-        add(mul(diff, 4)?, mul(request_bytes, 12)?)?,
-    )?;
-    let staged = add(
-        add(add(mul(body, 32)?, mul(snapshot, 12)?)?, mul(output, 8)?)?,
-        mul(diff, 8)?,
-    )?;
-    let work = add(
-        add(add(mul(body, 64)?, mul(snapshot, 32)?)?, mul(output, 16)?)?,
-        mul(diff, 16)?,
-    )?;
-    let (full_style_work, full_style_stage, class_scratch) = source.full_metadata().style.usage(
-        add(source.full_metadata().snapshot_rows, created_rows)?,
-        source.full_metadata().class_bytes,
-        source.full_metadata().class_items,
-    )?;
-    Ok(Some(cell_project::ProjectDomainFullActionUpperBound {
-        admission_work_units: admission.work_units,
-        admission_staged_bytes: admission.staged_bytes,
-        admission_resident_bytes: admission.resident_bytes,
-        output_bytes: output,
-        paired_diff_bytes: diff,
-        work_units: add(work, mul(full_style_work, 64)?)?,
-        staged_bytes: add(staged, mul(full_style_stage, 32)?)?,
-        resident_bytes: add(
-            add(resident, mul(source.full_metadata().style.retained, 8)?)?,
-            class_scratch,
-        )?,
-    }))
 }

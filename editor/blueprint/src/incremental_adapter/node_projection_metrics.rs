@@ -88,6 +88,14 @@ impl Working {
         graph: GraphId,
         node: &NodeData,
     ) -> Result<super::signature_metrics::CurrentEntryLookup<'_>, ProjectCommandError> {
+        if self.headers.is_some() {
+            return super::signature_metrics::CurrentEntryLookup::from_inline(
+                self,
+                graph,
+                node.id,
+                node.template,
+            );
+        }
         let cache = self
             .signature_metrics
             .as_ref()
@@ -145,7 +153,7 @@ impl Working {
             ),
             selected: false,
             registry: self.base.registry.definition(image.node.template),
-            definition: Some(self.base.document.definition()),
+            definition: Some(self.schema_source()),
             signature_lookup: Some(lookup),
             actions: &actions,
             overrides: RowOverrides::default(),

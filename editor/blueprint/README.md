@@ -18,6 +18,35 @@
 `decode_graph(bytes, requested)` 的省略目标仅从已解析的实际正文选择 main_graph；
 Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作者文档编码入口。
 
+## 宿主行为的确认身份与图动作
+
+共享领域内核提供 `behavior::author_identity::with_confirmed_behavior_ids`，由正式宿主
+producer 在同一次同步 prepare／replay 中显式调用。命名空间绑定原 Project CID、源
+cursor、项目、owner、作者 revision 与有界完整请求摘要；新声明、Slot、函数入口／返回、
+动态 Pin 和局部变量按角色与序号派生身份。无确认 scope 的纯候选仍使用原创建行为；
+`confirmed_fresh` 在缺少 Project 上下文时拒绝。scope 通过 RAII 在成功、错误与展开后
+清除，禁止嵌套或跨异步/线程使用。此上下文不授予写权限，Core 仍需对照原实际来源重准备。
+
+`behavior.graph_actions` 以一个完整当前 GraphRef 为目标，一次事务执行 1–1024 个已有
+节点创建、属性、移动或 Pin 接断线动作。请求总计至多 256 KiB；`behavior.actions` 每项
+包含 `behavior.operation`、原 `behavior.arguments`、可选 `behavior.target` 和创建别名
+`behavior.alias`。`behavior.aliases` 可声明已有本图 NodeRef 的本地别名。别名引用采用
+`{behavior.node_alias, behavior.pin_key?}` 或 `{behavior.node_alias, behavior.pin_index?}`；
+不指定 Pin 时表示 NodeRef。别名仅在本次候选解析，不写入作者正文或伪造结果 Diff；
+需要作者可见标签时显式执行原 title 属性动作。
+
+对没有 comments／groups／groupPins／routes 的当前图，连续普通动作共用一份可丢弃
+Editor 投影，签名／Host 边界才提交该段 GraphData。已有辅助展示记录的图沿原路径清理
+连线与退役记录；不改变断线后重连的 route 退役语义。签名和 LibraryCall 构造复用同一
+目标/计划内核并保留原完整 Definition 验证，省去重复的作者正文 clone。节点／连接定位
+仍有有界扫描，费用须覆盖实际源声明和动作数量，不能仅按短请求字节假定成本。
+
+每个子请求 ID 来自同一确认 scope 的稳定序号，继续使用原节点、签名、Host 和 wire
+校验。子请求的精确函数包来源仍经原 dependency requirement／descriptor 验证；Host
+多节点辅助构造的别名指向唯一目标 HostCall。前向/重复别名、跨图目标、嵌套 batch、
+GraphData／NodeData／正文构造字段均拒绝，错误丢弃整个事务候选。静态 schema 中的
+动作仅描述共享内核；各正式宿主仍须显式登记 producer、费用、局部可逆记录和冷恢复验证。
+
 ## 普通项目节点编辑
 
 Reference 项目的独立 Inline Blueprint 已接入 `blueprint.node_create`、

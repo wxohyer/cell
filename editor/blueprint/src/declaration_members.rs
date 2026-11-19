@@ -1,7 +1,7 @@
 //! Per-owning-root declaration members and exact-name indexes; no codec.
 use super::*;
 
-pub(super) trait NamedDeclaration: Clone + PartialEq {
+pub(super) trait NamedDeclaration: Clone + PartialEq + Serialize {
     type Id: Copy + Ord;
     fn id(&self) -> Self::Id;
     fn declaration_name(&self) -> &String;
@@ -25,8 +25,8 @@ impl NamedDeclaration for InterfaceDeclaration {
     }
 }
 pub(super) struct DeclarationMembers<V: NamedDeclaration> {
-    values: OrderedAuthorMembers<V::Id, V>,
-    names: PersistentAuthorMap<String, V::Id>,
+    pub(super) values: ordered_members::OrderedMembers<V::Id, V>,
+    names: PersistentAuthorMap<Arc<str>, V::Id>,
 }
 impl<V: NamedDeclaration> Clone for DeclarationMembers<V> {
     fn clone(&self) -> Self {
@@ -46,7 +46,10 @@ impl<V: NamedDeclaration> DeclarationMembers<V> {
             let spelling = value.declaration_name();
             if spelling.trim().is_empty()
                 || spelling.len() > 1024
-                || result.names.get(spelling).is_some()
+                || result
+                    .names
+                    .get_key_value_borrowed(spelling.as_str())
+                    .is_some()
             {
                 return Err(invalid("empty, oversized or duplicate declaration name"));
             }
@@ -59,7 +62,10 @@ impl<V: NamedDeclaration> DeclarationMembers<V> {
                 )
                 .map_err(|_| invalid("invalid declaration identity/order"))?
                 .0;
-            result.names = result.names.inserted(spelling.clone(), value.id()).0;
+            result.names = result
+                .names
+                .inserted(Arc::from(spelling.as_str()), value.id())
+                .0;
         }
         Ok(result)
     }
@@ -71,6 +77,90 @@ impl<V: NamedDeclaration> DeclarationMembers<V> {
     }
     pub(super) fn iter(&self) -> impl Clone + ExactSizeIterator<Item = &V> {
         self.values.iter().map(|(_, value)| value)
+    }
+    pub(super) fn change_membership(
+        &self,
+        id: V::Id,
+        before: Option<&V>,
+        after: Option<&V>,
+        previous: Option<V::Id>,
+        next: Option<V::Id>,
+    ) -> Result<Self, ProjectCommandError> {
+        if before.is_some()
+            && (self.values.previous(&id) != Some(&previous)
+                || self.values.next(&id) != Some(&next))
+        {
+            return Err(invalid("current declaration order differs"));
+        }
+        match (before, after) {
+            (Some(a), Some(b)) => self.replace_exact(&id, a, b.clone()).map(|v| v.0),
+            (None, Some(value)) => {
+                if let Some(known) = self.values.known(&id)
+                    && !exact_json_eq(known.as_ref(), value)
+                {
+                    return Err(invalid(
+                        "restored declaration differs from exact retired source",
+                    ));
+                }
+                let spelling = value.declaration_name();
+                if value.id() != id
+                    || spelling.trim().is_empty()
+                    || spelling.len() > 1024
+                    || self
+                        .names
+                        .get_key_value_borrowed(spelling.as_str())
+                        .is_some()
+                {
+                    return Err(invalid(
+                        "declaration identity/name conflicts with current source",
+                    ));
+                }
+                let (values, _) = self
+                    .values
+                    .insert_between(
+                        id,
+                        Arc::new(value.clone()),
+                        previous,
+                        next,
+                        MemberBudget::UNRESTRICTED,
+                    )
+                    .map_err(|_| invalid("cannot insert current declaration at anchors"))?;
+                Ok(Self {
+                    values,
+                    names: self.names.inserted(Arc::from(spelling.as_str()), id).0,
+                })
+            }
+            (Some(value), None) => {
+                if value.id() != id
+                    || self
+                        .names
+                        .get_key_value_borrowed(value.declaration_name().as_str())
+                        .map(|(_, v)| v)
+                        != Some(&id)
+                {
+                    return Err(invalid(
+                        "declaration identity/name differs from current source",
+                    ));
+                }
+                let (values, _) = self
+                    .values
+                    .retire_exact(&id, value, MemberBudget::UNRESTRICTED)
+                    .map_err(|_| invalid("cannot retire exact declaration"))?;
+                Ok(Self {
+                    values,
+                    names: self
+                        .names
+                        .removed(
+                            self.names
+                                .get_key_value_borrowed(value.declaration_name().as_str())
+                                .expect("checked name")
+                                .0,
+                        )
+                        .0,
+                })
+            }
+            _ => Err(invalid("empty declaration change")),
+        }
     }
     pub(super) fn replace_exact(
         &self,
@@ -91,10 +181,19 @@ impl<V: NamedDeclaration> DeclarationMembers<V> {
             return Err(invalid("invalid declaration name"));
         }
         // Exact original spelling is the key. trim is an empty-name test only.
-        if self.names.get(before) != Some(id) {
+        if self
+            .names
+            .get_key_value_borrowed(before.as_str())
+            .map(|(_, v)| v)
+            != Some(id)
+        {
             return Err(invalid("declaration name index differs from current root"));
         }
-        if self.names.get(after).is_some_and(|other| other != id) {
+        if self
+            .names
+            .get_key_value_borrowed(after.as_str())
+            .is_some_and(|(_, other)| other != id)
+        {
             return Err(invalid(
                 "declaration name is already used in this namespace",
             ));
@@ -102,9 +201,14 @@ impl<V: NamedDeclaration> DeclarationMembers<V> {
         let mut names = self.names.clone();
         let mut work = CollectionEditStats::default();
         if before != after {
-            let (next, a) = names.removed(before);
+            let (next, a) = names.removed(
+                self.names
+                    .get_key_value_borrowed(before.as_str())
+                    .expect("checked name")
+                    .0,
+            );
             names = next;
-            let (next, b) = names.inserted(after.clone(), *id);
+            let (next, b) = names.inserted(Arc::from(after.as_str()), *id);
             names = next;
             work = a
                 .checked_add(b)

@@ -10,98 +10,72 @@
 JSON 使用两空格缩进；紧凑的当前 JSON 可以读取，字段、节点顺序与持久身份在重编码后保持。
 编码后的实际字节仍须满足预算。XML/CSS 属于 EUI 构建协议，不属于旧作者文档兼容入口。
 
-## 普通 Reference 资源创建与基础编辑
+## 当前作者根与 Project 命令
 
-`UiProjectAdapter` 提供正式 persistence descriptor、原 owning canonical codec 和
-64 KiB 初始工厂上界。空 UI 仍使用原 `OverlayPanel` 根和 AssetId 派生的稳定根 ID，
-直接进入既有 `UiOwningWorking`，不制造 Blueprint 附件或另一套会话／历史。
+`UiOwningWorking` 是 Project 工作副本持有的不可变 UI 作者根。空文档由正式工厂创建，
+根控件为 `OverlayPanel`，其身份由 AssetId 派生。冷开先验证作者正文，再建立当前节点、
+名称、父子位置、曲线、公开 Slot 与行为附件的索引。确认编辑只替换受影响的记录和索引路径。
+UI 树与 Inspector 通过当前租约读取这些记录，保存、导出、运行冻结和显式完整读取从同一根物化。
+设计、命令范围与独立验收记录见[统一局部作者合同](../../docs/architecture/ui-local-authoring-contract.md)、
+[命令重建计划](../../docs/development/parabola-command-rebuild-plan.md)和[验证记录](../../docs/development/parabola-command-rebuild-validation.md)。
 
-Reference 基础作者操作包括 `ui.property_set`／`ui.properties_set`，以及
-`ui.widget_create`、`ui.widget_replace_content`、`ui.widget_delete`、
-`ui.widget_reparent`、`ui.widget_reorder`、`ui.layout_set`。属性保留原稀疏路径；
-结构编辑使用 `cell.ui.structure_effect`、版本 1 的可逆载荷，冻结原请求与完整
-canonical 前后像。冷准入、确认与 Undo 共用原完整 reducer，精确比较全部结果；
-结构新增 Widget 及 Single 默认 AnchorPanel 按原请求、owner、作者修订和角色派生，
-存活 ID 不变，删除后新建不复用原 ID。
+| 操作 | 修改与校验 |
+| --- | --- |
+| `ui.property_set`、`ui.properties_set` | 目标控件的 name、text、visible 或声明的普通字段。批量名称交换先释放原名，再检查候选集合的唯一性。受影响的父边、Grid 单元尺寸与绑定在最终候选上验证。 |
+| `ui.widget_create`、`ui.widget_replace_content`、`ui.widget_delete` | 一次事务包含新生或退休的节点、实际入边、必需的默认内容及独占绑定与曲线的清理。新 ID 来自原 Project 命令、owner、cursor 和角色。 |
+| `ui.widget_reparent`、`ui.widget_reorder`、`ui.layout_set` | 完整父边以 child ID 定位，兄弟顺序由存活的前后身份核对。移动和撤销保留真实 Slot 字段及浮点符号。 |
+| `ui.stylesheet_set` | 原样保存本地 CSS 源，按新旧样式的实际匹配范围检查控件、其入边及相关容器。资源 URL、导入和绑定须经各自的正式入口。 |
+| 行为声明、事件、Slot 与单图编辑 | 宿主持有 Attachment、Slot 及目标映射，Blueprint 持有当前 Definition。声明和图记录可以与 Slot 变更在同一命令中接受。`behavior.graph_actions` 以单图为边界，最多 1024 个普通操作，用局部别名引用前一步新生对象。 |
+| `ui.plot_curve_create/set/remove` | 创建只提交曲线参数，由确认命令分配 SeriesId。更新和删除要求同一 Plot 上的存活 SeriesId。函数 purity、输入／输出端口和参数变量按当前 Definition 检查。 |
 
-结构 delta 最多 4 MiB，正反 Diff 最多 8 MiB，正文仍为原 8 MiB；超限拒绝且不写
-作者状态。正式结构 Diff 的 `ui.structure_record` 完整记录 canonical 正文变化，
-包括 Slot 显式默认值及浮点正负零，不能因数值 `PartialEq` 相同而遗漏实际修改。
-结构路径会完整校验、编码和重建 owning 索引，不宣称大文档结构编辑的稀疏性能。
+控件输入先形成 Draft。GUI、CLI 和 Agent 在确认时提交同一个 Project Command。接受后通过
+作者租约或返回的双向 Diff 回显。权限、作者修订、撤销／重做、恢复同步和保存发布由
+ProjectSession 管理。未保存的 Accepted 数据可供继续编辑或运行，RecoverySynced 与 Saved
+分别核对。见[输入与命令契约](../../docs/architecture/editor-interaction-command-contract.md)与
+[项目内存权威与可靠恢复契约](../../docs/architecture/project-memory-persistence-contract.md)。
 
-同值结构先完整校验，再生成不可持久化的小 no-op 证明。证明验证只检查当前不可变
-root 的私有一槽 witness 与完整请求（最多 256 KiB），不编码作者正文；新 root 不
-继承旧 witness。它不拥有作者内容、历史或 Revision。真实保存和恢复仍由 Project
-统一处理。
+## UI 历史格式
 
-复制／粘贴、绑定、Plot、资源实例和公开 Slot 声明等其它 Reference producer 不因
-本阶段开放；既有完整 Adapter 与嵌入路径保留其原合同。特别是跨资源引用，不能把
-普通空 UI 创建成功当作依赖拓扑已经接通。实际 App／Native 验收由组合根交付记录
-单列，以下历史领域实现描述不等于本阶段所有操作都已开放。当前结果与未验门见
-[资源创建与基础编辑交付记录](../../docs/development/resource-creation-basic-editing.md)。
+2026-11-06 采用新的初始 UI 历史基线。作者正文仍为 `cell.ui`、整数版本 1；普通 UI 作者写入
+只接受下列两种领域记录。Project 保存完整资源图像、导出和跨资源事务各有独立的校验入口。
 
-作者 codec 的构建校验调用 EUI 正式 `UiDocument::validate_authoring`：保留结构、预算、
-style/binding 与 factory 诊断，但不加载运行字体或测量真实 glyph。此验证不产生作者几何或
-可用于 Runtime 的树；UI 预览/运行仍使用正常真实字体构建路径。
+| 领域记录 | 当前内容 |
+| --- | --- |
+| `cell.ui.property_records`，版本 1 | asset 和有界 edits，每项包含完整 WidgetRef、属性名及确切的前／后值。原请求、权限与 source cursor 由 Project 历史验证。 |
+| `cell.ui.authoring_effect`，版本 1 | asset、revision、原始 request、经核实的紧凑 request 字节数（`request_bytes`，上限 256 KiB）、Project 出生上下文和领域 plan。plan 按稳定身份描述树、样式、曲线或内嵌行为。本地别名只在处理原始图操作时使用。 |
 
-## DomainFull 完整候选与既有 typed 路由
+`ui.authoring_record` 的正反 Diff 记录实际作者字段及有序成员的存在或缺失。节点、父边、
+曲线和 Blueprint 成员按稳定身份寻址。属性改名只改该字段；控件标签、可编辑合同和其它
+派生展示由当前根重新投影。字段历史上限为 64 KiB；单属性／批量属性的成对 Diff 上限分别为
+128 KiB 和 1 MiB。其它作者 effect／成对 Diff 的上限分别为 4 MiB 和 8 MiB；作者请求上限
+256 KiB。相同值须通过正式的 no-op 核验才保持原游标。
 
-本轮集成保留上面的八项 typed 操作、4 MiB 结构 Delta／8 MiB 正反 Diff 和原完整
-canonical 校验。typed prepare 优先，合法 `Some` 使用原 Delta，原 `Err` 原样拒绝；
-只有合法 `None` 且 Adapter 显式支持该操作时，才进入同一 Project Command 的
-DomainFull 准备。不能用 Full 吞掉 typed 校验或预算错误。
-
-Full 首片仅接受无外部来源／附件／公开 Slot 的 Builtin 文档，操作集合为
-create／delete／reorder／reparent／layout_set 和 text／name／visible 的 property_set。
-这些限制通过 Full 专用准入执行，不缩窄 typed 批量属性、内容替换或原属性范围。
-Full 正反 Diff 合计最多 1 MiB；它独立于仍有效的 typed 8 MiB descriptor 上限，
-正文继续使用同一 8 MiB UI 格式和原完整 reducer，不新增简化作者树。
-
-原 owning root 同时缓存已有完整 snapshot、CSS、类名及节点数的数值投影。typed 属性
-按真实旧／新行更新，typed 结构与历史 transition 经原 root opener 重建；这些缓存
-在可证明 Builtin profile 中用于独立 typed 尝试 A 的原池预收，不创建第二份作者正文。
-Full F、profile 或其上界失败不参与合法 typed Some 的准入；合法 None 后再按同一冻结
-A 的差额和 F 扣费。A 同时覆盖候选 class 的 CSS 匹配扩张：单属性仅 class 计入新
-class 输入，批量保守计入请求字节，create／replace 最多加两行；原／候选投影逐轴取最大，
-普通 text 不被误当作 class。宽 typed 在计算 A 之前返回 None，保持 main 原有受控路径，
-不因新 A 溢出或 cold history 逐条 burn 而收窄已有编辑／保存恢复能力。
-
-本片新的 root-open escrow 只对流式预检可证明的普通 Builtin profile 开放；metadata
-提供结算投影的资格与该预检一致。附件、公开 Slot、Plot、资源实例、caller Slot 边、
-敏感绑定／来源属性或 CSS URL 等宽 typed 文档保留原作者模型和受控路径，返回 None
-而不取得新 typed A／root-open／Full 退款信用。本片不宣称证明整个嵌入语言的 root-open 上界，
-也不因 Full profile 将这些已有 typed 编辑改为 Unsupported。
-
-当前 UI Adapter 显式开启受控 retained-cause validator 结算：通用准入沿原默认 Ok，
-Full validator 只读取缓存的 Builtin 资格、完整当前请求的 schema 和本地 Ref 查找；
-不执行 reducer、不扫描完整作者正文、不构造候选 Root／Diff 或新 retained 数据。
-
-UI retained-opening 另有严格的进程内纯规则成功证明，仅覆盖全 visible 的
-`OverlayPanel`／`AnchorPanel`／`HBox`／`VBox`／`Label` 实际 Native 工厂，且
-CSS、作者 attributes、附件、public slots、Plot、资源与引用均为空。只有完整
-Adapter opener 的不可替换输入通过原文档／Widget 检查、Root 构造全部成功，
-再由原 canonical 测量写流逐字节等于原输入后发行；低层 open 与派生不发行。
-证明不序列化，值 Clone／修改清除，同一不可变 Root 的 Arc 句柄保留。
-命中仍核完整当前字节 hash／长度、owner、codec／schema、Budget、编译 recipe
-与 ThemeDefault 规则身份；不匹配一律回原 A 重核。它证明相同纯语义规则的
-可建性，不模拟临时 Widget UUID 或分配失败；通用可变 Adapter 的 Err／None
-路径不变。物理鲜读／hash、当前权限、原 upper／work、Full reducer／双 Diff
-均保留，新增定长证明元数据使用原预算计量，没有新池或持久成功标记。
-Core 仍先锁定原 A 峰值，Full 另核当前 codec／输入输出／双 Diff 与 A＋F 原 Hot
-可行性，并只在同一已证明 Builtin metricsSome 根上结算已执行的受控分项。
-这个 opt-in 不扩大领域 profile；宽 typed 的 A／metrics None 仍保留原费用路径，
-其它 Adapter 没有同样证明时默认关闭，不能通配使用 UI 的小费用公式。
-
-普通结构编辑继续使用原确定性 typed 身份。Full create 的可信上下文才使用 Core
-分配 nonce 派生 Widget 和必需默认内容身份；源码中的完整 reducer oracle 核对这条
-路径，不能把默认结构操作的 typed 结果称作实际 DomainFull。正式生产可达 fallback
-包括超过原 64 KiB typed effect、但仍满足 Full 双 Diff 和原总池的大文本修改。
-超限仍原子拒绝，不扩大原 Hot／History 池。长 Full 配方也受原 result details
-16 MiB 和历史 64 MiB／1000 项政策约束：普通 recovery flush 先独立观察自然 CP，
-再正式 Preserve 退休旧展示详情，Save 自己产生的 CP 不计为自然证据；Preserve 前后
-完整剩余 EntryRef／producer CID 保持。正常历史准入可裁旧前缀，原 CID 终态事实和
-明确 Expired 状态独立核验，不把详情退休当作重新执行或丢失原事实。实现与验收门分别见
+旧 `cell.ui.structure_effect`、`cell.ui.property-effect.v1` 及其原富行 Diff、
+`cell.ui.plot-safe-blueprint-effect.v1`、裸 embedded Blueprint 增量和普通 UI DomainFull
+历史均已退役。未发布的通用 JSON patch 实验稿也不进入当前 reader。旧工程保留原文件；
+本轮不迁移、不试写，成品通过命令从空项目重建。这一选择涉及原先已经提交的 1.0 UI 历史，
+不能将使用这些历史的项目视作通过当前冷重开。旧阶段资料供追溯：
+[资源创建与基础编辑](../../docs/development/resource-creation-basic-editing.md)、
 [完整领域候选计划](../../docs/development/r4d-full-candidate-plan.md)。
+
+## 收费与验收边界
+
+准备与转移在各自的原作业中先锁定 Work、Stage 和 Resident。借用输入及索引报价本身要预付。
+一次准备可在当前栈内复用 Blueprint 产生的真实候选供宿主校验；交给 Project 的作者结果是局部
+Delta 和双向 Diff。累积临时分配、同一时刻的峰值、新根实际新增的 COW 路径、完整作者根的
+留存上界分别计量。正向、反向和恢复原因检查按实际执行方向核对输入，撤销首次库安装或改变 Pin
+的步骤要能支付恢复原始状态及核验原意图的全部工作。
+
+冷开按原始来源检查 schema、完整资源图像、引用及权限，并构造本地索引。Ready、冻结保存、
+Checkpoint 和精确 Saved 的同作业复用有各自的来源与规则约束；最后的物理读取、hash、HEAD、
+权限和既有历史仍须通过 Project 校验。正式 Hot 预算为 Work 512 MiB、Stage／Resident 各
+64 MiB。Cold 预算为 Work 64 GiB、Stage 8 GiB、Resident 2 GiB。有界 typed 作者根的留存上限与
+Cold Resident 共用 2 GiB。存储层的通用职责见
+[存储与具体类型解耦契约](../../docs/architecture/storage-type-independence-contract.md)。
+
+新建课件已通过 Preserve Save、独立进程冷重开及实际 Native、Web 运行验收。原定
+600／700 控件与各 1000 次 Undo／Redo 的压力验收已取消。实际覆盖范围与课件交付收据见
+[命令重建验证记录](../../docs/development/parabola-command-rebuild-validation.md)。
 
 ## 作者结构与布局
 
@@ -116,25 +90,11 @@ Grid 每格一个子项，Dock 每区域一个子项；重排保留显式位置�
 单内容容器通过 `ui.widget_replace_content` 一次候选替换整棵子树，Undo 恢复完整旧内容。
 `ui.properties_set`、批量布局、删除、复制、重排和重设父级均发布一次完整 Project Diff。
 
-Plot通过共享可信注册表进入Palette和Inspector，默认范围、平移/缩放轴及等比例策略使用正式属性命令。
-当前`plot_curves`保存稳定系列/目标/附件/函数/端口和系数变量映射；当前 writer 在空列表时省略该可选字段。
-`ui.plot_curve_set/remove`原子更新绑定，语义快照包含完整列表，删除Plot随同退休其绑定。
-Inline曲线源表单仅保留本地Draft，选择所有系数后“连接函数到Plot”才发送一次正式命令。
-完整资源复制重映射UI、系列及实际来源命名空间中的行为身份；携带行为的局部剪贴板仍明确拒绝。
-带曲线绑定的文档保留严格跨域签名约束；几何与显式当前 wrapper 内的安全 Title/固定
-Float/Integer literal 使用同一 typed reducer，其它声明或关系修改走完整 owning 校验。
-
-`author_commands::UiAuthorCommandPlan` 纯构造完整引用与语义参数；GUI、Agent、CLI 经
-同一 `ProjectCommand::ApplySemanticAction` 执行。ProjectSession 管理工作副本、修订、权限、
-事务、历史、保存和故障恢复。Editor 不拥有第二份作品或持久化入口。输入与 Draft 契约见
-[强制契约](../../docs/architecture/editor-interaction-command-contract.md)。
-
-`ui.property_set` / `ui.properties_set` 的完整字节候选显式接入 Project no-op 证明：
-完整正文相等、正反 Diff 空、依赖和领域不变、关系与权限验证齐全时，保持原作者版本、
-游标和历史。设置同值不会新增 Undo；空 Diff 本身不够，真实正文或依赖变化仍是正式事务。
-
-字体单字段缓存仅是有界派生投影：保留当前 typed node、attachment、公开 Slot 与资源引用。
-确认时编码完整候选，不把编码或发布宣称为常数时间；失败保留上次合法候选。
+Plot 通过共享注册表进入 Palette 和 Inspector。默认范围、轴平移／缩放和等比例策略使用普通
+属性命令。`plot_curves` 保存系列、目标控件、附件、函数、端口和变量映射，空列表在作者 JSON
+中省略。表单在 Draft 中选择函数和所有系数，点击“连接函数到 Plot”才发送一次
+`ui.plot_curve_create`。删除 Plot 会在同一事务中退休其曲线。完整资源复制需要同时映射
+控件、系列与来源命名空间中的行为身份。
 
 ## 资源组合与公开 Slot
 
@@ -165,82 +125,19 @@ Shared 图/变量编辑进入真实 Library，Slot 编辑写宿主；`behavior.e
 密码值事件保留作者输入端口，但运行安全宿主尚未接通，能力查询明确标记不可运行。
 能力查询描述当前支持事件，不发布旧 schema/epoch 或迁移入口。
 
-## Memory-first 会话与 Inline typed shell
+## Memory-first 会话与只读投影
 
-真实 Cargo feature `memory-first-authoring` 转发
-`blueprint_editor/memory-first-authoring` 和 `cell_project/memory-first-authoring`。
-组合根须启用 `ui_editor/memory-first-authoring`，不能仅启用 generic dependency 后以测试 wrapper
-替代宿主 feature。ProjectSession 接受未保存编辑、Undo/Redo 和恢复；保存是独立的正式发布。
-UI 和 GUI 不建立另一份作者正文或历史。
+Cargo feature `memory-first-authoring` 转发给 `blueprint_editor` 和 `cell_project`。
+编辑器组合根需启用 `ui_editor/memory-first-authoring`。UI 使用代码注册的 EUI 工厂与样式合同；
+保留外部来源的操作必须取得授权 descriptors。挂载资源显示实际的 OverlayPanel 头，调用方
+内容按真实 part 分区校验。完整 Inline 图使用 Blueprint 的索引子根；编译及运行通过独立冻结
+的作者输入进行。见[Memory-first 作者状态决策](../../docs/adr/0030-memory-first-editor-authoring.md)。
 
-[UiProjectAdapter](src/project_adapter.rs) 的 `open_working_state` 为合法 UI 建立
-[owning_working](src/owning_working.rs)，并将存在的 Inline 根附件接入
-[blueprint_incremental](src/blueprint_incremental.rs)，复用
-[EmbeddedBlueprintHost](../blueprint/src/embedded_incremental_adapter.rs)。typed shell 是冻结的宿主
-结构；UI 字段与定义的 accepted overlays 由同一个 ProjectSession working state 唯一持有。
-附件路径、slot 身份、bindings 与完整资源引用冻结，冷打开校验宿主及引用，引用授权仍由 Project 负责。
-
-受支持的 Blueprint scalar、move、member delta 校验完整 owner/definition/graph/node scope、
-声明类型及引用不变性；warm 编辑和 Undo/Redo 不做整宿主 codec/snapshot。
-Shared 与无 Inline 附件的普通 UI 字段同样由 owning root 管理；它们的 Blueprint 修改及其它
-未登记宿主修改走既有完整 Adapter 路径，不声称所有 UI 编辑均为增量。
-Inline 函数库的 `blueprint.library_error_mode` 复用 Blueprint 的实际合同与签名 reducer；
-宿主先核验冻结附件与完整 NodeRef，再委派模式切换或严格同模式证明。
-同模式受理保持作者正文、Revision、历史与游标，不能用空语义 Diff 跳过授权或来源验证。
-字节正文读取、保存或完整 fallback 才 materialize 当前定义与宿主结构，保留所有 Widget、CSS、
-公开 Slot、资源实例与 settings。
-
-当前 generic cold opener 仍有一次 `encode_with_definitions`，用于 canonical 字节预算上界；
-这是明确的冷路径成本，不属于 warm 零 codec 承诺。不得将当前实现描述成任何情况下都只在保存时编码。
-会话边界见 [Memory-first 作者状态决策](../../docs/adr/0030-memory-first-editor-authoring.md)。
-
-## P1 普通属性 owning root
-
-`owning_working::UiOwningWorking` 将冷校验的 UI 基线、稀疏不可变节点覆盖和既有
-embedded Blueprint 子根组合成同一个 Project 工作正文。节点覆盖与唯一名称索引采用
-持久 AVL 路径复制；普通字段不会克隆完整 LayoutDocument 或 Definition。冷开后的
-`ui.property_set` / 有界 `ui.properties_set` 支持 text、name、visible 和确定普通属性；
-MathFormula 使用正式公式语法/预算校验，Plot 的普通显示/数值字段复用正式工厂的原子关系校验。
-父容器字段同时验证其真实 outgoing Slot 依赖闭包，保留 Grid 百分比 basis 等约束。
-结构、Slot、binding、来源字段与曲线/声明关系修改继续走完整 owning Adapter，不能借普通字段
-绕过其关系校验。
-
-属性与 CSS 的局部校验复用正式控件类型规则：TextInput、TimePicker、Switch 的 `size`
-按控件枚举解析，其他控件的 `size` 与外部几何字段仍由父 Slot 管理。持久 effect 的形状
-校验不推断控件类型，实际应用与恢复必须对真实目标节点再次执行同一规则。
-
-UI effect 使用严格 `cell.ui.property-effect.v1`，携带完整 owning WidgetRef 与精确 before/after；
-反向回放复用同一个 effect。累计文本与 canonical JSON 字节按当前字段的精确差量维护，
-Unicode、转义、属性增删与反复 Undo 不累计预算漂移。name或其它metadata改变保留完整
-NodeUpdated；仅visible改变时输出NodeEnabledChanged与真实ui.visible属性变化，保留
-所有未变关系和其它状态。其它字段保持完整PropertyChanged；密码属性同步其真实事件
-能力投影。所有nested Diff使用严格cell.semantic_diff schema1，Snapshot仍1，见
-[ADR-0053](../../docs/adr/0053-enabled-state-semantic-diff.md)。
-
-当前完整结构即初始 1.0 格式。Reference 通过正式 persistence descriptor 与当前
-领域 codec 校验；不存在旧 capability 握手、升级或兼容路径。
-embedded Blueprint working schema 为 `.v1`，历史 delta 仍严格校验当前结构。UI 属性与 Blueprint move 交替后仍组合当前
-两份子根，物化只由同一个 canonical writer 完成。effect 上限仍为 64 KiB；
-单项 `ui.property_set` 完整双向 Diff 上限为 128 KiB，
-原子批次 `ui.properties_set` 的独立完整双向 Diff 上限为 1 MiB。两者的正文仍为 8 MiB，
-不改变节点与文本预算，不删除 NodeUpdated 的 affordance 等元数据。超出各自额度，
-以及带Inline attachment的owning-root name/visible修改，仍明确登记完整
-fallback，保留现行文档容量。`author_work_stats` 在显式 `reset_author_work_stats` 后提供同线程 QA 数值观察并单列
-这些 fallback。默认关闭的 `UiAuthorWorkCapture` 覆盖原生 worker/wasm 的同一进程窗口；
-start 创建新 capture ID，stop 只停止自身 epoch，snapshot 不重置旧 handle 的 totals。
-完整 Layout clone 与 codec 在真实入口计数，冷 canonical sink 测量单列
-`full_encode_measurements`；它们不替代真实 Native/Web/CLI 验收。
-
-关闭项目历史的 `validate_persisted_delta` 只接受本包正式 working schema：严格解码旧
-Blueprint delta 后返回空 capabilities；严格解码新 PropertyBatch 或 Plot-safe wrapper、核对
-版本/owner/完整 Ref/内外配对/字段与局部预算后，才返回 `cell.project.ui-author-delta.v1`。
-未知 variant、未知字段与错误 scope 拒绝，不能只看 schema marker 就授予能力。Project 使用
-原信封能力检查 retained/recovery 等材料，不能靠显式升级洗白原先非法的新 delta。
-该 codec 门不替代实际 transition 对 exact-old、宿主形状、模板与关系的验证，也不重放历史。
-
-`UiWorkingLayout` 是只读共享投影；`node`/`nodes` 不编码正文。显式 `materialize`、保存、
-完整导出与结构 fallback 是 O(body) 边界。Blueprint 只读 helper 通过 outer component 借到
-当前 embedded 子根，不从冻结宿主的旧 wire 覆盖已接受 UI 属性。
+固定根的查询可按选中的字段、kind 或页投影当前 Widget。GUI 识别的字段与边记录按真实旧值
+局部更新，无法完整解释的变更从正式租约刷新。完整快照、宽查询、导出或运行冻结可能遍历
+全部作者数据。测试可用 `UiAuthorWorkCapture` 和显式同线程统计分别观察热准备、冷开、完整
+编解码与物化次数。实现入口见[当前根](src/owning_working.rs)、[读投影](src/current_query.rs)
+和[项目适配器](src/project_adapter.rs)。
 
 ## 复制、身份与验收
 
@@ -252,9 +149,8 @@ revision 映射明确拒绝，不降级为浮动版本。
 
 ```bash
 python3 scripts/check_environment.py
-cargo test --locked -p ui_editor
-cargo test --locked -p ui_editor --all-targets --no-fail-fast --features memory-first-authoring
-cargo check --locked -p ui_editor --target wasm32-unknown-unknown
+cargo test --locked -p ui_editor --all-targets --no-fail-fast --features memory-first-authoring,all-widgets
+cargo check --locked -p ui_editor --target wasm32-unknown-unknown --features memory-first-authoring,all-widgets
 ```
 
 运行预览接入见 [UI Frontend](../../frontend/ui/README.md)，统一编辑入口见
@@ -310,32 +206,5 @@ Slot 数据归 [cell_ui](../../ui/README.md)；本包以重导出和具体资源
 [Plot阶段记录](../../docs/development/plot-implementation-progress.md)。它只在example/dev依赖中
 读取真实builtin合同目录，生产作者模块不依赖或执行Player。
 
-### Plot 课件的蓝图历史
-
-含 `plot_curves` 的 UI 也可对蓝图节点位置使用会话 typed delta；不涉及折叠组的自动排版、
-对齐、等距分布复用同一 `nodes_move` 历史表示，避免每次移动重复记录课件附件全文。
-Plot 的数值签名、变量默认值、Enabled、Library/context 与其它未证明字段仍走完整 owning
-Adapter 校验，不会因几何或 literal 编辑优化而放宽绑定合同。当前 typed 路径仅放行 Title 与冷索引确认
-模板及端口固定的 Float/Integer literal 值；它们使用严格
-`cell.ui.plot-safe-blueprint-effect.v1` owning wrapper，不进行格式 capability 握手。
-当前 unwrapped 几何 delta 只表示 moves，scalar 历史必须使用完整 wrapper。
-该分类检查整个 owning UI 的 `plot_curves` 是否为空；并不按单个图、节点或调用依赖闭包
-给予豁免。因此同一 UI 的普通事件图 Enabled 也会完整回退；同项目的独立 `.bp` 不受此
-UI 宿主门限制。不能把回退分类调用次数当作作者 Command 接受次数，接受以原 CID/cursor 为准。
-wrapper 完整配对 owner/target、严格字段、精确旧值和原 scalar 预算，由既有 Blueprint reducer
-执行；没有复制另一套图规则。literal 改变当前函数正文和求值结果，必须更新来源及运行缓存；
-只有声明/绑定 ABI 投影可复用，不能按 geometry-only 保留 evaluator。保存、重开和恢复沿用 ProjectSession 同一权威；
-冷开后的历史 delta 也必须满足该几何限制。
-
-## P2.1a 完整 ID membership
-
-`UiOwningWorking` 的节点和名称表复用 `blueprint_definition::author_collections`。
-冷开为每个 UiNodeId 建立 membership 基线标记，直接借用同一冷节点，不再深复制整张节点表；
-已改节点保留共享 Arc payload。只有 live 基线标记可以解析冷节点，退役标记不得退回旧正文。
-`UiWorkingLayout::node/nodes` 继续借用当前 root，节点编码保持 ID 顺序，父节点 ChildLink
-业务顺序、Slot、Inline/Shared 与 canonical codec 不变。旧租约和旧 root 不随新字段变化。
-
-`collection_edit_stats` 只返回最近 UI 属性 transition 的实际路径分支/entry 工作，
-`node_count` 不遍历正文；它们不推算字节或未标记的 embedded 工作。当前只接入既有 P1
-属性路径，未启用新结构命令、tombstone 持久化、正式容量或 Preview 优化。结构 delta 的
-能力门、预算与消费者迁移继续在 P2.1b/P2.2 独立完成。
+完整课件的通用 Reference 命令重建、独立进程恢复、Native 和浏览器验收按
+[阶段验证记录](../../docs/development/parabola-command-rebuild-validation.md)分别登记。

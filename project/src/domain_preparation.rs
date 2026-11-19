@@ -1,14 +1,15 @@
 //! 有界同步领域阶段：原 Budget escrow 保峰值，成功只消耗实际已验证输入投影。
 use crate::reference_format::{Budget, BudgetAllowance};
 use crate::{
-    ProjectCommandError, ProjectDomainAdapter, ProjectDomainPreparationBudget,
-    ProjectDomainPreparationMetrics,
+    ProjectCommandError, ProjectDomainAdapter, ProjectDomainFullImageOpenKind,
+    ProjectDomainFullImageOpening, ProjectDomainPersistenceDescriptor,
+    ProjectDomainPreparationBudget, ProjectDomainPreparationMetrics,
 };
 
 #[path = "transition_budget.rs"]
 pub(crate) mod transition_budget;
 
-struct Sink<'a>(&'a mut Budget);
+pub(crate) struct Sink<'a>(pub(crate) &'a mut Budget);
 impl ProjectDomainPreparationBudget for Sink<'_> {
     fn reserve(&mut self, work: u64, stage: u64, resident: u64) -> Result<(), ProjectCommandError> {
         self.0.work(work)?;
@@ -30,6 +31,96 @@ pub(crate) fn canonical_upper(
     prepare_environment(adapter, budget)?;
     adapter.canonical_document_size_upper_bound(source, &mut Sink(budget))
 }
+/// Each numeric quote belongs to one operation on the original Hot profile,
+/// including when it is replayed against the larger cumulative Cold pool.
+pub(crate) fn with_quote<T>(
+    b: &mut Budget,
+    work: u64,
+    scratch: u64,
+    visit: impl FnOnce() -> Result<T, ProjectCommandError>,
+) -> Result<Result<T, ProjectCommandError>, ProjectCommandError> {
+    if work > Budget::HOT_WORK_UNITS
+        || scratch > Budget::HOT_STAGED_BYTES
+        || scratch > Budget::HOT_RESIDENT_BYTES
+    {
+        return Err(crate::reference_format::budget(
+            "domain quote exceeds Hot profile",
+        ));
+    }
+    if scratch == 0 {
+        b.work(work)?;
+        return Ok(visit());
+    }
+    // The outer Result preserves admission failures even in optional reuse
+    // lanes which legitimately decline a domain quote. Only a number survives
+    // the callback. A failed attempt burns the whole scratch reservation.
+    b.with_escrow(
+        BudgetAllowance {
+            work,
+            stage: scratch,
+            resident: scratch,
+            ..Default::default()
+        },
+        |scope| {
+            let result = visit();
+            charge(
+                scope,
+                work,
+                scratch,
+                if result.is_err() { scratch } else { 0 },
+            )?;
+            Ok(result)
+        },
+    )
+}
+
+struct QuoteSink<'a> {
+    scope: &'a mut Budget,
+    scratch: u64,
+}
+
+impl ProjectDomainPreparationBudget for QuoteSink<'_> {
+    fn reserve(&mut self, work: u64, stage: u64, resident: u64) -> Result<(), ProjectCommandError> {
+        let scratch = checked_sum(&[self.scratch, resident])?;
+        if scratch > self.scope.remaining_allowance().resident {
+            return Err(crate::reference_format::budget(
+                "domain quote resident scratch",
+            ));
+        }
+        self.scope.work(work)?;
+        self.scope.stage(stage)?;
+        self.scratch = scratch;
+        Ok(())
+    }
+}
+
+/// A bounded quote may reserve its actual record visits as their shape becomes
+/// known. Only the current original job's available allowance is borrowed.
+/// Work and Stage are consumed immediately, and declared scratch is held until
+/// the numeric result settles. Errors keep the already reserved scratch.
+pub(crate) fn with_quote_budget<T>(
+    b: &mut Budget,
+    visit: impl FnOnce(&mut dyn ProjectDomainPreparationBudget) -> Result<T, ProjectCommandError>,
+) -> Result<T, ProjectCommandError> {
+    let remaining = b.remaining_allowance();
+    b.with_escrow(
+        BudgetAllowance {
+            work: remaining.work.min(Budget::HOT_WORK_UNITS),
+            stage: remaining.stage.min(Budget::HOT_STAGED_BYTES),
+            resident: remaining.resident.min(Budget::HOT_RESIDENT_BYTES),
+            ..Default::default()
+        },
+        |scope| {
+            let mut sink = QuoteSink { scope, scratch: 0 };
+            let result = visit(&mut sink);
+            if result.is_err() {
+                sink.scope.resident(sink.scratch)?;
+            }
+            result
+        },
+    )
+}
+
 pub(crate) fn checked_sum(values: &[u64]) -> Result<u64, ProjectCommandError> {
     values.iter().try_fold(0u64, |a, v| {
         a.checked_add(*v)
@@ -88,6 +179,20 @@ pub(crate) fn with_open_budget<T, B: AsRef<[u8]>>(
     ) -> Result<(T, Option<ProjectDomainPreparationMetrics>), ProjectCommandError>,
 ) -> Result<T, ProjectCommandError> {
     prepare_environment(adapter, b)?;
+    with_prepared_open_budget(adapter, asset, bytes, b, run)
+}
+
+fn with_prepared_open_budget<T, B: AsRef<[u8]>>(
+    adapter: &dyn ProjectDomainAdapter,
+    asset: db::AssetId,
+    bytes: B,
+    b: &mut Budget,
+    run: impl FnOnce(
+        &mut Budget,
+        B,
+        bool,
+    ) -> Result<(T, Option<ProjectDomainPreparationMetrics>), ProjectCommandError>,
+) -> Result<T, ProjectCommandError> {
     let conservative = adapter.conservative_working_state_open_budget();
     let upper = adapter.working_state_open_upper_bound(asset, bytes.as_ref(), &mut Sink(b))?;
     let Some(upper) = upper else {
@@ -158,6 +263,115 @@ pub(crate) fn with_open_budget<T, B: AsRef<[u8]>>(
     )
 }
 
+/// Fresh Full images may combine the domain passes. The legacy path uses the
+/// same environment setup, quote, callbacks and settlement as before.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn with_full_image_open_budget<T>(
+    adapter: &dyn ProjectDomainAdapter,
+    asset: db::AssetId,
+    bytes: Vec<u8>,
+    kind: ProjectDomainFullImageOpenKind,
+    profile: ProjectDomainPersistenceDescriptor,
+    b: &mut Budget,
+    finish: impl FnOnce(
+        &mut Budget,
+        Vec<u8>,
+        ProjectDomainFullImageOpening,
+    ) -> Result<T, ProjectCommandError>,
+    legacy: impl FnOnce(
+        &mut Budget,
+        Vec<u8>,
+        bool,
+    )
+        -> Result<(T, Option<ProjectDomainPreparationMetrics>), ProjectCommandError>,
+) -> Result<T, ProjectCommandError> {
+    use crate::reference_format as refs;
+    prepare_environment(adapter, b)?;
+    let Some(upper) = adapter.full_image_open_upper_bound(asset, &bytes, kind, &mut Sink(b))?
+    else {
+        return with_prepared_open_budget(adapter, asset, bytes, b, legacy);
+    };
+    let input = bytes.len() as u64;
+    refs::require(
+        adapter.persistence_descriptor() == Some(profile)
+            && input > 0
+            && input <= profile.max_body_bytes
+            && profile.max_body_bytes <= refs::Role::RawBody.cap(),
+        "combined Full input bound",
+    )?;
+    // Exact already reserved the raw logical length before reading. Current's
+    // raw bytes were staged by the reader but have not been charged as retained.
+    let raw_resident = match kind {
+        ProjectDomainFullImageOpenKind::Current => bytes.capacity() as u64,
+        ProjectDomainFullImageOpenKind::Exact => bytes.capacity() as u64 - input,
+    };
+    b.resident(raw_resident)?;
+    let mut reservation = b
+        .take_allowance(
+            0,
+            0,
+            upper.work_units,
+            upper.staged_bytes,
+            upper.resident_bytes,
+        )
+        .map_err(|mut error| {
+            error.message.insert_str(0, "synchronous domain escrow: ");
+            error
+        })?;
+    let result = (|| {
+        let opening = adapter.open_full_image(asset, &bytes, kind)?;
+        let root = opening.working_state.as_ref();
+        let root_upper = root.encoded_size_upper_bound() as u64;
+        let canonical_upper = match kind {
+            ProjectDomainFullImageOpenKind::Current => profile.max_body_bytes,
+            ProjectDomainFullImageOpenKind::Exact => input.max(root_upper),
+        };
+        let len = opening.canonical.len() as u64;
+        let capacity = opening.canonical.capacity() as u64;
+        let capacity_upper = checked_sum(&[checked_mul(canonical_upper, 2)?, 128])?;
+        refs::require(
+            adapter.persistence_descriptor() == Some(profile)
+                && root.schema() == profile.working_schema
+                && canonical_upper <= profile.max_body_bytes
+                && len > 0
+                && len <= canonical_upper,
+            "combined Full current codec/root/canonical bound",
+        )?;
+        if capacity > capacity_upper
+            || capacity > upper.staged_bytes
+            || capacity > upper.resident_bytes
+        {
+            return Err(refs::budget("combined Full canonical returned capacity"));
+        }
+        let retained = adapter
+            .full_image_open_retained_root_upper_bound(asset, kind, root)
+            .filter(|bytes| *bytes > 0)
+            .and_then(|bytes| bytes.checked_add(capacity))
+            .filter(|total| *total <= upper.resident_bytes)
+            .unwrap_or(upper.resident_bytes);
+        charge(
+            &mut reservation,
+            upper.work_units,
+            upper.staged_bytes,
+            retained,
+        )?;
+        let output = finish(b, bytes, opening)?;
+        // Core's independent output checks use the same pre-existing allowance
+        // while the opener's full peak remains locked. Move only unspent
+        // resident allowance from that same job once those checks succeed.
+        let unused = reservation.remaining_allowance().resident;
+        if unused != 0 {
+            let resident = checked_sum(&[b.remaining_allowance().resident, unused])?;
+            b.fund_from(&mut reservation, 0, 0, 0, 0, resident)?;
+        }
+        Ok(output)
+    })();
+    if result.is_err() {
+        burn_remaining(&mut reservation)?;
+    }
+    result
+}
+
 /// 同一Images/state内完整Full身份已匹配后，重核显式retained-opener合同。
 /// 这里只省确实未再构造/保留的owning root；原scanner及临时峰值额度均保留。
 #[allow(clippy::too_many_arguments)]
@@ -172,6 +386,12 @@ pub(crate) fn validate_retained_open(
     prepare_environment(adapter, b)?;
     if !adapter.supports_retained_working_state_open() {
         return Ok(false);
+    }
+    let conservative = adapter.uses_conservative_retained_open_settlement();
+    if conservative && !adapter.conservative_working_state_open_budget() {
+        return Err(crate::reference_format::invalid(
+            "conservative retained settlement requires conservative opening",
+        ));
     }
     let Some(metrics) = retained.preparation_metrics() else {
         return Ok(false);
@@ -212,7 +432,11 @@ pub(crate) fn validate_retained_open(
                     && retained.schema() == profile.working_schema
                     && input <= profile.max_body_bytes
                     && retained.encoded_size_upper_bound() as u64 <= profile.max_body_bytes
-                    && retained.preparation_metrics() == Some(metrics),
+                    && retained.preparation_metrics() == Some(metrics)
+                    && (!conservative
+                        || (adapter.supports_retained_working_state_open()
+                            && adapter.conservative_working_state_open_budget()
+                            && adapter.uses_conservative_retained_open_settlement())),
                 "retained opening current profile/root changed during validation",
             )?;
             crate::reference_format::require(
@@ -223,20 +447,28 @@ pub(crate) fn validate_retained_open(
                     && metrics.snapshot_rows > 0,
                 "retained opening complete current canonical report differs",
             )?;
-            // 没有新费用证明时保守沿原work/stage结算；显式Some只消费已闭合的
-            // 同次实际临时投影。两条路径都不重复收取没有新增的owning root留存。
-            let original_work = checked_sum(&[
-                checked_mul(input, 8)?,
-                checked_mul(metrics.snapshot_bytes, 8)?,
-                checked_mul(metrics.static_schema_bytes, 4)?,
-                checked_mul(metrics.style_work_units, 8)?,
-            ])?;
-            let original_stage = checked_sum(&[
-                checked_mul(input, 16)?,
-                checked_mul(metrics.snapshot_bytes, 4)?,
-                checked_mul(metrics.static_schema_bytes, 4)?,
-                checked_mul(metrics.style_staged_bytes, 8)?,
-            ])?;
+            // A source-priced conservative opener may never construct a rich
+            // query projection. Its complete prepaid peak, not the size of an
+            // unconstructed projection, is its success fee. This choice only
+            // applies to the explicit zero-new-retention contract above.
+            let (original_work, original_stage) = if conservative {
+                (upper.work_units, upper.staged_bytes)
+            } else {
+                (
+                    checked_sum(&[
+                        checked_mul(input, 8)?,
+                        checked_mul(metrics.snapshot_bytes, 8)?,
+                        checked_mul(metrics.static_schema_bytes, 4)?,
+                        checked_mul(metrics.style_work_units, 8)?,
+                    ])?,
+                    checked_sum(&[
+                        checked_mul(input, 16)?,
+                        checked_mul(metrics.snapshot_bytes, 4)?,
+                        checked_mul(metrics.static_schema_bytes, 4)?,
+                        checked_mul(metrics.style_staged_bytes, 8)?,
+                    ])?,
+                )
+            };
             let (work, stage) = if let Some(usage) = report.usage {
                 crate::reference_format::require(
                     usage.work_units > 0
@@ -305,6 +537,51 @@ pub(crate) fn open_canonical_root(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "retained_open_budget_tests.rs"]
 mod retained_open_budget_tests;
+
+#[cfg(test)]
+mod quote_budget_tests {
+    use super::*;
+
+    #[test]
+    fn bounded_quote_charges_visits_and_keeps_only_failed_scratch() {
+        for reject in [false, true] {
+            let mut b = Budget::cold();
+            let before = b.remaining_allowance();
+            let result = with_quote_budget(&mut b, |budget| {
+                budget.reserve(3, 5, 7)?;
+                budget.reserve(11, 13, 17)?;
+                if reject {
+                    return Err(crate::reference_format::invalid("quote rejected"));
+                }
+                Ok(())
+            });
+            assert_eq!(result.is_err(), reject);
+            let after = b.remaining_allowance();
+            assert_eq!(before.work - after.work, 14);
+            assert_eq!(before.stage - after.stage, 18);
+            assert_eq!(
+                before.resident - after.resident,
+                if reject { 24 } else { 0 }
+            );
+        }
+    }
+
+    #[test]
+    fn bounded_quote_cannot_use_cold_budget_above_the_original_hot_axes() {
+        for [work, stage, resident] in [
+            [Budget::HOT_WORK_UNITS + 1, 0, 0],
+            [0, Budget::HOT_STAGED_BYTES + 1, 0],
+            [0, 0, Budget::HOT_RESIDENT_BYTES + 1],
+        ] {
+            assert!(
+                with_quote_budget(&mut Budget::cold(), |budget| {
+                    budget.reserve(work, stage, resident)
+                })
+                .is_err()
+            );
+        }
+    }
+}
 
 #[cfg(test)]
 mod conservative_open_budget_tests {

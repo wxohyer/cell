@@ -316,6 +316,35 @@ impl CurrentMembers {
         ])?;
         Ok(current)
     }
+    pub(super) fn add_empty_graph(&mut self, id: GraphId) -> Result<(), ProjectCommandError> {
+        if self.comments.get(&id).is_some() {
+            return Err(invalid("graph metadata already exists"));
+        }
+        self.fixed_presentation_text = self
+            .fixed_presentation_text
+            .inserted(
+                id,
+                GraphAuxMetrics {
+                    fixed_text: 0,
+                    group_pins: 0,
+                },
+            )
+            .0;
+        self.empty_group_pins = self.empty_group_pins.inserted(id, Default::default()).0;
+        self.comments = self.comments.inserted(id, Default::default()).0;
+        self.group_pins = self.group_pins.inserted(id, Default::default()).0;
+        self.retained_native = node_budget::sum(&[
+            self.retained_native,
+            node_budget::map::<GraphId, EmptyRows>(1)?,
+            node_budget::map::<GraphId, GraphAuxMetrics>(1)?,
+            node_budget::map::<GraphId, Comments>(1)?,
+            node_budget::map::<GraphId, GroupPins>(1)?,
+        ])?;
+        Ok(())
+    }
+    pub(super) fn set_main_event_graph(&mut self, id: Option<GraphId>) {
+        self.main_event_graph = id;
+    }
     pub(super) fn fixed_presentation_text(&self, graph: GraphId) -> u64 {
         self.fixed_presentation_text
             .get(&graph)
@@ -652,6 +681,11 @@ impl CurrentMembers {
     ) -> Option<&EventHandlerDeclaration> {
         self.handlers.get(&id)
     }
+    pub(super) fn event_members(
+        &self,
+    ) -> &ordered_members::OrderedMembers<EventId, EventDeclaration> {
+        &self.events
+    }
     pub(super) fn handler_members(
         &self,
     ) -> &ordered_members::OrderedMembers<HandlerId, EventHandlerDeclaration> {
@@ -795,44 +829,63 @@ impl CurrentMembers {
         before: &CommentBox,
         after: &CommentBox,
     ) -> Result<(Self, CollectionEditStats), ProjectCommandError> {
+        self.edit_comment(graph, id, Some(before), Some(after))
+    }
+    pub(super) fn edit_comment(
+        &self,
+        graph: GraphId,
+        id: PresentationId,
+        before: Option<&CommentBox>,
+        after: Option<&CommentBox>,
+    ) -> Result<(Self, CollectionEditStats), ProjectCommandError> {
         let rows = self.comments(graph);
-        if before.id != id
-            || after.id != id
-            || rows.get(&id).is_none_or(|v| !exact_json_eq(v, before))
+        if before.into_iter().chain(after).any(|v| v.id != id)
+            || !exact_json_eq(&rows.get(&id), &before)
         {
             return Err(invalid("current exact comment differs"));
         }
-        let old_metric = self
-            .comment_metrics(graph, id)
-            .ok_or_else(|| invalid("current comment metric missing"))?;
-        let new_metric = RowMetrics::measured(after, true, after.members.len())?;
-        let (rows, a) = rows.inserted(id, after.clone());
+        let old = self.comment_metrics(graph, id).map_or(0, |v| v.native);
+        let metric = after
+            .map(|v| RowMetrics::measured(v, true, v.members.len()))
+            .transpose()?;
+        let old_table = node_budget::map::<PresentationId, CommentBox>(rows.len())?;
+        let (rows, a) = match after {
+            Some(v) => rows.inserted(id, v.clone()),
+            None => rows.removed(&id),
+        };
+        let new_table = node_budget::map::<PresentationId, CommentBox>(rows.len())?;
         let (root, b) = self.comments.inserted(graph, rows);
-        let (references, c) = self.references.replace_node_row(
+        let (refs, c) = self.references.replace_node_row(
             graph,
             node_indexes::AttachmentRef::Comment(id),
-            &before.members,
-            &after.members,
+            before.map_or(&[][..], |v| v.members.as_slice()),
+            after.map_or(&[][..], |v| v.members.as_slice()),
         )?;
         let mut next = self.clone();
         next.comments = root;
-        next.retained_native = next
-            .retained_native
-            .checked_sub(old_metric.native)
-            .and_then(|n| n.checked_add(new_metric.native))
-            .ok_or_else(|| invalid("comment native overflow"))?;
-        next.replace_references(references)?;
-        let d = next.replace_fixed_text(graph, before.title.len(), after.title.len())?;
-        let (next, e) = next.replace_metric(AuxKey::Comment(graph, id), Some(new_metric))?;
-        let work = a
-            .checked_add(b)
-            .and_then(|w| w.checked_add(c))
-            .and_then(|w| w.checked_add(d))
-            .and_then(|w| w.checked_add(e))
-            .map_err(|_| invalid("comment update work overflow"))?;
-        Ok((next, work))
+        next.retained_native = node_budget::sum(&[
+            next.retained_native
+                .checked_sub(old)
+                .and_then(|n| n.checked_sub(old_table))
+                .ok_or_else(|| invalid("comment native underflow"))?,
+            new_table,
+            metric.map_or(0, |v| v.native),
+        ])?;
+        next.replace_references(refs)?;
+        let d = next.replace_fixed_text(
+            graph,
+            before.map_or(0, |v| v.title.len()),
+            after.map_or(0, |v| v.title.len()),
+        )?;
+        let (next, e) = next.replace_metric(AuxKey::Comment(graph, id), metric)?;
+        Ok((
+            next,
+            [a, b, c, d, e]
+                .into_iter()
+                .try_fold(CollectionEditStats::default(), |s, t| s.checked_add(t))
+                .map_err(|_| invalid("comment path count overflow"))?,
+        ))
     }
-    /// Caller proves the exact owning Working.groups row before this metadata update.
     pub(super) fn replace_group_metadata(
         &self,
         graph: GraphId,
@@ -879,6 +932,180 @@ impl CurrentMembers {
                 .and_then(|w| w.checked_add(d))
                 .map_err(|_| invalid("group metadata update work overflow"))?,
         ))
+    }
+    /// Install the sources used by event/parameter lookups without visiting
+    /// unrelated declarations. Retired events keep their own payload metric.
+    pub(super) fn edit_event(
+        &mut self,
+        id: EventId,
+        before: Option<&EventDeclaration>,
+        after: Option<&EventDeclaration>,
+        previous: Option<EventId>,
+        next: Option<EventId>,
+    ) -> Result<(), ProjectCommandError> {
+        let known = self.events.known(&id).is_some();
+        let old_parameter_native = self.parameter_index_native()?;
+        for (row, add) in [(before, false), (after, true)] {
+            let Some(row) = row else { continue };
+            if row.id != id {
+                return Err(invalid("event row identity differs"));
+            }
+            let metric = RowMetrics::measured(&row.parameters, true, row.parameters.len())?;
+            for p in &row.parameters {
+                let old = self
+                    .parameter_sources
+                    .get(&p.id)
+                    .cloned()
+                    .unwrap_or_default();
+                if old.events.get(&id).is_some() == add {
+                    return Err(invalid("event parameter source differs"));
+                }
+                let events = if add {
+                    old.events.inserted(id, ()).0
+                } else {
+                    old.events.removed(&id).0
+                };
+                let adjust = |value: u64, n: u64| {
+                    if add {
+                        value.checked_add(n)
+                    } else {
+                        value.checked_sub(n)
+                    }
+                };
+                let summary = SourceLookupSummary {
+                    sources: adjust(old.summary.sources, 1)
+                        .ok_or_else(|| invalid("event source count differs"))?,
+                    parameters: adjust(old.summary.parameters, metric.entries)
+                        .ok_or_else(|| invalid("event parameter count differs"))?,
+                    comparison_bytes: adjust(old.summary.comparison_bytes, metric.compact)
+                        .ok_or_else(|| invalid("event parameter bytes differ"))?,
+                    ..old.summary
+                };
+                self.parameter_sources_nested_native = self
+                    .parameter_sources_nested_native
+                    .checked_sub(node_budget::map::<EventId, ()>(old.events.len())?)
+                    .and_then(|n| {
+                        n.checked_add(node_budget::map::<EventId, ()>(events.len()).ok()?)
+                    })
+                    .ok_or_else(|| invalid("parameter source allocation differs"))?;
+                self.parameter_sources = if events.is_empty() {
+                    self.parameter_sources.removed(&p.id).0
+                } else {
+                    self.parameter_sources
+                        .inserted(p.id, DeclaredParameterSources { events, summary })
+                        .0
+                };
+            }
+            if add {
+                self.max_parameter_metrics = self.max_parameter_metrics.cover(metric);
+                self.parameter_metrics = self.parameter_metrics.inserted(id, metric).0;
+            } else {
+                self.parameter_metrics = self.parameter_metrics.removed(&id).0;
+            }
+        }
+        self.retained_native = self
+            .retained_native
+            .checked_sub(old_parameter_native)
+            .and_then(|n| n.checked_add(self.parameter_index_native().ok()?))
+            .ok_or_else(|| invalid("event parameter native overflow"))?;
+        let old_metric = self.event_metrics(id);
+        let old_entry = before.and_then(|v| v.entry);
+        let new_entry = after.and_then(|v| v.entry);
+        if old_entry != new_entry {
+            let graph = self
+                .main_event_graph
+                .ok_or_else(|| invalid("event entry has no current main graph"))?;
+            let (refs, _) = self.references.replace_node_row(
+                graph,
+                node_indexes::AttachmentRef::EventEntry(id),
+                old_entry.as_slice(),
+                new_entry.as_slice(),
+            )?;
+            self.replace_references(refs)?;
+        }
+        self.events = match (before, after) {
+            (None, Some(row)) => self.events.insert_between(
+                id,
+                Arc::new(row.clone()),
+                previous,
+                next,
+                MemberBudget::UNRESTRICTED,
+            ),
+            (Some(row), None) => self
+                .events
+                .retire_exact(&id, row, MemberBudget::UNRESTRICTED),
+            (Some(a), Some(b)) => {
+                self.events
+                    .replace_exact(&id, a, Arc::new(b.clone()), MemberBudget::UNRESTRICTED)
+            }
+            (None, None) => return Err(invalid("empty event edit")),
+        }
+        .map_err(|_| invalid("event source or order differs"))?
+        .0;
+        if let Some(row) = after {
+            let metric = RowMetrics::measured(row, true, row.parameters.len())?;
+            let native = self
+                .retained_native
+                .checked_sub(old_metric.map_or(0, |m| m.native))
+                .ok_or_else(|| invalid("event retained allocation differs"))?;
+            self.retained_native = node_budget::sum(&[
+                native,
+                metric.native,
+                node_budget::map::<EventId, ordered_members::Slot<EventId, EventDeclaration>>(
+                    usize::from(!known),
+                )?,
+            ])?;
+            *self = self.replace_metric(AuxKey::Event(id), Some(metric))?.0;
+        }
+        Ok(())
+    }
+    pub(super) fn edit_handler(
+        &mut self,
+        id: HandlerId,
+        before: Option<&EventHandlerDeclaration>,
+        after: Option<&EventHandlerDeclaration>,
+        previous: Option<HandlerId>,
+        next: Option<HandlerId>,
+    ) -> Result<(), ProjectCommandError> {
+        if let (Some(a), Some(b)) = (before, after) {
+            if a.id != id || b.id != id {
+                return Err(invalid("handler source identity differs"));
+            }
+            let old_metric = self
+                .handler_metrics(id)
+                .ok_or_else(|| invalid("handler source metric absent"))?;
+            self.handlers = self
+                .handlers
+                .replace_exact(&id, a, Arc::new(b.clone()), MemberBudget::UNRESTRICTED)
+                .map_err(|_| invalid("handler exact replacement differs"))?
+                .0;
+            for (row, add) in [(a, false), (b, true)] {
+                let entry = Some(row.entry);
+                let (old, new) = if add { (None, entry) } else { (entry, None) };
+                let (refs, _) = self.references.replace_node_row(
+                    row.graph,
+                    node_indexes::AttachmentRef::Handler(id),
+                    old.as_slice(),
+                    new.as_slice(),
+                )?;
+                self.replace_references(refs)?;
+                *self = self.change_graph_event_source(row.graph, row.event, add)?.0;
+            }
+            let metric = RowMetrics::measured(b, true, 1)?;
+            self.retained_native = self
+                .retained_native
+                .checked_sub(old_metric.native)
+                .and_then(|n| n.checked_add(metric.native))
+                .ok_or_else(|| invalid("handler replacement native overflow"))?;
+            *self = self.replace_metric(AuxKey::Handler(id), Some(metric))?.0;
+        } else if let Some(row) = before {
+            *self = self.retire_handler(id, row)?.0;
+        } else if let Some(row) = after {
+            *self = self.restore_handler(id, row, previous, next)?.0;
+        } else {
+            return Err(invalid("empty handler edit"));
+        }
+        Ok(())
     }
     pub(super) fn replace_event(
         &self,
@@ -1134,10 +1361,15 @@ impl CurrentMembers {
                 .ok_or_else(|| invalid("delete empty index edits overflow"))?,
             0,
         ))?;
-        append(self.events.deletion_mutation_upper(0, 0, n.events))?;
+        append(
+            self.events
+                .deletion_mutation_upper(0, 0, n.events)
+                .map_err(|_| invalid("event path upper overflow")),
+        )?;
         append(
             self.handlers
-                .deletion_mutation_upper(n.handlers_retire, n.handlers_restore, 0),
+                .deletion_mutation_upper(n.handlers_retire, n.handlers_restore, 0)
+                .map_err(|_| invalid("handler path upper overflow")),
         )?;
         // Removing the last handler removes its graph counter; otherwise it
         // replaces it. A restored counter can be absent or already live.
@@ -1151,6 +1383,23 @@ impl CurrentMembers {
         ))?;
         append(self.references.delete_mutation_paths_upper(n))?;
         Ok(result)
+    }
+    pub(super) fn event_handler_metric_paths_after_growth(
+        &self,
+        puts: usize,
+        prior: usize,
+    ) -> Result<u64, ProjectCommandError> {
+        let heights = |height: usize, len: usize| {
+            height
+                .checked_add(prior)
+                .zip(len.checked_add(prior))
+                .ok_or_else(|| invalid("declaration auxiliary metric extent overflow"))
+        };
+        let (height, len) = heights(self.metrics.height(), self.metrics.len())?;
+        Ok(
+            wire_state::map_operations_at::<AuxKey, RowMetrics>(height, len, puts, 0, 0)?
+                .retained_shallow_bytes,
+        )
     }
     pub(super) fn events(&self) -> impl Clone + ExactSizeIterator<Item = &EventDeclaration> {
         self.events.iter().map(|(_, v)| v)
@@ -1193,7 +1442,11 @@ impl CurrentMembers {
             .map(|(id, p)| (*id, p.clone()))
             .collect();
     }
+    pub(super) fn main_event_graph(&self) -> Option<GraphId> {
+        self.main_event_graph
+    }
     pub(super) fn install(&self, definition: &mut BlueprintDefinition) {
+        definition.main_event_graph = self.main_event_graph;
         definition.events = self.events().cloned().collect();
         definition.handlers = self.handlers().cloned().collect();
         for graph in &mut definition.graphs {
@@ -1201,7 +1454,8 @@ impl CurrentMembers {
         }
     }
     pub(super) fn exact_original(&self, definition: &BlueprintDefinition) -> bool {
-        self.events().eq(definition.events.iter())
+        self.main_event_graph == definition.main_event_graph
+            && self.events().eq(definition.events.iter())
             && self.handlers().eq(definition.handlers.iter())
             && definition.graphs.iter().all(|g| {
                 let comments = self.comments(g.id);
@@ -1274,4 +1528,151 @@ pub(super) fn opening_upper(
         .checked_mul(3 * (height + 6))
         .ok_or_else(|| invalid("current root COW construction upper"))?;
     Ok((resident, paths))
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct OpeningRows {
+    pub graphs: u64,
+    pub nodes: u64,
+    pub variables: u64,
+    pub interfaces: u64,
+    pub events: u64,
+    pub handlers: u64,
+    pub parameters: u64,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct OpeningPresentation {
+    pub comments: u64,
+    pub comment_members: u64,
+    pub groups: u64,
+    pub group_members: u64,
+    pub pin_rows: u64,
+    pub exposed_pins: u64,
+}
+
+/// The Cold builders insert into initially empty persistent maps. For a
+/// collection of nested maps, using their combined insertion count for one
+/// tree also bounds every individual tree's height. Owned row buffers and
+/// text are covered by the separately prepaid resident/payload term.
+pub(super) fn opening_path_stage(
+    rows: OpeningRows,
+    presentation: OpeningPresentation,
+) -> Result<u64, ProjectCommandError> {
+    fn paths<K, V>(inserts: u64, replaces: u64) -> Result<u64, ProjectCommandError> {
+        let width = |_| invalid("cold current index count width");
+        Ok(PersistentAuthorMap::<K, V>::operations_at_upper(
+            0,
+            0,
+            usize::try_from(inserts).map_err(width)?,
+            usize::try_from(replaces).map_err(width)?,
+            0,
+        )
+        .map_err(|_| invalid("cold current index paths overflow"))?
+        .staged_shallow_bytes)
+    }
+    fn inserts<K, V>(count: u64) -> Result<u64, ProjectCommandError> {
+        paths::<K, V>(count, 0)
+    }
+    fn owners<T>(count: u64) -> Result<u64, ProjectCommandError> {
+        count
+            .checked_mul(node_budget::caller_arc_shallow::<T>()?)
+            .ok_or_else(|| invalid("cold current row owners overflow"))
+    }
+    fn ring<K, V>(count: u64) -> Result<u64, ProjectCommandError> {
+        // append_new creates a new slot and rewrites the earlier tail.
+        node_budget::sum(&[
+            paths::<K, ordered_members::Slot<K, V>>(count, count.saturating_sub(1))?,
+            owners::<V>(count)?,
+        ])
+    }
+    type GroupRows = PersistentAuthorMap<PresentationId, CollapsedGroup>;
+    type NodeRefs = PersistentAuthorMap<node_indexes::AttachmentRef, ()>;
+    type GroupPinRefs = PersistentAuthorMap<PresentationId, ()>;
+    let aux_rows = node_budget::sum(&[
+        rows.events,
+        rows.handlers,
+        presentation.comments,
+        presentation.groups,
+        presentation.pin_rows,
+    ])?;
+    let node_refs = node_budget::sum(&[
+        rows.events,
+        rows.handlers,
+        presentation.comment_members,
+        presentation.group_members,
+        presentation.exposed_pins,
+    ])?;
+    // Reference construction uses one forward and one nested insertion for
+    // each actual reference. Every group may have a parent and each Pin row
+    // may be empty. Outer keys may repeat without increasing their height.
+    let reference_iterators =
+        node_budget::sum(&[node_refs, presentation.exposed_pins, presentation.groups])?
+            .checked_mul(size_of::<usize>() as u64)
+            .ok_or_else(|| invalid("cold current reference iterator overflow"))?;
+    node_budget::sum(&[
+        inserts::<GraphId, NodeMembers>(rows.graphs)?,
+        inserts::<GraphId, GroupRows>(rows.graphs)?,
+        inserts::<GraphId, Comments>(rows.graphs)?,
+        inserts::<GraphId, EmptyRows>(rows.graphs)?,
+        inserts::<GraphId, GroupPins>(rows.graphs)?,
+        inserts::<GraphId, GraphAuxMetrics>(rows.graphs)?,
+        ring::<NodeId, NodeImage>(rows.nodes)?,
+        owners::<NodeData>(rows.nodes)?,
+        ring::<VariableId, VariableDeclaration>(rows.variables)?,
+        inserts::<Arc<str>, VariableId>(rows.variables)?,
+        ring::<blueprint_definition::ExportId, InterfaceDeclaration>(rows.interfaces)?,
+        inserts::<Arc<str>, blueprint_definition::ExportId>(rows.interfaces)?,
+        ring::<EventId, EventDeclaration>(rows.events)?,
+        ring::<HandlerId, EventHandlerDeclaration>(rows.handlers)?,
+        inserts::<AuxKey, RowMetrics>(aux_rows)?,
+        inserts::<PresentationId, CommentBox>(presentation.comments)?,
+        inserts::<PresentationId, CollapsedGroup>(presentation.groups)?,
+        inserts::<PresentationId, Vec<GroupPin>>(presentation.pin_rows)?,
+        inserts::<PresentationId, ()>(presentation.pin_rows)?,
+        inserts::<EventId, RowMetrics>(rows.events)?,
+        inserts::<PortId, DeclaredParameterSources>(rows.parameters)?,
+        inserts::<EventId, ()>(rows.parameters)?,
+        inserts::<(GraphId, EventId), u64>(rows.handlers)?,
+        inserts::<NodeKey, NodeRefs>(node_refs)?,
+        inserts::<node_indexes::AttachmentRef, ()>(node_refs)?,
+        inserts::<(GraphId, NodeId, BlueprintPinId), GroupPinRefs>(presentation.exposed_pins)?,
+        inserts::<PresentationId, ()>(presentation.exposed_pins)?,
+        inserts::<(GraphId, PresentationId), GroupPinRefs>(presentation.groups)?,
+        inserts::<PresentationId, ()>(presentation.groups)?,
+        reference_iterators,
+    ])
+}
+
+impl CurrentMembers {
+    pub(super) fn move_group_paths(
+        &self,
+        growth: usize,
+        n: usize,
+    ) -> Result<u64, ProjectCommandError> {
+        fn replaced<K, V>(
+            map: &PersistentAuthorMap<K, V>,
+            growth: usize,
+            n: usize,
+        ) -> Result<u64, ProjectCommandError> {
+            let len = map
+                .len()
+                .checked_add(growth)
+                .ok_or_else(|| invalid("group table size overflow"))?;
+            let height = map
+                .height()
+                .checked_add(growth)
+                .ok_or_else(|| invalid("group table height overflow"))?
+                .min(2 * (usize::BITS - len.max(1).leading_zeros()) as usize + 2);
+            Ok(
+                PersistentAuthorMap::<K, V>::operations_at_upper(height, len, 0, n, 0)
+                    .map_err(|_| invalid("group translation path overflow"))?
+                    .staged_shallow_bytes,
+            )
+        }
+        node_budget::sum(&[
+            replaced(&self.fixed_presentation_text, growth, n)?,
+            replaced(&self.metrics, growth, n)?,
+        ])
+    }
 }

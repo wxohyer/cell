@@ -6,7 +6,7 @@ use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainWorkingState;
 
 fn fixture() -> (UiProjectAdapter, AssetId, LayoutDocument) {
-    let adapter = UiProjectAdapter::new();
+    let adapter = crate::project_adapter::prepared_test_adapter();
     let mut ids = SequenceIdGenerator::new(0x7b4100);
     let asset = ids.generate();
     let mut doc = adapter
@@ -836,7 +836,19 @@ fn typed_and_structural_derived_roots_clear_rule_proof_while_original_arc_stays_
         "ui.widget_reorder",
         BTreeMap::from([("ui.index".parse().unwrap(), SemanticValue::Integer(1))]),
     );
-    let prepared = root.prepare_action(asset, 0, &structural).unwrap().unwrap();
+    let context = cell_project::ProjectDomainPrepareContext::new(
+        ids.generate(),
+        asset,
+        ids.generate(),
+        cell_project::ProjectEditCursor {
+            session: ids.generate(),
+            seq: 0,
+        },
+    );
+    let prepared = root
+        .prepare_action_with_context(asset, 0, &structural, Some(&context))
+        .unwrap()
+        .unwrap();
     let next = root.transition(&prepared.delta, false).unwrap();
     assert!(
         !next

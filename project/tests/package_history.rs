@@ -89,9 +89,7 @@ impl ProjectDomainAdapter for ExactAdapter {
         if request.expected_revision != Some(revision) {
             return Err(invalid("stale fixture author"));
         }
-        let Some(SemanticValue::Text(value)) =
-            request.arguments.get(&"test.document".parse().unwrap())
-        else {
+        let Some(SemanticValue::Text(value)) = request.arguments.get("test.document") else {
             return Err(invalid("missing fixture document"));
         };
         let doc: support::TestDocument = serde_json::from_str(value).map_err(invalid)?;

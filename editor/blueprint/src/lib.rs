@@ -4,6 +4,7 @@
 //! node templates, graph editing and type-safe connections so desktop and Web
 //! front-ends can share exactly the same editor behaviour.
 
+pub mod attachment_working;
 pub mod author_commands;
 pub use blueprint_definition::{DefinitionWorkCapture, DefinitionWorkSnapshot};
 mod codec_work_observation;
@@ -14,16 +15,18 @@ pub use creation_template::BlueprintCreationTemplate;
 pub mod extraction;
 pub mod organization;
 pub use program_adapter::incremental::{
+    BlueprintDefinitionEnvironment, BlueprintDefinitionQueryCost, BlueprintDefinitionRecordChange,
+    BlueprintDefinitionRecordKey, BlueprintDefinitionWitnessShape, EmbeddedBlueprintHost,
+    PreparedDefinitionChange, SequenceLibraryGrowth, open_embedded_blueprint_working_state,
+    validate_definition_record_delta, validate_persisted_blueprint_delta,
+};
+pub use program_adapter::incremental::{
     BlueprintIncrementalTarget, project_incremental_targets, project_working_definition_for,
     working_definition_from_component, working_definition_from_state,
 };
 pub use program_adapter::incremental::{
     BlueprintWorkingDefinition, BlueprintWorkingGraph, project_working_definition,
     project_working_graph,
-};
-pub use program_adapter::incremental::{
-    EmbeddedBlueprintHost, open_embedded_blueprint_working_state,
-    validate_persisted_blueprint_delta,
 };
 pub mod author_signature;
 pub mod behavior;

@@ -8,7 +8,7 @@ fn proof(
     request: &SemanticActionRequest,
     wire: u64,
 ) -> Result<Option<(CommonFieldProof, u64)>, ProjectCommandError> {
-    if state.schema != PROGRAM_SCHEMA || request.dry_run {
+    if !state.indexed_definition() || request.dry_run {
         return Ok(None);
     }
     let Some(contract) = CommonFieldContract::from_request(request)? else {

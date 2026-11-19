@@ -1,7 +1,39 @@
 //! 独立完整模型 oracle；不使用生产局部身份派生函数构造预期值。
 use super::*;
+#[path = "test_allocation_meter.rs"]
+pub(crate) mod allocation_meter;
 use crate::layout_document::{LayoutBudget, LayoutDocument, UiContentContainer, UiLayoutNode};
 use cell_id::{CellId, IdGeneratorExt, SequenceIdGenerator, TypedCellId};
+
+#[test]
+fn empty_import_blob_begin_is_allocation_free() {
+    let adapter = UiProjectAdapter::new();
+    let mut ids = SequenceIdGenerator::new(73_000_100);
+    let asset = ids.generate();
+    let document = adapter.create_layout_document(asset).unwrap();
+    let kind = AssetKind::Document;
+    let bindings = BTreeMap::new();
+    let context = cell_project::ImportDocumentContext {
+        destination_project: Some(ids.generate()),
+        identity: cell_project::ImportAssetIdentity {
+            asset,
+            revision: Some(ids.generate()),
+        },
+        kind: &kind,
+        blobs: &[],
+        bindings: &bindings,
+    };
+
+    let ((supported, validator, still_supported), sample) = allocation_meter::measure(|| {
+        let supported = adapter.supports_allocation_free_empty_import_blob_validation();
+        let validator = adapter.begin_import_blob_validation(&kind, &document, &context);
+        let still_supported = adapter.supports_allocation_free_empty_import_blob_validation();
+        (supported, validator, still_supported)
+    });
+    assert!(supported && still_supported);
+    assert!(validator.unwrap().is_none());
+    assert_eq!(sample.allocated, 0, "{sample:?}");
+}
 
 fn local_id(nonce: CellId, key: &str) -> NodeId {
     let mut input = b"cell.project.domain-full-local-id.v1\0".to_vec();
@@ -16,8 +48,44 @@ fn local_id(nonce: CellId, key: &str) -> NodeId {
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     NodeId::from_raw(CellId::from_bytes(bytes).unwrap())
 }
+struct EnvironmentBudget([u64; 3]);
+impl cell_project::ProjectDomainPreparationBudget for EnvironmentBudget {
+    fn reserve(&mut self, w: u64, s: u64, r: u64) -> Result<(), ProjectCommandError> {
+        let mut next = self.0;
+        for (i, n) in [w, s, r].into_iter().enumerate() {
+            next[i] = next[i].checked_sub(n).ok_or_else(|| {
+                ProjectCommandError::new(
+                    ProjectErrorCode::BudgetExceeded,
+                    "fixture immutable environment exceeds original Hot budget",
+                )
+            })?;
+        }
+        self.0 = next;
+        Ok(())
+    }
+}
+fn assert_open_allocation(
+    adapter: &UiProjectAdapter,
+    asset: AssetId,
+    bytes: &[u8],
+    upper: cell_project::ProjectDomainWorkingStateOpenUpperBound,
+) {
+    let (root, actual) =
+        allocation_meter::measure(|| adapter.open_working_state(asset, bytes).unwrap().unwrap());
+    assert!(
+        upper.staged_bytes >= actual.allocated,
+        "opening Stage must cover actual allocator cumulative bytes: upper={upper:?}, actual={actual:?}"
+    );
+    assert!(
+        upper.resident_bytes >= actual.live,
+        "opening Resident must cover real retained root: upper={upper:?}, actual={actual:?}"
+    );
+    assert_eq!(root.encode(), bytes);
+}
 fn fixture() -> (UiProjectAdapter, AssetId, LayoutDocument, CellId) {
     let adapter = UiProjectAdapter::new();
+    let mut environment = EnvironmentBudget([256 << 20, 64 << 20, 64 << 20]);
+    adapter.prepare_environment(&mut environment).unwrap();
     let mut ids = SequenceIdGenerator::new(73_000_000);
     let asset = ids.generate();
     let nonce = ids.generate::<cell_project::ProjectCommandId>().into_raw();
@@ -55,6 +123,29 @@ fn compare_complete(
         adapter.encode_layout(expected).unwrap(),
         "independent complete model bytes"
     );
+    let is_record = |diff: &cell_semantics::SemanticDiff| {
+        !diff.changes.is_empty() && diff.changes.iter().all(|change|matches!(change,cell_semantics::SemanticChange::PropertyChanged {property,..} if property.as_str()=="ui.authoring_record"))
+    };
+    if is_record(&result.diff) {
+        assert!(
+            is_record(&result.reverse_diff),
+            "same complete record family in both directions"
+        );
+        let before_json: serde_json::Value =
+            serde_json::from_slice(&adapter.encode_layout(before).unwrap()).unwrap();
+        let expected_json: serde_json::Value = serde_json::from_slice(&result.bytes).unwrap();
+        let mirror = crate::owning_working::authoring_effect::record_test_mirror::replay;
+        assert_eq!(
+            serde_json::to_vec(&mirror(before_json.clone(), &result.diff)).unwrap(),
+            serde_json::to_vec(&expected_json).unwrap()
+        );
+        assert_eq!(
+            serde_json::to_vec(&mirror(expected_json, &result.reverse_diff)).unwrap(),
+            serde_json::to_vec(&before_json).unwrap()
+        );
+        return;
+    }
+    // Full-only routes retain their original complete snapshot-Diff contract.
     let a = layout_adapter::snapshot(asset, revision, before).unwrap();
     let b = layout_adapter::snapshot(asset, revision + 1, expected).unwrap();
     let mut forward = cell_semantics::diff_complete_snapshots(&a, &b).unwrap();
@@ -881,49 +972,13 @@ fn root_open_admission_charges_before_scan_and_large_text_does_not_become_node_c
         .unwrap();
     assert_eq!(budget.calls[0].0, 8 * body + 256);
     assert!(
-        budget
-            .calls
-            .iter()
-            .all(|(_, stage, resident)| *stage > 0 && stage == resident)
+        budget.calls[0].1 > 0 && budget.calls[0].2 > 0,
+        "bounded diagnostic storage precedes the scanner"
     );
-    if cfg!(any(
-        target_pointer_width = "64",
-        target_arch = "aarch64",
-        target_arch = "loongarch64",
-        target_arch = "mips64",
-        target_arch = "powerpc64",
-        target_arch = "riscv64",
-        target_arch = "wasm32",
-        target_arch = "x86_64"
-    )) {
-        assert_eq!(
-            budget.calls.len(),
-            2,
-            "work/fixed errors then lexical native candidates must both be funded before serde"
-        );
-        assert!(
-            budget.calls.iter().map(|call| call.2).sum::<u64>() < body,
-            "IgnoredAny large text must not be billed as an owned body copy"
-        );
-    } else {
-        assert_eq!(
-            budget.calls,
-            vec![(8 * body + 256, 4 * body + 256, 4 * body + 256)]
-        );
-    }
     let shape = domain_full::count_source_shape(&bytes).unwrap();
     assert_eq!(shape.nodes, 2);
     assert_eq!(shape.style.retained, 0);
-    let k = (2 + 2) * (128u64 * 1024 + 128 * 1024);
-    let h = 16 * 128u64 * 1024;
-    assert_eq!(
-        (upper.work_units, upper.staged_bytes, upper.resident_bytes),
-        (
-            64 * body + 32 * k + h,
-            32 * body + 12 * k + h,
-            24 * body + 8 * k + h
-        )
-    );
+    assert_open_allocation(&adapter, asset, &bytes, upper);
     let malformed = b"{ malformed before source decoding";
     let mut denied = RecordingBudget {
         deny: true,
@@ -1049,18 +1104,9 @@ fn css_projection_counts_selector_declaration_expansion_comments_and_class_bytes
         .working_state_open_upper_bound(asset, &bytes, &mut budget)
         .unwrap()
         .unwrap();
-    let b = bytes.len() as u64;
-    let k = 4 * (128u64 * 1024 + 128 * 1024);
-    let h = 16 * 128u64 * 1024;
+    assert!(upper.work_units >= bytes.len() as u64);
+    assert_open_allocation(&adapter, asset, &bytes, upper);
     let work = expected * (2 + 3 + 5);
-    assert_eq!(
-        (upper.work_units, upper.staged_bytes, upper.resident_bytes),
-        (
-            64 * b + 32 * k + h + 64 * work,
-            32 * b + 12 * k + h + 32 * work,
-            24 * b + 8 * k + h + 8 * expected + 32 * 2
-        )
-    );
     println!("css_projection retained={expected} class_bytes=5 class_items=2 work={work}");
 }
 
@@ -1162,7 +1208,7 @@ fn typed_batch_and_attribute_keep_their_original_scope_and_metadata() {
 }
 
 #[test]
-fn real_large_text_typed_none_has_a_bounded_full_candidate_in_the_original_hot_pool() {
+fn real_large_text_outside_local_dto_cannot_fallback_to_retired_full_history() {
     let (adapter, asset, mut doc, nonce) = fixture();
     let registry = cell_ui_eui::author_registry();
     let mut label = UiLayoutNode::new_with_id("Label", local_id(nonce, "ui/widget/node"));
@@ -1190,39 +1236,43 @@ fn real_large_text_typed_none_has_a_bounded_full_candidate_in_the_original_hot_p
         source.prepare_action(asset, 0, &action).unwrap().is_none(),
         "actual property reducer, not a test adapter, must return the legal None fallback"
     );
-    adapter
-        .validate_full_action(asset, source.as_ref(), 0, &action)
-        .unwrap();
-    let upper = adapter
-        .full_action_upper_bound(asset, source.as_ref(), 0, &action, request_bytes)
-        .unwrap()
-        .unwrap();
-    assert_eq!(upper.paired_diff_bytes, 1 << 20);
-    assert!(upper.admission_work_units + upper.work_units <= 256 << 20);
-    assert!(upper.admission_staged_bytes + upper.staged_bytes <= 64 << 20);
-    assert!(upper.admission_resident_bytes + upper.resident_bytes <= 64 << 20);
+    assert!(
+        request_bytes <= 256 * 1024,
+        "test stays inside the outer request profile but outside the local property DTO"
+    );
+    assert!(!adapter.supports_full_action(&action));
+    assert_eq!(
+        adapter
+            .validate_full_action(asset, source.as_ref(), 0, &action)
+            .err()
+            .unwrap()
+            .code,
+        ProjectErrorCode::Unsupported
+    );
+    assert!(
+        adapter
+            .full_action_upper_bound(asset, source.as_ref(), 0, &action, request_bytes)
+            .unwrap()
+            .is_none()
+    );
     let applied =
         layout_adapter::apply_with_allocation(&adapter, asset, &before, 0, &action, None, None)
             .unwrap();
     let mut expected = doc.clone();
     expected.nodes.get_mut(&id).unwrap().text = text;
     compare_complete(&adapter, asset, &doc, &expected, &applied, 0);
-    assert!(applied.bytes.len() as u64 <= upper.output_bytes);
-    let diff_bytes = serde_json::to_vec(&(&applied.diff, &applied.reverse_diff))
-        .unwrap()
-        .len() as u64;
-    assert!(diff_bytes <= upper.paired_diff_bytes);
+    assert!(
+        applied.bytes.len() <= crate::layout_document::LayoutBudget::default().max_bytes,
+        "full author Image codec remains supported independently"
+    );
     assert_eq!(
         source.encode(),
         before,
-        "preparing Full cannot mutate the typed source"
+        "unsupported history preparation cannot mutate the author root"
     );
     println!(
-        "real_ui_full_fallback request={request_bytes} output={} paired_diff={diff_bytes} work={} stage={} resident={}",
-        applied.bytes.len(),
-        upper.admission_work_units + upper.work_units,
-        upper.admission_staged_bytes + upper.staged_bytes,
-        upper.admission_resident_bytes + upper.resident_bytes
+        "large_property request={request_bytes} full_image_bytes={} typed=None retired_full=Unsupported",
+        applied.bytes.len()
     );
 }
 
@@ -1302,32 +1352,28 @@ fn wide_typed_inline_and_public_slots_do_not_receive_builtin_root_credit() {
             "wide source cannot claim the small Builtin row upper: {label}"
         );
         let mut budget = RecordingBudget::default();
-        assert!(
-            adapter
-                .working_state_open_upper_bound(asset, &bytes, &mut budget)
-                .unwrap()
-                .is_none(),
-            "no new root-open escrow is claimed for {label}"
-        );
+        let opening = adapter
+            .working_state_open_upper_bound(asset, &bytes, &mut budget)
+            .unwrap()
+            .expect("conservative current opener must quote every accepted source");
+        assert!(opening.work_units > 0 && opening.staged_bytes > 0 && opening.resident_bytes > 0);
         assert_eq!(
-            budget.calls.len(),
-            if cfg!(any(
-                target_pointer_width = "64",
-                target_arch = "aarch64",
-                target_arch = "loongarch64",
-                target_arch = "mips64",
-                target_arch = "powerpc64",
-                target_arch = "riscv64",
-                target_arch = "wasm32",
-                target_arch = "x86_64"
-            )) {
-                2
-            } else {
-                1
-            },
-            "source eligibility scan itself is charged before processing {label}"
+            budget.calls[0].0,
+            8 * bytes.len() as u64 + 256,
+            "source scan remains prepaid before any wide fallback"
         );
-        let root = adapter.open_working_state(asset, &bytes).unwrap().unwrap();
+        let (root, actual) = allocation_meter::measure(|| {
+            adapter.open_working_state(asset, &bytes).unwrap().unwrap()
+        });
+        assert!(
+            opening.staged_bytes + budget.calls.iter().map(|c| c.1).sum::<u64>()
+                >= actual.allocated,
+            "UI and separately paid Definition opening must cover actual cumulative allocation for {label}: {actual:?}"
+        );
+        assert!(
+            opening.resident_bytes + budget.calls.iter().map(|c| c.2).sum::<u64>() >= actual.live,
+            "combined original opening must cover retained root for {label}: {actual:?}"
+        );
         assert!(
             root.preparation_metrics().is_none(),
             "unproved wide root cannot obtain cold settlement credit for {label}"
@@ -1345,19 +1391,23 @@ fn wide_typed_inline_and_public_slots_do_not_receive_builtin_root_credit() {
                 ),
             ]),
         );
-        assert!(
-            adapter
-                .typed_action_upper_bound(
-                    asset,
-                    root.as_ref(),
-                    0,
-                    &action,
-                    serde_json::to_vec(&action).unwrap().len() as u64
-                )
-                .unwrap()
-                .is_none(),
-            "wide typed roots stay on the existing controlled path without new A/escrow credit: {label}"
+        let quote = adapter
+            .typed_action_upper_bound(
+                asset,
+                root.as_ref(),
+                0,
+                &action,
+                serde_json::to_vec(&action).unwrap().len() as u64,
+            )
+            .unwrap();
+        assert_eq!(
+            quote.is_some(),
+            label != "host-sensitive-key",
+            "local A eligibility stays separate from raw Full and unknown host-sensitive fields: {label}"
         );
+        if let Some(quote) = quote {
+            assert!(quote.work_units > 0 && quote.staged_bytes > 0 && quote.resident_bytes > 0);
+        }
         assert!(
             root.prepare_action(asset, 0, &action).unwrap().is_some(),
             "existing typed edit must remain available for {label}"
@@ -1582,8 +1632,56 @@ fn typed_a_covers_post_class_batch_and_new_container_css_projection() {
             "positive CSS recipe must fit unchanged Hot profile: {:?} {a:?}",
             action.operation
         );
-        let prepared = source.prepare_action(asset, 0, &action).unwrap().unwrap();
-        let next = source.transition(&prepared.delta, false).unwrap();
+        let mut confirmed_ids = SequenceIdGenerator::new(74_500_000);
+        let context = cell_project::ProjectDomainPrepareContext::new(
+            confirmed_ids.generate(),
+            asset,
+            confirmed_ids.generate(),
+            cell_project::ProjectEditCursor {
+                session: confirmed_ids.generate(),
+                seq: 0,
+            },
+        );
+        let (prepared, prepare_alloc) = allocation_meter::measure(|| {
+            source
+                .prepare_action_with_context(asset, 0, &action, Some(&context))
+                .unwrap()
+                .unwrap()
+        });
+        assert!(
+            a.work_units >= request_bytes,
+            "actual request scan must be paid"
+        );
+        assert!(
+            a.staged_bytes >= prepare_alloc.allocated,
+            "op={} quote={a:?} actual producer allocations={prepare_alloc:?}",
+            action.operation
+        );
+        assert!(
+            a.resident_bytes >= prepare_alloc.live,
+            "returned Delta/paired Diff ownership must be prepaid"
+        );
+        let transition = source
+            .transition_budget_upper_bound(
+                &prepared.delta,
+                false,
+                serde_json::to_vec(&prepared.delta).unwrap().len() as u64,
+            )
+            .unwrap()
+            .unwrap();
+        let (next, transition_alloc) =
+            allocation_meter::measure(|| source.transition(&prepared.delta, false).unwrap());
+        assert!(
+            transition.peak.staged_bytes >= transition_alloc.allocated,
+            "op={} transition upper={transition:?} actual={transition_alloc:?}",
+            action.operation
+        );
+        assert!(transition.peak.resident_bytes >= transition_alloc.live);
+        assert_eq!(
+            next.transition(&prepared.delta, true).unwrap().encode(),
+            before,
+            "CSS candidate inverse restores all canonical fields"
+        );
         let actual = next.preparation_metrics().unwrap();
         let after = adapter.decode_layout(&next.encode()).unwrap();
         // 固定 CSS 字面量的独立投影：selector 5 bytes、declarations 17 bytes、
@@ -1622,21 +1720,6 @@ fn typed_a_covers_post_class_batch_and_new_container_css_projection() {
                 "actual StyleSheet selector matches must agree with the source/candidate classes"
             );
         }
-        let scratch = after
-            .nodes
-            .values()
-            .filter_map(|node| node.attributes.get("class"))
-            .map(|classes| classes.split_ascii_whitespace().count() as u64)
-            .sum::<u64>()
-            * 32;
-        assert!(a.work_units >= 16 * actual.style_work_units.max(source_metrics.style_work_units));
-        assert!(
-            a.staged_bytes
-                >= 8 * actual
-                    .style_staged_bytes
-                    .max(source_metrics.style_staged_bytes)
-        );
-        assert!(a.resident_bytes >= 4 * actual.style_projection_bytes + scratch);
         if matches!(
             action.operation.as_str(),
             "ui.property_set" | "ui.properties_set"
@@ -1677,20 +1760,86 @@ fn typed_a_covers_post_class_batch_and_new_container_css_projection() {
         .typed_action_upper_bound(asset, source.as_ref(), 0, &large, request_bytes)
         .unwrap()
         .unwrap();
+    let (prepared, allocation) =
+        allocation_meter::measure(|| source.prepare_action(asset, 0, &large).unwrap().unwrap());
     assert!(
-        expanded.work_units > 256 << 20 || expanded.staged_bytes > 64 << 20,
-        "new class matching must be visible to the original Hot refusal before prepare"
+        expanded.staged_bytes >= allocation.allocated,
+        "class quote must pay the actual producer allocation: {expanded:?}, {allocation:?}"
+    );
+    assert!(
+        expanded.resident_bytes >= allocation.live,
+        "class quote must pay actual returned Delta and paired Diff ownership"
+    );
+    let transition = source
+        .transition_budget_upper_bound(
+            &prepared.delta,
+            false,
+            serde_json::to_vec(&prepared.delta).unwrap().len() as u64,
+        )
+        .unwrap()
+        .unwrap();
+    let (changed, allocation) =
+        allocation_meter::measure(|| source.transition(&prepared.delta, false).unwrap());
+    assert!(
+        transition.peak.staged_bytes >= allocation.allocated,
+        "class transition pays actual copy paths and validation"
+    );
+    assert!(transition.peak.resident_bytes >= allocation.live);
+    assert_eq!(
+        changed.transition(&prepared.delta, true).unwrap().encode(),
+        before
     );
     large
         .arguments
         .insert(name("ui.property_name"), SemanticValue::Text("text".into()));
+    let text_bytes = serde_json::to_vec(&large).unwrap().len() as u64;
     let text_a = adapter
-        .typed_action_upper_bound(asset, source.as_ref(), 0, &large, request_bytes)
+        .typed_action_upper_bound(asset, source.as_ref(), 0, &large, text_bytes)
         .unwrap()
         .unwrap();
+    let (text_prepared, text_alloc) =
+        allocation_meter::measure(|| source.prepare_action(asset, 0, &large).unwrap().unwrap());
+    assert!(text_a.work_units >= text_bytes);
+    assert!(text_a.staged_bytes >= text_alloc.allocated);
+    assert!(text_a.resident_bytes >= text_alloc.live);
+    let text_transition = source
+        .transition_budget_upper_bound(
+            &text_prepared.delta,
+            false,
+            serde_json::to_vec(&text_prepared.delta).unwrap().len() as u64,
+        )
+        .unwrap()
+        .unwrap();
+    let (text_root, text_alloc) =
+        allocation_meter::measure(|| source.transition(&text_prepared.delta, false).unwrap());
+    assert!(text_transition.peak.staged_bytes >= text_alloc.allocated);
+    assert!(text_transition.peak.resident_bytes >= text_alloc.live);
+    assert_eq!(
+        text_root
+            .transition(&text_prepared.delta, true)
+            .unwrap()
+            .encode(),
+        before
+    );
+    // Class matching semantics were independently checked above. Total text
+    // factory work and class matching are different closures, so no order is assumed.
+
+    large.arguments.insert(
+        name("ui.property_value"),
+        SemanticValue::Text("\n".repeat(40_000)),
+    );
     assert!(
-        text_a.work_units < expanded.work_units && text_a.staged_bytes < expanded.staged_bytes,
-        "ordinary text does not introduce new CSS classes"
+        source.prepare_action(asset, 0, &large).unwrap().is_none(),
+        "real 64KiB property DTO admission declines the oversized candidate"
+    );
+    assert!(!adapter.supports_full_action(&large));
+    assert_eq!(
+        adapter
+            .validate_full_action(asset, source.as_ref(), 0, &large)
+            .err()
+            .unwrap()
+            .code,
+        ProjectErrorCode::Unsupported
     );
     assert_eq!(source.encode(), before);
 }

@@ -96,7 +96,7 @@ fn request_native(r: &SemanticActionRequest) -> Result<u64, ProjectCommandError>
     Ok(bytes)
 }
 fn supported(state: &Working) -> bool {
-    state.schema == PROGRAM_SCHEMA && matches!(state.base.document, Document::Program(_))
+    state.indexed_definition()
 }
 #[derive(Default)]
 struct Shape {
@@ -862,11 +862,13 @@ fn combine(
         .node_tables
         .get(&graph)
         .ok_or_else(|| invalid("delete fee graph absent"))?;
-    let member_paths = members.deletion_mutation_upper(
-        if reverse { 0 } else { nodes },
-        if reverse { nodes } else { 0 },
-        0,
-    )?;
+    let member_paths = members
+        .deletion_mutation_upper(
+            if reverse { 0 } else { nodes },
+            if reverse { nodes } else { 0 },
+            0,
+        )
+        .map_err(|_| invalid("node paths overflow"))?;
     let wire_paths = graph_wires
         .patch_paths_upper(width(c.edges)?, width(c.routes)?, 0, reverse)?
         .checked_add(wires.graph_path_upper(graph)?)
@@ -1716,4 +1718,72 @@ pub(super) fn transition(
         reverse,
         1,
     )?))
+}
+
+/// Extra canonical-record witnesses emitted by an owning host. Use the same
+/// incoming-reference closure as deletion but only read cached byte counts.
+/// Duplicate references intentionally overpay and require no temporary set.
+pub(in crate::program_adapter::incremental) fn delete_witness_shape(
+    state: &Working,
+    request: &SemanticActionRequest,
+    _wire: u64,
+) -> Result<BlueprintDefinitionWitnessShape, ProjectCommandError> {
+    use BlueprintDefinitionRecordKey as K;
+    let GraphTarget::Definition { graph, .. } =
+        super::super::node_delete::borrowed_request_graph(state.base.asset, request)?;
+    let cache = state
+        .witness_shapes
+        .as_ref()
+        .ok_or_else(|| invalid("missing Definition witness index"))?;
+    let mut sum = BlueprintDefinitionWitnessShape::default();
+    let mut charge = |key, factor| -> Result<(), ProjectCommandError> {
+        if let Some(shape) = cache.get(&key) {
+            sum = sum.checked_add(shape.scaled(factor)?)?;
+        }
+        Ok(())
+    };
+    let wires = state
+        .wires
+        .as_ref()
+        .and_then(|w| w.graph_if_present(graph))
+        .ok_or_else(|| invalid("missing witness wire graph"))?;
+    super::super::node_delete::visit_request_targets(state.base.asset, request, |id| {
+        charge(K::Node(graph, id), 1)?;
+        charge(K::Presentation(graph, id), 1)?;
+        let n = state
+            .node_tables
+            .get(&graph)
+            .and_then(|r| r.get(&id))
+            .ok_or_else(|| invalid("missing witness node"))?;
+        for pin in &n.node.pins {
+            for map in [&wires.incoming, &wires.outgoing] {
+                if let Some(adj) = map.get(&(id, *pin)) {
+                    adj.edges.try_visit_borrowed(|k, _| {
+                        charge(
+                            K::Wire(graph, k.from_node, k.from_pin, k.to_node, k.to_pin),
+                            1,
+                        )?;
+                        if let Some(id) = wires.edge_route.get(k) {
+                            charge(K::Route(graph, *id), 1)?;
+                        }
+                        Ok::<_, ProjectCommandError>(())
+                    })?;
+                }
+            }
+        }
+        Ok(())
+    })?;
+    visit_prepare_rows(state, graph, request, |row| {
+        charge(
+            match row {
+                FeeRow::Event(id) => K::Event(id),
+                FeeRow::Handler(id) => K::Handler(id),
+                FeeRow::Comment(id) => K::Comment(graph, id),
+                FeeRow::Group(id) => K::Group(graph, id),
+                FeeRow::GroupPins(id) => K::GroupPins(graph, id),
+            },
+            2,
+        )
+    })?;
+    Ok(sum)
 }

@@ -16,6 +16,7 @@ mod history_admission;
 pub(crate) use history_admission::HistoryAdmissionTask;
 
 pub(crate) struct Runtime {
+    pub(crate) clean_saved_entrypoint: Option<Arc<CleanSavedEntrypointSource>>,
     pub creation_publication: Option<crate::ProjectReferencePublicationRecovery>,
     pub project: ProjectId,
     pub head: publication::ConfirmedHead,
@@ -539,6 +540,7 @@ impl Runtime {
         *ids = next_ids;
 
         Ok(Self {
+            clean_saved_entrypoint: None,
             control_reservation,
             maintenance_requested: false,
             creation_publication: Some(publication.recovery_context()),
@@ -1065,6 +1067,7 @@ impl Runtime {
         _ids: &mut G,
         b: &mut Budget,
         sparse_source: Option<(&FrozenResourceSource, &ObjectBatch)>,
+        hot_typed_settled: bool,
     ) -> Result<DomainStage> {
         b.phase(VisitPhase::Domain);
         use db::ReversibleOperation;
@@ -1179,6 +1182,13 @@ impl Runtime {
                 .is_some_and(|n| n <= limits.max_paired_diff_bytes),
             "paired domain diff budget",
         )?;
+        if hot_typed_settled {
+            crate::history::reference_domain_full::hot_typed_ownership::reserve_delivery(
+                forward.length,
+                &codec.domain,
+                b,
+            )?;
+        }
         let binding = author_binding(request, b)?;
         require(
             change.id

@@ -197,10 +197,12 @@ pub use diff::{ProjectChange, ProjectDiff};
 pub use domain::{
     ProjectDocumentIdentityMap, ProjectDomainActionContext, ProjectDomainAdapter,
     ProjectDomainApplyResult, ProjectDomainAssetReference, ProjectDomainDeltaResult,
-    ProjectDomainFullActionUpperBound, ProjectDomainPersistenceDescriptor,
+    ProjectDomainFullActionUpperBound, ProjectDomainFullImageOpenKind,
+    ProjectDomainFullImageOpening, ProjectDomainPersistenceDescriptor,
     ProjectDomainPreparationBudget, ProjectDomainPreparationMetrics, ProjectDomainPrepareContext,
     ProjectDomainRetainedOpenReport, ProjectDomainRetainedOpenUsage,
     ProjectDomainTransitionUpperBound, ProjectDomainTypedActionUpperBound,
+    ProjectDomainVerifiedForwardCause, ProjectDomainVerifiedForwardDiffs,
     ProjectDomainWorkingState, ProjectDomainWorkingStateOpenUpperBound, ProjectImportBlobValidator,
     derive_domain_local_identity,
 };
@@ -209,7 +211,7 @@ pub use domain_query::{
     DOMAIN_QUERY_MAX_BYTES, ProjectDomainOperation, ProjectDomainProjectedNode,
     ProjectDomainProjectedView, ProjectDomainProjection, ProjectDomainProjectionCoverage,
     ProjectDomainQuery, ProjectDomainSchema, ProjectDomainView, domain_operation, domain_parameter,
-    validate_domain_request,
+    filter_domain_snapshot, validate_domain_request,
 };
 pub use domain_relations::{
     ProjectDomainAuthorDescriptor, ProjectDomainDescriptor, ProjectDomainDescriptors,

@@ -1643,20 +1643,15 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             })?,
             dirty: true,
         };
-        let operation = crate::ProjectResourceOperation::ApplyDomainDelta {
-            asset: *asset,
-            schema: schema.into(),
-            before,
-            after,
-            delta: applied.delta.clone(),
-            reversed: false,
-        };
-        let change = ProjectChangeSet::from_domain_delta(
+
+        let change = ProjectChangeSet::from_prepared_domain_delta(
             cell_id::SystemIdGenerator.generate::<db::ChangeSetId>(),
             &command.label,
             &self.state.catalog,
-            operation,
             *asset,
+            schema,
+            before,
+            after,
             applied,
         )
         .with_source_reads(

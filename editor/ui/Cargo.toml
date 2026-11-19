@@ -30,7 +30,7 @@ db = { path = "../../db" }
 eui = { path = "../../eui", default-features = false }
 math = { path = "../../math" }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
 
 [dev-dependencies]
 cell_player = { workspace = true, features = ["functions"] }

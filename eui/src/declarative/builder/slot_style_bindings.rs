@@ -63,7 +63,7 @@ impl Builder<'_> {
             element,
             self.styles,
             self.theme,
-            self.factories.descriptor(&element.tag).as_ref(),
+            self.factories.descriptor_ref(&element.tag),
         )?;
         layout_validation::validate_incoming_slot(&resolved, Some(kind), widget_layout(child))?;
         let mut element = UiElement {

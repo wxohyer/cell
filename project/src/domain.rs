@@ -69,10 +69,118 @@ pub trait ProjectDomainWorkingState: Send + Sync {
     fn requires_transition_budget(&self) -> bool {
         false
     }
-    /// Core prepays encoded_delta_bytes before calling this hook. A read-only,
-    /// allocation-free O(delta input) visitor may inspect the local payload;
-    /// owning-root accounting must remain cached O(1). Never encode, walk,
-    /// clone or allocate the author body for this bound.
+    /// Select additional accounting for one delta variant without changing the
+    /// accounting contract of the root's other reducers. This discriminator
+    /// may only inspect a fixed local tag; it must not allocate, walk a payload,
+    /// encode a body or perform validation before the input has been prepaid.
+    /// Reuse eligibility remains a separate, conservative root contract.
+    fn requires_transition_budget_for(&self, _delta: &serde_json::Value) -> bool {
+        self.requires_transition_budget()
+    }
+    /// Prepay a borrowed request scan before asking for its numeric typed upper.
+    /// The selector itself only inspects a fixed operation tag, without walking
+    /// arguments or allocating. Existing root-wide accounting keeps its order.
+    fn requires_prepare_input_budget_for(&self, _request: &SemanticActionRequest) -> bool {
+        self.requires_transition_budget()
+    }
+    /// Total Work for one numeric typed-action quote, including the input
+    /// scan and any reads from this exact immutable source. Computing this
+    /// number must itself take O(1) work and allocate nothing: inspect only a
+    /// fixed operation discriminator, the supplied length and cached scalar
+    /// bounds. It cannot look up targets, scan arguments/records or build a
+    /// candidate. Core consumes this Work before the visitor, independently of
+    /// the subsequent producer peak. No result is transferred between calls.
+    fn prepare_quote_work_upper(
+        &self,
+        request: &SemanticActionRequest,
+        request_bytes: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        Ok(if self.requires_prepare_input_budget_for(request) {
+            request_bytes
+        } else {
+            0
+        })
+    }
+    /// Same quote-only contract for a selected bounded transition. The default
+    /// prepays its encoded input. Core keeps that input floor in both directions;
+    /// legacy transitions do not run a numeric quote or call this selector.
+    fn transition_quote_work_upper(
+        &self,
+        _delta: &serde_json::Value,
+        _reverse: bool,
+        encoded_delta_bytes: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        Ok(encoded_delta_bytes)
+    }
+    /// Optional temporary Stage/Resident bound for a numeric quote. The
+    /// selector obeys the same fixed-time cached-input contract as Work. A
+    /// nonzero bound admits only disposable symbolic/request data, never an
+    /// author candidate or a hidden retained cache. The complete scratch must
+    /// drop before the visitor returns its numeric result.
+    fn prepare_quote_scratch_upper(
+        &self,
+        _request: &SemanticActionRequest,
+        _input_bytes: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        Ok(0)
+    }
+    fn transition_quote_scratch_upper(
+        &self,
+        _delta: &serde_json::Value,
+        _reverse: bool,
+        _input_bytes: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        Ok(0)
+    }
+
+    /// Explicit native typed-cause settlement contract for one request family.
+    /// After a successful non-noop prepare, all newly retained allocations are
+    /// confined to its returned delta and paired Diff; no new cache or hidden
+    /// retained state may survive outside that result. Root totals are cached
+    /// complete bounds. Core still reserves the original peak, executes the
+    /// real producer and charges all work/stage. The selector must only borrow
+    /// fixed tags/cached facts and must not construct a candidate or scan a body.
+    fn supports_native_typed_cause_settlement_for(&self, _request: &SemanticActionRequest) -> bool {
+        self.requires_transition_budget()
+    }
+    /// A mixed root can have complete-document metrics and also implement the
+    /// native typed-cause contract for a closed request family. Prefer the native
+    /// route only after its ordinary cause/root prerequisites succeed. Full and
+    /// all other requests still use their original metrics and proof contracts.
+    fn prefers_native_typed_cause_settlement_for(&self, _request: &SemanticActionRequest) -> bool {
+        false
+    }
+    /// Hot prepare may release only unused resident peak after this exact request
+    /// returns a non-empty typed result. The validator and producer must retain
+    /// nothing outside the returned delta and paired Diffs on success. Their
+    /// entire work, staging and temporary peak must fit the separately paid A.
+    /// Inspect only fixed request tags/cached facts. No cold, source or
+    /// transition proof follows from this contract.
+    fn supports_native_hot_typed_settlement_for(&self, _request: &SemanticActionRequest) -> bool {
+        false
+    }
+    /// Candidate opt-in for validating an ordinary typed edit's source from
+    /// the actual current Session root instead of reconstructing its already
+    /// accepted history.
+    /// This is a separate, default-off provenance contract: it grants no cause
+    /// settlement, transition-reuse or persistence credit. Selection may only
+    /// borrow fixed tags and cached facts. The adapter's current persistent
+    /// action validator must be deterministic and purely borrowing for an
+    /// admitted typed request, with no heap allocation, candidate preparation
+    /// or hidden retained effects. Core additionally requires the actual
+    /// already-paid complete typed upper before constructing a source proof;
+    /// None retains the original path and any capture costs already incurred.
+    /// Core still authenticates physical source metadata, exact
+    /// root/ticket identity, current rules and permissions independently.
+    fn supports_native_typed_source_validation_for(
+        &self,
+        _request: &SemanticActionRequest,
+    ) -> bool {
+        false
+    }
+    /// Runs only after Core consumes the source's transition quote Work.
+    /// The visitor may borrow its payload and source records within that prepaid
+    /// bound. Any symbolic scratch must have its own prior reservation; never encode or materialize an author body.
     /// Required when requires_transition_budget is true; returning None in that
     /// mode is a missing accounting contract and cannot select a legacy path.
     fn transition_upper_bound(
@@ -122,6 +230,29 @@ pub struct ProjectDomainDeltaResult {
     pub delta: serde_json::Value,
     pub diff: SemanticDiff,
     pub reverse_diff: SemanticDiff,
+}
+
+/// Borrowed inputs for verifying a cold history entry's original domain cause.
+/// Core supplies the exact action from the stored Author request and its
+/// original prepare context, independently of the authenticated delta. Both
+/// roots belong to one successful forward transition. A frozen Save may lend
+/// that exact pair through its separately verified physical image intersection.
+pub struct ProjectDomainVerifiedForwardCause<'a> {
+    pub request: &'a SemanticActionRequest,
+    pub context: ProjectDomainPrepareContext,
+    pub before_revision: u64,
+    pub after_revision: u64,
+    pub source: &'a dyn ProjectDomainWorkingState,
+    pub result: &'a dyn ProjectDomainWorkingState,
+    pub delta: &'a serde_json::Value,
+    pub request_bytes: u64,
+    pub delta_bytes: u64,
+}
+
+/// Complete actual semantic diffs of a verified, non-noop forward cause.
+pub struct ProjectDomainVerifiedForwardDiffs {
+    pub forward: SemanticDiff,
+    pub reverse: SemanticDiff,
 }
 
 /// Original typed-prepare identity data, not an authorization or publication
@@ -333,6 +464,19 @@ pub struct ProjectDomainWorkingStateOpenUpperBound {
     pub resident_bytes: u64,
 }
 
+/// The original Current index or an independently named historical Full image.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectDomainFullImageOpenKind {
+    Current,
+    Exact,
+}
+
+/// A complete domain opening of one freshly read raw Full body.
+pub struct ProjectDomainFullImageOpening {
+    pub working_state: std::sync::Arc<dyn ProjectDomainWorkingState>,
+    pub canonical: Vec<u8>,
+}
+
 /// 显式retained-opening验证过程的受控成功费用；不改变原opening峰值上界。
 /// Some只能来自已闭合的同次实际验证，不是作者参数或可转移的预算信用。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -483,6 +627,56 @@ pub trait ProjectDomainAdapter: Send + Sync {
         Ok(None)
     }
 
+    /// Prepay a domain's combined Full opening after environment preparation.
+    /// The budget sink covers any quote scan and its scratch. `Some` admits
+    /// exactly one complete opener and must bound its work, cumulative Stage
+    /// and peak Resident, including canonical bytes and the retained root.
+    /// `None` selects the original separate validation, canonical and opening
+    /// callbacks. Core still verifies the physical body and semantic identity.
+    fn full_image_open_upper_bound(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+        _kind: ProjectDomainFullImageOpenKind,
+        _budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<Option<ProjectDomainWorkingStateOpenUpperBound>, ProjectCommandError> {
+        Ok(None)
+    }
+
+    /// Apply the complete current validation, canonical serialization and
+    /// working-root rules to this owner and fresh raw input. `Exact` includes
+    /// the canonical author-content rules of a separately stored historical
+    /// Full image. Core checks the returned schema, lengths, capacity, digest,
+    /// and current-image equivalence separately. An admitted callback error
+    /// rejects the image. It cannot select the old opening path.
+    fn open_full_image(
+        &self,
+        _asset: AssetId,
+        _bytes: &[u8],
+        _kind: ProjectDomainFullImageOpenKind,
+    ) -> Result<ProjectDomainFullImageOpening, ProjectCommandError> {
+        Err(crate::reference_format::invalid(
+            "combined Full opener missing",
+        ))
+    }
+
+    /// Optional resident settlement for this combined opener's exact freshly
+    /// returned root. The bound covers the whole owning root and all other
+    /// allocations from the opener that survive its return, apart from the
+    /// returned canonical Vec and previously charged input. The query uses
+    /// cached root facts and allocates nothing. Core charges canonical capacity
+    /// separately, keeps the full Work/Stage and original resident admission,
+    /// and settles only after its synchronous output checks succeed. Missing
+    /// or unusable bounds keep the full resident charge.
+    fn full_image_open_retained_root_upper_bound(
+        &self,
+        _asset: AssetId,
+        _kind: ProjectDomainFullImageOpenKind,
+        _root: &dyn ProjectDomainWorkingState,
+    ) -> Option<u64> {
+        None
+    }
+
     /// Explicit conservative opener accounting, independent of cached metrics.
     /// Requires a complete working_state_open_upper_bound; Core consumes that
     /// entire reservation even on success. The opener must itself enforce its
@@ -497,6 +691,15 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// Core仍调用原working_state_open_upper_bound并在同一同步escrow内执行下方hook；
     /// 不免除RawBody鲜读/hash、完整codec/owner身份、当前权限或Image元数据费用。
     fn supports_retained_working_state_open(&self) -> bool {
+        false
+    }
+
+    /// Conservative opening may settle only after explicit, complete retained
+    /// validation succeeds under the locked peak. Keep all Work, and all
+    /// Stage unless a complete usage report accounts for it. The callback
+    /// initializes no roots, environments or projection caches and retains
+    /// zero new bytes. Other adapters keep their existing settlement policy.
+    fn uses_conservative_retained_open_settlement(&self) -> bool {
         false
     }
 
@@ -547,9 +750,8 @@ pub trait ProjectDomainAdapter: Send + Sync {
 
     /// 显式为原 typed reducer/合法 None 尝试提供独立费用。Full 的缺失上界、
     /// F 阶段溢出或窄 profile 不得阻止已具备此上界的合法 typed Some。
-    /// source.requires_transition_budget 为 true 时，Core 先按 request_bytes
-    /// 预收输入扫描 work；允许无分配只读 O(request 输入) visitor，作者根统计
-    /// 仍须缓存 O(1)，不能扫描、编码或克隆作者正文来计算上界。
+    /// Core 在每次调用前按 source.prepare_quote_work_upper 独立预收 Work。
+    /// 只可借用已覆盖的输入与来源记录，独立预付的暂存限于报价所需的符号／请求数据；不得构造作品候选或保留隐式缓存。
     fn typed_action_upper_bound(
         &self,
         _asset: AssetId,
@@ -567,7 +769,7 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// 必须由完整request/reference查找、static_schema及style分项覆盖。Core仍先
     /// 锁定原typed A；Full另核当前完整A/F资格并锁定max(Atyped,Afull)。
     /// 未证明此validator闭集的Adapter保持false，沿原完整cause及费用。
-    /// 唯一native例外仅限非Full、requires_transition_budget且缓存retained根上界
+    /// 唯一native例外仅限非Full、请求选择native typed-cause结算且缓存retained根上界
     /// 有效的同作业已完整验证cause：成功validator必须纯借用，不分配heap/JSON/
     /// candidate/Root/Diff或产生全局留存副作用。Core仍核原typed A的Hot可行性。
     /// Ready opt-in还须给出不可变规则epoch，证明validator成功无堆分配；只预付
@@ -587,12 +789,76 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// and hashes the original delta again, checks the complete codec, owner,
     /// revisions, direction, source/result root identity and current adapter,
     /// and independently validates the original cause, permissions and both
-    /// semantic diffs. This does not permit cross-resolver or persisted proof
-    /// reuse, Full endpoint shortcuts, or reusing a root after rules change.
+    /// semantic diffs. This opt-in alone grants no cross-resolver or persisted
+    /// proof, Full endpoint shortcut or reuse after a rule change.
     /// No second transition is performed or charged; actual proof storage and
     /// comparisons retain their own prepayment in the original cold budget.
     fn supports_same_job_delta_transition_reuse(&self) -> bool {
         false
+    }
+
+    /// Separately opt in for this operation's cold source→result cause proof.
+    /// Selection inspects only a fixed operation tag. Core also requires an
+    /// exact successful forward transition and this adapter's unchanged
+    /// `cold_ready_rules_epoch`. Core normally uses the local resolver's proof.
+    /// The closed frozen Save intersection can separately lend the exact pair
+    /// after the original complete SavedAbsent source has been checked. The
+    /// epoch must cover this selector, preparation, pairing, the persistence
+    /// profile and the validation and reducer used for the roots. The default
+    /// preserves ordinary preparation. With an exact proof, Core requires the
+    /// matching epoch before asking whether its endpoints qualify.
+    fn supports_verified_forward_cause_for(&self, _request: &SemanticActionRequest) -> bool {
+        false
+    }
+
+    /// Refine an opted-in operation using the actual immutable endpoints of the
+    /// verified forward reducer. Inspect only constant-time, allocation-free
+    /// tags or cached scalars. Traversal, decoding and cause verification belong
+    /// in the separately budgeted hooks below. The rules epoch covers this
+    /// selector. Returning false keeps the exact transition proof and performs
+    /// ordinary typed cause replay. The default keeps existing opt-ins.
+    fn supports_verified_forward_cause_for_result(
+        &self,
+        _request: &SemanticActionRequest,
+        _source: &dyn ProjectDomainWorkingState,
+        _result: &dyn ProjectDomainWorkingState,
+    ) -> bool {
+        true
+    }
+
+    /// Work, cumulative Stage and peak Resident for the ordinary persistent
+    /// action validator and the verification hook below. Include local record
+    /// reads, input checks, comparisons, diff production and measurement of
+    /// returned deep allocations, including on failure. Quote work beyond a
+    /// fixed operation/length/cached-scalar check must be reserved through the
+    /// sink before visiting request, delta or source/result records. This
+    /// quote may only keep numeric bounds. All scratch must drop before it
+    /// returns. Core accounts for its own change shell.
+    fn verified_forward_cause_upper_bound(
+        &self,
+        _cause: &ProjectDomainVerifiedForwardCause<'_>,
+        _budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+        Err(crate::reference_format::invalid(
+            "verified forward cause upper missing",
+        ))
+    }
+
+    /// Prove that ordinary typed preparation of the complete original request
+    /// at this project/owner/revision/command/cursor would produce exactly this
+    /// delta and both actual semantic diffs of these immutable roots. Check all
+    /// domain action, target, effect and identity rules. Use bit-exact value
+    /// comparison wherever the codec distinguishes encodings. The already
+    /// validated delta and exact reducer result alone cannot prove its cause.
+    /// Success retains only the two returned diffs. No side effects, root
+    /// construction, full-body encoding or fallback are permitted on this path.
+    fn verify_forward_cause(
+        &self,
+        _cause: &ProjectDomainVerifiedForwardCause<'_>,
+    ) -> Result<ProjectDomainVerifiedForwardDiffs, ProjectCommandError> {
+        Err(crate::reference_format::invalid(
+            "verified forward cause hook missing",
+        ))
     }
 
     /// Defaults to false. A separate, closed contract for borrowing immutable
@@ -616,9 +882,13 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// auxiliary data qualify. Every material is read and hashed in the frozen
     /// resolver; current opening limits, cause validators and permissions are
     /// checked again. Its coverage, Saved interpretation and history ledger
-    /// remain independent. Unknown adapters, Full actions and SavedAbsent
-    /// causes keep the complete original path. This grants neither persistent
-    /// proof credit nor the same-resolver delta-transition token's authority.
+    /// remain independent. Whole-entry reuse requires SavedPresent. For a
+    /// SavedAbsent cause, Core still checks the complete original source and
+    /// resolves its archives. A separately opted-in verification hook may use
+    /// the prior exact forward transition for fresh cause and Diff verification
+    /// after both endpoint materials have been freshly checked in this resolver.
+    /// Core checks the frozen rule epoch after the Diff reads and at resolver
+    /// completion. This opt-in grants no persistent or local token credit.
     fn supports_same_job_frozen_save_reuse(&self) -> bool {
         false
     }
@@ -867,6 +1137,38 @@ pub trait ProjectDomainAdapter: Send + Sync {
         self.query_source_requirements(asset, bytes, descriptors)
     }
 
+    /// Confirms that this exact typed root was validated under this adapter's
+    /// rules and that document/relation reads need no external descriptors.
+    /// A true result allows Project to return a borrowed immutable body.
+    fn supports_independent_working_read(
+        &self,
+        _asset: AssetId,
+        _root: &dyn ProjectDomainWorkingState,
+    ) -> bool {
+        false
+    }
+
+    /// An accepted, source-independent author root may serve canonical filtered
+    /// rows directly. Only opt in when the complete document and query have no
+    /// external-source requirements and this adapter's current rules accept the
+    /// exact root. Reserve before projecting. None retains the byte path.
+    /// A result contains the requested slice and the count BEFORE slicing.
+    #[allow(clippy::too_many_arguments)]
+    fn query_working_page(
+        &self,
+        _project: db::ProjectId,
+        _asset: AssetId,
+        _revision: u64,
+        _root: &dyn ProjectDomainWorkingState,
+        _query: &cell_semantics::SemanticQuery,
+        _offset: usize,
+        _limit: usize,
+        _projection: Option<&crate::ProjectDomainProjection>,
+        _budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<Option<(cell_semantics::SemanticSnapshot, usize)>, ProjectCommandError> {
+        Ok(None)
+    }
+
     fn query_snapshot_with_sources(
         &self,
         project: db::ProjectId,
@@ -924,14 +1226,16 @@ pub trait ProjectDomainAdapter: Send + Sync {
     /// The query itself must be allocation-free and stable for this adapter instance.
     /// With empty context.blobs and context.bindings, a successful begin call must
     /// return None without allocating a heap buffer, validator or working root,
-    /// retaining borrowed inputs/owned clones, or initializing per-call/global caches.
+    /// staging document data, retaining borrowed inputs/owned clones, or
+    /// initializing per-call/global caches.
     /// This does not cover prepare_environment, which keeps its own actual charges.
     /// It grants no credit from the Saved-image reuse contracts and skips no validation.
-    /// Core still calls begin, pays the original Work/Stage and auxiliary costs, and
-    /// holds the original document Resident peak unavailable throughout preparation
-    /// and begin. Only a fresh successful None with the opt-in still present leaves
-    /// that reservation unconsumed. Errors or unexpected Some retain the full charge;
-    /// Some still finishes and is then rejected. Nonempty auxiliary data is unchanged.
+    /// Core still calls begin, pays the original Work and fixed auxiliary costs, and
+    /// holds the original document Stage and Resident reservations outside the
+    /// callback throughout preparation and begin. Only a fresh successful None
+    /// with the opt-in still present leaves those reservations unconsumed. Errors
+    /// or unexpected Some retain the full charge; Some still finishes and is then
+    /// rejected. Nonempty auxiliary data is unchanged.
     fn supports_allocation_free_empty_import_blob_validation(&self) -> bool {
         false
     }

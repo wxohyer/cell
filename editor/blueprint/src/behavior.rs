@@ -1,6 +1,13 @@
 //! Shared owner-document behavior authoring. Host adapters own publication and host-specific validation.
 use crate::*;
-use cell_id::{CellId, IdGeneratorExt, NamespacedIdGenerator, SystemIdGenerator};
+pub use blueprint::{HostOperationSpec, builtin_operation_specs};
+use cell_id::{CellId, NamespacedIdGenerator};
+#[cfg(test)]
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+#[path = "behavior_author_identity.rs"]
+pub mod author_identity;
+#[path = "graph_actions.rs"]
+pub mod graph_actions;
 use cell_project::{ProjectCommandError, ProjectDomainSchema, ProjectErrorCode};
 use cell_semantics::*;
 use serde::Serialize;
@@ -84,6 +91,43 @@ pub trait BehaviorHost<R, L> {
         ))
     }
 }
+const OWNER_ACTIONS_PRESENT: &[&str] = &[
+    "behavior.ensure",
+    "behavior.remove",
+    "behavior.event_handler_ensure",
+    "behavior.event_handler_bind",
+];
+const OWNER_ACTIONS_EMPTY: &[&str] = &["behavior.ensure", "behavior.event_handler_ensure"];
+const DEFINITION_ACTIONS: &[&str] = &[
+    "behavior.graph_create",
+    "behavior.function_create",
+    "behavior.task_create",
+    "behavior.variable_create",
+    "behavior.event_create",
+    "behavior.interface_create",
+    "behavior.binding_create",
+    "behavior.import_create",
+];
+const GRAPH_BEHAVIOR_ACTIONS: &[&str] = &[
+    "behavior.graph_delete",
+    "behavior.graph_rename",
+    "behavior.graph_actions",
+    "behavior.local_reference_create",
+    "behavior.host_node_create",
+    "blueprint.library_call_create",
+];
+const VARIABLE_ACTIONS: &[&str] = &[
+    "behavior.variable_set",
+    "behavior.variable_delete",
+    "behavior.slot_initial_set",
+    "behavior.slot_initial_remove",
+];
+const EVENT_ACTIONS: &[&str] = &["behavior.event_set", "behavior.event_delete"];
+const INTERFACE_ACTIONS: &[&str] = &["behavior.interface_set", "behavior.interface_delete"];
+const RESOURCE_BINDING_ACTIONS: &[&str] = &["behavior.binding_remove", "behavior.resource_bind"];
+const LOCAL_BINDING_ACTIONS: &[&str] = &["behavior.binding_remove", "behavior.local_bind"];
+const HANDLER_ACTIONS: &[&str] = &["behavior.handler_remove"];
+
 pub struct BehaviorApplyResult<R, L> {
     pub behavior: Option<EmbeddedBehavior<R, L>>,
     pub diff: SemanticDiff,
@@ -139,6 +183,15 @@ pub fn validate_behavior_parts<R, L>(
 ) -> Result<(), ProjectCommandError> {
     blueprint_definition::validate_behavior_slot(definition, slot, Default::default())
         .map_err(definition_error)?;
+    validate_behavior_host(definition, slot, host)
+}
+
+/// Complete authority and Slot validation precede this host-specific pass.
+pub(crate) fn validate_behavior_host<R, L>(
+    definition: &BlueprintDefinition,
+    slot: &BehaviorSlot<R, L>,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<(), ProjectCommandError> {
     let specs = crate::program_compiler::host_signatures_for_definition(
         definition,
         &host.host_operation_specs(),
@@ -146,62 +199,13 @@ pub fn validate_behavior_parts<R, L>(
     .map_err(|e| failure(e.to_string()))?;
     for graph in &definition.graphs {
         for node in &graph.data.nodes {
-            if let NodeProperty::LibraryCall(call) = &node.property
-                && !call.is_unselected()
-            {
-                let (_, spec, _) = definition
-                    .library_callable(call)
-                    .map_err(definition_error)?;
-                if let Some(blueprint_definition::LibraryContextTarget::PublicInterface {
-                    import,
-                }) = call.context_target
-                {
-                    let declaration = definition
-                        .imports
-                        .iter()
-                        .find(|candidate| candidate.id == import)
-                        .ok_or_else(|| failure("public library context import missing"))?;
-                    if !host.is_ui_resource_binding(
-                        declaration.binding,
-                        slot.resources.get(&declaration.binding),
-                    ) {
-                        return Err(failure(
-                            "public library context requires a UI resource declaration",
-                        ));
-                    }
-                }
-                if let Some(expected) = spec
-                    .host_context
-                    .and_then(|context| context.bound_object_kind())
-                {
-                    if expected == ObjectKind::Animator
-                        && host.library_host_kind()
-                            != Some(blueprint_definition::LibraryHostKind::Scene)
-                    {
-                        return Err(failure(
-                            "Animator library context requires a Scene endpoint",
-                        ));
-                    }
-                    if let Some(blueprint_definition::LibraryContextTarget::Binding { binding }) =
-                        call.context_target
-                    {
-                        let abstract_target = host.abstract_local(binding)?;
-                        match slot.targets.get(&binding).or(abstract_target.as_ref()) {
-                            Some(target) if host.local_object_kind(target)? != expected => {
-                                return Err(failure(
-                                    "library context target category differs from callable contract",
-                                ));
-                            }
-                            None if expected == ObjectKind::Animator => {
-                                return Err(failure(
-                                    "Animator library context requires a bound owner-local Animator",
-                                ));
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-            }
+            validate_library_node_target(
+                definition,
+                node,
+                |id| slot.resources.get(&id),
+                |id| slot.targets.get(&id),
+                host,
+            )?;
             if matches!(node.property, NodeProperty::HostCall(_)) {
                 let signature =
                     blueprint_definition::node_signature(definition, graph.id, node, &specs)
@@ -229,11 +233,88 @@ pub fn validate_behavior_parts<R, L>(
     Ok(())
 }
 
+/// Immutable library/import declarations and one actual selected call are
+/// enough to validate its current host binding; both ordinary and indexed
+/// candidates consume this same rule.
+pub(crate) fn validate_library_node_target<'a, R: 'a, L: 'a>(
+    definition: &BlueprintDefinition,
+    node: &NodeData,
+    resource: impl Fn(BindingId) -> Option<&'a R>,
+    local: impl Fn(BindingId) -> Option<&'a L>,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<(), ProjectCommandError> {
+    if let NodeProperty::LibraryCall(call) = &node.property
+        && !call.is_unselected()
+    {
+        let (_, spec, _) = definition
+            .library_callable(call)
+            .map_err(definition_error)?;
+        if let Some(blueprint_definition::LibraryContextTarget::PublicInterface { import }) =
+            call.context_target
+        {
+            let declaration = definition
+                .imports
+                .iter()
+                .find(|candidate| candidate.id == import)
+                .ok_or_else(|| failure("public library context import missing"))?;
+            if !host.is_ui_resource_binding(declaration.binding, resource(declaration.binding)) {
+                return Err(failure(
+                    "public library context requires a UI resource declaration",
+                ));
+            }
+        }
+        if let Some(expected) = spec
+            .host_context
+            .and_then(|context| context.bound_object_kind())
+        {
+            if expected == ObjectKind::Animator
+                && host.library_host_kind() != Some(blueprint_definition::LibraryHostKind::Scene)
+            {
+                return Err(failure(
+                    "Animator library context requires a Scene endpoint",
+                ));
+            }
+            if let Some(blueprint_definition::LibraryContextTarget::Binding { binding }) =
+                call.context_target
+            {
+                let abstract_target = host.abstract_local(binding)?;
+                match local(binding).or(abstract_target.as_ref()) {
+                    Some(target) if host.local_object_kind(target)? != expected => {
+                        return Err(failure(
+                            "library context target category differs from callable contract",
+                        ));
+                    }
+                    None if expected == ObjectKind::Animator => {
+                        return Err(failure(
+                            "Animator library context requires a bound owner-local Animator",
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The original target-only Host contract, shared with a local structural candidate.
 pub(crate) fn validate_handler_host<R, L>(
     event: &EventDeclaration,
     handler: &EventHandlerDeclaration,
     slot: &BehaviorSlot<R, L>,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<(), ProjectCommandError> {
+    validate_handler_target(
+        event,
+        handler,
+        handler.target.and_then(|id| slot.targets.get(&id)),
+        host,
+    )
+}
+pub(crate) fn validate_handler_target<R, L>(
+    event: &EventDeclaration,
+    handler: &EventHandlerDeclaration,
+    bound: Option<&L>,
     host: &impl BehaviorHost<R, L>,
 ) -> Result<(), ProjectCommandError> {
     if event.id != handler.event {
@@ -250,9 +331,7 @@ pub(crate) fn validate_handler_host<R, L>(
         .map(|id| host.abstract_local(id))
         .transpose()?
         .flatten();
-    let target = handler
-        .target
-        .and_then(|id| slot.targets.get(&id).or(abstract_target.as_ref()));
+    let target = bound.or(abstract_target.as_ref());
     if handler.target.is_some() && target.is_none() {
         return host.validate_unbound_event(&handler.host_event, &event.parameters);
     }
@@ -411,7 +490,7 @@ pub(crate) fn handler_snapshot_node(
     let mut node = semantic_node(
         member_ref(document, definition, "handlers", handler.id),
         handler.host_event.clone(),
-        &["behavior.handler_remove"],
+        HANDLER_ACTIONS,
     );
     node.properties
         .insert(name("behavior.declaration"), property(metadata(handler)?));
@@ -610,14 +689,9 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
         behavior_owner_ref(document),
         "Behavior".into(),
         if current.is_some() {
-            &[
-                "behavior.ensure",
-                "behavior.remove",
-                "behavior.event_handler_ensure",
-                "behavior.event_handler_bind",
-            ]
+            OWNER_ACTIONS_PRESENT
         } else {
-            &["behavior.ensure", "behavior.event_handler_ensure"]
+            OWNER_ACTIONS_EMPTY
         },
     );
     root.properties.insert(
@@ -637,16 +711,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
         let mut root = semantic_node(
             definition_ref(document, definition.id),
             "Blueprint definition".into(),
-            &[
-                "behavior.graph_create",
-                "behavior.function_create",
-                "behavior.task_create",
-                "behavior.variable_create",
-                "behavior.event_create",
-                "behavior.interface_create",
-                "behavior.binding_create",
-                "behavior.import_create",
-            ],
+            DEFINITION_ACTIONS,
         );
         root.properties.insert(
             name("behavior.definition_id"),
@@ -733,14 +798,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                             .operations
                             .iter()
                             .filter(|op| {
-                                [
-                                    "behavior.graph_delete",
-                                    "behavior.graph_rename",
-                                    "behavior.local_reference_create",
-                                    "behavior.host_node_create",
-                                    "blueprint.library_call_create",
-                                ]
-                                .contains(&op.action.operation.as_str())
+                                GRAPH_BEHAVIOR_ACTIONS.contains(&op.action.operation.as_str())
                             })
                             .map(|op| op.action.clone()),
                     );
@@ -752,12 +810,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             let mut node = semantic_node(
                 member_ref(document, definition.id, "variables", variable.id),
                 variable.name.clone(),
-                &[
-                    "behavior.variable_set",
-                    "behavior.variable_delete",
-                    "behavior.slot_initial_set",
-                    "behavior.slot_initial_remove",
-                ],
+                VARIABLE_ACTIONS,
             );
             node.properties
                 .insert(name("behavior.declaration"), property(metadata(variable)?));
@@ -796,7 +849,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             let mut node = semantic_node(
                 member_ref(document, definition.id, "events", event.id),
                 event.name.clone(),
-                &["behavior.event_set", "behavior.event_delete"],
+                EVENT_ACTIONS,
             );
             node.properties
                 .insert(name("behavior.declaration"), property(metadata(event)?));
@@ -828,7 +881,7 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
             let mut node = semantic_node(
                 member_ref(document, definition.id, "interfaces", export.id),
                 export.name.clone(),
-                &["behavior.interface_set", "behavior.interface_delete"],
+                INTERFACE_ACTIONS,
             );
             node.properties
                 .insert(name("behavior.declaration"), property(metadata(export)?));
@@ -925,9 +978,9 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
                 member_ref(document, definition.id, "bindings", binding.id),
                 binding.name.clone(),
                 if binding.kind == BindingKind::Resource {
-                    &["behavior.binding_remove", "behavior.resource_bind"]
+                    RESOURCE_BINDING_ACTIONS
                 } else {
-                    &["behavior.binding_remove", "behavior.local_bind"]
+                    LOCAL_BINDING_ACTIONS
                 },
             );
             node.properties
@@ -980,6 +1033,20 @@ pub fn shared_behavior_snapshot<R: Serialize, L: Serialize>(
     Ok(snapshot)
 }
 
+/// Prepare the same immutable author schemas through the owning Project pool.
+/// Cache hits still reserve their retained cost; no utility getter is a free
+/// initialization path for a formal behavior producer.
+pub fn prepare_authoring_environment(
+    budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+) -> Result<(), ProjectCommandError> {
+    crate::schema_environment::prepare(budget)?;
+    crate::schema_environment::require(crate::action_schema_source::ActionSchemaFlavor::Behavior)?;
+    crate::schema_environment::require(
+        crate::action_schema_source::ActionSchemaFlavor::Attachment,
+    )?;
+    Ok(())
+}
+
 pub fn behavior_operation_schema() -> ProjectDomainSchema {
     // Owned protocol discovery callers may customize their copy. Warm projection and
     // validation borrow the immutable catalog instead of cloning this entire schema.
@@ -993,7 +1060,7 @@ pub(crate) fn behavior_operation_schema_base_ref() -> &'static ProjectDomainSche
     crate::schema_environment::schema(crate::action_schema_source::ActionSchemaFlavor::BehaviorBase)
 }
 
-fn optional_text<'a>(
+pub(crate) fn optional_text<'a>(
     request: &'a SemanticActionRequest,
     key: &str,
 ) -> Result<Option<&'a str>, ProjectCommandError> {
@@ -1007,13 +1074,13 @@ fn optional_text<'a>(
         ))),
     }
 }
-fn required_text<'a>(
+pub(crate) fn required_text<'a>(
     request: &'a SemanticActionRequest,
     key: &str,
 ) -> Result<&'a str, ProjectCommandError> {
     optional_text(request, key)?.ok_or_else(|| failure(format!("{key} is required")))
 }
-fn argument<'a>(
+pub(crate) fn argument<'a>(
     request: &'a SemanticActionRequest,
     key: &str,
 ) -> Result<&'a SemanticValue, ProjectCommandError> {
@@ -1354,7 +1421,7 @@ pub(crate) fn convert_author_default(
     };
     converted.ok_or_else(|| failure("NeedsRebind: existing author value cannot be converted exactly to the requested type; declaration and overrides remain unchanged"))
 }
-fn ports(
+pub(crate) fn ports(
     request: &SemanticActionRequest,
     key: &str,
     old: &[PortDeclaration],
@@ -1418,7 +1485,7 @@ fn ports(
                     old.iter()
                         .find(|port| port.name == *port_name)
                         .map(|port| port.id)
-                        .unwrap_or_else(|| SystemIdGenerator.generate())
+                        .unwrap_or_else(|| author_identity::fresh("behavior"))
                 }),
                 name: port_name.clone(),
                 data_type: crate::public_interface::parse_pin_type_semantic(ty)?,
@@ -1426,7 +1493,7 @@ fn ports(
         })
         .collect()
 }
-fn member_id<T: std::str::FromStr + Copy + std::fmt::Display>(
+pub(crate) fn member_id<T: std::str::FromStr + Copy + std::fmt::Display>(
     reference: &SemanticRef,
     document: CellId,
     definition: DefinitionId,
@@ -1451,7 +1518,7 @@ fn member_id<T: std::str::FromStr + Copy + std::fmt::Display>(
     }
     Ok(id)
 }
-fn reference_argument<'a>(
+pub(crate) fn reference_argument<'a>(
     request: &'a SemanticActionRequest,
     key: &str,
 ) -> Result<Option<&'a SemanticRef>, ProjectCommandError> {
@@ -1479,10 +1546,10 @@ pub fn deterministic_initial_behavior<R, L>(document: CellId) -> EmbeddedBehavio
     }
 }
 pub fn fresh_author_behavior<R, L>() -> EmbeddedBehavior<R, L> {
-    let mut definition = BlueprintDefinition::new(SystemIdGenerator.generate());
+    let mut definition = BlueprintDefinition::new(author_identity::fresh("behavior"));
     definition.graphs.push(GraphDefinition {
         locals: Vec::new(),
-        id: SystemIdGenerator.generate(),
+        id: author_identity::fresh("behavior"),
         name: "main".into(),
         data: GraphData::default(),
     });
@@ -1566,6 +1633,19 @@ pub(crate) fn apply_behavior_request_with_sources_and_pin_identity<
             "owner author revision changed",
         ));
     }
+    let confirmed_birth = author_identity::current_context()
+        .map(|context| {
+            crate::property_pin_birth::PropertyPinBirth::from_context(
+                db::AssetId::from_raw(document),
+                &context,
+            )
+        })
+        .transpose()?;
+    let pin_identity = if let Some(birth) = &confirmed_birth {
+        crate::property_pin_birth::PinIdentitySource::ProgramConfirmed(Some(birth))
+    } else {
+        pin_identity
+    };
     let next_revision = if pin_identity.defers_revision(request) {
         current_revision
     } else {
@@ -1589,7 +1669,502 @@ pub(crate) fn apply_behavior_request_with_sources_and_pin_identity<
     {
         return Err(failure("behavior operation is unavailable for this target"));
     }
-    let mut candidate = current.cloned();
+    let candidate = mutate_behavior_candidate(
+        document,
+        current.map(|body| (&body.definition, &body.slot)),
+        request,
+        host,
+        descriptors,
+        pin_identity,
+    )?;
+    let after = shared_behavior_snapshot(document, next_revision, candidate.as_ref(), host)?;
+    Ok(BehaviorApplyResult {
+        behavior: candidate,
+        diff: diff_complete_snapshots(&before, &after)
+            .map_err(|error| failure(error.to_string()))?,
+        reverse_diff: diff_complete_snapshots(&after, &before)
+            .map_err(|error| failure(error.to_string()))?,
+    })
+}
+/// Exact target availability without serializing unrelated author records. The
+/// declaration lists below are the same slices used by shared_behavior_snapshot;
+/// node/Pin availability uses its original single-node author row projection.
+fn target_operation_available<R: Serialize, L: Serialize>(
+    document: CellId,
+    revision: u64,
+    current: Option<(&BlueprintDefinition, &BehaviorSlot<R, L>)>,
+    request: &SemanticActionRequest,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<bool, ProjectCommandError> {
+    let operation = request.operation.as_str();
+    if request.target == behavior_owner_ref(document) {
+        return Ok(if current.is_some() {
+            OWNER_ACTIONS_PRESENT
+        } else {
+            OWNER_ACTIONS_EMPTY
+        }
+        .contains(&operation));
+    }
+    let Some((definition, _slot)) = current else {
+        return Ok(false);
+    };
+    if request.target == definition_ref(document, definition.id) {
+        return Ok(DEFINITION_ACTIONS.contains(&operation));
+    }
+    if let Ok(id) = member_id::<VariableId>(&request.target, document, definition.id, "variables") {
+        return Ok(definition.variables.iter().any(|v| v.id == id)
+            && VARIABLE_ACTIONS.contains(&operation));
+    }
+    if let Ok(id) = member_id::<EventId>(&request.target, document, definition.id, "events") {
+        return Ok(
+            definition.events.iter().any(|v| v.id == id) && EVENT_ACTIONS.contains(&operation)
+        );
+    }
+    if let Ok(id) = member_id::<ExportId>(&request.target, document, definition.id, "interfaces") {
+        return Ok(definition.interfaces.iter().any(|v| v.id == id)
+            && INTERFACE_ACTIONS.contains(&operation));
+    }
+    if let Ok(id) = member_id::<HandlerId>(&request.target, document, definition.id, "handlers") {
+        return Ok(
+            definition.handlers.iter().any(|v| v.id == id) && HANDLER_ACTIONS.contains(&operation)
+        );
+    }
+    if let Ok(id) = member_id::<BindingId>(&request.target, document, definition.id, "bindings") {
+        return Ok(definition
+            .bindings
+            .iter()
+            .find(|v| v.id == id)
+            .is_some_and(|binding| {
+                if binding.kind == BindingKind::Resource {
+                    RESOURCE_BINDING_ACTIONS
+                } else {
+                    LOCAL_BINDING_ACTIONS
+                }
+                .contains(&operation)
+            }));
+    }
+    for item in &definition.graphs {
+        let graph = GraphTarget::Definition {
+            definition: definition.id,
+            graph: item.id,
+        };
+        for local in &item.locals {
+            if request.target
+                == crate::local_authoring::local_ref(document, definition.id, item.id, local.id)
+            {
+                return Ok(crate::local_authoring::schema_ref()
+                    .operations
+                    .iter()
+                    .any(|op| {
+                        op.target_kinds.contains(&request.target.kind)
+                            && op.action.operation == request.operation
+                    }));
+            }
+        }
+        if request.target == graph_semantic_ref(document, graph) {
+            if GRAPH_BEHAVIOR_ACTIONS.contains(&operation) {
+                return Ok(true);
+            }
+            if crate::local_authoring::schema_ref()
+                .operations
+                .iter()
+                .any(|op| {
+                    op.target_kinds.contains(&request.target.kind)
+                        && op.action.operation == request.operation
+                })
+            {
+                return Ok(true);
+            }
+            let editor = BlueprintEditor::new();
+            let registry = host
+                .semantic_registry()
+                .map(std::borrow::Cow::Borrowed)
+                .unwrap_or_else(|| std::borrow::Cow::Owned(BlueprintNodeRegistry::new()));
+            let row = BlueprintSemanticAdapter::new_for_graph(
+                document, graph, revision, &editor, &registry,
+            )
+            .complete_snapshot();
+            return Ok(row.nodes.iter().any(|n| {
+                n.reference == request.target
+                    && !n.state.read_only
+                    && n.affordances
+                        .iter()
+                        .any(|a| a.operation == request.operation)
+            }));
+        }
+        let node_id = parse_node_target(&request.target)
+            .map(|(owner, target, id)| (owner, target, id))
+            .or_else(|| {
+                parse_pin_target(&request.target).map(|(owner, target, id, _)| (owner, target, id))
+            });
+        if let Some((owner, target, id)) = node_id {
+            if owner != document || target != graph {
+                continue;
+            }
+            let Some(author) = item.data.nodes.iter().find(|n| n.id == id) else {
+                return Ok(false);
+            };
+            let editor = crate::author_signature::target_editor(
+                author,
+                item.data.presentation.nodes.get(&id),
+            );
+            let registry = host
+                .semantic_registry()
+                .map(std::borrow::Cow::Borrowed)
+                .unwrap_or_else(|| std::borrow::Cow::Owned(BlueprintNodeRegistry::new()));
+            let rows = BlueprintSemanticAdapter::new_for_graph(
+                document, graph, revision, &editor, &registry,
+            )
+            .author_node_family_snapshot(definition, author)
+            .ok_or_else(|| failure("target author row projection differs"))?;
+            return Ok(rows.nodes.iter().any(|n| {
+                n.reference == request.target
+                    && !n.state.read_only
+                    && n.affordances
+                        .iter()
+                        .any(|a| a.operation == request.operation)
+            }));
+        }
+    }
+    Ok(false)
+}
+
+/// Confirmed local author mutation. Current rich snapshot callers use the same
+/// candidate kernel; this entry emits no document-wide query or Diff projection.
+pub(crate) fn mutate_behavior_parts_with_sources<R: Clone + Serialize, L: Clone + Serialize>(
+    document: CellId,
+    revision: u64,
+    current: Option<(&BlueprintDefinition, &BehaviorSlot<R, L>)>,
+    request: &SemanticActionRequest,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<Option<EmbeddedBehavior<R, L>>, ProjectCommandError> {
+    let context = author_identity::current_context()
+        .ok_or_else(|| failure("confirmed behavior mutation needs original Project source"))?;
+    if context.asset().into_raw() != document
+        || request.expected_revision != Some(revision)
+        || request.dry_run
+    {
+        return Err(failure(
+            "confirmed behavior mutation source owner/revision differs",
+        ));
+    }
+    if matches!(
+        request.operation.as_str(),
+        "behavior.source_set"
+            | "behavior.extract_shared"
+            | "blueprint.fragment_paste"
+            | "blueprint.nodes_duplicate"
+            | "blueprint.node_clone"
+            | "behavior.type_create"
+            | "behavior.type_set"
+            | "behavior.type_delete"
+            | "behavior.import_create"
+            | "behavior.import_refresh"
+            | "behavior.import_remove"
+            | "blueprint.library_call_rebind"
+            | "behavior.resource_bind"
+    ) {
+        return Err(failure(
+            "operation is outside the local confirmed behavior mutation profile",
+        ));
+    }
+    cell_project::validate_domain_request(behavior_operation_schema_ref(), request)?;
+    crate::function_library::validate_request_source(request, descriptors)?;
+    if let Some((definition, slot)) = current {
+        validate_behavior_parts(definition, slot, host)?;
+    }
+    if !target_operation_available(document, revision, current, request, host)? {
+        return Err(failure(
+            "behavior operation is unavailable for the complete current target",
+        ));
+    }
+    let birth = crate::property_pin_birth::PropertyPinBirth::from_context(
+        db::AssetId::from_raw(document),
+        &context,
+    )?;
+    let candidate = mutate_behavior_candidate(
+        document,
+        current,
+        request,
+        host,
+        descriptors,
+        crate::property_pin_birth::PinIdentitySource::ProgramConfirmed(Some(&birth)),
+    )?;
+    if let Some(candidate) = &candidate {
+        validate_behavior(document, candidate, host)?;
+    }
+    Ok(candidate)
+}
+
+/// Bodies for append-only declaration commands. Both the original full
+/// mutator and the indexed writer use this parser and identical birth order.
+pub(crate) enum AppendedDeclaration {
+    Graph(GraphId, String),
+    Variable(VariableDeclaration),
+    Event(EventDeclaration),
+    Binding(BindingDeclaration),
+}
+pub(crate) fn appended_declaration(
+    types: &BlueprintDefinition,
+    request: &SemanticActionRequest,
+) -> Result<AppendedDeclaration, ProjectCommandError> {
+    let label = || required_text(request, "behavior.name").map(str::to_owned);
+    Ok(match request.operation.as_str() {
+        "behavior.graph_create" => {
+            AppendedDeclaration::Graph(author_identity::fresh("behavior"), label()?)
+        }
+        "behavior.variable_create" => {
+            let ty = crate::public_interface::parse_pin_type_semantic(argument(
+                request,
+                "behavior.type",
+            )?)?;
+            let mut default = request
+                .arguments
+                .get(&name("behavior.value"))
+                .map(parse_author_value)
+                .transpose()?
+                .unwrap_or_else(|| default_value(ty));
+            types
+                .normalize_author_value(&mut default, ty, Default::default())
+                .map_err(definition_error)?;
+            AppendedDeclaration::Variable(VariableDeclaration {
+                id: author_identity::fresh("behavior"),
+                name: label()?,
+                data_type: ty,
+                default,
+            })
+        }
+        "behavior.event_create" => {
+            let parameters = ports(request, "behavior.inputs", &[])?;
+            AppendedDeclaration::Event(EventDeclaration {
+                host_event: None,
+                entry: None,
+                id: author_identity::fresh("behavior"),
+                name: label()?,
+                parameters,
+            })
+        }
+        "behavior.binding_create" => {
+            let kind = match required_text(request, "behavior.kind")? {
+                "resource" => BindingKind::Resource,
+                "local_target" => BindingKind::LocalTarget,
+                _ => return Err(failure("binding kind must be resource or local_target")),
+            };
+            AppendedDeclaration::Binding(BindingDeclaration {
+                id: author_identity::fresh("behavior"),
+                name: label()?,
+                kind,
+            })
+        }
+        _ => return Err(failure("unknown append declaration operation")),
+    })
+}
+pub(crate) fn fresh_callable(
+    request: &SemanticActionRequest,
+) -> Result<InterfaceDeclaration, ProjectCommandError> {
+    let export = author_identity::fresh("behavior");
+    let graph = author_identity::fresh("behavior");
+    let name = required_text(request, "behavior.name")?.to_owned();
+    let kind = if request.operation.as_str() == "behavior.task_create" {
+        InterfaceKind::Task
+    } else {
+        InterfaceKind::Function
+    };
+    let inputs = ports(request, "behavior.inputs", &[])?;
+    let outputs = ports(request, "behavior.outputs", &[])?;
+    Ok(InterfaceDeclaration {
+        id: export,
+        name: name.clone(),
+        kind,
+        purity: if request
+            .arguments
+            .get(&SemanticName::new("behavior.pure").unwrap())
+            == Some(&SemanticValue::Bool(true))
+        {
+            FunctionPurity::Pure
+        } else {
+            FunctionPurity::Impure
+        },
+        visibility: parse_visibility(request)?.unwrap_or_default(),
+        inputs,
+        outputs,
+        graph: Some(graph),
+        variable: None,
+        event: None,
+    })
+}
+pub(crate) fn interface_value<'a>(
+    document: CellId,
+    definition_id: DefinitionId,
+    request: &SemanticActionRequest,
+    get_interface: impl Fn(ExportId) -> Option<&'a InterfaceDeclaration>,
+    variable_type: impl Fn(VariableId) -> Result<PinType, ProjectCommandError>,
+) -> Result<InterfaceDeclaration, ProjectCommandError> {
+    let mut export = if request.operation.as_str() == "behavior.interface_create" {
+        InterfaceDeclaration {
+            id: author_identity::fresh("behavior"),
+            name: required_text(request, "behavior.name")?.into(),
+            kind: InterfaceKind::Command,
+            purity: FunctionPurity::Impure,
+            visibility: InterfaceVisibility::default(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            graph: None,
+            variable: None,
+            event: None,
+        }
+    } else {
+        let id = member_id::<ExportId>(&request.target, document, definition_id, "interfaces")?;
+        get_interface(id)
+            .cloned()
+            .ok_or_else(|| failure("interface missing"))?
+    };
+    if let Some(value) = optional_text(request, "behavior.name")? {
+        export.name = value.into();
+    }
+    if let Some(value) = optional_text(request, "behavior.kind")? {
+        export.kind = match value {
+            "property" => InterfaceKind::Property,
+            "command" => InterfaceKind::Command,
+            "event" => InterfaceKind::Event,
+            "function" => InterfaceKind::Function,
+            "task" => InterfaceKind::Task,
+            _ => return Err(failure("invalid interface kind")),
+        };
+    }
+    if let Some(value) = request.arguments.get(&name("behavior.pure")) {
+        let SemanticValue::Bool(value) = value else {
+            return Err(failure("boolean purity required"));
+        };
+        if export.kind != InterfaceKind::Function {
+            return Err(failure("only functions can declare purity"));
+        }
+        export.purity = if *value {
+            FunctionPurity::Pure
+        } else {
+            FunctionPurity::Impure
+        };
+    }
+    if let Some(value) = parse_visibility(request)? {
+        export.visibility = value;
+    }
+    export.inputs = ports(request, "behavior.inputs", &export.inputs)?;
+    export.outputs = ports(request, "behavior.outputs", &export.outputs)?;
+    if request.arguments.contains_key(&name("behavior.variable")) {
+        export.variable = reference_argument(request, "behavior.variable")?
+            .map(|reference| member_id(reference, document, definition_id, "variables"))
+            .transpose()?;
+    }
+    if request.arguments.contains_key(&name("behavior.event")) {
+        export.event = reference_argument(request, "behavior.event")?
+            .map(|reference| member_id(reference, document, definition_id, "events"))
+            .transpose()?;
+    }
+    if request.arguments.contains_key(&name("behavior.graph")) {
+        export.graph = reference_argument(request, "behavior.graph")?
+            .map(|reference| {
+                let Some((owner, GraphTarget::Definition { definition, graph })) =
+                    parse_graph_target(reference)
+                else {
+                    return Err(failure("explicit graph reference required"));
+                };
+                if owner != document || definition != definition_id {
+                    return Err(failure("interface graph belongs to another owner"));
+                }
+                Ok(graph)
+            })
+            .transpose()?;
+    }
+    let mode = optional_text(request, "behavior.mode")?;
+    let explicit_ports = request.arguments.contains_key(&name("behavior.inputs"))
+        || request.arguments.contains_key(&name("behavior.outputs"));
+    let new_implicit = request.operation.as_str() == "behavior.interface_create"
+        && export.kind == InterfaceKind::Property
+        && export.variable.is_some()
+        && !explicit_ports;
+    if mode.is_some() || new_implicit {
+        if export.kind != InterfaceKind::Property {
+            return Err(failure("behavior.mode is only valid for Property"));
+        }
+        if explicit_ports {
+            return Err(failure("choose behavior.mode or explicit ports, not both"));
+        }
+        if !export.inputs.is_empty() || !export.outputs.is_empty() {
+            return Err(failure(
+                "behavior.mode only completes empty Property ports; existing explicit ports require explicit edits",
+            ));
+        }
+        let id = export
+            .variable
+            .ok_or_else(|| failure("Property mode requires a bound typed variable"))?;
+        let ty = variable_type(id)?;
+        match mode.unwrap_or("read_write") {
+            "read_only" => {}
+            "read_write" => export.inputs.push(PortDeclaration {
+                id: author_identity::fresh("behavior"),
+                name: "value".into(),
+                data_type: ty,
+            }),
+            _ => return Err(failure("mode must be read_only or read_write")),
+        }
+        export.outputs.push(PortDeclaration {
+            id: author_identity::fresh("behavior"),
+            name: "value".into(),
+            data_type: ty,
+        });
+    }
+    Ok(export)
+}
+pub(crate) fn variable_value(
+    definition: &BlueprintDefinition,
+    request: &SemanticActionRequest,
+    before: &VariableDeclaration,
+) -> Result<VariableDeclaration, ProjectCommandError> {
+    let next_type = request
+        .arguments
+        .get(&name("behavior.type"))
+        .map(crate::public_interface::parse_pin_type_semantic)
+        .transpose()?
+        .unwrap_or(before.data_type);
+    let mut next_default = request
+        .arguments
+        .get(&name("behavior.value"))
+        .map(parse_author_value)
+        .transpose()?
+        .map(Ok)
+        .unwrap_or_else(|| convert_author_default(&before.default, before.data_type, next_type))?;
+    if request.arguments.contains_key(&name("behavior.value")) || next_type != before.data_type {
+        definition
+            .normalize_author_value(&mut next_default, next_type, Default::default())
+            .map_err(definition_error)?;
+    }
+    next_default
+                    .validate_type(next_type)
+                    .map_err(|error| failure(format!(
+                        "NeedsRebind: variable default does not match the requested type; original declaration remains unchanged ({error})"
+                    )))?;
+    Ok(VariableDeclaration {
+        id: before.id,
+        name: optional_text(request, "behavior.name")?
+            .unwrap_or(&before.name)
+            .into(),
+        data_type: next_type,
+        default: next_default,
+    })
+}
+fn mutate_behavior_candidate<R: Clone + Serialize, L: Clone + Serialize>(
+    document: CellId,
+    current: Option<(&BlueprintDefinition, &BehaviorSlot<R, L>)>,
+    request: &SemanticActionRequest,
+    host: &impl BehaviorHost<R, L>,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+    pin_identity: crate::property_pin_birth::PinIdentitySource<'_>,
+) -> Result<Option<EmbeddedBehavior<R, L>>, ProjectCommandError> {
+    let mut candidate = current.map(|(definition, slot)| EmbeddedBehavior {
+        definition: definition.clone(),
+        slot: slot.clone(),
+    });
     match request.operation.as_str() {
         "behavior.ensure" => {
             if candidate.is_none() {
@@ -1627,24 +2202,48 @@ pub(crate) fn apply_behavior_request_with_sources_and_pin_identity<
             let behavior = candidate
                 .as_mut()
                 .ok_or_else(|| failure("behavior does not exist"))?;
-            apply_content_request(document, behavior, request, host, pin_identity)?;
+            apply_content_request(document, behavior, request, host, descriptors, pin_identity)?;
         }
     }
-    let after = shared_behavior_snapshot(document, next_revision, candidate.as_ref(), host)?;
-    Ok(BehaviorApplyResult {
-        behavior: candidate,
-        diff: diff_complete_snapshots(&before, &after)
-            .map_err(|error| failure(error.to_string()))?,
-        reverse_diff: diff_complete_snapshots(&after, &before)
-            .map_err(|error| failure(error.to_string()))?,
-    })
+    Ok(candidate)
 }
+
 fn bind_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
     document: CellId,
     behavior: &mut EmbeddedBehavior<R, L>,
     request: &SemanticActionRequest,
     host: &impl BehaviorHost<R, L>,
 ) -> Result<(), ProjectCommandError> {
+    let (extra, handler) = bind_event_plan(
+        document,
+        behavior.definition.id,
+        behavior.definition.main_event_graph,
+        request,
+        host,
+        behavior.definition.handlers.iter(),
+        |id| behavior.definition.handlers.iter().find(|h| h.id == id),
+        |id| behavior.definition.events.iter().find(|e| e.id == id),
+        |id| behavior.slot.targets.get(&id),
+    )?;
+    if let Some((b, local)) = extra {
+        behavior.slot.targets.insert(b.id, local);
+        behavior.definition.bindings.push(b);
+    }
+    behavior.definition.handlers.push(handler);
+    Ok(())
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn bind_event_plan<'a, R, L: Serialize + 'a>(
+    document: CellId,
+    definition_id: DefinitionId,
+    main_graph: Option<GraphId>,
+    request: &SemanticActionRequest,
+    host: &impl BehaviorHost<R, L>,
+    mut handlers: impl Iterator<Item = &'a EventHandlerDeclaration>,
+    get_handler: impl Fn(HandlerId) -> Option<&'a EventHandlerDeclaration>,
+    get_event: impl Fn(EventId) -> Option<&'a EventDeclaration>,
+    get_target: impl Fn(BindingId) -> Option<&'a L>,
+) -> Result<(Option<(BindingDeclaration, L)>, EventHandlerDeclaration), ProjectCommandError> {
     let host_event = required_text(request, "behavior.host_event")?;
     let original = if let Some(reference) = reference_argument(request, "behavior.handler")? {
         if reference_argument(request, "behavior.event")?.is_some()
@@ -1654,12 +2253,8 @@ fn bind_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
                 "choose one existing handler or one retained event/entry pair",
             ));
         }
-        let id = member_id(reference, document, behavior.definition.id, "handlers")?;
-        let original = behavior
-            .definition
-            .handlers
-            .iter()
-            .find(|h| h.id == id)
+        let id = member_id(reference, document, definition_id, "handlers")?;
+        let original = get_handler(id)
             .cloned()
             .ok_or_else(|| failure("handler is stale"))?;
         if original.host_event != host_event {
@@ -1671,21 +2266,16 @@ fn bind_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
             .ok_or_else(|| failure("complete retained event reference required"))?;
         let entry_ref = reference_argument(request, "behavior.entry")?
             .ok_or_else(|| failure("complete retained entry reference required"))?;
-        let event_id = member_id(event_ref, document, behavior.definition.id, "events")?;
-        let event = behavior
-            .definition
-            .events
-            .iter()
-            .find(|e| e.id == event_id)
-            .ok_or_else(|| failure("event is stale"))?;
+        let event_id = member_id(event_ref, document, definition_id, "events")?;
+        let event = get_event(event_id).ok_or_else(|| failure("event is stale"))?;
         let Some((owner, GraphTarget::Definition { definition, graph }, entry)) =
             crate::parse_node_target(entry_ref)
         else {
             return Err(failure("complete entry identity required"));
         };
         if owner != document
-            || definition != behavior.definition.id
-            || behavior.definition.main_event_graph != Some(graph)
+            || definition != definition_id
+            || main_graph != Some(graph)
             || event.entry != Some(entry)
             || event.host_event.as_deref() != Some(host_event)
         {
@@ -1694,7 +2284,7 @@ fn bind_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
             ));
         }
         EventHandlerDeclaration {
-            id: SystemIdGenerator.generate(),
+            id: author_identity::fresh("behavior"),
             event: event_id,
             graph,
             entry,
@@ -1709,12 +2299,7 @@ fn bind_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
         .map(|r| host.local_from_reference(r))
         .transpose()?;
     let specs = host.event_schema(host_event, local.as_ref())?;
-    let event = behavior
-        .definition
-        .events
-        .iter()
-        .find(|event| event.id == original.event)
-        .ok_or_else(|| failure("event is missing"))?;
+    let event = get_event(original.event).ok_or_else(|| failure("event is missing"))?;
     if event.parameters.len() != specs.len()
         || event
             .parameters
@@ -1727,7 +2312,7 @@ fn bind_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
     let abstract_binding = local
         .as_ref()
         .and_then(|local| host.abstract_binding_for_local(local));
-    let duplicate = behavior.definition.handlers.iter().any(|handler| {
+    let duplicate = handlers.any(|handler| {
         if handler.host_event != host_event {
             return false;
         }
@@ -1736,7 +2321,7 @@ fn bind_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
         }
         handler
             .target
-            .and_then(|binding| behavior.slot.targets.get(&binding))
+            .and_then(&get_target)
             .map(|target| serde_json::to_string(target).ok())
             == local
                 .as_ref()
@@ -1747,33 +2332,48 @@ fn bind_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
             "target already has a handler; unbind it explicitly first",
         ));
     }
+    let mut extra = None;
     let target = if let Some(binding) = abstract_binding {
         Some(binding)
     } else if let Some(local) = local {
-        let binding = SystemIdGenerator.generate();
-        behavior.definition.bindings.push(BindingDeclaration {
-            id: binding,
-            name: format!("{} target", event.name),
-            kind: BindingKind::LocalTarget,
-        });
-        behavior.slot.targets.insert(binding, local);
+        let binding = author_identity::fresh("behavior");
+        extra = Some((
+            BindingDeclaration {
+                id: binding,
+                name: format!("{} target", event.name),
+                kind: BindingKind::LocalTarget,
+            },
+            local,
+        ));
         Some(binding)
     } else {
         None
     };
-    behavior.definition.handlers.push(EventHandlerDeclaration {
-        id: SystemIdGenerator.generate(),
-        target,
-        ..original
-    });
-    Ok(())
+    Ok((
+        extra,
+        EventHandlerDeclaration {
+            id: author_identity::fresh("behavior"),
+            target,
+            ..original
+        },
+    ))
 }
-fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
+pub(crate) struct EnsureEventInput<L> {
+    pub(crate) event_id: EventId,
+    pub(crate) event_name: String,
+    pub(crate) host_event: String,
+    pub(crate) specs: Vec<EventParameterSpec>,
+    pub(crate) target: Option<L>,
+    pub(crate) abstract_binding: Option<BindingId>,
+    pub(crate) custom: bool,
+}
+pub(crate) fn ensure_input<'a, R, L>(
     document: CellId,
-    behavior: &mut EmbeddedBehavior<R, L>,
+    definition_id: DefinitionId,
     request: &SemanticActionRequest,
     host: &impl BehaviorHost<R, L>,
-) -> Result<(), ProjectCommandError> {
+    event_lookup: impl Fn(EventId) -> Option<&'a EventDeclaration>,
+) -> Result<EnsureEventInput<L>, ProjectCommandError> {
     let source = optional_text(request, "behavior.host_event")?;
     let custom = reference_argument(request, "behavior.event")?;
     if source.is_some() == custom.is_some() {
@@ -1791,13 +2391,8 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
         return Err(failure("custom events do not use arbitrary host targets"));
     }
     let (event_id, event_name, host_event, specs) = if let Some(custom) = custom {
-        let id = member_id(custom, document, behavior.definition.id, "events")?;
-        let event = behavior
-            .definition
-            .events
-            .iter()
-            .find(|event| event.id == id)
-            .ok_or_else(|| failure("custom event does not exist"))?;
+        let id = member_id(custom, document, definition_id, "events")?;
+        let event = event_lookup(id).ok_or_else(|| failure("custom event does not exist"))?;
         (
             id,
             event.name.clone(),
@@ -1818,7 +2413,7 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
         }
         let specs = host.event_schema(source, target.as_ref())?;
         (
-            SystemIdGenerator.generate(),
+            author_identity::fresh("behavior"),
             optional_text(request, "behavior.name")?
                 .unwrap_or(source)
                 .to_owned(),
@@ -1829,11 +2424,38 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
     let abstract_binding = target
         .as_ref()
         .and_then(|target| host.abstract_binding_for_local(target));
+    Ok(EnsureEventInput {
+        event_id,
+        event_name,
+        host_event,
+        specs,
+        target,
+        abstract_binding,
+        custom: custom.is_some(),
+    })
+}
+fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
+    document: CellId,
+    behavior: &mut EmbeddedBehavior<R, L>,
+    request: &SemanticActionRequest,
+    host: &impl BehaviorHost<R, L>,
+) -> Result<(), ProjectCommandError> {
+    let EnsureEventInput {
+        event_id,
+        event_name,
+        host_event,
+        specs,
+        target,
+        abstract_binding,
+        custom,
+    } = ensure_input(document, behavior.definition.id, request, host, |id| {
+        behavior.definition.events.iter().find(|e| e.id == id)
+    })?;
     if let Some(existing) = behavior.definition.handlers.iter().find(|handler| {
         handler.host_event == host_event
-            && (custom.is_some() && handler.event == event_id
+            && (custom && handler.event == event_id
                 || abstract_binding.is_some() && handler.target == abstract_binding
-                || custom.is_none()
+                || !custom
                     && abstract_binding.is_none()
                     && handler
                         .target
@@ -1866,11 +2488,11 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
         return Ok(());
     }
     let ids = NamespacedIdGenerator::new(*behavior.definition.id.as_raw());
-    let handler_id: HandlerId = SystemIdGenerator.generate();
+    let handler_id: HandlerId = author_identity::fresh("behavior");
     let graph: GraphId = behavior
         .definition
         .main_event_graph
-        .unwrap_or_else(|| SystemIdGenerator.generate());
+        .unwrap_or_else(|| author_identity::fresh("behavior"));
     if behavior.definition.main_event_graph.is_none() {
         behavior.definition.graphs.push(GraphDefinition {
             id: graph,
@@ -1880,7 +2502,7 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
         });
         behavior.definition.main_event_graph = Some(graph);
     }
-    let entry: NodeId = SystemIdGenerator.generate();
+    let entry: NodeId = author_identity::fresh("behavior");
     if !behavior
         .definition
         .events
@@ -1908,7 +2530,7 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
     let binding = if let Some(binding) = abstract_binding {
         Some(binding)
     } else if let Some(target) = target {
-        let id = SystemIdGenerator.generate();
+        let id = author_identity::fresh("behavior");
         behavior.definition.bindings.push(BindingDeclaration {
             id,
             name: format!("{event_name} target"),
@@ -1954,7 +2576,7 @@ fn ensure_event_handler<R: Clone + Serialize, L: Clone + Serialize>(
         .iter()
         .any(|event| event.id == event_id && !event.parameters.is_empty())
     {
-        crate::author_signature::configure_node(
+        crate::author_signature::configure_node_checked_in_candidate(
             &mut behavior.definition,
             graph,
             entry,
@@ -1996,11 +2618,11 @@ fn add_partial_transform<R, L>(
         .values()
         .map(|n| n.position[1] + n.size[1] + 60.)
         .fold(0_f32, f32::max);
-    let binding = SystemIdGenerator.generate();
-    let target_id = SystemIdGenerator.generate();
-    let query_id = SystemIdGenerator.generate();
-    let value_id = SystemIdGenerator.generate();
-    let set_id = SystemIdGenerator.generate();
+    let binding = author_identity::fresh("behavior");
+    let target_id = author_identity::fresh("behavior");
+    let query_id = author_identity::fresh("behavior");
+    let value_id = author_identity::fresh("behavior");
+    let set_id = author_identity::fresh("behavior");
     let mut target = NodeData::new(target_id, NodeTemplate::GetBinding);
     target.title = "获取实体".into();
     let mut value = NodeData::new(value_id, NodeTemplate::Vector);
@@ -2042,7 +2664,7 @@ fn add_partial_transform<R, L>(
             }),
         ),
     ] {
-        crate::author_signature::configure_node(
+        crate::author_signature::configure_node_checked_in_candidate(
             &mut behavior.definition,
             graph,
             id,
@@ -2118,9 +2740,13 @@ fn add_widget_getter<R, L>(
         .values()
         .map(|n| n.position[1] + n.size[1] + 60.)
         .fold(0_f32, f32::max);
-    let (binding, target) =
-        reuse.unwrap_or_else(|| (SystemIdGenerator.generate(), SystemIdGenerator.generate()));
-    let query = SystemIdGenerator.generate();
+    let (binding, target) = reuse.unwrap_or_else(|| {
+        (
+            author_identity::fresh("behavior"),
+            author_identity::fresh("behavior"),
+        )
+    });
+    let query = author_identity::fresh("behavior");
     let mut getter = NodeData::new(query, NodeTemplate::HostQuery);
     getter.title = match spec.operation {
         blueprint::HostOperation::UiGetText => "获取文本",
@@ -2144,7 +2770,7 @@ fn add_widget_getter<R, L>(
             kind: BindingKind::LocalTarget,
         });
         behavior.slot.targets.insert(binding, local);
-        crate::author_signature::configure_node(
+        crate::author_signature::configure_node_checked_in_candidate(
             &mut behavior.definition,
             graph,
             target,
@@ -2152,7 +2778,7 @@ fn add_widget_getter<R, L>(
             specs,
         )?;
     }
-    crate::author_signature::configure_node(
+    crate::author_signature::configure_node_checked_in_candidate(
         &mut behavior.definition,
         graph,
         query,
@@ -2186,7 +2812,7 @@ fn add_widget_getter<R, L>(
     Ok(())
 }
 
-fn optional_node_position(
+pub(crate) fn optional_node_position(
     request: &SemanticActionRequest,
 ) -> Result<Option<[f32; 2]>, ProjectCommandError> {
     let x = request.arguments.get(&name("blueprint.position_x"));
@@ -2222,10 +2848,21 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
     behavior: &mut EmbeddedBehavior<R, L>,
     request: &SemanticActionRequest,
     host: &impl BehaviorHost<R, L>,
+    descriptors: &cell_project::ProjectDomainDescriptors,
     pin_identity: crate::property_pin_birth::PinIdentitySource<'_>,
 ) -> Result<(), ProjectCommandError> {
     let definition_id = behavior.definition.id;
     match request.operation.as_str() {
+        "behavior.graph_actions" => {
+            return graph_actions::apply(
+                document,
+                behavior,
+                request,
+                host,
+                descriptors,
+                pin_identity,
+            );
+        }
         "behavior.function_extract" => {
             let Some((owner, GraphTarget::Definition { definition, graph })) =
                 parse_graph_target(&request.target)
@@ -2437,7 +3074,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 blueprint::HostOperationKind::Command => NodeTemplate::HostCommand,
                 blueprint::HostOperationKind::Task => NodeTemplate::HostTask,
             };
-            let id = SystemIdGenerator.generate();
+            let id = author_identity::fresh("behavior");
             let data = &mut behavior
                 .definition
                 .graphs
@@ -2452,7 +3089,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 .map(|n| n.position[1] + n.size[1] + 60.)
                 .fold(0_f32, f32::max);
             data.push_node(NodeData::new(id, template), position.unwrap_or([240., y]));
-            crate::author_signature::configure_node(
+            crate::author_signature::configure_node_checked_in_candidate(
                 &mut behavior.definition,
                 graph,
                 id,
@@ -2489,8 +3126,8 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 Ok(value as f32)
             };
             let label = required_text(request, "behavior.name")?.to_owned();
-            let binding = SystemIdGenerator.generate();
-            let node = SystemIdGenerator.generate();
+            let binding = author_identity::fresh("behavior");
+            let node = author_identity::fresh("behavior");
             let node_position = [
                 position("blueprint.position_x")?,
                 position("blueprint.position_y")?,
@@ -2511,7 +3148,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 .ok_or_else(|| failure("graph missing"))?
                 .data
                 .push_node(data, node_position);
-            crate::author_signature::configure_node(
+            crate::author_signature::configure_node_checked_in_candidate(
                 &mut behavior.definition,
                 graph,
                 node,
@@ -2523,36 +3160,12 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             if request.target != definition_ref(document, definition_id) {
                 return Err(failure("foreign definition"));
             }
-            let export = SystemIdGenerator.generate();
-            let graph = SystemIdGenerator.generate();
-            let name = required_text(request, "behavior.name")?.to_owned();
-            let kind = if request.operation.as_str() == "behavior.task_create" {
-                InterfaceKind::Task
-            } else {
-                InterfaceKind::Function
-            };
-            let inputs = ports(request, "behavior.inputs", &[])?;
-            let outputs = ports(request, "behavior.outputs", &[])?;
-            behavior.definition.interfaces.push(InterfaceDeclaration {
-                id: export,
-                name: name.clone(),
-                kind,
-                purity: if request
-                    .arguments
-                    .get(&SemanticName::new("behavior.pure").unwrap())
-                    == Some(&SemanticValue::Bool(true))
-                {
-                    FunctionPurity::Pure
-                } else {
-                    FunctionPurity::Impure
-                },
-                visibility: parse_visibility(request)?.unwrap_or_default(),
-                inputs,
-                outputs,
-                graph: Some(graph),
-                variable: None,
-                event: None,
-            });
+            let declaration = fresh_callable(request)?;
+            let export = declaration.id;
+            let graph = declaration.graph.expect("new callable owns graph");
+            let kind = declaration.kind;
+            let name = declaration.name.clone();
+            behavior.definition.interfaces.push(declaration);
             if kind == InterfaceKind::Function {
                 behavior.definition.graphs.push(GraphDefinition {
                     locals: vec![],
@@ -2562,8 +3175,9 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 });
                 crate::function_layout::initialize_function(&mut behavior.definition, export)?;
             } else {
-                let entry = NodeData::new(SystemIdGenerator.generate(), NodeTemplate::BeginPlay);
-                let ret = NodeData::new(SystemIdGenerator.generate(), NodeTemplate::Return);
+                let entry =
+                    NodeData::new(author_identity::fresh("behavior"), NodeTemplate::BeginPlay);
+                let ret = NodeData::new(author_identity::fresh("behavior"), NodeTemplate::Return);
                 let entry_id = entry.id;
                 let ret_id = ret.id;
                 behavior.definition.graphs.push(GraphDefinition {
@@ -2583,7 +3197,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                         connections: vec![],
                     },
                 });
-                crate::author_signature::configure_node(
+                crate::author_signature::configure_node_checked_in_candidate(
                     &mut behavior.definition,
                     graph,
                     ret_id,
@@ -2621,7 +3235,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 "behavior.signature",
             )?)?;
             behavior.definition.imports.push(InterfaceImport {
-                id: SystemIdGenerator.generate(),
+                id: author_identity::fresh("behavior"),
                 name: required_text(request, "behavior.name")?.into(),
                 binding,
                 signature,
@@ -2644,7 +3258,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             }
             import.signature = signature;
             let users:Vec<_>=behavior.definition.graphs.iter().flat_map(|g|g.data.nodes.iter().filter(|n|matches!(&n.property,NodeProperty::PublicInterface(p) if p.import==Some(id))).map(move |n|(g.id,n.id,n.property.clone()))).collect();
-            crate::author_signature::configure_nodes(
+            crate::author_signature::configure_nodes_in_candidate(
                 &mut behavior.definition,
                 &users,
                 &host.host_operation_specs(),
@@ -2664,12 +3278,22 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
         "behavior.local_create" | "behavior.local_set" | "behavior.local_delete" => {
             crate::local_authoring::apply(document, &mut behavior.definition, request)?
         }
-        "behavior.graph_create" => behavior.definition.graphs.push(GraphDefinition {
-            locals: Vec::new(),
-            id: SystemIdGenerator.generate(),
-            name: required_text(request, "behavior.name")?.into(),
-            data: GraphData::default(),
-        }),
+        "behavior.graph_create"
+        | "behavior.variable_create"
+        | "behavior.event_create"
+        | "behavior.binding_create" => match appended_declaration(&behavior.definition, request)? {
+            AppendedDeclaration::Graph(id, name) => {
+                behavior.definition.graphs.push(GraphDefinition {
+                    id,
+                    name,
+                    locals: vec![],
+                    data: GraphData::default(),
+                })
+            }
+            AppendedDeclaration::Variable(row) => behavior.definition.variables.push(row),
+            AppendedDeclaration::Event(row) => behavior.definition.events.push(row),
+            AppendedDeclaration::Binding(row) => behavior.definition.bindings.push(row),
+        },
         "behavior.graph_rename" | "behavior.graph_delete" => {
             let (_, target) = parse_graph_target(&request.target)
                 .ok_or_else(|| failure("graph reference required"))?;
@@ -2693,28 +3317,6 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 }
                 behavior.definition.graphs.retain(|value| value.id != graph);
             }
-        }
-        "behavior.variable_create" => {
-            let ty = crate::public_interface::parse_pin_type_semantic(argument(
-                request,
-                "behavior.type",
-            )?)?;
-            let mut default = request
-                .arguments
-                .get(&name("behavior.value"))
-                .map(parse_author_value)
-                .transpose()?
-                .unwrap_or_else(|| default_value(ty));
-            behavior
-                .definition
-                .normalize_author_value(&mut default, ty, Default::default())
-                .map_err(definition_error)?;
-            behavior.definition.variables.push(VariableDeclaration {
-                id: SystemIdGenerator.generate(),
-                name: required_text(request, "behavior.name")?.into(),
-                data_type: ty,
-                default,
-            });
         }
         "behavior.variable_set"
         | "behavior.variable_delete"
@@ -2773,53 +3375,20 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 let before_pin_type =
                     blueprint_definition::variable_type(&behavior.definition, &before)
                         .map_err(definition_error)?;
-                let next_type = request
-                    .arguments
-                    .get(&name("behavior.type"))
-                    .map(crate::public_interface::parse_pin_type_semantic)
-                    .transpose()?
-                    .unwrap_or(before.data_type);
-                let mut next_default = request
-                    .arguments
-                    .get(&name("behavior.value"))
-                    .map(parse_author_value)
-                    .transpose()?
-                    .map(Ok)
-                    .unwrap_or_else(|| {
-                        convert_author_default(&before.default, before.data_type, next_type)
-                    })?;
-                if request.arguments.contains_key(&name("behavior.value"))
-                    || next_type != before.data_type
-                {
-                    behavior
-                        .definition
-                        .normalize_author_value(&mut next_default, next_type, Default::default())
-                        .map_err(definition_error)?;
-                }
-                next_default
-                    .validate_type(next_type)
-                    .map_err(|error| failure(format!(
-                        "NeedsRebind: variable default does not match the requested type; original declaration remains unchanged ({error})"
-                    )))?;
+                let next = variable_value(&behavior.definition, request, &before)?;
+                let next_type = next.data_type;
                 if next_type != before.data_type
                     && let Some(override_value) = behavior.slot.initial_values.get_mut(&id)
                 {
                     *override_value =
                         convert_author_default(override_value, before.data_type, next_type)?;
                 }
-                {
-                    let variable = behavior
-                        .definition
-                        .variables
-                        .iter_mut()
-                        .find(|variable| variable.id == id)
-                        .unwrap();
-                    variable.data_type = next_type;
-                    variable.default = next_default;
-                    if let Some(value) = optional_text(request, "behavior.name")? {
-                        variable.name = value.into();
-                    }
-                }
+                *behavior
+                    .definition
+                    .variables
+                    .iter_mut()
+                    .find(|v| v.id == id)
+                    .unwrap() = next;
                 let after = behavior
                     .definition
                     .variables
@@ -2866,7 +3435,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                                 .count()
                         })
                         .sum();
-                    crate::author_signature::configure_nodes(
+                    crate::author_signature::configure_nodes_in_candidate(
                         &mut behavior.definition,
                         &users,
                         &host.host_operation_specs(),
@@ -2876,16 +3445,6 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                     )))?;
                 }
             }
-        }
-        "behavior.event_create" => {
-            let inputs = ports(request, "behavior.inputs", &[])?;
-            behavior.definition.events.push(EventDeclaration {
-                host_event: None,
-                entry: None,
-                id: SystemIdGenerator.generate(),
-                name: required_text(request, "behavior.name")?.into(),
-                parameters: inputs,
-            });
         }
         "behavior.event_set" | "behavior.event_delete" => {
             let id = member_id::<EventId>(&request.target, document, definition_id, "events")?;
@@ -2905,134 +3464,33 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             }
         }
         "behavior.interface_create" | "behavior.interface_set" => {
-            let mut export = if request.operation.as_str() == "behavior.interface_create" {
-                InterfaceDeclaration {
-                    id: SystemIdGenerator.generate(),
-                    name: required_text(request, "behavior.name")?.into(),
-                    kind: InterfaceKind::Command,
-                    purity: FunctionPurity::Impure,
-                    visibility: InterfaceVisibility::default(),
-                    inputs: Vec::new(),
-                    outputs: Vec::new(),
-                    graph: None,
-                    variable: None,
-                    event: None,
-                }
-            } else {
-                let id =
-                    member_id::<ExportId>(&request.target, document, definition_id, "interfaces")?;
-                behavior
-                    .definition
-                    .interfaces
-                    .iter()
-                    .find(|export| export.id == id)
-                    .cloned()
-                    .ok_or_else(|| failure("interface missing"))?
-            };
-            if let Some(value) = optional_text(request, "behavior.name")? {
-                export.name = value.into();
-            }
-            if let Some(value) = optional_text(request, "behavior.kind")? {
-                export.kind = match value {
-                    "property" => InterfaceKind::Property,
-                    "command" => InterfaceKind::Command,
-                    "event" => InterfaceKind::Event,
-                    "function" => InterfaceKind::Function,
-                    "task" => InterfaceKind::Task,
-                    _ => return Err(failure("invalid interface kind")),
-                };
-            }
-            if let Some(value) = request.arguments.get(&name("behavior.pure")) {
-                let SemanticValue::Bool(value) = value else {
-                    return Err(failure("boolean purity required"));
-                };
-                if export.kind != InterfaceKind::Function {
-                    return Err(failure("only functions can declare purity"));
-                }
-                export.purity = if *value {
-                    FunctionPurity::Pure
-                } else {
-                    FunctionPurity::Impure
-                };
-            }
-            if let Some(value) = parse_visibility(request)? {
-                export.visibility = value;
-            }
-            export.inputs = ports(request, "behavior.inputs", &export.inputs)?;
-            export.outputs = ports(request, "behavior.outputs", &export.outputs)?;
-            if request.arguments.contains_key(&name("behavior.variable")) {
-                export.variable = reference_argument(request, "behavior.variable")?
-                    .map(|reference| member_id(reference, document, definition_id, "variables"))
-                    .transpose()?;
-            }
-            if request.arguments.contains_key(&name("behavior.event")) {
-                export.event = reference_argument(request, "behavior.event")?
-                    .map(|reference| member_id(reference, document, definition_id, "events"))
-                    .transpose()?;
-            }
-            if request.arguments.contains_key(&name("behavior.graph")) {
-                export.graph = reference_argument(request, "behavior.graph")?
-                    .map(|reference| {
-                        let Some((owner, GraphTarget::Definition { definition, graph })) =
-                            parse_graph_target(reference)
-                        else {
-                            return Err(failure("explicit graph reference required"));
-                        };
-                        if owner != document || definition != definition_id {
-                            return Err(failure("interface graph belongs to another owner"));
-                        }
-                        Ok(graph)
-                    })
-                    .transpose()?;
-            }
-            let mode = optional_text(request, "behavior.mode")?;
-            let explicit_ports = request.arguments.contains_key(&name("behavior.inputs"))
-                || request.arguments.contains_key(&name("behavior.outputs"));
-            let new_implicit = request.operation.as_str() == "behavior.interface_create"
-                && export.kind == InterfaceKind::Property
-                && export.variable.is_some()
-                && !explicit_ports;
-            if mode.is_some() || new_implicit {
-                if export.kind != InterfaceKind::Property {
-                    return Err(failure("behavior.mode is only valid for Property"));
-                }
-                if explicit_ports {
-                    return Err(failure("choose behavior.mode or explicit ports, not both"));
-                }
-                if !export.inputs.is_empty() || !export.outputs.is_empty() {
-                    return Err(failure(
-                        "behavior.mode only completes empty Property ports; existing explicit ports require explicit edits",
-                    ));
-                }
-                let variable = behavior
-                    .definition
-                    .variables
-                    .iter()
-                    .find(|v| Some(v.id) == export.variable)
-                    .ok_or_else(|| failure("Property mode requires a bound typed variable"))?;
-                let ty = blueprint_definition::variable_type(&behavior.definition, variable)
-                    .map_err(definition_error)?;
-                match mode.unwrap_or("read_write") {
-                    "read_only" => {}
-                    "read_write" => export.inputs.push(PortDeclaration {
-                        id: SystemIdGenerator.generate(),
-                        name: "value".into(),
-                        data_type: ty,
-                    }),
-                    _ => return Err(failure("mode must be read_only or read_write")),
-                }
-                export.outputs.push(PortDeclaration {
-                    id: SystemIdGenerator.generate(),
-                    name: "value".into(),
-                    data_type: ty,
-                });
-            }
-            behavior
+            let export = interface_value(
+                document,
+                definition_id,
+                request,
+                |id| behavior.definition.interfaces.iter().find(|e| e.id == id),
+                |id| {
+                    let v = behavior
+                        .definition
+                        .variables
+                        .iter()
+                        .find(|v| v.id == id)
+                        .ok_or_else(|| failure("Property mode requires a bound typed variable"))?;
+                    blueprint_definition::variable_type(&behavior.definition, v)
+                        .map_err(definition_error)
+                },
+            )?;
+            let export_id = export.id;
+            if let Some(old) = behavior
                 .definition
                 .interfaces
-                .retain(|value| value.id != export.id);
-            let export_id = export.id;
-            behavior.definition.interfaces.push(export);
+                .iter_mut()
+                .find(|e| e.id == export_id)
+            {
+                *old = export;
+            } else {
+                behavior.definition.interfaces.push(export);
+            }
             if behavior.definition.interfaces.iter().any(|item| {
                 item.id == export_id && item.kind == InterfaceKind::Function && item.graph.is_some()
             }) {
@@ -3043,7 +3501,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 )?;
             }
             let users:Vec<_>=behavior.definition.graphs.iter().flat_map(|g|g.data.nodes.iter().filter(|n|matches!(n.property,NodeProperty::Export(Some(id)) if id==export_id)||matches!(n.property,NodeProperty::Parameter(Some(id)) if behavior.definition.interfaces.iter().find(|e|e.id==export_id).is_some_and(|e|e.inputs.iter().any(|p|p.id==id)))).map(move |n|(g.id,n.id,n.property.clone()))).collect();
-            crate::author_signature::configure_nodes(
+            crate::author_signature::configure_nodes_in_candidate(
                 &mut behavior.definition,
                 &users,
                 &host.host_operation_specs(),
@@ -3055,18 +3513,6 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 .definition
                 .interfaces
                 .retain(|value| value.id != id);
-        }
-        "behavior.binding_create" => {
-            let kind = match required_text(request, "behavior.kind")? {
-                "resource" => BindingKind::Resource,
-                "local_target" => BindingKind::LocalTarget,
-                _ => return Err(failure("binding kind must be resource or local_target")),
-            };
-            behavior.definition.bindings.push(BindingDeclaration {
-                id: SystemIdGenerator.generate(),
-                name: required_text(request, "behavior.name")?.into(),
-                kind,
-            });
         }
         "behavior.binding_remove" => {
             let id = member_id::<BindingId>(&request.target, document, definition_id, "bindings")?;
@@ -3109,11 +3555,21 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 return Err(failure("foreign definition"));
             }
             if operation == "blueprint.library_call_create" {
-                return crate::function_library::create_from_request(
-                    &mut behavior.definition,
-                    graph_id,
-                    request,
-                );
+                return if let Some(context) = author_identity::current_context() {
+                    let birth = crate::program_adapter::incremental::node_insert::NodeCreateBirth::from_context(&context);
+                    crate::function_library::create_confirmed_in_candidate(
+                        &mut behavior.definition,
+                        graph_id,
+                        request,
+                        &birth,
+                    )
+                } else {
+                    crate::function_library::create_from_request(
+                        &mut behavior.definition,
+                        graph_id,
+                        request,
+                    )
+                };
             }
             if operation == "blueprint.library_error_mode" {
                 let (owner, actual_graph, node) = crate::parse_node_target(&request.target)
@@ -3326,7 +3782,7 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                             .ok_or_else(|| failure("node missing"))?
                             .pins,
                     );
-                    crate::author_signature::apply_typed_node_property(
+                    crate::author_signature::apply_typed_node_property_in_candidate(
                         document,
                         &mut behavior.definition,
                         graph_id,
@@ -3370,14 +3826,25 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
                 data.nodes.iter().map(|node| node.id).collect();
             let mut editor = BlueprintEditor::from_graph_data(data)
                 .map_err(|error| failure(error.to_string()))?;
-            crate::project_adapter::apply_semantic_request_for_graph_with_pin_identity(
-                &mut editor,
-                &BlueprintNodeRegistry::new(),
-                document,
-                graph,
-                request,
-                pin_identity,
-            )?;
+            if let Some(context) = author_identity::current_context() {
+                crate::project_adapter::apply_semantic_request_for_graph_with_context(
+                    &mut editor,
+                    &BlueprintNodeRegistry::new(),
+                    document,
+                    graph,
+                    request,
+                    &context,
+                )?;
+            } else {
+                crate::project_adapter::apply_semantic_request_for_graph_with_pin_identity(
+                    &mut editor,
+                    &BlueprintNodeRegistry::new(),
+                    document,
+                    graph,
+                    request,
+                    pin_identity,
+                )?;
+            }
             *data = editor
                 .to_graph_data()
                 .map_err(|error| failure(error.to_string()))?;
@@ -3578,4 +4045,13 @@ pub fn remap_embedded_behavior_with_sources<R: Clone, L: Clone>(
         .validate(Default::default())
         .map_err(definition_error)?;
     Ok(target)
+}
+
+/// Exact schema family used by the owner row in a full read-only projection.
+pub(crate) fn query_owner_actions(present: bool) -> &'static [&'static str] {
+    if present {
+        OWNER_ACTIONS_PRESENT
+    } else {
+        OWNER_ACTIONS_EMPTY
+    }
 }

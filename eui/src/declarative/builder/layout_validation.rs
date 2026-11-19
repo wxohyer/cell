@@ -619,7 +619,7 @@ fn exact_request_field(slot: ValidatedSlot) -> &'static str {
 }
 
 /// 按父 Slot 类别复用实际布局解析器校验尺寸基准、间距与排列字段，不调用 Widget 工厂。
-fn validate_container_fields(
+pub(super) fn validate_container_fields(
     element: &UiElement,
     style: &ResolvedStyle,
     parent: SlotParentKind,

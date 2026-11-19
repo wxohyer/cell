@@ -1,6 +1,8 @@
 //! New function bodies and signature rebinding. No legacy conversion path.
 use crate::*;
-use cell_id::{IdGeneratorExt, SystemIdGenerator};
+#[cfg(test)]
+use cell_id::IdGeneratorExt;
+
 use cell_project::{ProjectCommandError, ProjectErrorCode};
 
 fn invalid(message: impl Into<String>) -> ProjectCommandError {
@@ -38,31 +40,10 @@ pub fn initialize_function(
             "新函数接口只能在空子图中创建，不转换或覆盖已有蓝图",
         ));
     }
-    let mut nodes = Vec::new();
-    for (template, label, position) in [
-        (NodeTemplate::FunctionEntry, "函数入口", [0., 0.]),
-        (NodeTemplate::Return, "函数返回", [400., 0.]),
-    ] {
-        let mut node = NodeData::new(SystemIdGenerator.generate(), template);
-        node.property = NodeProperty::Export(Some(export));
-        node.title = format!("{label}：{}", declaration.name);
-        node.dynamic_pins = blueprint_definition::node_signature(&candidate, graph, &node, &[])
-            .map_err(|error| invalid(error.to_string()))?;
-        node.pins = node
-            .dynamic_pins
-            .iter()
-            .map(|_| SystemIdGenerator.generate())
-            .collect();
-        let mut appearance = NodePresentation::for_node(&node, position);
-        appearance.size[1] = appearance.size[1].max(70. + node.pin_count() as f32 * 28.);
-        nodes.push((node, appearance));
-    }
-    let edge = ConnectionData {
-        from_node: nodes[0].0.id,
-        from_pin: nodes[0].0.pins[0],
-        to_node: nodes[1].0.id,
-        to_pin: nodes[1].0.pins[0],
-    };
+    let (nodes, edge) = new_function_body(&declaration, |node| {
+        blueprint_definition::node_signature(&candidate, graph, node, &[])
+            .map_err(|e| invalid(e.to_string()))
+    })?;
     let data = &mut candidate
         .graphs
         .iter_mut()
@@ -79,6 +60,41 @@ pub fn initialize_function(
         .map_err(|error| invalid(error.to_string()))?;
     *definition = candidate;
     Ok(())
+}
+
+/// Create the two new endpoints using the caller's actual declaration lookup.
+pub(crate) fn new_function_body(
+    declaration: &InterfaceDeclaration,
+    mut signature: impl FnMut(&NodeData) -> Result<Vec<PinDefinition>, ProjectCommandError>,
+) -> Result<(Vec<(NodeData, NodePresentation)>, ConnectionData), ProjectCommandError> {
+    let mut nodes = Vec::new();
+    for (template, label, position) in [
+        (NodeTemplate::FunctionEntry, "函数入口", [0., 0.]),
+        (NodeTemplate::Return, "函数返回", [400., 0.]),
+    ] {
+        let mut node = NodeData::new(
+            crate::behavior::author_identity::fresh("function"),
+            template,
+        );
+        node.property = NodeProperty::Export(Some(declaration.id));
+        node.title = format!("{label}：{}", declaration.name);
+        node.dynamic_pins = signature(&node)?;
+        node.pins = node
+            .dynamic_pins
+            .iter()
+            .map(|_| crate::behavior::author_identity::fresh("function"))
+            .collect();
+        let mut appearance = NodePresentation::for_node(&node, position);
+        appearance.size[1] = appearance.size[1].max(70. + node.pin_count() as f32 * 28.);
+        nodes.push((node, appearance));
+    }
+    let edge = ConnectionData {
+        from_node: nodes[0].0.id,
+        from_pin: nodes[0].0.pins[0],
+        to_node: nodes[1].0.id,
+        to_pin: nodes[1].0.pins[0],
+    };
+    Ok((nodes, edge))
 }
 
 pub fn rebind_function(

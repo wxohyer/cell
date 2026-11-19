@@ -10,6 +10,13 @@ Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目
 [重置记录](docs/development/document-format-reset-2026-11-06.md)。以下历史收据保留当时版本，
 不能替代重置候选的验证。
 
+本地 UI 行为、图构造、Plot 与样式的通用作者命令接入初始 1.0 格式，
+复用 GUI／CLI／Agent 的 Project Command 和项目会话。二次函数课件已从空项目通过
+命令重建，保存、独立冷重开及 53 项交互已验收。实现边界见
+[UI 统一局部作者合同](docs/architecture/ui-local-authoring-contract.md)，课件与代码
+验证见[实际验证记录](docs/development/parabola-command-rebuild-validation.md)。
+原计划的 600／700 控件和 1000 次 Undo／Redo 压力验收已取消。
+
 2026-11-05 已用既有 600／700 节点、各追加 1000 次编辑的项目完成同候选
 四进程冷恢复、1000 次撤销／重做及最终保存重开。原项目保护校验和 74 项定向回归通过，
 实现边界与补充测试限制见[长历史冷恢复记录](docs/development/blueprint-cold-open-resident-accounting.md)。

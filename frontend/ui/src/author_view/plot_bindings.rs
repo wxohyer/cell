@@ -299,10 +299,10 @@ pub(super) fn submit(
             }
             "plot.confirm" if value == "apply" => {
                 let draft = state.plot_draft.as_ref().ok_or("请先选择函数")?;
-                Some(UiAuthorAction::SetPlotCurve {
+                Some(UiAuthorAction::CreatePlotCurve {
                     revision: state.revision,
                     catalog_token: state.plot_catalog.as_ref().map(|(token, _)| *token),
-                    curve: draft.finish_catalog(&catalog)?,
+                    curve: draft.creation(&catalog)?,
                 })
             }
             "plot.x" | "plot.y" | "plot.valid" => {

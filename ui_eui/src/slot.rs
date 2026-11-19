@@ -339,107 +339,191 @@ impl EuiSlotExt for StoredSlot {
     }
     /// Structural attributes are lowered onto the generated region, never the real widget.
     fn dock_region_attributes(self) -> std::collections::BTreeMap<String, String> {
-        let mut attributes = std::collections::BTreeMap::new();
-        if let Self::Dock {
-            region,
-            size,
-            min_size,
-            max_size,
-            resizable,
-            ..
-        } = self
-            && region != StoredDockRegion::Center
-        {
-            let size = match size {
-                StoredDockSize::Pixels(v) => v.to_string(),
-                StoredDockSize::Fraction(v) => format!("{v}fr"),
-            };
-            attributes.insert("size".into(), size);
-            attributes.insert("min-size".into(), min_size.to_string());
-            if let Some(max) = max_size {
-                attributes.insert("max-size".into(), max.to_string());
-            }
-            attributes.insert("resizable".into(), resizable.to_string());
-        }
-        attributes
+        collect_attributes(self, visit_region)
     }
-    /// Field lowering without integer rounding. Validate before building this IR.
+
     fn to_attributes(self) -> std::collections::BTreeMap<String, String> {
-        let mut attributes = std::collections::BTreeMap::new();
-        let Some(item) = self.item() else {
-            return attributes;
-        };
-        for (key, value) in [
-            ("slot-width", length_text(item.width)),
-            ("slot-height", length_text(item.height)),
-            ("slot-min-width", format!("{}px", item.min[0])),
-            ("slot-min-height", format!("{}px", item.min[1])),
-            (
-                "slot-margin",
-                format!(
-                    "{}px {}px {}px {}px",
-                    item.margin[1], item.margin[2], item.margin[3], item.margin[0]
-                ),
-            ),
-        ] {
-            attributes.insert(key.to_owned(), value);
-        }
-        for (key, value) in [
-            ("slot-max-width", item.max[0]),
-            ("slot-max-height", item.max[1]),
-        ] {
-            if let Some(value) = value {
-                attributes.insert(key.to_owned(), format!("{value}px"));
-            }
-        }
-        match self {
-            Self::Content {} | Self::Wrap { .. } => {}
-            Self::Grid {
-                row,
-                column,
-                horizontal,
-                vertical,
-                ..
-            } => {
-                attributes.insert("row".into(), row.to_string());
-                attributes.insert("column".into(), column.to_string());
-                attributes.insert("slot-align-x".into(), align_text(horizontal).into());
-                attributes.insert("slot-align-y".into(), align_text(vertical).into());
-            }
-            Self::Anchor { x, y, pivot, .. } => {
-                attributes.insert("slot-x".into(), axis_text(x));
-                attributes.insert("slot-y".into(), axis_text(y));
-                attributes.insert("slot-pivot-x".into(), pivot[0].to_string());
-                attributes.insert("slot-pivot-y".into(), pivot[1].to_string());
-            }
-            Self::Overlay {
-                horizontal,
-                vertical,
-                ..
-            }
-            | Self::Dock {
-                horizontal,
-                vertical,
-                ..
-            } => {
-                attributes.insert("slot-align-x".into(), align_text(horizontal).into());
-                attributes.insert("slot-align-y".into(), align_text(vertical).into());
-            }
-            Self::Linear {
-                grow, cross_align, ..
-            } => {
-                attributes.insert("slot-grow".into(), grow.to_string());
-                attributes.insert("slot-cross-align".into(), align_text(cross_align).into());
-            }
-        }
-        attributes
+        collect_attributes(self, visit_slot)
     }
 }
-fn length_text(value: StoredLength) -> String {
-    match value {
-        StoredLength::Auto => "auto".into(),
-        StoredLength::Pixels(value) => format!("{value}px"),
-        StoredLength::Percent(value) => format!("{}%", f64::from(value) * 100.0),
+
+use eui::declarative::AuthoringInputShape;
+use std::fmt::{self, Write as _};
+type Emit<'a> = dyn FnMut(&'static str, fmt::Arguments<'_>) + 'a;
+type VisitFields = fn(StoredSlot, &mut Emit<'_>);
+
+fn collect_attributes(
+    slot: StoredSlot,
+    visit: VisitFields,
+) -> std::collections::BTreeMap<String, String> {
+    let mut attributes = std::collections::BTreeMap::new();
+    visit(slot, &mut |name, value| {
+        attributes.insert(name.into(), value.to_string());
+    });
+    attributes
+}
+
+/// Counts the exact formatted key/value extent from the same lowering visitor.
+/// A Slot has a fixed number of scalar fields; formatting numbers writes only
+/// into the counting sink, with no String or map construction.
+pub fn authoring_slot_shape(slot: StoredSlot) -> AuthoringInputShape {
+    field_shape(slot, visit_slot)
+}
+/// A not-yet-decoded Slot's full field bound. Anchor has the most fields
+/// (seven common including maxima and four axis/pivot fields). At most twenty
+/// numeric operands occur, including both four-value stretch axes. Decimal
+/// Display of a finite f32, or its f64 percentage conversion, uses <=64 bytes
+/// (smallest exponent -45 and at most seventeen significant decimal digits).
+pub const fn authoring_slot_shape_upper() -> AuthoringInputShape {
+    const FIELDS: u64 = 7 + 4;
+    const NUMBERS: u64 = 2 + 2 + 4 + 2 + 8 + 2;
+    AuthoringInputShape {
+        attributes: FIELDS,
+        text_bytes: FIELDS * ("slot-cross-align".len() as u64 + "stretch(, , , )".len() as u64)
+            + NUMBERS * (64 + 2),
+        class_bytes: 0,
+        class_items: 0,
+        formatted: false,
+        inline_style_bytes: 0,
+        fields: None,
+        slot_attributes: 0,
+        slot_bytes: 0,
+    }
+}
+pub fn authoring_region_shape(slot: StoredSlot) -> Option<AuthoringInputShape> {
+    let StoredSlot::Dock { region, .. } = slot else {
+        return None;
+    };
+    let mut shape = field_shape(slot, visit_region);
+    shape.text_bytes += region.tag().len() as u64;
+    Some(shape)
+}
+fn field_shape(slot: StoredSlot, visit: VisitFields) -> AuthoringInputShape {
+    struct Count(u64);
+    impl fmt::Write for Count {
+        fn write_str(&mut self, text: &str) -> fmt::Result {
+            self.0 += text.len() as u64;
+            Ok(())
+        }
+    }
+    let mut bytes = Count(0);
+    let mut fields = 0;
+    visit(slot, &mut |name, value| {
+        fields += 1;
+        bytes.0 += name.len() as u64;
+        bytes.write_fmt(value).expect("infallible count");
+    });
+    AuthoringInputShape {
+        text_bytes: bytes.0,
+        attributes: fields,
+        ..Default::default()
+    }
+}
+
+fn visit_region(slot: StoredSlot, emit: &mut Emit<'_>) {
+    if let StoredSlot::Dock {
+        region,
+        size,
+        min_size,
+        max_size,
+        resizable,
+        ..
+    } = slot
+        && region != StoredDockRegion::Center
+    {
+        match size {
+            StoredDockSize::Pixels(v) => emit("size", format_args!("{v}")),
+            StoredDockSize::Fraction(v) => emit("size", format_args!("{v}fr")),
+        }
+        emit("min-size", format_args!("{min_size}"));
+        if let Some(max) = max_size {
+            emit("max-size", format_args!("{max}"));
+        }
+        emit("resizable", format_args!("{resizable}"));
+    }
+}
+fn visit_slot(slot: StoredSlot, emit: &mut Emit<'_>) {
+    let Some(item) = slot.item() else {
+        return;
+    };
+    for (field, length) in [("slot-width", item.width), ("slot-height", item.height)] {
+        match length {
+            StoredLength::Auto => emit(field, format_args!("auto")),
+            StoredLength::Pixels(v) => emit(field, format_args!("{v}px")),
+            StoredLength::Percent(v) => emit(field, format_args!("{}%", f64::from(v) * 100.0)),
+        }
+    }
+    emit("slot-min-width", format_args!("{}px", item.min[0]));
+    emit("slot-min-height", format_args!("{}px", item.min[1]));
+    emit(
+        "slot-margin",
+        format_args!(
+            "{}px {}px {}px {}px",
+            item.margin[1], item.margin[2], item.margin[3], item.margin[0]
+        ),
+    );
+    for (field, value) in [
+        ("slot-max-width", item.max[0]),
+        ("slot-max-height", item.max[1]),
+    ] {
+        if let Some(v) = value {
+            emit(field, format_args!("{v}px"));
+        }
+    }
+    match slot {
+        StoredSlot::Grid { row, column, .. } => {
+            emit("row", format_args!("{row}"));
+            emit("column", format_args!("{column}"));
+        }
+        StoredSlot::Anchor { x, y, pivot, .. } => {
+            for (field, axis) in [("slot-x", x), ("slot-y", y)] {
+                match axis {
+                    StoredAnchorAxis::Point { at, offset } => {
+                        emit(field, format_args!("point({at}, {offset}px)"))
+                    }
+                    StoredAnchorAxis::Stretch {
+                        min,
+                        max,
+                        start_inset,
+                        end_inset,
+                    } => emit(
+                        field,
+                        format_args!("stretch({min}, {max}, {start_inset}px, {end_inset}px)"),
+                    ),
+                }
+            }
+            emit("slot-pivot-x", format_args!("{}", pivot[0]));
+            emit("slot-pivot-y", format_args!("{}", pivot[1]));
+        }
+        StoredSlot::Linear {
+            grow, cross_align, ..
+        } => {
+            emit("slot-grow", format_args!("{grow}"));
+            emit(
+                "slot-cross-align",
+                format_args!("{}", align_text(cross_align)),
+            );
+        }
+        _ => {}
+    }
+    if let StoredSlot::Overlay {
+        horizontal,
+        vertical,
+        ..
+    }
+    | StoredSlot::Dock {
+        horizontal,
+        vertical,
+        ..
+    }
+    | StoredSlot::Grid {
+        horizontal,
+        vertical,
+        ..
+    } = slot
+    {
+        emit("slot-align-x", format_args!("{}", align_text(horizontal)));
+        emit("slot-align-y", format_args!("{}", align_text(vertical)));
     }
 }
 fn align_text(value: StoredAlign) -> &'static str {
@@ -448,16 +532,5 @@ fn align_text(value: StoredAlign) -> &'static str {
         StoredAlign::Center => "center",
         StoredAlign::End => "end",
         StoredAlign::Stretch => "stretch",
-    }
-}
-fn axis_text(value: StoredAnchorAxis) -> String {
-    match value {
-        StoredAnchorAxis::Point { at, offset } => format!("point({at}, {offset}px)"),
-        StoredAnchorAxis::Stretch {
-            min,
-            max,
-            start_inset,
-            end_inset,
-        } => format!("stretch({min}, {max}, {start_inset}px, {end_inset}px)"),
     }
 }

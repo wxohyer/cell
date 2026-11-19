@@ -38,145 +38,15 @@ impl<R: Clone> UiTree<'_, R> {
         .map_err(|e| error(e.field, e.reason))?;
         let styles =
             StyleSheet::parse(self.stylesheet).map_err(|e| error("stylesheet", e.to_string()))?;
-        for (id, node) in self.nodes {
-            for key in node.attributes.keys() {
-                if bypass_attribute_for(&node.tag, key) {
-                    return Err(error(
-                        format!("node.{id}.attributes.{key}"),
-                        "layout and node identity/content must use their typed fields",
-                    ));
-                }
-            }
-            let render_tag = if node.resource_instance.is_some() {
-                "OverlayPanel"
-            } else {
-                &node.tag
-            };
-            let descriptor = registry.descriptor(render_tag).ok_or_else(|| {
-                if let Some(feature) = WidgetFactoryRegistry::unavailable_feature(render_tag) {
-                    error(
-                        "node.tag",
-                        format!(
-                            "{} is not compiled; enable the {feature} Cargo feature",
-                            node.tag
-                        ),
-                    )
-                } else {
-                    error("node.tag", format!("unknown widget {}", node.tag))
-                }
-            })?;
-            let layout = registry
-                .layout_descriptor(render_tag)
-                .ok_or_else(|| error("node.tag", "missing layout descriptor"))?;
-            if layout.capability != WidgetLayoutCapability::Slot {
-                return Err(error(
-                    "node.tag",
-                    format!("{} has no exact author layout contract", node.tag),
-                ));
-            }
-            if layout.child_topology != LayoutChildTopology::Widgets
-                && layout.child_slot != SlotParentKind::Dock
-            {
-                return Err(error(
-                    "node.children",
-                    "data/region topology is not representable by current widget links",
-                ));
-            }
-            if !registry.supports_authoring(render_tag) {
-                return Err(error(
-                    "node.tag",
-                    "widget has no trusted pure author property contract",
-                ));
-            }
-            match descriptor.child_policy {
-                WidgetChildPolicy::None if !node.children.is_empty() => {
-                    return Err(error("node.children", "leaf cannot have children"));
-                }
-                WidgetChildPolicy::Single if node.children.len() != 1 => {
-                    return Err(error("node.children", "exactly one child required"));
-                }
-                WidgetChildPolicy::OptionalSingle if node.children.len() > 1 => {
-                    return Err(error("node.children", "at most one child allowed"));
-                }
-                WidgetChildPolicy::KeyedMultiple if layout.child_slot != SlotParentKind::Dock => {
-                    return Err(error("node.children", "keyed data topology is unsupported"));
-                }
-                _ => {}
-            }
-            let mut element = UiElement {
-                source_key: None,
-                tag: render_tag.into(),
-                attributes: node.attributes.clone(),
-                children: Vec::new(),
-                text: node.text.clone(),
-            };
-            element.attributes.insert("id".into(), node.name.clone());
-            registry
-                .validate_author_properties(&element)
-                .map_err(|e| error("node.attributes", e.to_string()))?;
-            let resolved = styles
-                .resolve(&element)
-                .map_err(|e| error("stylesheet", e.to_string()))?;
-            registry
-                .validate_author_style(&element, &resolved)
-                .map_err(|e| error("node.style", e.to_string()))?;
-            if let Some(key) = resolved
-                .properties()
-                .keys()
-                .find(|key| layout_bypass(key) && !control_size_field(&node.tag, key))
-            {
-                return Err(error(
-                    format!("stylesheet.{key}"),
-                    "effective external layout must be stored on the parent link",
-                ));
-            }
-            let mut regions = BTreeSet::new();
-            let mut cells = BTreeSet::new();
-            if node.tag == "UniformGridPanel"
-                && node
-                    .attributes
-                    .get("columns")
-                    .is_some_and(|raw| raw.parse::<u32>().map_or(true, |n| n == 0 || n > 65536))
-            {
-                return Err(error("columns", "UniformGrid columns must be 1..=65536"));
-            }
-            for link in &node.children {
-                match link.slot {
-                    StoredSlot::Dock { region, .. } if !regions.insert(region) => {
-                        return Err(error(
-                            "dock.region",
-                            "each Dock region can contain only one child",
-                        ));
-                    }
-                    StoredSlot::Grid { row, column, .. } if !cells.insert((row, column)) => {
-                        return Err(error(
-                            "grid.cell",
-                            "each author grid cell can contain only one child",
-                        ));
-                    }
-                    _ => {}
-                }
-                if node.resource_instance.is_some() {
-                    link.slot.validate()?;
-                } else {
-                    if link.public_slot.is_some() {
-                        return Err(error(
-                            "public_slot",
-                            "only resource-instance caller edges name foreign public slots",
-                        ));
-                    }
-                    validate_slot_parent(
-                        registry,
-                        &node.tag,
-                        if self.nodes[&link.child].resource_instance.is_some() {
-                            "OverlayPanel"
-                        } else {
-                            &self.nodes[&link.child].tag
-                        },
-                        link.slot,
-                    )?;
-                }
-            }
+        for node in self.nodes.values() {
+            validate_record(
+                node,
+                node.children.len(),
+                &node.children,
+                &styles,
+                registry,
+                |id| self.nodes.get(&id),
+            )?;
         }
         let lowered = self.lower_root_with_keys(self.root, &self.source_keys());
         let report = eui::validate_layout_document(
@@ -252,11 +122,6 @@ impl<R: Clone> UiTree<'_, R> {
                     contents: node.children.clone(),
                 });
             }
-            let mut attributes = node.attributes.clone();
-            attributes.insert("id".into(), node.name.clone());
-            if !node.text.is_empty() {
-                attributes.insert("text".into(), node.text.clone());
-            }
             let children = node
                 .children
                 .iter()
@@ -266,45 +131,30 @@ impl<R: Clone> UiTree<'_, R> {
                         elements.remove(&link.child).expect("validated child");
                     element.attributes.extend(link.slot.to_attributes());
                     if let StoredSlot::Dock { region, .. } = link.slot {
-                        UiElement {
-                            source_key: Some(SourceElementKey::new(
-                                2 * self.nodes.len() as u64 + keys[&link.child].value(),
-                            )),
-                            tag: region.tag().into(),
-                            attributes: link.slot.dock_region_attributes(),
-                            children: vec![element],
-                            text: String::new(),
-                        }
+                        let mut wrapper = dock_head(link.slot, region);
+                        wrapper.source_key = Some(SourceElementKey::new(
+                            2 * self.nodes.len() as u64 + keys[&link.child].value(),
+                        ));
+                        wrapper.children.push(element);
+                        wrapper
                     } else {
                         element
                     }
                 })
                 .collect();
-            let element = UiElement {
-                source_key: Some(keys[&id]),
-                tag: if node.resource_instance.is_some() {
-                    "OverlayPanel".into()
-                } else {
-                    node.tag.clone()
-                },
-                attributes,
-                children,
-                text: node.text.clone(),
-            };
-            // The source and author CSS identity belong to the real widget. The
-            // generated wrapper receives the parent edge Slot on the next pass.
+            let mut element = widget_head(node);
+            element.source_key = Some(keys[&id]);
+            element.children = children;
+            // Incoming Slot fields belong on the visible outer element.
             let element = if node.visible {
                 element
             } else {
-                UiElement {
-                    source_key: Some(SourceElementKey::new(
-                        self.nodes.len() as u64 + keys[&id].value(),
-                    )),
-                    tag: "Visibility".into(),
-                    attributes: BTreeMap::from([("state".into(), "hidden".into())]),
-                    children: vec![element],
-                    text: String::new(),
-                }
+                let mut wrapper = hidden_head();
+                wrapper.source_key = Some(SourceElementKey::new(
+                    self.nodes.len() as u64 + keys[&id].value(),
+                ));
+                wrapper.children.push(element);
+                wrapper
             };
             elements.insert(id, element);
         }
@@ -317,6 +167,362 @@ impl<R: Clone> UiTree<'_, R> {
         }
     }
 }
+/// Author-controlled element lowered into this document part. The resource
+/// source and caller contents remain separate mounts.
+pub fn render_tag<R>(node: &UiLayoutNode<R>) -> &str {
+    if node.resource_instance.is_some() {
+        "OverlayPanel"
+    } else {
+        &node.tag
+    }
+}
+fn widget_head<R>(node: &UiLayoutNode<R>) -> UiElement {
+    let mut attributes = node.attributes.clone();
+    attributes.insert("id".into(), node.name.clone());
+    if !node.text.is_empty() {
+        attributes.insert("text".into(), node.text.clone());
+    }
+    UiElement {
+        tag: render_tag(node).into(),
+        text: node.text.clone(),
+        attributes,
+        children: Vec::new(),
+        source_key: None,
+    }
+}
+
+/// Exact lowered head extent, with no subtree, map or temporary String.
+pub fn authoring_input_shape<R>(
+    node: &UiLayoutNode<R>,
+    incoming: Option<StoredSlot>,
+) -> Option<eui::declarative::AuthoringInputShape> {
+    let tag = if node.resource_instance.is_some() {
+        "OverlayPanel"
+    } else {
+        &node.tag
+    };
+    let mut shape =
+        eui::declarative::AuthoringInputShape::widget(tag, node.name.len(), &node.text)?;
+    for (k, v) in &node.attributes {
+        shape.add_widget_attribute(k, v)?;
+    }
+    if let Some(slot) = incoming {
+        shape.add_slot_fields(crate::slot::authoring_slot_shape(slot))?;
+    }
+    Some(shape)
+}
+
+/// The generated Visibility shell contains its real state field and incoming edge.
+pub fn hidden_input_shape(incoming: Option<StoredSlot>) -> eui::declarative::AuthoringInputShape {
+    let mut shape = eui::declarative::AuthoringInputShape {
+        text_bytes: "Visibility".len() as u64,
+        fields: Some(Default::default()),
+        ..Default::default()
+    };
+    shape
+        .add_widget_attribute("state", "hidden")
+        .expect("fixed wrapper");
+    if let Some(slot) = incoming {
+        shape
+            .add_slot_fields(crate::slot::authoring_slot_shape(slot))
+            .expect("bounded slot");
+    }
+    shape
+}
+
+fn hidden_head() -> UiElement {
+    UiElement {
+        source_key: None,
+        tag: "Visibility".into(),
+        text: String::new(),
+        attributes: BTreeMap::from([("state".into(), "hidden".into())]),
+        children: Vec::new(),
+    }
+}
+fn dock_head(slot: StoredSlot, region: cell_ui::StoredDockRegion) -> UiElement {
+    UiElement {
+        source_key: None,
+        tag: region.tag().into(),
+        text: String::new(),
+        attributes: slot.dock_region_attributes(),
+        children: Vec::new(),
+    }
+}
+
+/// Validates an edited node and its actual direct edges, reading child heads
+/// from the same candidate source. Source identity, parent uniqueness, document
+/// limits, name uniqueness and validation of the incoming parent are caller
+/// responsibilities. No descendants are recursively materialized. `false`
+/// requests a separately admitted full pass before any opaque factory runs.
+pub fn validate_local_authoring<'a, R: 'a>(
+    node: &UiLayoutNode<R>,
+    incoming: Option<StoredSlot>,
+    styles: &StyleSheet,
+    registry: &WidgetFactoryRegistry,
+    lookup: impl Fn(UiNodeId) -> Option<&'a UiLayoutNode<R>>,
+) -> Result<bool, LayoutError> {
+    validate_local_authoring_links(
+        node,
+        node.children.len(),
+        &node.children,
+        incoming,
+        styles,
+        registry,
+        lookup,
+    )
+}
+
+/// Checks a caller-proven changed edge set, with the real total cardinality.
+/// An edit to parent fields affecting existing edges (such as grid cell-size)
+/// must include those edges. The caller verifies uniqueness against unaffected
+/// siblings using current identity, Grid occupancy and Dock-region indexes.
+pub fn validate_local_authoring_links<'a, R: 'a>(
+    node: &UiLayoutNode<R>,
+    child_count: usize,
+    changed_links: &[cell_ui::ChildLink],
+    incoming: Option<StoredSlot>,
+    styles: &StyleSheet,
+    registry: &WidgetFactoryRegistry,
+    lookup: impl Fn(UiNodeId) -> Option<&'a UiLayoutNode<R>>,
+) -> Result<bool, LayoutError> {
+    if changed_links.len() > child_count {
+        return Err(error("children", "edge closure exceeds child count"));
+    }
+    let diagnostic = |e: eui::DeclarativeError| error("layout", e.to_string());
+    let supported = |tag: &str| registry.authoring_contract(tag).is_some_and(|c| c.local);
+    if !supported(render_tag(node)) || (!node.visible && !supported("Visibility")) {
+        return Ok(false);
+    }
+    for link in changed_links {
+        let child =
+            lookup(link.child).ok_or_else(|| error("children", "child identity does not exist"))?;
+        if !supported(render_tag(child)) || (!child.visible && !supported("Visibility")) {
+            return Ok(false);
+        }
+    }
+    validate_record(node, child_count, changed_links, styles, registry, &lookup)?;
+    let mut own = widget_head(node);
+    if !node.visible {
+        let mut wrapper = hidden_head();
+        if let Some(slot) = incoming {
+            wrapper.attributes.extend(slot.to_attributes())
+        }
+        let Some(wrapper_layout) = registry
+            .validate_authoring_node(&wrapper, 1, styles)
+            .map_err(diagnostic)?
+        else {
+            return Ok(false);
+        };
+        if incoming.is_none() {
+            registry
+                .validate_authoring_edge(None, &wrapper, styles)
+                .map_err(diagnostic)?;
+        }
+        registry
+            .validate_authoring_edge(Some(wrapper_layout), &own, styles)
+            .map_err(diagnostic)?;
+    } else if let Some(slot) = incoming {
+        own.attributes.extend(slot.to_attributes());
+    } else {
+        registry
+            .validate_authoring_edge(None, &own, styles)
+            .map_err(diagnostic)?;
+    }
+    let mounted = node.resource_instance.is_some();
+    let rendered_children = if mounted { 0 } else { child_count };
+    let Some(parent) = registry
+        .validate_authoring_node(&own, rendered_children, styles)
+        .map_err(diagnostic)?
+    else {
+        return Ok(false);
+    };
+    if mounted {
+        // The mount head has no rendered children. Its caller-owned subtrees
+        // have each been lowered as roots, with the foreign Slot authenticated
+        // by the Project composition rule.
+        return Ok(true);
+    }
+    for link in changed_links {
+        let child =
+            lookup(link.child).ok_or_else(|| error("children", "child identity does not exist"))?;
+        let mut head = if child.visible {
+            widget_head(child)
+        } else {
+            hidden_head()
+        };
+        head.attributes.extend(link.slot.to_attributes());
+        if let StoredSlot::Dock { region, .. } = link.slot {
+            registry
+                .validate_authoring_region(&dock_head(link.slot, region), styles)
+                .map_err(diagnostic)?;
+        }
+        registry
+            .validate_authoring_edge(Some(parent), &head, styles)
+            .map_err(diagnostic)?;
+    }
+    Ok(true)
+}
+
+/// Record-level contracts shared by full-tree and incremental validation.
+/// The caller owns the graph invariants and document-wide limits.
+fn validate_record<'a, R: 'a>(
+    node: &UiLayoutNode<R>,
+    child_count: usize,
+    changed_links: &[cell_ui::ChildLink],
+    styles: &StyleSheet,
+    registry: &WidgetFactoryRegistry,
+    lookup: impl Fn(UiNodeId) -> Option<&'a UiLayoutNode<R>>,
+) -> Result<(), LayoutError> {
+    let id = node.id;
+    for key in node.attributes.keys() {
+        if bypass_attribute_for(&node.tag, key) {
+            return Err(error(
+                format!("node.{id}.attributes.{key}"),
+                "layout and node identity/content must use their typed fields",
+            ));
+        }
+    }
+    let render_tag = if node.resource_instance.is_some() {
+        "OverlayPanel"
+    } else {
+        &node.tag
+    };
+    let descriptor = registry.descriptor_ref(render_tag).ok_or_else(|| {
+        if let Some(feature) = WidgetFactoryRegistry::unavailable_feature(render_tag) {
+            error(
+                "node.tag",
+                format!(
+                    "{} is not compiled; enable the {feature} Cargo feature",
+                    node.tag
+                ),
+            )
+        } else {
+            error("node.tag", format!("unknown widget {}", node.tag))
+        }
+    })?;
+    let layout = registry
+        .layout_descriptor(render_tag)
+        .ok_or_else(|| error("node.tag", "missing layout descriptor"))?;
+    if layout.capability != WidgetLayoutCapability::Slot {
+        return Err(error(
+            "node.tag",
+            format!("{} has no exact author layout contract", node.tag),
+        ));
+    }
+    if layout.child_topology != LayoutChildTopology::Widgets
+        && layout.child_slot != SlotParentKind::Dock
+    {
+        return Err(error(
+            "node.children",
+            "data/region topology is not representable by current widget links",
+        ));
+    }
+    if !registry.supports_authoring(render_tag) {
+        return Err(error(
+            "node.tag",
+            "widget has no trusted pure author property contract",
+        ));
+    }
+    match descriptor.child_policy {
+        WidgetChildPolicy::None if child_count != 0 => {
+            return Err(error("node.children", "leaf cannot have children"));
+        }
+        WidgetChildPolicy::Single if child_count != 1 => {
+            return Err(error("node.children", "exactly one child required"));
+        }
+        WidgetChildPolicy::OptionalSingle if child_count > 1 => {
+            return Err(error("node.children", "at most one child allowed"));
+        }
+        WidgetChildPolicy::KeyedMultiple if layout.child_slot != SlotParentKind::Dock => {
+            return Err(error("node.children", "keyed data topology is unsupported"));
+        }
+        _ => {}
+    }
+    let mut element = UiElement {
+        source_key: None,
+        tag: render_tag.into(),
+        attributes: node.attributes.clone(),
+        children: Vec::new(),
+        text: node.text.clone(),
+    };
+    element.attributes.insert("id".into(), node.name.clone());
+    registry
+        .validate_author_properties(&element)
+        .map_err(|e| error("node.attributes", e.to_string()))?;
+    let resolved = styles
+        .resolve(&element)
+        .map_err(|e| error("stylesheet", e.to_string()))?;
+    registry
+        .validate_author_style(&element, &resolved)
+        .map_err(|e| error("node.style", e.to_string()))?;
+    if let Some(key) = resolved
+        .properties()
+        .keys()
+        .find(|key| layout_bypass(key) && !control_size_field(&node.tag, key))
+    {
+        return Err(error(
+            format!("stylesheet.{key}"),
+            "effective external layout must be stored on the parent link",
+        ));
+    }
+    let mut regions = BTreeSet::new();
+    let mut cells = BTreeSet::new();
+    if node.tag == "UniformGridPanel"
+        && node
+            .attributes
+            .get("columns")
+            .is_some_and(|raw| raw.parse::<u32>().map_or(true, |n| n == 0 || n > 65536))
+    {
+        return Err(error("columns", "UniformGrid columns must be 1..=65536"));
+    }
+    for link in changed_links {
+        match link.slot {
+            StoredSlot::Dock { region, .. } if !regions.insert(region) => {
+                return Err(error(
+                    "dock.region",
+                    "each Dock region can contain only one child",
+                ));
+            }
+            StoredSlot::Grid { row, column, .. } if !cells.insert((row, column)) => {
+                return Err(error(
+                    "grid.cell",
+                    "each author grid cell can contain only one child",
+                ));
+            }
+            _ => {}
+        }
+        if node.resource_instance.is_some() {
+            if link.public_slot.is_none() {
+                return Err(error(
+                    "public_slot",
+                    "caller content must name its declared public Slot",
+                ));
+            }
+            link.slot.validate()?;
+        } else {
+            if link.public_slot.is_some() {
+                return Err(error(
+                    "public_slot",
+                    "only resource-instance caller edges name foreign public slots",
+                ));
+            }
+            let child = lookup(link.child)
+                .ok_or_else(|| error("children", "child identity does not exist"))?;
+            validate_slot_parent(
+                registry,
+                &node.tag,
+                if child.resource_instance.is_some() {
+                    "OverlayPanel"
+                } else {
+                    &child.tag
+                },
+                link.slot,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_slot_parent(
     registry: &WidgetFactoryRegistry,
     parent_tag: &str,
@@ -333,7 +539,7 @@ pub fn validate_slot_parent(
         return Err(error("child", "child cannot accept exact stored layout"));
     }
     let descriptor = registry
-        .descriptor(parent_tag)
+        .descriptor_ref(parent_tag)
         .ok_or_else(|| error("parent", "unregistered parent"))?;
     if descriptor.child_policy == WidgetChildPolicy::None {
         return Err(error("parent", "leaf cannot have children"));
@@ -782,5 +988,151 @@ mod segmented_author_boundary_tests {
             assert_eq!(rejected.field, "node.children");
             assert!(rejected.reason.contains("data/region topology"));
         }
+    }
+}
+
+#[cfg(test)]
+mod local_authoring_tests {
+    use super::*;
+    use cell_ui::{ChildLink, StoredLength};
+
+    fn valid_full(
+        nodes: &BTreeMap<UiNodeId, UiLayoutNode<()>>,
+        root: UiNodeId,
+        css: &str,
+        registry: &WidgetFactoryRegistry,
+    ) -> bool {
+        let tree = UiTree {
+            root,
+            nodes,
+            title: "",
+            stylesheet: css,
+        };
+        tree.parts(registry, LayoutBudget::default())
+            .is_ok_and(|parts| {
+                let sheet = StyleSheet::parse(css).unwrap();
+                parts
+                    .into_iter()
+                    .all(|part| part.document.validate_authoring(&sheet, registry).is_ok())
+            })
+    }
+
+    #[test]
+    fn local_actual_grid_edge_and_token_binding_agree_with_full() {
+        crate::with_author_registry(|registry| {
+            let mut parent = UiLayoutNode::<()>::new("GridPanel");
+            let mut child = UiLayoutNode::<()>::new("Label");
+            let mut slot = StoredSlot::grid(0, 0);
+            if let StoredSlot::Grid { ref mut item, .. } = slot {
+                item.width = StoredLength::Percent(0.5);
+            }
+            let edge = ChildLink {
+                child: child.id,
+                public_slot: None,
+                slot,
+            };
+            parent.children.push(edge);
+            for (cell, visible, css, accepted) in [
+                (
+                    Some("50 50"),
+                    true,
+                    "Label { color: token(color.text); }",
+                    true,
+                ),
+                (
+                    Some("50 50"),
+                    false,
+                    "Visibility { mystery: token(color.text); }",
+                    false,
+                ),
+                (None, true, "", false),
+                (
+                    Some("50 50"),
+                    true,
+                    "Label { mystery: token(color.text); }",
+                    false,
+                ),
+                (
+                    Some("50 50"),
+                    true,
+                    "Label { color: token(unknown); }",
+                    false,
+                ),
+            ] {
+                parent.attributes.clear();
+                if let Some(value) = cell {
+                    parent.attributes.insert("cell-size".into(), value.into());
+                }
+                child.visible = visible;
+                let sheet = StyleSheet::parse(css).unwrap();
+                let nodes =
+                    BTreeMap::from([(parent.id, parent.clone()), (child.id, child.clone())]);
+                let parent_ok = validate_local_authoring_links(
+                    &parent,
+                    1,
+                    &[edge],
+                    None,
+                    &sheet,
+                    registry,
+                    |id| nodes.get(&id),
+                );
+                let child_ok =
+                    validate_local_authoring(&child, Some(slot), &sheet, registry, |id| {
+                        nodes.get(&id)
+                    });
+                assert_eq!(
+                    parent_ok.unwrap_or(false) && child_ok.unwrap_or(false),
+                    accepted,
+                    "{css}, {cell:?}"
+                );
+                assert_eq!(
+                    valid_full(&nodes, parent.id, css, registry),
+                    accepted,
+                    "{css}, {cell:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn changed_edges_do_not_touch_frozen_siblings_or_fetch_grandchildren() {
+        let parent = UiLayoutNode::<()>::new("OverlayPanel");
+        let mut child = UiLayoutNode::<()>::new("ScrollView");
+        let slot = StoredSlot::from_eui(eui::layout::OverlaySlot::default());
+        child.children.push(ChildLink {
+            child: parent.id,
+            public_slot: None,
+            slot: StoredSlot::Content {},
+        });
+        let edge = ChildLink {
+            child: child.id,
+            public_slot: None,
+            slot,
+        };
+        let result = crate::with_author_registry(|registry| {
+            validate_local_authoring_links(
+                &parent,
+                700,
+                &[edge],
+                None,
+                &StyleSheet::default(),
+                registry,
+                |id| {
+                    assert_eq!(id, child.id);
+                    Some(&child)
+                },
+            )
+        });
+        assert!(result.unwrap());
+        let shape = crate::slot::authoring_slot_shape(slot);
+        let fields = slot.to_attributes();
+        assert_eq!(shape.attributes, fields.len() as u64);
+        assert_eq!(
+            shape.text_bytes,
+            fields
+                .iter()
+                .map(|(k, v)| (k.len() + v.len()) as u64)
+                .sum::<u64>()
+        );
     }
 }

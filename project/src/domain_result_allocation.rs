@@ -405,6 +405,11 @@ pub(crate) fn delta(value: &serde_json::Value) -> Result<Projection> {
     walk.json(value, 0)?;
     Ok(walk.finish())
 }
+pub(crate) fn semantic_diff(diff: &SemanticDiff) -> Result<Projection> {
+    let mut walk = Walk::new();
+    walk.diff(diff, 0)?;
+    Ok(walk.finish())
+}
 pub(crate) fn diffs(change: &ProjectChangeSet) -> Result<Projection> {
     let mut walk = Walk::new();
     for changes in [change.forward_changes(), change.reverse_changes()] {

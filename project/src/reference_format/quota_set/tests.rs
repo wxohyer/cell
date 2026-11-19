@@ -81,7 +81,7 @@ fn quota_batch_deduplicates_exact_bindings_and_rejections_keep_old_root() {
     assert_eq!(set.len(), 2);
     assert_eq!(retained.logical_bytes(), set.logical_bytes());
     let mut exhausted_work = Budget::hot();
-    exhausted_work.work(256 << 20).unwrap();
+    exhausted_work.work(Budget::HOT_WORK_UNITS).unwrap();
     assert!(
         set.admit(project, [item(project, 50)], &mut exhausted_work)
             .is_err()

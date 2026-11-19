@@ -190,11 +190,20 @@ pub fn declared_pin_layout_recipe(
     arguments: usize,
     node_id: NodeId,
 ) -> Result<SignatureRecipe<'static>, DefinitionError> {
+    declared_pin_layout(template, arguments, || {
+        DefinitionError::InvalidNode(node_id)
+    })
+}
+fn declared_pin_layout(
+    template: NodeTemplate,
+    arguments: usize,
+    invalid: impl FnOnce() -> DefinitionError,
+) -> Result<SignatureRecipe<'static>, DefinitionError> {
     let mut recipe = SignatureRecipe::new();
     let pins = template.pins();
     if template == NodeTemplate::FormatText {
         if !(1..=8).contains(&arguments) {
-            return Err(DefinitionError::InvalidNode(node_id));
+            return Err(invalid());
         }
         recipe.extend(SignatureFragment::Pins(&pins[..=arguments]));
         recipe.extend(SignatureFragment::Pins(&pins[pins.len() - 1..]));
@@ -220,10 +229,60 @@ pub fn node_signature_recipe_from_resolved<'a>(
     node: SignatureNodeView<'a>,
     host: &'a (impl HostSignatureSource + ?Sized),
 ) -> Result<SignatureRecipe<'a>, DefinitionError> {
+    let entry = if node.template == NodeTemplate::BeginPlay {
+        lookup.entry_parameters(graph, node.id)?
+    } else {
+        None
+    };
+    signature_fields(
+        lookup,
+        graph,
+        SignatureFields {
+            template: node.template,
+            property: node.property,
+        },
+        host,
+        entry,
+    )
+}
+struct SignatureFields<'a> {
+    template: NodeTemplate,
+    property: &'a NodeProperty,
+}
+/// A proposed node has no persistent identity and cannot already own a
+/// handler. All other port/host/type choices resolve the same actual sources.
+pub fn newborn_pin_layout_recipe<'a>(
+    lookup: &'a (impl SignatureLookup + ?Sized),
+    graph: GraphId,
+    template: NodeTemplate,
+    property: &'a NodeProperty,
+    arguments: usize,
+    host: &'a (impl HostSignatureSource + ?Sized),
+) -> Result<SignatureRecipe<'a>, DefinitionError> {
+    if !template.has_dynamic_signature() {
+        return declared_pin_layout(template, arguments, || {
+            DefinitionError::InvalidDeclaration("invalid prospective Format Text arity".into())
+        });
+    }
+    signature_fields(
+        lookup,
+        graph,
+        SignatureFields { template, property },
+        host,
+        None,
+    )
+}
+fn signature_fields<'a>(
+    lookup: &'a (impl SignatureLookup + ?Sized),
+    graph: GraphId,
+    node: SignatureFields<'a>,
+    host: &'a (impl HostSignatureSource + ?Sized),
+    entry: Option<&'a [PortDeclaration]>,
+) -> Result<SignatureRecipe<'a>, DefinitionError> {
     if node.template == NodeTemplate::BeginPlay {
         let mut pins = SignatureRecipe::new();
         pins.push(recipe_then("then"));
-        if let Some(parameters) = lookup.entry_parameters(graph, node.id)? {
+        if let Some(parameters) = entry {
             pins.extend(SignatureFragment::Ports {
                 values: parameters,
                 direction: PinDirection::Output,

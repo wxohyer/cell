@@ -49,7 +49,20 @@ struct OpeningAdapter {
     calls: Arc<AtomicUsize>,
     denied: Arc<AtomicBool>,
     enabled: bool,
+    combined: Option<Arc<CombinedOpeningCalls>>,
 }
+
+#[derive(Default)]
+struct CombinedOpeningCalls {
+    current: AtomicUsize,
+    exact: AtomicUsize,
+    standalone_canonical: AtomicUsize,
+    extra_capacity: AtomicUsize,
+    changed_current_canonical: AtomicBool,
+    changed_combined_canonical: AtomicBool,
+    retained_root: AtomicUsize,
+}
+
 impl ProjectDomainAdapter for OpeningAdapter {
     fn domain(&self) -> cell_semantics::SemanticName {
         "test.full_open".parse().unwrap()
@@ -61,7 +74,10 @@ impl ProjectDomainAdapter for OpeningAdapter {
         Err(invalid("not an author fixture"))
     }
     fn validate_document(&self, bytes: &[u8]) -> Result<()> {
-        require(bytes == b"body", "test opener complete bytes")
+        require(
+            bytes == b"body" || (self.combined.is_some() && (bytes == b"old!" || bytes == b"diff")),
+            "test opener complete bytes",
+        )
     }
     fn open_working_state(
         &self,
@@ -76,7 +92,70 @@ impl ProjectDomainAdapter for OpeningAdapter {
     }
     fn canonical_image_bytes(&self, _: AssetId, bytes: &[u8]) -> Result<Vec<u8>> {
         self.validate_document(bytes)?;
+        if let Some(combined) = &self.combined {
+            combined.standalone_canonical.fetch_add(1, Ordering::SeqCst);
+            return Ok(
+                if combined.changed_current_canonical.load(Ordering::SeqCst) {
+                    b"diff".to_vec()
+                } else {
+                    b"body".to_vec()
+                },
+            );
+        }
         Ok(bytes.to_vec())
+    }
+    fn full_image_open_upper_bound(
+        &self,
+        _: AssetId,
+        _: &[u8],
+        _: ProjectDomainFullImageOpenKind,
+        _: &mut dyn crate::ProjectDomainPreparationBudget,
+    ) -> Result<Option<crate::ProjectDomainWorkingStateOpenUpperBound>> {
+        Ok(self
+            .combined
+            .as_ref()
+            .map(|_| crate::ProjectDomainWorkingStateOpenUpperBound {
+                work_units: 1024,
+                staged_bytes: 1024,
+                resident_bytes: 1024,
+            }))
+    }
+    fn open_full_image(
+        &self,
+        _: AssetId,
+        bytes: &[u8],
+        kind: ProjectDomainFullImageOpenKind,
+    ) -> Result<ProjectDomainFullImageOpening> {
+        let calls = self.combined.as_ref().expect("combined fixture opt-in");
+        match kind {
+            ProjectDomainFullImageOpenKind::Current => {
+                require(bytes == b"body", "combined fixture current bytes")?;
+                calls.current.fetch_add(1, Ordering::SeqCst);
+            }
+            ProjectDomainFullImageOpenKind::Exact => {
+                require(bytes == b"old!", "combined fixture history bytes")?;
+                calls.exact.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let mut canonical = Vec::with_capacity(4 + calls.extra_capacity.load(Ordering::SeqCst));
+        canonical.extend_from_slice(if calls.changed_combined_canonical.load(Ordering::SeqCst) {
+            b"diff"
+        } else {
+            b"body"
+        });
+        Ok(ProjectDomainFullImageOpening {
+            working_state: Arc::new(Body),
+            canonical,
+        })
+    }
+    fn full_image_open_retained_root_upper_bound(
+        &self,
+        _: AssetId,
+        _: ProjectDomainFullImageOpenKind,
+        _: &dyn crate::ProjectDomainWorkingState,
+    ) -> Option<u64> {
+        let bytes = self.combined.as_ref()?.retained_root.load(Ordering::SeqCst);
+        (bytes != 0).then_some(bytes as u64)
     }
     fn apply_action(
         &self,
@@ -152,6 +231,7 @@ impl Fixture {
             calls: calls.clone(),
             denied: denied.clone(),
             enabled,
+            combined: None,
         })];
         let codec = runtime::descriptor(domains[0].as_ref()).unwrap();
         let mut catalog = db::ResourceCatalog::new(project, "primitive");
@@ -285,6 +365,7 @@ fn cold_full_complete_owner_codec_raw_ref_semantic_and_adapter_identity_are_requ
         calls: f.calls.clone(),
         denied: f.denied.clone(),
         enabled: true,
+        combined: None,
     });
     assert!(
         images
@@ -510,6 +591,226 @@ fn cold_full_resolver_fresh_image_and_raw_cas_are_required_even_with_a_matching_
             "a missing new Image cannot be fabricated from an old owning root"
         );
     });
+}
+
+async fn combined_full_fixture() -> (Fixture, Arc<CombinedOpeningCalls>, ImageId, ObjectRef) {
+    let mut f = Fixture::new(false);
+    let calls = Arc::new(CombinedOpeningCalls::default());
+    f.domains[0] = Arc::new(OpeningAdapter {
+        enabled: false,
+        calls: f.calls.clone(),
+        denied: f.denied.clone(),
+        combined: Some(calls.clone()),
+    });
+    let id: ImageId = SequenceIdGenerator::new(0x0f017).generate();
+    let mut batch = ObjectBatch::default();
+    let mut b = Budget::cold();
+    let mut image = |bytes: &[u8]| {
+        let body = batch.raw(f.project, Arc::from(bytes), &mut b).unwrap();
+        let record = Image {
+            id,
+            owner: f.owner,
+            author_revision: 1,
+            codec: f.codec.clone(),
+            pinned_content: Vec::new(),
+            auxiliary: Vec::new(),
+            representation: Representation::Full {
+                body,
+                semantic_digest: f.raw.digest,
+            },
+        };
+        batch.put(f.project, Role::Image, &record, &mut b).unwrap()
+    };
+    let current = image(b"body");
+    let exact = image(b"old!");
+    f.index = f.index.put(id.to_string(), current, &mut b).unwrap();
+    batch.persist(&f.storage, &mut b).await.unwrap();
+    (f, calls, id, exact)
+}
+
+#[test]
+fn combined_full_reuses_only_verified_old_canonical_and_recomputes_current() {
+    pollster::block_on(async {
+        let (f, calls, id, exact) = combined_full_fixture().await;
+        let mut images = f.images();
+        let resolved = images
+            .get_exact(&exact, id, f.owner, &mut Budget::cold())
+            .await
+            .unwrap();
+        assert_eq!(resolved.body.materialize(4).unwrap(), b"old!");
+        assert_eq!(calls.current.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.exact.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.standalone_canonical.load(Ordering::SeqCst), 1);
+
+        calls
+            .changed_current_canonical
+            .store(true, Ordering::SeqCst);
+        let mut images = f.images();
+        let error = images
+            .get_exact(&exact, id, f.owner, &mut Budget::cold())
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .message
+                .contains("exact historical/current image canonical equivalence")
+        );
+        assert!(images.exact.is_empty());
+        assert_eq!(calls.standalone_canonical.load(Ordering::SeqCst), 2);
+    });
+}
+
+#[test]
+fn combined_full_rejects_excess_canonical_capacity_and_wrong_semantic_digest() {
+    pollster::block_on(async {
+        let (f, calls, id, exact) = combined_full_fixture().await;
+        calls.extra_capacity.store(256, Ordering::SeqCst);
+        let mut images = f.images();
+        let error = images
+            .get(id, f.owner, &mut Budget::cold())
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .message
+                .contains("combined Full canonical returned capacity")
+        );
+        assert!(!images.resolved.contains_key(&id));
+
+        calls.extra_capacity.store(134, Ordering::SeqCst);
+        let error = images
+            .get_exact(&exact, id, f.owner, &mut Budget::cold())
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .message
+                .contains("combined Full canonical returned capacity")
+        );
+        assert!(images.resolved.contains_key(&id));
+        assert!(images.exact.is_empty());
+        assert_eq!(calls.standalone_canonical.load(Ordering::SeqCst), 0);
+
+        calls.extra_capacity.store(0, Ordering::SeqCst);
+        calls
+            .changed_combined_canonical
+            .store(true, Ordering::SeqCst);
+        let mut images = f.images();
+        let error = images
+            .get(id, f.owner, &mut Budget::cold())
+            .await
+            .err()
+            .unwrap();
+        assert!(
+            error
+                .message
+                .contains("combined Full semantic image digest")
+        );
+        assert!(!images.resolved.contains_key(&id));
+    });
+}
+
+#[test]
+fn combined_full_resident_settles_after_core_checks_and_keeps_full_peak_admission() {
+    use crate::domain_preparation::{charge, with_full_image_open_budget};
+    const PEAK: u64 = 1024;
+    const RETAINED: usize = 128;
+    const CAPACITY: u64 = 16;
+    let (f, calls, _, _) = pollster::block_on(combined_full_fixture());
+    let adapter = f.domains[0].as_ref();
+    let profile = adapter.persistence_descriptor().unwrap();
+    calls
+        .extra_capacity
+        .store((CAPACITY - 4) as usize, Ordering::SeqCst);
+    for (kind, bytes) in [
+        (ProjectDomainFullImageOpenKind::Current, b"body"),
+        (ProjectDomainFullImageOpenKind::Exact, b"old!"),
+    ] {
+        for (reported, reject) in [
+            (0, false),
+            (1024, false),
+            (RETAINED, false),
+            (RETAINED, true),
+        ] {
+            calls.retained_root.store(reported, Ordering::SeqCst);
+            let mut b = Budget::cold();
+            let before = b.remaining_allowance();
+            let bytes = bytes.to_vec();
+            let raw = bytes.capacity() as u64;
+            if kind == ProjectDomainFullImageOpenKind::Exact {
+                b.resident(bytes.len() as u64).unwrap();
+            }
+            let result = with_full_image_open_budget(
+                adapter,
+                f.owner,
+                bytes,
+                kind,
+                profile,
+                &mut b,
+                |b, _, opened| {
+                    assert_eq!(opened.canonical.capacity() as u64, CAPACITY);
+                    assert_eq!(
+                        b.remaining_allowance().resident,
+                        before.resident - raw - PEAK
+                    );
+                    charge(b, 3, 5, 7)?;
+                    require(!reject, "fixture Core output check")
+                },
+                |_, _, _| panic!("combined opening may not fall back"),
+            );
+            assert_eq!(result.is_err(), reject);
+            let after = b.remaining_allowance();
+            let settled = if reported == RETAINED && !reject {
+                RETAINED as u64 + CAPACITY
+            } else {
+                PEAK
+            };
+            assert_eq!(before.work - after.work, PEAK + 3);
+            assert_eq!(before.stage - after.stage, PEAK + 5);
+            assert_eq!(before.resident - after.resident, raw + settled + 7);
+        }
+    }
+
+    let mut b = Budget::cold();
+    let before = b.remaining_allowance();
+    let raw = b"bad!".to_vec();
+    let raw_capacity = raw.capacity() as u64;
+    let rejected = with_full_image_open_budget(
+        adapter,
+        f.owner,
+        raw,
+        ProjectDomainFullImageOpenKind::Current,
+        profile,
+        &mut b,
+        |_, _, _| -> Result<()> { panic!("failed opener must not finish") },
+        |_, _, _| panic!("failed opener must not fall back"),
+    );
+    assert!(rejected.is_err());
+    let after = b.remaining_allowance();
+    assert_eq!(before.work - after.work, PEAK);
+    assert_eq!(before.stage - after.stage, PEAK);
+    assert_eq!(before.resident - after.resident, PEAK + raw_capacity);
+
+    let mut b = Budget::cold();
+    let raw = b"body".to_vec();
+    b.resident(b.remaining_allowance().resident - (PEAK + raw.capacity() as u64 - 1))
+        .unwrap();
+    let before = calls.current.load(Ordering::SeqCst);
+    let rejected = with_full_image_open_budget(
+        adapter,
+        f.owner,
+        raw,
+        ProjectDomainFullImageOpenKind::Current,
+        profile,
+        &mut b,
+        |_, _, _| -> Result<()> { panic!("peak must be prepaid") },
+        |_, _, _| panic!("failed peak must not fall back"),
+    );
+    assert!(rejected.is_err());
+    assert_eq!(calls.current.load(Ordering::SeqCst), before);
 }
 
 #[test]

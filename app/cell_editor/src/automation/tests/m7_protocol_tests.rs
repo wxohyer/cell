@@ -1,10 +1,11 @@
 use super::hosted_behavior_protocol_tests::{
-    assert_author_apply, author, author_baseline, query, run,
+    assert_author_apply, assert_unsupported_prepare_unchanged, author, author_baseline,
+    producer_supported, query, run,
 };
 use super::*;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{ProjectCommand, ProjectStoreProvider};
-use cell_semantics::{SemanticRef, SemanticValue};
+use cell_semantics::{SemanticName, SemanticRef, SemanticValue};
 fn args(
     values: Vec<(&str, SemanticValue)>,
 ) -> std::collections::BTreeMap<cell_semantics::SemanticName, SemanticValue> {
@@ -70,27 +71,22 @@ fn create(
 #[test]
 fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_project_commands() {
     let temp = tempfile::tempdir().unwrap();
-    let session = pollster::block_on(
-        cell_project::DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"))
-            .create_project(cell_project::ProjectCreateRequest {
-                name: "M7Public".into(),
-                locator: Some(cell_project::ProjectLocator::DesktopPath(
-                    temp.path().join("M7Public.cell"),
-                )),
-            }),
-    )
+    let provider =
+        cell_project::DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+    provider
+        .register_domain_adapters(vec![
+            Arc::new(ui_editor::UiProjectAdapter::new()),
+            Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::new()),
+            Arc::new(blueprint_editor::BlueprintProjectAdapter::new()),
+        ])
+        .unwrap();
+    let session = pollster::block_on(provider.create_project(cell_project::ProjectCreateRequest {
+        name: "M7Public".into(),
+        locator: Some(cell_project::ProjectLocator::DesktopPath(
+            temp.path().join("M7Public.cell"),
+        )),
+    }))
     .unwrap();
-    session
-        .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
-        .unwrap();
-    session
-        .register_domain_adapter(Arc::new(
-            blueprint_editor::BlueprintLibraryProjectAdapter::new(),
-        ))
-        .unwrap();
-    session
-        .register_domain_adapter(Arc::new(blueprint_editor::BlueprintProjectAdapter::new()))
-        .unwrap();
     let mut app = Automation::start(Arc::new(|| {})).unwrap();
     let first = create(
         &mut app,
@@ -125,6 +121,18 @@ fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_
         pin_new_reference: false,
     };
     assert!(validate_command(&extraction).is_ok());
+    if !producer_supported(&session, first, "extract_domain_artifact", false) {
+        assert_unsupported_prepare_unchanged(
+            &mut app,
+            &session,
+            first,
+            extraction,
+            "unsupported",
+            "no reference-format producer",
+        );
+        return;
+    }
+
     let ticket = run(
         &mut app,
         &session,
@@ -188,7 +196,7 @@ fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_
         .iter()
         .find(|n| n.kind.as_str() == "blueprint.type")
         .unwrap()
-        .properties[&"behavior.type".parse().unwrap()]
+        .properties[&"behavior.type".parse::<SemanticName>().unwrap()]
         .value
         .clone();
     let integer = |v| {
@@ -344,9 +352,12 @@ fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_
         ]),
     );
     let view = query(&mut app, &session, second);
-    assert!(view.snapshot.nodes.iter().any(|n| {
-        n.properties.contains_key("ui.resource_instance")
-    }));
+    assert!(
+        view.snapshot
+            .nodes
+            .iter()
+            .any(|n| { n.properties.contains_key("ui.resource_instance") })
+    );
     let revision = view.project_revision;
     let saved = run(
         &mut app,
@@ -410,9 +421,13 @@ fn public_m7_extract_library_types_locals_tasks_source_and_composition_are_real_
         pollster::block_on(reopened.query_domain(cell_project::ProjectDomainQuery::new(second)))
             .unwrap();
     assert!(!reopened_ui.dirty);
-    assert!(reopened_ui.snapshot.nodes.iter().any(|node| {
-        node.properties.contains_key("ui.resource_instance")
-    }));
+    assert!(
+        reopened_ui
+            .snapshot
+            .nodes
+            .iter()
+            .any(|node| { node.properties.contains_key("ui.resource_instance") })
+    );
 }
 #[test]
 fn private_debug_reads_require_distinct_write_grant_before_host_or_private_payload() {

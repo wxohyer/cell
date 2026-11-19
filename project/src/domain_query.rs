@@ -64,6 +64,22 @@ impl ProjectDomainView {
         }
     }
 }
+/// Bind a current page to the persistent author image when available. A local
+/// non-reference session uses its immutable body identity instead.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct QueryReadHead {
+    pub published: Option<BlobId>,
+    pub author_image: Option<cell_id::CellId>,
+}
+impl From<Option<BlobId>> for QueryReadHead {
+    fn from(published: Option<BlobId>) -> Self {
+        Self {
+            published,
+            author_image: None,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Cursor {
     binding: BlobId,
@@ -312,6 +328,32 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
     context: &OperationContext,
 ) -> Result<ProjectWorkingCopy, ProjectCommandError> {
     let mut job = crate::reference_format::Budget::cold();
+    if let Some((adapter, copy, _)) = working_query_source(state, principal, adapters, asset_id)? {
+        context
+            .check(copy.bytes.size_upper_bound() as u64)
+            .map_err(|e| {
+                error(
+                    match e {
+                        cell_storage::StorageError::Cancelled => ProjectErrorCode::Cancelled,
+                        cell_storage::StorageError::BudgetExceeded { .. }
+                        | cell_storage::StorageError::SizeLimitExceeded { .. } => {
+                            ProjectErrorCode::BudgetExceeded
+                        }
+                        _ => ProjectErrorCode::OperationFailed,
+                    },
+                    e.to_string(),
+                )
+            })?;
+        crate::domain_preparation::prepare_environment(adapter, &mut job)?;
+        // The explicit document caller may request the complete byte projection.
+        // Preserve the original encoding allowance even if a typed GUI caller
+        // only borrows the shared body.
+        let upper = (copy.bytes.size_upper_bound() as u64) * 2 + 4096;
+        job.work(upper)?;
+        job.stage(upper)?;
+        job.resident(upper)?;
+        return Ok(copy.clone());
+    }
     read_document_with_budget(
         storage, state, principal, adapters, asset_id, context, &mut job,
     )
@@ -379,7 +421,15 @@ pub(crate) async fn query<S: AsyncStorage>(
     request: &ProjectDomainQuery,
 ) -> Result<ProjectDomainView, ProjectCommandError> {
     query_in(
-        storage, state, revision, mode, principal, adapters, request, false, None,
+        storage,
+        state,
+        revision,
+        mode,
+        principal,
+        adapters,
+        request,
+        false,
+        QueryReadHead::default(),
     )
     .await
 }
@@ -393,7 +443,7 @@ pub(crate) async fn query_at_head<S: AsyncStorage>(
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
-    source_head: Option<BlobId>,
+    source_head: impl Into<QueryReadHead>,
 ) -> Result<ProjectDomainView, ProjectCommandError> {
     query_in(
         storage,
@@ -404,7 +454,7 @@ pub(crate) async fn query_at_head<S: AsyncStorage>(
         adapters,
         request,
         false,
-        source_head,
+        source_head.into(),
     )
     .await
 }
@@ -428,7 +478,7 @@ pub(crate) async fn query_saved<S: AsyncStorage>(
         adapters,
         request,
         true,
-        source_head,
+        source_head.into(),
     )
     .await
 }
@@ -443,7 +493,7 @@ async fn query_in<S: AsyncStorage>(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
     saved: bool,
-    source_head: Option<BlobId>,
+    source_head: QueryReadHead,
 ) -> Result<ProjectDomainView, ProjectCommandError> {
     match query_in_mode(
         storage,
@@ -478,7 +528,7 @@ pub(crate) async fn query_projected_at_head<S: AsyncStorage>(
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
-    source_head: Option<BlobId>,
+    source_head: impl Into<QueryReadHead>,
     saved: bool,
     projection: &ProjectDomainProjection,
 ) -> Result<ProjectDomainProjectedView, ProjectCommandError> {
@@ -491,7 +541,7 @@ pub(crate) async fn query_projected_at_head<S: AsyncStorage>(
         adapters,
         request,
         saved,
-        source_head,
+        source_head.into(),
         Some(projection),
     )
     .await?
@@ -511,7 +561,7 @@ async fn query_in_mode<S: AsyncStorage>(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
     saved: bool,
-    source_head: Option<BlobId>,
+    source_head: QueryReadHead,
     projection: Option<&ProjectDomainProjection>,
 ) -> Result<DomainQueryResult, ProjectCommandError> {
     if let Some(projection) = projection {
@@ -525,6 +575,21 @@ async fn query_in_mode<S: AsyncStorage>(
     }
     let mut job = crate::reference_format::Budget::cold();
     let context = OperationContext::default().with_budget(MAX_DOCUMENT);
+    if !saved
+        && let Some(view) = current_page(
+            state,
+            revision,
+            mode,
+            principal,
+            adapters,
+            request,
+            source_head,
+            projection,
+            &mut job,
+        )?
+    {
+        return Ok(view);
+    }
     let document = read_document_with_budget(
         storage,
         state,
@@ -587,50 +652,15 @@ async fn query_in_mode<S: AsyncStorage>(
     if snapshot.nodes.len() > 100_000 {
         return Err(budget());
     }
-    snapshot.canonicalize();
+    filter_domain_snapshot(&mut snapshot, &request.query)?;
     let scope = request.query.scope.as_ref();
-    if scope.is_some_and(|scope| !snapshot.nodes.iter().any(|node| &node.reference == scope)) {
-        return Err(error(
-            ProjectErrorCode::InvalidTarget,
-            "query scope is not in this document",
-        ));
-    }
-    let mut included: BTreeSet<_> = scope.into_iter().cloned().collect();
-    if request.query.include_descendants && scope.is_some() {
-        // Iterative adjacency walk, bounded by the complete projection.
-        let mut children = std::collections::BTreeMap::<SemanticRef, Vec<SemanticRef>>::new();
-        for node in &snapshot.nodes {
-            for relation in &node.relations {
-                if relation.kind.as_str() == "semantic.contained_by" {
-                    children
-                        .entry(relation.target.clone())
-                        .or_default()
-                        .push(node.reference.clone());
-                }
-            }
-        }
-        let mut pending: Vec<_> = included.iter().cloned().collect();
-        while let Some(parent) = pending.pop() {
-            if let Some(children) = children.get(&parent) {
-                for child in children {
-                    if included.insert(child.clone()) {
-                        pending.push(child.clone());
-                    }
-                }
-            }
-        }
-    }
-    snapshot.nodes.retain(|node| {
-        (scope.is_none() || included.contains(&node.reference))
-            && (request.query.kinds.is_empty() || request.query.kinds.contains(&node.kind))
-    });
     let mut filter = request.query.clone();
     filter.cursor = None;
     let binding_bytes = serde_json::to_vec(&(
         state.catalog.project_id,
         asset.id,
         saved,
-        source_head,
+        source_head.published,
         revision,
         document_revision,
         BlobId::for_bytes(&bytes),
@@ -696,6 +726,37 @@ async fn query_in_mode<S: AsyncStorage>(
         .skip(offset)
         .take(limit as usize)
         .collect();
+    full_page(
+        state.catalog.project_id,
+        asset.id,
+        revision,
+        document_revision,
+        dirty,
+        read_only,
+        schema,
+        snapshot,
+        scope,
+        binding,
+        offset,
+        total,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn full_page(
+    project: ProjectId,
+    asset: AssetId,
+    revision: ProjectRevision,
+    document_revision: u64,
+    dirty: bool,
+    read_only: bool,
+    schema: ProjectDomainSchema,
+    mut snapshot: SemanticSnapshot,
+    scope: Option<&SemanticRef>,
+    binding: BlobId,
+    offset: usize,
+    total: usize,
+) -> Result<DomainQueryResult, ProjectCommandError> {
     let mut count = serde_json::to_vec(&schema)
         .map_err(|e| invalid(e.to_string()))?
         .len();
@@ -738,8 +799,8 @@ async fn query_in_mode<S: AsyncStorage>(
         .expect("cursor serializes")
     });
     let view = ProjectDomainView {
-        project: state.catalog.project_id,
-        asset: asset.id,
+        project: project,
+        asset: asset,
         project_revision: revision,
         document_revision,
         dirty,
@@ -991,3 +1052,258 @@ mod document_read_tests {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "source_query_tests.rs"]
 mod source_query_tests;
+
+/// Selects only the supplied state's own asset/root. A registered adapter must
+/// prove that its query and relation contracts need no external descriptors.
+/// Any source-dependent variant follows the original authorized resolver.
+pub(crate) fn working_query_source<'a>(
+    state: &'a ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &'a [Arc<dyn ProjectDomainAdapter>],
+    asset: AssetId,
+) -> Result<
+    Option<(
+        &'a dyn ProjectDomainAdapter,
+        &'a ProjectWorkingCopy,
+        &'a dyn ProjectDomainWorkingState,
+    )>,
+    ProjectCommandError,
+> {
+    crate::external_plan::authorize(state, principal, "asset.view", Some(asset))?;
+    let Some(copy) = state.working_copies.get(&asset) else {
+        return Ok(None);
+    };
+    let Some(root) = copy.bytes.working_state() else {
+        return Ok(None);
+    };
+    let Some(info) = state.catalog.assets.get(&asset) else {
+        return Err(error(
+            ProjectErrorCode::TargetNotFound,
+            "domain asset not found",
+        ));
+    };
+    let Some(adapter) = adapters.iter().find(|a| a.supports(&info.kind)) else {
+        return Ok(None);
+    };
+    if !adapter.supports_independent_working_read(asset, root.as_ref())
+        || !root.referenced_assets().is_empty()
+        || adapter.working_state_schema() != Some(root.schema())
+        || adapter.domain().as_str() != copy.domain
+    {
+        return Ok(None);
+    }
+    if copy.bytes.size_upper_bound() as u64 > MAX_DOCUMENT {
+        return Err(budget());
+    }
+    Ok(Some((adapter.as_ref(), copy, root.as_ref())))
+}
+#[allow(clippy::too_many_arguments)]
+fn current_page(
+    state: &ProjectResourceState,
+    revision: ProjectRevision,
+    mode: ProjectAccessMode,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    request: &ProjectDomainQuery,
+    head: QueryReadHead,
+    projection: Option<&ProjectDomainProjection>,
+    job: &mut crate::reference_format::Budget,
+) -> Result<Option<DomainQueryResult>, ProjectCommandError> {
+    let Some((adapter, copy, root)) =
+        working_query_source(state, principal, adapters, request.asset)?
+    else {
+        return Ok(None);
+    };
+    crate::domain_preparation::prepare_environment(adapter, job)?;
+    let query = &request.query;
+    let limit = query.limit.unwrap_or(256);
+    if !(1..=4096).contains(&limit) {
+        return Err(invalid("query limit must be 1..=4096"));
+    }
+    let cursor = query
+        .cursor
+        .as_deref()
+        .map(|raw| {
+            if raw.len() > 1024 {
+                return Err(invalid("cursor too long"));
+            }
+            serde_json::from_str::<Cursor>(raw).map_err(|_| invalid("invalid query cursor"))
+        })
+        .transpose()?;
+    let offset = cursor.as_ref().map_or(0, |c| c.offset);
+    let project = state.catalog.project_id;
+    let asset = request.asset;
+    let Some((mut snapshot, total)) = adapter.query_working_page(
+        project,
+        asset,
+        copy.revision,
+        root,
+        query,
+        offset,
+        limit as usize,
+        projection,
+        &mut crate::domain_preparation::Sink(job),
+    )?
+    else {
+        return Ok(None);
+    };
+    if total > 100_000
+        || snapshot.nodes.len() > limit as usize
+        || snapshot.nodes.len() > total.saturating_sub(offset)
+        || (snapshot.nodes.is_empty()
+            && offset < total
+            && !projection.is_some_and(|p| p.schema_only))
+        || snapshot.revision != copy.revision
+        || snapshot.domain != adapter.domain()
+        || snapshot.next_cursor.is_some()
+        || snapshot.nodes.iter().any(|n| {
+            !query.kinds.is_empty() && !query.kinds.contains(&n.kind)
+                || !query.include_descendants
+                    && query
+                        .scope
+                        .as_ref()
+                        .is_some_and(|scope| scope != &n.reference)
+        })
+    {
+        return Err(invalid("invalid current domain query page"));
+    }
+    snapshot.canonicalize_metadata();
+    if !snapshot
+        .nodes
+        .windows(2)
+        .all(|pair| pair[0].reference < pair[1].reference)
+    {
+        return Err(invalid("current query rows are not in canonical order"));
+    }
+    let schema = adapter.operation_schema()?;
+    let read_only = mode != ProjectAccessMode::Writable
+        || crate::external_plan::authorize(state, principal, "project.domain.edit", Some(asset))
+            .is_err();
+    let metadata = projected::ProjectedMetadata {
+        project,
+        asset,
+        project_revision: revision,
+        document_revision: copy.revision,
+        dirty: copy.dirty,
+        read_only,
+    };
+    if let Some(p) = projection.filter(|p| p.schema_only) {
+        let view = projected::projected_view(metadata, schema, None, p)?;
+        projected::validate_projected_size(&view)?;
+        return Ok(Some(DomainQueryResult::Projected(view)));
+    }
+    let mut filter = query.clone();
+    filter.cursor = None;
+    let schema_ref =
+        BlobId::for_bytes(&serde_json::to_vec(&schema).map_err(|e| invalid(e.to_string()))?);
+    let policy = BlobId::for_bytes(&crate::history::bounded_json(
+        &state.catalog.policies,
+        4 * 1024 * 1024,
+    )?);
+    let binding = BlobId::for_bytes(
+        &serde_json::to_vec(&(
+            "current-domain-page",
+            project,
+            asset,
+            revision,
+            copy.revision,
+            copy.dirty,
+            head.published,
+            head.author_image,
+            head.author_image
+                .is_none()
+                .then(|| copy.bytes.root_identity()),
+            principal,
+            policy,
+            mode,
+            &filter,
+            projection,
+            schema_ref,
+            root.schema(),
+        ))
+        .map_err(|e| invalid(e.to_string()))?,
+    );
+    if cursor.is_some_and(|c| c.binding != binding) {
+        return Err(error(
+            ProjectErrorCode::RevisionConflict,
+            "cursor expired; query this asset again without a cursor",
+        ));
+    }
+    if offset > total {
+        return Err(invalid("cursor offset out of range"));
+    }
+    if let Some(p) = projection {
+        let view = projected::projected_view(metadata, schema.clone(), query.scope.clone(), p)?;
+        return Ok(Some(DomainQueryResult::Projected(
+            projected::projected_rows(
+                view,
+                &schema,
+                snapshot.nodes.into_iter(),
+                total,
+                binding,
+                offset,
+                limit,
+            )?,
+        )));
+    }
+    full_page(
+        project,
+        asset,
+        revision,
+        copy.revision,
+        copy.dirty,
+        read_only,
+        schema,
+        snapshot,
+        query.scope.as_ref(),
+        binding,
+        offset,
+        total,
+    )
+    .map(Some)
+}
+
+/// Common canonical scope/kind filter for byte and typed snapshot providers.
+pub fn filter_domain_snapshot(
+    snapshot: &mut SemanticSnapshot,
+    query: &SemanticQuery,
+) -> Result<(), ProjectCommandError> {
+    snapshot.canonicalize();
+    let scope = query.scope.as_ref();
+    if scope.is_some_and(|scope| !snapshot.nodes.iter().any(|node| &node.reference == scope)) {
+        return Err(error(
+            ProjectErrorCode::InvalidTarget,
+            "query scope is not in this document",
+        ));
+    }
+    let mut included: BTreeSet<_> = scope.into_iter().cloned().collect();
+    if query.include_descendants && scope.is_some() {
+        // Iterative adjacency walk, bounded by the complete projection.
+        let mut children = std::collections::BTreeMap::<SemanticRef, Vec<SemanticRef>>::new();
+        for node in &snapshot.nodes {
+            for relation in &node.relations {
+                if relation.kind.as_str() == "semantic.contained_by" {
+                    children
+                        .entry(relation.target.clone())
+                        .or_default()
+                        .push(node.reference.clone());
+                }
+            }
+        }
+        let mut pending: Vec<_> = included.iter().cloned().collect();
+        while let Some(parent) = pending.pop() {
+            if let Some(children) = children.get(&parent) {
+                for child in children {
+                    if included.insert(child.clone()) {
+                        pending.push(child.clone());
+                    }
+                }
+            }
+        }
+    }
+    snapshot.nodes.retain(|node| {
+        (scope.is_none() || included.contains(&node.reference))
+            && (query.kinds.is_empty() || query.kinds.contains(&node.kind))
+    });
+    Ok(())
+}

@@ -32,10 +32,44 @@ fn invalid_source(message: &str) -> DefinitionError {
     DefinitionError::InvalidDeclaration(message.into())
 }
 
+/// Exact owner of a signature source. An import edit rebuilds only the
+/// compiler's type/import publication metadata; graph bodies stay in Working.
+#[derive(Clone)]
+pub(super) struct SignatureSource {
+    base: Arc<Base>,
+    projection: Option<Arc<BlueprintDefinition>>,
+}
+impl SignatureSource {
+    pub(super) fn baseline(base: Arc<Base>) -> Self {
+        Self {
+            base,
+            projection: None,
+        }
+    }
+    pub(super) fn published(base: Arc<Base>, projection: Arc<BlueprintDefinition>) -> Self {
+        Self {
+            base,
+            projection: Some(projection),
+        }
+    }
+    pub(super) fn definition(&self) -> &BlueprintDefinition {
+        self.projection
+            .as_deref()
+            .unwrap_or_else(|| self.base.document.definition())
+    }
+    fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.base, &other.base)
+            && match (&self.projection, &other.projection) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
 /// 保留实际目录与其完整配置身份，以及已验证的 Definition→Host PinType 解析结果。
 /// constructor 仅用于原 compiler 已预付 exact-source 验证之后的内部交接。
 pub(super) struct ResolvedHostSignatures {
-    base: Arc<Base>,
+    base: SignatureSource,
     pub(super) catalog_namespace: String,
     pub(super) catalog_generation: u64,
     pub(super) catalog_schema: u32,
@@ -47,6 +81,21 @@ pub(super) struct ResolvedHostSignatures {
 impl ResolvedHostSignatures {
     pub(super) fn from_prepared_catalog(
         base: Arc<Base>,
+        identity: blueprint::host_catalog::HostCatalogIdentity<'_>,
+        catalog: Arc<[blueprint::HostOperationSpec]>,
+        signatures: Vec<HostSignature>,
+        reserve: &mut Reserve<'_>,
+    ) -> Result<Arc<Self>, ProjectCommandError> {
+        Self::from_source(
+            SignatureSource::baseline(base),
+            identity,
+            catalog,
+            signatures,
+            reserve,
+        )
+    }
+    pub(super) fn from_source(
+        base: SignatureSource,
         identity: blueprint::host_catalog::HostCatalogIdentity<'_>,
         catalog: Arc<[blueprint::HostOperationSpec]>,
         signatures: Vec<HostSignature>,
@@ -189,12 +238,12 @@ enum SourceLocator {
     },
 }
 struct DefinitionSourceOwner {
-    base: Arc<Base>,
+    base: SignatureSource,
     source: SourceLocator,
 }
 impl SignatureSliceOwner for DefinitionSourceOwner {
     fn source(&self) -> SignatureSlice<'_> {
-        let definition = self.base.document.definition();
+        let definition = self.base.definition();
         match self.source {
             SourceLocator::Ports(location) => SignatureSlice::Ports(location.get(definition)),
             SourceLocator::Callable {
@@ -218,7 +267,7 @@ impl SignatureSliceOwner for DefinitionSourceOwner {
                 SignatureSlice::Fields(fields)
             }
             SourceLocator::Static { declaration } => SignatureSlice::Pins(
-                self.base.registry.definitions()[declaration]
+                self.base.base.registry.definitions()[declaration]
                     .template
                     .pins(),
             ),
@@ -250,16 +299,17 @@ struct EntryLocator {
 /// contracts from their existing immutable event source. This is a temporary
 /// lookup view, not another signature cache or declaration authority.
 pub(super) struct CurrentEntryLookup<'a> {
+    inline: Option<&'a Working>,
     cache: &'a SignatureMetrics,
     graph: GraphId,
-    node: NodeId,
+    node: Option<NodeId>,
     first: Option<&'a [blueprint_definition::PortDeclaration]>,
     proof: EntrySignatureContract,
     current_membership: bool,
 }
 
 pub(super) struct SignatureMetrics {
-    base: Arc<Base>,
+    base: SignatureSource,
     hosts: Arc<ResolvedHostSignatures>,
     interfaces: BTreeMap<blueprint_definition::ExportId, usize>,
     locals: BTreeMap<(GraphId, blueprint_definition::LocalVariableId), (usize, usize)>,
@@ -287,6 +337,69 @@ pub(super) struct SignatureMetrics {
     sort_metadata_nodes: u64,
     library_creation: Option<node_budget::LibraryCreationMetrics>,
     library_source_native: u64,
+}
+impl<'a> CurrentEntryLookup<'a> {
+    pub(super) fn prospective(w: &'a Working, graph: GraphId) -> Result<Self, ProjectCommandError> {
+        if !w
+            .headers
+            .as_ref()
+            .is_some_and(|h| h.graphs.get(&graph).is_some())
+        {
+            return Err(invalid("prospective graph absent"));
+        }
+        Ok(Self {
+            inline: Some(w),
+            cache: w
+                .signature_metrics
+                .as_ref()
+                .ok_or_else(|| invalid("prospective signature sources absent"))?,
+            graph,
+            node: None,
+            first: None,
+            proof: EntrySignatureContract::check(std::iter::empty()),
+            current_membership: true,
+        })
+    }
+    pub(super) fn from_inline(
+        w: &'a Working,
+        graph: GraphId,
+        id: NodeId,
+        template: NodeTemplate,
+    ) -> Result<Self, ProjectCommandError> {
+        let source = w
+            .headers
+            .as_ref()
+            .ok_or_else(|| invalid("current Definition signature source absent"))?;
+        let cache = w
+            .signature_metrics
+            .as_ref()
+            .ok_or_else(|| invalid("current frozen type source absent"))?;
+        let mut first = None;
+        if template == NodeTemplate::BeginPlay {
+            w.current_members
+                .visit_entry_event_sources(graph, id, |event| {
+                    let actual = source
+                        .signatures
+                        .event(w, event.id)
+                        .ok_or_else(|| invalid("event signature source missing"))?;
+                    let ports = actual.parameters.as_slice();
+                    if first.is_some_and(|p| p != ports) {
+                        return Err(invalid("conflicting entry parameter contracts"));
+                    }
+                    first.get_or_insert(ports);
+                    Ok(())
+                })?;
+        }
+        Ok(Self {
+            inline: Some(w),
+            cache,
+            graph,
+            node: Some(id),
+            first,
+            proof: EntrySignatureContract::check(first.into_iter()),
+            current_membership: true,
+        })
+    }
 }
 impl SignatureMetrics {
     /// Current-root source visitor. It walks borrowed declarations once and
@@ -334,9 +447,10 @@ impl SignatureMetrics {
             .resolve(first)
             .map_err(|e| super::invalid(e.to_string()))?;
         Ok(CurrentEntryLookup {
+            inline: None,
             cache: self,
             graph,
-            node,
+            node: Some(node),
             first,
             proof,
             current_membership: true,
@@ -368,9 +482,10 @@ impl SignatureMetrics {
         let proof = EntrySignatureContract::check(events.map(parameters));
         proof.resolve(first)?;
         Ok(CurrentEntryLookup {
+            inline: None,
             cache: self,
             graph,
-            node,
+            node: Some(node),
             first,
             proof,
             current_membership: false,
@@ -403,9 +518,10 @@ impl SignatureMetrics {
         let proof = EntrySignatureContract::check(events.filter_map(parameter));
         proof.resolve(first)?;
         Ok(CurrentEntryLookup {
+            inline: None,
             cache: self,
             graph,
-            node,
+            node: Some(node),
             first,
             proof,
             current_membership: false,
@@ -418,7 +534,14 @@ impl SignatureMetrics {
         hosts: Arc<ResolvedHostSignatures>,
         reserve: &mut Reserve<'_>,
     ) -> Result<Arc<Self>, ProjectCommandError> {
-        if !Arc::ptr_eq(&base, &hosts.base) {
+        Self::cold_from_source(SignatureSource::baseline(base), hosts, reserve)
+    }
+    pub(super) fn cold_from_source(
+        base: SignatureSource,
+        hosts: Arc<ResolvedHostSignatures>,
+        reserve: &mut Reserve<'_>,
+    ) -> Result<Arc<Self>, ProjectCommandError> {
+        if !base.same(&hosts.base) {
             return Err(super::invalid(
                 "Host signature lease belongs to another author source",
             ));
@@ -454,7 +577,7 @@ impl SignatureMetrics {
             library_creation: None,
             library_source_native: 0,
         };
-        let definition = result.base.document.definition();
+        let definition = result.base.definition();
         reserve(SignatureCacheCharge {
             source_visits: definition.graphs.len()
                 + definition.events.len()
@@ -498,12 +621,11 @@ impl SignatureMetrics {
         }
         result.sort_metadata_nodes = metadata as u64;
         result.build(reserve)?;
-        let selection =
-            selection_source_upper(result.base.document.definition(), &result.hosts.catalog);
+        let selection = selection_source_upper(result.base.definition(), &result.hosts.catalog);
         result.selection_native = selection.0?;
         result.selection_work = selection.1?;
         result.library_source_native =
-            node_budget::native(&result.base.document.definition().library_imports, true)?;
+            node_budget::native(&result.base.definition().library_imports, true)?;
         Ok(Arc::new(result))
     }
     /// Actual immutable index cardinalities and source text widths; no library
@@ -578,7 +700,7 @@ impl SignatureMetrics {
         size_of::<Self>() + size_of::<ResolvedHostSignatures>() + 4 * size_of::<usize>()
     }
     pub(super) fn matches_base(&self, base: &Arc<Base>) -> bool {
-        Arc::ptr_eq(&self.base, base)
+        Arc::ptr_eq(&self.base.base, base)
     }
     pub(super) fn recipe<'a>(
         &'a self,
@@ -618,7 +740,7 @@ impl SignatureMetrics {
             .ok_or_else(|| {
                 DefinitionError::InvalidDeclaration("library shape exact source missing".into())
             })?;
-        let import = &self.base.document.definition().library_imports[*i];
+        let import = &self.base.definition().library_imports[*i];
         let spec = &import.library.functions[*f];
         let exact = &import.callables[exact.ok_or_else(|| {
             DefinitionError::InvalidDeclaration("library exact reference missing".into())
@@ -659,27 +781,29 @@ impl SignatureMetrics {
         &self,
         recipe: &SignatureRecipe<'_>,
     ) -> Result<SignatureShape, DefinitionError> {
-        recipe.shape_upper(&|source: SignatureSlice<'_>| {
-            let key = source.key();
-            let upper = SignatureSliceKey {
-                len: usize::MAX,
-                ..key
-            };
-            self.sources
-                .get(&key)
-                .or_else(|| {
-                    self.sources
-                        .range(..=upper)
-                        .next_back()
-                        .and_then(|(_, proof)| proof.covers(source).then_some(proof))
-                })
-                .cloned()
-                .ok_or_else(|| {
-                    invalid_source(
-                        "signature source was not measured in the current immutable owner",
-                    )
-                })
-        })
+        recipe.shape_upper(&|source: SignatureSlice<'_>| self.measured_slice(source))
+    }
+    fn measured_slice(
+        &self,
+        source: SignatureSlice<'_>,
+    ) -> Result<SignatureSliceMeasure, DefinitionError> {
+        let key = source.key();
+        let upper = SignatureSliceKey {
+            len: usize::MAX,
+            ..key
+        };
+        self.sources
+            .get(&key)
+            .or_else(|| {
+                self.sources
+                    .range(..=upper)
+                    .next_back()
+                    .and_then(|(_, proof)| proof.covers(source).then_some(proof))
+            })
+            .cloned()
+            .ok_or_else(|| {
+                invalid_source("signature source was not measured in the current immutable owner")
+            })
     }
     fn source(
         &mut self,
@@ -741,11 +865,9 @@ impl SignatureMetrics {
             temporary_native: self.type_lookup_stage_native,
             ..Default::default()
         })?;
-        let resolved = self.base.document.definition().type_declaration(ty);
+        let resolved = self.base.definition().type_declaration(ty);
         let value = match resolved {
-            Ok(actual) if std::ptr::eq(actual, locator.get(self.base.document.definition())) => {
-                Ok(locator)
-            }
+            Ok(actual) if std::ptr::eq(actual, locator.get(self.base.definition())) => Ok(locator),
             Ok(_) => return Ok(()),
             Err(e) => Err(e),
         };
@@ -753,7 +875,7 @@ impl SignatureMetrics {
         let location = value.as_ref().ok().copied();
         self.types.insert(address, value);
         if let Some(location) = location {
-            let definition = self.base.document.definition();
+            let definition = self.base.definition();
             match &location.get(definition).body {
                 blueprint_definition::TypeDeclarationKind::Struct { fields } => {
                     for (index, field) in fields.iter().enumerate() {
@@ -781,7 +903,7 @@ impl SignatureMetrics {
     }
     fn build(&mut self, reserve: &mut Reserve<'_>) -> Result<(), ProjectCommandError> {
         let base = self.base.clone();
-        let definition = base.document.definition();
+        let definition = base.definition();
         reserve(SignatureCacheCharge {
             source_visits: definition.imports.len() + definition.library_imports.len(),
             ..Default::default()
@@ -814,10 +936,10 @@ impl SignatureMetrics {
             }
         }
         reserve(SignatureCacheCharge {
-            source_visits: base.registry.definitions().len(),
+            source_visits: base.base.registry.definitions().len(),
             ..Default::default()
         })?;
-        for declaration in 0..base.registry.definitions().len() {
+        for declaration in 0..base.base.registry.definitions().len() {
             self.source(SourceLocator::Static { declaration }, reserve)?;
         }
         let mut node_graphs = BTreeMap::new();
@@ -1229,16 +1351,16 @@ impl SignatureLookup for SignatureMetrics {
         node: NodeId,
     ) -> Result<Option<&[blueprint_definition::PortDeclaration]>, DefinitionError> {
         match self.entries.get(&(graph, node)) {
-            Some(entry) => entry.proof.resolve(entry.first.map(|index| {
-                self.base.document.definition().events[index]
-                    .parameters
-                    .as_slice()
-            })),
+            Some(entry) => entry.proof.resolve(
+                entry
+                    .first
+                    .map(|index| self.base.definition().events[index].parameters.as_slice()),
+            ),
             None => Ok(None),
         }
     }
     fn interface(&self, id: blueprint_definition::ExportId) -> Option<&InterfaceDeclaration> {
-        Some(&self.base.document.definition().interfaces[*self.interfaces.get(&id)?])
+        Some(&self.base.definition().interfaces[*self.interfaces.get(&id)?])
     }
     fn local(
         &self,
@@ -1246,16 +1368,16 @@ impl SignatureLookup for SignatureMetrics {
         id: blueprint_definition::LocalVariableId,
     ) -> Option<&blueprint_definition::LocalVariableDeclaration> {
         let (g, i) = self.locals.get(&(graph, id))?;
-        Some(&self.base.document.definition().graphs[*g].locals[*i])
+        Some(&self.base.definition().graphs[*g].locals[*i])
     }
     fn variable(&self, id: blueprint_definition::VariableId) -> Option<&VariableDeclaration> {
-        Some(&self.base.document.definition().variables[*self.variables.get(&id)?])
+        Some(&self.base.definition().variables[*self.variables.get(&id)?])
     }
     fn binding(
         &self,
         id: blueprint_definition::BindingId,
     ) -> Option<&blueprint_definition::BindingDeclaration> {
-        Some(&self.base.document.definition().bindings[*self.bindings.get(&id)?])
+        Some(&self.base.definition().bindings[*self.bindings.get(&id)?])
     }
     fn parameter(
         &self,
@@ -1263,19 +1385,19 @@ impl SignatureLookup for SignatureMetrics {
         id: blueprint_definition::PortId,
     ) -> Option<&blueprint_definition::PortDeclaration> {
         let (location, index) = self.parameters.get(&(graph, id))?;
-        Some(&location.get(self.base.document.definition())[*index])
+        Some(&location.get(self.base.definition())[*index])
     }
     fn event(
         &self,
         id: blueprint_definition::EventId,
     ) -> Option<&blueprint_definition::EventDeclaration> {
-        Some(&self.base.document.definition().events[*self.events.get(&id)?])
+        Some(&self.base.definition().events[*self.events.get(&id)?])
     }
     fn public_import(
         &self,
         id: blueprint_definition::ImportId,
     ) -> Option<&blueprint_definition::InterfaceImport> {
-        Some(&self.base.document.definition().imports[*self.imports.get(&id)?])
+        Some(&self.base.definition().imports[*self.imports.get(&id)?])
     }
     fn type_declaration(
         &self,
@@ -1288,7 +1410,7 @@ impl SignatureLookup for SignatureMetrics {
             .ok_or_else(|| invalid_source("nominal type missing from its exact source"))?
             .as_ref()
             .map_err(Clone::clone)?;
-        Ok(location.get(self.base.document.definition()))
+        Ok(location.get(self.base.definition()))
     }
     fn struct_field(
         &self,
@@ -1339,7 +1461,7 @@ impl SignatureLookup for SignatureMetrics {
             invalid_source("library function has no exact implementation reference")
         })?;
 
-        let import = &self.base.document.definition().library_imports[*i];
+        let import = &self.base.definition().library_imports[*i];
         Ok((import, &import.library.functions[*f], &import.callables[r]))
     }
 }
@@ -1349,7 +1471,7 @@ impl CurrentEntryLookup<'_> {
         self.cache.matches_base(base)
     }
     pub(super) fn belongs_to(&self, graph: GraphId, node: NodeId) -> bool {
-        self.graph == graph && self.node == node
+        self.graph == graph && self.node == Some(node)
     }
     pub(super) fn recipe<'a>(
         &'a self,
@@ -1373,7 +1495,26 @@ impl CurrentEntryLookup<'_> {
         graph: GraphId,
         node: SignatureNodeView<'_>,
     ) -> Result<SignatureShape, DefinitionError> {
-        self.cache.recipe_shape(&self.recipe(graph, node)?)
+        let recipe = self.recipe(graph, node)?;
+        self.measured_recipe(&recipe)
+    }
+    pub(super) fn measured_recipe(
+        &self,
+        recipe: &SignatureRecipe<'_>,
+    ) -> Result<SignatureShape, DefinitionError> {
+        recipe.shape_upper(&|source: SignatureSlice<'_>| {
+            self.inline
+                .and_then(|s| s.headers.as_ref())
+                .and_then(|h| h.signatures.proof(source))
+                .map(Ok)
+                .unwrap_or_else(|| {
+                    self.cache.measured_slice(source).or_else(|err| {
+                        self.inline
+                            .and_then(|w| w.library_epoch.as_ref())
+                            .map_or(Err(err), |epoch| epoch.baseline.measured_slice(source))
+                    })
+                })
+        })
     }
     /// Called only after the ordinary signature emission reservation. Entry
     /// membership can disappear on delete, but a restored parameterized node
@@ -1428,6 +1569,9 @@ impl SignatureLookup for CurrentEntryLookup<'_> {
         self.proof.resolve(self.first)
     }
     fn interface(&self, id: blueprint_definition::ExportId) -> Option<&InterfaceDeclaration> {
+        if let Some(w) = self.inline {
+            return w.headers.as_ref()?.signatures.interface(w, id);
+        }
         self.cache.interface(id)
     }
     fn local(
@@ -1435,15 +1579,33 @@ impl SignatureLookup for CurrentEntryLookup<'_> {
         graph: GraphId,
         id: blueprint_definition::LocalVariableId,
     ) -> Option<&blueprint_definition::LocalVariableDeclaration> {
+        if let Some(w) = self.inline {
+            let g = w.headers.as_ref()?.graphs.get(&graph)?;
+            return Some(g.locals.get(&id)?.read(g.source.map_or(&[][..], |i| {
+                w.base.document.definition().graphs[i].locals.as_slice()
+            })));
+        }
         self.cache.local(graph, id)
     }
     fn variable(&self, id: blueprint_definition::VariableId) -> Option<&VariableDeclaration> {
+        if let Some(w) = self.inline {
+            return w.variables.get(&id);
+        }
         self.cache.variable(id)
     }
     fn binding(
         &self,
         id: blueprint_definition::BindingId,
     ) -> Option<&blueprint_definition::BindingDeclaration> {
+        if let Some(w) = self.inline {
+            return Some(
+                w.headers
+                    .as_ref()?
+                    .bindings
+                    .get(&id)?
+                    .read(&w.base.document.definition().bindings),
+            );
+        }
         self.cache.binding(id)
     }
     fn parameter(
@@ -1451,6 +1613,9 @@ impl SignatureLookup for CurrentEntryLookup<'_> {
         graph: GraphId,
         id: blueprint_definition::PortId,
     ) -> Option<&blueprint_definition::PortDeclaration> {
+        if let Some(w) = self.inline {
+            return w.headers.as_ref()?.signatures.parameter(w, graph, id);
+        }
         if graph == self.graph
             && let Some(port) = self
                 .first
@@ -1473,6 +1638,9 @@ impl SignatureLookup for CurrentEntryLookup<'_> {
         &self,
         id: blueprint_definition::EventId,
     ) -> Option<&blueprint_definition::EventDeclaration> {
+        if let Some(w) = self.inline {
+            return w.headers.as_ref()?.signatures.event(w, id);
+        }
         self.cache.event(id)
     }
     fn public_import(
@@ -1586,7 +1754,7 @@ mod tests {
         assert_eq!(
             pins,
             blueprint_definition::node_pin_layout_recipe(
-                cache.base.document.definition(),
+                cache.base.definition(),
                 graph,
                 node.into(),
                 cache.hosts.as_ref()
@@ -2065,11 +2233,7 @@ fn selection_source_upper(
     // Static scalar/null/mode choices belong to this closed Inspector grammar;
     // 32KiB is its fixed envelope. Variable choices pay actual source names and
     // typed Reference/PinType object slots, including sparse first BTree nodes.
-    let tree = (11
-        * (size_of::<cell_semantics::SemanticName>() + size_of::<cell_semantics::SemanticValue>())
-        + 12 * size_of::<usize>()
-        + 256) as u64;
-    let one = tree * 3 + 8 * size_of::<cell_semantics::SemanticValue>() as u64 + 4096;
+    let one = choice_native_unit();
     let native = count
         .checked_mul(one)
         .and_then(|n| labels.checked_mul(4).and_then(|l| n.checked_add(l)))
@@ -2081,4 +2245,13 @@ fn selection_source_upper(
         .and_then(|n| n.checked_add(32768))
         .ok_or_else(error);
     (native, work)
+}
+
+/// Existing Inspector representation of one populated typed choice.
+pub(super) fn choice_native_unit() -> u64 {
+    let tree = (11
+        * (size_of::<cell_semantics::SemanticName>() + size_of::<cell_semantics::SemanticValue>())
+        + 12 * size_of::<usize>()
+        + 256) as u64;
+    tree * 3 + 8 * size_of::<cell_semantics::SemanticValue>() as u64 + 4096
 }

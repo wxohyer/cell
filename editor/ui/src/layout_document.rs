@@ -192,29 +192,30 @@ impl LayoutDocument {
         }
         self.validate_composition(registry)?;
         self.runtime_tree().validate(registry, budget)?;
+        self.validate_attachment()
+    }
+    pub(crate) fn validate_attachment(&self) -> Result<(), LayoutError> {
         if let Some(attachment) = &self.attachment {
-            blueprint_definition::validate_unresolved_attachment(attachment, Default::default())
-                .map_err(|e| error("attachment", e.to_string()))?;
-            if let Some(definition) = attachment.source.inline_definition() {
-                blueprint_editor::behavior::validate_behavior_parts(
-                    definition,
-                    &attachment.slot,
-                    &crate::behavior::UiBehaviorHost {
-                        asset: None,
-                        document: self,
-                    },
+            let host = crate::behavior::UiBehaviorHost {
+                asset: None,
+                document: self,
+            };
+            if attachment.inline_definition().is_some() {
+                blueprint_editor::attachment_authoring::validate_attachment_content(
+                    attachment, None, &host,
                 )
                 .map_err(|e| error("attachment", e.to_string()))?;
             } else {
+                blueprint_definition::validate_unresolved_attachment(
+                    attachment,
+                    Default::default(),
+                )
+                .map_err(|e| error("attachment", e.to_string()))?;
                 // Foreign symbols are validated against the exact authorized source by relations.
                 for target in attachment.slot.targets.values() {
                     use blueprint_editor::behavior::BehaviorHost;
-                    crate::behavior::UiBehaviorHost {
-                        asset: None,
-                        document: self,
-                    }
-                    .validate_local(target)
-                    .map_err(|e| error("attachment", e.to_string()))?;
+                    host.validate_local(target)
+                        .map_err(|e| error("attachment", e.to_string()))?;
                 }
             }
         }
@@ -747,6 +748,13 @@ impl LayoutDocument {
             .nodes
             .get(&parent)
             .ok_or_else(|| error("parent", "missing destination"))?;
+        Self::default_slot_for_node(node, registry)
+    }
+
+    pub(crate) fn default_slot_for_node(
+        node: &UiLayoutNode,
+        registry: &WidgetFactoryRegistry,
+    ) -> Result<StoredSlot, LayoutError> {
         match registry.layout_descriptor(&node.tag).map(|d| d.child_slot) {
             Some(SlotParentKind::Dock) => {
                 for region in [
@@ -860,7 +868,6 @@ impl LayoutDocument {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<Self, LayoutError> {
-        crate::owning_working::record_work(|s| s.full_decodes += 1);
         if bytes.len() > budget.max_bytes {
             return Err(error("codec", "input byte budget exceeded"));
         }
@@ -872,64 +879,77 @@ impl LayoutDocument {
 /// This is the shared Palette/discovery/creation contract; no factories are invoked.
 pub fn author_widget_tags(registry: &WidgetFactoryRegistry) -> Vec<String> {
     registry
-        .descriptors()
-        .into_iter()
-        .filter(|descriptor| {
-            if !registry.supports_authoring(&descriptor.tag) {
-                return false;
-            }
-            let Some(layout) = registry.layout_descriptor(&descriptor.tag) else {
-                return false;
-            };
-            if layout.capability != WidgetLayoutCapability::Slot
-                || (layout.child_topology != LayoutChildTopology::Widgets
-                    && layout.child_slot != SlotParentKind::Dock)
-                || layout.participation != Some(eui::LayoutParticipation::Flow)
-            {
-                return false;
-            }
-            match descriptor.child_policy {
-                WidgetChildPolicy::None => layout.child_slot == SlotParentKind::None,
-                WidgetChildPolicy::Single | WidgetChildPolicy::OptionalSingle => {
-                    layout.child_slot == SlotParentKind::None
-                }
-                WidgetChildPolicy::Multiple => default_slot(registry, &descriptor.tag).is_ok(),
-                WidgetChildPolicy::KeyedMultiple => layout.child_slot == SlotParentKind::Dock,
-            }
-        })
-        .map(|descriptor| descriptor.tag)
+        .iter_descriptors()
+        .filter(|descriptor| palette_descriptor(registry, descriptor))
+        .map(|d| d.tag.clone())
         .collect()
+}
+fn palette_descriptor(
+    registry: &WidgetFactoryRegistry,
+    descriptor: &eui::WidgetDescriptor,
+) -> bool {
+    if !registry.supports_authoring(&descriptor.tag) {
+        return false;
+    }
+    let Some(layout) = registry.layout_descriptor(&descriptor.tag) else {
+        return false;
+    };
+    if layout.capability != WidgetLayoutCapability::Slot
+        || (layout.child_topology != LayoutChildTopology::Widgets
+            && layout.child_slot != SlotParentKind::Dock)
+        || layout.participation != Some(eui::LayoutParticipation::Flow)
+    {
+        return false;
+    }
+    match descriptor.child_policy {
+        WidgetChildPolicy::None => layout.child_slot == SlotParentKind::None,
+        WidgetChildPolicy::Single | WidgetChildPolicy::OptionalSingle => {
+            layout.child_slot == SlotParentKind::None
+        }
+        WidgetChildPolicy::Multiple => default_slot(registry, &descriptor.tag).is_ok(),
+        WidgetChildPolicy::KeyedMultiple => layout.child_slot == SlotParentKind::Dock,
+    }
 }
 
 /// Accept canonical tags and author-command case/underscore shorthands, including Panel.
 pub fn author_widget_tag(registry: &WidgetFactoryRegistry, value: &str) -> Option<String> {
-    let normalized = value.replace('_', "").to_ascii_lowercase();
-    let normalized = if normalized == "panel" {
-        "anchorpanel"
-    } else {
-        &normalized
+    author_widget_tag_ref(registry, value).map(str::to_owned)
+}
+pub(crate) fn author_widget_tag_ref<'a>(
+    registry: &'a WidgetFactoryRegistry,
+    value: &str,
+) -> Option<&'a str> {
+    let chars = || {
+        value
+            .bytes()
+            .filter(|b| *b != b'_')
+            .map(|b| b.to_ascii_lowercase())
     };
-    author_widget_tags(registry)
-        .into_iter()
-        .find(|tag| tag.to_ascii_lowercase() == normalized)
+    let panel = chars().eq(b"panel".iter().copied());
+    registry
+        .iter_descriptors()
+        .find(|d| {
+            let matched = if panel {
+                d.tag == "AnchorPanel"
+            } else {
+                chars().eq(d.tag.bytes().map(|b| b.to_ascii_lowercase()))
+            };
+            matched && palette_descriptor(registry, d)
+        })
+        .map(|d| d.tag.as_str())
 }
 
 /// Discover canonical names and author-command shorthands from one tag list.
 pub fn author_widget_kind_values(registry: &WidgetFactoryRegistry) -> Vec<String> {
     let mut values = BTreeSet::new();
     for tag in author_widget_tags(registry) {
-        let snake: String = tag
-            .chars()
-            .enumerate()
-            .flat_map(|(index, ch)| {
-                let mut part = String::new();
-                if index > 0 && ch.is_ascii_uppercase() {
-                    part.push('_');
-                }
-                part.push(ch.to_ascii_lowercase());
-                part.chars().collect::<Vec<_>>()
-            })
-            .collect();
+        let mut snake = String::with_capacity(tag.len() * 2);
+        for (i, ch) in tag.chars().enumerate() {
+            if i > 0 && ch.is_ascii_uppercase() {
+                snake.push('_')
+            }
+            snake.push(ch.to_ascii_lowercase());
+        }
         values.insert(snake);
         values.insert(tag.to_ascii_lowercase());
         values.insert(tag);
@@ -1048,6 +1068,45 @@ mod tests {
             .unwrap();
         (document, registry, group, leaf)
     }
+    #[test]
+    fn inline_attachment_validation_checks_slot_membership_and_real_widget_targets() {
+        use blueprint_definition::{BehaviorAttachment, BindingDeclaration, BindingKind};
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let (mut document, _, _, leaf) = fixture();
+        let mut ids = SequenceIdGenerator::new(49_850_000);
+        let slot = ids.generate();
+        let id = ids.generate();
+        let mut behavior = blueprint_editor::behavior::fresh_author_behavior();
+        behavior.definition.bindings.push(BindingDeclaration {
+            id,
+            name: "Control".into(),
+            kind: BindingKind::LocalTarget,
+        });
+        behavior
+            .slot
+            .targets
+            .insert(id, crate::behavior::UiBehaviorTarget::Widget { node: leaf });
+        document.attachment = Some(BehaviorAttachment::from_inline(slot, behavior));
+        document.validate_attachment().unwrap();
+
+        let attachment = document.attachment.as_mut().unwrap();
+        attachment.slot.targets.insert(
+            id,
+            crate::behavior::UiBehaviorTarget::Widget {
+                node: ids.generate(),
+            },
+        );
+        assert!(document.validate_attachment().is_err());
+
+        let attachment = document.attachment.as_mut().unwrap();
+        attachment.slot.targets.clear();
+        attachment.slot.targets.insert(
+            ids.generate(),
+            crate::behavior::UiBehaviorTarget::Widget { node: leaf },
+        );
+        assert!(document.validate_attachment().is_err());
+    }
+
     #[test]
     fn current_codec_roundtrip_has_only_ordered_edge_layout() {
         let (document, registry, _, _) = fixture();

@@ -20,6 +20,9 @@ mod image_record;
 mod ready_audit;
 #[path = "load_saved_baseline.rs"]
 mod saved_baseline;
+#[path = "load_saved_entrypoint.rs"]
+mod saved_entrypoint;
+pub(crate) use saved_entrypoint::CleanSavedEntrypointSource;
 #[path = "load_state.rs"]
 mod state_validation;
 use state_validation::{
@@ -72,7 +75,10 @@ mod image_inventory_tests;
 mod results_delta;
 #[path = "load_save.rs"]
 mod save;
-use crate::{ProjectDocumentBytes, ProjectDomainAdapter, ProjectResourceState};
+use crate::{
+    ProjectDocumentBytes, ProjectDomainAdapter, ProjectDomainFullImageOpenKind,
+    ProjectDomainFullImageOpening, ProjectResourceState,
+};
 use cell_storage::AsyncStorage;
 use db::{AssetId, BlobId};
 use std::{
@@ -165,6 +171,13 @@ struct Images<'a, S> {
     // Lazily prepaid, process-local scope; never borrowed from a prior state.
     transition_scope: Option<Arc<transition_reuse::TransitionScope>>,
 }
+
+enum EntryDeltaProof<'a> {
+    Local(&'a transition_reuse::VerifiedDeltaTransition),
+    Frozen(&'a transition_reuse::VerifiedDeltaTransition),
+    Checkpoint(&'a transition_reuse::VerifiedDeltaTransition),
+}
+
 impl<S: AsyncStorage> Images<'_, S> {
     fn cold_index(&self) -> Result<&Index> {
         require(
@@ -196,19 +209,21 @@ impl<S: AsyncStorage> Images<'_, S> {
             .ok_or_else(|| invalid("missing image index entry"))
     }
     #[allow(clippy::too_many_arguments)]
-    fn entry_transition_reusable(
-        &self,
+    fn entry_transition_proof<'a>(
+        &'a self,
         adapter: &Arc<dyn ProjectDomainAdapter>,
         before: &ResolvedImage,
-        after: &ResolvedImage,
+        after: &'a ResolvedImage,
         owner: AssetId,
         before_revision: u64,
         after_revision: u64,
         codec: &CodecIdentity,
         delta: &ObjectRef,
+        payload: &serde_json::Value,
+        frozen_forward_cause: bool,
         b: &mut Budget,
-    ) -> Result<bool> {
-        if transition_reuse::reusable(
+    ) -> Result<Option<EntryDeltaProof<'a>>> {
+        if let Some(proof) = transition_reuse::exact_local_proof(
             self.transition_scope.as_ref(),
             self.warm_images.is_none(),
             adapter,
@@ -219,24 +234,44 @@ impl<S: AsyncStorage> Images<'_, S> {
             after_revision,
             codec,
             delta,
+            payload,
             b,
         )? {
-            return Ok(true);
+            return Ok(Some(EntryDeltaProof::Local(proof)));
         }
         let Some(reuse) = &self.entry_reuse else {
-            return Ok(false);
+            return Ok(None);
         };
-        reuse.reusable_checkpoint_delta(
-            adapter,
-            before,
-            after,
-            owner,
-            before_revision,
-            after_revision,
-            codec,
-            delta,
-            b,
-        )
+        if frozen_forward_cause
+            && let Some(proof) = reuse.frozen_delta_proof(
+                adapter,
+                before,
+                after,
+                owner,
+                before_revision,
+                after_revision,
+                codec,
+                delta,
+                payload,
+                b,
+            )?
+        {
+            return Ok(Some(EntryDeltaProof::Frozen(proof)));
+        }
+        Ok(reuse
+            .checkpoint_delta_proof(
+                adapter,
+                before,
+                after,
+                owner,
+                before_revision,
+                after_revision,
+                codec,
+                delta,
+                payload,
+                b,
+            )?
+            .map(EntryDeltaProof::Checkpoint))
     }
 
     async fn verify_declared_image(
@@ -411,24 +446,59 @@ impl<S: AsyncStorage> Images<'_, S> {
             "exact historical representation identity",
         )?;
         let adapter = runtime::adapter(self.state, owner, self.domains)?;
-        let maximum = adapter
+        let profile = adapter
             .persistence_descriptor()
-            .ok_or_else(|| invalid("exact image domain missing"))?
-            .max_body_bytes;
-        let body = match &record.representation {
+            .ok_or_else(|| invalid("exact image domain missing"))?;
+        let (body, verified_canonical) = match &record.representation {
             Representation::Full {
                 body,
                 semantic_digest,
             } => {
-                require(body.length <= maximum, "exact Full body bound")?;
+                require(
+                    body.length <= profile.max_body_bytes,
+                    "exact Full body bound",
+                )?;
                 b.resident(body.length)?;
                 let bytes =
                     codec::read_raw(self.storage, body, self.project, Role::RawBody, b).await?;
-                crate::domain_preparation::with_open_budget(
+                let kind = ProjectDomainFullImageOpenKind::Exact;
+                crate::domain_preparation::with_full_image_open_budget(
                     adapter.as_ref(),
                     owner,
                     bytes,
+                    kind,
+                    profile,
                     b,
+                    |b, bytes, opened| {
+                        let references = opened.working_state.referenced_assets();
+                        crate::history::reference_dependencies::validate_known(
+                            &self.state.catalog,
+                            references,
+                            b,
+                        )?;
+                        let current_root = current
+                            .body
+                            .working_state()
+                            .ok_or_else(|| invalid("exact Full current root missing"))?;
+                        let compare = (references.len() as u64)
+                            .checked_mul(512)
+                            .ok_or_else(|| budget("exact Full reference comparison"))?;
+                        b.work(compare)?;
+                        require(
+                            references == current_root.referenced_assets(),
+                            "exact Full current root references differ",
+                        )?;
+                        let (opened_body, canonical) = finish_combined_full_image(
+                            adapter.as_ref(),
+                            &record.codec,
+                            *semantic_digest,
+                            kind,
+                            bytes,
+                            opened,
+                            b,
+                        )?;
+                        Ok((opened_body, Some(canonical)))
+                    },
                     |b, bytes, bounded| {
                         adapter.validate_document(&bytes)?;
                         if !bounded {
@@ -466,7 +536,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                             BlobId::for_bytes(&canonical) == *semantic_digest,
                             "exact Full semantic digest",
                         )?;
-                        Ok((value, metrics))
+                        Ok(((value, None), metrics))
                     },
                 )?
             }
@@ -507,10 +577,16 @@ impl<S: AsyncStorage> Images<'_, S> {
                         && next.referenced_assets() == root.referenced_assets(),
                     "exact historical delta topology",
                 )?;
-                ProjectDocumentBytes::from_working_state(next)
+                (ProjectDocumentBytes::from_working_state(next), None)
             }
         };
-        let old = self.canonical_bytes(owner, &body, b).await?;
+        let old = match verified_canonical {
+            Some(canonical) => {
+                b.work(canonical.len() as u64)?;
+                canonical
+            }
+            None => self.canonical_bytes(owner, &body, b).await?,
+        };
         let now = self.canonical_bytes(owner, &current.body, b).await?;
         require(
             old == now,
@@ -1038,37 +1114,53 @@ impl<S: AsyncStorage> Images<'_, S> {
                     // 只共享紧容量原文；额外容量的输入继续沿原拥有式路径。
                     // 新 Arc 和完整 Body 壳在原作业中先付费，不借释放旧副本退费。
                     reserve_shared_baseline(&bytes, b)?;
-                    let (body_value, canonical_len) = crate::domain_preparation::with_open_budget(
-                        adapter.as_ref(),
-                        owner,
-                        bytes,
-                        b,
-                        |b, bytes, _bounded| {
-                            adapter.validate_document(&bytes)?;
-                            b.work(bytes.len() as u64)?;
-                            let canonical = adapter.canonical_image_bytes(owner, &bytes)?;
-                            require(
-                                canonical.len() as u64 <= limits.max_body_bytes,
-                                "canonical body budget",
-                            )?;
-                            b.work(canonical.len() as u64)?;
-                            require(
-                                BlobId::for_bytes(&canonical) == *semantic_digest,
-                                "full semantic image digest",
-                            )?;
-                            let canonical_len = canonical.len() as u64;
-                            // 完整 canonical 校验已经结束，先释放临时正文再分配 typed root。
-                            // 原 Work／Stage／Resident 收费保留，不能把释放当作预算返还。
-                            drop(canonical);
-                            let (body, metrics) = open_verified_baseline(
-                                adapter.as_ref(),
-                                owner,
-                                bytes,
-                                &image.codec.working_schema,
-                            )?;
-                            Ok(((body, canonical_len), metrics))
-                        },
-                    )?;
+                    let kind = ProjectDomainFullImageOpenKind::Current;
+                    let (body_value, canonical_len) =
+                        crate::domain_preparation::with_full_image_open_budget(
+                            adapter.as_ref(),
+                            owner,
+                            bytes,
+                            kind,
+                            limits,
+                            b,
+                            |b, bytes, opened| {
+                                let (body, canonical) = finish_combined_full_image(
+                                    adapter.as_ref(),
+                                    &image.codec,
+                                    *semantic_digest,
+                                    kind,
+                                    bytes,
+                                    opened,
+                                    b,
+                                )?;
+                                Ok((body, canonical.len() as u64))
+                            },
+                            |b, bytes, _bounded| {
+                                adapter.validate_document(&bytes)?;
+                                b.work(bytes.len() as u64)?;
+                                let canonical = adapter.canonical_image_bytes(owner, &bytes)?;
+                                require(
+                                    canonical.len() as u64 <= limits.max_body_bytes,
+                                    "canonical body budget",
+                                )?;
+                                b.work(canonical.len() as u64)?;
+                                require(
+                                    BlobId::for_bytes(&canonical) == *semantic_digest,
+                                    "full semantic image digest",
+                                )?;
+                                let canonical_len = canonical.len() as u64;
+                                // 完整 canonical 校验已经结束，先释放临时正文再分配 typed root。
+                                // 原 Work／Stage／Resident 收费保留，不能把释放当作预算返还。
+                                drop(canonical);
+                                let (body, metrics) = open_verified_baseline(
+                                    adapter.as_ref(),
+                                    owner,
+                                    bytes,
+                                    &image.codec.working_schema,
+                                )?;
+                                Ok(((body, canonical_len), metrics))
+                            },
+                        )?;
                     let opened_by = if self.index.is_some() && self.warm_images.is_none() {
                         let metadata =
                             (std::mem::size_of::<Arc<dyn ProjectDomainAdapter>>() + 32) as u64;
@@ -1131,6 +1223,15 @@ impl<S: AsyncStorage> Images<'_, S> {
                 .body
                 .working_state()
                 .ok_or_else(|| invalid("image base reducer"))?;
+            let cause_rules = if self.warm_images.is_none()
+                && !*reverse
+                && adapter.supports_same_job_delta_transition_reuse()
+                && reducer.requires_transition_budget_for(&value)
+            {
+                transition_reuse::sample_cause_rules(adapter.as_ref(), b)?
+            } else {
+                None
+            };
             let next = crate::domain_preparation::transition_budget::transition_with_budget_and_validation(
                 reducer.as_ref(),
                 &value,
@@ -1151,11 +1252,13 @@ impl<S: AsyncStorage> Images<'_, S> {
                 &image,
                 reducer,
                 &next,
+                &value,
+                cause_rules,
                 b,
             )?;
             // No full-byte encoding for each delta. The actual deterministic
             // reducer's exact-old-value checks derive this endpoint from its
-            // verified base; entry validation below independently re-prepares
+            // verified base; entry validation below independently verifies
             // the original action and checks its entire paired semantic Diff.
             self.resolved.insert(
                 id,
@@ -1185,6 +1288,53 @@ fn reserve_shared_baseline(bytes: &Vec<u8>, b: &mut Budget) -> Result<()> {
         b.resident(metadata)?;
     }
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_combined_full_image(
+    adapter: &dyn ProjectDomainAdapter,
+    codec: &CodecIdentity,
+    semantic_digest: BlobId,
+    kind: ProjectDomainFullImageOpenKind,
+    bytes: Vec<u8>,
+    opened: ProjectDomainFullImageOpening,
+    b: &mut Budget,
+) -> Result<(ProjectDocumentBytes, Vec<u8>)> {
+    let descriptor = [&codec.domain, &codec.canonical_codec, &codec.working_schema]
+        .into_iter()
+        .try_fold(
+            std::mem::size_of::<CodecIdentity>() as u64 + 128,
+            |total, text| {
+                (text.len() as u64)
+                    .checked_mul(2)
+                    .and_then(|len| total.checked_add(len))
+            },
+        )
+        .ok_or_else(|| budget("combined Full codec metadata"))?;
+    b.work(descriptor)?;
+    b.stage(descriptor)?;
+    descriptor_matches(&runtime::descriptor(adapter)?, codec)?;
+    let ProjectDomainFullImageOpening {
+        working_state,
+        canonical,
+    } = opened;
+    b.work(canonical.len() as u64)?;
+    require(
+        BlobId::for_bytes(&canonical) == semantic_digest,
+        "combined Full semantic image digest",
+    )?;
+    // Current with a tight buffer already reserved this baseline shell before
+    // admission. Exact and loose buffers have no earlier shell reservation.
+    if kind == ProjectDomainFullImageOpenKind::Exact || bytes.len() != bytes.capacity() {
+        let shell = ProjectDocumentBytes::shared_baseline_allocation_upper();
+        b.work(shell)?;
+        b.stage(shell)?;
+        b.resident(shell)?;
+    }
+    Ok((
+        ProjectDocumentBytes::with_baseline(working_state, bytes),
+        canonical,
+    ))
 }
 
 /// 调用方已完成原文、完整 canonical digest 与 opening 准入；此处仅决定字节所有权。
@@ -1235,10 +1385,16 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     related_images: &[IndexMembership],
     warm_images: Box<super::warm_image_lookup::WarmImageLookup>,
     capture: Option<crate::history::reference_domain_resource::ResourcePinsRequest>,
+    clean_saved: Option<(
+        &CleanSavedEntrypointSource,
+        &crate::ProjectWorkingCopy,
+        &VerifiedResourceSource,
+    )>,
     b: &mut Budget,
 ) -> Result<(
     ObjectBatch,
     Option<crate::history::reference_domain_resource::VerifiedResourcePins>,
+    bool,
 )> {
     codec::expected_reference(project, Role::Catalog, catalog, &header.catalog, b)
         .map_err(|error| exact_context(error, "cold load.rs original L520: "))?;
@@ -1289,7 +1445,25 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     )
     .await?;
     let mut verified_pins = None;
+    let mut reused_saved = false;
     for (id, (reference, image)) in related {
+        if let Some((proof, copy, tables)) = clean_saved
+            && proof.qualifies(source, copy, tables, &reference, &image)
+        {
+            let adapter = runtime::adapter(&context, image.owner, domains)?;
+            boxed_cold_state_future(b, |b| proof.refresh(storage, adapter, &context, copy, b))?
+                .await?;
+            let facts = (3
+                * (std::mem::size_of::<history_ledger::Key>()
+                    + std::mem::size_of::<history_ledger::Fact>())
+                + 1024) as u64;
+            b.work(facts)?;
+            b.stage(facts)?;
+            b.resident(facts)?;
+            images.ledger.ledger_image(&reference, &image);
+            reused_saved = true;
+            continue;
+        }
         let found = images.get_exact(&reference, id, image.owner, b).await?;
         if let Some(capture) = images
             .pin_capture
@@ -1344,7 +1518,10 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     images
         .hydrate_archive(&header.selected_archive, layer.as_ref(), b)
         .await?;
-    Ok((images.ledger, verified_pins))
+    if let Some((proof, _, _)) = clean_saved.filter(|_| reused_saved) {
+        proof.recheck_head(storage, b).await?;
+    }
+    Ok((images.ledger, verified_pins, reused_saved))
 }
 
 pub(crate) struct Loaded {
@@ -1480,11 +1657,12 @@ impl<S: AsyncStorage> Images<'_, S> {
                         .ok_or_else(|| invalid("Absent domain needs complete original source"))?;
                     let pending = ObjectBatch::default();
                     let tables = boxed_cold_state_future(b, |b| {
-                        save_witness::verify_resource_source(
+                        save_witness::verify_resource_source_with_catalogs(
                             self.storage,
                             &pending,
                             self.project,
                             source,
+                            self.catalogs.as_mut(),
                             b,
                         )
                     })?
@@ -1505,23 +1683,106 @@ impl<S: AsyncStorage> Images<'_, S> {
                         self.hydrate_archive(&source.header.archive, tables.catalog.as_ref(), b)
                     })?
                     .await?;
-                    let selected = crate::history::reference_resources::project_resource_metadata(
-                        tables.catalog.as_ref(),
-                        tables.selected_catalog.as_ref(),
-                        b,
-                    )?;
+                    // Cold完整来源校验已用当前确切投影验证Selected Archive。
+                    let selected = match tables.selected_layer {
+                        Some(selected) => selected,
+                        None => crate::history::reference_resources::project_resource_metadata(
+                            tables.catalog.as_ref(),
+                            tables.selected_catalog.as_ref(),
+                            b,
+                        )?,
+                    };
                     boxed_cold_state_future(b, |b| {
                         self.hydrate_archive(&source.header.selected_archive, selected.as_ref(), b)
                     })?
                     .await?;
                 }
-                let value: serde_json::Value =
-                    codec::read(self.storage, delta, self.project, Role::Delta, b).await?;
                 let body = old
                     .body
                     .working_state()
                     .ok_or_else(|| invalid("entry before reducer"))?;
-                let reuse_transition = self.entry_transition_reusable(
+                let supports_verified = adapter.supports_verified_forward_cause_for(action);
+                // This flag is derived only after the complete SavedAbsent
+                // original source and both archives have been checked above.
+                let frozen_forward_cause = supports_verified
+                    && saved_image_at_creation.is_none()
+                    && original_source.is_some();
+                if frozen_forward_cause
+                    && delta.length <= limits.max_delta_bytes
+                    && forward_diff
+                        .length
+                        .checked_add(reverse_diff.length)
+                        .is_some_and(|bytes| bytes <= limits.max_paired_diff_bytes)
+                    && let Some(reuse) = &self.entry_reuse
+                    && let Some(prior) = reuse.frozen_absent_result(
+                        reference,
+                        &entry,
+                        &effect,
+                        &old,
+                        &original.command.principal,
+                        b,
+                    )?
+                    && let Some(proof) = reuse.frozen_absent_delta_proof(
+                        &prior,
+                        &adapter,
+                        &old,
+                        &new,
+                        *owner,
+                        *before_revision,
+                        *after_revision,
+                        codec,
+                        delta,
+                        b,
+                    )?
+                    && proof.supports_cause_for(action, b)?
+                {
+                    let action_bytes = codec::encode(&original, DATA_BYTES, b)?.len() as u64;
+                    if crate::history::reference_domain_full::validate_frozen_typed_cause(
+                        adapter.as_ref(),
+                        *owner,
+                        body.as_ref(),
+                        *before_revision,
+                        action,
+                        action_bytes,
+                        b,
+                    )? {
+                        authorize_entry(
+                            self.state,
+                            &original.command.principal,
+                            prior.change(),
+                            false,
+                        )?;
+                        // The earlier validated Entry already bound these full
+                        // refs to its canonical payload and complete paired
+                        // Diff. This state must still freshly authenticate all
+                        // three original physical objects before taking it.
+                        for (object, role) in [
+                            (delta, Role::Delta),
+                            (forward_diff, Role::Diff),
+                            (reverse_diff, Role::Diff),
+                        ] {
+                            codec::read_raw(self.storage, object, self.project, role, b).await?;
+                        }
+                        proof.require_cause_rules(b)?;
+                        require(
+                            prior.exact_selectors(delta, proof, b)?,
+                            "frozen delta selectivity changed during cause validation",
+                        )?;
+                        let (change, retained) = prior.retain(b)?;
+                        self.entry_reuse
+                            .as_mut()
+                            .ok_or_else(|| invalid("frozen result resolver missing"))?
+                            .note_frozen_delta(*owner, &adapter, b)?;
+                        // Retain N's original final-cause audit obligation.
+                        // This private Frozen lane never creates a Ready
+                        // carry entry or inherits material coverage from M.
+                        self.causes.insert_new(reference.digest, retained, b)?;
+                        return Ok(change);
+                    }
+                }
+                let value: serde_json::Value =
+                    codec::read(self.storage, delta, self.project, Role::Delta, b).await?;
+                let transition_proof = self.entry_transition_proof(
                     &adapter,
                     &old,
                     &new,
@@ -1530,22 +1791,24 @@ impl<S: AsyncStorage> Images<'_, S> {
                     *after_revision,
                     codec,
                     delta,
+                    &value,
+                    frozen_forward_cause,
                     b,
                 )?;
-                let transition_reservation = if reuse_transition {
-                    None
-                } else {
-                    let reservation =
-                        crate::domain_preparation::transition_budget::reserve_transition(
-                            body.as_ref(),
-                            &value,
-                            false,
-                            delta.length,
-                            b,
-                        )?;
-                    adapter.validate_persisted_delta(*owner, &codec.working_schema, &value)?;
-                    reservation
+                let exact_forward_proof = match &transition_proof {
+                    Some(
+                        EntryDeltaProof::Local(proof)
+                        | EntryDeltaProof::Frozen(proof)
+                        | EntryDeltaProof::Checkpoint(proof),
+                    ) if supports_verified => Some(*proof),
+                    _ => None,
                 };
+                let bounded_transition =
+                    transition_proof.is_none() && body.requires_transition_budget_for(&value);
+                if transition_proof.is_none() && !bounded_transition {
+                    // Preserve the original validator order for legacy roots.
+                    adapter.validate_persisted_delta(*owner, &codec.working_schema, &value)?;
+                }
                 let action_bytes = if adapter.supports_full_action(action)
                     || adapter.supports_incremental_action(action)
                 {
@@ -1553,123 +1816,194 @@ impl<S: AsyncStorage> Images<'_, S> {
                 } else {
                     0
                 };
-                let change = crate::history::reference_domain_full::replay_typed_cause(
-                    adapter.as_ref(),
+                let context = crate::ProjectDomainPrepareContext::new(
+                    self.project,
                     *owner,
-                    body.as_ref(),
-                    *before_revision,
-                    action,
-                    action_bytes,
-                    b,
-                    |b, bounded| {
-                        let context = crate::ProjectDomainPrepareContext::new(
-                            self.project,
-                            *owner,
-                            original.command.command_id,
-                            original.expected,
-                        );
-                        let prepared = body
-                            .prepare_action_with_context(
-                                *owner,
-                                *before_revision,
-                                action,
-                                Some(&context),
-                            )?
-                            .ok_or_else(|| invalid("entry original action unsupported"))?;
-                        let temporary =
-                            crate::history::reference_domain_full::temporary_delta_allocation(
+                    original.command.command_id,
+                    original.expected,
+                );
+                let assemble = |value, prepared| {
+                    let old_meta = crate::session_recovery::RecoveryCopyMeta {
+                        domain: codec.domain.clone(),
+                        revision: *before_revision,
+                        dirty: saved_image_at_creation.is_none_or(|saved| *before != saved),
+                    };
+                    let new_meta = crate::session_recovery::RecoveryCopyMeta {
+                        domain: codec.domain.clone(),
+                        revision: *after_revision,
+                        dirty: saved_image_at_creation.is_none_or(|saved| *after != saved),
+                    };
+                    crate::ProjectChangeSet::from_domain_delta(
+                        entry.logical_id,
+                        &entry.label,
+                        &self.state.catalog,
+                        crate::ProjectResourceOperation::ApplyDomainDelta {
+                            asset: *owner,
+                            schema: codec.working_schema.clone(),
+                            before: old_meta,
+                            after: new_meta,
+                            delta: value,
+                            reversed: false,
+                        },
+                        *owner,
+                        prepared,
+                    )
+                    .with_source_reads(
+                        &self.state.catalog,
+                        body.referenced_assets()
+                            .iter()
+                            .map(|reference| reference.asset),
+                    )
+                };
+                use crate::history::reference_domain_full as cause;
+                let verified_forward_proof = match exact_forward_proof {
+                    Some(proof) if proof.supports_cause_for(action, b)? => Some(proof),
+                    _ => None,
+                };
+                let change = if let Some(proof) = verified_forward_proof {
+                    // codec::read already compared the decoded value's
+                    // canonical encoding to the fresh physical bytes in full.
+                    // The proof binds that complete reference, and the domain
+                    // must now prove bit-exact cause equivalence to its value.
+                    let pair = cause::replay_verified_forward_cause(
+                        adapter.as_ref(),
+                        &crate::ProjectDomainVerifiedForwardCause {
+                            request: action,
+                            context,
+                            before_revision: *before_revision,
+                            after_revision: *after_revision,
+                            source: body.as_ref(),
+                            result: new
+                                .body
+                                .working_state()
+                                .ok_or_else(|| invalid("verified forward cause successor missing"))?
+                                .as_ref(),
+                            delta: &value,
+                            request_bytes: action_bytes,
+                            delta_bytes: delta.length,
+                        },
+                        b,
+                    )?;
+                    proof.require_cause_rules(b)?;
+                    cause::build_verified_forward_change(
+                        codec,
+                        &entry.label,
+                        body.as_ref(),
+                        b,
+                        || {
+                            assemble(
+                                value,
+                                crate::ProjectDomainDeltaResult {
+                                    // Only the independently authenticated Delta above
+                                    // goes into the Core operation.
+                                    delta: serde_json::Value::Null,
+                                    diff: pair.forward,
+                                    reverse_diff: pair.reverse,
+                                },
+                            )
+                        },
+                    )?
+                } else {
+                    cause::replay_typed_cause(
+                        adapter.as_ref(),
+                        *owner,
+                        body.as_ref(),
+                        *before_revision,
+                        action,
+                        action_bytes,
+                        b,
+                        |b, bounded| {
+                            let prepared = body
+                                .prepare_action_with_context(
+                                    *owner,
+                                    *before_revision,
+                                    action,
+                                    Some(&context),
+                                )?
+                                .ok_or_else(|| invalid("entry original action unsupported"))?;
+                            let temporary =
+                                cause::temporary_delta_allocation(&prepared.delta, bounded)?;
+                            codec::expected_reference(
+                                self.project,
+                                Role::Delta,
                                 &prepared.delta,
-                                bounded,
+                                delta,
+                                b,
+                            )
+                            .map_err(|error| {
+                                exact_context(error, "cold load.rs original L743: ")
+                            })?;
+                            require(
+                                !crate::domain::verified_noop_action(
+                                    body.as_ref(),
+                                    *owner,
+                                    *before_revision,
+                                    action,
+                                    &prepared,
+                                )?,
+                                "no-op cannot mint history entry",
                             )?;
-                        codec::expected_reference(
-                            self.project,
-                            Role::Delta,
-                            &prepared.delta,
-                            delta,
-                            b,
-                        )
-                        .map_err(|error| exact_context(error, "cold load.rs original L743: "))?;
-                        require(
-                            !crate::domain::verified_noop_action(
-                                body.as_ref(),
-                                *owner,
-                                *before_revision,
-                                action,
-                                &prepared,
-                            )?,
-                            "no-op cannot mint history entry",
-                        )?;
-                        let old_meta = crate::session_recovery::RecoveryCopyMeta {
-                            domain: codec.domain.clone(),
-                            revision: *before_revision,
-                            dirty: saved_image_at_creation.is_none_or(|saved| *before != saved),
-                        };
-                        let new_meta = crate::session_recovery::RecoveryCopyMeta {
-                            domain: codec.domain.clone(),
-                            revision: *after_revision,
-                            dirty: saved_image_at_creation.is_none_or(|saved| *after != saved),
-                        };
-                        let change = crate::ProjectChangeSet::from_domain_delta(
-                            entry.logical_id,
-                            &entry.label,
-                            &self.state.catalog,
-                            crate::ProjectResourceOperation::ApplyDomainDelta {
-                                asset: *owner,
-                                schema: codec.working_schema.clone(),
-                                before: old_meta,
-                                after: new_meta,
-                                delta: value,
-                                reversed: false,
-                            },
-                            *owner,
-                            prepared,
-                        )
-                        .with_source_reads(
-                            &self.state.catalog,
-                            body.referenced_assets()
-                                .iter()
-                                .map(|reference| reference.asset),
-                        );
-                        Ok((change, temporary))
-                    },
-                )?;
+                            Ok((assemble(value, prepared), temporary))
+                        },
+                    )?
+                };
                 // 原codec读入的delta已移入operation；不克隆第二份，也不在A结算
-                // 中重复认其或已缓存old/new root为新留存。只复用本resolver已完整
-                // 验证的同源Delta；其它transition仍走原独立验证。
+                // 中重复认其或已缓存old/new root为新留存。同一resolver的证明与
+                // 已鲜读精确端点的冻结Save证明各自准入；其余transition独立执行。
                 let [crate::ProjectResourceOperation::ApplyDomainDelta { delta: value, .. }] =
                     change.operations()
                 else {
                     return Err(invalid("typed cause operation shape"));
                 };
-                let next = if reuse_transition {
-                    // The original cause above is still independently prepared
-                    // and checked against the freshly read delta. Recheck the
-                    // private proof at consumption; a changed adapter contract
-                    // must fail closed, never silently inherit earlier credit.
+                let next = if transition_proof.is_some() {
+                    // The original cause above is checked independently against
+                    // the freshly read delta. Recheck the private transition
+                    // proof, including its exact provenance for verified causes.
+                    let current = self.entry_transition_proof(
+                        &adapter,
+                        &old,
+                        &new,
+                        *owner,
+                        *before_revision,
+                        *after_revision,
+                        codec,
+                        delta,
+                        value,
+                        frozen_forward_cause,
+                        b,
+                    )?;
                     require(
-                        self.entry_transition_reusable(
-                            &adapter,
-                            &old,
-                            &new,
-                            *owner,
-                            *before_revision,
-                            *after_revision,
-                            codec,
-                            delta,
-                            b,
-                        )?,
+                        match verified_forward_proof {
+                            Some(original) => {
+                                matches!(
+                                    current,
+                                    Some(
+                                        EntryDeltaProof::Local(proof)
+                                        | EntryDeltaProof::Frozen(proof)
+                                        | EntryDeltaProof::Checkpoint(proof),
+                                    ) if std::ptr::eq(original, proof)
+                                )
+                            }
+                            None => current.is_some(),
+                        },
                         "same-resolver delta transition proof changed during cause validation",
                     )?;
                     new.body
                         .working_state()
                         .ok_or_else(|| invalid("verified delta successor root missing"))?
                         .clone()
+                } else if bounded_transition {
+                    crate::domain_preparation::transition_budget::transition_with_budget_and_validation(
+                        body.as_ref(),
+                        value,
+                        false,
+                        delta.length,
+                        b,
+                        || adapter.validate_persisted_delta(*owner, &codec.working_schema, value),
+                    )?
                 } else {
                     body.transition(value, false)?
                 };
-                if let Some(reservation) = transition_reservation {
-                    reservation.validate_candidate(next.as_ref())?;
-                }
                 match &new.record.representation {
                     Representation::Delta {
                         base,
@@ -1716,6 +2050,22 @@ impl<S: AsyncStorage> Images<'_, S> {
                     b,
                 )
                 .map_err(|error| exact_context(error, "cold load.rs original L817: "))?;
+                let borrowed_proof = match transition_proof {
+                    Some(EntryDeltaProof::Frozen(proof)) => Some(proof),
+                    Some(EntryDeltaProof::Checkpoint(proof))
+                        if verified_forward_proof.is_some() =>
+                    {
+                        Some(proof)
+                    }
+                    _ => None,
+                };
+                if let Some(proof) = borrowed_proof {
+                    proof.require_cause_rules(b)?;
+                    self.entry_reuse
+                        .as_mut()
+                        .ok_or_else(|| invalid("frozen delta resolver missing"))?
+                        .note_frozen_delta(*owner, &adapter, b)?;
+                }
                 change
             }
             Effect::DomainFull { .. } => {
@@ -2684,6 +3034,7 @@ async fn verify_frame<S: AsyncStorage>(
             after,
             domains,
             before.history.limits(),
+            None,
             None,
             b,
         ))
@@ -3732,6 +4083,22 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         } else {
             None
         };
+    // Only this closed, no-tail open can issue a warm Saved entrypoint proof.
+    // Its stamp is taken before any Full opener and never enters Ready reuse.
+    let saved_entrypoint_audit = if access == crate::ProjectAccessMode::Writable
+        && restart.is_none()
+        && head.root_view.last_sequence == checkpoint.covered_sequence
+        && published.owners.count == 1
+        && domains.len() <= MAX_ACTIVE_AUTHORS
+        && domains
+            .iter()
+            .any(|adapter| adapter.supports_same_job_saved_image_reuse())
+    {
+        ready_audit::ReadyAudit::new(storage, project, &original_head, domains, b)?
+    } else {
+        None
+    };
+    let mut frozen_only_audit = None;
     let mut current = state(
         storage,
         project,
@@ -3849,6 +4216,26 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             eprintln!("COLD_EXACT_STATE_BORROWED");
         }
         let proof_state = separate_proof_state.as_ref().unwrap_or(&current);
+        if refreshed
+            && restart.is_none()
+            && head.phase == Phase::Ready
+            && head.root_view.last_sequence == checkpoint.covered_sequence
+            && frame.sequence == checkpoint.covered_sequence
+            && frame.save.as_ref().is_some_and(|proof| {
+                proof.history == SavePolicy::Preserve
+                    && proof.tail.is_empty()
+                    && proof.checkpoint_entry.is_none()
+            })
+            && domains
+                .iter()
+                .any(|adapter| adapter.supports_same_job_frozen_save_reuse())
+            && entry_reuse::has_frozen_forward_cause(&current, domains, b)?
+        {
+            // A real zero-tail Ready HEAD can supply just the Frozen rule
+            // fence. This audit is never offered to ordinary WAL/saved reuse.
+            frozen_only_audit =
+                ready_audit::ReadyAudit::new(storage, project, &original_head, domains, b)?;
+        }
         // Save proof future 的union布局也会抬高初始冷开的调用栈；
         // 沿原固定容器上限，先在同预算付费，再构造和轮询该验证器。
         let verified_save = boxed_cold_state_future(&mut b, |b| {
@@ -3861,6 +4248,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                 domains,
                 limits,
                 ready_audit.as_mut(),
+                frozen_only_audit.as_ref(),
                 b,
             )
         })?
@@ -4260,6 +4648,20 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
     } else {
         false
     };
+    let clean_saved_entrypoint = if let Some(audit) = &saved_entrypoint_audit {
+        CleanSavedEntrypointSource::capture(
+            &current,
+            &physical_selections,
+            &physical,
+            &published,
+            &head.root_view.published_commit,
+            &original_head,
+            audit,
+            b,
+        )?
+    } else {
+        None
+    };
     // Saved 已拥有自己的不可变 Arc，且最后一次当前规则复核已完成。
     // 验证期载体到此结束，避免与下方历史投影／运行态组装同时占用峰值。
     drop(images);
@@ -4305,6 +4707,9 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
                 "HEAD changed during cold validation",
             )?;
         }
+        if let Some(audit) = &frozen_only_audit {
+            audit.recheck_state_rules(b)?;
+        }
         publication::ConfirmedHead {
             head: head.clone(),
             bytes: Arc::from(original_head),
@@ -4340,6 +4745,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         .map(|fact| (fact.command_id, fact))
         .collect();
     let runtime = Runtime {
+        clean_saved_entrypoint: clean_saved_entrypoint.filter(|proof| proof.rules_current()),
         control_reservation,
         maintenance_requested: false,
         creation_publication: None,

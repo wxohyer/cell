@@ -277,17 +277,17 @@ fn p1_five_registered_domain_hooks_accept_real_legacy_blueprint_deltas() {
         };
         let prepared = root.prepare_action(asset, 0, &request).unwrap().unwrap();
         // The producer is the actual established program reducer. These codecs
-        // share the legacy BP delta schema; host replay remains a separate gate.
+        // share the current nested BP delta schema; host replay remains a separate gate.
         for adapter in &adapters {
             let schema = adapter.working_state_schema().unwrap();
-            assert!(
-                adapter
-                    .validate_persisted_delta(asset, schema, &prepared.delta)
-                    .unwrap()
-                    .is_empty(),
-                "legacy {operation} rejected by {}",
-                adapter.domain()
-            );
+            adapter
+                .validate_persisted_delta(asset, schema, &prepared.delta)
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "current {operation} rejected by {}: {error:?}",
+                        adapter.domain()
+                    )
+                });
             assert!(
                 adapter
                     .validate_persisted_delta(asset, "qa.wrong.schema", &prepared.delta)

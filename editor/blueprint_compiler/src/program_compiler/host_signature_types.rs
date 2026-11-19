@@ -46,34 +46,54 @@ pub fn host_signatures_for_definition(
     specs: &[HostOperationSpec],
 ) -> Result<Vec<HostSignature>, ProgramCompileError> {
     signatures(definition, specs, |ty| {
-        let ValueType::Typed(TypeKey {
-            source: TypeSource::Library(source),
-            id,
-        }) = ty
-        else {
-            return author_type(ty);
-        };
-        for import in &definition.library_imports {
-            if import.library.identity() != *source.identity()
-                || import.package_source != source.package_source()
-            {
-                continue;
-            }
-            let digest = cell_blueprint_function::library_type_contract_digest(&import.library)
-                .map_err(|e| error(e.to_string()))?;
-            if digest == source.contract_digest()
-                && import.library.types.iter().any(|t| t.id == *id)
-            {
-                return Ok(PinType::LibraryType {
-                    import: import.id,
-                    type_id: *id,
-                });
-            }
-        }
-        Err(error(
-            "nominal Host port requires an exact matching library type import",
-        ))
+        resolve_definition_host_type(definition, ty)
     })
+}
+/// Validate the actual host catalog and resolve just the operation consumed by
+/// a changed author node. Other graph nodes need not be visited to find it.
+pub fn host_signature_for_operation(
+    definition: &BlueprintDefinition,
+    operation: HostOperation,
+    specs: &[HostOperationSpec],
+) -> Result<Vec<HostSignature>, ProgramCompileError> {
+    validate_host_catalog(specs)?;
+    let spec = specs
+        .iter()
+        .find(|s| s.operation == operation)
+        .ok_or_else(|| error("host operation not registered"))?;
+    host_signatures_using(std::slice::from_ref(spec), &|ty| {
+        resolve_definition_host_type(definition, ty)
+    })
+}
+fn resolve_definition_host_type(
+    definition: &BlueprintDefinition,
+    ty: &ValueType,
+) -> Result<PinType, ProgramCompileError> {
+    let ValueType::Typed(TypeKey {
+        source: TypeSource::Library(source),
+        id,
+    }) = ty
+    else {
+        return author_type(ty);
+    };
+    for import in &definition.library_imports {
+        if import.library.identity() != *source.identity()
+            || import.package_source != source.package_source()
+        {
+            continue;
+        }
+        let digest = cell_blueprint_function::library_type_contract_digest(&import.library)
+            .map_err(|e| error(e.to_string()))?;
+        if digest == source.contract_digest() && import.library.types.iter().any(|t| t.id == *id) {
+            return Ok(PinType::LibraryType {
+                import: import.id,
+                type_id: *id,
+            });
+        }
+    }
+    Err(error(
+        "nominal Host port requires an exact matching library type import",
+    ))
 }
 pub fn host_signatures_with_context(
     definition: &BlueprintDefinition,

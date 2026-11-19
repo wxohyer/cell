@@ -193,6 +193,17 @@ fn accepted_struct_sequences_pay_current_aux_before_owning_decode() {
     let expected_current =
         current_members::opening_upper(map_shape.current_items, map_shape.current_strings, 1)
             .unwrap();
+    let path_stage = |raw: &[u8], shape: Shape| {
+        let counts =
+            signature_cache_budget::raw_program_counts_after_scan_reservation(raw).unwrap();
+        current_members::opening_path_stage(
+            counts.current_opening_rows(1),
+            shape.current_presentation,
+        )
+        .unwrap()
+    };
+    let expected_stage = path_stage(&map, map_shape);
+    assert!(expected_stage < expected_current.1);
     let retained = open_program(asset, &map).unwrap().unwrap();
     let environment = retained
         .as_any()
@@ -224,6 +235,11 @@ fn accepted_struct_sequences_pay_current_aux_before_owning_decode() {
             current, expected_current,
             "equivalent aux records receive equal independent fees"
         );
+        assert_eq!(
+            path_stage(&raw, shape),
+            expected_stage,
+            "both accepted wire spellings have identical typed paths"
+        );
         let bound = opening_analysis(&raw, environment, |_| Ok(())).unwrap().0;
         let opened = open_program_with_environment(asset, &raw, environment.clone())
             .unwrap()
@@ -231,6 +247,19 @@ fn accepted_struct_sequences_pay_current_aux_before_owning_decode() {
         let actual = opened.as_any().unwrap().downcast_ref::<Working>().unwrap();
         assert!(bound.resident_bytes >= actual.retained_native);
         assert!(current.0 >= actual.current_members.retained_native());
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            use crate::program_adapter::incremental::wire_patch::tests::noalloc_wire_hooks::measured_allocated_bytes;
+            let definition = document.attachment.inline_definition().unwrap();
+            let (rebuilt, _, allocated) =
+                measured_allocated_bytes(|| current_members::CurrentMembers::cold(definition));
+            assert!(rebuilt.unwrap().exact_original(definition));
+            assert!(
+                allocated as u64 <= expected_stage + current.0,
+                "current auxiliary indexes allocated {allocated}; paths {expected_stage}, payload {}",
+                current.0
+            );
+        }
         assert_eq!(
             working_definition_from_state(opened.as_ref())
                 .unwrap()

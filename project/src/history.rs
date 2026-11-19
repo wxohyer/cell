@@ -4,7 +4,8 @@ use cell_storage::{AsyncStorage, StorageCapabilities, StorageScheme};
 use db::{HistoryLimits, OperationHistory, OperationHistoryError};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "memory-first-authoring")]
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 #[path = "prepared_outcome.rs"]
@@ -128,11 +129,11 @@ pub use reference_resource_archive::{
     ProjectResourceArchiveSource, ProjectResourceArchiveSourceQuery,
     ProjectResourceArchiveSourceView,
 };
-#[cfg(feature = "memory-first-authoring")]
 #[path = "reference_domain_full.rs"]
 pub(crate) mod reference_domain_full;
 #[path = "reference_domain_resource.rs"]
 pub(crate) mod reference_domain_resource;
+#[cfg(feature = "memory-first-authoring")]
 #[path = "reference_resource_prepare.rs"]
 pub(crate) mod reference_resource_prepare;
 #[path = "reference_resource_save.rs"]
@@ -826,6 +827,19 @@ where
         Ok(document)
     }
 
+    fn current_query_head(&self, asset: db::AssetId) -> crate::domain_query::QueryReadHead {
+        crate::domain_query::QueryReadHead {
+            published: self
+                .last_publication
+                .as_ref()
+                .and_then(|p| p.head_storage_image),
+            author_image: self
+                .reference
+                .as_ref()
+                .and_then(|r| r.owners.get(&asset))
+                .map(|o| o.image.into_raw()),
+        }
+    }
     pub async fn query_domain(
         &self,
         principal: &PrincipalContext,
@@ -848,9 +862,7 @@ where
             principal,
             &self.domain_adapters,
             request,
-            self.last_publication
-                .as_ref()
-                .and_then(|receipt| receipt.head_storage_image),
+            self.current_query_head(request.asset),
         )
         .await?;
         self.read_authority_receipt().await.map_err(|error| {
@@ -924,9 +936,7 @@ where
             principal,
             &self.domain_adapters,
             request,
-            self.last_publication
-                .as_ref()
-                .and_then(|receipt| receipt.head_storage_image),
+            self.current_query_head(request.asset),
             false,
             projection,
         )

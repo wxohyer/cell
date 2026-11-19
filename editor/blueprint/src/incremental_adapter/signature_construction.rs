@@ -5,30 +5,39 @@ use super::*;
 pub(super) fn build(
     base: Arc<Base>,
 ) -> Result<(Arc<signature_metrics::SignatureMetrics>, u64), ProjectCommandError> {
+    build_from_source(base, None)
+}
+pub(super) fn build_from_source(
+    base: Arc<Base>,
+    projection: Option<Arc<BlueprintDefinition>>,
+) -> Result<(Arc<signature_metrics::SignatureMetrics>, u64), ProjectCommandError> {
+    let owner = match projection {
+        Some(schema) => signature_metrics::SignatureSource::published(base.clone(), schema),
+        None => signature_metrics::SignatureSource::baseline(base.clone()),
+    };
     let environment = base
         .environment
         .as_ref()
         .ok_or_else(|| invalid("signature source environment missing"))?;
-    let counts =
-        signature_cache_budget::DecodedSignatureCounts::from_decoded(base.document.definition())?;
+    let counts = signature_cache_budget::DecodedSignatureCounts::from_decoded(owner.definition())?;
     let mut meter =
         signature_cache_budget::ConstructionMeter::new(counts, environment.signature_sources())?;
     // The exact conversion allocation/source validation is a separate opening
     // item. Its retained output is counted once below, never through Base.
     let signatures = crate::program_compiler::host_signatures_for_definition(
-        base.document.definition(),
+        owner.definition(),
         environment.catalog(),
     )
     .map_err(|error| invalid(error.to_string()))?;
-    let hosts = signature_metrics::ResolvedHostSignatures::from_prepared_catalog(
-        base.clone(),
+    let hosts = signature_metrics::ResolvedHostSignatures::from_source(
+        owner.clone(),
         environment.catalog_identity(),
         environment.catalog_lease(),
         signatures,
         &mut |charge| meter.reserve(charge),
     )?;
     let metrics =
-        signature_metrics::SignatureMetrics::cold_from_base(base.clone(), hosts, &mut |charge| {
+        signature_metrics::SignatureMetrics::cold_from_source(owner, hosts, &mut |charge| {
             meter.reserve(charge)
         })?;
     let mut retained = metrics.retained_inline_native() as u64;

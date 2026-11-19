@@ -1,23 +1,26 @@
 //! Current author order is a chain of stable identities. No ordinal/array index
 //! participates in insertion, retirement, replay or canonical reconstruction.
-use super::*;
-use blueprint_definition::author_collections::{CollectionAllocationUpper, CollectionError};
+use super::{
+    CollectionAllocationUpper, CollectionEditStats, CollectionError, MemberBudget,
+    PersistentAuthorMap,
+};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum MemberStatus {
+pub enum MemberStatus {
     Missing,
     Live,
     Retired,
 }
 #[derive(Clone)]
-pub(super) struct Slot<K, V> {
+pub struct Slot<K, V> {
     key: K,
     value: Option<Arc<V>>,
     retired_value: Option<Arc<V>>,
     previous: Option<K>,
     next: Option<K>,
 }
-pub(super) struct OrderedMembers<K, V> {
+pub struct OrderedMembers<K, V> {
     slots: PersistentAuthorMap<K, Slot<K, V>>,
     head: Option<K>,
     tail: Option<K>,
@@ -47,44 +50,52 @@ impl<K, V> Default for OrderedMembers<K, V> {
     }
 }
 impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
-    pub(super) fn len(&self) -> usize {
+    pub fn len(&self) -> usize {
         self.live
     }
-    pub(super) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.live == 0
     }
-    pub(super) fn tail(&self) -> Option<K> {
+    pub fn tail(&self) -> Option<K> {
         self.tail
     }
-    pub(super) fn lookup_height(&self) -> usize {
+    pub fn lookup_height(&self) -> usize {
         self.slots.height()
     }
-    pub(super) fn slot_count(&self) -> usize {
+    pub fn slot_count(&self) -> usize {
         self.slots.len()
     }
-    pub(super) fn next(&self, key: &K) -> Option<&Option<K>> {
+    pub fn next(&self, key: &K) -> Option<&Option<K>> {
         self.slots.get(key).map(|s| &s.next)
     }
-    pub(super) fn previous(&self, key: &K) -> Option<&Option<K>> {
+    pub fn previous(&self, key: &K) -> Option<&Option<K>> {
         self.slots.get(key).map(|s| &s.previous)
     }
-    pub(super) fn status(&self, key: &K) -> MemberStatus {
+    pub fn status(&self, key: &K) -> MemberStatus {
         match self.slots.get(key) {
             None => MemberStatus::Missing,
             Some(slot) if slot.value.is_some() => MemberStatus::Live,
             Some(_) => MemberStatus::Retired,
         }
     }
-    pub(super) fn get(&self, key: &K) -> Option<&V> {
+    pub fn get(&self, key: &K) -> Option<&V> {
         self.slots.get(key)?.value.as_deref()
+    }
+    pub fn get_retired(&self, key: &K) -> Option<&V> {
+        self.slots.get(key)?.retired_value.as_deref()
+    }
+    /// Current or retired payload, looked up without traversing the order.
+    pub fn known(&self, key: &K) -> Option<&Arc<V>> {
+        let slot = self.slots.get(key)?;
+        slot.value.as_ref().or(slot.retired_value.as_ref())
     }
     /// Borrow the exact live payload allocation; callers can verify that an
     /// unrelated COW edit preserved sharing without cloning or exposing slots.
-    pub(super) fn get_arc(&self, key: &K) -> Option<&Arc<V>> {
+    pub fn get_arc(&self, key: &K) -> Option<&Arc<V>> {
         self.slots.get(key)?.value.as_ref()
     }
     /// Read-only current root inventory, including exact resident retired payloads.
-    pub(super) fn known_iter(&self) -> impl Iterator<Item = (K, bool, &V)> {
+    pub fn known_iter(&self) -> impl Iterator<Item = (K, bool, &V)> {
         self.slots.iter().filter_map(|(id, slot)| {
             slot.value
                 .as_deref()
@@ -92,14 +103,14 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
                 .or_else(|| slot.retired_value.as_deref().map(|v| (*id, false, v)))
         })
     }
-    pub(super) fn iter(&self) -> MembersIter<'_, K, V> {
+    pub fn iter(&self) -> MembersIter<'_, K, V> {
         MembersIter {
             root: self,
             next: self.head,
             remaining: self.live,
         }
     }
-    pub(super) fn shares_root(&self, other: &Self) -> bool {
+    pub fn shares_root(&self, other: &Self) -> bool {
         self.head == other.head
             && self.tail == other.tail
             && self.live == other.live
@@ -120,14 +131,12 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
         // between sequential updates rather than reuse an old-height credit.
         self.slots.insert_values_upper(3)
     }
-    pub(super) fn mutation_upper(
+    pub fn mutation_upper(
         &self,
         operations: usize,
-    ) -> Result<CollectionAllocationUpper, ProjectCommandError> {
-        let n = operations
-            .checked_mul(3)
-            .ok_or_else(|| invalid("ordered member batch upper overflow"))?;
-        wire_state::map_operations_at::<K, Slot<K, V>>(
+    ) -> Result<CollectionAllocationUpper, CollectionError> {
+        let n = operations.checked_mul(3).ok_or(CollectionError::Budget)?;
+        PersistentAuthorMap::<K, Slot<K, V>>::operations_at_upper(
             self.slots.height(),
             self.slots.len(),
             n,
@@ -135,12 +144,12 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
             n,
         )
     }
-    pub(super) fn deletion_mutation_upper(
+    pub fn deletion_mutation_upper(
         &self,
         retire: usize,
         restore: usize,
         replace: usize,
-    ) -> Result<CollectionAllocationUpper, ProjectCommandError> {
+    ) -> Result<CollectionAllocationUpper, CollectionError> {
         // Retirement writes the existing slot and at most two live neighbors.
         // Restoration writes those neighbors and one missing/retired slot;
         // slots are retained, so no slot-map removal occurs in either path.
@@ -148,8 +157,8 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
             .checked_add(restore)
             .and_then(|v| v.checked_mul(3))
             .and_then(|v| v.checked_add(replace))
-            .ok_or_else(|| invalid("delete ordered replacement count overflow"))?;
-        wire_state::map_operations_at::<K, Slot<K, V>>(
+            .ok_or(CollectionError::Budget)?;
+        PersistentAuthorMap::<K, Slot<K, V>>::operations_at_upper(
             self.slots.height(),
             self.slots.len(),
             restore,
@@ -157,22 +166,16 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
             0,
         )
     }
-    pub(super) fn append_upper(&self) -> Result<CollectionAllocationUpper, CollectionError> {
+    pub fn append_upper(&self) -> Result<CollectionAllocationUpper, CollectionError> {
         self.edit_upper()
     }
-    pub(super) fn restore_upper(
-        &self,
-        _: &K,
-    ) -> Result<CollectionAllocationUpper, CollectionError> {
+    pub fn restore_upper(&self, _: &K) -> Result<CollectionAllocationUpper, CollectionError> {
         self.edit_upper()
     }
-    pub(super) fn retire_upper(&self, _: &K) -> Result<CollectionAllocationUpper, CollectionError> {
+    pub fn retire_upper(&self, _: &K) -> Result<CollectionAllocationUpper, CollectionError> {
         self.edit_upper()
     }
-    pub(super) fn replace_upper(
-        &self,
-        key: &K,
-    ) -> Result<CollectionAllocationUpper, CollectionError> {
+    pub fn replace_upper(&self, key: &K) -> Result<CollectionAllocationUpper, CollectionError> {
         if self.get(key).is_none() {
             return Err(CollectionError::Missing);
         }
@@ -198,7 +201,7 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
     /// The caller validates the domain replay/known-ID contract. This kernel
     /// checks exact live anchors and a retained value when the key is retired.
     /// A fresh canonical root can restore a middle item using only these IDs.
-    pub(super) fn insert_between(
+    pub fn insert_between(
         &self,
         key: K,
         value: Arc<V>,
@@ -295,7 +298,7 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
         root.check(b)?;
         Ok((root, work))
     }
-    pub(super) fn append_new(
+    pub fn append_new(
         &self,
         key: K,
         value: Arc<V>,
@@ -309,7 +312,7 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
         }
         self.insert_between(key, value, self.tail, None, b)
     }
-    pub(super) fn restore_exact(
+    pub fn restore_exact(
         &self,
         key: &K,
         value: Arc<V>,
@@ -324,7 +327,7 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
         }
         self.insert_between(*key, value, slot.previous, slot.next, b)
     }
-    pub(super) fn replace_exact(
+    pub fn replace_exact(
         &self,
         key: &K,
         expected: &V,
@@ -349,7 +352,7 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
         root.put(*key, slot, b, &mut stats)?;
         Ok((root, stats))
     }
-    pub(super) fn retire_exact(
+    pub fn retire_exact(
         &self,
         key: &K,
         expected: &V,
@@ -405,7 +408,7 @@ impl<K: Copy + Ord, V: Clone> OrderedMembers<K, V> {
         Ok((root, stats))
     }
 }
-pub(super) struct MembersIter<'a, K, V> {
+pub struct MembersIter<'a, K, V> {
     root: &'a OrderedMembers<K, V>,
     next: Option<K>,
     remaining: usize,
@@ -439,3 +442,154 @@ impl<'a, K: Copy + Ord, V: Clone> Iterator for MembersIter<'a, K, V> {
 }
 impl<K: Copy + Ord, V: Clone> ExactSizeIterator for MembersIter<'_, K, V> {}
 impl<K: Copy + Ord, V: Clone> std::iter::FusedIterator for MembersIter<'_, K, V> {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const B: MemberBudget = MemberBudget::UNRESTRICTED;
+    fn rows(root: &OrderedMembers<u64, u64>) -> Vec<(u64, u64)> {
+        root.iter().map(|(k, v)| (*k, *v)).collect()
+    }
+    fn middle() -> OrderedMembers<u64, u64> {
+        let root = OrderedMembers::default()
+            .append_new(80, Arc::new(800), B)
+            .unwrap()
+            .0;
+        let root = root.append_new(10, Arc::new(100), B).unwrap().0;
+        root.insert_between(55, Arc::new(550), Some(80), Some(10), B)
+            .unwrap()
+            .0
+    }
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn direct_stable_order_restores_middle_from_exact_retired_and_fresh_canonical_roots() {
+        let root = middle();
+        assert_eq!(rows(&root), vec![(80, 800), (55, 550), (10, 100)]);
+        assert_eq!(root.len(), 3);
+        assert_eq!(root.tail(), Some(10));
+        let left = root.get_arc(&80).unwrap().clone();
+        let right = root.get_arc(&10).unwrap().clone();
+        let retired = root.retire_exact(&55, &550, B).unwrap().0;
+        assert_eq!(rows(&retired), vec![(80, 800), (10, 100)]);
+        assert_eq!(retired.status(&55), MemberStatus::Retired);
+        assert_eq!(retired.status(&99), MemberStatus::Missing);
+        assert_eq!(retired.get_retired(&55), Some(&550));
+        assert_eq!(retired.previous(&55), Some(&Some(80)));
+        assert_eq!(retired.next(&55), Some(&Some(10)));
+        assert_eq!(retired.slot_count(), 3);
+        assert!(
+            retired.append_new(55, Arc::new(550), B).is_err(),
+            "retired identity is never a new member"
+        );
+        assert!(
+            retired.restore_exact(&55, Arc::new(551), B).is_err(),
+            "retained payload must be exact"
+        );
+        let restored = retired.restore_exact(&55, Arc::new(550), B).unwrap().0;
+        assert_eq!(rows(&restored), rows(&root));
+        assert_eq!(restored.status(&55), MemberStatus::Live);
+        assert!(Arc::ptr_eq(restored.get_arc(&80).unwrap(), &left));
+        assert!(Arc::ptr_eq(restored.get_arc(&10).unwrap(), &right));
+        // A fresh canonical root knows only live members. The owning domain,
+        // not this collection, must authenticate the original replay/birth.
+        let mut fresh = OrderedMembers::default();
+        for (k, v) in retired.iter() {
+            fresh = fresh.append_new(*k, Arc::new(*v), B).unwrap().0;
+        }
+        assert_eq!(fresh.status(&55), MemberStatus::Missing);
+        assert!(fresh.restore_exact(&55, Arc::new(550), B).is_err());
+        let rebuilt = fresh
+            .insert_between(55, Arc::new(550), Some(80), Some(10), B)
+            .unwrap()
+            .0;
+        assert_eq!(rows(&rebuilt), rows(&root));
+        assert_eq!(
+            rows(&root),
+            vec![(80, 800), (55, 550), (10, 100)],
+            "old root remains immutable"
+        );
+    }
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn direct_stable_order_bad_anchors_and_each_logical_budget_reject_atomically() {
+        let root = middle();
+        let original = root.clone();
+        for (previous, next) in [
+            (Some(80), Some(10)),
+            (None, Some(10)),
+            (Some(999), None),
+            (Some(10), Some(80)),
+        ] {
+            assert!(
+                root.insert_between(99, Arc::new(990), previous, next, B)
+                    .is_err()
+            );
+            assert!(root.shares_root(&original));
+            assert_eq!(root.status(&99), MemberStatus::Missing);
+            assert_eq!(rows(&root), rows(&original));
+        }
+        for limit in [
+            MemberBudget { max_live: 2, ..B },
+            MemberBudget {
+                max_ordinal: 2,
+                ..B
+            },
+            MemberBudget {
+                max_branch_nodes: 0,
+                ..B
+            },
+        ] {
+            assert!(matches!(
+                root.append_new(99, Arc::new(990), limit),
+                Err(CollectionError::Budget)
+            ));
+            assert!(root.shares_root(&original));
+            assert_eq!(rows(&root), rows(&original));
+        }
+        let retired = root.retire_exact(&55, &550, B).unwrap().0;
+        let old = retired.clone();
+        assert!(matches!(
+            retired.restore_exact(
+                &55,
+                Arc::new(550),
+                MemberBudget {
+                    max_retired: 0,
+                    ..B
+                }
+            ),
+            Err(CollectionError::Budget)
+        ));
+        assert!(retired.shares_root(&old));
+        assert_eq!(retired.status(&55), MemberStatus::Retired);
+        assert!(matches!(
+            root.mutation_upper(usize::MAX),
+            Err(CollectionError::Budget)
+        ));
+        assert!(root.shares_root(&original));
+    }
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn shared_map_borrowed_str_lookup_preserves_owned_keys_and_old_root() {
+        let map = PersistentAuthorMap::default()
+            .inserted(String::from("alpha"), 11u64)
+            .0;
+        let old = map.clone();
+        let map = map.inserted(String::from("omega"), 99).0;
+        assert_eq!(
+            map.get_key_value_borrowed("alpha")
+                .map(|(k, v)| (k.as_str(), *v)),
+            Some(("alpha", 11))
+        );
+        assert_eq!(
+            map.get_key_value_borrowed("omega")
+                .map(|(k, v)| (k.as_str(), *v)),
+            Some(("omega", 99))
+        );
+        assert!(map.get_key_value_borrowed("missing").is_none());
+        assert!(old.get_key_value_borrowed("omega").is_none());
+        assert_eq!(
+            old.get_key_value_borrowed("alpha").map(|(_, v)| *v),
+            Some(11)
+        );
+    }
+}

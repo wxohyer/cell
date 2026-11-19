@@ -33,6 +33,7 @@
   "CellId",
   "ChangeSetId",
   "Checkpoint",
+  "CleanSavedEntrypointSource",
   "Clone",
   "CodecIdentity",
   "Compare",

@@ -1551,6 +1551,17 @@ impl CellEditor {
                     self.project_controller.ui_select_node(node);
                     self.project_controller.ui_set_property(&property, value)
                 }
+                UiAuthorAction::CreatePlotCurve {
+                    revision,
+                    catalog_token,
+                    curve,
+                } if valid(curve.target, revision) => match catalog_token {
+                    Some(token) => match self.plot_author.valid_context(token) {
+                        Some(c) => self.project_controller.ui_create_plot_curve(Some(c), curve),
+                        None => crate::scene_ui::status("函数目录来源已变化，请重新读取"),
+                    },
+                    None => self.project_controller.ui_create_plot_curve(None, curve),
+                },
                 UiAuthorAction::SetPlotCurve {
                     revision,
                     catalog_token,

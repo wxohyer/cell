@@ -118,10 +118,19 @@ impl Working {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        self.prepare_common_field_capture(asset, revision, request, None)
+    }
+    pub(super) fn prepare_common_field_capture(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        mut candidate: Option<&mut Option<Working>>,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         let Some(contract) = CommonFieldContract::from_request(request)? else {
             return Ok(None);
         };
-        if self.schema != PROGRAM_SCHEMA {
+        if !self.indexed_definition() {
             return Ok(None);
         }
         if !node_budget::common_fields_fit(self, request, json_len(request) as u64)? {
@@ -236,6 +245,7 @@ impl Working {
         if json_len(&diff) + json_len(&reverse_diff) > MAX_DIFF_BYTES {
             return Ok(None);
         }
+        capture_definition_candidate(candidate, applied);
         Ok(Some(ProjectDomainDeltaResult {
             delta: json(&delta)?,
             diff,

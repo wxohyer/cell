@@ -825,6 +825,8 @@ fn library_context_choices(bindings: &[crate::BindingDeclaration]) -> Vec<Refere
 struct ChoiceContext<'a> {
     document: cell_id::CellId,
     graph: crate::GraphTarget,
+    current: Option<&'a crate::BlueprintWorkingDefinition>,
+    current_graph: Option<&'a crate::BlueprintWorkingGraph>,
     definition: &'a crate::BlueprintDefinition,
     host_specs: &'a [blueprint::HostOperationSpec],
     library_bindings: Option<&'a LibraryBindingContext>,
@@ -834,14 +836,77 @@ impl<'a> From<&'a InspectorContext> for ChoiceContext<'a> {
         Self {
             document: ctx.document,
             graph: ctx.graph,
+            current: None,
+            current_graph: None,
             definition: &ctx.definition,
             host_specs: &ctx.host_specs,
             library_bindings: ctx.library_bindings.as_ref(),
         }
     }
 }
+impl ChoiceContext<'_> {
+    fn variables(&self) -> impl Iterator<Item = &crate::VariableDeclaration> {
+        self.current
+            .into_iter()
+            .flat_map(|c| c.variables_iter())
+            .chain(
+                self.current
+                    .is_none()
+                    .then_some(&self.definition.variables)
+                    .into_iter()
+                    .flatten(),
+            )
+    }
+    fn interfaces(&self) -> impl Iterator<Item = &crate::InterfaceDeclaration> {
+        self.current
+            .into_iter()
+            .flat_map(|c| c.interfaces_iter())
+            .chain(
+                self.current
+                    .is_none()
+                    .then_some(&self.definition.interfaces)
+                    .into_iter()
+                    .flatten(),
+            )
+    }
+    fn bindings(&self) -> impl Iterator<Item = &crate::BindingDeclaration> {
+        self.current
+            .into_iter()
+            .flat_map(|c| c.bindings_iter())
+            .chain(
+                self.current
+                    .is_none()
+                    .then_some(&self.definition.bindings)
+                    .into_iter()
+                    .flatten(),
+            )
+    }
+    fn handlers(&self) -> impl Iterator<Item = &crate::EventHandlerDeclaration> {
+        self.current.into_iter().flat_map(|c| c.handlers()).chain(
+            self.current
+                .is_none()
+                .then_some(&self.definition.handlers)
+                .into_iter()
+                .flatten(),
+        )
+    }
+    fn events(&self) -> impl Iterator<Item = &crate::EventDeclaration> {
+        self.current.into_iter().flat_map(|c| c.events()).chain(
+            self.current
+                .is_none()
+                .then_some(&self.definition.events)
+                .into_iter()
+                .flatten(),
+        )
+    }
+}
 fn choice_context_valid(ctx: &ChoiceContext<'_>) -> bool {
-    matches!(ctx.graph,crate::GraphTarget::Definition{definition,graph} if definition==ctx.definition.id&&ctx.definition.graph(graph).is_some())
+    let crate::GraphTarget::Definition { definition, graph } = ctx.graph;
+    ctx.definition.id == definition
+        && match ctx.current {
+            Some(_) => ctx.current_graph.is_some_and(|g| g.target() == ctx.graph),
+            None => ctx.definition.graph(graph).is_some(),
+        }
 }
 fn context_valid(ctx: &InspectorContext) -> bool {
     choice_context_valid(&ctx.into())
@@ -1617,9 +1682,185 @@ pub(crate) fn signature_choices(
             definition,
             host_specs,
             library_bindings: None,
+            current: None,
+            current_graph: None,
         },
     )
 }
+pub(crate) fn current_signature_choices(
+    node: &BlueprintNode,
+    field: Field,
+    definition: &crate::BlueprintDefinition,
+    host_specs: &[blueprint::HostOperationSpec],
+    lease: &crate::BlueprintWorkingDefinition,
+    graph: &crate::BlueprintWorkingGraph,
+) -> Vec<ReferenceChoice> {
+    choice_values(
+        node,
+        field,
+        &ChoiceContext {
+            document: lease.asset().into_raw(),
+            graph: graph.target(),
+            definition,
+            host_specs,
+            library_bindings: None,
+            current: Some(lease),
+            current_graph: Some(graph),
+        },
+    )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum SymbolChoiceFamily {
+    Import,
+    Parameter,
+    Scoped(ScopedSymbolKind),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ScopedSymbolKind {
+    Local,
+    Variable,
+    Binding,
+    Event,
+    Export,
+}
+
+pub(crate) fn symbol_choice_family(property: &crate::NodeProperty) -> Option<SymbolChoiceFamily> {
+    use crate::NodeProperty;
+    Some(match property {
+        NodeProperty::PublicInterface(_) => SymbolChoiceFamily::Import,
+        NodeProperty::Parameter(_) => SymbolChoiceFamily::Parameter,
+        NodeProperty::Local(_) => SymbolChoiceFamily::Scoped(ScopedSymbolKind::Local),
+        NodeProperty::Variable(_) => SymbolChoiceFamily::Scoped(ScopedSymbolKind::Variable),
+        NodeProperty::Binding(_) => SymbolChoiceFamily::Scoped(ScopedSymbolKind::Binding),
+        NodeProperty::Event(_) => SymbolChoiceFamily::Scoped(ScopedSymbolKind::Event),
+        NodeProperty::Export(_) => SymbolChoiceFamily::Scoped(ScopedSymbolKind::Export),
+        _ => return None,
+    })
+}
+
+impl ScopedSymbolKind {
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Local => ("blueprint.local", "locals"),
+            Self::Variable => ("blueprint.variable", "variables"),
+            Self::Binding => ("blueprint.binding", "bindings"),
+            Self::Event => ("blueprint.event", "events"),
+            Self::Export => ("blueprint.interface", "interfaces"),
+        }
+    }
+
+    fn with_path<T>(
+        self,
+        target: crate::GraphTarget,
+        id: &dyn std::fmt::Display,
+        use_path: impl FnOnce(std::fmt::Arguments<'_>) -> T,
+    ) -> T {
+        let crate::GraphTarget::Definition { definition, graph } = target;
+        let (_, group) = self.names();
+        if matches!(self, Self::Local) {
+            use_path(format_args!(
+                "behavior/{definition}/graphs/{graph}/{group}/{id}"
+            ))
+        } else {
+            use_path(format_args!("behavior/{definition}/{group}/{id}"))
+        }
+    }
+}
+
+fn scoped_symbols(
+    kind: ScopedSymbolKind,
+    template: crate::NodeTemplate,
+    ctx: &ChoiceContext<'_>,
+    mut accept: impl FnMut(&str, &dyn std::fmt::Display) -> bool,
+) -> bool {
+    use crate::NodeTemplate as T;
+    let crate::GraphTarget::Definition { graph, .. } = ctx.graph;
+    match kind {
+        ScopedSymbolKind::Local => ctx
+            .current_graph
+            .into_iter()
+            .flat_map(|g| g.locals_iter())
+            .chain(
+                ctx.current
+                    .is_none()
+                    .then(|| ctx.definition.graphs.iter().find(|g| g.id == graph))
+                    .flatten()
+                    .into_iter()
+                    .flat_map(|g| g.locals.iter()),
+            )
+            .any(|row| accept(&row.name, &row.id)),
+        ScopedSymbolKind::Variable => ctx.variables().any(|row| accept(&row.name, &row.id)),
+        ScopedSymbolKind::Binding => ctx.bindings().any(|row| accept(&row.name, &row.id)),
+        ScopedSymbolKind::Event => ctx.events().any(|row| accept(&row.name, &row.id)),
+        ScopedSymbolKind::Export => ctx
+            .interfaces()
+            .filter(|row| match template {
+                T::CallFunction => matches!(
+                    row.kind,
+                    crate::InterfaceKind::Function | crate::InterfaceKind::Command
+                ),
+                T::CallTask => row.kind == crate::InterfaceKind::Task,
+                T::Return => row.graph == Some(graph),
+                _ => false,
+            })
+            .any(|row| accept(&row.name, &row.id)),
+    }
+}
+
+/// Author confirmation walks the same eligible declarations as Inspector.
+/// Compare the canonical full identity directly against the supplied bytes.
+pub(crate) fn current_scoped_symbol_matches(
+    kind: ScopedSymbolKind,
+    template: crate::NodeTemplate,
+    definition: &crate::BlueprintDefinition,
+    lease: &crate::BlueprintWorkingDefinition,
+    graph: &crate::BlueprintWorkingGraph,
+    value: &cell_semantics::SemanticValue,
+) -> bool {
+    use cell_semantics::{SemanticIdentity, SemanticValue};
+    use std::fmt;
+
+    struct ExactPath<'a>(&'a str);
+    impl fmt::Write for ExactPath<'_> {
+        fn write_str(&mut self, expected: &str) -> fmt::Result {
+            self.0 = self.0.strip_prefix(expected).ok_or(fmt::Error)?;
+            Ok(())
+        }
+    }
+
+    let ctx = ChoiceContext {
+        document: lease.asset().into_raw(),
+        graph: graph.target(),
+        definition,
+        host_specs: &[],
+        library_bindings: None,
+        current: Some(lease),
+        current_graph: Some(graph),
+    };
+    if !choice_context_valid(&ctx) {
+        return false;
+    }
+    let reference = match value {
+        SemanticValue::Null => return true,
+        SemanticValue::Reference(reference) => reference,
+        _ => return false,
+    };
+    let SemanticIdentity::DocumentPath { document, path } = &reference.identity else {
+        return false;
+    };
+    if *document != ctx.document || reference.kind.as_str() != kind.names().0 {
+        return false;
+    }
+    scoped_symbols(kind, template, &ctx, |_, id| {
+        let mut compare = ExactPath(path.as_str());
+        kind.with_path(ctx.graph, id, |args| fmt::write(&mut compare, args))
+            .is_ok()
+            && compare.0.is_empty()
+    })
+}
+
 fn choice_values(
     node: &BlueprintNode,
     field: Field,
@@ -1692,9 +1933,8 @@ fn choice_values(
                     || ctx.library_bindings.as_ref().is_some_and(|source| {
                         source.host_kind == blueprint_definition::LibraryHostKind::Scene
                     });
-                let eligible = d
-                    .bindings
-                    .iter()
+                let eligible = ctx
+                    .bindings()
                     .filter(|binding| {
                         binding.kind == crate::BindingKind::LocalTarget
                             && supported
@@ -1729,8 +1969,7 @@ fn choice_values(
                 && let Some(import) = d.imports.iter().find(|i| Some(i.id) == p.import)
             {
                 result.extend(
-                    d.events
-                        .iter()
+                    ctx.events()
                         .filter(|e| {
                             e.parameters.len() == import.signature.inputs.len()
                                 && e.parameters
@@ -1841,8 +2080,7 @@ fn choice_values(
                 {
                     let element = blueprint_definition::qualify_child(*element, ty);
                     result.extend(
-                        d.interfaces
-                            .iter()
+                        ctx.interfaces()
                             .filter(|e| {
                                 matches!(
                                     e.kind,
@@ -1902,8 +2140,8 @@ fn choice_values(
                 }
             }
         }
-        Field::Symbol => match node.property {
-            P::PublicInterface(_) => result.extend(
+        Field::Symbol => match symbol_choice_family(&node.property) {
+            Some(SymbolChoiceFamily::Import) => result.extend(
                 d.imports
                     .iter()
                     .filter(|i| match node.template {
@@ -1926,58 +2164,24 @@ fn choice_values(
                         value: member("imports", &i.id),
                     }),
             ),
-            P::Local(_) => {
-                let crate::GraphTarget::Definition { definition, graph } = ctx.graph;
-                if let Some(g) = d.graphs.iter().find(|g| g.id == graph) {
-                    result.extend(g.locals.iter().map(|v| ReferenceChoice {
-                        label: v.name.clone(),
-                        value: V::Reference(Box::new(crate::local_authoring::local_ref(
+            Some(SymbolChoiceFamily::Scoped(kind)) => {
+                scoped_symbols(kind, node.template, ctx, |label, id| {
+                    let path = kind.with_path(ctx.graph, id, |args| args.to_string());
+                    result.push(ReferenceChoice {
+                        label: label.to_owned(),
+                        value: V::Reference(Box::new(cell_semantics::SemanticRef::document_path(
+                            kind.names().0.parse().expect("typed Symbol kind"),
                             ctx.document,
-                            definition,
-                            graph,
-                            v.id,
+                            cell_semantics::SemanticPath::new(path).expect("typed Symbol path"),
                         ))),
-                    }));
-                }
+                    });
+                    false
+                });
             }
-            P::Variable(_) => result.extend(d.variables.iter().map(|v| ReferenceChoice {
-                label: v.name.clone(),
-                value: member("variables", &v.id),
-            })),
-            P::Binding(_) => result.extend(d.bindings.iter().map(|v| ReferenceChoice {
-                label: v.name.clone(),
-                value: member("bindings", &v.id),
-            })),
-            P::Event(_) => result.extend(d.events.iter().map(|v| ReferenceChoice {
-                label: v.name.clone(),
-                value: member("events", &v.id),
-            })),
-            P::Export(_) => result.extend(
-                d.interfaces
-                    .iter()
-                    .filter(|v| match node.template {
-                        T::CallFunction => {
-                            v.kind == crate::InterfaceKind::Function
-                                || v.kind == crate::InterfaceKind::Command
-                        }
-                        T::CallTask => v.kind == crate::InterfaceKind::Task,
-                        T::Return => {
-                            v.graph
-                                == match ctx.graph {
-                                    crate::GraphTarget::Definition { graph, .. } => Some(graph),
-                                }
-                        }
-                        _ => false,
-                    })
-                    .map(|v| ReferenceChoice {
-                        label: v.name.clone(),
-                        value: member("interfaces", &v.id),
-                    }),
-            ),
-            P::Parameter(_) => {
+            Some(SymbolChoiceFamily::Parameter) => {
                 let crate::GraphTarget::Definition { graph, .. } = ctx.graph;
-                for h in d.handlers.iter().filter(|h| h.graph == graph) {
-                    if let Some(event) = d.events.iter().find(|e| e.id == h.event) {
+                for h in ctx.handlers().filter(|h| h.graph == graph) {
+                    if let Some(event) = ctx.events().find(|e| e.id == h.event) {
                         for p in &event.parameters {
                             result.push(ReferenceChoice {
                                 label: format!("{} / {}", event.name, p.name),
@@ -1986,7 +2190,7 @@ fn choice_values(
                         }
                     }
                 }
-                for export in d.interfaces.iter().filter(|e| e.graph == Some(graph)) {
+                for export in ctx.interfaces().filter(|e| e.graph == Some(graph)) {
                     for p in &export.inputs {
                         result.push(ReferenceChoice {
                             label: format!("{} / {}", export.name, p.name),
@@ -1995,7 +2199,7 @@ fn choice_values(
                     }
                 }
             }
-            _ => {}
+            None => {}
         },
         Field::HostOperation => result.extend(
             ctx.host_specs

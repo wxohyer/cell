@@ -53,11 +53,11 @@ pub(super) fn context(
     let definition = state.base.document.definition();
     let graph = GraphTarget::Definition {
         definition: definition.id,
-        graph: definition
-            .graphs
-            .first()
-            .ok_or_else(|| invalid("Pin source graph missing"))?
-            .id,
+        graph: match &state.headers {
+            Some(h) => h.graphs.iter().next().map(|(id, _)| *id),
+            None => definition.graphs.first().map(|g| g.id),
+        }
+        .ok_or_else(|| invalid("current Pin source graph absent"))?,
     };
     // Only canonical typed-ID widths enter these counters; this identifier is
     // not emitted, installed or added to the known author inventory.

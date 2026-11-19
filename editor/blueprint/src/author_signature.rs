@@ -1,6 +1,6 @@
 //! Typed declaration selection and atomic signature rebinding shared by GUI and Project adapters.
 use crate::*;
-use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
 use cell_project::{ProjectCommandError, ProjectErrorCode};
 use cell_semantics::{SemanticIdentity, SemanticValue};
 #[path = "author_signature/pin_type_argument.rs"]
@@ -182,7 +182,7 @@ pub(crate) fn configure_node_in_candidate(
                 (e.from_node == node && e.from_pin == pin) || (e.to_node == node && e.to_pin == pin)
             })
         },
-        &mut |_| Ok(SystemIdGenerator.generate()),
+        &mut |_| Ok(crate::behavior::author_identity::fresh("signature-pin")),
     )?;
     validate_configured_types(definition, &next)?;
     let data = &mut definition
@@ -226,16 +226,65 @@ pub fn configure_nodes(
     specs: &[blueprint::HostOperationSpec],
 ) -> Result<(), ProjectCommandError> {
     let mut candidate = definition.clone();
-    for (graph, node, property) in nodes {
-        configure_node_in_candidate(&mut candidate, *graph, *node, property.clone(), specs)?;
-    }
-    candidate
-        .validate(Default::default())
-        .map_err(|e| failure(e.to_string()))?;
+    configure_nodes_in_candidate(&mut candidate, nodes, specs)?;
     *definition = candidate;
     Ok(())
 }
+/// Original signature/whole-definition validation on an already disposable
+/// transaction candidate, without a second full author-body clone.
+pub(crate) fn configure_nodes_in_candidate(
+    definition: &mut BlueprintDefinition,
+    nodes: &[(GraphId, NodeId, NodeProperty)],
+    specs: &[blueprint::HostOperationSpec],
+) -> Result<(), ProjectCommandError> {
+    for (graph, node, property) in nodes {
+        configure_node_in_candidate(definition, *graph, *node, property.clone(), specs)?;
+    }
+    definition
+        .validate(Default::default())
+        .map_err(|e| failure(e.to_string()))
+}
+pub(crate) fn configure_node_checked_in_candidate(
+    definition: &mut BlueprintDefinition,
+    graph: GraphId,
+    node: NodeId,
+    property: NodeProperty,
+    specs: &[blueprint::HostOperationSpec],
+) -> Result<(), ProjectCommandError> {
+    configure_nodes_in_candidate(definition, &[(graph, node, property)], specs)
+}
 pub fn apply_typed_node_property(
+    document: cell_id::CellId,
+    definition: &mut BlueprintDefinition,
+    graph: GraphId,
+    node: NodeId,
+    name: &str,
+    value: &SemanticValue,
+    specs: &[blueprint::HostOperationSpec],
+) -> Result<(), ProjectCommandError> {
+    if matches!(
+        name,
+        "blueprint.library_input" | "blueprint.library_parameter" | "blueprint.library_context"
+    ) {
+        return apply_typed_node_property_in_candidate(
+            document, definition, graph, node, name, value, specs,
+        );
+    }
+    let mut candidate = definition.clone();
+    apply_typed_node_property_in_candidate(
+        document,
+        &mut candidate,
+        graph,
+        node,
+        name,
+        value,
+        specs,
+    )?;
+    *definition = candidate;
+    Ok(())
+}
+
+pub(crate) fn apply_typed_node_property_in_candidate(
     document: cell_id::CellId,
     definition: &mut BlueprintDefinition,
     graph: GraphId,
@@ -292,11 +341,10 @@ pub fn apply_typed_node_property(
         return Err(failure("typed selector requires an inline signature field"));
     };
     if current.template.has_dynamic_signature() {
-        configure_node(definition, graph, node, property, specs)
+        configure_node_in_candidate(definition, graph, node, property, specs)?;
     } else {
         let (next, _) = configured_static_target(current, None, property)?;
-        let mut candidate = definition.clone();
-        *candidate
+        *definition
             .graphs
             .iter_mut()
             .find(|g| g.id == graph)
@@ -306,12 +354,12 @@ pub fn apply_typed_node_property(
             .iter_mut()
             .find(|n| n.id == node)
             .unwrap() = next;
-        candidate
-            .validate(Default::default())
-            .map_err(|e| failure(e.to_string()))?;
-        *definition = candidate;
-        Ok(())
     }
+    // Keep the original complete declaration/type/inventory validation after
+    // each signature mutation; only redundant author-body copying was removed.
+    definition
+        .validate(Default::default())
+        .map_err(|e| failure(e.to_string()))
 }
 
 /// A borrowed unchanged property or a bounded inline field projection. No
@@ -386,21 +434,36 @@ fn project_signature_argument<'a>(
     name: &str,
     value: SignatureArgument<'_>,
 ) -> Result<ProjectedSignatureProperty<'a>, ProjectCommandError> {
+    project_signature_fields(current.template, current.property, name, value)
+}
+pub(crate) fn project_symbolic_signature_property<'a>(
+    template: NodeTemplate,
+    property: &'a NodeProperty,
+    _format_args: usize,
+    name: &str,
+    value: &SemanticValue,
+) -> Result<ProjectedSignatureProperty<'a>, ProjectCommandError> {
+    project_signature_fields(template, property, name, SignatureArgument::Typed(value))
+}
+fn project_signature_fields<'a>(
+    template: NodeTemplate,
+    source: &'a NodeProperty,
+    name: &str,
+    value: SignatureArgument<'_>,
+) -> Result<ProjectedSignatureProperty<'a>, ProjectCommandError> {
     use crate::inspector_schema::Field;
     // These are field effects of the author protocol. They are also used by
     // the owning reducer; they do not select fees by a node or library name.
     if signature_preserving_property(name) {
-        return Ok(ProjectedSignatureProperty::BorrowedUnchanged(
-            current.property,
-        ));
+        return Ok(ProjectedSignatureProperty::BorrowedUnchanged(source));
     }
     if name == "blueprint.arguments" {
         let count = format_argument(value)?;
-        if current.template != NodeTemplate::FormatText {
+        if template != NodeTemplate::FormatText {
             return Err(failure("arguments require a Format Text node"));
         }
         return Ok(ProjectedSignatureProperty::FormatCount {
-            property: current.property,
+            property: source,
             arguments: count,
         });
     }
@@ -411,7 +474,7 @@ fn project_signature_argument<'a>(
             .and_then(|path| path.rsplit('/').next())
             .ok_or_else(|| failure("typed author document reference required"))
     };
-    if let NodeProperty::Collection(original) = current.property {
+    if let NodeProperty::Collection(original) = source {
         let blueprint_definition::CollectionProperty {
             ty,
             field: selected_field,
@@ -462,7 +525,7 @@ fn project_signature_argument<'a>(
                 let count = value
                     .integer()
                     .ok_or_else(|| failure("integer count required"))?;
-                if current.template != NodeTemplate::ArrayMake || !(0..=256).contains(&count) {
+                if template != NodeTemplate::ArrayMake || !(0..=256).contains(&count) {
                     return Err(failure("array count out of range"));
                 }
                 p.count = count as u32;
@@ -474,7 +537,7 @@ fn project_signature_argument<'a>(
         ));
     }
     let property = if value.is_null() {
-        match current.property {
+        match source {
             NodeProperty::PublicInterface(p) => {
                 let blueprint_definition::PublicInterfaceProperty { import, event } = p;
                 let mut p = blueprint_definition::PublicInterfaceProperty {
@@ -499,7 +562,7 @@ fn project_signature_argument<'a>(
             _ => return Err(failure("this property cannot be cleared")),
         }
     } else {
-        match (current.property, field) {
+        match (source, field) {
             (NodeProperty::PublicInterface(p), Field::Symbol | Field::ReceiverEvent) => {
                 let blueprint_definition::PublicInterfaceProperty { import, event } = p;
                 let mut p = blueprint_definition::PublicInterfaceProperty {
@@ -870,9 +933,37 @@ pub(crate) fn configured_library_field_target(
     name: &str,
     value: &SemanticValue,
 ) -> Result<(NodeData, Option<NodePresentation>), ProjectCommandError> {
+    configured_library_field_target_with_bindings(
+        definition,
+        current,
+        presentation,
+        name,
+        value,
+        |id| {
+            definition
+                .bindings
+                .iter()
+                .find(|v| v.id == id)
+                .map(|v| v.kind)
+        },
+    )
+}
+pub(crate) fn configured_library_field_target_with_bindings(
+    definition: &BlueprintDefinition,
+    current: &NodeData,
+    presentation: Option<&NodePresentation>,
+    name: &str,
+    value: &SemanticValue,
+    binding_kind: impl Fn(BindingId) -> Option<BindingKind>,
+) -> Result<(NodeData, Option<NodePresentation>), ProjectCommandError> {
     let mut next = current.clone();
     if name == "blueprint.library_context" {
-        crate::function_library::apply_context(definition, &mut next.property, value)?;
+        crate::function_library::apply_context_with_bindings(
+            definition,
+            &mut next.property,
+            value,
+            binding_kind,
+        )?;
     } else {
         crate::function_library::apply_override(definition, &mut next.property, name, value)?;
     }

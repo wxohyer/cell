@@ -171,7 +171,7 @@ fn plot_form_edits_are_draft_only_and_confirmation_queues_one_complete_action() 
     field(&views, "plot.confirm", "apply");
     let actions = views.drain_actions();
     assert_eq!(actions.len(), 1);
-    let UiAuthorAction::SetPlotCurve {
+    let UiAuthorAction::CreatePlotCurve {
         revision,
         curve: completed,
         ..

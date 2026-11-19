@@ -43,6 +43,28 @@ fn fixture() -> (
         root,
     )
 }
+fn context(asset: AssetId, revision: u64) -> cell_project::ProjectDomainPrepareContext {
+    cell_project::ProjectDomainPrepareContext::new(
+        SequenceIdGenerator::new(8_190_000).generate(),
+        asset,
+        SequenceIdGenerator::new(8_190_200 + u128::from(revision)).generate(),
+        cell_project::ProjectEditCursor {
+            session: SequenceIdGenerator::new(8_190_100).generate(),
+            seq: revision,
+        },
+    )
+}
+fn prepare(
+    state: &Arc<dyn ProjectDomainWorkingState>,
+    asset: AssetId,
+    revision: u64,
+    request: &SemanticActionRequest,
+) -> ProjectDomainDeltaResult {
+    state
+        .prepare_action_with_context(asset, revision, request, Some(&context(asset, revision)))
+        .unwrap()
+        .unwrap()
+}
 fn apply(
     state: &Arc<dyn ProjectDomainWorkingState>,
     asset: AssetId,
@@ -50,15 +72,35 @@ fn apply(
     request: &SemanticActionRequest,
 ) -> (Arc<dyn ProjectDomainWorkingState>, ProjectDomainDeltaResult) {
     let adapter = UiProjectAdapter::new();
-    let prepared = state
-        .prepare_action(asset, revision, request)
-        .unwrap()
-        .unwrap();
-    let full = adapter
-        .apply_action(asset, &state.encode(), revision, request)
-        .unwrap();
-    assert_eq!(prepared.diff, full.diff);
-    assert_eq!(prepared.reverse_diff, full.reverse_diff);
+    let prepared = prepare(state, asset, revision, request);
+    let full = blueprint_editor::behavior::author_identity::with_confirmed_behavior_ids(
+        asset,
+        revision,
+        request,
+        &context(asset, revision),
+        || adapter.apply_action(asset, &state.encode(), revision, request),
+    )
+    .unwrap();
+    {
+        let before: serde_json::Value = serde_json::from_slice(&state.encode()).unwrap();
+        let after: serde_json::Value = serde_json::from_slice(&full.bytes).unwrap();
+        let mirrored = crate::owning_working::authoring_effect::record_test_mirror::replay(
+            before.clone(),
+            &prepared.diff,
+        );
+        assert_eq!(
+            serde_json::to_vec(&mirrored).unwrap(),
+            serde_json::to_vec(&after).unwrap()
+        );
+        let restored = crate::owning_working::authoring_effect::record_test_mirror::replay(
+            after,
+            &prepared.reverse_diff,
+        );
+        assert_eq!(
+            serde_json::to_vec(&restored).unwrap(),
+            serde_json::to_vec(&before).unwrap()
+        );
+    }
     adapter
         .validate_persisted_delta(asset, state.schema(), &prepared.delta)
         .unwrap();
@@ -87,15 +129,8 @@ fn resource_ui_create_preserves_single_content_ids_history_and_property_fast_pat
         "ui.widget_create",
         vec![("ui.widget_kind", V::Text("Frame".into()))],
     );
-    let prepared = state.prepare_action(asset, 0, &request).unwrap().unwrap();
-    assert_eq!(
-        prepared.delta,
-        state
-            .prepare_action(asset, 0, &request)
-            .unwrap()
-            .unwrap()
-            .delta
-    );
+    let prepared = prepare(&state, asset, 0, &request);
+    assert_eq!(prepared.delta, prepare(&state, asset, 0, &request).delta);
     let (border_state, create) = apply(&state, asset, 0, &request);
     let doc = adapter.decode_layout(&border_state.encode()).unwrap();
     assert_eq!(doc.nodes.len(), 3);
@@ -133,7 +168,7 @@ fn resource_ui_create_preserves_single_content_ids_history_and_property_fast_pat
         .prepare_action(asset, 2, &property)
         .unwrap()
         .unwrap();
-    assert_eq!(patch.delta["schema_id"], effect::UI_PROPERTY_EFFECT_SCHEMA);
+    assert_eq!(patch.delta["schema_id"], effect::UI_PROPERTY_RECORDS_SCHEMA);
     let edited = label_state.transition(&patch.delta, false).unwrap();
     assert_eq!(
         adapter.decode_layout(&edited.encode()).unwrap().nodes[&label].text,
@@ -306,7 +341,7 @@ fn resource_ui_noop_proof_stale_foreign_and_forged_history_are_rejected() {
         "ui.widget_reorder",
         vec![("ui.index", V::Integer(0))],
     );
-    let proof = next.prepare_action(asset, 1, &same).unwrap().unwrap();
+    let proof = prepare(&next, asset, 1, &same);
     reset_author_work_stats();
     assert!(next.is_noop_action(asset, 1, &same, &proof).unwrap());
     assert_eq!(
@@ -375,14 +410,7 @@ fn resource_ui_new_author_revision_does_not_reuse_retired_widget_identity() {
     let mut reissue = original;
     reissue.expected_revision = Some(2);
     let (recreated, prepared) = apply(&empty, asset, 2, &reissue);
-    assert_eq!(
-        prepared.delta,
-        empty
-            .prepare_action(asset, 2, &reissue)
-            .unwrap()
-            .unwrap()
-            .delta
-    );
+    assert_eq!(prepared.delta, prepare(&empty, asset, 2, &reissue).delta);
     let current =
         adapter.decode_layout(&recreated.encode()).unwrap().nodes[&root].children[0].child;
     assert_ne!(current, retired);

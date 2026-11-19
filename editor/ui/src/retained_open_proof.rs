@@ -45,7 +45,22 @@ impl RuleKey {
 
 pub(super) fn current_rules(adapter: &UiProjectAdapter) -> Option<RuleKey> {
     // 新增实例配置必须显式重新审核闭集，而不能默默沿用旧pure-rule声明。
-    let UiProjectAdapter { font_cache: _ } = adapter;
+    let UiProjectAdapter {
+        font_cache: _,
+        environment: _,
+        ready_environment: _,
+        seed_open: _,
+        #[cfg(test)]
+            transition_reuse_for_test: _,
+        #[cfg(test)]
+            frozen_save_reuse_for_test: _,
+        #[cfg(test)]
+            checkpoint_save_reuse_for_test: _,
+        #[cfg(test)]
+            saved_image_reuse_for_test: _,
+        #[cfg(test)]
+            body_limit_for_test: _,
+    } = adapter;
     let features = [
         cfg!(feature = "border-beam"),
         cfg!(feature = "color-picker"),

@@ -97,8 +97,7 @@ fn combined(a: SignatureShape, b: SignatureShape) -> Result<SignatureShape, Proj
     })
 }
 fn supported(state: &Working, operation: &str) -> bool {
-    state.schema == PROGRAM_SCHEMA
-        && matches!(state.base.document, Document::Program(_))
+    state.indexed_definition()
         && matches!(
             operation,
             "blueprint.property_set" | "blueprint.library_error_mode"
@@ -109,12 +108,52 @@ fn selection(state: &Working, property: Option<&str>) -> (u64, u64) {
         Some("blueprint.collection_count" | "blueprint.arguments") | None => (0, 0),
         Some(p) if crate::author_signature::signature_preserving_property(p) => (0, 0),
         Some("blueprint.comparison" | "blueprint.conversion_type") => (32768, 32768),
-        _ => state
-            .signature_metrics
-            .as_ref()
-            .map_or((0, 0), |s| s.selection_upper()),
+        _ => {
+            let (base, work) = state
+                .signature_metrics
+                .as_ref()
+                .map_or((0, 0), |s| s.selection_upper());
+            let (extra, visits) = state.headers.as_ref().map_or((0, 0), |h| {
+                h.identities
+                    .selector_growth(state.current_members.handlers_len())
+            });
+            (base.saturating_add(extra), work.saturating_add(visits))
+        }
     }
 }
+fn selection_for_node(
+    state: &Working,
+    key: NodeKey,
+    property: Option<&str>,
+) -> Result<(u64, u64), ProjectCommandError> {
+    use crate::inspector_schema::{SymbolChoiceFamily, symbol_choice_family};
+
+    let original = selection(state, property);
+    if state.headers.is_none() || property != Some("blueprint.symbol") {
+        return Ok(original);
+    }
+    let Some(node) = state
+        .node_tables
+        .get(&key.0)
+        .and_then(|rows| rows.get(&key.1))
+    else {
+        return Ok(original);
+    };
+    if !matches!(
+        symbol_choice_family(&node.node.property),
+        Some(SymbolChoiceFamily::Scoped(_))
+    ) {
+        return Ok(original);
+    }
+    // A scoped Symbol edit preserves the node property family and the
+    // declaration sources, including when Undo checks the restored row.
+    // Membership traverses the same borrowed rows as Inspector, but only
+    // allocates the shallow Working lease and at most one short error.
+    // Keep charging the original source traversal and identity comparison work.
+    let bytes = add(caller_arc_shallow::<Working>()?, 256)?;
+    Ok((bytes.min(original.0), original.1))
+}
+
 fn typed_shapes<'a>(
     state: &Working,
     key: NodeKey,
@@ -133,9 +172,7 @@ fn typed_shapes<'a>(
     if !cache.matches_base(&state.base) {
         return Err(invalid("PinShape fee source scope changed"));
     }
-    let old = cache
-        .shape(key.0, node.as_ref().into())
-        .map_err(|e| invalid(e.to_string()))?;
+    let old = state.shape_for(key.0, node.as_ref().into())?;
     if request.operation.as_str() == "blueprint.library_error_mode" {
         let mode = crate::library_error_authoring::parse_error_mode(
             crate::project_adapter::argument(request, "blueprint.error_mode")?,
@@ -154,9 +191,7 @@ fn typed_shapes<'a>(
         property,
         crate::project_adapter::argument(request, "blueprint.property_value")?,
     )?;
-    let new = cache
-        .shape(key.0, projected.view(node.as_ref().into()))
-        .map_err(|e| invalid(e.to_string()))?;
+    let new = state.shape_for(key.0, projected.view(node.as_ref().into()))?;
     Ok((old, new, Some(property)))
 }
 #[derive(Default)]
@@ -347,6 +382,56 @@ fn upper(
             .map_err(|_| invalid("PinShape combined COW path overflow"))?;
     }
     let identity = indexes.existing_field_paths_upper(pins)?;
+    let references = state
+        .current_members
+        .references
+        .group_pin_lookup_work(c.group_entries as u64)?;
+    let source_work = state
+        .signature_metrics
+        .as_ref()
+        .unwrap()
+        .library_creation_source_native();
+    finish_upper(
+        shape,
+        wire,
+        request,
+        incoming,
+        c,
+        selector,
+        result_owner,
+        raw,
+        node_row,
+        pin_rows,
+        row_work,
+        pin_author,
+        pin_json,
+        paths.staged_shallow_bytes,
+        paths.retained_shallow_bytes,
+        identity,
+        references,
+        source_work,
+    )
+}
+fn finish_upper(
+    shape: SignatureShape,
+    wire: u64,
+    request: u64,
+    incoming: u64,
+    c: Closure,
+    selector: (u64, u64),
+    result_owner: ResultOwner,
+    raw: u64,
+    node_row: u64,
+    pin_rows: u64,
+    row_work: u64,
+    pin_author: u64,
+    pin_json: u64,
+    stage_paths: u64,
+    retained_paths: u64,
+    identity: u64,
+    references: u64,
+    source_work: u64,
+) -> Result<ProjectDomainTransitionUpperBound, ProjectCommandError> {
     let body = sum(&[raw, mul(request, 2)?, pin_author, incoming, 8192])?;
     let codec = sum(&[
         mul(wire, 16)?,
@@ -381,7 +466,7 @@ fn upper(
     let native = sum(&[
         receipt,
         mul(selector.0, 3)?,
-        mul(paths.staged_shallow_bytes, 4)?,
+        mul(stage_paths, 4)?,
         mul(identity, 4)?,
     ])?;
     let resident = match result_owner {
@@ -404,19 +489,10 @@ fn upper(
         }
         ResultOwner::WorkingRoot { .. } => native,
     };
-    let references = state
-        .current_members
-        .references
-        .group_pin_lookup_work(c.group_entries as u64)?;
     let pair_sort = add(shape.pins, c.edges as u64 * 4)?;
     let levels = u64::from(u64::BITS - pair_sort.saturating_add(1).leading_zeros());
     let sort = mul(mul(pair_sort, levels + 1)?, 1024)?;
     let square = mul(mul(shape.pins, shape.pins)?, 128)?;
-    let source_work = state
-        .signature_metrics
-        .as_ref()
-        .unwrap()
-        .library_creation_source_native();
     let peak = Upper {
         work_units: sum(&[
             mul(
@@ -442,7 +518,7 @@ fn upper(
         ResultOwner::PreparedDelta => None,
         ResultOwner::WorkingRoot { identity, payload } => Some(
             sum(&[
-                paths.retained_shallow_bytes,
+                retained_paths,
                 identity,
                 payload,
                 caller_arc_shallow::<NodeImage>()?,
@@ -482,7 +558,7 @@ pub(super) fn prepare(
                 current_closure(state, key)?
             },
             false,
-            selection(state, property),
+            selection_for_node(state, key, property)?,
             ResultOwner::PreparedDelta,
         )?
         .peak,
@@ -617,8 +693,8 @@ fn wire_shapes<'a>(
     }
     crate::author_signature::with_wire_signature_views(before, property, value, |a, b| {
         Ok((
-            cache.shape(key.0, a).map_err(|e| invalid(e.to_string()))?,
-            cache.shape(key.0, b).map_err(|e| invalid(e.to_string()))?,
+            state.shape_for(key.0, a)?,
+            state.shape_for(key.0, b)?,
             Some(property),
         ))
     })?
@@ -757,7 +833,7 @@ pub(super) fn transition(
         incoming,
         c,
         reverse,
-        selection(state, property),
+        selection_for_node(state, key, property)?,
         ResultOwner::WorkingRoot {
             identity: identity.retained_shallow_bytes,
             payload,
@@ -766,4 +842,231 @@ pub(super) fn transition(
     upper.peak.staged_bytes = add(upper.peak.staged_bytes, mul(incoming, 4)?)?;
     upper.peak.resident_bytes = add(upper.peak.resident_bytes, mul(incoming, 4)?)?;
     Ok(Some(upper))
+}
+
+pub(in crate::program_adapter::incremental) fn pin_witness_shape(
+    state: &Working,
+    request: &SemanticActionRequest,
+    _wire: u64,
+) -> Result<BlueprintDefinitionWitnessShape, ProjectCommandError> {
+    use BlueprintDefinitionRecordKey as K;
+    use BlueprintDefinitionWitnessShape as S;
+    let key = ref_key(&request.target).ok_or_else(|| invalid("Pin witness target missing"))?;
+    let (old, new, property) = typed_shapes(state, key, request)?;
+    let signature = combined(old, new)?;
+    let cache = state
+        .witness_shapes
+        .as_ref()
+        .ok_or_else(|| invalid("missing Pin witness index"))?;
+    let mut shape = cache
+        .get(&K::Node(key.0, key.1))
+        .ok_or_else(|| invalid("missing current node witness"))?
+        .scaled(2)?
+        .checked_add(S::presentation_upper().scaled(2)?)?;
+    let env = state
+        .base
+        .environment
+        .as_ref()
+        .ok_or_else(|| invalid("Pin witness environment missing"))?;
+    let defs = env.pin_definition_schema();
+    let pin_raw = defs
+        .raw_shape_upper(signature.pins, signature.id_bytes, signature.label_bytes)
+        .map_err(invalid)?;
+    let pin_bytes = defs
+        .json_upper(signature.pins, signature.id_bytes, signature.label_bytes)
+        .map_err(invalid)?;
+    shape = shape
+        .checked_add(S::from_raw_upper(pin_raw, pin_bytes))?
+        .checked_add(S {
+            items: signature.pins,
+            strings: signature.pins,
+            compact_bytes: signature.pins * 64,
+            ..S::default()
+        })?;
+    if !property.is_some_and(crate::author_signature::signature_preserving_property) {
+        let c = current_closure(state, key)?;
+        shape = shape
+            .checked_add(S::wire_upper().scaled(c.edges as u64)?)?
+            .checked_add(S::routes_upper(c.routes as u64, c.route_wire)?)?
+            .checked_add(S {
+                records: 2 * c.groups as u64,
+                arrays: 2 * c.groups as u64,
+                items: 2 * c.group_entries as u64,
+                objects: 2 * c.group_entries as u64,
+                fields: 4 * c.group_entries as u64,
+                strings: 8 * c.group_entries as u64,
+                compact_bytes: 2 * c.group_wire,
+            })?;
+    }
+    Ok(shape)
+}
+impl BlueprintWorkingDefinition {
+    pub fn sequence_pin_kernel_upper(
+        &self,
+        g: GraphId,
+        growth: usize,
+        row: BlueprintDefinitionWitnessShape,
+        pins: usize,
+        family: u64,
+        incident: BlueprintDefinitionWitnessShape,
+        input: BlueprintDefinitionWitnessShape,
+        property: Option<&str>,
+        library: &SequenceLibraryGrowth,
+        prepare: bool,
+    ) -> Result<ProjectDomainTransitionUpperBound, ProjectCommandError> {
+        let n = u64::try_from(pins).map_err(|_| invalid("symbolic Pin width"))?;
+        // Pin.validate and NodeData.validate bound the spelling widths. Each
+        // byte must also occur in the prospective before/after row encoding.
+        let ids = mul(256, n)?.min(row.compact_bytes);
+        let labels = mul(1024, n)?.min(row.compact_bytes);
+        let s = SignatureShape {
+            pins: n,
+            inputs: 0,
+            outputs: n,
+            id_bytes: ids,
+            label_bytes: labels,
+            generated_work: add(mul(n, 256)?, add(ids, labels)?)?,
+        };
+        self.sequence_pin_kernel_upper_with_signature(
+            g, growth, row, s, family, incident, input, property, library, prepare,
+        )
+    }
+    pub fn sequence_pin_kernel_upper_with_signature(
+        &self,
+        g: GraphId,
+        growth: usize,
+        row: BlueprintDefinitionWitnessShape,
+        s: SignatureShape,
+        family: u64,
+        incident: BlueprintDefinitionWitnessShape,
+        input: BlueprintDefinitionWitnessShape,
+        property: Option<&str>,
+        library: &SequenceLibraryGrowth,
+        prepare: bool,
+    ) -> Result<ProjectDomainTransitionUpperBound, ProjectCommandError> {
+        let state = &self.state;
+        state
+            .headers
+            .as_ref()
+            .and_then(|h| h.graphs.get(&g))
+            .ok_or_else(|| invalid("prospective pin scope missing"))?;
+        let current = library.source_size(self)?;
+        let pins = usize::try_from(s.pins).map_err(|_| invalid("prospective pin count width"))?;
+        let edges = usize::try_from(incident.records)
+            .map_err(|_| invalid("prospective incidence width"))?;
+        let group_entries = usize::try_from(incident.items)
+            .map_err(|_| invalid("prospective group member width"))?;
+        let adjacency = super::sequence_shape_native(incident)?;
+        let c = Closure {
+            edges,
+            routes: edges,
+            groups: edges,
+            group_entries,
+            route_native: adjacency,
+            group_native: adjacency,
+            route_wire: incident.compact_bytes,
+            group_wire: incident.compact_bytes,
+        };
+        let (pin_rows, row_work, pin_author, pin_json) = shape_rows(state, s)?;
+        let request = super::sequence_shape_native(input)?;
+        let raw = super::sequence_shape_native(row)?;
+        let node_row = sum(&[family, request, pin_author, 8192])?;
+        let (stage, retained) = self.sequence_member_paths_after_growth(
+            growth,
+            edges,
+            pins.checked_add(group_entries)
+                .ok_or_else(|| invalid("prospective pin and group widths"))?,
+            1,
+            edges,
+        )?;
+        let identity = state.indexes().existing_field_paths_upper(pins)?;
+        let references = state
+            .current_members
+            .references
+            .group_pin_lookup_work(group_entries as u64)?;
+        let mut selector = selection(state, property);
+        let mut source = state
+            .signature_metrics
+            .as_ref()
+            .expect("indexed signatures")
+            .library_creation_source_native();
+        if library.has_source_edits() {
+            source = source.max(super::sequence_shape_native(current.shape)?);
+            // Type selectors can acquire options from newly installed imports.
+            if property.is_some_and(|p| {
+                !crate::author_signature::signature_preserving_property(p)
+                    && !matches!(
+                        p,
+                        "blueprint.collection_count"
+                            | "blueprint.arguments"
+                            | "blueprint.comparison"
+                            | "blueprint.conversion_type"
+                    )
+            }) {
+                let (types, members) = current.counts.type_members()?;
+                let choices = add(types, members)?;
+                let names = mul(choices, add(current.shape.compact_bytes, 3)?)?;
+                selector.0 = add(
+                    selector.0,
+                    add(
+                        mul(
+                            choices,
+                            super::super::signature_metrics::choice_native_unit(),
+                        )?,
+                        mul(names, 4)?,
+                    )?,
+                )?;
+                selector.1 = add(selector.1, add(mul(choices, 4096)?, mul(names, 8)?)?)?;
+            }
+        }
+        // A compound can also introduce local-target binding declarations.
+        if property.is_some_and(|p| {
+            matches!(
+                p,
+                "blueprint.symbol" | "blueprint.library_context" | "blueprint.receiver_event"
+            )
+        }) {
+            let n = growth as u64;
+            selector.0 = add(
+                selector.0,
+                mul(
+                    n,
+                    add(super::super::signature_metrics::choice_native_unit(), 4096)?,
+                )?,
+            )?;
+            selector.1 = add(selector.1, mul(n, 12288)?)?;
+        }
+        let owner = if prepare {
+            ResultOwner::PreparedDelta
+        } else {
+            ResultOwner::WorkingRoot {
+                identity,
+                payload: sum(&[raw, c.route_native, c.group_native])?,
+            }
+        };
+        let mut upper = finish_upper(
+            s,
+            input.compact_bytes,
+            request,
+            raw,
+            c,
+            selector,
+            owner,
+            raw,
+            node_row,
+            pin_rows,
+            row_work,
+            pin_author,
+            pin_json,
+            stage,
+            retained,
+            identity,
+            references,
+            source,
+        )?;
+        if prepare {
+            upper.peak.resident_bytes = upper.peak.resident_bytes.max(upper.peak.staged_bytes);
+        }
+        Ok(upper)
+    }
 }

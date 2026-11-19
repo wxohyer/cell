@@ -1,7 +1,7 @@
 use super::*;
 use cell_id::IdGeneratorExt;
 use cell_project::{ProjectCommand, ProjectStoreProvider};
-use cell_semantics::{SemanticRef, SemanticValue};
+use cell_semantics::{SemanticName, SemanticRef, SemanticValue};
 pub(super) fn context(session: &ProjectSessionHandle) -> HostContext<'_> {
     HostContext {
         session: Some(session.clone()),
@@ -27,7 +27,11 @@ fn dispatch(app: &mut Automation, session: &ProjectSessionHandle, request: Reque
         &mut |_| Ok(json!({})),
     )
 }
-pub(super) fn run(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Value {
+pub(super) fn run_terminal(
+    app: &mut Automation,
+    session: &ProjectSessionHandle,
+    request: Request,
+) -> Value {
     let request = if requires_author_context(&request) {
         let source = run(
             app,
@@ -43,6 +47,10 @@ pub(super) fn run(app: &mut Automation, session: &ProjectSessionHandle, request:
     } else {
         request
     };
+    let operation = match &request {
+        Request::Checked { request, .. } => format!("{request:?}"),
+        _ => format!("{request:?}"),
+    };
     let start = dispatch(app, session, request).unwrap();
     let id = start["operation"].as_str().unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -57,8 +65,7 @@ pub(super) fn run(app: &mut Automation, session: &ProjectSessionHandle, request:
         )
         .unwrap();
         if receipt["receipt"]["state"] != "pending" {
-            assert_eq!(receipt["receipt"]["state"], "completed", "{receipt}");
-            let result = receipt["receipt"]["result"].clone();
+            let _ = &operation;
             dispatch(
                 app,
                 session,
@@ -67,11 +74,115 @@ pub(super) fn run(app: &mut Automation, session: &ProjectSessionHandle, request:
                 },
             )
             .unwrap();
-            return result;
+            return receipt;
         }
         assert!(Instant::now() < deadline);
         std::thread::yield_now();
     }
+}
+pub(super) fn run(app: &mut Automation, session: &ProjectSessionHandle, request: Request) -> Value {
+    let operation = format!("{request:?}");
+    let receipt = run_terminal(app, session, request);
+    assert_eq!(
+        receipt["receipt"]["state"], "completed",
+        "operation={operation}: {receipt}"
+    );
+    receipt["receipt"]["result"].clone()
+}
+pub(super) fn producer_supported(
+    session: &ProjectSessionHandle,
+    asset: db::AssetId,
+    tag: &str,
+    domain: bool,
+) -> bool {
+    let c = pollster::block_on(session.query_effective_capabilities(
+        cell_project::ProjectEffectiveCapabilitiesQuery {
+            project: session.manifest().project_id,
+            expected_revision: session.current_project_revision().unwrap(),
+            expected_cursor: session.edit_cursor().unwrap(),
+            asset: Some(asset),
+            create_kinds: vec![],
+        },
+    ))
+    .unwrap();
+    if domain {
+        c.domain_operations
+            .iter()
+            .find(|v| v.operation == tag)
+            .is_some_and(|v| v.supported)
+    } else {
+        c.commands
+            .iter()
+            .find(|v| v.tag == tag)
+            .is_some_and(|v| v.supported)
+    }
+}
+pub(super) fn assert_unsupported_prepare_unchanged(
+    app: &mut Automation,
+    session: &ProjectSessionHandle,
+    asset: db::AssetId,
+    command: ProjectCommand,
+    expected_code: &str,
+    message: &str,
+) {
+    fn state(s: &ProjectSessionHandle, a: db::AssetId) -> Value {
+        let revision = s.current_project_revision().unwrap();
+        let catalog = s.current_catalog().unwrap();
+        let source = pollster::block_on(s.read_author_document(
+            cell_project::ProjectAuthorDocumentRequest {
+                project: s.manifest().project_id,
+                asset: a,
+                expected_project_revision: revision,
+                max_bytes: 8 << 20,
+            },
+            cell_storage::OperationContext::default(),
+        ))
+        .unwrap();
+        let saved = if let Some(id) = catalog.assets[&a].current_revision {
+            Some(
+                pollster::block_on(s.read_saved_author_document(
+                    cell_project::ProjectSavedAuthorDocumentRequest {
+                        project: s.manifest().project_id,
+                        asset: a,
+                        revision: id,
+                        expected_project_revision: revision,
+                        max_bytes: 8 << 20,
+                    },
+                    cell_storage::OperationContext::default(),
+                ))
+                .unwrap()
+                .bytes,
+            )
+        } else {
+            None
+        };
+        json!({"author":source.document.bytes.materialize(8<<20).unwrap(),"author_revision":source.document.revision,"dirty":source.document.dirty,"cursor":s.edit_cursor().unwrap(),"history":s.history_state().unwrap(),"catalog":catalog,"saved":saved,"project_revision":revision})
+    }
+    let before = state(session, asset);
+    let receipt = run_terminal(
+        app,
+        session,
+        Request::Prepare {
+            command,
+            label: "Expected unsupported current producer".into(),
+            expected_revision: session.current_project_revision().unwrap(),
+        },
+    );
+    assert_eq!(receipt["receipt"]["state"], "failed", "{receipt}");
+    assert_eq!(receipt["receipt"]["error"]["code"], expected_code);
+    assert!(
+        receipt["receipt"]["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(message),
+        "{receipt}"
+    );
+    assert_eq!(
+        state(session, asset),
+        before,
+        "unsupported producer must not change author/cursor/history/catalog/Saved"
+    );
+    println!("verified_current_producer_unsupported={message}");
 }
 pub(super) fn query(
     app: &mut Automation,
@@ -194,22 +305,21 @@ fn text(v: &str) -> SemanticValue {
 #[test]
 fn ui_and_scene_owners_discover_and_edit_embedded_graphs_through_formal_commands() {
     let temp = tempfile::tempdir().unwrap();
-    let session = pollster::block_on(
-        cell_project::DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"))
-            .create_project(cell_project::ProjectCreateRequest {
-                name: "HostedBehavior".into(),
-                locator: Some(cell_project::ProjectLocator::DesktopPath(
-                    temp.path().join("HostedBehavior.cell"),
-                )),
-            }),
-    )
+    let provider =
+        cell_project::DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+    provider
+        .register_domain_adapters(vec![
+            Arc::new(ui_editor::UiProjectAdapter::new()),
+            Arc::new(scene_editor::SceneProjectAdapter::new()),
+        ])
+        .unwrap();
+    let session = pollster::block_on(provider.create_project(cell_project::ProjectCreateRequest {
+        name: "HostedBehavior".into(),
+        locator: Some(cell_project::ProjectLocator::DesktopPath(
+            temp.path().join("HostedBehavior.cell"),
+        )),
+    }))
     .unwrap();
-    session
-        .register_domain_adapter(Arc::new(ui_editor::UiProjectAdapter::new()))
-        .unwrap();
-    session
-        .register_domain_adapter(Arc::new(scene_editor::SceneProjectAdapter::new()))
-        .unwrap();
     let mut app = Automation::start(Arc::new(|| {})).unwrap();
     for kind in [db::AssetKind::Custom("ui".into()), db::AssetKind::Scene] {
         let revision = pollster::block_on(session.query_assets(
@@ -217,9 +327,11 @@ fn ui_and_scene_owners_discover_and_edit_embedded_graphs_through_formal_commands
         ))
         .unwrap()
         .project_revision;
-        let created = pollster::block_on(
-            session.execute_command_at_revision(
-                ProjectCommand::CreateAsset {
+        let ticket = run(
+            &mut app,
+            &session,
+            Request::Prepare {
+                command: ProjectCommand::CreateAsset {
                     parent: cell_project::ProjectEntryRef::Project {
                         id: session.manifest().project_id,
                     },
@@ -231,16 +343,19 @@ fn ui_and_scene_owners_discover_and_edit_embedded_graphs_through_formal_commands
                     .into(),
                     kind: kind.clone(),
                 },
-                "创建宿主".into(),
-                revision,
-            ),
-        )
-        .unwrap();
-        assert_eq!(
-            created.status,
-            cell_project::ProjectCommandStatus::Applied,
-            "{created:?}"
+                label: "创建宿主".into(),
+                expected_revision: revision,
+            },
         );
+        let before = author_baseline(&session);
+        let created = run(
+            &mut app,
+            &session,
+            Request::Apply {
+                prepared: ticket["prepared"].as_str().unwrap().into(),
+            },
+        );
+        assert_author_apply(&session, revision, before, &created);
         let asset = pollster::block_on(session.query_assets(cell_project::ProjectAssetQuery::new(
             session.manifest().project_id,
         )))
@@ -265,6 +380,25 @@ fn ui_and_scene_owners_discover_and_edit_embedded_graphs_through_formal_commands
             .unwrap()
             .reference
             .clone();
+        if !producer_supported(&session, asset, "behavior.ensure", true) {
+            let request = cell_semantics::SemanticActionRequest {
+                request_id: cell_id::SystemIdGenerator.generate(),
+                target: owner.clone(),
+                operation: "behavior.ensure".parse().unwrap(),
+                arguments: Default::default(),
+                expected_revision: Some(view.document_revision),
+                dry_run: false,
+            };
+            assert_unsupported_prepare_unchanged(
+                &mut app,
+                &session,
+                asset,
+                ProjectCommand::ApplySemanticAction { asset, request },
+                "invalid_request",
+                "Full action outside registered operations",
+            );
+            continue;
+        }
         author(
             &mut app,
             &session,
@@ -392,11 +526,11 @@ fn ui_and_scene_owners_discover_and_edit_embedded_graphs_through_formal_commands
             .find_map(|source| {
                 source
                     .properties
-                    .get(&"ui.behavior_owner_events".parse().unwrap())
+                    .get(&"ui.behavior_owner_events".parse::<SemanticName>().unwrap())
                     .or_else(|| {
                         source
                             .properties
-                            .get(&"behavior.host_events".parse().unwrap())
+                            .get(&"behavior.host_events".parse::<SemanticName>().unwrap())
                     })
             })
             .expect("formal current owner events must be publicly discoverable");
@@ -407,8 +541,8 @@ fn ui_and_scene_owners_discover_and_edit_embedded_graphs_through_formal_commands
             panic!("event descriptor is an object")
         };
         let selected = event
-            .get(&"behavior.host_event".parse().unwrap())
-            .or_else(|| event.get(&"behavior.event".parse().unwrap()))
+            .get(&"behavior.host_event".parse::<SemanticName>().unwrap())
+            .or_else(|| event.get(&"behavior.event".parse::<SemanticName>().unwrap()))
             .unwrap()
             .clone();
         author(

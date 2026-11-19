@@ -121,18 +121,22 @@ pub(crate) async fn verify_auxiliary<S: cell_storage::AsyncStorage>(
         .and_then(|n| n.checked_add(65536))
         .ok_or_else(|| budget("auxiliary descriptor validator native upper"))?;
     b.work(document_upper)?;
-    b.stage(document_upper)?;
+    let remaining = b.remaining_allowance();
+    let Some(callback_stage) = remaining.stage.checked_sub(document_upper) else {
+        return b.stage(document_upper);
+    };
     if auxiliary.is_empty() && domain.supports_allocation_free_empty_import_blob_validation() {
-        let remaining = b.remaining_allowance();
         let Some(callback_resident) = remaining.resident.checked_sub(document_upper) else {
-            // Keep the original admission/error before preparing or entering the domain.
+            // Preserve the original Stage charge on Resident admission failure.
+            b.stage(document_upper)?;
             return b.resident(document_upper);
         };
-        // The parent holds the full document peak, unavailable to the callback.
-        // The scope receives exactly the old post-document-charge allowances,
-        // including the Work/Stage needed by a cold environment preparation.
+        // The parent holds both full document reservations outside the scope.
+        // Environment preparation and begin receive the original allowances
+        // after reserving the document and before charging fixed overhead.
         let result = b.with_escrow(
             BudgetAllowance {
+                stage: callback_stage,
                 resident: callback_resident,
                 ..remaining
             },
@@ -160,11 +164,12 @@ pub(crate) async fn verify_auxiliary<S: cell_storage::AsyncStorage>(
         if matches!(&result, Ok(None))
             && domain.supports_allocation_free_empty_import_blob_validation()
         {
-            // Only this never-consumed reservation remains; prior and callback
+            // Only the never-consumed reservations remain; prior and callback
             // charges were already consumed and cannot be refunded here.
             return Ok(());
         }
-        // Do not use `?` on the scope result before charging the held peak.
+        // Settle both held document reservations before returning any error.
+        b.stage(document_upper)?;
         b.resident(document_upper)?;
         return match result {
             Err(error) => Err(error),
@@ -177,6 +182,7 @@ pub(crate) async fn verify_auxiliary<S: cell_storage::AsyncStorage>(
             Ok(None) => Err(invalid("allocation-free empty auxiliary opt-in changed")),
         };
     }
+    b.stage(document_upper)?;
     b.resident(document_upper)?;
     let upper = total
         .checked_mul(2)

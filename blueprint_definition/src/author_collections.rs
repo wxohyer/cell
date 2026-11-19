@@ -4,6 +4,8 @@
 //! their owning root is dropped; they are not a cross-reopen identity registry.
 use std::{cmp::Ordering, sync::Arc};
 
+pub mod stable_order;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CollectionEditStats {
     pub branch_nodes_created: usize,
@@ -149,39 +151,70 @@ impl<K, V> PersistentAuthorMap<K, V> {
     pub fn insert_arc_upper(&self) -> Result<CollectionAllocationUpper, CollectionError> {
         shallow_upper::<K, V>(insertion_branches(self.height())?, 0)
     }
-    /// Same-tree batch: each preceding fresh insertion may raise height by one.
-    /// No fake collection or payload is constructed. count=0 has zero cost.
+    /// Maximum shallow allocation for a sequence of edits on one AVL tree.
+    /// Every replacement must address an existing key. Removing an absent key
+    /// is allowed. Payload-owned allocations remain the caller's responsibility.
+    pub fn operations_upper(
+        &self,
+        inserts: usize,
+        replaces: usize,
+        removes: usize,
+    ) -> Result<CollectionAllocationUpper, CollectionError> {
+        Self::operations_at_upper(self.height(), self.len(), inserts, replaces, removes)
+    }
+    /// Plan edits for a nested map from its cached maximum height and length.
+    pub fn operations_at_upper(
+        height: usize,
+        len: usize,
+        inserts: usize,
+        replaces: usize,
+        removes: usize,
+    ) -> Result<CollectionAllocationUpper, CollectionError> {
+        let max_len = len.checked_add(inserts).ok_or(CollectionError::Budget)?;
+        // The minimum population of an AVL tree grows at least twofold
+        // every two levels. Insertion can also raise the old height by at most one.
+        let bits = (usize::BITS - max_len.max(1).leading_zeros()) as usize;
+        let max_height = height
+            .checked_add(inserts)
+            .ok_or(CollectionError::Budget)?
+            .min(2 * bits + 2);
+        let before_insert = height
+            .checked_add(inserts.saturating_sub(1))
+            .ok_or(CollectionError::Budget)?
+            .min(max_height);
+        let branches = inserts
+            .checked_mul(insertion_branches(before_insert)?)
+            .and_then(|n| n.checked_add(replaces.checked_mul(max_height)?))
+            .and_then(|n| n.checked_add(removes.checked_mul(max_height)?.checked_mul(6)?))
+            .ok_or(CollectionError::Budget)?;
+        shallow_upper::<K, V>(
+            branches,
+            inserts
+                .checked_add(replaces)
+                .ok_or(CollectionError::Budget)?,
+        )
+    }
     pub fn insert_values_upper(
         &self,
         count: usize,
     ) -> Result<CollectionAllocationUpper, CollectionError> {
-        if count == 0 {
-            return Ok(CollectionAllocationUpper::default());
+        self.operations_upper(count, 0, 0)
+    }
+    /// Borrow a resident key and payload using the key's equivalent borrowed
+    /// ordering. In particular a string lookup does not allocate a new String.
+    pub fn get_key_value_borrowed<Q: ?Sized + Ord>(&self, key: &Q) -> Option<(&K, &V)>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
+        let mut current = self.0.as_deref();
+        while let Some(node) = current {
+            current = match key.cmp(node.key.borrow()) {
+                Ordering::Less => node.left.0.as_deref(),
+                Ordering::Greater => node.right.0.as_deref(),
+                Ordering::Equal => return Some((&node.key, node.value.as_ref())),
+            };
         }
-        self.height()
-            .checked_add(count - 1)
-            .ok_or(CollectionError::Budget)?;
-        let first = self
-            .height()
-            .checked_add(6)
-            .ok_or(CollectionError::Budget)?;
-        let line = count.checked_mul(first).ok_or(CollectionError::Budget)?;
-        let triangle = count
-            .checked_mul(count - 1)
-            .and_then(|n| n.checked_div(2))
-            .ok_or(CollectionError::Budget)?;
-        let small = if self.height() == 0 {
-            count.min(2)
-        } else if self.height() == 1 {
-            1
-        } else {
-            0
-        };
-        let branches = line
-            .checked_add(triangle)
-            .and_then(|n| n.checked_sub(small * 5))
-            .ok_or(CollectionError::Budget)?;
-        shallow_upper::<K, V>(branches, count)
+        None
     }
     /// Allocation-free ordered borrowing for source/budget inspection. The
     /// private immutable AVL bounds recursion by its real height; each payload

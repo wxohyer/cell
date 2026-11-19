@@ -42,8 +42,8 @@ pub(super) fn verify_image_append(
     verify_single_append(before, after, key, image, Role::Image, b)
 }
 
-/// Compare all ordered keys/references with two fixed-stack walks over the
-/// Ready resolver's exact verified Index nodes, without building row vectors.
+/// Prove the exact append using unchanged verified subtrees. A different
+/// balanced representation retains the complete ordered comparison.
 pub(super) fn verify_ready_append(
     before: &Index,
     after: &Index,
@@ -57,6 +57,9 @@ pub(super) fn verify_ready_append(
         "WAL exact index append count",
     )?;
     added.check(added.project, role)?;
+    if before.matches_insert(after, key, added, b)? {
+        return Ok(());
+    }
     let rows = add(before.len(), after.len())?;
     b.work(mul(
         rows,

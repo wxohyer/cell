@@ -497,6 +497,55 @@ impl Index {
             _ => false,
         }
     }
+    /// Compare the writer's path-copy insertion to a separately verified index.
+    /// Shared immutable children prove their entire range. A different legal
+    /// tree shape is handled by the caller's ordered comparison.
+    pub(super) fn matches_insert(
+        &self,
+        after: &Self,
+        key: &str,
+        value: &ObjectRef,
+        b: &mut Budget,
+    ) -> Result<bool> {
+        fn equal(a: &Arc<Node>, c: &Arc<Node>, b: &mut Budget) -> Result<bool> {
+            b.visit()?;
+            b.work((2 * std::mem::size_of::<ObjectRef>() + 64) as u64)?;
+            if Arc::ptr_eq(a, c) {
+                return Ok(true);
+            }
+            if let (Some(left), Some(right)) = (a.stored.get(), c.stored.get()) {
+                return Ok(left == right);
+            }
+            match (&a.body, &c.body) {
+                (Body::Leaf(left), Body::Leaf(right)) => {
+                    if left.len() != right.len() {
+                        return Ok(false);
+                    }
+                    for ((lk, lv), (rk, rv)) in left.iter().zip(right) {
+                        b.work(
+                            (lk.len() + rk.len() + 2 * std::mem::size_of::<ObjectRef>()) as u64,
+                        )?;
+                        if lk != rk || lv != rv {
+                            return Ok(false);
+                        }
+                    }
+                    Ok(true)
+                }
+                (Body::Branch(al, ar), Body::Branch(cl, cr)) => {
+                    Ok(equal(al, cl, b)? && equal(ar, cr, b)?)
+                }
+                _ => Ok(false),
+            }
+        }
+        b.stage(key.len() as u64)?;
+        b.work(key.len() as u64)?;
+        // Inserting an existing key cannot reproduce the already checked +1 count.
+        let candidate = self.put(key.to_owned(), value.clone(), b)?;
+        let (Some(left), Some(right)) = (&candidate.0, &after.0) else {
+            return Ok(false);
+        };
+        Ok(left.count == right.count && equal(left, right, b)?)
+    }
     pub fn len(&self) -> u64 {
         self.0.as_ref().map_or(0, |n| n.count)
     }

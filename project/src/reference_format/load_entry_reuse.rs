@@ -293,6 +293,7 @@ pub(super) struct ReadyOrdinary<'a> {
     pub(super) audit: &'a mut super::ready_audit::ReadyAudit,
     actual_entry: Option<ObjectRef>,
     moved_entry: bool,
+    result_only: bool,
 }
 
 const FROZEN_RULES_CHANGED: &str = "frozen Save reuse rules changed after validation began";
@@ -1101,6 +1102,7 @@ impl<'a> EntryReuse<'a> {
             audit,
             actual_entry: frame.entry.clone(),
             moved_entry,
+            result_only: matches!(frame.kind, WalKind::ResultOnly),
         });
         Ok(())
     }
@@ -1267,7 +1269,7 @@ impl<'a> EntryReuse<'a> {
         ready.audit.begin_inventory(
             catalog,
             root,
-            ready.moved_entry && self.image_mappings.same_tree,
+            (ready.moved_entry || ready.result_only) && self.image_mappings.same_tree,
             b,
         )
     }

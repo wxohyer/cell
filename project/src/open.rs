@@ -37,8 +37,33 @@ pub struct DesktopProjectSession {
     command_ids: Mutex<SystemIdGenerator>,
     external: Mutex<DesktopProjectWatcher>,
     _lease: Option<std::sync::Arc<Mutex<ProjectWriteLease>>>,
+    #[cfg(feature = "memory-first-authoring")]
+    retry_collection_on_close: std::sync::atomic::AtomicBool,
     // Last: all native Session owners retire before this same read-scope handle.
     read_admission: Option<crate::ProjectReadAdmissionHandle>,
+}
+
+#[cfg(feature = "memory-first-authoring")]
+impl DesktopProjectSession {
+    fn queue_collection_after_save(&self, authority: &ProjectResourceSession<DesktopFsStorage>) {
+        authority.queue_saved_object_collection(&self.root);
+        self.retry_collection_on_close
+            .store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[cfg(feature = "memory-first-authoring")]
+impl Drop for DesktopProjectSession {
+    fn drop(&mut self) {
+        // A previous process may have exited mid-sweep. While this reopened
+        // Session is alive its mount prevents deletion, and the foreground
+        // opener has just performed the same cold recovery verification.
+        if *self.retry_collection_on_close.get_mut()
+            && let Ok(authority) = self.resource.get_mut()
+        {
+            authority.queue_saved_object_collection(&self.root);
+        }
+    }
 }
 
 impl ProjectSessionQueryPort for DesktopProjectSession {
@@ -1682,7 +1707,7 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
             let mut resource = self.import_resource("apply prepared session save", false)?;
             let result = resource.complete_session_save(completed);
             if result.command.status == crate::ProjectCommandStatus::Applied {
-                resource.queue_saved_object_collection(&self.root);
+                self.queue_collection_after_save(&resource);
                 self.external
                     .lock()
                     .map_err(|_| {
@@ -1831,7 +1856,7 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
             let mut resource = self.import_resource("save all session edits", false)?;
             let result = resource.complete_session_save(completed);
             if result.command.status == crate::ProjectCommandStatus::Applied {
-                resource.queue_saved_object_collection(&self.root);
+                self.queue_collection_after_save(&resource);
                 self.external
                     .lock()
                     .map_err(|_| {
@@ -1961,7 +1986,7 @@ impl ProjectSessionCommandPort for DesktopProjectSession {
             let mut resource = self.import_resource("save document session edits", false)?;
             let result = resource.complete_session_save(completed);
             if result.command.status == crate::ProjectCommandStatus::Applied {
-                resource.queue_saved_object_collection(&self.root);
+                self.queue_collection_after_save(&resource);
                 self.external
                     .lock()
                     .map_err(|_| {
@@ -2780,11 +2805,6 @@ impl DesktopProjectSession {
         manifest.created_at = authority.state().catalog.created_at;
         manifest.updated_at = authority.state().catalog.updated_at;
         let canonical_root = workspace.layout().root().canonicalize()?;
-        // A previous process may have exited with an unfinished background pass.
-        #[cfg(feature = "memory-first-authoring")]
-        if access_mode == ProjectAccessMode::Writable && authority.revision().value() > 1 {
-            authority.queue_saved_object_collection(&canonical_root);
-        }
         let mut external = DesktopProjectWatcher::new(&canonical_root)?;
         external.initialize_from_publication(
             authority
@@ -2796,6 +2816,10 @@ impl DesktopProjectSession {
             manifest,
             access_mode,
             principal: local_principal(project, "desktop"),
+            #[cfg(feature = "memory-first-authoring")]
+            retry_collection_on_close: (access_mode == ProjectAccessMode::Writable
+                && authority.revision().value() > 1)
+                .into(),
             resource: Mutex::new(authority),
             command_ids: Mutex::new(SystemIdGenerator),
             external: Mutex::new(external),
@@ -2865,6 +2889,8 @@ impl DesktopProjectSession {
             command_ids: Mutex::new(SystemIdGenerator),
             external: Mutex::new(external),
             _lease: Some(lease),
+            #[cfg(feature = "memory-first-authoring")]
+            retry_collection_on_close: false.into(),
             read_admission: None,
         })
     }

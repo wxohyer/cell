@@ -220,7 +220,7 @@ fn run_scheduler_case() {
             drop(reader);
 
             let reopened = open(&root, ProjectAccessMode::Writable);
-            assert!(!Arc::ptr_eq(&worker, &scheduled_worker(&root)));
+            assert!(!workers().lock().unwrap().contains_key(&root));
             assert!(folder(
                 &reopened,
                 SAVED,

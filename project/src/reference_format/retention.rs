@@ -149,7 +149,10 @@ async fn list<S: AsyncStorage>(storage: &S, directory: &str) -> Result<Vec<Stora
     let parent = path(directory)?;
     let children = match storage.list_async(&parent).await {
         Ok(children) => children,
-        Err(StorageError::NotFound(_)) => Vec::new(),
+        Err(StorageError::NotFound(missing)) if missing == parent => {
+            confirm_directory_absent(storage, &parent).await?;
+            Vec::new()
+        }
         Err(error) => return Err(io(error)),
     };
     require(
@@ -163,6 +166,25 @@ async fn list<S: AsyncStorage>(storage: &S, directory: &str) -> Result<Vec<Stora
         )?;
     }
     Ok(children)
+}
+
+async fn confirm_directory_absent<S: AsyncStorage>(
+    storage: &S,
+    directory: &VirtualPath,
+) -> Result<()> {
+    // Some native listing errors identify the containing directory when a
+    // child disappears. Only a fresh metadata absence makes it optional.
+    match storage.metadata_async(directory).await {
+        Err(StorageError::NotFound(missing)) if &missing == directory => Ok(()),
+        Err(error) => Err(io(error)),
+        Ok(_) => Err(crate::ProjectCommandError::new(
+            ProjectErrorCode::RecoveryRequired,
+            format!(
+                "retention directory listing was incomplete: {}",
+                directory.path()
+            ),
+        )),
+    }
 }
 
 fn control(path: &VirtualPath) -> crate::ProjectCommandError {

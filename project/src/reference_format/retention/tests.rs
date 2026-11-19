@@ -207,6 +207,24 @@ fn reference_retention_rejects_changed_head_unknown_control_and_missing_root() {
 }
 
 #[test]
+fn reference_retention_listing_failure_cannot_hide_an_existing_root_directory() {
+    pollster::block_on(async {
+        let (storage, _, _) = fixture().await;
+        let refs = path(".cell/refs").unwrap();
+        assert!(confirm_directory_absent(&storage, &refs).await.is_ok());
+        let root = path(".cell/refs/unrecognized.json").unwrap();
+        write(&storage, &root, b"{}");
+        assert_eq!(
+            confirm_directory_absent(&storage, &refs)
+                .await
+                .unwrap_err()
+                .code,
+            ProjectErrorCode::RecoveryRequired,
+        );
+    });
+}
+
+#[test]
 fn reference_retention_rejects_foreign_and_malformed_cas_envelopes() {
     pollster::block_on(async {
         let (storage, head, expected) = fixture().await;

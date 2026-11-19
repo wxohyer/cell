@@ -49,58 +49,61 @@ impl ByteVerifiedCache {
     }
 }
 
-async fn typed<S: AsyncStorage, T: serde::de::DeserializeOwned + serde::Serialize>(
-    storage: &S,
-    project: db::ProjectId,
-    reference: &ObjectRef,
-    b: &mut Budget,
-) -> Result<()> {
-    let _: T = codec::read(storage, reference, project, reference.role, b).await?;
-    Ok(())
-}
-
 async fn verify_payload<S: AsyncStorage>(
     storage: &S,
     project: db::ProjectId,
     reference: &ObjectRef,
     b: &mut Budget,
 ) -> Result<()> {
-    // 在读bytes之前取得临时buffer额度。typed decoder还会为其DTO另收费。
+    // Reserve the byte buffer before reading. The typed decoder accounts for its DTO.
     b.resident(reference.length)?;
-    match reference.role {
-        Role::RawBody => {
-            let _ = codec::read_raw(storage, reference, project, Role::RawBody, b).await?;
-            Ok(())
-        }
-        Role::Catalog => typed::<S, db::ResourceCatalog>(storage, project, reference, b).await,
-        Role::Folders => typed::<S, Folders>(storage, project, reference, b).await,
-        Role::ResourceArchive => typed::<S, ResourceArchive>(storage, project, reference, b).await,
-        Role::Settings => typed::<S, db::ProjectSettings>(storage, project, reference, b).await,
-        Role::PublishedCommit => typed::<S, PublishedCommit>(storage, project, reference, b).await,
-        Role::Image => typed::<S, Image>(storage, project, reference, b).await,
-        Role::IndexNode => typed::<S, IndexNode>(storage, project, reference, b).await,
-        Role::AuthorOwner => typed::<S, AuthorOwner>(storage, project, reference, b).await,
-        Role::SavedOwner => typed::<S, SavedOwner>(storage, project, reference, b).await,
-        Role::HistoryEntry => typed::<S, Entry>(storage, project, reference, b).await,
-        Role::Effect => typed::<S, Effect>(storage, project, reference, b).await,
+    let bytes = codec::read_raw(storage, reference, project, reference.role, b).await?;
+    decode_payload(&bytes, project, reference.role, b)
+}
+
+pub(super) fn decode_payload(
+    bytes: &[u8],
+    project: db::ProjectId,
+    role: Role,
+    b: &mut Budget,
+) -> Result<()> {
+    fn typed<T: serde::de::DeserializeOwned + serde::Serialize>(
+        bytes: &[u8],
+        project: db::ProjectId,
+        role: Role,
+        b: &mut Budget,
+    ) -> Result<()> {
+        let _: T = codec::decode_envelope(bytes, project, role, b)?;
+        Ok(())
+    }
+    match role {
+        Role::RawBody => Ok(()),
+        Role::Catalog => typed::<db::ResourceCatalog>(bytes, project, role, b),
+        Role::Folders => typed::<Folders>(bytes, project, role, b),
+        Role::ResourceArchive => typed::<ResourceArchive>(bytes, project, role, b),
+        Role::Settings => typed::<db::ProjectSettings>(bytes, project, role, b),
+        Role::PublishedCommit => typed::<PublishedCommit>(bytes, project, role, b),
+        Role::Image => typed::<Image>(bytes, project, role, b),
+        Role::IndexNode => typed::<IndexNode>(bytes, project, role, b),
+        Role::AuthorOwner => typed::<AuthorOwner>(bytes, project, role, b),
+        Role::SavedOwner => typed::<SavedOwner>(bytes, project, role, b),
+        Role::HistoryEntry => typed::<Entry>(bytes, project, role, b),
+        Role::Effect => typed::<Effect>(bytes, project, role, b),
         // Delta的正式跨领域DTO本来就是Value；具体领域语义只由真实消费者证明。
         // 不能把此唯一opaque payload分支推广为其它role的Envelope<Value>兜底。
-        Role::Delta => typed::<S, serde_json::Value>(storage, project, reference, b).await,
-        Role::Diff => typed::<S, Vec<crate::ProjectChange>>(storage, project, reference, b).await,
-        Role::Request => typed::<S, RequestData>(storage, project, reference, b).await,
+        Role::Delta => typed::<serde_json::Value>(bytes, project, role, b),
+        Role::Diff => typed::<Vec<crate::ProjectChange>>(bytes, project, role, b),
+        Role::Request => typed::<RequestData>(bytes, project, role, b),
         Role::ImportProof => {
-            typed::<S, crate::history::reference_import_proof::ImportProof>(
-                storage, project, reference, b,
-            )
-            .await
+            typed::<crate::history::reference_import_proof::ImportProof>(bytes, project, role, b)
         }
-        Role::HistoryNode => typed::<S, HistoryNode>(storage, project, reference, b).await,
-        Role::HistoryRoot => typed::<S, HistoryRoot>(storage, project, reference, b).await,
-        Role::TerminalResult => typed::<S, TerminalResult>(storage, project, reference, b).await,
-        Role::StateRoot => typed::<S, StateRoot>(storage, project, reference, b).await,
-        Role::WalFrame => typed::<S, WalFrame>(storage, project, reference, b).await,
-        Role::Checkpoint => typed::<S, Checkpoint>(storage, project, reference, b).await,
-        Role::PublicationPlan => typed::<S, PublicationPlan>(storage, project, reference, b).await,
+        Role::HistoryNode => typed::<HistoryNode>(bytes, project, role, b),
+        Role::HistoryRoot => typed::<HistoryRoot>(bytes, project, role, b),
+        Role::TerminalResult => typed::<TerminalResult>(bytes, project, role, b),
+        Role::StateRoot => typed::<StateRoot>(bytes, project, role, b),
+        Role::WalFrame => typed::<WalFrame>(bytes, project, role, b),
+        Role::Checkpoint => typed::<Checkpoint>(bytes, project, role, b),
+        Role::PublicationPlan => typed::<PublicationPlan>(bytes, project, role, b),
     }
 }
 

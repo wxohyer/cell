@@ -75,8 +75,18 @@ pub(crate) struct Budget {
     work: u64,
     staged: u64,
     resident: u64,
+    retention: Option<retention::ReadCapture>,
 }
 impl Budget {
+    pub(crate) fn set_retention_capture(&mut self, capture: retention::ReadCapture) {
+        self.retention = Some(capture);
+    }
+    pub(super) fn record_retention_archive_image(&self, reference: &ObjectRef) -> Result<()> {
+        if let Some(capture) = &self.retention {
+            capture.archive_image(reference)?;
+        }
+        Ok(())
+    }
     pub(crate) const HOT_WORK_UNITS: u64 = 512 << 20;
     pub(crate) const HOT_STAGED_BYTES: u64 = 64 << 20;
     pub(crate) const HOT_RESIDENT_BYTES: u64 = 64 << 20;
@@ -120,6 +130,7 @@ impl Budget {
             work: 0,
             staged: 0,
             resident: 0,
+            retention: None,
         };
         std::mem::replace(self, empty)
     }
@@ -236,6 +247,7 @@ impl Budget {
             work: 64 << 30,
             staged: 8 << 30,
             resident: Self::COLD_RESIDENT_BYTES,
+            retention: None,
         }
     }
     pub fn hot() -> Self {
@@ -249,6 +261,7 @@ impl Budget {
             work: Self::HOT_WORK_UNITS,
             staged: Self::HOT_STAGED_BYTES,
             resident: Self::HOT_RESIDENT_BYTES,
+            retention: None,
         }
     }
     fn take(axis: &mut u64, n: u64, label: &str) -> Result<()> {
@@ -320,6 +333,7 @@ impl Budget {
             staged: S,
             logical_io: 0,
             resident: 0,
+            retention: self.retention.clone(),
         };
         let result = run(&mut slice);
         let used = (V - slice.visits, W - slice.work, S - slice.staged);
@@ -392,6 +406,7 @@ impl Budget {
             work,
             staged: stage,
             resident,
+            retention: self.retention.clone(),
         })
     }
     pub(crate) fn require_projection_room(&self, visits: u64, work: u64, stage: u64) -> Result<()> {
@@ -1110,6 +1125,9 @@ pub(crate) async fn read_raw<S: AsyncStorage>(
         bytes.len() as u64 == reference.length && BlobId::for_bytes(&bytes) == reference.digest,
         "CAS original byte identity",
     )?;
+    if let Some(capture) = &b.retention {
+        capture.record(reference)?;
+    }
     Ok(bytes)
 }
 pub(crate) async fn read<S: AsyncStorage, T: DeserializeOwned + Serialize>(
@@ -1146,7 +1164,7 @@ pub(crate) async fn read_with_context<S: AsyncStorage, T: DeserializeOwned + Ser
     context.check(0).map_err(io)?;
     decoded
 }
-fn decode_envelope<T: DeserializeOwned + Serialize>(
+pub(super) fn decode_envelope<T: DeserializeOwned + Serialize>(
     bytes: &[u8],
     project: ProjectId,
     role: Role,

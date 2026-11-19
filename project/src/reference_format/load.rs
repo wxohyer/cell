@@ -837,6 +837,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                         && image.record.codec == archived.codec,
                     "archive typed image owner/revision/codec",
                 )?;
+                b.record_retention_archive_image(&archived.image)?;
                 if let Some((old, _)) = self.retained_images.get(&image.record.id) {
                     let _ = old; // complete different representation already independently verified equivalent by get_exact.
                 } else {

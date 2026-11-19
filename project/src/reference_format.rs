@@ -44,6 +44,7 @@ mod result_budget;
 #[cfg(test)]
 mod result_budget_tests;
 mod retained_reservation;
+pub(crate) mod retention;
 mod runtime;
 mod wal_budget;
 mod wal_projection;

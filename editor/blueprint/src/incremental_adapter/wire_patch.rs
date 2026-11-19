@@ -225,7 +225,7 @@ impl Working {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<WireDelta>, ProjectCommandError> {
-        if self.schema != PROGRAM_SCHEMA
+        if !self.indexed_definition()
             || !matches!(
                 request.operation.as_str(),
                 "blueprint.pin_connect" | "blueprint.pin_disconnect"
@@ -272,9 +272,7 @@ impl Working {
                 crate::wire_rules::validate_connection_shape(node, to_node, source, destination)
                     .map_err(|e| invalid(format!("wire shape: {e:?}")))?;
             if !self
-                .base
-                .document
-                .definition()
+                .schema_source()
                 .pin_types_compatible(destination.data_type, source_type)
             {
                 return Err(invalid("wire owning type provenance differs"));
@@ -355,7 +353,7 @@ impl Working {
         delta: &WireDelta,
         reverse: bool,
     ) -> Result<Self, ProjectCommandError> {
-        if self.schema != PROGRAM_SCHEMA || delta.asset != self.base.asset {
+        if !self.indexed_definition() || delta.asset != self.base.asset {
             return Err(invalid(
                 "wire patch only supports owning standalone Program",
             ));
@@ -493,6 +491,15 @@ impl Working {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        self.prepare_wire_patch_capture(asset, revision, request, None)
+    }
+    pub(super) fn prepare_wire_patch_capture(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        mut candidate: Option<&mut Option<Working>>,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         let Some(delta) = self.plan_wire(asset, revision, request)? else {
             return Ok(None);
         };
@@ -517,6 +524,7 @@ impl Working {
         } else {
             json(&delta)?
         };
+        capture_definition_candidate(candidate, next);
         Ok(Some(ProjectDomainDeltaResult {
             delta: value,
             diff,
@@ -584,6 +592,7 @@ pub(super) struct WireUpper {
     pub routes: usize,
     pub type_comparison_native: u64,
     pub route_work: u64,
+    pub route_wire: u64,
 }
 struct WireCurrentShape {
     graph: GraphId,
@@ -785,7 +794,7 @@ impl Working {
         request: WireFeeRequest<'_>,
         include_duplicate_adjacency: bool,
     ) -> Result<Option<WireCurrentShape>, ProjectCommandError> {
-        if self.schema != PROGRAM_SCHEMA
+        if !self.indexed_definition()
             || !matches!(
                 request.operation,
                 "blueprint.pin_connect" | "blueprint.pin_disconnect"
@@ -853,7 +862,11 @@ impl Working {
         let type_native = if library(definition.data_type)
             || target_definition.is_some_and(|p| library(p.data_type))
         {
-            self.base.retained_native
+            if self.headers.is_some() {
+                node_budget::sequence_nominal_comparison(self.current_published_metadata_size()?)?
+            } else {
+                self.base.retained_native
+            }
         } else {
             0
         };
@@ -873,7 +886,7 @@ impl Working {
         request: &SemanticActionRequest,
         wire: u64,
     ) -> Result<Option<WireUpper>, ProjectCommandError> {
-        if self.schema != PROGRAM_SCHEMA
+        if !self.indexed_definition()
             || !matches!(
                 request.operation.as_str(),
                 "blueprint.pin_connect" | "blueprint.pin_disconnect"
@@ -1212,6 +1225,7 @@ impl Working {
             routes,
             type_comparison_native: type_native,
             route_work,
+            route_wire,
         })
     }
 }
@@ -1424,7 +1438,7 @@ impl Working {
         reverse: bool,
         wire: u64,
     ) -> Result<WireUpper, ProjectCommandError> {
-        if self.schema != PROGRAM_SCHEMA {
+        if !self.indexed_definition() {
             return Err(invalid("wire Value preflight requires standalone Program"));
         }
         let patch = value
@@ -1703,4 +1717,62 @@ fn validate_nested_raw(value: &serde_json::Value) -> Result<(), ProjectCommandEr
         raw_witness(target)?;
     }
     Ok(())
+}
+
+impl BlueprintWorkingDefinition {
+    pub fn sequence_wire_kernel_upper(
+        &self,
+        g: GraphId,
+        growth: usize,
+        incident: BlueprintDefinitionWitnessShape,
+        input: BlueprintDefinitionWitnessShape,
+        may_compare_nominal: bool,
+        library: &SequenceLibraryGrowth,
+        prepare: bool,
+    ) -> Result<cell_project::ProjectDomainTransitionUpperBound, ProjectCommandError> {
+        let op = usize::try_from(incident.records)
+            .map_err(|_| invalid("symbolic wire count exceeds target width"))?;
+        let incoming = node_budget::sequence_shape_native(input)?;
+        let metadata = library.source_size(self)?;
+        let type_native = if may_compare_nominal {
+            node_budget::sequence_nominal_comparison(metadata)?
+        } else {
+            0
+        };
+        // Either direction can insert or retire adjacency entries. Reuse the
+        // same wire algebra for the genuinely local touched record closure.
+        let mut u = self.state.wire_upper_from_shape(
+            g,
+            op,
+            op,
+            1,
+            node_budget::sequence_shape_native(incident)?,
+            incident.compact_bytes,
+            incoming,
+            input.compact_bytes,
+            incoming,
+            type_native,
+            true,
+            prepare,
+        )?;
+        let mut retained_root = u.retained_resident_bytes;
+        if growth != 0 {
+            let (paths, retained) = self.sequence_member_paths_after_growth(
+                growth,
+                0,
+                0,
+                0,
+                op.checked_add(1)
+                    .ok_or_else(|| invalid("symbolic wire growth overflow"))?,
+            )?;
+            u.bound.work_units = node_budget::sum(&[u.bound.work_units, paths])?;
+            u.bound.staged_bytes = node_budget::sum(&[u.bound.staged_bytes, paths])?;
+            u.bound.resident_bytes = node_budget::sum(&[u.bound.resident_bytes, retained])?;
+            retained_root = node_budget::sum(&[retained_root, retained])?;
+        }
+        Ok(cell_project::ProjectDomainTransitionUpperBound {
+            peak: u.bound,
+            retained_resident_bytes: (!prepare).then_some(retained_root),
+        })
+    }
 }

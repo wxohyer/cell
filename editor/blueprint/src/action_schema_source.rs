@@ -3035,6 +3035,51 @@ const BEHAVIOR_OPERATIONS: &[OperationSource<'static>] = &[
             reversible: true,
         },
     },
+    OperationSource {
+        target_kinds: &["blueprint.graph"],
+        action: ActionSource {
+            operation: "behavior.graph_actions",
+            label: "批量构造当前图",
+            description: Some(
+                "One original Project command, one complete current graph. 1..1024 ordinary node/property/wire action intents; local aliases resolve only current nodes/Pins in this graph. No GraphData, NodeData, document bytes or nested batches. Arguments bounded to 256 KiB by confirmed source scope.",
+            ),
+            parameters: &[
+                ParameterSource {
+                    name: "behavior.actions",
+                    label: "动作",
+                    description: Some(
+                        "List of operation/arguments, optional complete target or local node alias, optional newly-created node alias",
+                    ),
+                    schema: ValueSchemaSource {
+                        kind: Some(SemanticValueKind::List),
+                        required: true,
+                        minimum: None,
+                        maximum: None,
+                        allowed: &EMPTY_ALLOWED,
+                        item: Some(&OBJECT_SCHEMA),
+                    },
+                },
+                ParameterSource {
+                    name: "behavior.aliases",
+                    label: "现有节点别名",
+                    description: Some(
+                        "Optional list of alias/complete current node Reference pairs",
+                    ),
+                    schema: ValueSchemaSource {
+                        kind: Some(SemanticValueKind::List),
+                        required: false,
+                        minimum: None,
+                        maximum: None,
+                        allowed: &EMPTY_ALLOWED,
+                        item: Some(&OBJECT_SCHEMA),
+                    },
+                },
+            ],
+            permission: Some("project.domain.edit"),
+            risk: ActionRisk::Reversible,
+            reversible: true,
+        },
+    },
 ];
 const LOCAL_OPERATIONS: &[OperationSource<'static>] = &[
     OperationSource {

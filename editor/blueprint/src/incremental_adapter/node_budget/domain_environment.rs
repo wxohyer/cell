@@ -54,6 +54,7 @@ impl HostCatalogSource for ImmutableCatalogSource {
     }
 }
 pub(crate) struct PreparedEnvironment {
+    query: OnceLock<Box<definition_query_cost::QueryActions>>,
     namespace: String,
     generation: u64,
     schema: u32,
@@ -137,6 +138,7 @@ impl PreparedEnvironment {
         .map_err(super::super::node_projection_metrics::row_error)?;
         let record_schemas_native = record_schema_native(registry.definitions().len())?;
         Ok(Arc::new(Self {
+            query: Default::default(),
             namespace: identity.namespace.to_owned(),
             generation: identity.generation,
             schema: identity.schema,
@@ -213,6 +215,40 @@ impl PreparedEnvironment {
             rules: self.rules,
         }
     }
+    pub(in crate::program_adapter::incremental) fn prepare_query_actions(
+        &self,
+        budget: &mut dyn ProjectDomainPreparationBudget,
+    ) -> Result<(), ProjectCommandError> {
+        if self.query.get().is_none() {
+            let costs = Box::new(definition_query_cost::QueryActions::prepare(budget)?);
+            let _ = self.query.set(costs);
+        }
+        Ok(())
+    }
+    pub(in crate::program_adapter::incremental) fn query_actions(
+        &self,
+    ) -> Result<&definition_query_cost::QueryActions, ProjectCommandError> {
+        self.query
+            .get()
+            .map(Box::as_ref)
+            .ok_or_else(|| invalid("Definition query source has not been prepared"))
+    }
+    pub(crate) fn host_inventory_metrics(
+        &self,
+    ) -> Result<
+        (
+            cell_project::ProjectDomainTypedActionUpperBound,
+            BlueprintDefinitionWitnessShape,
+        ),
+        ProjectCommandError,
+    > {
+        self.catalog_cost.query_inventory_metrics()
+    }
+    pub(crate) fn catalog_constructor_upper(
+        &self,
+    ) -> Result<cell_project::ProjectDomainWorkingStateOpenUpperBound, ProjectCommandError> {
+        self.catalog_cost.constructor_upper()
+    }
     pub(crate) fn catalog(&self) -> &[HostOperationSpec] {
         &self.catalog
     }
@@ -230,6 +266,9 @@ impl PreparedEnvironment {
     }
     pub(crate) fn retained_upper(&self) -> Result<u64, ProjectCommandError> {
         sum(&[
+            self.query.get().map_or(0, |_| {
+                std::mem::size_of::<definition_query_cost::QueryActions>() as u64 + 128
+            }),
             self.catalog_cost.retained()?,
             crate::schema_environment::retained(),
             self.registry_metrics.native_bytes,
@@ -254,6 +293,11 @@ impl EnvironmentSlot {
             source,
             environment: OnceLock::new(),
         }
+    }
+    pub(crate) fn borrowed(&self) -> Result<&PreparedEnvironment, ProjectCommandError> {
+        self.environment.get().map(Arc::as_ref).ok_or_else(|| {
+            invalid("Blueprint environment must be prepared by the owning Project budget")
+        })
     }
     pub(crate) fn require(&self) -> Result<Arc<PreparedEnvironment>, ProjectCommandError> {
         self.environment.get().cloned().ok_or_else(|| {
@@ -376,6 +420,7 @@ impl EnvironmentSlot {
         .map_err(super::super::node_projection_metrics::row_error)?;
         let record_schemas_native = record_schema_native(registry.definitions().len())?;
         let environment = Arc::new(PreparedEnvironment {
+            query: Default::default(),
             namespace: identity.namespace.to_owned(),
             generation: identity.generation,
             schema: identity.schema,

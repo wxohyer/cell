@@ -157,7 +157,9 @@ fn declaration_field_updates_share_payloads_preserve_order_and_canonical() {
                 old.interfaces.get(&other_interface).unwrap(),
                 current.interfaces.get(&other_interface).unwrap()
             ));
-            assert_eq!(current.collection_edit_stats.payload_entries_replaced, 4);
+            // One stable member replacement and removal/addition in the name
+            // index are three actual payload edits; no ordinal table is rebuilt.
+            assert_eq!(current.collection_edit_stats.payload_entries_replaced, 3);
             assert!(
                 current.collection_edit_stats.branch_nodes_created
                     < 24 * (usize::BITS - count.leading_zeros()) as usize

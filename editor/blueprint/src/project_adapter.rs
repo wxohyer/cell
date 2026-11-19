@@ -953,6 +953,74 @@ pub(crate) fn apply_semantic_request_for_graph_with_context(
     Ok(())
 }
 
+/// One action on a disposable batch projection. Target/argument/identity rules
+/// are exactly the confirmed single-action kernel; this entry alone does not
+/// publish, emit a Diff, or clone the complete graph for rollback. The enclosing
+/// transaction owns rollback and must validate/commit the final GraphData.
+pub(crate) fn apply_semantic_request_for_graph_in_candidate_with_context(
+    editor: &mut BlueprintEditor,
+    registry: &BlueprintNodeRegistry,
+    document: cell_id::CellId,
+    graph: crate::GraphTarget,
+    request: &SemanticActionRequest,
+    context: &cell_project::ProjectDomainPrepareContext,
+) -> Result<(), ProjectCommandError> {
+    if context.asset().into_raw() != document {
+        return Err(invalid_request("create context asset differs"));
+    }
+    validate_scoped_request(editor, document, graph, request)?;
+    let birth =
+        crate::program_adapter::incremental::node_insert::NodeCreateBirth::from_context(context);
+    let property_birth = crate::property_pin_birth::PropertyPinBirth::from_context(
+        db::AssetId::from_raw(document),
+        context,
+    )?;
+    apply_scoped_reducer(
+        editor,
+        registry,
+        request,
+        Some(&birth),
+        crate::property_pin_birth::PinIdentitySource::ProgramConfirmed(Some(&property_birth)),
+    )?;
+    // Retain the original per-record and inventory limits without constructing
+    // another author graph. All current source records were validated on entry.
+    let changed = crate::parse_node_target(&request.target)
+        .map(|(_, _, id)| id)
+        .or_else(|| {
+            (request.operation.as_str() == "blueprint.node_create")
+                .then(|| editor.nodes.last().map(|n| n.id))
+                .flatten()
+        });
+    if let Some(id) = changed {
+        let node = editor
+            .node(id)
+            .ok_or_else(|| invalid_request("changed candidate node missing"))?;
+        crate::NodeData::from(node)
+            .validate()
+            .map_err(adapter_error)?;
+        if editor
+            .nodes
+            .iter()
+            .filter(|n| n.id != id)
+            .any(|n| n.pin_ids.iter().any(|pin| node.pin_ids.contains(pin)))
+        {
+            return Err(invalid_request(
+                "candidate Pin identity collides with current graph",
+            ));
+        }
+    }
+    let limits = crate::DefinitionLimits::default();
+    if editor.nodes.len() > limits.nodes
+        || editor.connections.len() > limits.connections
+        || editor.nodes.iter().map(|n| n.pin_ids.len()).sum::<usize>() > limits.ports
+    {
+        return Err(invalid_request(
+            "candidate graph inventory exceeds current limits",
+        ));
+    }
+    Ok(())
+}
+
 /// The typed root already owns this disposable projection. Moving it here
 /// avoids a redundant graph clone while preserving the same validation/reducer.
 /// On failure the whole candidate is dropped; no caller-owned editor is changed.

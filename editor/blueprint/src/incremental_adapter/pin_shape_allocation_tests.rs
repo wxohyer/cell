@@ -50,6 +50,197 @@ fn set_arguments(request: &mut SemanticActionRequest, revision: u64, count: i64)
     );
 }
 
+#[test]
+fn symbol_selection_pays_its_family_and_preserves_exact_identity() {
+    use crate::inspector_schema::{
+        Field, ScopedSymbolKind, current_scoped_symbol_matches, current_signature_choices,
+    };
+    use cell_project::ProjectDomainPreparationBudget;
+    use cell_semantics::{SemanticIdentity, SemanticPath};
+
+    struct Quote;
+    impl ProjectDomainPreparationBudget for Quote {
+        fn reserve(&mut self, _: u64, _: u64, _: u64) -> Result<(), ProjectCommandError> {
+            Ok(())
+        }
+    }
+    let environment = crate::BlueprintDefinitionEnvironment::default();
+    environment.prepare(&mut Quote).unwrap();
+    let mut ids = SequenceIdGenerator::new(0x5049_4e53_4300);
+    let asset: AssetId = ids.generate();
+    let mut definition = BlueprintDefinition::new(ids.generate());
+    let graph = ids.generate();
+    let id = ids.generate();
+    let variable = ids.generate();
+    let mut data = GraphData::default();
+    data.push_node(NodeData::new(id, NodeTemplate::GetVariable), [0., 0.]);
+    definition
+        .graphs
+        .push(blueprint_definition::GraphDefinition {
+            locals: Vec::new(),
+            id: graph,
+            name: "Graph".into(),
+            data,
+        });
+    definition.variables.push(VariableDeclaration {
+        id: variable,
+        name: "Selected".into(),
+        data_type: PinType::Number,
+        default: blueprint_definition::AuthorValue::Number(0.),
+    });
+    let target = GraphTarget::Definition {
+        definition: definition.id,
+        graph,
+    };
+    let property = name("blueprint.property_value");
+    let reference = |owner: AssetId| {
+        SemanticValue::Reference(Box::new(crate::behavior::member_ref(
+            owner.into_raw(),
+            definition.id,
+            "variables",
+            variable,
+        )))
+    };
+    let mut request = SemanticActionRequest {
+        request_id: ids.generate(),
+        target: node_semantic_ref(asset.into_raw(), target, id),
+        operation: name("blueprint.property_set"),
+        arguments: BTreeMap::from([
+            (
+                name("blueprint.property_name"),
+                SemanticValue::Text("blueprint.symbol".into()),
+            ),
+            (property.clone(), reference(asset)),
+        ]),
+        expected_revision: Some(0),
+        dry_run: false,
+    };
+    let context = ProjectDomainPrepareContext::new(
+        ids.generate(),
+        asset,
+        ids.generate(),
+        ProjectEditCursor {
+            session: ids.generate(),
+            seq: 0,
+        },
+    );
+    let open = |d: &BlueprintDefinition| {
+        environment
+            .open(asset, &serde_json::to_vec(d).unwrap())
+            .unwrap()
+    };
+    let quote = |root: &crate::BlueprintWorkingDefinition, request: &SemanticActionRequest| {
+        let wire = json_len(request) as u64;
+        let (upper, allocations) = measured(|| root.prepare_with_candidate_upper(request, wire));
+        assert_eq!(allocations, 0, "symbol quote borrows its source");
+        upper.unwrap().unwrap()
+    };
+    let small = open(&definition);
+    for event in 0..512 {
+        definition.events.push(EventDeclaration {
+            host_event: None,
+            entry: None,
+            id: ids.generate(),
+            name: format!("Unrelated event {event}"),
+            parameters: Vec::new(),
+        });
+    }
+    let large = open(&definition);
+    let current_graph = large.graph(target).unwrap();
+    let view = current_graph.node_view(id).unwrap();
+    let schema = large.state.schema_source();
+    let choices =
+        current_signature_choices(&view, Field::Symbol, schema, &[], &large, &current_graph);
+    let selected = reference(asset);
+    let SemanticValue::Reference(selected_ref) = &selected else {
+        unreachable!()
+    };
+    let SemanticIdentity::DocumentPath { path, .. } = &selected_ref.identity else {
+        unreachable!()
+    };
+    let member_path = path.as_str();
+    let other: AssetId = ids.generate();
+    let path_ref = |kind, path: String| {
+        SemanticValue::Reference(Box::new(SemanticRef::document_path(
+            name(kind),
+            asset.into_raw(),
+            SemanticPath::new(path).unwrap(),
+        )))
+    };
+    let (scope, token) = member_path.rsplit_once('/').unwrap();
+    for (value, expected) in [
+        (selected.clone(), true),
+        (SemanticValue::Null, true),
+        (reference(other), false),
+        (path_ref("blueprint.event", member_path.to_owned()), false),
+        (
+            path_ref(
+                "blueprint.variable",
+                format!("behavior/{other}/variables/{token}"),
+            ),
+            false,
+        ),
+        (
+            path_ref("blueprint.variable", format!("{scope}/{token}/extra")),
+            false,
+        ),
+        (
+            path_ref(
+                "blueprint.variable",
+                format!("{scope}/{}", token.to_ascii_uppercase()),
+            ),
+            false,
+        ),
+        (SemanticValue::Text(member_path.to_owned()), false),
+    ] {
+        assert_eq!(choices.iter().any(|choice| choice.value == value), expected);
+        let (matches, allocations) = measured(|| {
+            current_scoped_symbol_matches(
+                ScopedSymbolKind::Variable,
+                view.template,
+                schema,
+                &large,
+                &current_graph,
+                &value,
+            )
+        });
+        assert_eq!(matches, expected, "{value:?}");
+        assert_eq!(allocations, 0, "{value:?}");
+    }
+    let upper = quote(&large, &request);
+    assert!(
+        upper.staged_bytes < quote(&small, &request).staged_bytes + 512 * 1024,
+        "unrelated event rows add no variable choices"
+    );
+    let (accepted, peak, cumulative, _) =
+        measured_peak_retained_bytes(|| large.prepare_with_candidate(0, &request, Some(&context)));
+    let (prepared, expected) = accepted.unwrap().unwrap().into_parts();
+    assert!(peak as u64 <= upper.resident_bytes && cumulative as u64 <= upper.staged_bytes);
+
+    let check_transition = |source: &crate::BlueprintWorkingDefinition, reverse| {
+        let upper = source
+            .transition_upper(&prepared.delta, reverse, json_len(&prepared.delta) as u64)
+            .unwrap()
+            .unwrap();
+        let (result, peak, allocation, retained) =
+            measured_peak_retained_bytes(|| source.transition(&prepared.delta, reverse));
+        assert!(allocation as u64 <= upper.peak.staged_bytes);
+        assert!(peak as u64 <= upper.peak.resident_bytes);
+        assert!(retained as u64 <= upper.retained_resident_bytes.unwrap());
+        result.unwrap()
+    };
+    let next = check_transition(&large, false);
+    assert_eq!(next.materialize(), expected.materialize());
+    assert_eq!(check_transition(&next, true).materialize(), definition);
+    request.arguments.insert(property, reference(other));
+    let upper = quote(&large, &request);
+    let (rejected, peak, cumulative, _) =
+        measured_peak_retained_bytes(|| large.prepare_with_candidate(0, &request, Some(&context)));
+    assert!(rejected.is_err(), "foreign symbol owner must reject");
+    assert!(peak as u64 <= upper.resident_bytes && cumulative as u64 <= upper.staged_bytes);
+    assert_eq!(large.materialize(), definition);
+}
+
 fn check_upper(label: &str, upper: ProjectDomainTypedActionUpperBound) {
     assert!(
         upper.work_units <= 256 << 20,

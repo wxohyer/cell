@@ -1,7 +1,7 @@
 //! One host-author transaction. Shared code is linked/read-only, never reconstructed as a writable Inline body.
 use crate::behavior::{BehaviorHost, behavior_owner_ref};
 use crate::*;
-use cell_id::{CellId, IdGeneratorExt, SystemIdGenerator};
+use cell_id::CellId;
 use cell_project::{ProjectCommandError, ProjectDomainSchema, ProjectErrorCode};
 use cell_semantics::*;
 use serde::Serialize;
@@ -16,6 +16,7 @@ pub struct AttachmentApplyResult<R, L> {
     pub diff: SemanticDiff,
     pub reverse_diff: SemanticDiff,
 }
+const ATTACHMENT_ACTIONS: &[&str] = &["behavior.remove"];
 fn fail(text: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, text)
 }
@@ -71,7 +72,11 @@ pub fn validate_attachment_content<R, L>(
     attachment
         .validate_resolved(definition, Default::default())
         .map_err(|e| fail(e.to_string()))?;
-    crate::behavior::validate_behavior_parts(definition, &attachment.slot, host)
+    if attachment.inline_definition().is_some() {
+        crate::behavior::validate_behavior_host(definition, &attachment.slot, host)
+    } else {
+        crate::behavior::validate_behavior_parts(definition, &attachment.slot, host)
+    }
 }
 pub fn attachment_operation_schema() -> ProjectDomainSchema {
     attachment_schema_ref().clone()
@@ -154,7 +159,7 @@ pub fn shared_attachment_snapshot<R: Clone + Serialize, L: Clone + Serialize>(
     let mut attachment = node(
         reference.clone(),
         "Behavior attachment".into(),
-        &["behavior.remove"],
+        ATTACHMENT_ACTIONS,
     );
     contained(&mut attachment, behavior_owner_ref(document));
     attachment.properties.insert(
@@ -494,7 +499,7 @@ pub(crate) fn apply_attachment_request_with_sources_and_pin_identity<
         slot_id: if same_code {
             current.unwrap().slot_id
         } else {
-            SystemIdGenerator.generate()
+            crate::behavior::author_identity::fresh("attachment")
         },
         source: BehaviorSource::Shared {
             resource,
@@ -664,6 +669,72 @@ pub(crate) fn apply_attachment_request_with_sources_and_pin_identity<
     })
 }
 
+/// Current local confirmed author mutation without whole-document snapshots.
+/// It shares the original behavior mutator and target affordance sources. Shared
+/// selection/extraction remains a distinct dependency transaction, never fallback.
+pub fn mutate_attachment_request_with_sources<R: Clone + Serialize, L: Clone + Serialize>(
+    document: CellId,
+    revision: u64,
+    current: Option<&BehaviorAttachment<R, L>>,
+    request: &SemanticActionRequest,
+    descriptors: &cell_project::ProjectDomainDescriptors,
+    host: &impl BehaviorHost<R, L>,
+    _reference: impl Fn(&R) -> cell_project::ProjectDomainAssetReference,
+) -> Result<Option<BehaviorAttachment<R, L>>, ProjectCommandError> {
+    if crate::behavior::author_identity::current_context().is_none() {
+        return Err(fail(
+            "confirmed attachment mutation needs original Project source",
+        ));
+    }
+    if request.expected_revision != Some(revision) || request.dry_run {
+        return Err(fail("confirmed attachment revision differs"));
+    }
+    cell_project::validate_domain_request(&attachment_operation_schema(), request)?;
+    if matches!(
+        request.operation.as_str(),
+        "behavior.source_set" | "behavior.extract_shared"
+    ) {
+        return Err(fail(
+            "shared selection/extraction is outside local confirmed attachment mutation",
+        ));
+    }
+    if let Some(current) = current {
+        if current.inline_definition().is_none() {
+            return Err(fail(
+                "confirmed attachment mutation only edits current Inline code",
+            ));
+        }
+        validate_attachment_content(current, None, host)?;
+        if ATTACHMENT_ACTIONS.contains(&request.operation.as_str())
+            && request.target == attachment_ref(document, current.slot_id)
+        {
+            return Ok(None);
+        }
+    }
+    let parts = current.map(|a| (a.inline_definition().expect("checked Inline"), &a.slot));
+    let candidate = crate::behavior::mutate_behavior_parts_with_sources(
+        document,
+        revision,
+        parts,
+        request,
+        descriptors,
+        host,
+    )?;
+    let attachment = candidate.map(|body| {
+        BehaviorAttachment::from_inline(
+            current.map_or_else(
+                || crate::behavior::author_identity::fresh("attachment"),
+                |a| a.slot_id,
+            ),
+            body,
+        )
+    });
+    if let Some(attachment) = &attachment {
+        validate_attachment_content(attachment, None, host)?;
+    }
+    Ok(attachment)
+}
+
 pub fn apply_attachment_request<R: Clone + Serialize, L: Clone + Serialize>(
     document: CellId,
     revision: u64,
@@ -759,7 +830,12 @@ fn apply_attachment_request_resolved_sources<R: Clone + Serialize, L: Clone + Se
                 pin_identity,
             )?;
             let behavior = applied.behavior;
-            behavior.map(|body| BehaviorAttachment::from_inline(SystemIdGenerator.generate(), body))
+            behavior.map(|body| {
+                BehaviorAttachment::from_inline(
+                    crate::behavior::author_identity::fresh("attachment"),
+                    body,
+                )
+            })
         }
         Some(a) => {
             let mut candidate = a.clone();
@@ -1008,3 +1084,7 @@ pub fn validate_attachment_binding_requirements<R, L>(
     }
     Ok(cell_project::ProjectDomainRelationCheck::Complete)
 }
+
+#[cfg(test)]
+#[path = "confirmed_behavior_mutation_tests.rs"]
+mod confirmed_mutation_tests;

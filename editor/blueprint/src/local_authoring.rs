@@ -1,6 +1,6 @@
 //! Graph lexical declarations use full graph ownership and the existing Project transaction.
 use crate::*;
-use cell_id::{CellId, IdGeneratorExt, SystemIdGenerator};
+use cell_id::CellId;
 use cell_project::{ProjectCommandError, ProjectDomainSchema, ProjectErrorCode};
 use cell_semantics::*;
 fn name(value: &str) -> SemanticName {
@@ -131,36 +131,14 @@ pub fn apply(
             .map(|g| g.id)
             .ok_or_else(|| fail("stale graph-local reference"))?
     };
-    let get = |key: &str| request.arguments.get(&name(key));
-    let text = |key: &str| -> Result<&str, ProjectCommandError> {
-        match get(key) {
-            Some(SemanticValue::Text(v)) if !v.trim().is_empty() && v.len() <= 1024 => Ok(v),
-            _ => Err(fail(format!("{key} required"))),
-        }
-    };
     let index = definition
         .graphs
         .iter()
         .position(|g| g.id == graph)
         .ok_or_else(|| fail("graph missing"))?;
     if operation == "behavior.local_create" {
-        let ty = crate::public_interface::parse_pin_type_semantic(
-            get("behavior.type").ok_or_else(|| fail("behavior.type required"))?,
-        )?;
-        let mut default = crate::behavior::parse_author_value(
-            get("behavior.value").ok_or_else(|| fail("explicit literal default required"))?,
-        )?;
-        definition
-            .normalize_author_value(&mut default, ty, Default::default())
-            .map_err(|e| fail(e.to_string()))?;
-        definition.graphs[index]
-            .locals
-            .push(LocalVariableDeclaration {
-                id: SystemIdGenerator.generate(),
-                name: text("behavior.name")?.into(),
-                data_type: ty,
-                default,
-            });
+        let fresh = local_value(definition, request, None)?;
+        definition.graphs[index].locals.push(fresh);
     } else {
         let id = definition.graphs[index]
             .locals
@@ -187,43 +165,13 @@ pub fn apply(
                 .find(|l| l.id == id)
                 .unwrap()
                 .clone();
-            let next_type = get("behavior.type")
-                .map(crate::public_interface::parse_pin_type_semantic)
-                .transpose()?
-                .unwrap_or(before.data_type);
-            let mut next_default = get("behavior.value")
-                .map(crate::behavior::parse_author_value)
-                .transpose()?
-                .map(Ok)
-                .unwrap_or_else(|| {
-                    crate::behavior::convert_author_default(
-                        &before.default,
-                        before.data_type,
-                        next_type,
-                    )
-                })?;
-            if get("behavior.value").is_some() || next_type != before.data_type {
-                definition
-                    .normalize_author_value(&mut next_default, next_type, Default::default())
-                    .map_err(|e| fail(e.to_string()))?;
-            }
-            next_default
-                .validate_type(next_type)
-                .map_err(|error| fail(format!(
-                    "NeedsRebind: local default does not match the requested type; original declaration remains unchanged ({error})"
-                )))?;
-            {
-                let local = definition.graphs[index]
-                    .locals
-                    .iter_mut()
-                    .find(|l| l.id == id)
-                    .unwrap();
-                local.data_type = next_type;
-                local.default = next_default;
-                if get("behavior.name").is_some() {
-                    local.name = text("behavior.name")?.into();
-                }
-            }
+            let next = local_value(definition, request, Some(&before))?;
+            let next_type = next.data_type;
+            *definition.graphs[index]
+                .locals
+                .iter_mut()
+                .find(|l| l.id == id)
+                .unwrap() = next;
             if before.data_type != next_type {
                 let users: Vec<_> = definition.graphs[index].data.nodes.iter()
                     .filter(|node| matches!(&node.property, NodeProperty::Local(Some(candidate)) if *candidate == id))
@@ -251,4 +199,66 @@ pub fn apply(
     definition
         .validate(Default::default())
         .map_err(|e| fail(e.to_string()))
+}
+
+pub(crate) fn local_value(
+    definition: &BlueprintDefinition,
+    request: &SemanticActionRequest,
+    old: Option<&LocalVariableDeclaration>,
+) -> Result<LocalVariableDeclaration, ProjectCommandError> {
+    let get = |key: &str| request.arguments.get(&name(key));
+    let text = |key: &str| -> Result<&str, ProjectCommandError> {
+        match get(key) {
+            Some(SemanticValue::Text(v)) if !v.trim().is_empty() && v.len() <= 1024 => Ok(v),
+            _ => Err(fail(format!("{key} required"))),
+        }
+    };
+    let Some(before) = old else {
+        let ty = crate::public_interface::parse_pin_type_semantic(
+            get("behavior.type").ok_or_else(|| fail("behavior.type required"))?,
+        )?;
+        let mut default = crate::behavior::parse_author_value(
+            get("behavior.value").ok_or_else(|| fail("explicit literal default required"))?,
+        )?;
+        definition
+            .normalize_author_value(&mut default, ty, Default::default())
+            .map_err(|e| fail(e.to_string()))?;
+        return Ok(LocalVariableDeclaration {
+            id: crate::behavior::author_identity::fresh("local"),
+            name: text("behavior.name")?.into(),
+            data_type: ty,
+            default,
+        });
+    };
+    let next_type = get("behavior.type")
+        .map(crate::public_interface::parse_pin_type_semantic)
+        .transpose()?
+        .unwrap_or(before.data_type);
+    let mut next_default = get("behavior.value")
+        .map(crate::behavior::parse_author_value)
+        .transpose()?
+        .map(Ok)
+        .unwrap_or_else(|| {
+            crate::behavior::convert_author_default(&before.default, before.data_type, next_type)
+        })?;
+    if get("behavior.value").is_some() || next_type != before.data_type {
+        definition
+            .normalize_author_value(&mut next_default, next_type, Default::default())
+            .map_err(|e| fail(e.to_string()))?;
+    }
+    next_default
+                .validate_type(next_type)
+                .map_err(|error| fail(format!(
+                    "NeedsRebind: local default does not match the requested type; original declaration remains unchanged ({error})"
+                )))?;
+    Ok(LocalVariableDeclaration {
+        id: before.id,
+        name: if get("behavior.name").is_some() {
+            text("behavior.name")?.into()
+        } else {
+            before.name.clone()
+        },
+        data_type: next_type,
+        default: next_default,
+    })
 }

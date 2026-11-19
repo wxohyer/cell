@@ -2,6 +2,7 @@
 //! persistent paths. This is only a cost proof; all original move validation,
 //! apply, paired Diff and no-op verification continue to execute.
 use super::*;
+use cell_project::ProjectDomainTransitionUpperBound;
 use cell_semantics::SemanticIdentity;
 
 type Upper = cell_project::ProjectDomainTypedActionUpperBound;
@@ -177,7 +178,7 @@ pub(super) fn prepare(
     request: &SemanticActionRequest,
     wire: u64,
 ) -> Result<Option<Upper>, ProjectCommandError> {
-    if state.schema != PROGRAM_SCHEMA || !matches!(state.base.document, Document::Program(_)) {
+    if !state.indexed_definition() {
         return Ok(None);
     }
     let Some(indexes) = &state.node_indexes else {
@@ -315,6 +316,60 @@ pub(super) fn prepare(
         caller_arc_shallow::<Working>()?,
         (size_of::<BlueprintEditor>() + size_of::<GraphData>() + 256) as u64,
     ])?;
+    let (stage, work) = move_envelope(
+        count,
+        target,
+        refs,
+        ref_wire,
+        payload,
+        paths,
+        planner,
+        wire,
+        state.base.document.definition().graphs.len(),
+    )?;
+    // For these two operations the generic route charges at least four times
+    // the owning source on both allocation axes and another 16 * wire of work.
+    // The same Core shell is added to every axis below and on the old route.
+    // A deliberately conservative selected proof must not enlarge admission:
+    // when any axis cannot improve that existing lower bound, retain the old
+    // route. This also keeps large all-node batches on their original bound.
+    let generic_allocation = mul(state.retained_native, 4)?;
+    let generic_work = add(generic_allocation, mul(wire, 16)?)?;
+    if stage > generic_allocation || work > generic_work {
+        return Ok(None);
+    }
+    let shell = cell_project::project_domain_delta_shell_upper_bound(
+        "cell.blueprint",
+        PROGRAM_SCHEMA,
+        4096,
+    )?;
+    Ok(Some(Upper {
+        work_units: add(work, shell)?,
+        staged_bytes: add(stage, shell)?,
+        // Conservatively retain the whole selected preparation allocation.
+        // Core's original peak admission and post-call settlement are unchanged.
+        resident_bytes: add(stage, shell)?,
+    }))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "move_budget_allocation_tests.rs"]
+mod move_budget_allocation_tests;
+
+// A successful presentation-only batch shares NodeData and keeps only its
+// member, graph, presentation-count and dirty paths. Batches with group moves
+// have additional owned geometry and metadata and keep the full reservation.
+fn move_envelope(
+    count: u64,
+    target: RefCost,
+    refs: u64,
+    ref_wire: u64,
+    payload: u64,
+    paths: u64,
+    planner: u64,
+    wire: u64,
+    graph_count: usize,
+) -> Result<(u64, u64), ProjectCommandError> {
     // Each move emits at most x, y, and exact presentation PropertyChanged in
     // each direction. It does not emit whole SemanticNode rows.
     const PRESENTATION_WIRE: u64 = 128;
@@ -384,40 +439,10 @@ pub(super) fn prepare(
         mul(total(&[delta_wire, paired_wire, payload])?, 32)?,
         mul(wire, 64)?,
         retained_lookup,
-        mul(state.base.document.definition().graphs.len() as u64, 4096)?,
+        mul(graph_count as u64, 4096)?,
     ])?;
-    // For these two operations the generic route charges at least four times
-    // the owning source on both allocation axes and another 16 * wire of work.
-    // The same Core shell is added to every axis below and on the old route.
-    // A deliberately conservative selected proof must not enlarge admission:
-    // when any axis cannot improve that existing lower bound, retain the old
-    // route. This also keeps large all-node batches on their original bound.
-    let generic_allocation = mul(state.retained_native, 4)?;
-    let generic_work = add(generic_allocation, mul(wire, 16)?)?;
-    if stage > generic_allocation || work > generic_work {
-        return Ok(None);
-    }
-    let shell = cell_project::project_domain_delta_shell_upper_bound(
-        "cell.blueprint",
-        PROGRAM_SCHEMA,
-        4096,
-    )?;
-    Ok(Some(Upper {
-        work_units: add(work, shell)?,
-        staged_bytes: add(stage, shell)?,
-        // Conservatively retain the whole selected preparation allocation.
-        // Core's original peak admission and post-call settlement are unchanged.
-        resident_bytes: add(stage, shell)?,
-    }))
+    Ok((stage, work))
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "move_budget_allocation_tests.rs"]
-mod move_budget_allocation_tests;
-
-// A successful presentation-only batch shares NodeData and keeps only its
-// member, graph, presentation-count and dirty paths. Batches with group moves
-// have additional owned geometry and metadata and keep the full reservation.
 pub(super) fn transition_retained(
     state: &Working,
     delta: &serde_json::Value,
@@ -465,4 +490,339 @@ pub(super) fn transition_retained(
         ])?;
     }
     Ok(Some(retained))
+}
+
+#[derive(Default)]
+struct InlineMoves {
+    count: usize,
+    compare_bytes: u64,
+    groups: BlueprintDefinitionWitnessShape,
+    refs: u64,
+    ref_wire: u64,
+    lookup: u64,
+}
+fn path_at<K, V>(
+    old_len: usize,
+    old_height: usize,
+    growth: usize,
+    insert: usize,
+    replace: usize,
+    remove: usize,
+) -> Result<u64, ProjectCommandError> {
+    let len = old_len
+        .checked_add(growth)
+        .ok_or_else(|| invalid("move path width overflow"))?;
+    let height = old_height
+        .checked_add(growth)
+        .ok_or_else(|| invalid("move path growth overflow"))?
+        .min(2 * (usize::BITS - len.max(1).leading_zeros()) as usize + 2);
+    Ok(
+        PersistentAuthorMap::<K, V>::operations_at_upper(height, len, insert, replace, remove)
+            .map_err(|_| invalid("move allocation path overflow"))?
+            .staged_shallow_bytes,
+    )
+}
+impl InlineMoves {
+    fn observe(
+        &mut self,
+        state: &Working,
+        g: GraphId,
+        id: NodeId,
+        total_count: usize,
+        position: Option<[f32; 2]>,
+    ) -> Result<(), ProjectCommandError> {
+        let image = state
+            .node_tables
+            .get(&g)
+            .and_then(|m| m.get(&id))
+            .ok_or_else(|| invalid("move source member missing"))?;
+        self.count = self
+            .count
+            .checked_add(1)
+            .ok_or_else(|| invalid("move row count overflow"))?;
+        let base = state.base_image((g, id));
+        if base.is_some_and(|base| {
+            !Arc::ptr_eq(&base.node, &image.node)
+                && position
+                    .is_none_or(|p| base.presentation.as_ref().is_none_or(|v| v.position == p))
+        }) {
+            // NodeImage equality serializes the initial NodeData only when its
+            // structural equality is already proven. Both canonical spellings
+            // then have equal shape (numeric signed zero may add one byte).
+            self.compare_bytes = add(
+                self.compare_bytes,
+                state
+                    .indexes()
+                    .node_compact_bytes((g, id))
+                    .ok_or_else(|| invalid("move source metric absent"))? as u64,
+            )?;
+        }
+        if let Some(refs) = state.current_members.references.node_refs((g, id)) {
+            self.lookup = add(self.lookup, refs.len() as u64)?;
+            refs.try_visit_borrowed(|r, _| -> Result<(), ProjectCommandError> {
+                let node_indexes::AttachmentRef::Group(key) = r else {
+                    return Ok(());
+                };
+                let row = state
+                    .graph_groups(g)
+                    .get(key)
+                    .ok_or_else(|| invalid("move group source absent"))?;
+                if row.members.first() == Some(&id) && row.members.len() <= total_count {
+                    let shape = state
+                        .witness_shapes
+                        .as_ref()
+                        .and_then(|m| m.get(&BlueprintDefinitionRecordKey::Group(g, *key)))
+                        .ok_or_else(|| invalid("move group shape missing"))?;
+                    self.groups = self.groups.checked_add(shape)?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
+    }
+    fn finish(
+        self,
+        state: &Working,
+        g: GraphId,
+        growth: usize,
+        wire: u64,
+        prepare: bool,
+    ) -> Result<ProjectDomainTransitionUpperBound, ProjectCommandError> {
+        let n = self.count;
+        let count = n as u64;
+        let group_count =
+            usize::try_from(self.groups.records).map_err(|_| invalid("move group width"))?;
+        let members = state
+            .node_tables
+            .get(&g)
+            .ok_or_else(|| invalid("missing move members"))?;
+        let groups = state.graph_groups(g);
+        let shallow = total(&[
+            path_at::<NodeId, ordered_members::Slot<NodeId, NodeImage>>(
+                members.slot_count(),
+                members.lookup_height(),
+                growth,
+                0,
+                n,
+                0,
+            )?,
+            path_at::<GraphId, NodeMembers>(
+                state.node_tables.len(),
+                state.node_tables.height(),
+                growth,
+                0,
+                n,
+                0,
+            )?,
+            path_at::<NodeKey, ()>(
+                state.changed_nodes.len(),
+                state.changed_nodes.height(),
+                growth,
+                n,
+                0,
+                n,
+            )?,
+            path_at::<GraphId, usize>(
+                state.node_tables.len(),
+                state.node_tables.height(),
+                growth,
+                0,
+                n,
+                0,
+            )?,
+            mul(count, caller_arc_shallow::<NodeImage>()?)?,
+            path_at::<PresentationId, CollapsedGroup>(
+                groups.len(),
+                groups.height(),
+                growth,
+                0,
+                group_count,
+                0,
+            )?,
+            path_at::<GraphId, PersistentAuthorMap<PresentationId, CollapsedGroup>>(
+                state.groups.len(),
+                state.groups.height(),
+                growth,
+                0,
+                group_count,
+                0,
+            )?,
+            state
+                .current_members
+                .move_group_paths(growth, group_count)?,
+            caller_arc_shallow::<Working>()?,
+        ])?;
+        let group_native = if group_count != 0 {
+            super::sequence_shape_native(self.groups)?
+        } else {
+            0
+        };
+        // Two returned group images; independent expected/original planners,
+        // row metric visitor, paired records and current group value install.
+        let group_stage = if group_count != 0 {
+            total(&[
+                mul(group_native, 12)?,
+                mul(self.groups.compact_bytes, 32)?,
+                mul(self.groups.records, 4096)?,
+            ])?
+        } else {
+            0
+        };
+        let planner = total(&[
+            tree::<NodeId, [f32; 2]>(count)?,
+            tree::<PresentationId, &CollapsedGroup>(group_count as u64)?,
+            vector::<GroupMoveDelta>(group_count as u64)?,
+            mul(self.compare_bytes, 8)?,
+            group_stage,
+        ])?;
+        let target = canonical_ref_cost(false)?;
+        let node_ref = canonical_ref_cost(true)?;
+        let refs = self.refs.max(mul(count, node_ref.native)?);
+        let ref_wire = self.ref_wire.max(mul(count, node_ref.wire)?);
+        let (stage, work) = if prepare {
+            move_envelope(
+                count,
+                target,
+                refs,
+                ref_wire,
+                self.compare_bytes,
+                shallow,
+                planner,
+                wire,
+                state
+                    .headers
+                    .as_ref()
+                    .expect("indexed headers")
+                    .graphs
+                    .len(),
+            )?
+        } else {
+            // Forward prepares one exact group translation. Reverse additionally
+            // reconstructs the original groups before applying the same proof.
+            let decode = total(&[
+                mul(wire, 6)?,
+                mul(refs, 4)?,
+                vector::<MoveDelta>(count)?,
+                vector::<GroupMoveDelta>(group_count as u64)?,
+            ])?;
+            let stage = total(&[mul(planner, 2)?, mul(shallow, 2)?, decode, buffer(wire)?])?;
+            (
+                stage,
+                total(&[mul(stage, 4)?, mul(wire, 16)?, mul(self.compare_bytes, 8)?])?,
+            )
+        };
+        let visits = mul(
+            add(self.lookup, add(count, self.groups.items)?)?,
+            mul(64, 128)?,
+        )?;
+        let retained = total(&[shallow, group_native])?;
+        Ok(ProjectDomainTransitionUpperBound {
+            peak: Upper {
+                work_units: add(work, visits)?,
+                staged_bytes: stage,
+                resident_bytes: if prepare { stage } else { retained },
+            },
+            retained_resident_bytes: (!prepare).then_some(retained),
+        })
+    }
+}
+/// The graph/node refs are canonical typed paths, measured without constructing
+/// a dummy identity or allocating a path during preflight.
+fn canonical_ref_cost(node: bool) -> Result<RefCost, ProjectCommandError> {
+    let width = |prefix: &str| prefix.len() + 1 + 36;
+    let path =
+        "behavior/".len() + width(DefinitionId::PREFIX) + "/graphs/".len() + width(GraphId::PREFIX);
+    let text = if node {
+        path + "/nodes/".len() + width(NodeId::PREFIX) + "blueprint.node".len()
+    } else {
+        path + "blueprint.graph".len()
+    } as u64;
+    Ok(RefCost {
+        native: total(&[size_of::<SemanticRef>() as u64, mul(text, 2)?, 256])?,
+        wire: add(mul(text, 6)?, 256)?,
+    })
+}
+pub(in crate::program_adapter::incremental) fn inline_prepare(
+    state: &Working,
+    r: &SemanticActionRequest,
+    wire: u64,
+) -> Result<Upper, ProjectCommandError> {
+    let selected = selection(r).ok_or_else(|| invalid("invalid move argument shape"))?;
+    let graph = match &selected {
+        Selection::One(..) => path(state, &r.target).and_then(cost_key).map(|k| k.0),
+        Selection::Many(..) => path(state, &r.target).and_then(cost_graph),
+    }
+    .ok_or_else(|| invalid("invalid complete move target"))?;
+    let mut rows = InlineMoves::default();
+    for at in 0..selected.len() {
+        let (reference, point) = selected
+            .at(at)
+            .ok_or_else(|| invalid("invalid selected position"))?;
+        let (g, id) = path(state, reference)
+            .and_then(cost_key)
+            .filter(|(g, _)| *g == graph)
+            .ok_or_else(|| invalid("move selection scope differs"))?;
+        let c = reference_cost(reference)?.ok_or_else(|| invalid("move ref cost absent"))?;
+        rows.refs = add(rows.refs, c.native)?;
+        rows.ref_wire = add(rows.ref_wire, c.wire)?;
+        rows.observe(state, g, id, selected.len(), Some(point.map(|v| v as f32)))?;
+    }
+    Ok(rows.finish(state, graph, 0, wire, true)?.peak)
+}
+pub(in crate::program_adapter::incremental) fn inline_transition(
+    state: &Working,
+    d: &serde_json::Value,
+    wire: u64,
+) -> Result<ProjectDomainTransitionUpperBound, ProjectCommandError> {
+    let graph = d
+        .get("graph")
+        .and_then(|v| fee_field(v, "identity", 1))
+        .and_then(|v| fee_field(v, "path", 2))
+        .and_then(|v| v.as_str())
+        .and_then(cost_graph)
+        .ok_or_else(|| invalid("move graph absent"))?;
+    let moves = d
+        .get("moves")
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| invalid("move rows missing"))?;
+    if moves.is_empty() || moves.len() > DefinitionLimits::default().nodes {
+        return Err(invalid("move row budget exceeded"));
+    }
+    let mut rows = InlineMoves::default();
+    for m in moves {
+        let (_, id) = m
+            .get("target")
+            .and_then(value_key)
+            .filter(|(g, _)| *g == graph)
+            .ok_or_else(|| invalid("invalid move node"))?;
+        rows.observe(state, graph, id, moves.len(), None)?;
+    }
+    rows.finish(state, graph, 0, wire, false)
+}
+impl BlueprintWorkingDefinition {
+    pub fn sequence_move_kernel_upper(
+        &self,
+        g: GraphId,
+        growth: usize,
+        selected: usize,
+        row: BlueprintDefinitionWitnessShape,
+        _family: u64,
+        pins: usize,
+        incident: BlueprintDefinitionWitnessShape,
+        input: BlueprintDefinitionWitnessShape,
+        prepare: bool,
+    ) -> Result<ProjectDomainTransitionUpperBound, ProjectCommandError> {
+        let scope = InlineMoves {
+            count: selected,
+            compare_bytes: row.compact_bytes,
+            groups: incident,
+            refs: 0,
+            ref_wire: 0,
+            lookup: incident
+                .records
+                .checked_add(pins as u64)
+                .ok_or_else(|| invalid("move lookup upper overflow"))?,
+        };
+        scope.finish(&self.state, g, growth, input.compact_bytes, prepare)
+    }
 }

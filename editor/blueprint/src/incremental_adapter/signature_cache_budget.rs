@@ -40,6 +40,113 @@ fn sum(values: &[u64]) -> Result<u64, ProjectCommandError> {
     values.iter().try_fold(0, |a, b| add(a, *b))
 }
 impl DecodedSignatureCounts {
+    pub(super) fn current_opening_rows(self, source_nodes: u64) -> current_members::OpeningRows {
+        current_members::OpeningRows {
+            graphs: self.graphs,
+            nodes: self.nodes.max(source_nodes),
+            variables: self.variables,
+            interfaces: self.interfaces,
+            events: self.events,
+            handlers: self.handlers,
+            // This count includes every Event parameter as well as unrelated
+            // Interface/Import ports. The cold index uses only the former.
+            parameters: self.ports,
+        }
+    }
+
+    pub(super) fn header_row_count(&self) -> Result<u64, ProjectCommandError> {
+        sum(&[
+            1,
+            self.graphs,
+            self.variables,
+            self.locals,
+            self.events,
+            self.interfaces,
+            self.handlers,
+            self.bindings,
+        ])
+    }
+    pub(super) fn header_opening_cost(
+        &self,
+        nominal_keys: u64,
+        raw_strings: u64,
+    ) -> Result<super::definition_headers::OpeningCost, ProjectCommandError> {
+        let mut c = super::definition_headers::Headers::opening_cost(
+            self.graphs,
+            self.locals,
+            self.bindings,
+        )?;
+        let names = super::definition_headers::Headers::local_name_cost(
+            self.locals,
+            if self.locals == 0 { 0 } else { raw_strings },
+        )?;
+        c.stage = add(c.stage, names.stage)?;
+        c.retained = add(c.retained, names.retained)?;
+        let calls = super::definition_library_sources::CanonicalCalls::opening(
+            usize::try_from(self.exact_refs).map_err(|_| invalid("callable proof count width"))?,
+        )?;
+        c.stage = add(c.stage, calls.stage)?;
+        c.retained = add(c.retained, calls.retained)?;
+        let library = super::definition_headers::Headers::library_cost(
+            usize::try_from(self.libraries).map_err(|_| invalid("library import count width"))?,
+        )?;
+        c.stage = add(c.stage, library.stage)?;
+        c.retained = add(c.retained, library.retained)?;
+        let ids = super::definition_identities::Identities::cost(sum(&[
+            1,
+            self.graphs,
+            self.locals,
+            self.bindings,
+            self.variables,
+            self.events,
+            self.handlers,
+            self.interfaces,
+            self.ports,
+            self.types,
+            self.fields,
+            self.variants,
+            self.imports,
+            self.libraries,
+        ])?)?;
+        let meta = super::definition_metadata::Metadata::opening_cost(
+            sum(&[
+                self.graphs,
+                self.locals,
+                self.variables,
+                self.interfaces,
+                self.events,
+                self.handlers,
+                self.bindings,
+            ])?,
+            sum(&[
+                self.variables,
+                mul(self.interfaces, 3)?,
+                mul(self.handlers, 4)?,
+                nominal_keys,
+            ])?,
+        )?;
+        let users = super::definition_node_users::NodeUsers::opening(
+            self.nodes,
+            self.imports,
+            nominal_keys,
+        )?;
+        let signatures = super::definition_signatures::SignatureRows::cold_cost(self.ports)?;
+        c.stage = sum(&[
+            c.stage,
+            ids.stage,
+            meta.stage,
+            users.stage,
+            signatures.stage,
+        ])?;
+        c.retained = sum(&[
+            c.retained,
+            ids.retained,
+            meta.retained,
+            users.retained,
+            signatures.retained,
+        ])?;
+        Ok(c)
+    }
     fn text(&mut self, value: &str) -> Result<(), ProjectCommandError> {
         self.semantic_text = add(self.semantic_text, value.len() as u64)?;
         self.max_text = self.max_text.max(value.len() as u64);
@@ -103,14 +210,13 @@ impl DecodedSignatureCounts {
     pub(super) fn from_decoded(
         definition: &BlueprintDefinition,
     ) -> Result<Self, ProjectCommandError> {
-        let mut result = Self::default();
+        let mut result = Self::from_metadata(definition)?;
         result.graphs = definition.graphs.len() as u64;
         result.variables = definition.variables.len() as u64;
         result.bindings = definition.bindings.len() as u64;
         result.events = definition.events.len() as u64;
         result.interfaces = definition.interfaces.len() as u64;
         result.handlers = definition.handlers.len() as u64;
-        result.imports = definition.imports.len() as u64;
         for graph in &definition.graphs {
             result.nodes = add(result.nodes, graph.data.nodes.len() as u64)?;
             result.locals = add(result.locals, graph.locals.len() as u64)?;
@@ -122,6 +228,13 @@ impl DecodedSignatureCounts {
             result.port_slice(&interface.inputs)?;
             result.port_slice(&interface.outputs)?;
         }
+        Ok(result)
+    }
+    pub(super) fn from_metadata(
+        definition: &BlueprintDefinition,
+    ) -> Result<Self, ProjectCommandError> {
+        let mut result = Self::default();
+        result.imports = definition.imports.len() as u64;
         for ty in &definition.types {
             result.type_record(ty)?;
         }
@@ -148,6 +261,107 @@ impl DecodedSignatureCounts {
             }
         }
         Ok(result)
+    }
+    pub(super) fn validation_counts(
+        self,
+    ) -> Result<(u64, u64, u64, u64, u64, u64), ProjectCommandError> {
+        let declarations = sum(&[
+            self.graphs,
+            self.variables,
+            self.locals,
+            self.handlers,
+            self.bindings,
+            self.interfaces,
+            self.events,
+            self.imports,
+            self.types,
+            self.libraries,
+        ])?;
+        let source_fields = sum(&[
+            self.fields,
+            self.variants,
+            self.functions,
+            self.callable_ports,
+            self.ports,
+            self.exact_refs,
+        ])?;
+        Ok((
+            self.nodes,
+            declarations,
+            source_fields,
+            self.types,
+            self.max_text,
+            self.handlers,
+        ))
+    }
+    /// Remove only the certified minimum contribution of an exactly matched
+    /// earlier source. Upper maxima may stay above the resulting live maxima.
+    pub(super) fn without_library_min(
+        mut self,
+        functions: u64,
+        ports: u64,
+        types: u64,
+        fields: u64,
+        variants: u64,
+        exact: u64,
+        semantic_text_min: u64,
+    ) -> Result<Self, ProjectCommandError> {
+        let sub = |a: u64, b: u64| {
+            a.checked_sub(b)
+                .ok_or_else(|| invalid("removed library source exceeds the measured inventory"))
+        };
+        self.libraries = sub(self.libraries, 1)?;
+        self.functions = sub(self.functions, functions)?;
+        self.callable_ports = sub(self.callable_ports, ports)?;
+        self.types = sub(self.types, types)?;
+        self.fields = sub(self.fields, fields)?;
+        self.variants = sub(self.variants, variants)?;
+        self.exact_refs = sub(self.exact_refs, exact)?;
+        self.semantic_text = sub(self.semantic_text, semantic_text_min)?;
+        Ok(self)
+    }
+    pub(super) fn without_retained_library(
+        self,
+        row: &blueprint_definition::LibraryImport,
+    ) -> Result<Self, ProjectCommandError> {
+        let mut exact = Self::default();
+        exact.library(row)?;
+        self.without_library_min(
+            exact.functions,
+            exact.callable_ports,
+            exact.types,
+            exact.fields,
+            exact.variants,
+            exact.exact_refs,
+            exact.semantic_text,
+        )
+    }
+    pub(super) fn with_incoming_library(
+        mut self,
+        functions: u64,
+        ports: u64,
+        types: u64,
+        fields: u64,
+        variants: u64,
+        references: u64,
+        text: u64,
+    ) -> Result<Self, ProjectCommandError> {
+        self.libraries = add(self.libraries, 1)?;
+        self.functions = add(self.functions, functions)?;
+        self.callable_ports = add(self.callable_ports, ports)?;
+        self.types = add(self.types, types)?;
+        self.fields = add(self.fields, fields)?;
+        self.variants = add(self.variants, variants)?;
+        self.exact_refs = add(self.exact_refs, references)?;
+        self.semantic_text = add(self.semantic_text, text)?;
+        self.max_text = self.max_text.max(text);
+        Ok(self)
+    }
+    pub(super) fn callable_birth_dimensions(&self) -> (u64, u64, u64) {
+        (self.callable_ports, self.semantic_text, self.max_text)
+    }
+    pub(super) fn type_members(self) -> Result<(u64, u64), ProjectCommandError> {
+        Ok((self.types, add(self.fields, self.variants)?))
     }
     fn port_slice(
         &mut self,
@@ -256,6 +470,29 @@ struct CacheEntryLayout(
     String,
     [usize; 4],
 );
+
+// SignatureMetrics has thirteen trees, ResolvedHostSignatures has one, and
+// node_graphs and entry_events each have one during construction.
+const FIXED_CACHE_TREES: u64 = 16;
+
+fn map_node_width() -> Result<u64, ProjectCommandError> {
+    sum(&[
+        mul(11, size_of::<CacheEntryLayout>() as u64)?,
+        mul(12, size_of::<usize>() as u64)?,
+        256,
+    ])
+}
+
+fn map_allocations(appends: u64, nonempty_trees: u64) -> u64 {
+    let roots = appends.min(nonempty_trees);
+    // Rust's B-tree has at least five keys in each non-root node. After
+    // insertion, each nonempty root has at least one key. Insertion retains
+    // every prior node when it splits or grows a root, so the final node count
+    // also bounds cumulative allocation. Sum over tree lifetimes, including
+    // each temporary tree before it is consumed. Appends can repeat keys.
+    roots + (appends - roots) / 5
+}
+
 fn identity_width() -> u64 {
     struct Count(usize);
     impl fmt::Write for Count {
@@ -365,14 +602,16 @@ pub(super) fn cache_upper(
             .and_then(|v| v.checked_add(5))
             .unwrap_or(u64::MAX);
     }
-    // std BTree 的通用节点布局（与既有 JsonOwning 相同槽数）；每次 insert 付整条可能分裂路径。
-    let node = sum(&[
-        mul(11, size_of::<CacheEntryLayout>() as u64)?,
-        mul(12, size_of::<usize>() as u64)?,
-        256,
+    let trees = sum(&[
+        FIXED_CACHE_TREES,
+        entries, // One nested entry_events set per distinct graph and entry.
+        mul(2, counts.libraries)?, // A functions map and exact-match map per library.
     ])?;
-    let index_native = mul(map_appends, node)?;
-    let index_stage = mul(index_native, add(height, 2)?)?;
+    let node = map_node_width()?;
+    let index_native = mul(map_allocations(map_appends, trees), node)?;
+    // Keep the previous Work upper for compare and movement along the path,
+    // plus the two previous per-append index terms in the Work sum.
+    let index_work = mul(mul(map_appends, node)?, add(height, 3)?)?;
     let prefix_slots = add(source.static_pins, source.static_sources)?;
     let prefix = sum(&[
         mul(prefix_slots, size_of::<SignatureShape>() as u64)?,
@@ -392,16 +631,14 @@ pub(super) fn cache_upper(
         mul(counts.types, add(counts.type_contracts, 1)?)?,
         size_of::<blueprint_definition::DeclarationSource>() as u64,
     )?;
-    let resident = sum(&[
-        index_native,
+    let resident_payload = sum(&[
         prefix,
         owner,
         counts.semantic_text,
         source.host_identity_text,
         shared_headers,
     ])?;
-    let stage = sum(&[
-        index_stage,
+    let stage_payload = sum(&[
         prefix,
         owner,
         mul(2, counts.semantic_text)?,
@@ -429,13 +666,14 @@ pub(super) fn cache_upper(
                 (2 * size_of::<SignatureSliceKey>()) as u64,
             )?,
         )?,
-        stage,
-        resident,
+        index_work,
+        stage_payload,
+        resident_payload,
     ])?;
     Ok(CacheConstructionUpper {
         work_units: work,
-        staged_bytes: stage,
-        resident_bytes: resident,
+        staged_bytes: add(index_native, stage_payload)?,
+        resident_bytes: add(index_native, resident_payload)?,
     })
 }
 
@@ -445,6 +683,8 @@ pub(super) struct ConstructionMeter {
     upper: CacheConstructionUpper,
     used: CacheConstructionUpper,
     key_bytes: u64,
+    map_appends: u64,
+    nonempty_trees: u64,
 }
 impl ConstructionMeter {
     pub(super) fn new(
@@ -458,6 +698,8 @@ impl ConstructionMeter {
                 .max_text
                 .max(sources.max_host_name)
                 .max(mul(identity_width(), 4)?),
+            map_appends: 0,
+            nonempty_trees: 0,
         })
     }
     pub(super) fn upper(&self) -> CacheConstructionUpper {
@@ -468,7 +710,14 @@ impl ConstructionMeter {
         cost: super::signature_metrics::SignatureCacheCharge,
     ) -> Result<(), ProjectCommandError> {
         let mut next = self.used;
+        let mut appends = self.map_appends;
+        let mut trees = self.nonempty_trees;
         if cost.map_entry_native != 0 {
+            if cost.map_entry_native > size_of::<CacheEntryLayout>() {
+                return Err(invalid(
+                    "signature cache tree entry exceeds its reserved layout",
+                ));
+            }
             let mut height = 1u64;
             let mut capacity = 11u64;
             while capacity < cost.map_len_after as u64 {
@@ -478,13 +727,17 @@ impl ConstructionMeter {
                     .and_then(|v| v.checked_add(5))
                     .unwrap_or(u64::MAX);
             }
-            let node = sum(&[
-                mul(11, cost.map_entry_native as u64)?,
-                12 * size_of::<usize>() as u64,
-                256,
-            ])?;
-            next.staged_bytes = add(next.staged_bytes, mul(node, add(height, 2)?)?)?;
-            next.resident_bytes = add(next.resident_bytes, node)?;
+            let previous = map_allocations(appends, trees);
+            appends = add(appends, 1)?;
+            // charge is made before insertion into this map. An empty
+            // instance needs a root, including a new temporary map.
+            trees = add(trees, u64::from(cost.map_len_after == 1))?;
+            let bytes = mul(
+                map_allocations(appends, trees) - previous,
+                map_node_width()?,
+            )?;
+            next.staged_bytes = add(next.staged_bytes, bytes)?;
+            next.resident_bytes = add(next.resident_bytes, bytes)?;
             next.work_units = add(
                 next.work_units,
                 mul(add(height, 1)?, add(self.key_bytes, 1)?)?,
@@ -522,6 +775,8 @@ impl ConstructionMeter {
             ));
         }
         self.used = next;
+        self.map_appends = appends;
+        self.nonempty_trees = trees;
         Ok(())
     }
 }
@@ -1136,10 +1391,28 @@ mod tests {
         use super::super::signature_metrics::{
             ResolvedHostSignatures, SignatureCacheCharge, SignatureMetrics,
         };
-        let definition = fixture(true);
+        let mut definition = fixture(true);
+        let original = cache_upper(
+            DecodedSignatureCounts::from_decoded(&definition).unwrap(),
+            sources(),
+        )
+        .unwrap();
+        let mut ids = SequenceIdGenerator::new(96_300_000);
+        for _ in 0..160 {
+            definition.graphs[0]
+                .data
+                .push_node(NodeData::new(ids.generate(), NodeTemplate::Float), [0., 0.]);
+        }
         let counts = DecodedSignatureCounts::from_decoded(&definition).unwrap();
         let upper = cache_upper(counts, sources()).unwrap();
-        let mut ids = SequenceIdGenerator::new(96_300_000);
+        // The new locators go into an existing tree. Adding 160 attempts
+        // increases the minimum-occupancy upper by exactly 32 nodes.
+        let appended_nodes = 32 * map_node_width().unwrap();
+        assert_eq!(upper.staged_bytes - original.staged_bytes, appended_nodes);
+        assert_eq!(
+            upper.resident_bytes - original.resident_bytes,
+            appended_nodes,
+        );
         let base = Arc::new(Base {
             asset: ids.generate(),
             document: Document::Definition(definition),
@@ -1156,6 +1429,8 @@ mod tests {
             environment: None,
         });
         let mut actual = CacheConstructionUpper::default();
+        let mut inserts = 0;
+        let mut roots = 0;
         let mut production = ConstructionMeter::new(counts, sources()).unwrap();
         assert_eq!(production.upper(), upper);
         let mut reserve = |cost: SignatureCacheCharge| -> Result<(), ProjectCommandError> {
@@ -1166,10 +1441,14 @@ mod tests {
                 height += 1;
                 capacity = capacity.saturating_mul(6).saturating_add(5);
             }
-            let node = (11 * cost.map_entry_native + 12 * size_of::<usize>() + 256) as u64;
             if cost.map_entry_native != 0 {
-                actual.staged_bytes = add(actual.staged_bytes, mul(node, (height + 2) as u64)?)?;
-                actual.resident_bytes = add(actual.resident_bytes, node)?;
+                let before = (inserts + 4 * roots) / 5;
+                inserts += 1;
+                roots += u64::from(cost.map_len_after == 1);
+                let after = (inserts + 4 * roots) / 5;
+                let bytes = mul(after - before, map_node_width()?)?;
+                actual.staged_bytes = add(actual.staged_bytes, bytes)?;
+                actual.resident_bytes = add(actual.resident_bytes, bytes)?;
                 actual.work_units = add(
                     actual.work_units,
                     mul(
@@ -1205,22 +1484,69 @@ mod tests {
             assert!(actual.resident_bytes <= upper.resident_bytes);
             Ok(())
         };
-        let hosts = ResolvedHostSignatures::from_prepared_catalog(
-            base.clone(),
-            blueprint::host_catalog::HostCatalogIdentity {
-                namespace: "",
-                generation: 1,
-                schema: 1,
-                rules: 1,
-            },
-            Arc::from(Vec::<blueprint::HostOperationSpec>::new()),
-            Vec::new(),
-            &mut reserve,
-        )
-        .unwrap();
-        let cache = SignatureMetrics::cold_from_base(base, hosts, &mut reserve).unwrap();
+        let build = || {
+            let hosts = ResolvedHostSignatures::from_prepared_catalog(
+                base.clone(),
+                blueprint::host_catalog::HostCatalogIdentity {
+                    namespace: "",
+                    generation: 1,
+                    schema: 1,
+                    rules: 1,
+                },
+                Arc::from(Vec::<blueprint::HostOperationSpec>::new()),
+                Vec::new(),
+                &mut reserve,
+            )
+            .unwrap();
+            SignatureMetrics::cold_from_base(base, hosts, &mut reserve).unwrap()
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let cache = {
+            use crate::program_adapter::incremental::wire_patch::tests::noalloc_wire_hooks::measured_allocated_bytes;
+            let (cache, allocations, allocated) = measured_allocated_bytes(build);
+            assert!(allocations > 0);
+            assert!(
+                allocated as u64 <= upper.staged_bytes,
+                "native construction allocated {allocated} bytes, quote {upper:?}"
+            );
+            cache
+        };
+        #[cfg(target_arch = "wasm32")]
+        let cache = build();
         cache.visit_layouts(|_, width| assert!(width <= size_of::<CacheEntryLayout>()));
         assert!(cache.retained_inline_native() as u64 <= upper.resident_bytes);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn insertion_prefixes_cover_cumulative_tree_allocations() {
+        use crate::program_adapter::incremental::wire_patch::tests::noalloc_wire_hooks::measured_allocated_bytes;
+
+        for stop in [0, 1, 11, 19, 61, 100, 300, u64::MAX] {
+            let ((attempts, trees), allocations, allocated) = measured_allocated_bytes(|| {
+                let mut attempts = 0;
+                let mut trees = 0;
+                // Each independent temporary map is dropped after its last
+                // insert. Repeated keys and an aborted prefix remain paid.
+                for len in [0, 1, 35, 23, 116, 540] {
+                    let mut map = BTreeMap::<u64, u64>::new();
+                    for i in 0..len {
+                        if attempts == stop {
+                            return (attempts, trees);
+                        }
+                        trees += u64::from(map.is_empty());
+                        attempts += 1;
+                        map.entry(i * 37 % (len / 2 + 1)).or_insert(i);
+                    }
+                }
+                (attempts, trees)
+            });
+            let nodes = map_allocations(attempts, trees);
+            assert!(
+                allocations as u64 <= nodes,
+                "{allocations} allocations exceed {nodes} nodes after {attempts} attempts in {trees} trees"
+            );
+            assert!(allocated as u64 <= nodes * map_node_width().unwrap());
+        }
     }
     #[test]
     fn arithmetic_overflow_rejects_and_cache_counts_have_no_raw_byte_credit() {

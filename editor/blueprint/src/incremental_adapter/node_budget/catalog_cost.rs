@@ -478,3 +478,72 @@ mod tests {
         assert_eq!(error, expected);
     }
 }
+impl CatalogCost {
+    /// One host_operation_inventory call on the actual immutable catalog.
+    /// The returned shape describes the SemanticValue::List serialization
+    /// before the enclosing owner adds its own property, action, or envelope.
+    pub(in crate::program_adapter::incremental) fn query_inventory_metrics(
+        self,
+    ) -> Result<
+        (
+            cell_project::ProjectDomainTypedActionUpperBound,
+            BlueprintDefinitionWitnessShape,
+        ),
+        ProjectCommandError,
+    > {
+        let i = self.inventory;
+        let integers = self.actual.operations;
+        let tags = sum(&[i.objects, i.lists, i.texts, integers])?;
+        let objects = add(tags, i.objects)?;
+        let fields = add(mul(2, tags)?, i.keys)?;
+        let strings = sum(&[mul(3, tags)?, i.keys, i.texts])?;
+        let encoded = sum(&[
+            mul(6, i.string_bytes)?,
+            mul(tags, 16)?,
+            mul(strings, 2)?,
+            mul(integers, 20)?,
+            mul(objects, 2)?,
+            mul(i.lists, 2)?,
+            mul(fields, 2)?,
+            i.elements,
+        ])?;
+        let source = BlueprintDefinitionWitnessShape {
+            records: 1,
+            compact_bytes: encoded,
+            objects,
+            fields,
+            arrays: i.lists,
+            items: i.elements,
+            strings,
+        };
+        let owned = self.inventory_native()?;
+        let validation = self.validation_scratch()?;
+        // BTreeMap::from first collects each tiny descriptor field array.
+        // Port labels can be formatted before being moved into their row.
+        let fields_native = mul(
+            i.keys,
+            (size_of::<(cell_semantics::SemanticName, SemanticValue)>() + 32) as u64,
+        )?;
+        let stage = sum(&[owned, validation, fields_native, mul(i.string_bytes, 2)?])?;
+        let compare = mul(
+            mul(
+                self.actual.port_name_bytes,
+                levels(self.actual.max_ports_per_list) + 1,
+            )?,
+            2,
+        )?;
+        Ok((
+            cell_project::ProjectDomainTypedActionUpperBound {
+                work_units: sum(&[
+                    stage,
+                    compare,
+                    self.actual.metadata_work().map_err(invalid)?,
+                    i.string_bytes,
+                ])?,
+                staged_bytes: stage,
+                resident_bytes: owned,
+            },
+            source,
+        ))
+    }
+}

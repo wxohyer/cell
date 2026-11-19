@@ -119,8 +119,8 @@ impl NodeRecordMetrics {
         native: u64,
         compact_bytes: std::num::NonZeroU32,
     ) -> Result<Self, ProjectCommandError> {
-        // Accepted typed roots are <=256MiB and canonical bodies <=32MiB;
-        // either per-node contribution fits u32. Never truncate an invalid root.
+        // The typed-root limit follows the shared Project Cold Resident cap.
+        // Canonical bodies remain bounded at 32 MiB. Keep the checked u32 conversion.
         Ok(Self {
             native: u32::try_from(native).map_err(|_| {
                 ProjectCommandError::new(
@@ -148,6 +148,7 @@ const _: () = {
 };
 #[derive(Clone, Default)]
 pub(super) struct NodeIndexes {
+    pub(super) declaration_users: Option<Arc<super::definition_node_users::NodeUsers>>,
     nodes: PersistentAuthorMap<NodeId, IdentitySlot<GraphId>>,
     pins: PersistentAuthorMap<BlueprintPinId, PinIdentitySlot>,
     references: PersistentAuthorMap<NodeKey, usize>,
@@ -160,6 +161,7 @@ pub(super) struct NodeIndexes {
     insertions: PersistentAuthorMap<NodeKey, db::BlobId>,
     live_nodes: usize,
     live_pins: usize,
+    pub(super) max_node_pins: usize,
     work: CollectionEditStats,
     payloads: PersistentAuthorMap<NodeKey, NodeRecordMetrics>,
     payload_native: u64,
@@ -340,7 +342,17 @@ impl NodeIndexes {
         Ok(next)
     }
     pub(super) fn cold(definition: &BlueprintDefinition) -> Result<Self, ProjectCommandError> {
-        let mut result = Self::default();
+        Self::cold_for(definition, false)
+    }
+    pub(super) fn cold_for(
+        definition: &BlueprintDefinition,
+        indexed_inline: bool,
+    ) -> Result<Self, ProjectCommandError> {
+        let mut result = Self {
+            declaration_users: indexed_inline
+                .then(|| Arc::new(super::definition_node_users::NodeUsers::new(definition))),
+            ..Self::default()
+        };
         for graph in &definition.graphs {
             result.function_graphs = result
                 .function_graphs
@@ -423,6 +435,49 @@ impl NodeIndexes {
         record_metrics: Option<NodeRecordMetrics>,
     ) -> Result<Self, ProjectCommandError> {
         let mut next = self.clone();
+        if let Some(row) = new {
+            next.max_node_pins = next.max_node_pins.max(row.pins.len());
+        }
+        if let Some(users) = &mut next.declaration_users
+            && record_metrics.is_none()
+            && !old.zip(new).is_some_and(|(a, b)| std::ptr::eq(a, b))
+        {
+            fn possible(n: &NodeData) -> bool {
+                n.dynamic_pins
+                    .iter()
+                    .any(|p| matches!(p.data_type, PinType::LibraryType { .. }))
+                    || matches!(
+                        &n.property,
+                        NodeProperty::Type(PinType::LibraryType { .. })
+                            | NodeProperty::Collection(blueprint_definition::CollectionProperty {
+                                ty: Some(PinType::LibraryType { .. }),
+                                ..
+                            })
+                    )
+                    || matches!(&n.property,NodeProperty::LibraryCall(call) if !call.input_overrides.is_empty()||!call.parameter_overrides.is_empty())
+            }
+            if old.is_some_and(possible) || new.is_some_and(possible) {
+                Arc::make_mut(users).update_nominal(key, old, new)?;
+            }
+        }
+        let overrides = |n: Option<&NodeData>| {
+            n.is_some_and(|node|matches!(&node.property,NodeProperty::LibraryCall(c) if !c.input_overrides.is_empty()||!c.parameter_overrides.is_empty()))
+        };
+        if let Some(users) = &mut next.declaration_users
+            && record_metrics.is_none()
+            && !old.zip(new).is_some_and(|(a, b)| std::ptr::eq(a, b))
+            && (overrides(old) || overrides(new))
+        {
+            Arc::make_mut(users).update_overrides(old, new)?;
+        }
+        if let Some(users) = &mut next.declaration_users {
+            // Common label/geometry edits preserve this source path and never
+            // allocate a new owner or a map branch.
+            if users.changed(key, old, new) {
+                Arc::make_mut(users).update(key, old, new)?;
+            }
+        }
+
         next.work = CollectionEditStats::default();
         macro_rules! put {
             ($field:ident,$key:expr,$value:expr) => {{
@@ -720,6 +775,16 @@ impl NodeIndexes {
     pub(super) fn reference_count(&self, key: NodeKey) -> usize {
         self.references.get(&key).copied().unwrap_or(0)
     }
+    pub(super) fn has_known_node(&self, id: NodeId) -> bool {
+        self.nodes.get(&id).is_some()
+    }
+    pub(super) fn known_pins_len(&self) -> usize {
+        self.pins.len()
+    }
+    pub(super) fn has_known_row(&self, raw: cell_id::CellId) -> bool {
+        self.nodes.get(&NodeId::from_raw(raw)).is_some()
+            || self.pins.get(&BlueprintPinId::from_raw(raw)).is_some()
+    }
     pub(super) fn has_known_pin(&self, pin: BlueprintPinId) -> bool {
         self.pins.get(&pin).is_some()
     }
@@ -738,6 +803,25 @@ impl NodeIndexes {
     }
     pub(super) fn presentation_count(&self, graph: GraphId) -> Option<usize> {
         self.presentations.get(&graph).copied()
+    }
+    pub(super) fn add_empty_graph(&mut self, graph: GraphId) -> Result<(), ProjectCommandError> {
+        if self.presentations.get(&graph).is_some() || self.function_graphs.get(&graph).is_some() {
+            return Err(invalid("graph indexes already exist"));
+        }
+        self.presentations = self.presentations.inserted(graph, 0).0;
+        self.function_graphs = self.function_graphs.inserted(graph, false).0;
+        Ok(())
+    }
+    pub(super) fn set_function_entry(
+        &mut self,
+        graph: GraphId,
+        present: bool,
+    ) -> Result<(), ProjectCommandError> {
+        if self.function_graphs.get(&graph) != Some(&!present) {
+            return Err(invalid("function entry inventory differs"));
+        }
+        self.function_graphs = self.function_graphs.inserted(graph, present).0;
+        Ok(())
     }
     pub(super) fn is_function_graph(&self, graph: GraphId) -> bool {
         self.function_graphs.get(&graph).copied().unwrap_or(false)
@@ -902,6 +986,11 @@ impl NodeIndexes {
     pub(super) fn retained_native(&self) -> Result<u64, ProjectCommandError> {
         node_budget::sum(&[
             self.payload_native,
+            self.declaration_users
+                .as_ref()
+                .map(|r| r.retained())
+                .transpose()?
+                .unwrap_or(0),
             node_budget::map::<NodeId, IdentitySlot<GraphId>>(self.nodes.len())?,
             node_budget::map::<BlueprintPinId, PinIdentitySlot>(self.pins.len())?,
             node_budget::map::<NodeKey, usize>(self.references.len())?,
@@ -1243,6 +1332,160 @@ impl Working {
             )
             .map_err(|_| invalid("public dirty path overflow"))
     }
+    pub(super) fn sequence_scalar_paths_upper(
+        &self,
+        graph: GraphId,
+        prior: usize,
+    ) -> Result<u64, ProjectCommandError> {
+        let members = self
+            .node_tables
+            .get(&graph)
+            .ok_or_else(|| invalid("sequence scalar graph missing"))?;
+        let grown = |height: usize, len: usize| {
+            height
+                .checked_add(prior)
+                .zip(len.checked_add(prior))
+                .ok_or_else(|| invalid("sequence scalar path growth overflow"))
+        };
+        let (height, len) = grown(members.lookup_height(), members.slot_count())?;
+        let member = wire_state::map_operations_at::<
+            NodeId,
+            ordered_members::Slot<NodeId, NodeImage>,
+        >(height, len, 0, 1, 0)?;
+        let graph = self
+            .node_tables
+            .replace_value_upper(&graph)
+            .map_err(|_| invalid("sequence scalar owner path missing"))?;
+        let payloads = &self.indexes().payloads;
+        let (height, len) = grown(payloads.height(), payloads.len())?;
+        // Normally a public-field edit substitutes its cached metric. A
+        // missing projection can first refresh the payload and then install
+        // the projection on that same metric key.
+        let metric =
+            wire_state::map_operations_at::<NodeKey, NodeRecordMetrics>(height, len, 0, 2, 0)?;
+        let (height, len) = grown(self.changed_nodes.height(), self.changed_nodes.len())?;
+        let insert = wire_state::map_operations_at::<NodeKey, ()>(height, len, 1, 0, 0)?;
+        let remove = wire_state::map_operations_at::<NodeKey, ()>(height, len, 0, 0, 1)?;
+        node_budget::sum(&[
+            member.retained_shallow_bytes,
+            graph.retained_shallow_bytes,
+            metric.retained_shallow_bytes,
+            insert
+                .retained_shallow_bytes
+                .max(remove.retained_shallow_bytes),
+            node_budget::caller_arc_shallow::<NodeImage>()?,
+            node_budget::caller_arc_shallow::<NodeData>()?,
+            node_budget::caller_arc_shallow::<Working>()?,
+        ])
+    }
+    pub(super) fn sequence_insert_paths_upper(
+        &self,
+        graph: GraphId,
+        prior_steps: usize,
+        prior_pins: usize,
+        pins: usize,
+        presentation: bool,
+        parameter: Option<PortId>,
+        reverse: bool,
+    ) -> Result<u64, ProjectCommandError> {
+        fn extent(
+            height: usize,
+            len: usize,
+            growth: usize,
+        ) -> Result<(usize, usize), ProjectCommandError> {
+            height
+                .checked_add(growth)
+                .zip(len.checked_add(growth))
+                .ok_or_else(|| invalid("sequence insertion path growth overflow"))
+        }
+        fn paths<K, V>(
+            map: &PersistentAuthorMap<K, V>,
+            growth: usize,
+            inserts: usize,
+            replaces: usize,
+            removes: usize,
+        ) -> Result<u64, ProjectCommandError> {
+            let (height, len) = extent(map.height(), map.len(), growth)?;
+            Ok(
+                wire_state::map_operations_at::<K, V>(height, len, inserts, replaces, removes)?
+                    .retained_shallow_bytes,
+            )
+        }
+        let members = self
+            .node_tables
+            .get(&graph)
+            .ok_or_else(|| invalid("sequence insertion graph missing"))?;
+        let (height, len) = extent(members.lookup_height(), members.slot_count(), prior_steps)?;
+        let birth = usize::from(!reverse);
+        let retirement = usize::from(reverse);
+        // A valid NodeInsert addresses the tail. It mutates its own slot
+        // and at most the immediately preceding live slot.
+        let member = wire_state::map_operations_at::<
+            NodeId,
+            ordered_members::Slot<NodeId, NodeImage>,
+        >(height, len, birth, 1 + retirement, 0)?
+        .retained_shallow_bytes;
+        let indexes = self.indexes();
+        let graph_path = self
+            .node_tables
+            .replace_value_upper(&graph)
+            .map_err(|_| invalid("sequence insertion owner path missing"))?
+            .retained_shallow_bytes;
+        let presentation = if presentation {
+            indexes
+                .presentation_path_upper(graph)?
+                .retained_shallow_bytes
+        } else {
+            0
+        };
+        let parameter = if let Some(port) = parameter {
+            let inner = indexes.parameter_consumers.get(&(graph, port));
+            let (height, len) = extent(
+                inner.map_or(0, |m| m.height()),
+                inner.map_or(0, |m| m.len()),
+                prior_steps,
+            )?;
+            let inner =
+                wire_state::map_operations_at::<NodeId, ()>(height, len, birth, 0, retirement)?
+                    .retained_shallow_bytes;
+            let outer = paths(&indexes.parameter_consumers, prior_steps, 1, 0, retirement)?;
+            node_budget::sum(&[inner, outer])?
+        } else {
+            0
+        };
+        // Reverse keeps the previously retained node body, payload metric
+        // and retired identities. Only their live membership changes.
+        node_budget::sum(&[
+            member,
+            graph_path,
+            paths(&indexes.nodes, prior_steps, birth, retirement, 0)?,
+            paths(
+                &indexes.pins,
+                prior_pins,
+                birth * pins,
+                retirement * pins,
+                0,
+            )?,
+            paths(&indexes.payloads, prior_steps, birth, birth, 0)?,
+            paths(&indexes.insertions, prior_steps, 1, 0, 0)?,
+            paths(&self.changed_nodes, prior_steps, 1, 0, 0)?.max(paths(
+                &self.changed_nodes,
+                prior_steps,
+                0,
+                0,
+                1,
+            )?),
+            presentation,
+            parameter,
+            node_budget::caller_arc_shallow::<Working>()?,
+            if reverse {
+                0
+            } else {
+                node_budget::caller_arc_shallow::<NodeImage>()?
+            },
+        ])
+    }
+
     pub(super) fn node_insert_paths_upper(
         &self,
         graph: GraphId,
@@ -1317,7 +1560,17 @@ impl Working {
         request: &SemanticActionRequest,
         context: &cell_project::ProjectDomainPrepareContext,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
-        if !matches!(self.base.document, Document::Program(_)) || self.schema != PROGRAM_SCHEMA {
+        self.prepare_node_insert_capture(asset, revision, request, context, None)
+    }
+    pub(super) fn prepare_node_insert_capture(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        context: &cell_project::ProjectDomainPrepareContext,
+        mut candidate: Option<&mut Option<Working>>,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if !self.indexed_definition() {
             return Ok(None);
         }
         if context.asset() != asset {
@@ -1349,7 +1602,7 @@ impl Working {
             .get(&graph)
             .expect("cold graph metadata");
         let Some((node, presentation)) = crate::project_adapter::planned_create_for_definition(
-            self.base.document.definition(),
+            self.schema_source(),
             &self.base.registry,
             request,
             function_graph,
@@ -1379,7 +1632,7 @@ impl Working {
             },
         };
         delta.validate(asset)?;
-        self.apply_node_insert(&delta, false)?;
+        capture_definition_candidate(candidate, self.apply_node_insert(&delta, false)?);
         let (diff, reverse_diff) = self.node_insert_diffs(&delta, revision)?;
         if json_len(&diff) + json_len(&reverse_diff) > MAX_MOVE_DIFF_BYTES {
             return Err(invalid("insert paired diff exceeds budget"));
@@ -1408,7 +1661,7 @@ impl Working {
             &editor,
             &self.base.registry,
         )
-        .author_node_family_snapshot(self.base.document.definition(), &image.node)
+        .author_node_family_snapshot(self.schema_source(), &image.node)
         .expect("created author node family");
         let empty = cell_semantics::SemanticSnapshot::new(snapshot.domain.clone(), revision);
         let mut forward = cell_semantics::diff_complete_snapshots(&empty, &snapshot)
@@ -1461,7 +1714,7 @@ impl Working {
         delta: &NodeInsert,
         reverse: bool,
     ) -> Result<Self, ProjectCommandError> {
-        if !matches!(self.base.document, Document::Program(_)) || self.schema != PROGRAM_SCHEMA {
+        if !self.indexed_definition() {
             return Err(invalid("node insert only supports standalone programs"));
         }
         delta.validate(self.base.asset)?;
@@ -1476,7 +1729,7 @@ impl Working {
         let image = &delta.node_insert;
         let key = (graph, image.node.id);
         let planned = crate::project_adapter::planned_create_for_definition(
-            self.base.document.definition(),
+            self.schema_source(),
             &self.base.registry,
             &image.request,
             *self
@@ -1496,17 +1749,14 @@ impl Working {
             && (image.node.template != NodeTemplate::BeginPlay
                 || !image.node.dynamic_pins.is_empty())
         {
-            let signature = blueprint_definition::node_signature(
-                self.base.document.definition(),
-                graph,
-                &image.node,
-                &[],
-            )
-            .map_err(|e| invalid(e.to_string()))?;
+            let signature =
+                blueprint_definition::node_signature(self.schema_source(), graph, &image.node, &[])
+                    .map_err(|e| invalid(e.to_string()))?;
             if signature != image.node.dynamic_pins {
                 return Err(invalid("created node signature NeedsRebind"));
             }
         }
+        self.check_node_raw_domain(&image.node)?;
         let expected_image = NodeImage {
             node: Arc::new(image.node.clone()),
             presentation: image.presentation.clone(),
@@ -1556,7 +1806,7 @@ impl Working {
                 key,
                 super::node_projection_metrics::measure_body(
                     self.base.asset,
-                    self.base.document.definition(),
+                    self.schema_source(),
                     key.0,
                     &image.node,
                     &self.base.registry,

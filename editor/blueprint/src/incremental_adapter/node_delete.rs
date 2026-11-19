@@ -1186,7 +1186,7 @@ impl Working {
         reverse: bool,
     ) -> Result<Self, ProjectCommandError> {
         delta.validate(self.base.asset)?;
-        if self.schema != PROGRAM_SCHEMA || !matches!(self.base.document, Document::Program(_)) {
+        if !self.indexed_definition() {
             return Err(invalid("local delete requires owning standalone Program"));
         }
         let target = delta.target()?;
@@ -1263,6 +1263,7 @@ impl Working {
                         })?;
                     members = root;
                     add_work!(w);
+                    self.check_node_raw_domain(&image.node)?;
                     indexes =
                         indexes.replaced((graph, image.node.id), None, Some(&image.node), true)?;
                     add_work!(indexes.edit_work());
@@ -1464,7 +1465,7 @@ impl Working {
                     .map_err(|e| invalid(e.to_string()))?;
                 let projection = node_projection_metrics::measure_body_with_row_lookup(
                     delta.asset,
-                    next.base.document.definition(),
+                    next.schema_source(),
                     graph,
                     &image.node,
                     &next.base.registry,
@@ -1512,9 +1513,7 @@ impl Working {
                     )
                     .map_err(|e| invalid(format!("delete restored wire shape {e:?}")))?;
                     if !next
-                        .base
-                        .document
-                        .definition()
+                        .schema_source()
                         .pin_types_compatible(destination.data_type, ty)
                     {
                         return Err(invalid("delete restored wire provenance differs"));
@@ -1692,7 +1691,7 @@ impl Working {
                 .event(row.id)
                 .ok_or_else(|| invalid("delete output event absent"))?;
             if let Some(entry) = event.entry {
-                if self.base.document.definition().main_event_graph != Some(graph)
+                if self.current_members.main_event_graph() != Some(graph)
                     || !members
                         .get(&entry)
                         .is_some_and(|image| image.node.template == NodeTemplate::BeginPlay)
@@ -1748,7 +1747,16 @@ impl Working {
         revision: u64,
         request: &SemanticActionRequest,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
-        if self.schema != PROGRAM_SCHEMA || !matches!(self.base.document, Document::Program(_)) {
+        self.prepare_node_delete_capture(asset, revision, request, None)
+    }
+    pub(super) fn prepare_node_delete_capture(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        mut candidate: Option<&mut Option<Working>>,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if !self.indexed_definition() {
             return Ok(None);
         }
         if asset != self.base.asset
@@ -1770,6 +1778,7 @@ impl Working {
         {
             return Err(invalid("delete paired Diff budget"));
         }
+        capture_definition_candidate(candidate, next);
         Ok(Some(ProjectDomainDeltaResult {
             delta: json(&delta)?,
             diff,

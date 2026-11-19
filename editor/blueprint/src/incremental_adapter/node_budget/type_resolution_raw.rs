@@ -389,6 +389,13 @@ impl<'de> Visitor<'de> for RawSeed<'_> {
 /// guessed and no owning LibrarySpec/AuthorValue/JSON tree is constructed.
 pub(super) fn inspect(
     bytes: &[u8],
+    reserve: impl FnMut(blueprint::CatalogPreparationCost) -> Result<(), ProjectCommandError>,
+) -> Result<TypeResolutionMetrics, ProjectCommandError> {
+    inspect_root(bytes, super::OpeningRoot::Program, reserve)
+}
+pub(super) fn inspect_root(
+    bytes: &[u8],
+    root: super::OpeningRoot,
     mut reserve: impl FnMut(blueprint::CatalogPreparationCost) -> Result<(), ProjectCommandError>,
 ) -> Result<TypeResolutionMetrics, ProjectCommandError> {
     let len = bytes.len() as u64;
@@ -405,7 +412,10 @@ pub(super) fn inspect(
     let mut probe = Probe::default();
     let mut decoder = serde_json::Deserializer::from_slice(bytes);
     RawSeed {
-        place: Place::Root,
+        place: match root {
+            super::OpeningRoot::Program => Place::Root,
+            super::OpeningRoot::Definition => Place::Definition,
+        },
         shape: None,
         probe: &mut probe,
         total: &mut total,

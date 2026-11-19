@@ -214,6 +214,7 @@ pub(super) struct ProgramWires {
     graphs: PersistentAuthorMap<GraphId, GraphWireState>,
     retained_native: u64,
     edge_count: usize,
+    pub(super) max_degree: usize,
     route_count: usize,
     point_count: usize,
     name_bytes: usize,
@@ -223,6 +224,7 @@ impl ProgramWires {
         let mut state = Self::default();
         for graph in &definition.graphs {
             let wires = GraphWireState::cold(&graph.data)?;
+            state.max_degree = state.max_degree.max(wires.max_adjacency_len);
             state.edge_count = state
                 .edge_count
                 .checked_add(wires.edges.len())
@@ -289,6 +291,22 @@ impl ProgramWires {
                 .ok_or_else(|| invalid("wire route text bound overflow"))?,
             (r as u64) * 6,
         )
+    }
+    pub(super) fn add_empty_graph(&mut self, id: GraphId) -> Result<(), ProjectCommandError> {
+        if self.graphs.get(&id).is_some() {
+            return Err(invalid("graph wire root already exists"));
+        }
+        let graph = GraphWireState::cold(&GraphData::default())?;
+        self.retained_native = node_budget::sum(&[
+            self.retained_native,
+            graph.retained_native,
+            node_budget::map::<GraphId, GraphWireState>(1)?,
+        ])?;
+        self.graphs = self.graphs.inserted(id, graph).0;
+        Ok(())
+    }
+    pub(super) fn graph_if_present(&self, id: GraphId) -> Option<&GraphWireState> {
+        self.graphs.get(&id)
     }
     pub(super) fn graph(&self, id: GraphId) -> &GraphWireState {
         self.graphs
@@ -831,6 +849,7 @@ impl ProgramWires {
     ) -> Result<(Self, CollectionEditStats), ProjectCommandError> {
         let before = self.graph(graph);
         let mut next = self.clone();
+        next.max_degree = next.max_degree.max(wires.max_adjacency_len);
         next.retained_native = next
             .retained_native
             .checked_sub(before.retained_native)
@@ -891,60 +910,8 @@ pub(super) fn map_operations_at<K, V>(
     removes: usize,
 ) -> Result<blueprint_definition::author_collections::CollectionAllocationUpper, ProjectCommandError>
 {
-    use blueprint_definition::author_collections::CollectionAllocationUpper as Upper;
-    let max_len = len
-        .checked_add(inserts)
-        .ok_or_else(|| invalid("wire map cardinality overflow"))?;
-    let bits = usize::BITS - (max_len.max(1)).leading_zeros();
-    let height = height
-        .checked_add(inserts)
-        .ok_or_else(|| invalid("wire height growth overflow"))?
-        .min(2 * bits as usize + 2);
-    let fresh = if height < 2 {
-        height + 1
-    } else {
-        height
-            .checked_add(6)
-            .ok_or_else(|| invalid("wire insertion height overflow"))?
-    };
-    let branches = inserts
-        .checked_mul(fresh)
-        .and_then(|n| replaces.checked_mul(height).and_then(|r| n.checked_add(r)))
-        .and_then(|n| {
-            removes
-                .checked_mul(height)
-                .and_then(|r| r.checked_mul(6))
-                .and_then(|r| n.checked_add(r))
-        })
-        .ok_or_else(|| invalid("wire branch allocation overflow"))?;
-    let owned = inserts
-        .checked_add(replaces)
-        .ok_or_else(|| invalid("wire value allocation overflow"))?;
-    let empty = PersistentAuthorMap::<K, V>::default();
-    let branch = empty
-        .insert_arc_upper()
-        .map_err(|_| invalid("wire branch unit overflow"))?
-        .staged_shallow_bytes;
-    let value = empty
-        .insert_value_upper()
-        .map_err(|_| invalid("wire value unit overflow"))?
-        .staged_shallow_bytes
-        .checked_sub(branch)
-        .ok_or_else(|| invalid("wire value unit underflow"))?;
-    let bytes = (branches as u64)
-        .checked_mul(branch)
-        .and_then(|n| {
-            (owned as u64)
-                .checked_mul(value)
-                .and_then(|v| n.checked_add(v))
-        })
-        .ok_or_else(|| invalid("wire shallow allocation overflow"))?;
-    Ok(Upper {
-        branch_allocations: branches,
-        owned_value_allocations: owned,
-        staged_shallow_bytes: bytes,
-        retained_shallow_bytes: bytes,
-    })
+    PersistentAuthorMap::<K, V>::operations_at_upper(height, len, inserts, replaces, removes)
+        .map_err(|_| invalid("map allocation upper overflow"))
 }
 pub(super) fn map_edit_upper<K, V>(
     map: &PersistentAuthorMap<K, V>,

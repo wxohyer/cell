@@ -518,28 +518,21 @@ impl Working {
         // The full oracle decodes/validates its original owning Definition
         // before mutation. Match that rule for an inverse's frozen target too;
         // NodeData::validate alone does not prove its resolved signature.
-        crate::author_signature::validate_configured_types(
-            self.base.document.definition(),
-            &before.node,
-        )?;
+        crate::author_signature::validate_configured_types(self.schema_source(), &before.node)?;
         if before.node.template.has_dynamic_signature()
             && (before.node.template != NodeTemplate::BeginPlay
                 || !before.node.dynamic_pins.is_empty())
             && (!matches!(&before.node.property,NodeProperty::HostCall(call) if call.operation.is_none())
                 || !before.node.dynamic_pins.is_empty())
         {
-            let expected = self
-                .signature_metrics
-                .as_ref()
-                .ok_or_else(|| invalid("PinShape original signature source missing"))?
-                .recipe(graph, (&before.node).into())
-                .and_then(|r| r.emit())
-                .map_err(|e| invalid(e.to_string()))?;
+            let expected = self.emit_signature_for(graph, (&before.node).into())?;
             if before.node.dynamic_pins != expected {
                 return Err(invalid("PinShape original signature NeedsRebind"));
             }
         }
-        if self.base.required_enabled.contains(&request.target) && !before.node.enabled {
+        if self.requires_enabled(&request.target, graph, before.node.template)
+            && !before.node.enabled
+        {
             return Err(invalid("PinShape original required endpoint disabled"));
         }
         let identity = PinIdentitySource::ProgramConfirmed(birth);
@@ -564,7 +557,7 @@ impl Working {
                 crate::project_adapter::argument(request, "blueprint.error_mode")?,
             )?;
             crate::library_error_authoring::mode_candidate_with_allocator(
-                self.base.document.definition(),
+                self.schema_source(),
                 graph,
                 &before.node,
                 before.presentation.as_ref(),
@@ -583,12 +576,13 @@ impl Working {
                     | "blueprint.library_parameter"
                     | "blueprint.library_context"
             ) {
-                crate::author_signature::configured_library_field_target(
-                    self.base.document.definition(),
+                crate::author_signature::configured_library_field_target_with_bindings(
+                    self.schema_source(),
                     &before.node,
                     before.presentation.as_ref(),
                     property,
                     value,
+                    |id| self.current_binding_kind(id),
                 )?
             } else if crate::author_signature::signature_preserving_property(property) {
                 crate::author_signature::configured_scalar_target(
@@ -608,28 +602,64 @@ impl Working {
                 )?
             } else {
                 let field = crate::author_signature::typed_signature_field(property)?;
-                let editor = self.editor(&NodeImage {
-                    node: Arc::new(before.node.clone()),
-                    presentation: before.presentation.clone(),
-                });
+                let editor = || {
+                    self.editor(&NodeImage {
+                        node: Arc::new(before.node.clone()),
+                        presentation: before.presentation.clone(),
+                    })
+                };
                 let environment = self
                     .base
                     .environment
                     .as_ref()
                     .ok_or_else(|| invalid("PinShape environment missing"))?;
-                if field != crate::inspector_schema::Field::CollectionCount
-                    && !crate::inspector_schema::signature_choices(
-                        &editor.nodes[0],
-                        field,
-                        self.base.asset.into_raw(),
-                        target,
-                        self.base.document.definition(),
-                        environment.catalog(),
-                    )
-                    .iter()
-                    .any(|choice| &choice.value == value)
-                {
-                    return Err(invalid("typed selection stale/unavailable/foreign owner"));
+                if field != crate::inspector_schema::Field::CollectionCount {
+                    let matches = if self.headers.is_some() {
+                        let lease = BlueprintWorkingDefinition {
+                            state: Arc::new(self.clone()),
+                        };
+                        let graph = lease
+                            .graph(target)
+                            .ok_or_else(|| invalid("current signature-choice graph absent"))?;
+                        if field == crate::inspector_schema::Field::Symbol
+                            && let Some(crate::inspector_schema::SymbolChoiceFamily::Scoped(kind)) =
+                                crate::inspector_schema::symbol_choice_family(&before.node.property)
+                        {
+                            crate::inspector_schema::current_scoped_symbol_matches(
+                                kind,
+                                before.node.template,
+                                self.schema_source(),
+                                &lease,
+                                &graph,
+                                value,
+                            )
+                        } else {
+                            crate::inspector_schema::current_signature_choices(
+                                &editor().nodes[0],
+                                field,
+                                self.schema_source(),
+                                environment.catalog(),
+                                &lease,
+                                &graph,
+                            )
+                            .iter()
+                            .any(|choice| &choice.value == value)
+                        }
+                    } else {
+                        crate::inspector_schema::signature_choices(
+                            &editor().nodes[0],
+                            field,
+                            self.base.asset.into_raw(),
+                            target,
+                            self.schema_source(),
+                            environment.catalog(),
+                        )
+                        .iter()
+                        .any(|choice| &choice.value == value)
+                    };
+                    if !matches {
+                        return Err(invalid("typed selection stale/unavailable/foreign owner"));
+                    }
                 }
                 let projected = crate::author_signature::project_signature_property(
                     &before.node,
@@ -648,16 +678,9 @@ impl Working {
                         property,
                     )?
                 } else {
-                    let cache = self
-                        .signature_metrics
-                        .as_ref()
-                        .ok_or_else(|| invalid("PinShape signature source missing"))?;
                     let mut view = blueprint_definition::SignatureNodeView::from(&before.node);
                     view.property = &property;
-                    let expected = cache
-                        .recipe(graph, view)
-                        .and_then(|r| r.emit())
-                        .map_err(|e| invalid(e.to_string()))?;
+                    let expected = self.emit_signature_for(graph, view)?;
                     let owning = if self.indexes().is_function_graph(graph)
                         && matches!(
                             before.node.template,
@@ -685,10 +708,8 @@ impl Working {
         if node.id != node_id {
             return Err(invalid("PinShape target mismatch"));
         }
-        crate::author_signature::validate_configured_types(self.base.document.definition(), &node)?;
-        self.base
-            .document
-            .validate_library_context(&node.property)?;
+        crate::author_signature::validate_configured_types(self.schema_source(), &node)?;
+        self.validate_library_context(&node.property)?;
         Ok(PinImage { node, presentation })
     }
     fn plan_pin_closure(
@@ -798,9 +819,7 @@ impl Working {
                 crate::wire_rules::validate_connection_shape(from.id, to.id, source, destination)
                     .map_err(|e| invalid(format!("PinShape wire shape: {e:?}")))?;
             if !self
-                .base
-                .document
-                .definition()
+                .schema_source()
                 .pin_types_compatible(destination.data_type, ty)
             {
                 return Err(invalid("PinShape surviving wire type provenance differs"));
@@ -815,7 +834,17 @@ impl Working {
         request: &SemanticActionRequest,
         birth: Option<&PropertyPinBirth>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
-        if self.schema != PROGRAM_SCHEMA || !matches!(self.base.document, Document::Program(_)) {
+        self.prepare_pin_shape_capture(asset, revision, request, birth, None)
+    }
+    pub(super) fn prepare_pin_shape_capture(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        birth: Option<&PropertyPinBirth>,
+        mut candidate: Option<&mut Option<Working>>,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if !self.indexed_definition() {
             return Ok(None);
         }
         if asset != self.base.asset
@@ -883,6 +912,7 @@ impl Working {
         {
             return Err(invalid("PinShape paired Diff budget"));
         }
+        capture_definition_candidate(candidate, next);
         Ok(Some(ProjectDomainDeltaResult {
             delta: json(&delta)?,
             diff,
@@ -897,10 +927,7 @@ impl Working {
         delta.validate(self.base.asset)?;
         let target = delta.target()?;
         let GraphTarget::Definition { definition, graph } = target;
-        if self.schema != PROGRAM_SCHEMA
-            || !matches!(self.base.document, Document::Program(_))
-            || definition != self.base.document.definition().id
-        {
+        if !self.indexed_definition() || definition != self.base.document.definition().id {
             return Err(invalid("PinShape owning source differs"));
         }
         let p = &delta.pin_shape;
@@ -1019,12 +1046,13 @@ impl Working {
             .checked_add(indexes.edit_work())
             .map_err(|_| invalid("PinShape index work overflow"))?;
         let key = (graph, p.before.node.id);
+        self.check_node_raw_domain(&replacement.node)?;
         indexes = indexes.replaced(key, Some(&expected.node), Some(&replacement.node), reverse)?;
         indexes.set_projection(
             key,
             node_projection_metrics::measure_body(
                 self.base.asset,
-                self.base.document.definition(),
+                self.schema_source(),
                 graph,
                 &replacement.node,
                 &self.base.registry,
@@ -1244,7 +1272,7 @@ impl Working {
                 &editor,
                 &state.base.registry,
             )
-            .author_node_family_snapshot(state.base.document.definition(), &image.node)
+            .author_node_family_snapshot(state.schema_source(), &image.node)
             .ok_or_else(|| invalid("PinShape current family row missing"))
         };
         let a = family(self, &p.before, revision)?;

@@ -777,10 +777,36 @@ impl PinRowSchema<'_> {
         pin_ref_per_pin: ReferenceProjection,
         document_json_width: u64,
     ) -> Result<PinRowMetrics, &'static str> {
+        self.signature_connections_upper(
+            count,
+            inputs,
+            outputs,
+            total_id_bytes,
+            total_effective_label_bytes,
+            node_ref_per_pin,
+            pin_ref_per_pin,
+            document_json_width,
+            0,
+        )
+    }
+    pub(crate) fn signature_connections_upper(
+        &self,
+        count: u64,
+        inputs: u64,
+        outputs: u64,
+        total_id_bytes: u64,
+        total_effective_label_bytes: u64,
+        node_ref_per_pin: ReferenceProjection,
+        pin_ref_per_pin: ReferenceProjection,
+        document_json_width: u64,
+        outgoing: u64,
+    ) -> Result<PinRowMetrics, &'static str> {
         if add(inputs, outputs)? != count {
             return Err("Pin recipe direction totals differ");
         }
-        let scale = |source: ReferenceProjection| -> Result<ReferenceProjection, &'static str> {
+        let scale = |source: ReferenceProjection,
+                     count: u64|
+         -> Result<ReferenceProjection, &'static str> {
             Ok(ReferenceProjection {
                 native_bytes: mul(source.native_bytes, count)?,
                 compact_bytes: mul(source.compact_bytes, count)?,
@@ -817,8 +843,11 @@ impl PinRowSchema<'_> {
             description_bytes: mul(max_description, count)?,
             direction_bytes: mul(max_direction, count)?,
             references: PinReferenceAggregate {
-                own: scale(pin_ref_per_pin)?,
-                parent: scale(node_ref_per_pin)?,
+                own: scale(pin_ref_per_pin, count)?,
+                parent: scale(node_ref_per_pin, count)?,
+                connected_sources: scale(pin_ref_per_pin, outgoing)?,
+                connected_targets: scale(pin_ref_per_pin, outgoing)?,
+                outgoing,
                 document_json_bytes: mul(document_json_width, count)?,
                 ..Default::default()
             },

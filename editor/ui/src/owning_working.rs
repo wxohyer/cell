@@ -21,13 +21,20 @@ use std::{
 pub const MAX_PROPERTY_EFFECT_BYTES: usize = 64 * 1024;
 pub const MAX_PROPERTY_DIFF_BYTES: usize = 128 * 1024;
 pub const MAX_PROPERTY_BATCH_DIFF_BYTES: usize = 1024 * 1024;
+#[path = "authoring_effect.rs"]
+pub(crate) mod authoring_effect;
+#[path = "current_curves.rs"]
+mod current_curves;
+#[path = "current_query.rs"]
+pub(crate) mod current_query;
+#[path = "current_tree.rs"]
+mod current_tree;
+#[path = "current_validation.rs"]
+mod current_validation;
 #[path = "structure_effect.rs"]
 mod structure_effect;
-pub(crate) use structure_effect::UI_STRUCTURE_NOOP_SCHEMA;
 pub(crate) use structure_effect::is_structure_operation;
-pub use structure_effect::{
-    MAX_STRUCTURE_DIFF_BYTES, MAX_STRUCTURE_EFFECT_BYTES, UI_STRUCTURE_EFFECT_SCHEMA,
-};
+pub use structure_effect::{MAX_STRUCTURE_DIFF_BYTES, MAX_STRUCTURE_EFFECT_BYTES};
 
 // Registered widget parsing uses the same public diagnostic as the full Adapter.
 fn validation_error(error: impl ToString) -> ProjectCommandError {
@@ -35,17 +42,6 @@ fn validation_error(error: impl ToString) -> ProjectCommandError {
         cell_project::ProjectErrorCode::AdapterFailure,
         error.to_string(),
     )
-}
-
-/// Explicit current-format wrapper for Plot-safe embedded Blueprint scalar edits.
-pub const PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA: &str = "cell.ui.plot-safe-blueprint-effect.v1";
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PlotSafeBlueprintEffect {
-    schema_id: String,
-    asset: AssetId,
-    target: cell_semantics::SemanticRef,
-    blueprint_delta: serde_json::Value,
 }
 
 /// Closed-history codec admission. Exact old values, host/template identities
@@ -59,24 +55,24 @@ pub(crate) fn validate_persisted_ui_delta(
         return Err(invalid("persistent UI working schema differs"));
     }
     match delta.get("schema_id").and_then(serde_json::Value::as_str) {
-        Some(UI_STRUCTURE_EFFECT_SCHEMA) => {
-            structure_effect::validate_persisted(asset, delta)?;
-            Ok(())
+        Some(authoring_effect::UI_AUTHORING_EFFECT_SCHEMA) => {
+            authoring_effect::validate_persisted(asset, delta)
         }
-        Some(structure_effect::UI_STRUCTURE_NOOP_SCHEMA) => {
-            Err(invalid("UI no-op proof cannot enter persistent history"))
-        }
-        Some(effect::UI_PROPERTY_EFFECT_SCHEMA) => {
+        Some(effect::UI_PROPERTY_RECORDS_SCHEMA) => {
             if serde_json::to_vec(delta).map_err(invalid)?.len() > MAX_PROPERTY_EFFECT_BYTES {
                 return Err(budget("persistent UI property effect exceeds 64 KiB"));
             }
             let batch: PropertyBatch = serde_json::from_value(delta.clone()).map_err(invalid)?;
-            if batch.schema_id != effect::UI_PROPERTY_EFFECT_SCHEMA
+            if batch.schema_id != effect::UI_PROPERTY_RECORDS_SCHEMA
+                || batch.schema_version != 1
                 || batch.asset != asset
                 || batch.edits.is_empty()
                 || batch.edits.len() > crate::author_commands::MAX_PROPERTY_EDITS
             {
                 return Err(invalid("persistent UI property owner/shape differs"));
+            }
+            if batch.edits.iter().all(|e| e.before == e.after) {
+                return Err(invalid("unchanged UI property record cannot persist"));
             }
             let mut seen = BTreeSet::new();
             for edit in &batch.edits {
@@ -89,77 +85,9 @@ pub(crate) fn validate_persisted_ui_delta(
             }
             Ok(())
         }
-        Some(PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA) => {
-            if serde_json::to_vec(delta).map_err(invalid)?.len() > MAX_PROPERTY_EFFECT_BYTES {
-                return Err(budget("persistent Plot scalar exceeds 64 KiB"));
-            }
-            let wrapper: PlotSafeBlueprintEffect =
-                serde_json::from_value(delta.clone()).map_err(invalid)?;
-            let inner_asset: AssetId = serde_json::from_value(
-                wrapper
-                    .blueprint_delta
-                    .get("asset")
-                    .cloned()
-                    .ok_or_else(|| invalid("persistent Plot inner owner missing"))?,
-            )
-            .map_err(invalid)?;
-            let inner_target: cell_semantics::SemanticRef = serde_json::from_value(
-                wrapper
-                    .blueprint_delta
-                    .get("target")
-                    .cloned()
-                    .ok_or_else(|| invalid("persistent Plot inner target missing"))?,
-            )
-            .map_err(invalid)?;
-            if wrapper.schema_id != PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA
-                || wrapper.asset != asset
-                || inner_asset != asset
-                || inner_target != wrapper.target
-            {
-                return Err(invalid("persistent Plot wrapper scope differs"));
-            }
-            blueprint_editor::validate_persisted_blueprint_delta(asset, &wrapper.blueprint_delta)?;
-            let edit = wrapper
-                .blueprint_delta
-                .get("edit")
-                .ok_or_else(|| invalid("persistent Plot scalar edit missing"))?;
-            match edit.get("field").and_then(serde_json::Value::as_str) {
-                Some("Title") => {}
-                Some("Property") => {
-                    let before: blueprint_definition::NodeProperty = serde_json::from_value(
-                        edit.get("before")
-                            .cloned()
-                            .ok_or_else(|| invalid("persistent Plot before missing"))?,
-                    )
-                    .map_err(invalid)?;
-                    let after: blueprint_definition::NodeProperty = serde_json::from_value(
-                        edit.get("after")
-                            .cloned()
-                            .ok_or_else(|| invalid("persistent Plot after missing"))?,
-                    )
-                    .map_err(invalid)?;
-                    if !matches!(
-                        (before, after),
-                        (
-                            blueprint_definition::NodeProperty::Float(_),
-                            blueprint_definition::NodeProperty::Float(_)
-                        ) | (
-                            blueprint_definition::NodeProperty::Integer(_),
-                            blueprint_definition::NodeProperty::Integer(_)
-                        )
-                    ) {
-                        return Err(invalid("persistent Plot literal type differs"));
-                    }
-                }
-                _ => return Err(invalid("unsupported persistent Plot scalar field")),
-            }
-            Ok(())
-        }
-        Some(_) => Err(invalid("unknown persistent UI delta variant")),
-        None => {
-            blueprint_editor::validate_persisted_blueprint_delta(asset, delta)?;
-            Ok(())
-        }
+        _ => Err(invalid(
+            "unregistered UI history schema: a current typed record discriminator is required",
+        )),
     }
 }
 
@@ -167,6 +95,9 @@ pub(crate) fn validate_persisted_ui_delta(
 /// not include text, paths, or IDs. Full materialization is an explicit boundary.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct UiAuthorWorkStats {
+    pub authoring_prepares: u64,
+    pub authoring_transitions: u64,
+    pub authoring_persisted_decodes: u64,
     pub cold_opens: u64,
     pub full_decodes: u64,
     pub full_encodes: u64,
@@ -211,6 +142,17 @@ pub(crate) fn record_work(update: impl Fn(&mut UiAuthorWorkStats)) {
     author_work_observation::record(update);
 }
 
+/// Borrow literal object keys without JSON Pointer unescaping allocations.
+trait UiObjectPath {
+    fn field_path(&self, path: &str) -> Option<&serde_json::Value>;
+}
+impl UiObjectPath for serde_json::Value {
+    fn field_path(&self, path: &str) -> Option<&Self> {
+        path.strip_prefix('/')?
+            .split('/')
+            .try_fold(self, |parent, key| parent.get(key))
+    }
+}
 use blueprint_definition::author_collections::{
     CollectionEditStats, MapIter, PersistentAuthorMap as Map,
 };
@@ -255,23 +197,64 @@ struct OpeningRuleSuccess {
     rules: crate::project_adapter::retained_open_proof::RuleKey,
 }
 
+/// Borrow the exact original Definition token. Opening preparation accepts no
+/// caller-provided substitute. Unrelated arrays and maps remain raw slices.
+pub(crate) fn inline_source(bytes: &[u8]) -> Result<Option<&[u8]>, ProjectCommandError> {
+    use serde::Deserialize;
+    #[derive(Deserialize)]
+    struct Host<'a> {
+        #[serde(borrow)]
+        attachment: Option<Slot<'a>>,
+    }
+    #[derive(Deserialize)]
+    struct Slot<'a> {
+        #[serde(borrow)]
+        source: Source<'a>,
+    }
+    #[derive(Deserialize)]
+    struct Source<'a> {
+        kind: std::borrow::Cow<'a, str>,
+        #[serde(borrow)]
+        definition: &'a serde_json::value::RawValue,
+    }
+    let host: Host<'_> = serde_json::from_slice(bytes).map_err(invalid)?;
+    Ok(host
+        .attachment
+        .and_then(|a| (a.source.kind == "inline").then_some(a.source.definition.get().as_bytes())))
+}
+type AttachmentRoot =
+    blueprint_editor::attachment_working::AttachmentWorking<crate::behavior::UiBehaviorTarget>;
+#[derive(Clone, Copy)]
+pub(crate) struct SeedOpening {
+    pub(crate) retained: u64,
+    pub(crate) open: cell_project::ProjectDomainWorkingStateOpenUpperBound,
+    pub(crate) shape: blueprint_editor::BlueprintDefinitionWitnessShape,
+}
 pub struct UiOwningWorking {
     asset: AssetId,
     base: Arc<LayoutDocument>,
     nodes: Map<UiNodeId, UiNodeImage>,
     live_nodes: usize,
+    mounts: usize,
     collection_edit_stats: CollectionEditStats,
-    names: Map<String, Option<UiNodeId>>,
-    embedded: Option<Arc<dyn ProjectDomainWorkingState>>,
+    names: Map<Arc<str>, UiNodeId>,
+    single_public_parents: Arc<BTreeSet<UiNodeId>>,
+    attachment: Option<AttachmentRoot>,
+    environment: Arc<blueprint_editor::BlueprintDefinitionEnvironment>,
+    seed_open: Arc<std::sync::OnceLock<SeedOpening>>,
     references: Arc<Vec<ProjectDomainAssetReference>>,
+    stylesheet: Option<Arc<str>>,
+    curves: current_curves::Curves,
+    style_shape: eui::declarative::StyleSheetShape,
     styles: Arc<eui::StyleSheet>,
     text_bytes: usize,
     ui_bytes: usize,
     initial_embedded_bytes: usize,
-    semantic_nodes: Arc<BTreeMap<UiNodeId, cell_semantics::SemanticNode>>,
+    base_native: u64,
+    tree: current_tree::CurrentTreeIndex,
     full_metadata: crate::project_adapter::domain_full::UiFullMetadata,
     /// 派生的一槽 no-op 证明；每个新的不可变作者根重新建立，不进入正文或历史。
-    structure_noop: std::sync::Mutex<Option<structure_effect::StructureNoopWitness>>,
+    authoring_noop: std::sync::Mutex<Option<authoring_effect::AuthoringNoopWitness>>,
     // 只由完整Adapter opener专线末尾发行；值Clone/derived不继承。
     opening_rule_success: std::sync::OnceLock<OpeningRuleSuccess>,
 }
@@ -282,17 +265,25 @@ impl Clone for UiOwningWorking {
             base: self.base.clone(),
             nodes: self.nodes.clone(),
             live_nodes: self.live_nodes,
+            mounts: self.mounts,
             collection_edit_stats: self.collection_edit_stats,
             names: self.names.clone(),
-            embedded: self.embedded.clone(),
+            single_public_parents: self.single_public_parents.clone(),
+            attachment: self.attachment.clone(),
+            environment: self.environment.clone(),
+            seed_open: self.seed_open.clone(),
             references: self.references.clone(),
+            stylesheet: self.stylesheet.clone(),
+            curves: self.curves.clone(),
+            style_shape: self.style_shape,
             styles: self.styles.clone(),
             text_bytes: self.text_bytes,
             ui_bytes: self.ui_bytes,
             initial_embedded_bytes: self.initial_embedded_bytes,
-            semantic_nodes: self.semantic_nodes.clone(),
+            base_native: self.base_native,
+            tree: self.tree.clone(),
             full_metadata: self.full_metadata.clone(),
-            structure_noop: std::sync::Mutex::new(None),
+            authoring_noop: std::sync::Mutex::new(None),
             opening_rule_success: std::sync::OnceLock::new(),
         }
     }
@@ -303,16 +294,18 @@ impl UiOwningWorking {
         capacity: Option<usize>,
     ) -> Result<(Vec<u8>, usize), eui::layout::LayoutError> {
         record_work(|s| s.materializations += 1);
-        let definition = self
-            .embedded
-            .as_ref()
-            .and_then(|body| blueprint_editor::working_definition_from_state(body.as_ref()))
-            .map(|d| d.materialize());
-        crate::author_codec::encode_nodes_with_definition_capacity(
+        if self.attachment.is_some() {
+            crate::blueprint_incremental::count_encode();
+        }
+        let attachment = self.attachment.as_ref().map(AttachmentRoot::materialize);
+        let curves = self.curves.iter().cloned().collect::<Vec<_>>();
+        crate::author_codec::encode_current_shell(
             &self.base,
             self.nodes(),
-            self.base.attachment.as_ref(),
-            definition.as_ref(),
+            attachment.as_ref(),
+            None,
+            self.stylesheet(),
+            &curves,
             LayoutBudget::default().max_bytes,
             capacity,
         )
@@ -322,7 +315,25 @@ impl UiOwningWorking {
         &self,
         capacity: usize,
     ) -> Result<(Vec<u8>, usize), eui::layout::LayoutError> {
-        self.encode_current(Some(capacity))
+        // A retained source check must not initialize a new cached child
+        // projection in the previous immutable root.
+        let transient = self
+            .nodes
+            .iter()
+            .filter_map(|(id, _)| self.raw_or_project(*id))
+            .collect::<Vec<_>>();
+        let attachment = self.attachment.as_ref().map(AttachmentRoot::materialize);
+        let curves = self.curves.iter().cloned().collect::<Vec<_>>();
+        crate::author_codec::encode_current_shell(
+            &self.base,
+            transient.iter().map(|n| n.as_ref()),
+            attachment.as_ref(),
+            None,
+            self.stylesheet(),
+            &curves,
+            LayoutBudget::default().max_bytes,
+            Some(capacity),
+        )
     }
     pub(crate) fn open(
         asset: AssetId,
@@ -337,14 +348,27 @@ impl UiOwningWorking {
             references,
             None,
             LayoutBudget::default(),
+            Arc::new(blueprint_editor::BlueprintDefinitionEnvironment::default()),
+            Default::default(),
         )
     }
     /// 唯一完整opener专线：不可替换opaque输入中的owner/raw/Doc/refs。
     pub(crate) fn open_completed(
         input: crate::project_adapter::FullyValidatedOpening<'_>,
+        environment: Arc<blueprint_editor::BlueprintDefinitionEnvironment>,
+        seed_open: Arc<std::sync::OnceLock<SeedOpening>>,
     ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
         let (asset, raw, document, references, rules, budget) = input.into_parts();
-        Self::open_in(asset, raw, document, references, rules, budget)
+        Self::open_in(
+            asset,
+            raw,
+            document,
+            references,
+            rules,
+            budget,
+            environment,
+            seed_open,
+        )
     }
     fn open_in(
         asset: AssetId,
@@ -353,19 +377,20 @@ impl UiOwningWorking {
         references: Vec<ProjectDomainAssetReference>,
         rules: Option<crate::project_adapter::retained_open_proof::RuleKey>,
         budget: LayoutBudget,
+        environment: Arc<blueprint_editor::BlueprintDefinitionEnvironment>,
+        seed_open: Arc<std::sync::OnceLock<SeedOpening>>,
     ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
         record_work(|s| s.cold_opens += 1);
-        let base = Arc::new(document);
-        let embedded = crate::blueprint_incremental::open_shared(
-            asset,
-            bytes,
-            base.clone(),
-            references.clone(),
-        )?;
+        let mut base = document;
+        if base.attachment.is_some() {
+            crate::blueprint_incremental::count_cold();
+        }
         let mut names = Map::default();
         let mut nodes = Map::default();
         for node in base.nodes.values() {
-            names = names.inserted(node.name.clone(), Some(node.id)).0;
+            names = names
+                .inserted(Arc::<str>::from(node.name.as_str()), node.id)
+                .0;
             // Complete membership without duplicating every cold node payload.
             nodes = nodes.inserted(node.id, UiNodeImage::Baseline).0;
         }
@@ -399,42 +424,74 @@ impl UiOwningWorking {
                 false,
             )
         };
-        let full_snapshot = crate::UiProjectAdapter::owning_snapshot(asset, &base)?;
-        let full_metadata = crate::project_adapter::domain_full::UiFullMetadata::new(
-            &base,
-            &references,
-            &full_snapshot,
-        )?;
-        let semantic_nodes = Arc::new(
-            full_snapshot
-                .nodes
-                .into_iter()
-                .filter_map(|node| {
-                    effect::node_ref(asset, &node.reference)
-                        .ok()
-                        .map(|id| (id, node))
-                })
+        let full_metadata =
+            crate::project_adapter::domain_full::UiFullMetadata::from_document(&base, &references)?;
+        let tree = current_tree::CurrentTreeIndex::open(&base);
+        let curves = current_curves::Curves::open(&std::mem::take(&mut base.plot_curves))?;
+        let live_nodes = base.nodes.len();
+        let mounts = base
+            .nodes
+            .values()
+            .filter(|n| n.resource_instance.is_some())
+            .count();
+        let key = |target: &crate::behavior::UiBehaviorTarget| target.node().into_raw();
+        let attachment = base
+            .attachment
+            .take()
+            .map(|a| match a.source {
+                blueprint_definition::BehaviorSource::Shared {
+                    resource,
+                    definition,
+                } => {
+                    AttachmentRoot::from_shared(asset, a.slot_id, resource, definition, a.slot, key)
+                }
+                blueprint_definition::BehaviorSource::Inline { .. } => {
+                    let exact = inline_source(bytes)?
+                        .ok_or_else(|| invalid("inline Definition token missing"))?;
+                    AttachmentRoot::from_inline(
+                        a.slot_id,
+                        environment.open(asset, exact)?,
+                        a.slot,
+                        key,
+                    )
+                }
+            })
+            .transpose()?;
+        let initial_embedded_bytes = attachment
+            .as_ref()
+            .map_or(0, Self::attachment_dynamic_bytes);
+        let single_public_parents = Arc::new(
+            base.public_slots
+                .values()
+                .filter(|slot| slot.cardinality == cell_ui::UiSlotCardinality::Single)
+                .map(|slot| slot.target)
                 .collect(),
         );
-        let initial_embedded_bytes = embedded
-            .as_ref()
-            .map_or(0, |e| e.encoded_size_upper_bound());
-        let live_nodes = base.nodes.len();
+        let base_native = tree.baseline_native(&base, &references);
+        let base = Arc::new(base);
         let root = Self {
             asset,
             base,
             nodes,
             live_nodes,
+            mounts,
             collection_edit_stats: CollectionEditStats::default(),
             names,
-            embedded: embedded.clone(),
+            single_public_parents,
+            attachment,
+            environment,
+            seed_open,
             references: Arc::new(references),
+            stylesheet: None,
+            curves,
+            style_shape: styles.authoring_shape().map_err(invalid)?,
             styles,
             text_bytes,
             ui_bytes,
             initial_embedded_bytes,
-            semantic_nodes,
-            structure_noop: std::sync::Mutex::new(None),
+            base_native,
+            tree,
+            authoring_noop: std::sync::Mutex::new(None),
             opening_rule_success: std::sync::OnceLock::new(),
             full_metadata,
         };
@@ -443,7 +500,7 @@ impl UiOwningWorking {
         // 没有额外serializer/输出buffer；比较和这一次完整hash属于原预付全文
         // work与原opening成功保守work，未授予work退款。proof槽另计retained。
         if let Some(rules) = rules.filter(|_| canonical_matches) {
-            if root.embedded.is_none()
+            if root.attachment.is_none()
                 && root.references.is_empty()
                 && root.full_metadata.supported()
                 && root.total_bytes()? == bytes.len()
@@ -472,7 +529,7 @@ impl UiOwningWorking {
             || self.schema() != current.schema()
             || proof.canonical_bytes != bytes.len()
             || self.total_bytes().ok()? != bytes.len()
-            || self.embedded.is_some()
+            || self.attachment.is_some()
             || !self.references.is_empty()
         {
             return None;
@@ -485,6 +542,19 @@ impl UiOwningWorking {
         self.opening_rule_success.get().is_some()
     }
     pub fn node(&self, id: UiNodeId) -> Option<&UiLayoutNode> {
+        Some(self.tree.project_node(self.raw_node(id)?))
+    }
+    pub(crate) fn raw_or_project(
+        &self,
+        id: UiNodeId,
+    ) -> Option<std::borrow::Cow<'_, UiLayoutNode>> {
+        Some(self.tree.borrow_or_project(self.raw_node(id)?))
+    }
+    #[cfg(test)]
+    pub(crate) fn projected_rows_for_test(&self) -> usize {
+        self.tree.projected_rows()
+    }
+    pub(crate) fn raw_node(&self, id: UiNodeId) -> Option<&UiLayoutNode> {
         match self.nodes.get(&id)? {
             UiNodeImage::Baseline => self.base.nodes.get(&id),
             UiNodeImage::Current(node) => Some(node.as_ref()),
@@ -495,13 +565,19 @@ impl UiOwningWorking {
         self.base.root
     }
     pub fn stylesheet(&self) -> &str {
-        &self.base.stylesheet
+        self.stylesheet.as_deref().unwrap_or(&self.base.stylesheet)
     }
     pub(crate) fn full_metadata(&self) -> &crate::project_adapter::domain_full::UiFullMetadata {
         &self.full_metadata
     }
     pub(crate) fn owning_asset(&self) -> AssetId {
         self.asset
+    }
+    pub(crate) fn local_property_node(
+        &self,
+        reference: &cell_semantics::SemanticRef,
+    ) -> Option<&UiLayoutNode> {
+        self.raw_node(effect::widget_id(self.asset, reference)?)
     }
     pub fn nodes(&self) -> impl Clone + ExactSizeIterator<Item = &UiLayoutNode> {
         UiNodes {
@@ -510,287 +586,265 @@ impl UiOwningWorking {
             remaining: self.live_nodes,
         }
     }
-    fn semantic_node(
-        &self,
-        node: &UiLayoutNode,
-    ) -> Result<cell_semantics::SemanticNode, ProjectCommandError> {
-        let mut semantic = self
-            .semantic_nodes
-            .get(&node.id)
-            .ok_or_else(|| invalid("UI semantic baseline missing"))?
-            .clone();
-        semantic.label = node.name.clone();
-        semantic.state.enabled = node.visible;
-        for (key, field) in [
-            ("ui.attributes", "attribute"),
-            ("ui.name", "name"),
-            ("ui.text", "text"),
-            ("ui.visible", "visible"),
-        ] {
-            semantic
-                .properties
-                .get_mut(key)
-                .ok_or_else(|| invalid("UI semantic field missing"))?
-                .value = effect::property_value(node, field)?;
-        }
-        if node.tag == "TextInput" {
-            let tiny = LayoutDocument::new("", node.clone());
-            semantic
-                .properties
-                .get_mut("ui.behavior_events")
-                .ok_or_else(|| invalid("UI behavior capabilities missing"))?
-                .value = crate::behavior::event_capabilities(&tiny, Some(node.id));
-        }
-        Ok(semantic)
+    pub(crate) fn opening_curve_paths(
+        edits: usize,
+        params: usize,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        current_curves::Curves::default().paths_upper(edits, 0, params)
     }
-    fn diff_node(
-        &self,
-        before: &UiLayoutNode,
-        after: &UiLayoutNode,
-    ) -> Result<(SemanticDiff, SemanticDiff), ProjectCommandError> {
-        if before.name != after.name {
-            let before = Box::new(self.semantic_node(before)?);
-            let after = Box::new(self.semantic_node(after)?);
-            return Ok((
-                SemanticDiff {
-                    changes: vec![cell_semantics::SemanticChange::NodeUpdated {
-                        before: before.clone(),
-                        after: after.clone(),
-                    }],
-                },
-                SemanticDiff {
-                    changes: vec![cell_semantics::SemanticChange::NodeUpdated {
-                        before: after,
-                        after: before,
-                    }],
-                },
-            ));
-        }
-        let (mut forward, mut reverse) = effect::diff(self.asset, before, after)?;
-        if before.visible != after.visible {
-            let target = crate::widget_ref(self.asset, before.id);
-            let change = |before, after| cell_semantics::SemanticChange::NodeEnabledChanged {
-                target: target.clone(),
-                before,
-                after,
-            };
-            forward
-                .changes
-                .insert(0, change(before.visible, after.visible));
-            reverse
-                .changes
-                .insert(0, change(after.visible, before.visible));
-        }
-        if before.tag == "TextInput"
-            && before.attributes.get("password") != after.attributes.get("password")
-        {
-            let a = crate::behavior::event_capabilities(
-                &LayoutDocument::new("", before.clone()),
-                Some(before.id),
-            );
-            let b = crate::behavior::event_capabilities(
-                &LayoutDocument::new("", after.clone()),
-                Some(after.id),
-            );
-            if a != b {
-                let before_id = before.id;
-                let change = |before, after| cell_semantics::SemanticChange::PropertyChanged {
-                    target: crate::widget_ref(self.asset, before_id),
-                    property: "ui.behavior_events".parse().unwrap(),
-                    before: Some(before),
-                    after: Some(after),
-                };
-                forward.changes.push(change(a.clone(), b.clone()));
-                reverse.changes.push(change(b, a));
-                let sort = |changes: &mut Vec<cell_semantics::SemanticChange>| {
-                    changes.sort_by(|a, b| match (a, b) {
-                        (
-                            cell_semantics::SemanticChange::PropertyChanged { property: a, .. },
-                            cell_semantics::SemanticChange::PropertyChanged { property: b, .. },
-                        ) => a.cmp(b),
-                        _ => std::cmp::Ordering::Equal,
-                    })
-                };
-                sort(&mut forward.changes);
-                sort(&mut reverse.changes);
+    pub(crate) fn opening_live_upper(n: usize) -> Result<u64, ProjectCommandError> {
+        let nodes = Map::<UiNodeId, UiNodeImage>::default()
+            .insert_value_upper()
+            .map_err(|_| budget("UI membership allocation"))?
+            .retained_shallow_bytes;
+        let names = Map::<Arc<str>, UiNodeId>::default()
+            .insert_value_upper()
+            .map_err(|_| budget("UI name allocation"))?
+            .retained_shallow_bytes;
+        Ok(current_tree::CurrentTreeIndex::cache_live_upper(n)? + (nodes + names) * n as u64)
+    }
+    pub(crate) fn opening_paths_upper(
+        n: usize,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        current_tree::CurrentTreeIndex::cache_opening_upper(n)?
+            .checked_add(
+                Map::<UiNodeId, UiNodeImage>::default()
+                    .insert_values_upper(n)
+                    .map_err(|_| budget("UI membership opening paths"))?,
+            )
+            .and_then(|p| {
+                p.checked_add(Map::<Arc<str>, UiNodeId>::default().insert_values_upper(n)?)
+            })
+            .map_err(|_| budget("UI opening path overflow"))
+    }
+    pub(crate) fn is_replaceable_default(&self, id: UiNodeId) -> bool {
+        self.tree
+            .parent(id)
+            .is_some_and(|parent| self.single_public_parents.contains(&parent))
+    }
+    fn validate_public_default(&self, id: UiNodeId) -> Result<(), ProjectCommandError> {
+        if self.is_replaceable_default(id) {
+            let node = self
+                .raw_node(id)
+                .ok_or_else(|| invalid("missing public Slot default"))?;
+            if node.resource_instance.is_some()
+                || !matches!(node.tag.as_str(), "AnchorPanel" | "OverlayPanel")
+                || !node.text.is_empty()
+                || !node.attributes.is_empty()
+                || self.tree.degree(id) != 0
+                || self
+                    .attachment
+                    .as_ref()
+                    .is_some_and(|a| a.bindings_for_target(id.into_raw()).next().is_some())
+            {
+                return Err(invalid(
+                    "public Single Slot default must be an empty unbound panel",
+                ));
             }
         }
-        Ok((forward, reverse))
+        Ok(())
     }
-    fn plot_effect(
+    pub(crate) fn current_semantic_registry(
         &self,
-        delta: &serde_json::Value,
-    ) -> Result<PlotSafeBlueprintEffect, ProjectCommandError> {
-        if serde_json::to_vec(delta).map_err(invalid)?.len() > MAX_PROPERTY_EFFECT_BYTES {
-            return Err(budget("Plot scalar wrapper exceeds 64 KiB"));
+    ) -> Option<&blueprint_editor::BlueprintNodeRegistry> {
+        self.environment.semantic_registry().ok()
+    }
+    pub(crate) fn current_host_specs(
+        &self,
+    ) -> Option<&[blueprint_editor::behavior::HostOperationSpec]> {
+        self.environment.host_specs().ok()
+    }
+    pub(crate) fn host_callback_upper(
+        &self,
+        key: cell_id::CellId,
+        checks: u64,
+    ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
+        let levels = self.nodes.height() + self.names.height() + 1;
+        let attr = self
+            .raw_node(UiNodeId::from_raw(key))
+            .and_then(|n| n.attributes.get("password"))
+            .map_or(0, |v| v.len() as u64);
+        // The largest concrete host schema has seven ports. Account for the
+        // returned vector, names, typed reference construction and diagnostics.
+        let schema = crate::behavior::max_event_schema_native();
+        let stage = checks
+            .checked_mul(schema + 4 * (128 + 64))
+            .ok_or_else(|| budget("UI host callback staging overflow"))?;
+        let work = checks
+            .checked_mul(schema + attr + 16 * levels as u64 + 512)
+            .ok_or_else(|| budget("UI host lookup overflow"))?;
+        Ok(cell_project::ProjectDomainTypedActionUpperBound {
+            work_units: work,
+            staged_bytes: stage,
+            resident_bytes: stage,
+        })
+    }
+    fn handler_shape(
+        &self,
+        r: &SemanticActionRequest,
+    ) -> Result<(u64, u64, u64), ProjectCommandError> {
+        let host = crate::behavior::UiBehaviorHost {
+            asset: Some(self.asset),
+            document: self,
+        };
+        if let Some(SemanticValue::Text(event)) = r.arguments.get("behavior.host_event") {
+            let target = match r.arguments.get("behavior.target") {
+                Some(SemanticValue::Reference(v)) => {
+                    Some(crate::behavior::UiBehaviorTarget::Widget {
+                        node: self
+                            .local_property_node(v)
+                            .ok_or_else(|| invalid("foreign event target"))?
+                            .id,
+                    })
+                }
+                None | Some(SemanticValue::Null) => None,
+                _ => return Err(invalid("invalid event target")),
+            };
+            host.event_shape(event, target.as_ref())
+        } else {
+            let Some(SemanticValue::Reference(reference)) = r.arguments.get("behavior.event")
+            else {
+                return Err(invalid("event source required"));
+            };
+            let cell_semantics::SemanticIdentity::DocumentPath { document, path } =
+                &reference.identity
+            else {
+                return Err(invalid("event requires qualified path"));
+            };
+            if *document != self.asset.into_raw() {
+                return Err(invalid("foreign event source"));
+            }
+            let id = path
+                .as_str()
+                .rsplit('/')
+                .next()
+                .and_then(|s| s.parse().ok())
+                .ok_or_else(|| invalid("invalid event identifier"))?;
+            let event = self
+                .definition()
+                .and_then(|d| d.event(id))
+                .ok_or_else(|| invalid("event not in current Definition"))?;
+            Ok((
+                event.parameters.len() as u64,
+                event.parameters.iter().map(|v| v.name.len() as u64).sum(),
+                256,
+            ))
         }
-        let effect: PlotSafeBlueprintEffect =
-            serde_json::from_value(delta.clone()).map_err(invalid)?;
-        if effect.schema_id != PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA
-            || effect.asset != self.asset
-            || self.base.plot_curves.is_empty()
-            || self.embedded.is_none()
+    }
+    fn quote_work(&self, stylesheet: bool, input: u64) -> Result<u64, ProjectCommandError> {
+        let count = self.nodes.len() as u64 + 1;
+        let levels = (self.nodes.height() + self.names.height() + 4) as u64;
+        if stylesheet {
+            let source = self.text_bytes as u64 + self.stylesheet().len() as u64 + count * 64;
+            return input
+                .checked_add(
+                    source
+                        .checked_mul(input.max(self.stylesheet().len() as u64) + levels)
+                        .ok_or_else(|| budget("UI CSS quote-work overflow"))?,
+                )
+                .ok_or_else(|| budget("UI CSS quote-work overflow"));
+        }
+        let width = levels * 8;
+        input
+            .checked_mul(width)
+            .ok_or_else(|| budget("UI record quote-work overflow"))
+    }
+    fn complete_quote_work(&self, base: u64, edits: u64) -> Result<u64, ProjectCommandError> {
+        // Field quotes can visit every real Grid edge of its target to check
+        // a changed percentage basis. No such edge scan exists for other kinds.
+        let grid = (self.tree.grid_edges() as u64)
+            .checked_mul(edits)
+            .and_then(|n| n.checked_mul(4096 + 16 * (self.nodes.height() + 4) as u64))
+            .ok_or_else(|| budget("UI Grid quote-work overflow"))?;
+        base.checked_add(grid)
+            .ok_or_else(|| budget("UI quote-work overflow"))
+    }
+    fn retirement_quote_work(&self, roots: u64) -> Result<u64, ProjectCommandError> {
+        if roots == 0
+            || self.curves.is_empty()
+                && self
+                    .attachment
+                    .as_ref()
+                    .is_none_or(|a| a.slot_counts().2 == 0)
         {
-            return Err(invalid("Plot scalar wrapper owner/host shape differs"));
+            return Ok(0);
         }
-        let inner_asset: AssetId = serde_json::from_value(
-            effect
-                .blueprint_delta
-                .get("asset")
-                .cloned()
-                .ok_or_else(|| invalid("Plot scalar inner owner missing"))?,
+        let paths = (self.nodes.height() + 4) as u64;
+        let tree = (self.live_nodes as u64)
+            .checked_mul(96 * paths)
+            .ok_or_else(|| budget("UI retirement lookup work"))?;
+        let slots = self
+            .attachment
+            .as_ref()
+            .map(AttachmentRoot::slot_quote_scan_upper)
+            .transpose()?
+            .unwrap_or(0);
+        let curves = self.curves.record_count() as u64 * (32 * 64 + 256);
+        roots
+            .checked_mul(
+                tree.checked_add(slots)
+                    .and_then(|v| v.checked_add(curves))
+                    .ok_or_else(|| budget("UI retirement charge overflow"))?,
+            )
+            .ok_or_else(|| budget("UI retirement quote work overflow"))
+    }
+    fn refresh_shell_metadata(&mut self) {
+        self.full_metadata.note_attachment(
+            self.attachment.is_some(),
+            !self.references.is_empty(),
+            !self.base.public_slots.is_empty(),
+            !self.curves.is_empty(),
+            self.stylesheet.as_deref().unwrap_or(&self.base.stylesheet),
         )
-        .map_err(invalid)?;
-        let inner_target: cell_semantics::SemanticRef = serde_json::from_value(
-            effect
-                .blueprint_delta
-                .get("target")
-                .cloned()
-                .ok_or_else(|| invalid("Plot scalar inner target missing"))?,
-        )
-        .map_err(invalid)?;
-        if inner_asset != effect.asset
-            || inner_target != effect.target
-            || effect.blueprint_delta.get("moves").is_some()
-        {
-            return Err(invalid(
-                "Plot scalar wrapper target/owner must exactly pair with a scalar inner delta",
-            ));
-        }
-        Ok(effect)
+    }
+    fn definition(&self) -> Option<&blueprint_editor::BlueprintWorkingDefinition> {
+        self.attachment.as_ref()?.working_definition()
+    }
+    fn attachment_dynamic_bytes(root: &AttachmentRoot) -> usize {
+        root.slot_exact_bytes() as usize
+            + root
+                .working_definition()
+                .and_then(|d| d.attachment_encoded_upper())
+                .unwrap_or(0)
     }
     fn total_bytes(&self) -> Result<usize, ProjectCommandError> {
+        if self.mounts == 0
+            && self.tree.rendered_nodes(self.root()) > LayoutBudget::default().max_nodes
+        {
+            return Err(budget("UI lowered node count exceeds layout limit"));
+        }
         let current = self
-            .embedded
+            .attachment
             .as_ref()
-            .map_or(0, |e| e.encoded_size_upper_bound());
+            .map_or(0, Self::attachment_dynamic_bytes);
         self.ui_bytes
             .checked_add(current)
             .and_then(|n| n.checked_sub(self.initial_embedded_bytes))
             .filter(|n| *n <= LayoutBudget::default().max_bytes)
             .ok_or_else(|| budget("UI byte budget exceeded"))
     }
-    fn validate_node(&self, node: &UiLayoutNode) -> Result<(), ProjectCommandError> {
-        record_work(|s| s.local_validations += 1);
-        if node.name.is_empty() {
-            return Err(invalid("UI names must be nonempty"));
-        }
-        if node.attributes.len() > LayoutBudget::default().max_attributes_per_node {
-            return Err(budget("UI attribute budget exceeded"));
-        }
-        if node.resource_instance.is_some() {
-            return Ok(());
-        }
-        let mut attributes = node.attributes.clone();
-        attributes.insert("id".into(), node.name.clone());
-        let registry = cell_ui_eui::author_registry();
-        let mut local = eui::UiElement {
-            source_key: None,
-            tag: node.tag.clone(),
-            attributes: attributes.clone(),
-            text: node.text.clone(),
-            children: Vec::new(),
-        };
-        registry
-            .validate_author_properties(&local)
-            .map_err(validation_error)?;
-        let resolved = self.styles.resolve(&local).map_err(validation_error)?;
-        if resolved.properties().keys().any(|key| {
-            cell_ui_eui::lowering::layout_bypass(key)
-                && crate::layout_document::bypass_attribute_for(&node.tag, key)
-        }) {
-            return Err(invalid(
-                "effective external layout must remain on parent links",
-            ));
-        }
-        if node.tag == "UniformGridPanel"
-            && node
-                .attributes
-                .get("columns")
-                .is_some_and(|v| v.parse::<u32>().map_or(true, |n| n == 0 || n > 65536))
-        {
-            return Err(invalid("UniformGrid columns must be 1..=65536"));
-        }
-        // Freeze the actual root's already resolved CSS into a private validation
-        // proxy. Neutral Slot leaves must never match unrelated stylesheet rules.
-        let validation_styles = eui::StyleSheet::default();
-        if !resolved.properties().is_empty() {
-            let style = resolved
-                .properties()
-                .iter()
-                .map(|(key, value)| format!("{key}: {value};"))
-                .collect::<String>();
-            local.attributes.insert("style".into(), style.clone());
-            attributes.insert("style".into(), style);
-        }
-        // Only the edited parent's outgoing Slot rules can change. All original
-        // child content/factories and the complete topology remain frozen. Check
-        // its real edges against neutral Slot-capable leaves, including Grid's
-        // percentage basis and Dock's generated region wrappers.
-        use crate::layout_document::EuiSlotExt;
-        for link in &node.children {
-            let leaf = eui::UiElement {
-                source_key: None,
-                tag: "OverlayPanel".into(),
-                attributes: link.slot.to_attributes(),
-                text: String::new(),
-                children: Vec::new(),
-            };
-            local.children.push(
-                if let crate::layout_document::StoredSlot::Dock { region, .. } = link.slot {
-                    eui::UiElement {
-                        source_key: None,
-                        tag: region.tag().into(),
-                        attributes: link.slot.dock_region_attributes(),
-                        text: String::new(),
-                        children: vec![leaf],
-                    }
-                } else {
-                    leaf
-                },
-            );
-        }
-        let report = eui::validate_layout_document(
-            &eui::UiDocument { root: local },
-            &validation_styles,
-            &registry,
-            &eui::Theme::default(),
-        );
-        if !report.is_valid() {
-            return Err(validation_error(
-                report
-                    .diagnostics
-                    .first()
-                    .map(ToString::to_string)
-                    .unwrap_or_else(|| "local UI layout validation budget exceeded".into()),
-            ));
-        }
-        let mut children = Vec::new();
-        // The factory's Single topology is frozen. An empty neutral child proves
-        // the edited container's local style without traversing author descendants.
-        if cell_ui_eui::author_registry()
-            .descriptor(&node.tag)
-            .is_some_and(|d| matches!(d.child_policy, eui::declarative::WidgetChildPolicy::Single))
-        {
-            children.push(eui::UiElement {
-                source_key: None,
-                tag: "OverlayPanel".into(),
-                attributes: BTreeMap::new(),
-                text: String::new(),
-                children: Vec::new(),
-            });
-        }
-        eui::UiDocument {
-            root: eui::UiElement {
-                source_key: None,
-                tag: node.tag.clone(),
-                attributes,
-                text: node.text.clone(),
-                children,
-            },
-        }
-        .validate_authoring(&validation_styles, &registry)
-        .map_err(validation_error)
+    pub(crate) fn field_change_paths_upper(
+        &self,
+        id: UiNodeId,
+    ) -> Result<
+        blueprint_definition::author_collections::CollectionAllocationUpper,
+        ProjectCommandError,
+    > {
+        self.tree
+            .field_change_upper(id)?
+            .checked_add(
+                self.nodes
+                    .replace_value_upper(&id)
+                    .map_err(|_| budget("UI property path allocation overflow"))?,
+            )
+            .and_then(|v| v.checked_add(self.names.operations_upper(1, 0, 1)?))
+            .map_err(|_| budget("UI property path allocation overflow"))
     }
     fn parse(
         &self,
@@ -807,7 +861,7 @@ impl UiOwningWorking {
             return Err(invalid("semantic dry-run must use ProjectCommandRequest"));
         }
         let id = effect::node_ref(self.asset, &request.target)?;
-        if self.node(id).is_none() {
+        if self.raw_node(id).is_none() {
             return Err(invalid("UI widget does not exist"));
         }
         let key = |s: &str| s.parse::<cell_semantics::SemanticName>().unwrap();
@@ -822,7 +876,7 @@ impl UiOwningWorking {
                 match value {
                     SemanticValue::Reference(reference) => {
                         let id = effect::node_ref(self.asset, reference)?;
-                        if self.node(id).is_none() {
+                        if self.raw_node(id).is_none() {
                             return Err(invalid("UI argument target missing"));
                         }
                     }
@@ -869,7 +923,7 @@ impl UiOwningWorking {
                 .get(&key("ui.property_value"))
                 .ok_or_else(|| invalid("UI property value missing"))?;
             let id = effect::node_ref(self.asset, reference)?;
-            if self.node(id).is_none() {
+            if self.raw_node(id).is_none() {
                 return Err(invalid("UI batch target does not exist"));
             }
             edits.push((id, property.clone(), value.clone()));
@@ -897,12 +951,75 @@ impl UiOwningWorking {
             })?;
         Ok(edits)
     }
+    fn install_node_changes(
+        &mut self,
+        changes: &BTreeMap<UiNodeId, Option<UiLayoutNode>>,
+    ) -> Result<(), ProjectCommandError> {
+        // Resolve all old names first so a batch may exchange or restore them.
+        for id in changes.keys() {
+            if let Some(old) = self.raw_node(*id) {
+                let key = self
+                    .names
+                    .get_key_value_borrowed(old.name.as_str())
+                    .ok_or_else(|| invalid("UI membership name index missing"))?
+                    .0;
+                self.names = self.names.removed(key).0;
+            }
+        }
+        for (id, new) in changes {
+            // Edges are a separate contributor, including retired children's
+            // incoming and outgoing slots. Count just the canonical widget shell.
+            let old = self.raw_node(*id).map(|old| current_tree::node_shell(old));
+            if let Some(old) = &old {
+                self.ui_bytes = self
+                    .ui_bytes
+                    .checked_sub(crate::author_codec::node_member_bytes(old).map_err(invalid)?)
+                    .ok_or_else(|| budget("UI node size underflow"))?;
+                self.text_bytes -= effect::text_len(old);
+                self.live_nodes -= 1;
+            }
+            let image = if let Some(new) = new {
+                if new.id != *id
+                    || new.name.is_empty()
+                    || self
+                        .names
+                        .get_key_value_borrowed(new.name.as_str())
+                        .is_some()
+                {
+                    return Err(invalid("invalid UI node identity or duplicate name"));
+                }
+                self.names = self
+                    .names
+                    .inserted(Arc::<str>::from(new.name.as_str()), *id)
+                    .0;
+                self.ui_bytes = self
+                    .ui_bytes
+                    .checked_add(crate::author_codec::node_member_bytes(new).map_err(invalid)?)
+                    .ok_or_else(|| budget("UI node size overflow"))?;
+                self.text_bytes += effect::text_len(new);
+                self.live_nodes += 1;
+                UiNodeImage::Current(Arc::new(new.clone()))
+            } else {
+                UiNodeImage::Retired
+            };
+            self.nodes = self.nodes.inserted(*id, image).0;
+            self.tree.replace_fields(old.as_ref(), new.as_ref())?;
+            self.full_metadata.update_node(old.as_ref(), new.as_ref())?;
+        }
+        let limits = LayoutBudget::default();
+        if self.live_nodes > limits.max_nodes || self.text_bytes > limits.max_text_bytes {
+            return Err(budget("UI node or text budget exceeded"));
+        }
+        self.total_bytes()?;
+        Ok(())
+    }
     fn apply_batch(
         &self,
         batch: &PropertyBatch,
         reverse: bool,
     ) -> Result<Self, ProjectCommandError> {
-        if batch.schema_id != effect::UI_PROPERTY_EFFECT_SCHEMA
+        if batch.schema_id != effect::UI_PROPERTY_RECORDS_SCHEMA
+            || batch.schema_version != 1
             || batch.asset != self.asset
             || batch.edits.is_empty()
             || batch.edits.len() > 256
@@ -919,10 +1036,10 @@ impl UiOwningWorking {
             let node = if let Some(node) = changed.get_mut(&id) {
                 node
             } else {
-                let node = self
-                    .node(id)
-                    .ok_or_else(|| invalid("UI delta target missing"))?
-                    .clone();
+                let node = current_tree::node_shell(
+                    self.raw_node(id)
+                        .ok_or_else(|| invalid("UI delta target missing"))?,
+                );
                 changed.entry(id).or_insert(node)
             };
             let (old, new) = if reverse {
@@ -940,8 +1057,13 @@ impl UiOwningWorking {
         // Preserve the full reducer's final uniqueness semantics: the final
         // candidate is validated atomically, so exchanging two names is legal.
         for id in changed.keys() {
-            let old = self.node(*id).unwrap();
-            let (names, stats) = next.names.removed(&old.name);
+            let old = self.raw_node(*id).unwrap();
+            let key = next
+                .names
+                .get_key_value_borrowed(old.name.as_str())
+                .ok_or_else(|| invalid("UI membership name index missing"))?
+                .0;
+            let (names, stats) = next.names.removed(key);
             next.names = names;
             next.collection_edit_stats = next
                 .collection_edit_stats
@@ -949,23 +1071,24 @@ impl UiOwningWorking {
                 .map_err(|_| budget("collection work overflow"))?;
         }
         for (id, node) in &changed {
-            if next.names.get(&node.name).is_some_and(Option::is_some) {
+            if next
+                .names
+                .get_key_value_borrowed(node.name.as_str())
+                .is_some()
+            {
                 return Err(invalid("UI names must be unique"));
             }
-            let (names, stats) = next.names.inserted(node.name.clone(), Some(*id));
+            let (names, stats) = next
+                .names
+                .inserted(Arc::<str>::from(node.name.as_str()), *id);
             next.names = names;
             next.collection_edit_stats = next
                 .collection_edit_stats
                 .checked_add(stats)
                 .map_err(|_| budget("collection work overflow"))?;
-            self.validate_node(node)?;
-            let old = self.node(*id).unwrap();
-            next.full_metadata.replace_node(
-                old,
-                node,
-                &self.semantic_node(old)?,
-                &self.semantic_node(node)?,
-            )?;
+            let old = self.raw_node(*id).unwrap();
+            next.full_metadata.update_node(Some(old), Some(node))?;
+            next.tree.replace_fields(Some(old), Some(node))?;
             next.text_bytes = next
                 .text_bytes
                 .checked_sub(effect::text_len(old))
@@ -985,16 +1108,79 @@ impl UiOwningWorking {
                 .map_err(|_| budget("collection work overflow"))?;
         }
         for node in changed.values() {
+            next.validate_public_default(node.id)?;
+            next.validate_fields(node.id)?;
+            if !node.visible && self.raw_node(node.id).is_some_and(|old| old.visible) {
+                next.validate_visibility_depth(node.id)?;
+                next.validate_part_count(node.id)?;
+            }
             next.text_bytes = next
                 .text_bytes
                 .checked_add(effect::text_len(node))
                 .ok_or_else(|| budget("UI text byte overflow"))?;
+        }
+        if let Some(a) = &next.attachment {
+            a.validate_affected_host(
+                &crate::behavior::UiBehaviorHost {
+                    asset: Some(next.asset),
+                    document: &next,
+                },
+                changed.keys().map(|id| id.into_raw()),
+                None,
+                None,
+            )?;
         }
         if next.text_bytes > LayoutBudget::default().max_text_bytes {
             return Err(budget("UI cumulative text budget exceeded"));
         }
         next.total_bytes()?;
         Ok(next)
+    }
+
+    fn property_batch(
+        &self,
+        revision: u64,
+        request: &SemanticActionRequest,
+        mut read_before: impl FnMut(&UiLayoutNode, &str) -> Result<SemanticValue, ProjectCommandError>,
+    ) -> Result<Option<(PropertyBatch, serde_json::Value)>, ProjectCommandError> {
+        let edits = self.parse(revision, request)?;
+        if edits.iter().any(|(_, key, _)| {
+            key.strip_prefix("attribute.")
+                .is_some_and(|key| !crate::project_adapter::domain_full::attribute_supported(key))
+        }) {
+            record_work(|s| s.fallback_host_sensitive += 1);
+            return Ok(None);
+        }
+        if serde_json::to_vec(&request.arguments)
+            .map_err(invalid)?
+            .len()
+            > MAX_PROPERTY_EFFECT_BYTES
+        {
+            record_work(|s| s.fallback_large_effect += 1);
+            return Ok(None);
+        }
+        let batch = PropertyBatch {
+            schema_id: effect::UI_PROPERTY_RECORDS_SCHEMA.into(),
+            schema_version: 1,
+            asset: self.asset,
+            edits: edits
+                .into_iter()
+                .map(|(id, property, after)| {
+                    Ok(PropertyEffect {
+                        target: crate::widget_ref(self.asset, id),
+                        before: read_before(self.raw_node(id).unwrap(), &property)?,
+                        property,
+                        after,
+                    })
+                })
+                .collect::<Result<_, ProjectCommandError>>()?,
+        };
+        let delta = serde_json::to_value(&batch).map_err(invalid)?;
+        if serde_json::to_vec(&delta).map_err(invalid)?.len() > MAX_PROPERTY_EFFECT_BYTES {
+            record_work(|s| s.fallback_large_effect += 1);
+            return Ok(None);
+        }
+        Ok(Some((batch, delta)))
     }
 }
 impl ProjectDomainWorkingState for UiOwningWorking {
@@ -1018,10 +1204,10 @@ impl ProjectDomainWorkingState for UiOwningWorking {
         if schema == UI_OWNING_WORKING_COMPONENT {
             return Some(self);
         }
-        self.embedded.as_ref().and_then(|body| {
-            body.component(schema)
-                .or_else(|| (body.schema() == schema).then(|| body.as_any()).flatten())
-        })
+        (schema == self.schema())
+            .then(|| self.definition())
+            .flatten()
+            .map(|d| d as &dyn std::any::Any)
     }
     fn encoded_size_upper_bound(&self) -> usize {
         self.total_bytes().expect("validated UI root budget")
@@ -1038,114 +1224,23 @@ impl ProjectDomainWorkingState for UiOwningWorking {
         if asset != self.asset {
             return Err(invalid("UI owning asset differs"));
         }
-        if is_structure_operation(request.operation.as_str()) {
-            return self.prepare_structure(asset, revision, request);
-        }
         if !matches!(
             request.operation.as_str(),
             "ui.property_set" | "ui.properties_set"
         ) {
-            let Some(body) = &self.embedded else {
-                return Ok(None);
-            };
-            let mut prepared = body.prepare_action(asset, revision, request)?;
-            if !self.base.plot_curves.is_empty() {
-                if let Some(result) = &mut prepared {
-                    if result.delta.get("moves").is_none() {
-                        result.delta = serde_json::to_value(PlotSafeBlueprintEffect {
-                            schema_id: PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA.into(),
-                            asset,
-                            target: request.target.clone(),
-                            blueprint_delta: result.delta.clone(),
-                        })
-                        .map_err(invalid)?;
-                        if serde_json::to_vec(&result.delta).map_err(invalid)?.len()
-                            > MAX_PROPERTY_EFFECT_BYTES
-                        {
-                            record_work(|s| s.fallback_large_effect += 1);
-                            return Ok(None);
-                        }
-                        self.plot_effect(&result.delta)?;
-                    }
-                } else if !matches!(
-                    request.operation.as_str(),
-                    "blueprint.node_move" | "blueprint.nodes_move" | "blueprint.organize"
-                ) {
-                    record_work(|s| s.fallback_plot_sensitive += 1);
-                }
+            if authoring_effect::handles(request.operation.as_str()) {
+                return Err(invalid(
+                    "UI authoring requires the original confirmed Project context",
+                ));
             }
-            return Ok(prepared);
+            return Ok(None);
         }
         record_work(|s| s.property_prepares += 1);
-        let edits = self.parse(revision, request)?;
-        if edits.iter().any(|(_, key, _)| {
-            key.strip_prefix("attribute.").is_some_and(|key| {
-                key.starts_with("bind")
-                    || key.starts_with("on")
-                    || key.starts_with("command")
-                    || key.starts_with("source")
-                    || matches!(key, "src" | "resource" | "asset" | "url" | "file" | "path")
-            })
-        }) {
-            record_work(|s| s.fallback_host_sensitive += 1);
+        let Some((batch, delta)) = self.property_batch(revision, request, effect::read)? else {
             return Ok(None);
-        }
-        if serde_json::to_vec(&request.arguments)
-            .map_err(invalid)?
-            .len()
-            > MAX_PROPERTY_EFFECT_BYTES
-        {
-            record_work(|s| s.fallback_large_effect += 1);
-            return Ok(None);
-        }
-        // A complete NodeUpdated for the owning root includes the complete
-        // current attachment. Its Inline image would clone a full Definition;
-        // retain the registered complete path instead of a partial/stale Diff.
-        if edits
-            .iter()
-            .any(|(id, key, _)| *id == self.base.root && matches!(key.as_str(), "name" | "visible"))
-            && self.embedded.is_some()
-        {
-            record_work(|s| s.fallback_root_metadata += 1);
-            return Ok(None);
-        }
-        let batch = PropertyBatch {
-            schema_id: effect::UI_PROPERTY_EFFECT_SCHEMA.into(),
-            asset,
-            edits: edits
-                .into_iter()
-                .map(|(id, property, after)| {
-                    Ok(PropertyEffect {
-                        target: crate::widget_ref(asset, id),
-                        before: effect::read(self.node(id).unwrap(), &property)?,
-                        property,
-                        after,
-                    })
-                })
-                .collect::<Result<_, ProjectCommandError>>()?,
         };
-        let delta = serde_json::to_value(&batch).map_err(invalid)?;
-        if serde_json::to_vec(&delta).map_err(invalid)?.len() > MAX_PROPERTY_EFFECT_BYTES {
-            record_work(|s| s.fallback_large_effect += 1);
-            return Ok(None);
-        }
-        let next = self.apply_batch(&batch, false)?;
-        let mut diff = SemanticDiff {
-            changes: Vec::new(),
-        };
-        let mut reverse_diff = SemanticDiff {
-            changes: Vec::new(),
-        };
-        let ids = batch
-            .edits
-            .iter()
-            .map(|e| effect::node_ref(asset, &e.target))
-            .collect::<Result<BTreeSet<_>, _>>()?;
-        for id in ids {
-            let (a, b) = self.diff_node(self.node(id).unwrap(), next.node(id).unwrap())?;
-            diff.changes.extend(a.changes);
-            reverse_diff.changes.extend(b.changes);
-        }
+        let _validated = self.apply_batch(&batch, false)?;
+        let (diff, reverse_diff) = authoring_effect::property_records(&batch)?;
         let diff_budget = if request.operation.as_str() == "ui.properties_set" {
             MAX_PROPERTY_BATCH_DIFF_BYTES
         } else {
@@ -1165,6 +1260,313 @@ impl ProjectDomainWorkingState for UiOwningWorking {
             reverse_diff,
         }))
     }
+    fn prepare_action_with_context(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        context: Option<&cell_project::ProjectDomainPrepareContext>,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        if !authoring_effect::handles(request.operation.as_str()) {
+            return self.prepare_action(asset, revision, request);
+        }
+        self.prepare_authoring(asset, revision, request, context)
+    }
+    fn prepare_quote_work_upper(
+        &self,
+        request: &SemanticActionRequest,
+        input: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        if request.operation.as_str() == blueprint_editor::behavior::graph_actions::OPERATION
+            && let Some(def) = self.definition()
+        {
+            let steps = match request.arguments.get("behavior.actions") {
+                Some(SemanticValue::List(v)) => v.len(),
+                _ => 0,
+            };
+            // Blueprint's step forecast and the final attachment Host quote
+            // each inspect addressed source rows and their incident edges.
+            return def
+                .sequence_quote_work_upper(steps, input)?
+                .checked_mul(2)
+                .ok_or_else(|| budget("sequence and final-host quote work overflow"));
+        }
+        let mut base = self.quote_work(request.operation.as_str() == "ui.stylesheet_set", input)?;
+        if request.operation.as_str() == "blueprint.library_call_create"
+            && let Some(d) = self.definition()
+        {
+            base = base
+                .checked_add(d.library_quote_work_upper(input)?)
+                .ok_or_else(|| budget("UI library quote-work overflow"))?;
+        }
+        let edits = match request.operation.as_str() {
+            "ui.property_set" => 1,
+            "ui.properties_set" => match request.arguments.get("ui.edits") {
+                Some(SemanticValue::List(v)) => v.len().min(256) as u64,
+                _ => 0,
+            },
+            _ => 0,
+        };
+        let removed = match request.operation.as_str() {
+            "ui.widget_replace_content" => 1,
+            "ui.widget_delete" => match request.arguments.get("ui.nodes") {
+                Some(SemanticValue::List(ids)) => ids.len() as u64,
+                _ => 1,
+            },
+            _ => 0,
+        };
+        self.complete_quote_work(base, edits)?
+            .checked_add(self.retirement_quote_work(removed)?)
+            .ok_or_else(|| budget("UI preparation quote work overflow"))
+    }
+    fn transition_quote_work_upper(
+        &self,
+        delta: &serde_json::Value,
+        reverse: bool,
+        input: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        if let Some(sequence) = delta.field_path("/plan/edit/delta/definition_sequence")
+            && let Some(def) = self.definition()
+        {
+            let steps = sequence
+                .get("steps")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len);
+            let original_steps = delta
+                .field_path("/request/arguments/behavior.actions/value")
+                .and_then(serde_json::Value::as_array)
+                .map_or(0, Vec::len);
+            if original_steps.max(steps) > blueprint_editor::behavior::graph_actions::MAX_ACTIONS {
+                return Err(budget("sequence exceeds action limit"));
+            }
+            let proof = def.sequence_receipt_quote_work_upper(
+                original_steps.max(steps),
+                authoring_effect::request_extent_hint(delta)?,
+                input,
+            )?;
+            // Both directions quote the final Host forecast and the
+            // retained child allocation from the raw receipt separately.
+            let receipt = def.sequence_receipt_quote_work_upper(steps, 0, input)?;
+            let total = receipt
+                .checked_mul(2)
+                .and_then(|work| work.checked_add(proof))
+                .ok_or_else(|| budget("sequence and final-host receipt quote work overflow"))?;
+            return Ok(total);
+        }
+        let mut base = self.quote_work(
+            delta
+                .field_path("/plan/kind")
+                .and_then(serde_json::Value::as_str)
+                == Some("stylesheet"),
+            input,
+        )?;
+        if delta
+            .field_path("/request/operation")
+            .and_then(serde_json::Value::as_str)
+            == Some("blueprint.library_call_create")
+            && let Some(d) = self.definition()
+        {
+            base = base
+                .checked_add(
+                    d.library_quote_work_upper(authoring_effect::request_extent_hint(delta)?)?,
+                )
+                .ok_or_else(|| budget("UI replay library quote-work overflow"))?;
+        }
+        let edits = delta
+            .get("edits")
+            .and_then(serde_json::Value::as_array)
+            .map_or(0, |v| v.len().min(256) as u64);
+        let cleanup = delta
+            .field_path("/plan/unbind")
+            .is_some_and(|v| !v.is_null())
+            || delta
+                .field_path("/plan/retired_curves")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|v| !v.is_empty());
+        let extra = if cleanup {
+            self.attachment
+                .as_ref()
+                .map(AttachmentRoot::slot_quote_scan_upper)
+                .transpose()?
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        self.complete_quote_work(base, edits)?
+            .checked_add(extra)
+            .ok_or_else(|| budget("UI history quote work overflow"))
+    }
+    fn prepare_quote_scratch_upper(
+        &self,
+        request: &SemanticActionRequest,
+        input: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        if request.operation.as_str() == blueprint_editor::behavior::graph_actions::OPERATION {
+            let steps = match request.arguments.get("behavior.actions") {
+                Some(SemanticValue::List(rows)) => rows.len(),
+                _ => 0,
+            };
+            let graph = blueprint_editor::behavior::graph_actions::quote_scratch_upper(input)?;
+            let host =
+                blueprint_editor::attachment_working::sequence_final_scratch_upper(steps, input)?;
+            // One quota covers cumulative staged allocations across both
+            // numeric visitors, even though their roots drop in between.
+            graph
+                .checked_add(host)
+                .ok_or_else(|| budget("sequence quote scratch overflow"))
+        } else {
+            Ok(0)
+        }
+    }
+    fn transition_quote_scratch_upper(
+        &self,
+        delta: &serde_json::Value,
+        reverse: bool,
+        input: u64,
+    ) -> Result<u64, ProjectCommandError> {
+        if let Some(steps) = delta
+            .field_path("/plan/edit/delta/definition_sequence/steps")
+            .and_then(serde_json::Value::as_array)
+        {
+            let graph = blueprint_editor::behavior::graph_actions::transition_quote_scratch_upper(
+                authoring_effect::request_extent_hint(delta)?,
+                input,
+                steps.len(),
+                reverse,
+            )?;
+            let host = blueprint_editor::attachment_working::sequence_final_scratch_upper(
+                steps.len(),
+                input,
+            )?;
+            return graph
+                .checked_add(host)
+                .ok_or_else(|| budget("sequence receipt scratch overflow"));
+        }
+        if matches!(
+            delta
+                .field_path("/plan/edit/operation")
+                .and_then(serde_json::Value::as_str),
+            Some("definition" | "slot")
+        ) {
+            return blueprint_editor::behavior::graph_actions::request_decode_scratch_upper(
+                authoring_effect::request_extent_hint(delta)?,
+            );
+        }
+        Ok(0)
+    }
+    fn requires_prepare_input_budget_for(&self, request: &SemanticActionRequest) -> bool {
+        // CSS and local-property A hooks borrow caller content before prepare.
+        // Selection itself reads only the fixed operation tag.
+        authoring_effect::OPERATIONS.contains(&request.operation.as_str())
+    }
+    fn supports_native_typed_source_validation_for(&self, request: &SemanticActionRequest) -> bool {
+        authoring_effect::handles(request.operation.as_str())
+            || matches!(
+                request.operation.as_str(),
+                "ui.property_set" | "ui.properties_set"
+            )
+    }
+    fn supports_native_typed_cause_settlement_for(&self, request: &SemanticActionRequest) -> bool {
+        // A successful nonempty record producer only returns its owned Delta
+        // and paired Diff. Its confirmed identity scope and disposable behavior
+        // editor drop synchronously; existing sparse reducers retain their
+        // original accounting contract.
+        authoring_effect::handles(request.operation.as_str())
+            || matches!(
+                request.operation.as_str(),
+                "ui.property_set" | "ui.properties_set"
+            )
+    }
+    fn prefers_native_typed_cause_settlement_for(&self, request: &SemanticActionRequest) -> bool {
+        cell_ui_eui::authoring_catalog_ready()
+            && authoring_effect::is_local_operation(request.operation.as_str())
+    }
+    fn supports_native_hot_typed_settlement_for(&self, request: &SemanticActionRequest) -> bool {
+        cell_ui_eui::authoring_catalog_ready()
+            && authoring_effect::is_local_operation(request.operation.as_str())
+    }
+    fn requires_transition_budget_for(&self, delta: &serde_json::Value) -> bool {
+        matches!(
+            delta.get("schema_id").and_then(serde_json::Value::as_str),
+            Some(authoring_effect::UI_AUTHORING_EFFECT_SCHEMA)
+                | Some(effect::UI_PROPERTY_RECORDS_SCHEMA)
+        )
+    }
+    fn transition_upper_bound(
+        &self,
+        delta: &serde_json::Value,
+        reverse: bool,
+        encoded_delta_bytes: u64,
+    ) -> Result<Option<cell_project::ProjectDomainTypedActionUpperBound>, ProjectCommandError> {
+        if !self.requires_transition_budget_for(delta) {
+            return Ok(None);
+        }
+        if let Some(bound) =
+            authoring_effect::current_transition(self, delta, reverse, encoded_delta_bytes)?
+        {
+            return Ok(Some(bound.peak));
+        }
+        Err(invalid("UI history mutation has no measured transition"))
+    }
+    fn retained_root_upper_bound(&self) -> Option<u64> {
+        let node_unit = Map::<UiNodeId, UiNodeImage>::default()
+            .insert_value_upper()
+            .ok()?
+            .retained_shallow_bytes;
+        let name_unit = Map::<Arc<str>, UiNodeId>::default()
+            .insert_value_upper()
+            .ok()?
+            .retained_shallow_bytes;
+        let style = self.style_shape;
+        let parsed = 2 * style.rules.max(4) * style.rule_size_bytes
+            + (2 * style.selector_class_items + 4 * style.rules) * size_of::<String>() as u64
+            + style.selector_owned_text_bytes
+            + 64 * style.selector_atoms
+            + style.declarations.clone_staged_bytes_upper().ok()?;
+        [
+            self.base_native,
+            self.tree.current_node_native(self.root()),
+            self.tree.retained_upper().ok()?,
+            node_unit * (self.nodes.len() as u64),
+            name_unit * (self.names.len() as u64),
+            self.full_metadata.scope_native(),
+            self.stylesheet
+                .as_deref()
+                .map_or(0, |s| s.len() as u64 + 64),
+            parsed,
+            self.curves.retained_upper()?,
+            self.attachment
+                .as_ref()
+                .map_or(0, AttachmentRoot::slot_retained_upper),
+            self.definition()
+                .and_then(|d| d.retained_upper())
+                .or_else(|| self.environment.retained_upper())
+                .unwrap_or(
+                    size_of::<blueprint_editor::BlueprintDefinitionEnvironment>() as u64 + 64,
+                ),
+            self.authoring_noop
+                .lock()
+                .ok()?
+                .as_ref()
+                .map_or(0, |w| w.retained_bytes()),
+            (self.single_public_parents.len() as u64) * 512,
+            size_of::<Self>() as u64 + 512,
+        ]
+        .into_iter()
+        .try_fold(0u64, u64::checked_add)
+    }
+    fn transition_budget_upper_bound(
+        &self,
+        delta: &serde_json::Value,
+        reverse: bool,
+        bytes: u64,
+    ) -> Result<Option<cell_project::ProjectDomainTransitionUpperBound>, ProjectCommandError> {
+        if let Some(upper) = authoring_effect::current_transition(self, delta, reverse, bytes)? {
+            return Ok(Some(upper));
+        }
+        self.transition_upper_bound(delta, reverse, bytes)
+            .map(|v| v.map(Into::into))
+    }
     fn is_noop_action(
         &self,
         asset: AssetId,
@@ -1176,46 +1578,15 @@ impl ProjectDomainWorkingState for UiOwningWorking {
             .delta
             .get("schema_id")
             .and_then(serde_json::Value::as_str)
-            == Some(structure_effect::UI_STRUCTURE_NOOP_SCHEMA)
+            == Some("cell.ui.authoring_noop")
         {
-            return self.check_structure_noop(asset, revision, request, prepared);
+            return self.check_authoring_noop(asset, revision, request, prepared);
         }
         if prepared
             .delta
             .get("schema_id")
             .and_then(serde_json::Value::as_str)
-            == Some(PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA)
-        {
-            let effect = self.plot_effect(&prepared.delta)?;
-            let Some(reprepared) = self.prepare_action(asset, revision, request)? else {
-                return Ok(false);
-            };
-            if reprepared.delta != prepared.delta
-                || !reprepared.diff.changes.is_empty()
-                || !reprepared.reverse_diff.changes.is_empty()
-            {
-                return Ok(false);
-            }
-            let edit = effect
-                .blueprint_delta
-                .get("edit")
-                .ok_or_else(|| invalid("Plot scalar edit missing"))?;
-            let before = edit
-                .get("before")
-                .ok_or_else(|| invalid("Plot scalar before missing"))?;
-            let after = edit
-                .get("after")
-                .ok_or_else(|| invalid("Plot scalar after missing"))?;
-            // Exact local JSON bytes distinguish -0.0 from +0.0 and preserve the
-            // complete body proof; scalar semantic equality alone is insufficient.
-            return Ok(serde_json::to_vec(before).map_err(invalid)?
-                == serde_json::to_vec(after).map_err(invalid)?);
-        }
-        if prepared
-            .delta
-            .get("schema_id")
-            .and_then(serde_json::Value::as_str)
-            == Some(effect::UI_PROPERTY_EFFECT_SCHEMA)
+            == Some(effect::UI_PROPERTY_RECORDS_SCHEMA)
         {
             let Some(reprepared) = self.prepare_action(asset, revision, request)? else {
                 return Ok(false);
@@ -1224,10 +1595,7 @@ impl ProjectDomainWorkingState for UiOwningWorking {
                 && reprepared.diff.changes.is_empty()
                 && reprepared.reverse_diff.changes.is_empty())
         } else {
-            match &self.embedded {
-                Some(body) => body.is_noop_action(asset, revision, request, prepared),
-                None => Ok(false),
-            }
+            Ok(false)
         }
     }
     fn transition(
@@ -1236,52 +1604,24 @@ impl ProjectDomainWorkingState for UiOwningWorking {
         reverse: bool,
     ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
         if delta.get("schema_id").and_then(serde_json::Value::as_str)
-            == Some(UI_STRUCTURE_EFFECT_SCHEMA)
+            == Some(authoring_effect::UI_AUTHORING_EFFECT_SCHEMA)
         {
-            return self.transition_structure(delta, reverse);
+            return self.transition_authoring(delta, reverse);
         }
         if delta.get("schema_id").and_then(serde_json::Value::as_str)
-            == Some(effect::UI_PROPERTY_EFFECT_SCHEMA)
+            == Some(effect::UI_PROPERTY_RECORDS_SCHEMA)
         {
             if serde_json::to_vec(delta).map_err(invalid)?.len() > MAX_PROPERTY_EFFECT_BYTES {
                 return Err(budget("UI delta exceeds 64 KiB"));
             }
-            let batch = serde_json::from_value(delta.clone()).map_err(invalid)?;
+            let batch =
+                <PropertyBatch as serde::Deserialize>::deserialize(delta).map_err(invalid)?;
+            if batch.edits.iter().all(|v| v.before == v.after) {
+                return Err(invalid("no-op property records cannot enter history"));
+            }
             Ok(Arc::new(self.apply_batch(&batch, reverse)?))
         } else {
-            if delta.get("schema_id").and_then(serde_json::Value::as_str)
-                == Some(PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA)
-            {
-                let effect = self.plot_effect(delta)?;
-                let mut next = self.clone();
-                next.collection_edit_stats = CollectionEditStats::default();
-                next.embedded = Some(
-                    self.embedded
-                        .as_ref()
-                        .ok_or_else(|| invalid("Plot scalar Inline body missing"))?
-                        .transition(&effect.blueprint_delta, reverse)?,
-                );
-                next.total_bytes()?;
-                return Ok(Arc::new(next));
-            }
-            if delta.get("schema_id").is_some() {
-                return Err(invalid("unknown UI property effect schema"));
-            }
-            if !self.base.plot_curves.is_empty() && delta.get("moves").is_none() {
-                return Err(invalid(
-                    "Plot-bound scalar history requires the explicit current wrapper; unwrapped deltas are geometry-only",
-                ));
-            }
-            let mut next = self.clone();
-            next.collection_edit_stats = CollectionEditStats::default();
-            next.embedded = Some(
-                self.embedded
-                    .as_ref()
-                    .ok_or_else(|| invalid("UI has no embedded definition"))?
-                    .transition(delta, reverse)?,
-            );
-            next.total_bytes()?;
-            Ok(Arc::new(next))
+            Err(invalid("unregistered UI history schema"))
         }
     }
     fn encode(&self) -> Vec<u8> {
@@ -1335,24 +1675,7 @@ impl UiWorkingLayout {
         self.state.nodes()
     }
     pub fn materialize(&self) -> LayoutDocument {
-        record_work(|s| s.materializations += 1);
-        let mut document = self.state.base.as_ref().clone();
-        document.nodes = self.state.nodes().map(|n| (n.id, n.clone())).collect();
-        if let Some(definition) = self
-            .state
-            .embedded
-            .as_ref()
-            .and_then(|b| blueprint_editor::working_definition_from_state(b.as_ref()))
-        {
-            if let Some(attachment) = &mut document.attachment {
-                if let blueprint_definition::BehaviorSource::Inline { definition: old } =
-                    &mut attachment.source
-                {
-                    **old = definition.materialize();
-                }
-            }
-        }
-        document
+        self.layout_projection()
     }
 }
 
@@ -1366,57 +1689,33 @@ mod enabled_diff_tests {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
     use cell_semantics::{SemanticChange, diff_complete_snapshots};
     #[test]
-    fn visible_only_owning_diff_matches_complete_projection_in_both_directions() {
-        let asset = SequenceIdGenerator::new(907_000_000).generate();
-        let before = LayoutDocument::new("enabled", UiLayoutNode::new("Label"));
-        let bytes = crate::author_codec::encode_document(&before, usize::MAX).unwrap();
-        let body = UiOwningWorking::open(asset, &bytes, before.clone(), Vec::new()).unwrap();
-        let state = body
-            .as_any()
-            .unwrap()
-            .downcast_ref::<UiOwningWorking>()
-            .unwrap();
-        let mut after = before.clone();
-        after.nodes.get_mut(&after.root).unwrap().visible = false;
-        let (forward, reverse) = state
-            .diff_node(&before.nodes[&before.root], &after.nodes[&after.root])
-            .unwrap();
-        let a = crate::UiProjectAdapter::owning_snapshot(asset, &before).unwrap();
-        let b = crate::UiProjectAdapter::owning_snapshot(asset, &after).unwrap();
-        assert_eq!(forward, diff_complete_snapshots(&a, &b).unwrap());
-        assert_eq!(reverse, diff_complete_snapshots(&b, &a).unwrap());
-        assert!(
-            matches!(forward.changes.as_slice(), [SemanticChange::NodeEnabledChanged { before: true, after: false, .. }, SemanticChange::PropertyChanged { property, .. }] if property.as_str() == "ui.visible")
-        );
-        assert!(
-            state
-                .diff_node(&before.nodes[&before.root], &before.nodes[&before.root])
-                .unwrap()
-                .0
-                .changes
-                .is_empty()
-        );
-        // A simultaneous name change still has a complete replacement row.
-        after
-            .nodes
-            .get_mut(&after.root)
-            .unwrap()
-            .name
-            .push_str(" changed");
-        let (forward, _) = state
-            .diff_node(&before.nodes[&before.root], &after.nodes[&after.root])
-            .unwrap();
-        assert!(matches!(
-            forward.changes.as_slice(),
-            [SemanticChange::NodeUpdated { .. }]
-        ));
+    fn property_visibility_is_a_complete_canonical_record_change() {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        let mut ids = SequenceIdGenerator::new(92000);
+        let asset = ids.generate();
+        let node = ids.generate();
+        let batch = PropertyBatch {
+            schema_id: effect::UI_PROPERTY_RECORDS_SCHEMA.into(),
+            schema_version: 1,
+            asset,
+            edits: vec![PropertyEffect {
+                target: crate::widget_ref(asset, node),
+                property: "visible".into(),
+                before: SemanticValue::Bool(true),
+                after: SemanticValue::Bool(false),
+            }],
+        };
+        let (f, r) = authoring_effect::property_records(&batch).unwrap();
+        let old = serde_json::json!({"nodes":[{"id":node,"visible":true}]});
+        let new = serde_json::json!({"nodes":[{"id":node,"visible":false}]});
         assert_eq!(
-            forward,
-            diff_complete_snapshots(
-                &a,
-                &crate::UiProjectAdapter::owning_snapshot(asset, &after).unwrap()
-            )
-            .unwrap()
+            authoring_effect::record_test_mirror::replay(old.clone(), &f),
+            new
         );
+        assert_eq!(authoring_effect::record_test_mirror::replay(new, &r), old);
     }
 }
+
+#[cfg(test)]
+#[path = "current_tree_projection_tests.rs"]
+mod current_tree_projection_tests;

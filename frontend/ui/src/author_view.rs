@@ -36,6 +36,11 @@ use ui_editor::{
 #[derive(Clone, Debug)]
 /// 已确认的 UI 编辑或导航请求；由 Host 路由，枚举本身不执行作品写入。
 pub enum UiAuthorAction {
+    CreatePlotCurve {
+        revision: u64,
+        catalog_token: Option<u64>,
+        curve: ui_editor::plot_authoring::PendingPlotCurve,
+    },
     SetPlotCurve {
         revision: u64,
         catalog_token: Option<u64>,

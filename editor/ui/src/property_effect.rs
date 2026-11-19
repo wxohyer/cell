@@ -1,11 +1,11 @@
 //! Strict, reversible local UI property effects. Project owns installation/history.
 use crate::{UiNodeId, layout_document::UiLayoutNode};
 use cell_project::{ProjectCommandError, ProjectErrorCode};
-use cell_semantics::{SemanticChange, SemanticDiff, SemanticRef, SemanticValue};
+use cell_semantics::{SemanticRef, SemanticValue};
 use db::AssetId;
 use serde::{Deserialize, Serialize};
 
-pub const UI_PROPERTY_EFFECT_SCHEMA: &str = "cell.ui.property-effect.v1";
+pub const UI_PROPERTY_RECORDS_SCHEMA: &str = "cell.ui.property_records";
 pub(crate) fn invalid(message: impl ToString) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message.to_string())
 }
@@ -24,42 +24,67 @@ pub(crate) struct PropertyEffect {
 #[serde(deny_unknown_fields)]
 pub(crate) struct PropertyBatch {
     pub schema_id: String,
+    pub schema_version: u32,
     pub asset: AssetId,
     pub edits: Vec<PropertyEffect>,
+}
+/// Checked, allocation-free canonical spelling. The typed parser remains the
+/// ID owner; reject aliases and malformed strings before constructing an error.
+pub(crate) fn canonical_id<T: cell_id::TypedCellId>(value: &str) -> Option<T> {
+    let (prefix, raw) = value.split_once(':')?;
+    if prefix != T::PREFIX
+        || raw.len() != 36
+        || !raw.bytes().enumerate().all(|(i, b)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
+            }
+        })
+    {
+        return None;
+    }
+    value.parse().ok()
+}
+pub(crate) fn widget_id(asset: AssetId, reference: &SemanticRef) -> Option<UiNodeId> {
+    let cell_semantics::SemanticIdentity::DocumentPath { document, path } = &reference.identity
+    else {
+        return None;
+    };
+    if *document != asset.into_raw() || reference.kind.as_str() != "ui.widget" {
+        return None;
+    }
+    canonical_id(path.as_str().strip_prefix("ui/widget/")?)
 }
 pub(crate) fn node_ref(
     asset: AssetId,
     reference: &SemanticRef,
 ) -> Result<UiNodeId, ProjectCommandError> {
-    let cell_semantics::SemanticIdentity::DocumentPath { path, .. } = &reference.identity else {
-        return Err(invalid("complete UI WidgetRef required"));
-    };
-    let id = path
-        .as_str()
-        .strip_prefix("ui/widget/")
-        .and_then(|id| id.parse().ok())
-        .ok_or_else(|| invalid("complete UI WidgetRef required"))?;
-    if *reference != crate::widget_ref(asset, id) {
-        return Err(invalid("UI WidgetRef owner or kind differs"));
-    }
-    Ok(id)
+    widget_id(asset, reference).ok_or_else(|| invalid("complete current UI WidgetRef required"))
 }
 pub(crate) fn read(
     node: &UiLayoutNode,
     property: &str,
 ) -> Result<SemanticValue, ProjectCommandError> {
-    Ok(match property {
-        "name" => SemanticValue::Text(node.name.clone()),
-        "text" => SemanticValue::Text(node.text.clone()),
-        "visible" => SemanticValue::Bool(node.visible),
-        key if key.starts_with("attribute.") => node
-            .attributes
-            .get(&key[10..])
-            .cloned()
-            .map(SemanticValue::Text)
-            .unwrap_or(SemanticValue::Null),
+    read_bounded(node, property, usize::MAX)
+}
+pub(crate) fn read_bounded(
+    node: &UiLayoutNode,
+    property: &str,
+    max_text_bytes: usize,
+) -> Result<SemanticValue, ProjectCommandError> {
+    let text = match property {
+        "name" => Some(&node.name),
+        "text" => Some(&node.text),
+        "visible" => return Ok(SemanticValue::Bool(node.visible)),
+        key if key.starts_with("attribute.") => node.attributes.get(&key[10..]),
         _ => return Err(invalid("unsupported ordinary UI field")),
-    })
+    };
+    match text {
+        Some(text) if text.len() <= max_text_bytes => Ok(SemanticValue::Text(text.clone())),
+        Some(_) => Err(invalid("UI property previous text extent differs")),
+        None => Ok(SemanticValue::Null),
+    }
 }
 pub(crate) fn validate_value(
     property: &str,
@@ -149,51 +174,4 @@ pub(crate) fn json_len(node: &UiLayoutNode) -> Result<usize, ProjectCommandError
         .and_then(|n| n.checked_add(attributes.len()))
         .and_then(|n| n.checked_add(attributes.iter().filter(|b| **b == b'\n').count() * 8))
         .ok_or_else(|| budget("UI node field byte overflow"))
-}
-pub(crate) fn property_value(
-    node: &UiLayoutNode,
-    key: &str,
-) -> Result<SemanticValue, ProjectCommandError> {
-    if key == "attribute" {
-        crate::project_adapter::query_projection_value(
-            serde_json::to_value(&node.attributes).map_err(invalid)?,
-        )
-    } else {
-        read(node, key)
-    }
-}
-pub(crate) fn diff(
-    asset: AssetId,
-    before: &UiLayoutNode,
-    after: &UiLayoutNode,
-) -> Result<(SemanticDiff, SemanticDiff), ProjectCommandError> {
-    let mut changes = Vec::new();
-    let mut reverse = Vec::new();
-    for key in ["attribute", "name", "text", "visible"] {
-        let a = property_value(before, key)?;
-        let b = property_value(after, key)?;
-        if a != b {
-            let property: cell_semantics::SemanticName = if key == "attribute" {
-                "ui.attributes".to_string()
-            } else {
-                format!("ui.{key}")
-            }
-            .parse()
-            .unwrap();
-            let target = crate::widget_ref(asset, before.id);
-            changes.push(SemanticChange::PropertyChanged {
-                target: target.clone(),
-                property: property.clone(),
-                before: Some(a.clone()),
-                after: Some(b.clone()),
-            });
-            reverse.push(SemanticChange::PropertyChanged {
-                target,
-                property,
-                before: Some(b),
-                after: Some(a),
-            });
-        }
-    }
-    Ok((SemanticDiff { changes }, SemanticDiff { changes: reverse }))
 }

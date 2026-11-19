@@ -4,6 +4,27 @@ use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::ProjectDomainAdapter;
 use cell_semantics::{SemanticActionRequest, SemanticChange, SemanticDiff, SemanticValue};
 use std::collections::BTreeMap;
+struct PreparationMeter([u64; 3]);
+impl cell_project::ProjectDomainPreparationBudget for PreparationMeter {
+    fn reserve(
+        &mut self,
+        work: u64,
+        stage: u64,
+        resident: u64,
+    ) -> Result<(), cell_project::ProjectCommandError> {
+        let mut next = self.0;
+        for (axis, amount) in [work, stage, resident].into_iter().enumerate() {
+            next[axis] = next[axis].checked_sub(amount).ok_or_else(|| {
+                cell_project::ProjectCommandError::new(
+                    cell_project::ProjectErrorCode::BudgetExceeded,
+                    "real mixed fixture environment exceeds original Hot budget",
+                )
+            })?;
+        }
+        self.0 = next;
+        Ok(())
+    }
+}
 fn text(
     asset: db::AssetId,
     node: crate::NodeId,
@@ -27,14 +48,6 @@ fn text(
         expected_revision: Some(revision),
         dry_run: false,
     }
-}
-fn same_diff(a: &SemanticDiff, b: &SemanticDiff, message: &str) {
-    assert!(
-        a == b,
-        "{message}: actual_changes={}, expected_changes={}",
-        a.changes.len(),
-        b.changes.len()
-    );
 }
 fn mirror(
     key: &str,
@@ -126,6 +139,10 @@ fn real_lesson_mixed_operations_match_p0_sparse_full_body_and_proven_mirrors() {
         movement,
         text(asset, label, 2, "P1-QA-TWO中文😀\"\\\n"),
     ];
+    // Direct component fixtures must pay the same immutable environment work
+    // that the formal Provider performs before opening an Inline Definition.
+    let mut environment = PreparationMeter([256 << 20, 64 << 20, 64 << 20]);
+    adapter.prepare_environment(&mut environment).unwrap();
     let mut body = adapter
         .open_working_state(asset, &original)
         .unwrap()
@@ -280,11 +297,18 @@ fn real_lesson_mixed_operations_match_p0_sparse_full_body_and_proven_mirrors() {
                 expected.diff.changes.len()
             );
         } else {
-            same_diff(&edit.diff, &expected.diff, "UI forward full oracle");
-            same_diff(
-                &edit.reverse_diff,
-                &expected.reverse_diff,
-                "UI reverse full oracle",
+            let before_json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let after_json: serde_json::Value = serde_json::from_slice(&expected.bytes).unwrap();
+            let mirror = crate::owning_working::authoring_effect::record_test_mirror::replay;
+            assert_eq!(
+                serde_json::to_vec(&mirror(before_json.clone(), &edit.diff)).unwrap(),
+                serde_json::to_vec(&after_json).unwrap(),
+                "UI forward complete canonical record oracle"
+            );
+            assert_eq!(
+                serde_json::to_vec(&mirror(after_json, &edit.reverse_diff)).unwrap(),
+                serde_json::to_vec(&before_json).unwrap(),
+                "UI reverse complete canonical record oracle"
             );
         }
         let next = body.transition(&edit.delta, false).unwrap();

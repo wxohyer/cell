@@ -5,7 +5,7 @@ pub use blueprint_definition::{
 };
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 pub use cell_ui::plot::{
-    PLOT_BINDING_VERSION, PlotCurveBinding, PlotFunctionCatalog, PlotSeriesId,
+    PLOT_BINDING_VERSION, PendingPlotCurve, PlotCurveBinding, PlotFunctionCatalog, PlotSeriesId,
 };
 use std::collections::BTreeMap;
 
@@ -37,6 +37,17 @@ impl PlotBindingDraft {
         &self,
         catalog: &PlotFunctionCatalog,
     ) -> Result<PlotCurveBinding, String> {
+        self.with_series(catalog, SystemIdGenerator.generate())
+    }
+    /// Inspector confirmation deliberately emits no persistent identity.
+    pub fn creation(&self, catalog: &PlotFunctionCatalog) -> Result<PendingPlotCurve, String> {
+        self.with_series(catalog, ())
+    }
+    fn with_series<I>(
+        &self,
+        catalog: &PlotFunctionCatalog,
+        id: I,
+    ) -> Result<PlotCurveBinding<I>, String> {
         let function = catalog
             .functions
             .iter()
@@ -44,7 +55,7 @@ impl PlotBindingDraft {
             .ok_or("函数已变化")?;
         let curve = PlotCurveBinding {
             version: PLOT_BINDING_VERSION,
-            id: SystemIdGenerator.generate(),
+            id,
             target: self.target,
             behavior_slot: catalog.behavior_slot,
             definition: catalog.definition,

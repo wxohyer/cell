@@ -64,7 +64,7 @@ impl PlotFunctionCatalog {
             source_hash: None,
         })
     }
-    pub fn validate_curve(&self, curve: &PlotCurveBinding) -> Result<(), String> {
+    pub fn validate_curve<I>(&self, curve: &PlotCurveBinding<I>) -> Result<(), String> {
         if curve.target != self.target
             || curve.behavior_slot != self.behavior_slot
             || curve.definition != self.definition
@@ -103,9 +103,9 @@ pub fn numeric_function_candidates(
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PlotCurveBinding {
+pub struct PlotCurveBinding<I = PlotSeriesId> {
     pub version: u32,
-    pub id: PlotSeriesId,
+    pub id: I,
     pub target: UiNodeId,
     pub behavior_slot: BehaviorSlotId,
     pub definition: DefinitionId,
@@ -119,7 +119,11 @@ pub struct PlotCurveBinding {
     pub color: [f32; 4],
     pub domain: Option<[f64; 2]>,
 }
-impl PlotCurveBinding {
+/// A confirmed editor intent has all curve fields but no persistent SeriesId.
+/// The Project command assigns that identity on the original author source.
+pub type PendingPlotCurve = PlotCurveBinding<()>;
+
+impl<I> PlotCurveBinding<I> {
     pub fn validate_values(&self) -> Result<(), String> {
         if self.version != PLOT_BINDING_VERSION
             || self.label.len() > 256
@@ -157,14 +161,26 @@ impl PlotCurveBinding {
         functions: &[blueprint_definition::InterfaceDeclaration],
         variables: impl Iterator<Item = VariableId>,
     ) -> Result<(), String> {
-        self.validate_values()?;
-        if self.definition != definition {
-            return Err("Plot definition identity mismatch".into());
-        }
         let f = functions
             .iter()
             .find(|f| f.id == self.function)
             .ok_or("Plot function no longer exists")?;
+        let variables = variables.collect::<BTreeSet<_>>();
+        self.validate_current_signature(definition, f, |id| variables.contains(&id))
+    }
+
+    /// Validate the same author ABI against one current function and the
+    /// owner's indexed variable declarations, without cloning an unrelated graph.
+    pub fn validate_current_signature(
+        &self,
+        definition: DefinitionId,
+        f: &blueprint_definition::InterfaceDeclaration,
+        is_number_variable: impl Fn(VariableId) -> bool,
+    ) -> Result<(), String> {
+        self.validate_values()?;
+        if self.definition != definition || self.function != f.id {
+            return Err("Plot definition or function identity mismatch".into());
+        }
         if f.kind != InterfaceKind::Function
             || f.purity != FunctionPurity::Pure
             || f.graph.is_none()
@@ -186,15 +202,14 @@ impl PlotCurveBinding {
                 "Plot requires a Pure Number function with y and optional valid outputs".into(),
             );
         }
-        let inputs = f
-            .inputs
-            .iter()
-            .filter(|p| p.id != self.x)
-            .map(|p| p.id)
-            .collect::<BTreeSet<_>>();
-        let variables = variables.collect::<BTreeSet<_>>();
-        if inputs != self.parameters.keys().copied().collect()
-            || self.parameters.values().any(|id| !variables.contains(id))
+        // A validated interface has unique port identities. Check both
+        // directions explicitly here as the catalog can come from a caller.
+        if f.inputs.len() != 1 + self.parameters.len()
+            || self.parameters.iter().any(|(port, variable)| {
+                *port == self.x
+                    || !f.inputs.iter().any(|p| p.id == *port)
+                    || !is_number_variable(*variable)
+            })
         {
             return Err(
                 "Plot parameters must map every extra Number input to a Number variable".into(),

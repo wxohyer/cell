@@ -189,7 +189,10 @@ pub fn widget_getter_supported(
         || node.resource_instance.is_some()
         || (node.tag == "TextInput"
             && node.attributes.get("password").is_some_and(|v| {
-                matches!(v.trim().to_ascii_lowercase().as_str(), "true" | "1" | "yes")
+                let value = v.trim();
+                value.eq_ignore_ascii_case("true")
+                    || value == "1"
+                    || value.eq_ignore_ascii_case("yes")
             }))
     {
         return false;
@@ -225,21 +228,138 @@ fn widget_event_payload_type(tag: &str) -> Option<PinType> {
     }
 }
 
+pub(crate) trait UiBehaviorNodes {
+    fn private_target_allowed(&self, _id: UiNodeId) -> bool {
+        true
+    }
+
+    fn prepared_host_specs(&self) -> Option<&[blueprint_editor::behavior::HostOperationSpec]> {
+        None
+    }
+    fn prepared_semantic_registry(&self) -> Option<&blueprint_editor::BlueprintNodeRegistry> {
+        None
+    }
+
+    fn widget(&self, id: UiNodeId) -> Option<&crate::layout_document::UiLayoutNode>;
+}
+impl UiBehaviorNodes for crate::layout_document::UiLayoutNode {
+    fn widget(&self, id: UiNodeId) -> Option<&Self> {
+        (self.id == id).then_some(self)
+    }
+}
+impl UiBehaviorNodes for LayoutDocument {
+    fn widget(&self, id: UiNodeId) -> Option<&crate::layout_document::UiLayoutNode> {
+        self.node(id)
+    }
+}
+impl UiBehaviorNodes for crate::owning_working::UiOwningWorking {
+    fn private_target_allowed(&self, id: UiNodeId) -> bool {
+        !self.is_replaceable_default(id)
+    }
+    fn prepared_host_specs(&self) -> Option<&[blueprint_editor::behavior::HostOperationSpec]> {
+        self.current_host_specs()
+    }
+    fn prepared_semantic_registry(&self) -> Option<&blueprint_editor::BlueprintNodeRegistry> {
+        self.current_semantic_registry()
+    }
+    fn widget(&self, id: UiNodeId) -> Option<&crate::layout_document::UiLayoutNode> {
+        self.raw_node(id)
+    }
+}
 pub(crate) struct UiBehaviorHost<'a> {
     pub asset: Option<AssetId>,
-    pub document: &'a LayoutDocument,
+    pub document: &'a dyn UiBehaviorNodes,
 }
 fn invalid(message: impl Into<String>) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, message)
 }
+impl UiBehaviorHost<'_> {
+    fn visit_event(
+        &self,
+        event: &str,
+        target: Option<&UiBehaviorTarget>,
+        mut visit: impl FnMut(&'static str, PinType),
+    ) -> Result<(), ProjectCommandError> {
+        if matches!(event, "ui.mount" | "ui.unmount") && target.is_none() {
+            return Ok(());
+        }
+        let target = target.ok_or_else(|| invalid("UI control event requires target"))?;
+        let node = self
+            .document
+            .widget(target.node())
+            .ok_or_else(|| invalid("UI event target is missing"))?;
+        if event == "plot.viewport_changed" {
+            if node.tag != "Plot" {
+                return Err(invalid("Plot event requires Plot target"));
+            }
+            for (name, ty) in PLOT_EVENT_PARAMETERS {
+                visit(name, ty);
+            }
+            return Ok(());
+        }
+        let action = match event {
+            "ui.activate" => UiActionKind::Activated,
+            "ui.value_changed" => UiActionKind::ValueChanged,
+            "ui.submitted" => UiActionKind::Submitted,
+            _ => return Err(invalid("unknown UI host event")),
+        };
+        if !cell_ui_eui::with_author_registry(|r| {
+            r.descriptor_ref(&node.tag)
+                .is_some_and(|d| d.actions.contains(&action))
+        }) {
+            return Err(invalid("UI target lacks requested event"));
+        }
+        if action != UiActionKind::Activated {
+            visit(
+                "value",
+                widget_event_payload_type(&node.tag)
+                    .ok_or_else(|| invalid("missing UI event value type"))?,
+            );
+        }
+        Ok(())
+    }
+    /// Number of parameters, UTF-8 bytes in their names and maximum canonical
+    /// PinType width. Uses the same declarations as the validated host event.
+    pub(crate) fn event_shape(
+        &self,
+        event: &str,
+        target: Option<&UiBehaviorTarget>,
+    ) -> Result<(u64, u64, u64), ProjectCommandError> {
+        let (mut count, mut names, mut width) = (0, 0, 0);
+        self.visit_event(event, target, |name, ty| {
+            count += 1;
+            names += name.len() as u64;
+            width = width.max(blueprint_editor::behavior::data_type_name(ty).len() as u64 + 2);
+        })?;
+        Ok((count, names, width))
+    }
+}
 impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
+    fn semantic_registry(&self) -> Option<&blueprint_editor::BlueprintNodeRegistry> {
+        self.document.prepared_semantic_registry()
+    }
+    fn host_operation_specs(
+        &self,
+    ) -> std::borrow::Cow<'_, [blueprint_editor::behavior::HostOperationSpec]> {
+        self.document.prepared_host_specs().map_or_else(
+            || std::borrow::Cow::Owned(blueprint_editor::behavior::builtin_operation_specs()),
+            std::borrow::Cow::Borrowed,
+        )
+    }
+    fn library_host_kind(&self) -> Option<blueprint_definition::LibraryHostKind> {
+        Some(blueprint_definition::LibraryHostKind::Ui)
+    }
+
     fn validate_local_query(
         &self,
         target: &UiBehaviorTarget,
         operation: blueprint_definition::HostOperation,
     ) -> Result<(), ProjectCommandError> {
-        self.validate_local(target)?;
-        if !widget_getter_supported(&self.document.nodes[&target.node()], operation) {
+        let node = self
+            .document
+            .widget(target.node())
+            .ok_or_else(|| invalid("UI target is missing"))?;
+        if !widget_getter_supported(node, operation) {
             return Err(invalid(
                 "selected widget does not expose this readable value",
             ));
@@ -250,8 +370,10 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
         &self,
         target: &UiBehaviorTarget,
     ) -> Result<blueprint_definition::ObjectKind, ProjectCommandError> {
-        self.validate_local(target)?;
-        if self.document.nodes[&target.node()]
+        if self
+            .document
+            .widget(target.node())
+            .ok_or_else(|| invalid("UI target is missing"))?
             .resource_instance
             .is_some()
         {
@@ -292,41 +414,14 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
         event: &str,
         target: Option<&UiBehaviorTarget>,
     ) -> Result<Vec<EventParameterSpec>, ProjectCommandError> {
-        if matches!(event, "ui.mount" | "ui.unmount") && target.is_none() {
-            return Ok(Vec::new());
-        }
-        let target =
-            target.ok_or_else(|| invalid("UI control events require an explicit widget target"))?;
-        self.validate_local(target)?;
-        let node = &self.document.nodes[&target.node()];
-        if event == "plot.viewport_changed" {
-            if node.tag != "Plot" {
-                return Err(invalid("Plot event requires Plot target"));
-            }
-            return Ok(plot_event_parameters());
-        }
-        let registry = cell_ui_eui::author_registry();
-        let descriptor = registry
-            .descriptor(&node.tag)
-            .ok_or_else(|| invalid("UI event target widget is not registered"))?;
-        let action = match event {
-            "ui.activate" => UiActionKind::Activated,
-            "ui.value_changed" => UiActionKind::ValueChanged,
-            "ui.submitted" => UiActionKind::Submitted,
-            _ => return Err(invalid("UI host event is unsupported")),
-        };
-        if !descriptor.actions.contains(&action) {
-            return Err(invalid("UI widget does not declare this event capability"));
-        }
-        if action == UiActionKind::Activated {
-            return Ok(Vec::new());
-        }
-        let data_type = widget_event_payload_type(&node.tag)
-            .ok_or_else(|| invalid("UI event payload schema is unsupported for this widget"))?;
-        Ok(vec![EventParameterSpec {
-            name: "value".into(),
-            data_type,
-        }])
+        let mut parameters = Vec::new();
+        self.visit_event(event, target, |name, data_type| {
+            parameters.push(EventParameterSpec {
+                name: name.into(),
+                data_type,
+            })
+        })?;
+        Ok(parameters)
     }
     fn validate_unbound_event(
         &self,
@@ -334,12 +429,11 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
         parameters: &[blueprint_definition::PortDeclaration],
     ) -> Result<(), ProjectCommandError> {
         if event == "plot.viewport_changed" {
-            let expected = plot_event_parameters();
-            if parameters.len() == expected.len()
+            if parameters.len() == PLOT_EVENT_PARAMETERS.len()
                 && parameters
                     .iter()
-                    .zip(expected)
-                    .all(|(a, b)| a.name == b.name && a.data_type == b.data_type)
+                    .zip(PLOT_EVENT_PARAMETERS)
+                    .all(|(a, (name, ty))| a.name == name && a.data_type == ty)
             {
                 return Ok(());
             }
@@ -353,10 +447,8 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
             "ui.submitted" => UiActionKind::Submitted,
             _ => return Err(invalid("unbound UI host event name is unsupported")),
         };
-        let valid = cell_ui_eui::author_registry()
-            .descriptors()
-            .iter()
-            .any(|descriptor| {
+        let valid = cell_ui_eui::with_author_registry(|registry| {
+            registry.iter_descriptors().any(|descriptor| {
                 descriptor.actions.contains(&action)
                     && if action == UiActionKind::Activated {
                         parameters.is_empty()
@@ -366,7 +458,8 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
                             && widget_event_payload_type(&descriptor.tag)
                                 == Some(parameters[0].data_type)
                     }
-            });
+            })
+        });
         if !valid {
             return Err(invalid(
                 "unbound UI host event has an unsupported name or parameter schema",
@@ -398,7 +491,9 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
         Ok(())
     }
     fn validate_local(&self, target: &UiBehaviorTarget) -> Result<(), ProjectCommandError> {
-        if !self.document.nodes.contains_key(&target.node()) {
+        if self.document.widget(target.node()).is_none()
+            || !self.document.private_target_allowed(target.node())
+        {
             return Err(invalid(
                 "UI behavior mapping references a deleted or foreign widget; clear or rebind the mapping",
             ));
@@ -409,6 +504,12 @@ impl BehaviorHost<UiBehaviorResource, UiBehaviorTarget> for UiBehaviorHost<'_> {
 
 /// Discoverable host capabilities, with the same validator used by commands.
 pub fn event_capabilities(document: &LayoutDocument, target: Option<UiNodeId>) -> SemanticValue {
+    event_capabilities_in(document, target)
+}
+pub(crate) fn event_capabilities_in(
+    document: &dyn UiBehaviorNodes,
+    target: Option<UiNodeId>,
+) -> SemanticValue {
     let host = UiBehaviorHost {
         asset: None,
         document,
@@ -416,19 +517,22 @@ pub fn event_capabilities(document: &LayoutDocument, target: Option<UiNodeId>) -
     // TextInput's actual builtin uses the declared boolean attribute (not CSS or
     // text contents). Keep the author String ports intact for old handlers, while
     // advertising that protected value events have no safe runtime bridge yet.
-    let registry = cell_ui_eui::author_registry();
     let protected = target
-        .and_then(|id| document.nodes.get(&id))
+        .and_then(|id| document.widget(id))
         .is_some_and(|node| {
             node.tag == "TextInput"
-                && registry.descriptor(&node.tag).is_some_and(|descriptor| {
-                    descriptor.properties.iter().any(|name| name == "password")
-                })
                 && node.attributes.get("password").is_some_and(|flag| {
-                    matches!(
-                        flag.trim().to_ascii_lowercase().as_str(),
-                        "true" | "1" | "yes"
-                    )
+                    let flag = flag.trim();
+                    flag == "1"
+                        || flag.eq_ignore_ascii_case("true")
+                        || flag.eq_ignore_ascii_case("yes")
+                })
+                && cell_ui_eui::with_author_registry(|registry| {
+                    registry
+                        .descriptor_ref(&node.tag)
+                        .is_some_and(|descriptor| {
+                            descriptor.properties.iter().any(|name| name == "password")
+                        })
                 })
         });
     let target = target.map(|node| UiBehaviorTarget::Widget { node });
@@ -540,20 +644,20 @@ pub fn library_binding_context(
     }
 }
 
-fn plot_event_parameters() -> Vec<EventParameterSpec> {
-    [
-        ("x_min", PinType::Number),
-        ("x_max", PinType::Number),
-        ("y_min", PinType::Number),
-        ("y_max", PinType::Number),
-        ("revision", PinType::Integer),
-        ("reason", PinType::Name),
-        ("interaction", PinType::Integer),
-    ]
-    .into_iter()
-    .map(|(name, data_type)| EventParameterSpec {
-        name: name.into(),
-        data_type,
-    })
-    .collect()
+const PLOT_EVENT_PARAMETERS: [(&str, PinType); 7] = [
+    ("x_min", PinType::Number),
+    ("x_max", PinType::Number),
+    ("y_min", PinType::Number),
+    ("y_max", PinType::Number),
+    ("revision", PinType::Integer),
+    ("reason", PinType::Name),
+    ("interaction", PinType::Integer),
+];
+pub(crate) fn max_event_schema_native() -> u64 {
+    (PLOT_EVENT_PARAMETERS.len().next_power_of_two() * size_of::<EventParameterSpec>()
+        + PLOT_EVENT_PARAMETERS
+            .iter()
+            .map(|(n, _)| n.len() + 64)
+            .sum::<usize>()
+        + 128) as u64
 }

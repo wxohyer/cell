@@ -35,15 +35,10 @@ impl cell_project::ProjectDomainPreparationBudget for Budget {
 fn bytes(text_token: &str) -> Vec<u8> {
     format!(r#"{{"nodes":[{{"content":{{"kind":"builtin","text":{text_token},"attributes":{{}}}},"children":[]}}],"stylesheet":""}}"#).into_bytes()
 }
-fn upper(
-    raw: &[u8],
-) -> (
-    cell_project::ProjectDomainWorkingStateOpenUpperBound,
-    Budget,
-) {
+fn scanner(raw: &[u8]) -> Budget {
     let mut budget = Budget::default();
-    let upper = working_open_upper(raw, &mut budget).unwrap().unwrap();
-    (upper, budget)
+    prepaid_source_shape(raw, &mut budget).unwrap();
+    budget
 }
 fn shape(raw: &[u8]) -> (u64, bool, u64, u64, u64) {
     let s = count_source_shape(raw).unwrap();
@@ -63,40 +58,31 @@ fn parses() -> u64 {
 }
 
 #[test]
-fn plain_and_escaped_large_ignored_text_keep_shape_and_native_fee_while_original_upper_formula_stays()
- {
+fn plain_and_escaped_large_ignored_text_keep_numeric_scanner_shape_and_native_fee() {
     let small = bytes(r#""small""#);
     let plain = bytes(&serde_json::to_string(&"x".repeat(65 * 1024)).unwrap());
     let escaped = bytes(&format!("\"{}\"", "\\u0078".repeat(65 * 1024)));
-    let (_, small_budget) = upper(&small);
+    let small_budget = scanner(&small);
     for raw in [&plain, &escaped] {
         assert_eq!(shape(raw), (1, true, 0, 0, 0));
-        let (actual, b) = upper(raw);
+        let b = scanner(raw);
         let n = raw.len() as u64;
-        let structural = (1 + 2) * (128u64 * 1024 + 128 * 1024);
-        let fixed = 16 * 128u64 * 1024;
-        assert_eq!(
-            (
-                actual.work_units,
-                actual.staged_bytes,
-                actual.resident_bytes
-            ),
-            (
-                64 * n + 32 * structural + fixed,
-                32 * n + 12 * structural + fixed,
-                24 * n + 8 * structural + fixed
-            )
-        );
         assert_eq!(b.calls[0].0, 8 * n + 256);
+        let cache = property_scope::opening_upper(1, n).unwrap();
+        let cache_fee = (cache.work_units, cache.staged_bytes, cache.resident_bytes);
+        assert_eq!(b.calls.last().copied(), Some(cache_fee));
         if PRECISE {
             assert_eq!(
                 resident(&b),
                 resident(&small_budget),
                 "ignore_str must not decode/copy even escaped text"
             );
-            assert_eq!(b.calls.len(), 2);
+            assert_eq!(b.calls.len(), 3);
         } else {
-            assert_eq!(b.calls, vec![(8 * n + 256, 4 * n + 256, 4 * n + 256)]);
+            assert_eq!(
+                b.calls,
+                vec![(8 * n + 256, 4 * n + 256, 4 * n + 256), cache_fee]
+            );
         }
     }
 }
@@ -122,7 +108,7 @@ fn inactive_literal_key_ignores_its_whole_nested_value_but_active_and_escaped_ke
         .replace("\"text\"", "\"te\\u0078t\"");
     assert_eq!(shape(&ordinary), shape(escaped.as_bytes()));
     if PRECISE {
-        assert!(resident(&upper(escaped.as_bytes()).1) > resident(&upper(&ordinary).1));
+        assert!(resident(&scanner(escaped.as_bytes())) > resident(&scanner(&ordinary)));
     }
     let active = br#"{"nodes":"a structurally wrong string"}"#;
     assert!(source_shape_allocation::scan(active).unwrap().string_bytes > 20);
@@ -132,7 +118,7 @@ fn inactive_literal_key_ignores_its_whole_nested_value_but_active_and_escaped_ke
 #[test]
 fn owned_long_keys_kind_and_escaped_string_scratch_are_charged_before_some_or_none() {
     let baseline = bytes(r#""""#);
-    let (_, plain) = upper(&baseline);
+    let plain = scanner(&baseline);
     for escaped in [false, true] {
         let key = if escaped {
             "\\u006b".repeat(1024)
@@ -143,7 +129,7 @@ fn owned_long_keys_kind_and_escaped_string_scratch_are_charged_before_some_or_no
             r#"{{"nodes":[{{"content":{{"kind":"bu\u0069ltin","attributes":{{"{key}":"ignored"}}}},"children":[]}}],"stylesheet":""}}"#
         );
         assert_eq!(shape(raw.as_bytes()), (1, true, 0, 0, 0));
-        let (_, b) = upper(raw.as_bytes());
+        let b = scanner(raw.as_bytes());
         if PRECISE {
             assert!(resident(&b) > resident(&plain) + 1024);
         }
@@ -154,9 +140,9 @@ fn owned_long_keys_kind_and_escaped_string_scratch_are_charged_before_some_or_no
     );
     let mut budget = Budget::default();
     assert!(
-        working_open_upper(raw.as_bytes(), &mut budget)
+        !prepaid_source_shape(raw.as_bytes(), &mut budget)
             .unwrap()
-            .is_none()
+            .builtin_profile
     );
     assert_eq!(shape(raw.as_bytes()), (1, false, 0, 0, 0));
     assert!(
@@ -317,6 +303,23 @@ fn every_funding_axis_and_cancellation_fail_before_serde_and_overflow_never_wrap
         );
         assert_eq!(parses(), before);
     }
+    let mut cache_cancel = Budget {
+        cancel_at: Some(phases + 1),
+        ..Default::default()
+    };
+    let before_cache = parses();
+    assert_eq!(
+        working_open_upper(&raw, &mut cache_cancel)
+            .unwrap_err()
+            .code,
+        ProjectErrorCode::Cancelled
+    );
+    assert_eq!(
+        parses(),
+        before_cache + 1,
+        "numeric cache reserve follows the prepaid source-shape visitor"
+    );
+    assert_eq!(cache_cancel.calls.len(), phases + 1);
     if PRECISE {
         let mut budget = Budget {
             left: Some([

@@ -88,7 +88,7 @@ impl From<&UiLayoutNode> for ResourceNode {
     }
 }
 impl ResourceNode {
-    pub(super) fn into_node(self) -> UiLayoutNode {
+    pub(crate) fn into_node(self) -> UiLayoutNode {
         let (tag, text, attributes, resource_instance) = match self.content {
             NodeContent::Builtin {
                 tag,
@@ -251,6 +251,15 @@ impl LayoutDocument {
         registry: &WidgetFactoryRegistry,
         budget: LayoutBudget,
     ) -> Result<Self, LayoutError> {
+        let document = Self::decode_fields(bytes, budget)?;
+        document.validate_tree(registry, budget)?;
+        Ok(document)
+    }
+    pub(crate) fn decode_fields(bytes: &[u8], budget: LayoutBudget) -> Result<Self, LayoutError> {
+        crate::owning_working::record_work(|s| s.full_decodes += 1);
+        if bytes.len() > budget.max_bytes {
+            return Err(error("codec", "UI body exceeds opening budget"));
+        }
         let stored: ResourceDocument =
             serde_json::from_slice(bytes).map_err(|e| error("codec", e.to_string()))?;
         if stored.schema_id != UI_SCHEMA_ID
@@ -260,39 +269,9 @@ impl LayoutDocument {
             return Err(error("codec", "unsupported schema or node budget exceeded"));
         }
         let mut nodes = BTreeMap::new();
-        for n in stored.nodes {
-            let (tag, text, attributes, resource_instance) = match n.content {
-                NodeContent::Builtin {
-                    tag,
-                    text,
-                    attributes,
-                } => (tag, text, attributes, None),
-                NodeContent::ResourceInstance {
-                    instance,
-                    resource,
-                    properties,
-                } => (
-                    RESOURCE_INSTANCE_TAG.into(),
-                    String::new(),
-                    BTreeMap::new(),
-                    Some(UiResourceInstance {
-                        instance,
-                        resource,
-                        properties,
-                    }),
-                ),
-            };
-            let node = UiLayoutNode {
-                id: n.id,
-                name: n.name,
-                visible: n.visible,
-                children: n.children,
-                tag,
-                text,
-                attributes,
-                resource_instance,
-            };
-            if nodes.insert(n.id, node).is_some() {
+        for row in stored.nodes {
+            let node = row.into_node();
+            if nodes.insert(node.id, node).is_some() {
                 return Err(error("nodes", "duplicate persistent node identity"));
             }
         }
@@ -307,11 +286,10 @@ impl LayoutDocument {
             attachment: stored.attachment,
             public_slots: stored.public_slots,
         };
-        document.validate_tree(registry, budget)?;
         Ok(document)
     }
 
-    pub(super) fn validate_composition(
+    pub(crate) fn validate_composition(
         &self,
         registry: &WidgetFactoryRegistry,
     ) -> Result<(), LayoutError> {

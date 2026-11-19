@@ -180,6 +180,56 @@ fn document_view<'a, I>(
     })
 }
 
+/// Contribution of one member of the non-empty canonical nodes array. Each
+/// row includes its separator, including for the first row (which cancels out
+/// in a size delta since every valid UI retains its root).
+pub(crate) fn node_member_bytes(node: &UiLayoutNode) -> Result<usize, LayoutError> {
+    node_view_bytes(NodeView::from(node))
+}
+
+pub(crate) fn node_fields_bytes(node: &UiLayoutNode) -> Result<usize, LayoutError> {
+    let mut view = NodeView::from(node);
+    view.children = &[];
+    node_view_bytes(view)
+}
+fn node_view_bytes(view: NodeView<'_>) -> Result<usize, LayoutError> {
+    struct Count {
+        bytes: usize,
+        lines: usize,
+    }
+    impl io::Write for Count {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.bytes += data.len();
+            self.lines += data.iter().filter(|&&byte| byte == b'\n').count();
+            Ok(data.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut count = Count { bytes: 0, lines: 0 };
+    serde_json::to_writer_pretty(&mut count, &view).map_err(|e| codec_error(e.to_string()))?;
+    Ok(count.bytes + 4 * count.lines + 6)
+}
+
+/// Includes the complete key, indentation and following comma of the optional
+/// attachment field. The value is measured at its depth under the document.
+pub(crate) fn empty_slot_bytes() -> Result<u64, cell_project::ProjectCommandError> {
+    let slot =
+        blueprint_definition::BehaviorSlot::<UiBehaviorResource, UiBehaviorTarget>::default();
+    let bytes = serde_json::to_vec_pretty(&slot).map_err(crate::property_effect::invalid)?;
+    Ok((bytes.len() + 4 * bytes.iter().filter(|&&b| b == b'\n').count()) as u64)
+}
+pub(crate) fn attachment_member_bytes(a: &Attachment) -> Result<usize, LayoutError> {
+    let bytes = serde_json::to_vec_pretty(a).map_err(|e| codec_error(e.to_string()))?;
+    Ok(b"\n  \"attachment\": ".len()
+        + bytes.len()
+        + 2 * bytes.iter().filter(|&&b| b == b'\n').count()
+        + 1)
+}
+pub(crate) fn node_value(node: &UiLayoutNode) -> Result<serde_json::Value, LayoutError> {
+    serde_json::to_value(NodeView::from(node)).map_err(|e| codec_error(e.to_string()))
+}
 fn codec_error(reason: impl Into<String>) -> LayoutError {
     LayoutError {
         field: "codec".into(),
@@ -232,8 +282,38 @@ pub(crate) fn encode_nodes_with_definition_capacity<'a, I>(
 where
     I: Iterator<Item = &'a UiLayoutNode> + Clone,
 {
-    crate::owning_working::record_work(|s| s.full_encodes += 1);
     let view = document_view(document, nodes, attachment, definition)?;
+    encode_view(view, max_bytes, capacity)
+}
+
+pub(crate) fn encode_current_shell<'a, I>(
+    document: &'a LayoutDocument,
+    nodes: I,
+    attachment: Option<&'a Attachment>,
+    definition: Option<&'a BlueprintDefinition>,
+    stylesheet: &'a str,
+    plot_curves: &'a [cell_ui::plot::PlotCurveBinding],
+    max_bytes: usize,
+    capacity: Option<usize>,
+) -> Result<(Vec<u8>, usize), LayoutError>
+where
+    I: Iterator<Item = &'a UiLayoutNode> + Clone,
+{
+    let mut view = document_view(document, nodes, attachment, definition)?;
+    view.stylesheet = stylesheet;
+    view.plot_curves = plot_curves;
+    encode_view(view, max_bytes, capacity)
+}
+
+fn encode_view<'a, I>(
+    view: DocumentView<'a, I>,
+    max_bytes: usize,
+    capacity: Option<usize>,
+) -> Result<(Vec<u8>, usize), LayoutError>
+where
+    I: Iterator<Item = &'a UiLayoutNode> + Clone,
+{
+    crate::owning_working::record_work(|s| s.full_encodes += 1);
     if capacity.is_some_and(|capacity| capacity > max_bytes) {
         return Err(codec_error(
             "canonical capacity hint exceeds encoded byte budget",

@@ -146,16 +146,46 @@ fn property_batch_swaps_names_and_clears_overrides_with_complete_bidirectional_d
     assert!(!after.nodes[&nodes[0]].attributes.contains_key("font-size"));
     assert_eq!(after.nodes[&nodes[1]].attributes["font-size"], "24");
     assert!(!after.nodes[&nodes[1]].visible);
+    assert_eq!(after.nodes[&nodes[0]].text, "updated");
+    let before_json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let after_json: serde_json::Value = serde_json::from_slice(&result.bytes).unwrap();
+    let state = adapter.open_working_state(asset, &bytes).unwrap().unwrap();
+    let prepared = state.prepare_action(asset, 5, &action).unwrap().unwrap();
+    assert_eq!(
+        state.transition(&prepared.delta, false).unwrap().encode(),
+        result.bytes,
+        "formal typed candidate equals complete raw Full oracle"
+    );
     let before_snapshot = snapshot(asset, 5, &doc).unwrap();
     let after_snapshot = snapshot(asset, 6, &after).unwrap();
     assert_eq!(
         result.diff,
-        cell_semantics::diff_complete_snapshots(&before_snapshot, &after_snapshot).unwrap()
+        cell_semantics::diff_complete_snapshots(&before_snapshot, &after_snapshot).unwrap(),
+        "raw Full query-Diff contract remains complete"
     );
     assert_eq!(
         result.reverse_diff,
         cell_semantics::diff_complete_snapshots(&after_snapshot, &before_snapshot).unwrap()
     );
+    let mirror = crate::owning_working::authoring_effect::record_test_mirror::replay;
+    assert_eq!(
+        serde_json::to_vec(&mirror(before_json.clone(), &prepared.diff)).unwrap(),
+        serde_json::to_vec(&after_json).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_vec(&mirror(after_json, &prepared.reverse_diff)).unwrap(),
+        serde_json::to_vec(&before_json).unwrap()
+    );
+    // Rich queries remain complete independently of the mutation witness format.
+    let queried = snapshot(asset, 6, &after).unwrap();
+    for id in &nodes {
+        assert!(
+            queried
+                .nodes
+                .iter()
+                .any(|row| row.reference == widget_ref(asset, *id))
+        );
+    }
     assert_eq!(doc, adapter.decode_layout(&bytes).unwrap());
 }
 
@@ -336,5 +366,114 @@ fn property_batch_discovery_is_current_only_and_exposes_widget_affordance() {
             .operations
             .iter()
             .any(|op| op.action.operation.as_str() == "ui.properties_set")
+    );
+}
+
+#[test]
+fn current_property_header_is_strict_and_formal_retired_ui_histories_are_rejected() {
+    struct Environment([u64; 3]);
+    impl cell_project::ProjectDomainPreparationBudget for Environment {
+        fn reserve(&mut self, w: u64, s: u64, r: u64) -> Result<(), ProjectCommandError> {
+            let mut next = self.0;
+            for (i, v) in [w, s, r].into_iter().enumerate() {
+                next[i] = next[i].checked_sub(v).ok_or_else(|| {
+                    ProjectCommandError::new(
+                        ProjectErrorCode::BudgetExceeded,
+                        "current-history fixture environment",
+                    )
+                })?;
+            }
+            self.0 = next;
+            Ok(())
+        }
+    }
+    let (adapter, asset, doc, nodes) = fixture();
+    adapter
+        .prepare_environment(&mut Environment([256 << 20, 64 << 20, 64 << 20]))
+        .unwrap();
+    let bytes = adapter.encode_layout(&doc).unwrap();
+    let root = adapter.open_working_state(asset, &bytes).unwrap().unwrap();
+    let action = request(
+        asset,
+        vec![edit(nodes[0], "text", text_value("current history"))],
+    );
+    let prepared = root.prepare_action(asset, 5, &action).unwrap().unwrap();
+    assert_eq!(prepared.delta["schema_id"], "cell.ui.property_records");
+    assert_eq!(prepared.delta["schema_version"], 1);
+    adapter
+        .validate_persisted_delta(asset, root.schema(), &prepared.delta)
+        .unwrap();
+    for field in ["schema_id", "schema_version", "asset", "edits"] {
+        let mut missing = prepared.delta.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(
+            adapter
+                .validate_persisted_delta(asset, root.schema(), &missing)
+                .is_err(),
+            "missing {field}"
+        );
+        assert!(root.transition(&missing, false).is_err());
+    }
+    for version in [
+        serde_json::json!(0),
+        serde_json::json!(2),
+        serde_json::json!(true),
+        serde_json::json!(1.0),
+        serde_json::json!("1"),
+    ] {
+        let mut altered = prepared.delta.clone();
+        altered["schema_version"] = version;
+        assert!(
+            adapter
+                .validate_persisted_delta(asset, root.schema(), &altered)
+                .is_err()
+        );
+        assert!(root.transition(&altered, false).is_err());
+    }
+    let mut extra = prepared.delta.clone();
+    extra["unknown"] = serde_json::json!(true);
+    assert!(
+        adapter
+            .validate_persisted_delta(asset, root.schema(), &extra)
+            .is_err()
+    );
+    assert!(root.transition(&extra, false).is_err());
+    let mut old_property = prepared.delta.clone();
+    old_property["schema_id"] = serde_json::json!("cell.ui.property-effect.v1");
+    old_property
+        .as_object_mut()
+        .unwrap()
+        .remove("schema_version");
+    let delete = SemanticActionRequest {
+        request_id: cell_id::SystemIdGenerator.generate(),
+        target: widget_ref(asset, nodes[0]),
+        operation: name("ui.widget_delete"),
+        arguments: BTreeMap::new(),
+        expected_revision: Some(5),
+        dry_run: false,
+    };
+    let removed = adapter.apply_action(asset, &bytes, 5, &delete).unwrap();
+    let old_structure = serde_json::json!({"schema_id":"cell.ui.structure_effect","schema_version":1,"asset":asset,"request":delete,"before":String::from_utf8(bytes.clone()).unwrap(),"after":String::from_utf8(removed.bytes).unwrap()});
+    for retired in [old_property, old_structure] {
+        assert!(
+            adapter
+                .validate_persisted_delta(asset, root.schema(), &retired)
+                .is_err(),
+            "published old UI histories are intentionally retired, not alpha compatibility inputs"
+        );
+        assert!(root.transition(&retired, false).is_err());
+        assert!(root.transition(&retired, true).is_err());
+        assert_eq!(root.encode(), bytes);
+    }
+    // Full Image/read capability is retained independently of retired Full history.
+    assert_eq!(adapter.canonical_image_bytes(asset, &bytes).unwrap(), bytes);
+    assert!(!adapter.supports_full_action(&action));
+    assert_eq!(
+        adapter
+            .validate_full_action(asset, root.as_ref(), 5, &action)
+            .err()
+            .unwrap()
+            .code,
+        ProjectErrorCode::Unsupported
     );
 }

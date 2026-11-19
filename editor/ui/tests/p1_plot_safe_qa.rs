@@ -10,6 +10,24 @@ use cell_project::{
 use cell_semantics::{SemanticActionRequest, SemanticRef, SemanticValue};
 use std::{collections::BTreeMap, sync::Arc};
 use ui_editor::UiProjectAdapter;
+#[path = "../src/authoring_record_mirror_tests.rs"]
+mod record_mirror;
+struct EnvironmentBudget([u64; 3]);
+impl cell_project::ProjectDomainPreparationBudget for EnvironmentBudget {
+    fn reserve(&mut self, w: u64, s: u64, r: u64) -> Result<(), ProjectCommandError> {
+        let mut next = self.0;
+        for (i, n) in [w, s, r].into_iter().enumerate() {
+            next[i] = next[i].checked_sub(n).ok_or_else(|| {
+                ProjectCommandError::new(
+                    cell_project::ProjectErrorCode::BudgetExceeded,
+                    "Plot fixture immutable environment budget",
+                )
+            })?;
+        }
+        self.0 = next;
+        Ok(())
+    }
+}
 
 struct DefinitionOnly {
     id: DefinitionId,
@@ -149,6 +167,9 @@ fn real_plot_wrapped_scalar_matches_independent_definition_and_rejects_unsafe_hi
     );
     let source = std::fs::read(path).unwrap();
     let adapter = UiProjectAdapter::new();
+    adapter
+        .prepare_environment(&mut EnvironmentBudget([256 << 20, 64 << 20, 64 << 20]))
+        .unwrap();
     let mut doc = adapter.decode_layout(&source).unwrap();
     assert!(!doc.plot_curves.is_empty(), "must use the real Plot host");
     // Fixed literals are cold fixture additions; the original file stays read-only.
@@ -236,16 +257,22 @@ fn real_plot_wrapped_scalar_matches_independent_definition_and_rejects_unsafe_hi
     ];
     for (index, action) in actions.into_iter().enumerate() {
         eprintln!("plot_safe_case={index}");
+        let context = cell_project::ProjectDomainPrepareContext::new(
+            ids.generate(),
+            asset,
+            ids.generate(),
+            cell_project::ProjectEditCursor {
+                session: ids.generate(),
+                seq: 0,
+            },
+        );
         let mut actual = None;
         hot_zero(|| {
             let prepared = body
-                .prepare_action(asset, 0, &action)
+                .prepare_action_with_context(asset, 0, &action, Some(&context))
                 .unwrap()
-                .expect("safe scalar wrapper");
-            assert_eq!(
-                prepared.delta["schema_id"],
-                ui_editor::owning_working::PLOT_SAFE_BLUEPRINT_EFFECT_SCHEMA
-            );
+                .expect("current typed scalar authoring plan");
+            assert_eq!(prepared.delta["schema_id"], "cell.ui.authoring_effect");
             let next = body.transition(&prepared.delta, false).unwrap();
             let inverse = next.transition(&prepared.delta, true).unwrap();
             let redo = inverse.transition(&prepared.delta, false).unwrap();
@@ -255,18 +282,10 @@ fn real_plot_wrapped_scalar_matches_independent_definition_and_rejects_unsafe_hi
         // This reducer has the complete same Definition, no UI owning wrapper,
         // no Plot-specific applicability or wrapper parsing code.
         let oracle_edit = oracle.prepare_action(asset, 0, &action).unwrap().unwrap();
-        assert_eq!(prepared.delta["blueprint_delta"], oracle_edit.delta);
+        let inner = &prepared.delta["plan"]["edit"]["delta"];
         assert!(
-            prepared.diff == oracle_edit.diff,
-            "Plot sparse forward Diff must match independent definition reducer: actual={}, oracle={}",
-            prepared.diff.changes.len(),
-            oracle_edit.diff.changes.len()
-        );
-        assert!(
-            prepared.reverse_diff == oracle_edit.reverse_diff,
-            "Plot sparse reverse Diff must match independent definition reducer: actual={}, oracle={}",
-            prepared.reverse_diff.changes.len(),
-            oracle_edit.reverse_diff.changes.len()
+            !inner.is_null(),
+            "current typed behavior plan carries its owning Definition record"
         );
         let oracle_next = oracle.transition(&oracle_edit.delta, false).unwrap();
         let updated: BlueprintDefinition = serde_json::from_slice(&oracle_next.encode()).unwrap();
@@ -283,6 +302,17 @@ fn real_plot_wrapped_scalar_matches_independent_definition_and_rejects_unsafe_hi
             expected,
             "complete canonical host preserves Slots, Plot and attachment identity"
         );
+        let old_json: serde_json::Value = serde_json::from_slice(&initial).unwrap();
+        let new_json: serde_json::Value = serde_json::from_slice(&expected).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&record_mirror::replay(old_json.clone(), &prepared.diff)).unwrap(),
+            serde_json::to_vec(&new_json).unwrap(),
+            "complete new canonical Diff independently reconstructs every host field"
+        );
+        assert_eq!(
+            serde_json::to_vec(&record_mirror::replay(new_json, &prepared.reverse_diff)).unwrap(),
+            serde_json::to_vec(&old_json).unwrap()
+        );
         assert_eq!(redo.encode(), expected);
         assert_eq!(inverse.encode(), initial);
         assert_eq!(
@@ -293,11 +323,10 @@ fn real_plot_wrapped_scalar_matches_independent_definition_and_rejects_unsafe_hi
             definition_bytes
         );
         assert!(
-            body.transition(&prepared.delta["blueprint_delta"], false)
-                .is_err(),
-            "raw non-move delta must not bypass the explicit Plot scalar wrapper"
+            body.transition(inner, false).is_err(),
+            "bare old sparse delta must not bypass the current authoring plan"
         );
-        for key in ["schema_id", "asset", "target"] {
+        for key in ["schema_id", "schema_version", "asset", "birth"] {
             let mut forged = prepared.delta.clone();
             forged[key] = serde_json::Value::Null;
             assert!(
@@ -320,18 +349,25 @@ fn real_plot_wrapped_scalar_matches_independent_definition_and_rejects_unsafe_hi
             float,
         );
         let mut wrong_scope = prepared.delta.clone();
-        wrong_scope["target"] = serde_json::to_value(&foreign_target).unwrap();
-        wrong_scope["blueprint_delta"]["target"] = serde_json::to_value(&foreign_target).unwrap();
+        wrong_scope["request"]["target"] = serde_json::to_value(&foreign_target).unwrap();
         assert!(
             body.transition(&wrong_scope, false).is_err(),
             "paired but foreign graph scope must fail"
         );
         let mut wrong_inner = prepared.delta.clone();
-        wrong_inner["blueprint_delta"]["target"] = serde_json::Value::Null;
+        wrong_inner["plan"]["edit"]["delta"] = serde_json::Value::Null;
         assert!(
             body.transition(&wrong_inner, false).is_err(),
             "inner/outer scope must pair"
         );
+        let retired = serde_json::json!({"schema_id":"cell.ui.plot-safe-blueprint-effect.v1","asset":asset,"target":action.target,"blueprint_delta":inner});
+        assert!(
+            adapter
+                .validate_persisted_delta(asset, body.schema(), &retired)
+                .is_err(),
+            "the formally published old UI history family is now explicitly retired, with no fallback"
+        );
+        assert!(body.transition(&retired, false).is_err());
         if index == 3 {
             assert!(
                 expected != initial,
@@ -341,7 +377,10 @@ fn real_plot_wrapped_scalar_matches_independent_definition_and_rejects_unsafe_hi
                 !body.is_noop_action(asset, 0, &action, &prepared).unwrap(),
                 "semantic numeric equality is not byte no-op proof"
             );
-            let same = next.prepare_action(asset, 0, &action).unwrap().unwrap();
+            let same = next
+                .prepare_action_with_context(asset, 0, &action, Some(&context))
+                .unwrap()
+                .unwrap();
             assert!(
                 next.is_noop_action(asset, 0, &action, &same).unwrap(),
                 "exact +0 is a proven no-op"
@@ -360,9 +399,52 @@ fn real_plot_wrapped_scalar_matches_independent_definition_and_rejects_unsafe_hi
         "blueprint.enabled",
         SemanticValue::Bool(false),
     );
+    let enabled_context = cell_project::ProjectDomainPrepareContext::new(
+        ids.generate(),
+        asset,
+        ids.generate(),
+        cell_project::ProjectEditCursor {
+            session: ids.generate(),
+            seq: 0,
+        },
+    );
+    let mut enabled_result = None;
+    hot_zero(|| {
+        let prepared = body
+            .prepare_action_with_context(asset, 0, &enabled, Some(&enabled_context))
+            .unwrap()
+            .expect("current ordinary Enabled leaf has a typed plan, never retired Full history");
+        assert_eq!(prepared.delta["schema_id"], "cell.ui.authoring_effect");
+        let next = body.transition(&prepared.delta, false).unwrap();
+        let back = next.transition(&prepared.delta, true).unwrap();
+        enabled_result = Some((prepared, next, back));
+    });
+    let (prepared, next, back) = enabled_result.unwrap();
+    assert_eq!(back.encode(), initial);
+    let after: serde_json::Value = serde_json::from_slice(&next.encode()).unwrap();
+    let before: serde_json::Value = serde_json::from_slice(&initial).unwrap();
+    assert_eq!(
+        serde_json::to_vec(&record_mirror::replay(before.clone(), &prepared.diff)).unwrap(),
+        serde_json::to_vec(&after).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_vec(&record_mirror::replay(after, &prepared.reverse_diff)).unwrap(),
+        serde_json::to_vec(&before).unwrap()
+    );
+    let doc = adapter.decode_layout(&next.encode()).unwrap();
     assert!(
-        body.prepare_action(asset, 0, &enabled).unwrap().is_none(),
-        "Plot sensitive Enabled must use the full owning fallback"
+        !doc.attachment
+            .as_ref()
+            .unwrap()
+            .inline_definition()
+            .unwrap()
+            .graph(graph)
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|n| n.id == float)
+            .unwrap()
+            .enabled
     );
     let foreign = request(
         ids.generate(),
@@ -370,7 +452,10 @@ fn real_plot_wrapped_scalar_matches_independent_definition_and_rejects_unsafe_hi
         "blueprint.title",
         SemanticValue::Text("wrong owner".into()),
     );
-    assert!(body.prepare_action(ids.generate(), 0, &foreign).is_err());
+    assert!(
+        body.prepare_action_with_context(ids.generate(), 0, &foreign, Some(&enabled_context))
+            .is_err()
+    );
     assert_eq!(
         body.encode(),
         initial,

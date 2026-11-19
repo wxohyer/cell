@@ -130,6 +130,20 @@ fn name(value: &str) -> SemanticName {
 }
 
 impl UiAuthorCommandPlan {
+    pub fn plot_curve_create(
+        asset: AssetId,
+        curve: cell_ui::plot::PendingPlotCurve,
+    ) -> Result<Self, UiAuthorPlanError> {
+        let value = crate::UiProjectAdapter::plot_creation_value(&curve).map_err(|e| {
+            UiAuthorPlanError::new(ProjectSessionErrorCode::InvalidRequest, e.to_string())
+        })?;
+        Ok(Self {
+            asset,
+            target: curve.target,
+            operation: "ui.plot_curve_create",
+            arguments: BTreeMap::from([(name("ui.curve"), value)]),
+        })
+    }
     pub fn plot_curve_set(
         asset: AssetId,
         curve: cell_ui::plot::PlotCurveBinding,

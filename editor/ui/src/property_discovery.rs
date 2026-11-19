@@ -381,27 +381,107 @@ fn progress_contract(key: &str, value: &mut Value) {
         _ => {}
     }
 }
+/// The property and style lists are the actual product registration. Duplicate
+/// entries are visited in the same order as the map producer, so both of their
+/// constructions are charged even though the last one wins.
+fn visit_allowed_fields(
+    registry: &WidgetFactoryRegistry,
+    tag: &str,
+    mut visit: impl FnMut(&str, bool),
+) {
+    let Some(descriptor) = registry.descriptor_ref(tag) else {
+        return;
+    };
+    let properties = descriptor.properties.iter().map(|k| (k.as_str(), false));
+    let styles = registry
+        .supported_style_field_names(tag)
+        .into_iter()
+        .flatten()
+        .map(|k| (k, true));
+    for (key, style) in properties.chain(styles) {
+        if !bypass_attribute_for(tag, key)
+            && key != "bind"
+            && !key.starts_with("bind-")
+            && (!key.starts_with("on-") || key == "on-color")
+            && key != "command"
+        {
+            visit(key, style);
+        }
+    }
+}
+
+pub(crate) fn allowed_projection_upper(
+    registry: &WidgetFactoryRegistry,
+    tag: &str,
+) -> Result<
+    (cell_project::ProjectDomainTypedActionUpperBound, u64),
+    cell_project::ProjectCommandError,
+> {
+    use cell_semantics::SemanticValue;
+    let overflow = || {
+        cell_project::ProjectCommandError::new(
+            cell_project::ProjectErrorCode::BudgetExceeded,
+            "UI property discovery shape overflow",
+        )
+    };
+    // contract/progress_contract/border_beam_contract emit at most 20 keys
+    // per registered field, including up to six enum choices. The longest
+    // fixed syntax literal is under 256 bytes. The entire fixed leaf text
+    // (names, explanation, examples, choices, units) fits in 1536 bytes.
+    const FIELD_KEYS: u64 = 20;
+    let map_node =
+        (11 * (size_of::<String>() + size_of::<Value>()) + 12 * size_of::<usize>() + 128) as u64;
+    let json = 6 * map_node + (FIELD_KEYS + 8) * (size_of::<Value>() as u64 + 64) + 1536;
+    // json_semantic consumes String values. Each object becomes a list of
+    // two-element lists. Include collection growth plus the allowed array.
+    let semantic =
+        (6 * FIELD_KEYS + 4 * 8) * size_of::<SemanticValue>() as u64 + (FIELD_KEYS + 8) * 64 + 1536;
+    // The fixed envelope includes the author_fields/layout/reserved maps.
+    // Four equivalent field-sized groups cover their separate small roots,
+    // every map member and both the resource-instance and ordinary variants.
+    let mut units = 4u64;
+    let mut names = tag.len() as u64;
+    if tag != crate::resource_instance::RESOURCE_INSTANCE_TAG {
+        visit_allowed_fields(registry, tag, |key, _| {
+            units = units.saturating_add(1);
+            names = names.saturating_add(key.len() as u64);
+        });
+    }
+    // Construction of each ordered contract, the final json! conversion,
+    // the ordered-field map and the by-value semantic conversion are separate.
+    let price = |per: u64, copies: u64| {
+        units
+            .checked_mul(per)
+            .and_then(|v| names.checked_mul(copies).and_then(|n| v.checked_add(n)))
+            .ok_or_else(overflow)
+    };
+    let staged_bytes = price(3 * json + semantic + map_node, 8)?;
+    // During the final json! call the field table and its new Value coexist;
+    // conversion then holds the undrained Value and growing semantic lists.
+    let resident_bytes = price((2 * json + map_node).max(json + semantic), 4)?;
+    let returned = price(semantic, 2)?;
+    let work_units = staged_bytes.checked_mul(2).ok_or_else(overflow)?;
+    Ok((
+        cell_project::ProjectDomainTypedActionUpperBound {
+            work_units,
+            staged_bytes,
+            resident_bytes,
+        },
+        returned,
+    ))
+}
 pub fn allowed_properties(registry: &WidgetFactoryRegistry, tag: &str) -> Value {
     if tag == crate::resource_instance::RESOURCE_INSTANCE_TAG {
         return json!({"role":tag,"schema":"cell.ui.author-properties.v1","supported":true,"author_fields":[{"field":"name","wire_type":"Text","operation":"ui.property_set"},{"field":"visible","wire_type":"Bool","operation":"ui.property_set"}],"attributes":[],"source_readonly":true,"constructor_operation":"ui.constructor_property_set","source_operation":"ui.resource_instance_rebind","slot_content_operation":"ui.slot_content_attach","reserved_arbitrary_style":"Unsupported"});
     }
-    let Some(descriptor) = registry.descriptor(tag) else {
+    if registry.descriptor_ref(tag).is_none() {
         return json!({"role":tag,"supported":false});
-    };
-    let styles = registry.supported_style_fields(tag).unwrap_or_default();
-    let mut fields = std::collections::BTreeMap::new();
-    for key in descriptor.properties.iter().chain(styles.iter()) {
-        if bypass_attribute_for(tag, key)
-            || key == "bind"
-            || key.starts_with("bind-")
-            || (key.starts_with("on-") && key != "on-color")
-            || key == "command"
-        {
-            continue;
-        }
-        fields.insert(key.clone(), contract(tag, key, styles.contains(key)));
     }
-    let result = json!({"role":tag,"schema":"cell.ui.author-properties.v1","supported":true,"author_fields":[{"field":"name","wire_type":"Text"},{"field":"text","wire_type":"Text"},{"field":"visible","wire_type":"Bool"}],"attributes":fields.into_values().collect::<Vec<_>>(),"layout":{"operation":"ui.layout_set","field":"ui.slot","wire_type":"Object","discovery":"ui.slot + typed Slot contracts; x/y/width/height/margin are not arbitrary attributes"},"reserved":{"attribute.style":"Unsupported: use discovered attribute.<key> for individual styles; arbitrary inline CSS is not an author property","attribute.id":"Use typed name; persistent node identity is immutable","stylesheet":"No property_set stylesheet operation is published; ui.stylesheet is a read-only source projection"}});
+    let mut fields = std::collections::BTreeMap::new();
+    visit_allowed_fields(registry, tag, |key, style| {
+        fields.insert(key.to_owned(), contract(tag, key, style));
+    });
+    let result = json!({"role":tag,"schema":"cell.ui.author-properties.v1","supported":true,"author_fields":[{"field":"name","wire_type":"Text"},{"field":"text","wire_type":"Text"},{"field":"visible","wire_type":"Bool"}],"attributes":fields.into_values().collect::<Vec<_>>(),"layout":{"operation":"ui.layout_set","field":"ui.slot","wire_type":"Object","discovery":"ui.slot + typed Slot contracts; x/y/width/height/margin are not arbitrary attributes"},"reserved":{"attribute.style":"Unsupported: use discovered attribute.<key> for individual styles; arbitrary inline CSS is not an author property","attribute.id":"Use typed name; persistent node identity is immutable","stylesheet":"Use ui.stylesheet_set on the current root for local CSS; ui.stylesheet is a read-only source projection"}});
     #[cfg(feature = "math-formula")]
     let result = {
         let mut result = result;

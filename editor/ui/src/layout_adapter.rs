@@ -34,14 +34,17 @@ impl<'raw> FullyValidatedOpening<'raw> {
         owner: AssetId,
         raw: &'raw [u8],
     ) -> Result<Self, ProjectCommandError> {
-        let registry = cell_ui_eui::author_registry();
         let budget = LayoutBudget::default();
-        let document = decode_layout_with_registry(raw, &registry, budget)?;
-        let references = super::resource_relations::references(&document);
-        let rules = super::retained_open_proof::current_rules(adapter).filter(|rules| {
-            rules.budget() == budget
-                && super::retained_open_proof::eligible(&document, &registry, &references)
-        });
+        let document = LayoutDocument::decode_fields(raw, budget).map_err(adapter_error)?;
+        let (references, rules) = with_document_registry(&document, |registry, local| {
+            validate_current_document(&document, registry, budget, local)?;
+            let references = super::resource_relations::references(&document);
+            let rules = super::retained_open_proof::current_rules(adapter).filter(|rules| {
+                rules.budget() == budget
+                    && super::retained_open_proof::eligible(&document, registry, &references)
+            });
+            Ok::<_, ProjectCommandError>((references, rules))
+        })?;
         Ok(Self {
             owner,
             raw,
@@ -50,6 +53,10 @@ impl<'raw> FullyValidatedOpening<'raw> {
             rules,
             budget,
         })
+    }
+    pub(super) fn canonical_bytes(&self) -> Result<Vec<u8>, ProjectCommandError> {
+        crate::author_codec::encode_document(&self.document, self.budget.max_bytes)
+            .map_err(adapter_error)
     }
     pub(crate) fn into_parts(
         self,
@@ -72,15 +79,113 @@ impl<'raw> FullyValidatedOpening<'raw> {
     }
 }
 
-fn decode_layout_with_registry(
-    bytes: &[u8],
+/// Borrow the prepared author catalog for closed local validation. Only a
+/// complete registry can run opaque factories. Direct callers that have not
+/// prepared a catalog construct the product recipe once for this operation.
+fn with_document_registry<T>(
+    document: &LayoutDocument,
+    visit: impl FnOnce(&WidgetFactoryRegistry, bool) -> T,
+) -> T {
+    let local = |registry: &WidgetFactoryRegistry| {
+        document.nodes.values().all(|node| {
+            registry
+                .authoring_contract(cell_ui_eui::lowering::render_tag(node))
+                .is_some_and(|contract| contract.local)
+        })
+    };
+    if !cell_ui_eui::authoring_catalog_ready() {
+        let registry = cell_ui_eui::author_registry();
+        return visit(&registry, local(&registry));
+    }
+    cell_ui_eui::with_author_registry(|catalog| {
+        if local(catalog) {
+            visit(catalog, true)
+        } else {
+            visit(&cell_ui_eui::author_registry(), false)
+        }
+    })
+}
+
+fn validate_current_document(
+    document: &LayoutDocument,
     registry: &WidgetFactoryRegistry,
     budget: LayoutBudget,
-) -> Result<LayoutDocument, ProjectCommandError> {
-    let document = LayoutDocument::decode(bytes, registry, budget).map_err(adapter_error)?;
-    validate_build(&document, registry)?;
-    Ok(document)
+    local: bool,
+) -> Result<(), ProjectCommandError> {
+    if document.schema_id != crate::layout_document::UI_SCHEMA_ID
+        || document.schema_version != crate::layout_document::LAYOUT_DOCUMENT_SCHEMA_VERSION
+    {
+        return Err(invalid("unsupported UI schema"));
+    }
+    // On the closed local registration path, global validation is followed
+    // by the same complete set of head and edge checks used by transitions.
+    if local {
+        #[cfg(test)]
+        AUTHOR_BUILD_PASSES.with(|v| v.set(v.get() + 1));
+        cell_ui::runtime::validate_structure(
+            document.root,
+            &document.nodes,
+            &document.title,
+            &document.stylesheet,
+            budget,
+        )
+        .map_err(adapter_error)?;
+        document
+            .validate_composition(&registry)
+            .map_err(adapter_error)?;
+        document.validate_attachment().map_err(adapter_error)?;
+        let index = document.build_index().map_err(adapter_error)?;
+        let mut parts = vec![document.root];
+        while let Some(root) = parts.pop() {
+            let mut elements = 0;
+            let mut stack = vec![(root, 0usize)];
+            while let Some((id, depth)) = stack.pop() {
+                let node = document
+                    .node(id)
+                    .ok_or_else(|| invalid("missing UI node"))?;
+                let depth = depth + usize::from(!node.visible);
+                elements += 1 + usize::from(!node.visible);
+                if elements > budget.max_nodes || depth > budget.max_depth {
+                    return Err(invalid("lowered UI part exceeds node or depth limit"));
+                }
+                if node.resource_instance.is_some() {
+                    parts.extend(node.children.iter().map(|l| l.child));
+                } else {
+                    for link in &node.children {
+                        let dock = usize::from(matches!(link.slot, StoredSlot::Dock { .. }));
+                        elements += dock;
+                        stack.push((link.child, depth + 1 + dock));
+                    }
+                }
+            }
+        }
+        let styles = eui::StyleSheet::parse(&document.stylesheet).map_err(adapter_error)?;
+        for n in document.nodes.values() {
+            if !cell_ui_eui::lowering::validate_local_authoring(
+                n,
+                index
+                    .parent_of(n.id)
+                    .and_then(|parent| document.node(parent))
+                    .filter(|p| p.resource_instance.is_none())
+                    .and_then(|_| index.layout(n.id).copied()),
+                &styles,
+                &registry,
+                |id| document.node(id),
+            )
+            .map_err(adapter_error)?
+            {
+                return Err(invalid("opening registration local validation changed"));
+            }
+        }
+    } else {
+        document
+            .validate_tree(&registry, budget)
+            .map_err(adapter_error)?;
+        validate_build(document, registry)?;
+    }
+    Ok(())
 }
+
 #[path = "resource_actions.rs"]
 mod resource_actions;
 use resource_actions::apply_resource_request;
@@ -202,6 +307,16 @@ impl UiProjectAdapter {
         curve.validate_values().map_err(invalid)?;
         typed_semantic(serde_json::to_value(curve).map_err(adapter_error)?)
     }
+    pub(crate) fn plot_creation_value(
+        curve: &cell_ui::plot::PendingPlotCurve,
+    ) -> Result<SemanticValue, ProjectCommandError> {
+        curve.validate_values().map_err(invalid)?;
+        let mut body = serde_json::to_value(curve).map_err(adapter_error)?;
+        body.as_object_mut()
+            .expect("typed Plot record")
+            .remove("id");
+        typed_semantic(body)
+    }
     pub fn widget_reference(asset: AssetId, node: crate::UiNodeId) -> SemanticRef {
         widget_ref(asset, node)
     }
@@ -237,15 +352,19 @@ impl UiProjectAdapter {
         self.encode_layout(&document)
     }
     pub fn decode_layout(&self, bytes: &[u8]) -> Result<LayoutDocument, ProjectCommandError> {
-        let registry = cell_ui_eui::author_registry();
-        decode_layout_with_registry(bytes, &registry, LayoutBudget::default())
+        let budget = LayoutBudget::default();
+        let document = LayoutDocument::decode_fields(bytes, budget).map_err(adapter_error)?;
+        with_document_registry(&document, |registry, local| {
+            validate_current_document(&document, registry, budget, local)
+        })?;
+        Ok(document)
     }
     pub fn encode_layout(&self, document: &LayoutDocument) -> Result<Vec<u8>, ProjectCommandError> {
-        let registry = cell_ui_eui::author_registry();
-        validate_build(document, &registry)?;
-        document
-            .encode(&registry, LayoutBudget::default())
-            .map_err(adapter_error)
+        let budget = LayoutBudget::default();
+        with_document_registry(document, |registry, local| {
+            validate_current_document(document, registry, budget, local)
+        })?;
+        crate::author_codec::encode_document(document, budget.max_bytes).map_err(adapter_error)
     }
 }
 
@@ -337,194 +456,48 @@ pub(super) fn snapshot(
     revision: u64,
     document: &LayoutDocument,
 ) -> Result<SemanticSnapshot, ProjectCommandError> {
-    let registry = cell_ui_eui::author_registry();
+    snapshot_in(asset, revision, document, true, document)
+}
+/// Immutable UI property cache only. Wide host declarations are read via their
+/// owning Blueprint projection, never copied merely to discard their rows.
+#[cfg(test)]
+pub(super) fn cached_widget_snapshot(
+    asset: AssetId,
+    revision: u64,
+    document: &LayoutDocument,
+) -> Result<SemanticSnapshot, ProjectCommandError> {
+    snapshot_in(asset, revision, document, false, document)
+}
+pub(super) fn snapshot_in(
+    asset: AssetId,
+    revision: u64,
+    document: &LayoutDocument,
+    include_behavior: bool,
+    behavior_nodes: &dyn crate::behavior::UiBehaviorNodes,
+) -> Result<SemanticSnapshot, ProjectCommandError> {
     let index = document.build_index().map_err(adapter_error)?;
     let mut snapshot = SemanticSnapshot::new(name("cell.ui"), revision);
-    for node in document.nodes.values() {
-        let reference = widget_ref(asset, node.id);
-        let mut properties = BTreeMap::from([
-            property("ui.name", SemanticValue::Text(node.name.clone())),
-            property("ui.text", SemanticValue::Text(node.text.clone())),
-            property("ui.tag", SemanticValue::Text(node.tag.clone())),
-            property("ui.visible", SemanticValue::Bool(node.visible)),
-            readonly_property(
-                "ui.allowed_properties",
-                json_semantic(crate::property_discovery::allowed_properties(
-                    &registry, &node.tag,
-                ))?,
-            ),
-            readonly_property(
-                "ui.behavior_events",
-                crate::behavior::event_capabilities(document, Some(node.id)),
-            ),
-            property(
-                "ui.attributes",
-                json_semantic(serde_json::to_value(&node.attributes).map_err(adapter_error)?)?,
-            ),
-            property(
-                "ui.children",
-                SemanticValue::List(
-                    node.children
-                        .iter()
-                        .map(|link| {
-                            SemanticValue::Reference(Box::new(widget_ref(asset, link.child)))
-                        })
-                        .collect(),
-                ),
-            ),
-            // Complete ordered edges include every Slot field, including explicit defaults.
-            property(
-                "ui.child_links",
-                json_semantic(serde_json::to_value(&node.children).map_err(adapter_error)?)?,
-            ),
-            // 直接序列化真实父边。语义 Number 的相等比较会合并 ±0，
-            // 此精确文本见证保留所有 f32 位对应的规范字节及显式 Slot 字段。
-            readonly_property(
-                "ui.child_links_canonical",
-                SemanticValue::Text(serde_json::to_string(&node.children).map_err(adapter_error)?),
-            ),
-        ]);
-        if let Some(instance) = &node.resource_instance {
-            properties.insert(
-                name("ui.resource_instance"),
-                readonly_property(
-                    "ui.resource_instance",
-                    json_semantic(serde_json::to_value(instance).map_err(adapter_error)?)?,
-                )
-                .1,
-            );
+    cell_ui_eui::with_author_registry(|registry| {
+        for node in document.nodes.values() {
+            snapshot.nodes.push(widget_row(
+                asset,
+                document,
+                node,
+                &document.stylesheet,
+                &document.plot_curves,
+                index.parent_of(node.id).and_then(|id| document.node(id)),
+                index.layout(node.id),
+                include_behavior,
+                registry,
+            )?);
         }
-        if node.id == document.root {
-            properties.extend([
-                property(
-                    "ui.plot_curves",
-                    json_semantic(
-                        serde_json::to_value(&document.plot_curves).map_err(adapter_error)?,
-                    )?,
-                ),
-                property(
-                    "ui.public_slots",
-                    json_semantic(
-                        serde_json::to_value(&document.public_slots).map_err(adapter_error)?,
-                    )?,
-                ),
-                property(
-                    "ui.attachment",
-                    json_semantic(
-                        serde_json::to_value(&document.attachment).map_err(adapter_error)?,
-                    )?,
-                ),
-            ]);
-            properties.extend([
-                readonly_property(
-                    "ui.behavior_owner_events",
-                    crate::behavior::event_capabilities(document, None),
-                ),
-                property(
-                    "ui.document_title",
-                    SemanticValue::Text(document.title.clone()),
-                ),
-                readonly_property(
-                    "ui.stylesheet",
-                    SemanticValue::Text(document.stylesheet.clone()),
-                ),
-                property(
-                    "ui.schema_version",
-                    SemanticValue::Integer(document.schema_version.into()),
-                ),
-            ]);
-        }
-        if let Some(slot) = index.layout(node.id) {
-            properties.insert(
-                name("ui.slot"),
-                property("ui.slot", UiProjectAdapter::slot_value(slot)?).1,
-            );
-        }
-        let relations = index
-            .parent_of(node.id)
-            .map(|parent| SemanticRelation {
-                kind: name("semantic.contained_by"),
-                source: reference.clone(),
-                target: widget_ref(asset, parent),
-                label: None,
-            })
-            .into_iter()
-            .collect();
-        let affordances = crate::discovery::schema()
-            .operations
-            .into_iter()
-            .filter(|op| match op.action.operation.as_str() {
-                "ui.widget_delete"
-                | "ui.widget_clone"
-                | "ui.widget_duplicate"
-                | "ui.widget_reorder"
-                | "ui.widget_reparent"
-                | "ui.layout_set" => node.id != document.root,
-                "ui.widget_create" | "ui.widget_paste" => {
-                    document.default_slot(node.id, &registry).is_ok()
-                }
-                "ui.widget_replace_content" => {
-                    matches!(
-                        registry.descriptor(&node.tag).map(|d| d.child_policy),
-                        Some(
-                            eui::WidgetChildPolicy::Single | eui::WidgetChildPolicy::OptionalSingle
-                        )
-                    ) && registry.layout_descriptor(&node.tag).map(|d| d.child_slot)
-                        == Some(eui::declarative::SlotParentKind::None)
-                }
-                "ui.resource_instance_create" => {
-                    node.resource_instance.is_none()
-                        && document.default_slot(node.id, &registry).is_ok()
-                }
-                "ui.resource_instance_rebind"
-                | "ui.constructor_property_set"
-                | "ui.slot_content_attach" => node.resource_instance.is_some(),
-                "ui.public_slot_declare" => {
-                    node.resource_instance.is_none()
-                        && registry.descriptor(&node.tag).is_some_and(|d| {
-                            matches!(
-                                d.child_policy,
-                                eui::WidgetChildPolicy::Single
-                                    | eui::WidgetChildPolicy::Multiple
-                                    | eui::WidgetChildPolicy::KeyedMultiple
-                            )
-                        })
-                }
-                "ui.public_slot_remove" => {
-                    node.id == document.root && !document.public_slots.is_empty()
-                }
-                "ui.slot_content_detach" => index
-                    .parent_of(node.id)
-                    .is_some_and(|id| document.nodes[&id].resource_instance.is_some()),
-                "ui.binding_set" => node.resource_instance.is_none(),
-                _ => true,
-            })
-            .map(|op| op.action)
-            .collect();
-        snapshot.nodes.push(SemanticNode {
-            reference,
-            kind: name("ui.widget.layout"),
-            label: node.name.clone(),
-            description: Some(node.tag.clone()),
-            state: SemanticState {
-                enabled: node.visible,
-                ..Default::default()
-            },
-            properties,
-            relations,
-            affordances,
-            origin: Some(SemanticOrigin {
-                source_kind: name("ui.editor_widget"),
-                document: Some(asset.into_raw()),
-                path: Some(format!("ui/widget/{}", node.id)),
-                span: None,
-            }),
-        });
-    }
-    if document
-        .attachment
-        .as_ref()
-        .is_none_or(|a| a.inline_definition().is_some())
+        Ok::<(), ProjectCommandError>(())
+    })?;
+    if include_behavior
+        && document
+            .attachment
+            .as_ref()
+            .is_none_or(|a| a.inline_definition().is_some())
     {
         let mut behavior = blueprint_editor::attachment_authoring::shared_attachment_snapshot(
             asset.into_raw(),
@@ -533,7 +506,7 @@ pub(super) fn snapshot(
             None,
             &crate::behavior::UiBehaviorHost {
                 asset: Some(asset),
-                document,
+                document: behavior_nodes,
             },
         )?;
         if document
@@ -546,11 +519,11 @@ pub(super) fn snapshot(
                 .find(|n| n.reference.kind.as_str() == "behavior.attachment")
         {
             node.affordances.extend(
-                crate::discovery::schema()
+                crate::discovery::schema_ref()
                     .operations
-                    .into_iter()
+                    .iter()
                     .filter(|o| o.action.operation.as_str() == "behavior.extract_shared")
-                    .map(|o| o.action),
+                    .map(|o| o.action.clone()),
             );
         }
         snapshot.nodes.extend(behavior.nodes);
@@ -563,7 +536,8 @@ pub(super) fn snapshot(
         );
         snapshot.nodes.push(SemanticNode {reference:reference.clone(),kind:name("ui.public_slot"),label:slot.name.clone(),description:Some("Declared local builtin container; runtime caller content retains its own author source".into()),state:Default::default(),properties:BTreeMap::from([readonly_property("ui.slot_declaration",json_semantic(serde_json::to_value(slot).map_err(adapter_error)?)?),readonly_property("ui.slot_target",SemanticValue::Reference(Box::new(widget_ref(asset,slot.target))))]),relations:vec![SemanticRelation {kind:name("semantic.contained_by"),source:reference,target:widget_ref(asset,document.root),label:None}],affordances:Vec::new(),origin:None});
     }
-    if let Some(attachment) = &document.attachment
+    if include_behavior
+        && let Some(attachment) = &document.attachment
         && let Some(definition) = attachment.source.inline_definition()
     {
         crate::plot_authoring::enrich_catalog(
@@ -579,6 +553,194 @@ pub(super) fn snapshot(
     snapshot.canonicalize();
     Ok(snapshot)
 }
+pub(crate) fn widget_row(
+    asset: AssetId,
+    document: &LayoutDocument,
+    node: &UiLayoutNode,
+    stylesheet: &str,
+    curves: &[cell_ui::plot::PlotCurveBinding],
+    parent: Option<&UiLayoutNode>,
+    slot: Option<&StoredSlot>,
+    include_behavior: bool,
+    registry: &eui::WidgetFactoryRegistry,
+) -> Result<SemanticNode, ProjectCommandError> {
+    let reference = widget_ref(asset, node.id);
+    let mut properties = BTreeMap::from([
+        property("ui.name", SemanticValue::Text(node.name.clone())),
+        property("ui.text", SemanticValue::Text(node.text.clone())),
+        property("ui.tag", SemanticValue::Text(node.tag.clone())),
+        property("ui.visible", SemanticValue::Bool(node.visible)),
+        readonly_property(
+            "ui.allowed_properties",
+            json_semantic(crate::property_discovery::allowed_properties(
+                &registry, &node.tag,
+            ))?,
+        ),
+        readonly_property(
+            "ui.behavior_events",
+            crate::behavior::event_capabilities_in(node, Some(node.id)),
+        ),
+        property(
+            "ui.attributes",
+            json_semantic(serde_json::to_value(&node.attributes).map_err(adapter_error)?)?,
+        ),
+        property(
+            "ui.children",
+            SemanticValue::List(
+                node.children
+                    .iter()
+                    .map(|link| SemanticValue::Reference(Box::new(widget_ref(asset, link.child))))
+                    .collect(),
+            ),
+        ),
+        // Complete ordered edges include every Slot field, including explicit defaults.
+        property(
+            "ui.child_links",
+            json_semantic(serde_json::to_value(&node.children).map_err(adapter_error)?)?,
+        ),
+        // 直接序列化真实父边。语义 Number 的相等比较会合并 ±0，
+        // 此精确文本见证保留所有 f32 位对应的规范字节及显式 Slot 字段。
+        readonly_property(
+            "ui.child_links_canonical",
+            SemanticValue::Text(serde_json::to_string(&node.children).map_err(adapter_error)?),
+        ),
+    ]);
+    if let Some(instance) = &node.resource_instance {
+        properties.insert(
+            name("ui.resource_instance"),
+            readonly_property(
+                "ui.resource_instance",
+                json_semantic(serde_json::to_value(instance).map_err(adapter_error)?)?,
+            )
+            .1,
+        );
+    }
+    if node.id == document.root {
+        properties.extend([
+            property(
+                "ui.plot_curves",
+                json_semantic(serde_json::to_value(curves).map_err(adapter_error)?)?,
+            ),
+            property(
+                "ui.public_slots",
+                json_semantic(
+                    serde_json::to_value(&document.public_slots).map_err(adapter_error)?,
+                )?,
+            ),
+        ]);
+        if include_behavior {
+            properties.extend([property(
+                "ui.attachment",
+                json_semantic(serde_json::to_value(&document.attachment).map_err(adapter_error)?)?,
+            )]);
+        }
+        properties.extend([
+            readonly_property(
+                "ui.behavior_owner_events",
+                crate::behavior::event_capabilities_in(node, None),
+            ),
+            property(
+                "ui.document_title",
+                SemanticValue::Text(document.title.clone()),
+            ),
+            readonly_property("ui.stylesheet", SemanticValue::Text(stylesheet.to_owned())),
+            property(
+                "ui.schema_version",
+                SemanticValue::Integer(document.schema_version.into()),
+            ),
+        ]);
+    }
+    if let Some(slot) = slot {
+        properties.insert(
+            name("ui.slot"),
+            property("ui.slot", UiProjectAdapter::slot_value(slot)?).1,
+        );
+    }
+    let relations = parent
+        .map(|p| p.id)
+        .map(|parent| SemanticRelation {
+            kind: name("semantic.contained_by"),
+            source: reference.clone(),
+            target: widget_ref(asset, parent),
+            label: None,
+        })
+        .into_iter()
+        .collect();
+    let affordances = crate::discovery::schema_ref()
+        .operations
+        .iter()
+        .filter(|op| match op.action.operation.as_str() {
+            "ui.widget_delete"
+            | "ui.widget_clone"
+            | "ui.widget_duplicate"
+            | "ui.widget_reorder"
+            | "ui.widget_reparent"
+            | "ui.layout_set" => node.id != document.root,
+            "ui.widget_create" | "ui.widget_paste" => {
+                LayoutDocument::default_slot_for_node(node, registry).is_ok()
+            }
+            "ui.widget_replace_content" => {
+                matches!(
+                    registry.descriptor_ref(&node.tag).map(|d| d.child_policy),
+                    Some(eui::WidgetChildPolicy::Single | eui::WidgetChildPolicy::OptionalSingle)
+                ) && registry.layout_descriptor(&node.tag).map(|d| d.child_slot)
+                    == Some(eui::declarative::SlotParentKind::None)
+            }
+            "ui.resource_instance_create" => {
+                node.resource_instance.is_none()
+                    && LayoutDocument::default_slot_for_node(node, registry).is_ok()
+            }
+            "ui.resource_instance_rebind"
+            | "ui.constructor_property_set"
+            | "ui.slot_content_attach" => node.resource_instance.is_some(),
+            "ui.public_slot_declare" => {
+                node.resource_instance.is_none()
+                    && registry.descriptor_ref(&node.tag).is_some_and(|d| {
+                        matches!(
+                            d.child_policy,
+                            eui::WidgetChildPolicy::Single
+                                | eui::WidgetChildPolicy::Multiple
+                                | eui::WidgetChildPolicy::KeyedMultiple
+                        )
+                    })
+            }
+            "ui.public_slot_remove" => {
+                node.id == document.root && !document.public_slots.is_empty()
+            }
+            "ui.slot_content_detach" => parent.is_some_and(|p| p.resource_instance.is_some()),
+            "ui.stylesheet_set" => node.id == document.root,
+            "ui.plot_curve_create" | "ui.plot_curve_set" => {
+                node.tag == "Plot" && node.resource_instance.is_none()
+            }
+            "ui.plot_curve_remove" => {
+                node.tag == "Plot" && curves.iter().any(|curve| curve.target == node.id)
+            }
+            "ui.binding_set" => node.resource_instance.is_none(),
+            _ => true,
+        })
+        .map(|op| op.action.clone())
+        .collect();
+    Ok(SemanticNode {
+        reference,
+        kind: name("ui.widget.layout"),
+        label: node.name.clone(),
+        description: Some(node.tag.clone()),
+        state: SemanticState {
+            enabled: node.visible,
+            ..Default::default()
+        },
+        properties,
+        relations,
+        affordances,
+        origin: Some(SemanticOrigin {
+            source_kind: name("ui.editor_widget"),
+            document: Some(asset.into_raw()),
+            path: Some(format!("ui/widget/{}", node.id)),
+            span: None,
+        }),
+    })
+}
+
 pub(super) fn snapshot_with_attachment_source(
     asset: AssetId,
     revision: u64,
@@ -1103,6 +1265,10 @@ fn confirmed_widget_id(
     request: &SemanticActionRequest,
     role: &str,
 ) -> crate::UiNodeId {
+    if blueprint_editor::behavior::author_identity::current_context().is_some() {
+        return blueprint_editor::behavior::author_identity::confirmed_fresh(role)
+            .expect("the owning confirmed author scope has validated its bounded role");
+    }
     cell_id::NamespacedIdGenerator::new(*request.request_id.as_raw()).derive(format!(
         "ui/confirmed-widget/1/{asset}/{}/{}/{role}",
         request
@@ -1111,7 +1277,7 @@ fn confirmed_widget_id(
         request.operation,
     ))
 }
-pub(super) fn default_widget_text(tag: &str) -> &'static str {
+pub(crate) fn default_widget_text(tag: &str) -> &'static str {
     match tag {
         "Button" => "按钮",
         "Label" => "标签",
@@ -2003,205 +2169,9 @@ mod tests {
         assert_eq!(reopened.nodes[&child].attributes["format"], "HH:mm");
     }
 
-    #[cfg(all(
-        feature = "memory-first-authoring",
-        feature = "time-picker",
-        not(target_arch = "wasm32")
-    ))]
-    #[test]
-    fn time_picker_project_command_save_and_cold_reopen_preserve_author_properties() {
-        use cell_permission::{Effect, PolicyRule, PrincipalContext, SubjectSelector};
-        use cell_project::*;
-        use cell_storage::MemoryStorage;
-        use std::sync::Arc;
-        pollster::block_on(async {
-            let (adapter, asset, mut doc, child) = fixture();
-            doc.nodes.get_mut(&child).unwrap().tag = "TimePicker".into();
-            let bytes = adapter.encode_layout(&doc).unwrap();
-            let adapter = Arc::new(adapter);
-            let mut ids = SequenceIdGenerator::new(88_000_000);
-            let principal = PrincipalContext::new(ids.generate());
-            let mut catalog =
-                db::ResourceCatalog::new(ids.generate(), "TimePicker author acceptance");
-            let scope = db::project_scope(&catalog).unwrap();
-            for capability in ["asset.view", "project.domain.edit", "project.domain.commit"] {
-                catalog
-                    .policies
-                    .insert(PolicyRule::new(
-                        ids.generate(),
-                        SubjectSelector::Principal(principal.principal()),
-                        capability.parse().unwrap(),
-                        scope.clone(),
-                        Effect::Allow,
-                    ))
-                    .unwrap();
-            }
-            let now = chrono::Utc::now();
-            catalog.assets.insert(
-                asset,
-                db::AssetRecord {
-                    id: asset,
-                    kind: db::AssetKind::Custom("ui".into()),
-                    path: db::AssetPath::new("Documents/TimePicker.ui").unwrap(),
-                    display_name: "TimePicker".into(),
-                    tags: Default::default(),
-                    current_revision: None,
-                    created_at: now,
-                    updated_at: now,
-                },
-            );
-            let mut state = ProjectResourceState::new(catalog, Default::default()).unwrap();
-            state.working_copies.insert(
-                asset,
-                ProjectWorkingCopy {
-                    domain: adapter.domain().to_string(),
-                    revision: 0,
-                    dirty: false,
-                    bytes: bytes.into(),
-                },
-            );
-            let mut session = ProjectResourceSession::create(
-                MemoryStorage::default(),
-                state,
-                ProjectAccessMode::Writable,
-                ids,
-                Default::default(),
-            )
-            .await
-            .unwrap();
-            session.register_domain_adapter(adapter.clone()).unwrap();
-            let edits = [
-                ("size", "large"),
-                ("variant", "underlined"),
-                ("status", "warning"),
-                ("value", "13:30:56"),
-                ("format", "HH:mm"),
-                ("minute-step", "15"),
-                ("disabled-hours", "0,1,2"),
-                ("placement", "top-right"),
-            ];
-            for (key, value) in edits {
-                let mut semantic = request(
-                    asset,
-                    child,
-                    "ui.property_set",
-                    vec![
-                        (
-                            "ui.property_name",
-                            SemanticValue::Text(format!("attribute.{key}")),
-                        ),
-                        ("ui.property_value", SemanticValue::Text(value.into())),
-                    ],
-                );
-                semantic.expected_revision = Some(session.state().working_copies[&asset].revision);
-                let request = ProjectSessionEditRequest {
-                    expected: session.edit_cursor(),
-                    command: ProjectCommandRequest {
-                        command_id: cell_id::SystemIdGenerator.generate(),
-                        expected_revision: session.revision(),
-                        principal: principal.clone(),
-                        label: "修改 TimePicker 作者属性".into(),
-                        merge_key: None,
-                        dry_run: false,
-                        command: ProjectCommand::ApplySemanticAction {
-                            asset,
-                            request: semantic,
-                        },
-                    },
-                };
-                let before = session.edit_cursor();
-                let result = session.accept_in_session(&request).await;
-                assert_eq!(
-                    result.status,
-                    ProjectSessionEditStatus::AcceptedInSession,
-                    "{:?}",
-                    result.diagnostics
-                );
-                assert_eq!(session.edit_cursor().seq, before.seq + 1);
-            }
-            let accepted = session.state().working_copies[&asset]
-                .bytes
-                .as_ref()
-                .clone();
-            let cursor = session.edit_cursor();
-            let revision = session.revision();
-            let mut semantic = request(
-                asset,
-                child,
-                "ui.property_set",
-                vec![
-                    (
-                        "ui.property_name",
-                        SemanticValue::Text("attribute.minute-step".into()),
-                    ),
-                    ("ui.property_value", SemanticValue::Text("0".into())),
-                ],
-            );
-            semantic.expected_revision = Some(session.state().working_copies[&asset].revision);
-            let invalid = ProjectSessionEditRequest {
-                expected: cursor,
-                command: ProjectCommandRequest {
-                    command_id: cell_id::SystemIdGenerator.generate(),
-                    expected_revision: revision,
-                    principal: principal.clone(),
-                    label: "非法 TimePicker candidate".into(),
-                    merge_key: None,
-                    dry_run: false,
-                    command: ProjectCommand::ApplySemanticAction {
-                        asset,
-                        request: semantic,
-                    },
-                },
-            };
-            let rejected = session.accept_in_session(&invalid).await;
-            assert_ne!(rejected.status, ProjectSessionEditStatus::AcceptedInSession);
-            assert_eq!(session.edit_cursor(), cursor);
-            assert_eq!(session.revision(), revision);
-            assert_eq!(
-                session.state().working_copies[&asset].bytes.as_ref(),
-                &accepted
-            );
-            let save = ProjectCommandRequest {
-                command_id: cell_id::SystemIdGenerator.generate(),
-                expected_revision: session.revision(),
-                principal: principal.clone(),
-                label: "保存 TimePicker".into(),
-                merge_key: None,
-                dry_run: false,
-                command: ProjectCommand::SaveAll,
-            };
-            let saved = session
-                .save_all_in_session(&save, session.edit_cursor())
-                .await;
-            assert_eq!(
-                saved.command.status,
-                ProjectCommandStatus::Applied,
-                "{:?}",
-                saved.command.diagnostics
-            );
-            let mut reopened = ProjectResourceSession::open(
-                session.into_storage(),
-                ProjectAccessMode::Writable,
-                SequenceIdGenerator::new(89_000_000),
-                Default::default(),
-            )
-            .await
-            .unwrap();
-            reopened.register_domain_adapter(adapter.clone()).unwrap();
-            let copy = &reopened.state().working_copies[&asset];
-            assert!(!copy.dirty);
-            assert_eq!(copy.bytes.as_ref(), &accepted);
-            let document = adapter.decode_layout(&copy.bytes).unwrap();
-            for (key, value) in edits {
-                assert_eq!(document.nodes[&child].attributes[key], value);
-            }
-            assert_eq!(
-                document.nodes.keys().collect::<Vec<_>>(),
-                doc.nodes.keys().collect::<Vec<_>>()
-            );
-        });
-    }
-
+    // The TimePicker Project command / persistence lifecycle now runs with a
+    // real Reference provider and independent author/Saved assertions in
+    // reference_current_recovery_tests.
     #[test]
     fn copies_remap_identity_and_preserve_internal_slots() {
         let (adapter, asset, doc, _) = fixture();

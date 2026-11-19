@@ -7,8 +7,12 @@ mod embedded_behavior_tests;
 mod entrypoints_tests;
 mod file_manager_tests;
 mod hdr_import_tests;
+#[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-authoring-test"))]
+mod initial_ui_authoring_record_tests;
 pub(crate) mod material_author_tests;
 pub(crate) mod material_full_author_tests;
+#[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-authoring-test"))]
+mod plot_series_authoring_tests;
 #[cfg(feature = "memory-authoring-test")]
 mod production_authoring_busy_tests;
 #[cfg(feature = "memory-first-authoring")]

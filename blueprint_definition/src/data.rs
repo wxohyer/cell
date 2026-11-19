@@ -126,7 +126,8 @@ impl NodeData {
         }
         Ok(())
     }
-    pub(crate) fn text_bytes(&self) -> usize {
+    /// Exact node contribution to the shared Definition text budget.
+    pub fn text_bytes(&self) -> usize {
         self.title
             .len()
             .saturating_add(

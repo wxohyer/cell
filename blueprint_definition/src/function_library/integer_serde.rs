@@ -1,8 +1,15 @@
 //! Exact integers never pass through an IEEE-754 JSON number in the guest protocol.
-use serde::{Serializer, de::Error};
+use serde::{Serialize, Serializer, de::Error};
+
+pub(super) struct Decimal<'a>(pub &'a i64);
+impl Serialize for Decimal<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serialize(self.0, serializer)
+    }
+}
 
 pub fn serialize<S: Serializer>(value: &i64, serializer: S) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(&value.to_string())
+    serializer.collect_str(value)
 }
 
 pub(super) fn parse<E: Error>(text: &str) -> Result<i64, E> {

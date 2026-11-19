@@ -12,7 +12,9 @@ use std::{
 };
 mod host_signature_types;
 mod trial;
-pub use host_signature_types::{host_signatures_for_definition, host_signatures_with_context};
+pub use host_signature_types::{
+    host_signature_for_operation, host_signatures_for_definition, host_signatures_with_context,
+};
 pub use trial::trial_definition;
 #[derive(Clone, Copy, Debug)]
 pub enum CompileModuleKind {

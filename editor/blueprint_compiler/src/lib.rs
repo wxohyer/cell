@@ -30,3 +30,6 @@ pub fn compile_numeric_function_plan(
         message: error.message,
     })
 }
+
+#[cfg(test)]
+mod host_operation_selection_tests;

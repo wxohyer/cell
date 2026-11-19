@@ -476,6 +476,17 @@ impl BlueprintDefinition {
         &self,
         property: &LibraryCallProperty,
     ) -> Result<(), DefinitionError> {
+        self.validate_library_context_with_bindings(property, |id| {
+            self.bindings.iter().find(|b| b.id == id).map(|b| b.kind)
+        })
+    }
+    /// Resolve a library's immutable signature/imports against the current
+    /// owning Definition's binding collection.
+    pub fn validate_library_context_with_bindings(
+        &self,
+        property: &LibraryCallProperty,
+        binding_kind: impl Fn(BindingId) -> Option<BindingKind>,
+    ) -> Result<(), DefinitionError> {
         if property.is_unselected() {
             return Ok(());
         }
@@ -487,10 +498,7 @@ impl BlueprintDefinition {
                     .host_context
                     .and_then(HostContextSpec::bound_object_kind)
                     .is_none()
-                    || !self
-                        .bindings
-                        .iter()
-                        .any(|d| d.id == binding && d.kind == BindingKind::LocalTarget)
+                    || binding_kind(binding) != Some(BindingKind::LocalTarget)
                 {
                     return Err(DefinitionError::InvalidBinding);
                 }
@@ -504,9 +512,7 @@ impl BlueprintDefinition {
                     .iter()
                     .find(|i| i.id == import)
                     .ok_or(DefinitionError::InvalidBinding)?;
-                if !self.bindings.iter().any(|binding| {
-                    binding.id == imported.binding && binding.kind == BindingKind::Resource
-                }) {
+                if binding_kind(imported.binding) != Some(BindingKind::Resource) {
                     return Err(DefinitionError::InvalidBinding);
                 }
                 let signature = &imported.signature;
@@ -625,10 +631,12 @@ impl BlueprintDefinition {
         Ok(value)
     }
 
-    pub(crate) fn validate_library_imports(
+    /// Validate exact import publications and count the source contribution
+    /// shared by the graph/port and library literal limits.
+    pub fn validated_library_inventory(
         &self,
         limits: DefinitionLimits,
-    ) -> Result<(), DefinitionError> {
+    ) -> Result<(usize, usize, usize), DefinitionError> {
         let mut ids = BTreeMap::new();
         let mut namespaces = BTreeMap::new();
         let mut sources = BTreeSet::new();
@@ -678,6 +686,13 @@ impl BlueprintDefinition {
             }
             fields = fields.saturating_add(import.field_count());
         }
+        Ok((fields, literal_bytes, literal_nodes))
+    }
+    pub(crate) fn validate_library_imports(
+        &self,
+        limits: DefinitionLimits,
+    ) -> Result<(), DefinitionError> {
+        let (fields, literal_bytes, literal_nodes) = self.validated_library_inventory(limits)?;
         let authored_ports = self
             .graphs
             .iter()

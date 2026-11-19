@@ -48,7 +48,9 @@ impl Serialize for Borrowed<'_> {
         let mut out = s.serialize_struct("LibraryAuthorValue", 2)?;
         out.serialize_field("kind", kind)?;
         match self.0 {
-            AuthorValue::Integer(v) => out.serialize_field("value", &v.to_string())?,
+            AuthorValue::Integer(v) => {
+                out.serialize_field("value", &super::integer_serde::Decimal(v))?
+            }
             AuthorValue::Number(v) => out.serialize_field("value", v)?,
             AuthorValue::Boolean(v) => out.serialize_field("value", v)?,
             AuthorValue::String(v) | AuthorValue::Text(v) | AuthorValue::Name(v) => {

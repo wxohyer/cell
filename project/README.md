@@ -1,5 +1,20 @@
 # cell_project
 
+## 桌面首次打开的 Saved 视图
+
+`ProjectStoreProvider::read_saved_open_preview` 可在完整恢复前提供主入口的已发布正文。
+Desktop 读取规范 Bootstrap、Ready HEAD 和 PublishedCommit，从已发布 Settings、Catalog、
+owner 索引和精确版本记录定位正文，按 CAS 长度和摘要校验。调用者使用独立的只读展示模型，
+交接时释放证明，由普通 Session 提供作者状态、历史和命令能力。
+
+Web 与远程 Provider 默认返回空结果。Desktop 使用本机主体评估
+`project.view` 和目标 `asset.view`。检查点及至多 8 帧未覆盖 WAL 的每个作者根必须
+选中同一份已发布 Catalog，帧的序号、游标、来源与目标均须接回检查点。已保存工程还核对
+检查点引用的 Save 与当前发布的对应关系。正文上限 2 MiB，Catalog 上限 512 KiB；
+带辅助块或外部依赖的入口交由完整打开处理。读取证明持有共享只读挂载，展示前
+`recheck()` 再核对目录身份、Bootstrap、HEAD 和写租约。有活动写入者、并发换根、
+未决发布或校验失败时，调用者继续常规打开。
+
 ## 引用格式对象盘点
 
 `retention::reference_retention_inventory` 接受 Storage、当前领域适配器、历史限制和确切

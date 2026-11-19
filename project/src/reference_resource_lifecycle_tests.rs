@@ -1680,3 +1680,7 @@ fn integrated_physical_only_save_rechecks_owner_and_settings_permissions_atomica
 
 #[path = "reference_multi_owner_tests.rs"]
 mod multi_owner_tests;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "saved_open_preview_tests.rs"]
+mod saved_open_preview_tests;

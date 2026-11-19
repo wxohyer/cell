@@ -37,6 +37,7 @@ pub(crate) use load::{
     cold_reuse_probe, reset_cold_reuse_probe, reset_saved_image_reuse_probe,
     saved_image_reuse_probe,
 };
+pub(crate) mod open_preview;
 mod publication;
 mod quota_set;
 pub(crate) use quota_set::QuotaSet;

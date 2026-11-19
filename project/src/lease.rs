@@ -65,6 +65,21 @@ pub struct ProjectWriteLease {
 }
 
 impl ProjectWriteLease {
+    /// Inspect the same native process identity as acquire, without reclaiming a record.
+    pub(crate) fn preview_has_no_live_writer(
+        layout: &ProjectLayout,
+        project: ProjectId,
+    ) -> Result<bool, ProjectLeaseError> {
+        match read_creation_owner_record(&layout.resource_storage_root().join(LEASE_FILE)) {
+            Ok(owner) => Ok(owner.project_id == project
+                && lease_is_reclaimable(&owner, &current_host_name(), &SystemProcessProbe)),
+            Err(ProjectLeaseError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(true)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn acquire(
         layout: &ProjectLayout,
         project_id: ProjectId,

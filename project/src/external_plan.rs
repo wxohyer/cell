@@ -74,12 +74,20 @@ pub(crate) fn authorize(
     capability: &str,
     asset: Option<AssetId>,
 ) -> Result<(), ProjectCommandError> {
+    authorize_catalog(&state.catalog, principal, capability, asset)
+}
+
+pub(crate) fn authorize_catalog(
+    catalog: &db::ResourceCatalog,
+    principal: &PrincipalContext,
+    capability: &str,
+    asset: Option<AssetId>,
+) -> Result<(), ProjectCommandError> {
     let required = match asset {
-        Some(asset) => AuthorizationRequirement::asset(&state.catalog, capability, asset),
-        None => AuthorizationRequirement::project(&state.catalog, capability),
+        Some(asset) => AuthorizationRequirement::asset(catalog, capability, asset),
+        None => AuthorizationRequirement::project(catalog, capability),
     };
-    if state
-        .catalog
+    if catalog
         .policies
         .authorize(cell_permission::AuthorizationRequest {
             principal,

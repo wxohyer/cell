@@ -1,8 +1,8 @@
 #![cfg(target_arch = "wasm32")]
 
 use cell_storage::{
-    AsyncStorage, OperationContext, StorageError, StorageLimits, StorageMutation, VirtualPath,
-    WebHybridStorage, WebStorage, WebStorageTier,
+    AsyncStorage, ByteRange, OperationContext, StorageError, StorageLimits, StorageMutation,
+    VirtualPath, WebHybridStorage, WebStorage, WebStorageTier,
 };
 use wasm_bindgen_test::*;
 
@@ -17,6 +17,43 @@ fn database_name() -> String {
         js_sys::Date::now(),
         js_sys::Math::random()
     )
+}
+
+#[wasm_bindgen_test(async)]
+async fn indexeddb_large_value_reads_only_the_requested_window_under_its_budget() {
+    let database = database_name();
+    let writer = WebStorage::open(&database).await.unwrap();
+    let target = path("project://pages/part");
+    let mut data = vec![0; 256 * 1024];
+    let offset = data.len() - 5;
+    data[offset..].copy_from_slice(b"abcde");
+    writer
+        .apply_batch_atomic_async(
+            &[StorageMutation::Write {
+                path: target.clone(),
+                bytes: data,
+            }],
+            &OperationContext::default(),
+        )
+        .await
+        .unwrap();
+    let reader = WebStorage::open_with_limits(&database, StorageLimits { max_file_size: 8 })
+        .await
+        .unwrap();
+    let context = OperationContext::default().with_budget(5);
+    assert_eq!(
+        reader
+            .read_range_async(&target, ByteRange::new(offset as u64, 5), &context)
+            .await
+            .unwrap(),
+        b"abcde"
+    );
+    assert!(matches!(
+        reader
+            .read_range_async(&target, ByteRange::new(offset as u64 + 1, 5), &context)
+            .await,
+        Err(StorageError::InvalidRange { .. })
+    ));
 }
 
 #[wasm_bindgen_test(async)]

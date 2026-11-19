@@ -8,7 +8,10 @@ use std::task::{Context, Poll, Waker};
 use js_sys::{Array, Uint8Array};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
-use web_sys::{Event, IdbDatabase, IdbKeyRange, IdbRequest, IdbTransaction, IdbTransactionMode};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{
+    Blob, Event, IdbDatabase, IdbKeyRange, IdbRequest, IdbTransaction, IdbTransactionMode,
+};
 
 use crate::{
     AsyncStorage, ByteRange, OperationContext, StorageCapabilities, StorageError, StorageFuture,
@@ -17,6 +20,67 @@ use crate::{
 
 const STORE_NAME: &str = "files";
 const DATABASE_VERSION: u32 = 1;
+
+// Small metadata stays inline. IndexedDB can structured-clone a Blob handle
+// and slice it before materializing any bytes for large files.
+const MAX_INLINE_BYTES: usize = 64 * 1024;
+
+enum StoredValue {
+    Inline(Uint8Array),
+    Blob(Blob),
+}
+
+impl StoredValue {
+    fn for_write(bytes: &[u8]) -> Result<JsValue, StorageError> {
+        let view = Uint8Array::from(bytes);
+        if bytes.len() <= MAX_INLINE_BYTES {
+            return Ok(view.into());
+        }
+        Blob::new_with_u8_array_sequence(&Array::of1(view.as_ref()))
+            .map(Into::into)
+            .map_err(|error| js_error("create IndexedDB blob", error))
+    }
+
+    fn len(&self) -> u64 {
+        match self {
+            Self::Inline(view) => u64::from(view.length()),
+            Self::Blob(blob) => blob.size() as u64,
+        }
+    }
+
+    async fn copy_range(
+        &self,
+        start: u64,
+        end: u64,
+        context: &OperationContext,
+    ) -> Result<Vec<u8>, StorageError> {
+        let length = end - start;
+        context.check(length)?;
+        if length == 0 {
+            return Ok(Vec::new());
+        }
+        let view = match self {
+            Self::Inline(view) => view.subarray(start as u32, end as u32),
+            Self::Blob(blob) => {
+                let slice = blob
+                    .slice_with_f64_and_f64(start as f64, end as f64)
+                    .map_err(|error| js_error("slice IndexedDB blob", error))?;
+                let buffer = JsFuture::from(slice.array_buffer())
+                    .await
+                    .map_err(|error| js_error("read IndexedDB blob range", error))?;
+                Uint8Array::new(&buffer)
+            }
+        };
+        context.check(length)?;
+        if u64::from(view.length()) != length {
+            return Err(StorageError::Io {
+                operation: "read IndexedDB range",
+                message: "unexpected range length".into(),
+            });
+        }
+        Ok(view.to_vec())
+    }
+}
 
 pub struct WebStorage {
     database: IdbDatabase,
@@ -80,7 +144,7 @@ impl WebStorage {
         Ok(())
     }
 
-    async fn read_value(&self, path: &VirtualPath) -> Result<Uint8Array, StorageError> {
+    async fn read_value(&self, path: &VirtualPath) -> Result<StoredValue, StorageError> {
         Self::check_scheme(path.scheme())?;
         let transaction = self
             .database
@@ -98,11 +162,14 @@ impl WebStorage {
         if value.is_undefined() {
             return Err(StorageError::NotFound(path.clone()));
         }
-        // Values written by this backend are Uint8Array. Casting preserves the
-        // browser-owned view; constructing a new typed array would copy it.
-        value
-            .dyn_into::<Uint8Array>()
-            .map_err(|error| js_error("decode IndexedDB bytes", error))
+        if value.is_instance_of::<Blob>() {
+            Ok(StoredValue::Blob(value.unchecked_into()))
+        } else {
+            value
+                .dyn_into::<Uint8Array>()
+                .map(StoredValue::Inline)
+                .map_err(|error| js_error("decode IndexedDB bytes", error))
+        }
     }
 
     async fn write_bytes(
@@ -125,7 +192,7 @@ impl WebStorage {
         let store = transaction
             .object_store(STORE_NAME)
             .map_err(|error| js_error("open IndexedDB object store", error))?;
-        let value = Uint8Array::from(bytes);
+        let value = StoredValue::for_write(bytes)?;
         let request = store
             .put_with_key(value.as_ref(), &JsValue::from_str(&path.to_string()))
             .map_err(|error| js_error("write IndexedDB value", error))?;
@@ -181,7 +248,7 @@ impl WebStorage {
     async fn read_file_value(
         &self,
         path: &VirtualPath,
-    ) -> Result<Option<Uint8Array>, StorageError> {
+    ) -> Result<Option<StoredValue>, StorageError> {
         Self::check_scheme(path.scheme())?;
         if path.is_root() {
             return Ok(None);
@@ -264,7 +331,7 @@ impl WebStorage {
                 len: if nested {
                     0
                 } else {
-                    u64::from(self.read_value(&path).await?.length())
+                    self.read_value(&path).await?.len()
                 },
                 is_directory: nested,
                 read_only: false,
@@ -297,9 +364,9 @@ impl AsyncStorage for WebStorage {
         Box::pin(async move {
             context.check(0)?;
             let bytes = self.read_value(path).await?;
-            self.check_size(u64::from(bytes.length()))?;
-            context.check(u64::from(bytes.length()))?;
-            Ok(bytes.to_vec())
+            self.check_size(bytes.len())?;
+            context.check(bytes.len())?;
+            bytes.copy_range(0, bytes.len(), context).await
         })
     }
 
@@ -314,14 +381,14 @@ impl AsyncStorage for WebStorage {
                 return Ok(None);
             };
             // 同一已完成事务的值先核长度，再准入并复制到 WASM，不另开事务取正文。
-            let length = u64::from(bytes.length());
+            let length = bytes.len();
             if length != expected_length {
                 return Ok(None);
             }
             context.check(0)?;
             self.check_size(length)?;
             context.check(length)?;
-            Ok(Some(bytes.to_vec()))
+            bytes.copy_range(0, length, context).await.map(Some)
         })
     }
 
@@ -334,7 +401,7 @@ impl AsyncStorage for WebStorage {
         Box::pin(async move {
             context.check(range.length)?;
             let bytes = self.read_value(path).await?;
-            let size = u64::from(bytes.length());
+            let size = bytes.len();
             let end = range.offset.checked_add(range.length).ok_or_else(|| {
                 StorageError::InvalidRange {
                     path: path.clone(),
@@ -353,7 +420,7 @@ impl AsyncStorage for WebStorage {
             }
             self.check_size(range.length)?;
             context.check(range.length)?;
-            Ok(bytes.subarray(range.offset as u32, end as u32).to_vec())
+            bytes.copy_range(range.offset, end, context).await
         })
     }
 
@@ -403,16 +470,20 @@ impl AsyncStorage for WebStorage {
             let mut requests = Vec::with_capacity(mutations.len());
             for mutation in mutations {
                 let request = match mutation {
-                    StorageMutation::Write { path, bytes } => {
-                        let value = Uint8Array::from(bytes.as_slice());
-                        store
-                            .put_with_key(value.as_ref(), &JsValue::from_str(&path.to_string()))
-                            .map_err(|error| js_error("queue IndexedDB batch write", error))?
-                    }
+                    StorageMutation::Write { path, bytes } => StoredValue::for_write(bytes)
+                        .and_then(|value| {
+                            store
+                                .put_with_key(&value, &JsValue::from_str(&path.to_string()))
+                                .map_err(|error| js_error("queue IndexedDB batch write", error))
+                        }),
                     StorageMutation::Remove { path } => store
                         .delete(&JsValue::from_str(&path.to_string()))
-                        .map_err(|error| js_error("queue IndexedDB batch delete", error))?,
+                        .map_err(|error| js_error("queue IndexedDB batch delete", error)),
                 };
+                let request = request.inspect_err(|_| {
+                    // A synchronous failure must not commit requests already queued.
+                    let _ = transaction.abort();
+                })?;
                 requests.push(request);
             }
             for request in requests {
@@ -428,7 +499,7 @@ impl AsyncStorage for WebStorage {
             let bytes = self.read_file_value(path).await?;
             Ok(StorageMetadata {
                 path: path.clone(),
-                len: bytes.as_ref().map_or(0, |bytes| u64::from(bytes.length())),
+                len: bytes.as_ref().map_or(0, |bytes| bytes.len()),
                 is_directory: bytes.is_none(),
                 read_only: false,
             })

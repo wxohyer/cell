@@ -22,12 +22,8 @@
 
 跨平台调用方使用对象安全的 `AsyncStorage`；桌面、内存和包后端通过 blanket adapter
 同时实现该异步契约，仍保留同步 `Storage` 便捷 API。Desktop 整体读取固定分配打开文件的声明长度，
-文件增长/缩短时报错；预算与取消在分配前和返回前校验。Web 文件 metadata 只查询该 key，
-目录存在性只查询前缀后的第一个 key；不再为了单文件 metadata 或 CAS 缺失加载全库 keys/值。IndexedDB 在浏览器侧仍取完整单值，
-但整体/范围读取在复制到 WASM 前检查预算，范围读取只复制指定区间。
-项目会话使用 `WebHybridStorage`，在 OPFS 镜像通过 stamp 校验时执行真正的 Blob slice 范围读取；
-OPFS 整体读取在 `arrayBuffer` 前检查长度与预算。大资源仍须由上层拆成有界 Blob，
-这些接口不承诺对已有任意大 IndexedDB 单值进行流式读取。
+文件增长/缩短时报错；预算与取消在分配前和返回前校验。Web 后端按 key 查询文件元数据，按前缀检查目录是否存在。WebStorage 把大于 64 KiB 的新值存成浏览器 Blob。元数据查询只取长度，范围读取对 Blob
+切片后再复制申请的区间到 WASM。小值及已有 Uint8Array 单值仍按浏览器内联表示读取。OPFS 命中时同样先核对长度与预算，再读取请求的区间。
 Web 目录列举使用当前目录的 IndexedDB 键范围，避免发布日志查询枚举整库；直接文件的长度
 仍通过读取对应单值确定，故目录内文件数量仍影响列举耗时。
 
@@ -55,7 +51,7 @@ macOS 本地 APFS、HFS 及 Linux 的 ext、XFS、Btrfs、tmpfs 进入该协议�
 增长／截断拒绝继续生效。默认兼容及真实文件变化、分配对照分别见
 [默认读取测试](src/conditional_read_tests.rs)与[Desktop 读取测试](src/desktop_conditional_read_tests.rs)。
 
-Web 的条件读取沿原只读事务取得一次浏览器端 `Uint8Array`，等待原 request 与 transaction
+Web 的条件读取沿原只读事务取得一次浏览器端值，等待原 request 与 transaction
 完成后核长度、大小与取消／字节预算，再复制到 WASM；省去原 metadata 与 read 各取一次
 同一值的重复事务。Hybrid 的非 Content 路径透明转发该方法；Content 路径保持原 IDB
 metadata、stamp／OPFS 和 fresh IDB fallback 顺序，不跨 await 借用旧 metadata 的值。

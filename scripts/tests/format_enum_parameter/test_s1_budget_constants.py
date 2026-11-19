@@ -1,4 +1,4 @@
-"""S1's four shared original caps and exact Hot/Cold factories stay closed."""
+"""The four shared caps and exact Hot/Cold factories stay closed."""
 import argparse
 import hashlib
 import importlib.util
@@ -12,10 +12,10 @@ SCHEMA = "project/src/reference_format/schema.rs"
 CODEC = "project/src/reference_format/codec.rs"
 SOURCES = (PARENT, SCHEMA, CODEC)
 CONSTANTS = (
-    "pub(crate) const HOT_WORK_UNITS: u64 = 256 << 20;",
+    "pub(crate) const HOT_WORK_UNITS: u64 = 512 << 20;",
     "pub(crate) const HOT_STAGED_BYTES: u64 = 64 << 20;",
     "pub(crate) const HOT_RESIDENT_BYTES: u64 = 64 << 20;",
-    "pub(crate) const COLD_RESIDENT_BYTES: u64 = 256 << 20;",
+    "pub(crate) const COLD_RESIDENT_BYTES: u64 = 2048 << 20;",
 )
 CHECKER = ROOT = ROWS = None
 
@@ -62,10 +62,10 @@ class S1BudgetConstantsTests(unittest.TestCase):
                              .replace(" << ", "  <<  "))
                 self.assertEqual(self.errors(), [])
 
-    def test_each_original_value_type_visibility_and_presence_are_frozen(self):
+    def test_each_current_value_type_visibility_and_presence_are_frozen(self):
         for declaration in CONSTANTS:
             for replacement in (
-                declaration.replace("= 256", "= 257").replace("= 64", "= 65"),
+                declaration.replace(" << 20", " << 21"),
                 declaration.replace("u64", "usize"),
                 declaration.replace("pub(crate) ", ""),
                 declaration.replace("pub(crate)", "pub"),
@@ -91,7 +91,7 @@ class S1BudgetConstantsTests(unittest.TestCase):
                 self.replace(CODEC, CONSTANTS[-1], CONSTANTS[-1] + "\n" + addition)
                 self.assertTrue(self.errors())
         self.replace(CODEC, CONSTANTS[0],
-                     CONSTANTS[0].replace("256 << 20", "Self::COLD_RESIDENT_BYTES"))
+                     CONSTANTS[0].replace("512 << 20", "Self::COLD_RESIDENT_BYTES"))
         self.assertTrue(self.errors())
 
     def test_other_impls_cannot_declare_even_the_reviewed_constants(self):
@@ -129,16 +129,16 @@ class S1BudgetConstantsTests(unittest.TestCase):
                              "pub fn hot() -> Self {\n" + addition)
                 self.assertTrue(self.errors())
 
-    def test_hot_and_cold_bind_every_original_axis_and_exact_cap_reference(self):
+    def test_hot_and_cold_bind_every_current_axis_and_exact_cap_reference(self):
         for old, new in (
-            ("work: Self::HOT_WORK_UNITS,", "work: 256 << 20,"),
+            ("work: Self::HOT_WORK_UNITS,", "work: 512 << 20,"),
             ("staged: Self::HOT_STAGED_BYTES,", "staged: Self::HOT_RESIDENT_BYTES,"),
             ("resident: Self::HOT_RESIDENT_BYTES,", "resident: Self::COLD_RESIDENT_BYTES,"),
-            ("resident: Self::COLD_RESIDENT_BYTES,", "resident: 256 << 20,"),
+            ("resident: Self::COLD_RESIDENT_BYTES,", "resident: 2048 << 20,"),
             ("visits: 1_000_000,", "visits: 1_000_001,"),
             ("logical_io: 2 << 30,", "logical_io: 3 << 30,"),
-            ("work: 16 << 30,", "work: 17 << 30,"),
-            ("staged: 2 << 30,", "staged: 3 << 30,"),
+            ("work: 64 << 30,", "work: 16 << 30,"),
+            ("staged: 8 << 30,", "staged: 2 << 30,"),
             ("visits: 256,", "visits: 257,"),
             ("logical_io: 64 << 20,", "logical_io: 65 << 20,"),
         ):

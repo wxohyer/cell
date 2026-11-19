@@ -480,6 +480,40 @@
       "decode_policy": "decode_then_validate"
     },
     {
+      "schema_id": "cell.ui.authoring_effect",
+      "schema_version": 1,
+      "owner": "editor/ui/src/authoring_effect.rs",
+      "type": "AuthoringEffect",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "codec_sources": [
+        "editor/ui/src/owning_working.rs",
+        "editor/ui/src/current_plan.rs",
+        "editor/ui/src/current_behavior.rs",
+        "editor/ui/src/current_tree/plan.rs",
+        "editor/ui/src/current_curves.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
+      "schema_id": "cell.ui.property_records",
+      "schema_version": 1,
+      "owner": "editor/ui/src/property_effect.rs",
+      "type": "PropertyBatch",
+      "version_field": "schema_version",
+      "identity_field": "schema_id",
+      "identity_mode": "wire_field",
+      "version_literal": 1,
+      "version_source": "editor/ui/src/owning_working.rs",
+      "codec_sources": [
+        "editor/ui/src/owning_working.rs",
+        "editor/ui/src/authoring_effect.rs"
+      ],
+      "decode_policy": "decode_then_validate"
+    },
+    {
       "schema_id": "cell.ui.fragment",
       "schema_version": 1,
       "owner": "editor/ui/src/layout_document/fragment.rs",
@@ -2885,19 +2919,9 @@
       "reason": "Nested exact Host ABI contract identity/version/digest requirement in cell.runtime_package Manifest, not an independent stored envelope"
     },
     {
-      "owner": "editor/ui/src/property_effect.rs",
-      "type": "PropertyBatch",
-      "reason": "Nested typed domain delta carried inside ApplyDomainDelta under exact cell.ui.property-effect.v1 discriminator; no independent schema_version field. The owning transition validates the complete current schema, source, target and payload before persistence."
-    },
-    {
       "owner": "ui/src/plot.rs",
       "type": "PlotCurveBinding",
       "reason": "Versioned nested author/runtime Plot function binding carried inside owning UI envelope; validate_values enforces PLOT_BINDING_VERSION and complete signature/resource closure. It is not a standalone document envelope."
-    },
-    {
-      "owner": "editor/ui/src/owning_working.rs",
-      "type": "PlotSafeBlueprintEffect",
-      "reason": "Nested strict discriminator cell.ui.plot-safe-blueprint-effect.v1 wraps a scalar embedded Blueprint delta, carries exact asset/target pair, and is persisted only under cell.project.ui-author-delta.v1. No independent schema_version field or standalone document; owning decoder rejects unknown fields and mismatched inner owner/target."
     },
     {
       "owner": "project/src/history_objects.rs",
@@ -2988,11 +3012,6 @@
       "owner": "editor/scene/src/spatial_working.rs",
       "type": "SpatialDelta",
       "reason": "Strict schema-1 cell.scene.spatial_effect nested Scene/Prefab typed delta inside Project history. Exact asset/prefab/request/canonical before-after images are re-executed through the original spatial reducer; dependency-changing results rejected; 4 MiB delta and 8 MiB paired Diff remain bounded, no standalone Scene/Prefab author codec."
-    },
-    {
-      "owner": "editor/ui/src/structure_effect.rs",
-      "type": "StructureEffect",
-      "reason": "Strict schema-1 cell.ui.structure_effect nested reversible UI structure payload in Project typed history. Original request, exact asset/revision and canonical before/after are validated through the full UI reducer; same-value proof is ephemeral, 4 MiB delta/8 MiB paired Diff do not create a second author envelope."
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/node_insert.rs",
@@ -3845,7 +3864,17 @@
     {
       "owner": "editor/ui/src/domain_full.rs",
       "format": "cell.ui",
-      "policy": "Bounded non-AST source-shape preflight only. Original byte/depth limits and a controlled lexical/source-allocation prepass precede the unchanged serde_json::Deserializer::from_slice with original DeserializeSeed/Visitors. Current nodes/classes/stylesheet are counted; duplicate/unknown top-level fields, incomplete nodes and decoder.end remain rejected. Structural-string errors are fixed bounded diagnostics rather than Debug copies of author input. The new helper does not accept JSON/domain syntax or replace schema/complete author validation; CountingWriter still serializes nested metrics DTOs only, with no independent envelope or write authority."
+      "policy": "Bounded non-AST source-shape preflight only. Original byte/depth limits and a controlled lexical/source-allocation prepass precede the unchanged serde_json::Deserializer::from_slice with original DeserializeSeed/Visitors. Current nodes/classes/stylesheet are counted; duplicate/unknown top-level fields, incomplete nodes and decoder.end remain rejected. Structural-string errors are fixed bounded diagnostics rather than Debug copies of author input. The new helper does not accept JSON/domain syntax or replace schema/complete author validation; CountingWriter serializes nested metrics and complete local node/semantic-row DTOs into a checked count-only sink, with no independent envelope or write authority. The new process-only scalar property-scope cache is explicitly prepaid on all owning openers before the wide-profile None return; this grants no Full or retained-opening eligibility."
+    },
+    {
+      "owner": "editor/ui/src/property_scope.rs",
+      "format": "cell.ui",
+      "policy": "Process-only numeric local-closure cache of existing UI nodes and full owning widget semantic rows; private Copy scopes and persistent-map ownership contain no author body, DTO codec, schema acceptance or revision. No Serde free call or new envelope. The existing registered CountingWriter measures nodes/rows during fully validated root construction. Actual source-shape node count prepays initial map Work/Stage/Resident before any wide-profile fallback; complete cached native and copied-path allocation are included in current opener/authoring/root bounds. The read-only property A hook scans prepaid request fields and cached exact owner/target/node/row/class/style facts, returns None outside the old local reducer profile, and never traverses a Blueprint, unedited descendants or the whole author body. Original reducers, paired Diff, current source/permission and budget pools remain authoritative; source-candidate opt-in grants no cause or transition settlement credit."
+    },
+    {
+      "owner": "eui/src/declarative/style_sheet/authoring_shape.rs",
+      "format": "cell.ui",
+      "policy": "Process-only public Copy numeric StyleParseShape/StyleSheetShape/StyleResolveShape/StyleDeclarationShape/StyleMatchWork DTOs; no Serde derive/call, wire/header/version, Project/storage/history/permission dependency or author authority. Successful borrowed queries allocate no AST or collections and share the real comment/block/selector/declaration grammar and matching core. Invalid CSS still uses ordinary allocated diagnostics, which callers must prepay. Native BTree/String allocation primitive bounds declaration-map clone only under the pinned Rust layout; matched-rule pointer bytes are logical extent, sorting/class-comparison counts are raw Work, and cascade_upper is final map extent rather than cumulative insertion cost. Attribute lookups, shape-query scans, parser scratch/growth, merged cascade/source/value/token allocation, and all Builder/element-subtree/binding/Slot/factory costs remain caller-owned and must be prepaid independently. No budget pool, admission or settlement is changed by these shapes, and no persistent format family is created."
     },
     {
       "owner": "project/src/domain_preparation.rs",
@@ -3941,6 +3970,16 @@
       "owner": "editor/blueprint/src/incremental_adapter/node_delete.rs",
       "format": "cell.blueprint_program",
       "policy": "Standalone descriptor1 LocalNodeDelete1 only. Original caller prepays borrowed raw layout/typed upper; decode requires an object before serde_json::from_value(raw.clone()), then exact serde_json::to_value typed object equality and delta.validate. This is an owning cloned Value/DTO/canonical comparison, not allocation-free deserialization. Strict deny_unknown_fields DTOs, original request/complete Ref/source counts/stable identity runs, live/retired endpoints, source coverage before owning replan, exact original forward/inverse planner and output attachment/parameter rules are separately enforced. Only current nested LocalNodeDelete1 persists; standalone topology nodes_delete and descriptor7 history are rejected. Not a new author envelope or alternate storage path."
+    },
+    {
+      "owner": "editor/ui/src/authoring_effect.rs",
+      "format": "cell.ui.authoring_effect",
+      "policy": "Nested initial 1.0 UI local history payload in Project ApplyDomainDelta. The owner checks the current schema, revision, original request, birth owner and typed plan shape. The plan carries tree, curve, stylesheet or embedded behavior record mutations with stable identities. Strict typed envelope comparison delegates the embedded Definition payload to its owning decoder. Authoring caps are 4 MiB per effect and 8 MiB for paired local record Diff. Both directions validate actual source images and original intent. Project independently verifies the original command ID, cursor, owner, revision, request, source and complete paired Diff. The previous structure, PlotSafe, sparse and rich-Diff history representations were retired in this baseline."
+    },
+    {
+      "owner": "editor/ui/src/property_effect.rs",
+      "format": "cell.ui.property_records",
+      "policy": "Nested initial 1.0 UI property history payload in Project ApplyDomainDelta. Admission checks the exact discriminator, version, owner, wire size, bounded distinct fields, complete WidgetRef and valid before/after values. The owning reversible reducer checks actual old values and validates the candidate. Original Project cause verification binds the request and complete paired local record Diff. The previous property discriminator and rich-Diff history were retired."
     }
   ],
   "serialization_boundary_audit": [
@@ -4740,10 +4779,10 @@
     },
     {
       "owner": "editor/blueprint/src/behavior.rs",
-      "function": "bind_event_handler",
+      "function": "bind_event_plan",
       "serde_call": "serde_json::to_string",
       "count": 2,
-      "review": "nested_dto_or_third_party; production duplicate-handler check compares serialized existing and requested local targets when no abstract binding supplies identity; no file envelope is decoded or published",
+      "review": "Compares existing and requested typed local targets for duplicate handlers when no abstract binding supplies identity.",
       "families": []
     },
     {
@@ -4844,35 +4883,43 @@
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
-      "function": "prepare_action_with_birth",
+      "function": "prepare_action_with_birth_capture",
       "serde_call": "serde_json::to_string",
       "count": 2,
-      "review": "Nested bounded node before/after semantic Diff text in the actual confirmed-capable preparation function; Program property-topology delegates to the shared confirmed author reducer, other existing operations retain this path. No author envelope or independently generated Pin identity.",
-      "families": []
+      "review": "Writes bounded before/after node witnesses for the confirmed source and exact graph/member inputs.",
+      "families": [
+        "cell.semantic_diff"
+      ]
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
-      "function": "prepare_member",
+      "function": "prepare_member_capture",
       "serde_call": "serde_json::to_string",
       "count": 2,
-      "review": "nested_dto_or_third_party; emits typed before/after variable/interface member fields as semantic text under exact owner and expected author revision; not a document serializer or compatibility path",
-      "families": []
+      "review": "Emits typed before/after variable/interface member fields as semantic text under exact owner and revision. Both standalone and captured plans use the same witness.",
+      "families": [
+        "cell.semantic_diff"
+      ]
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
-      "function": "prepare_moves_with_noop",
+      "function": "prepare_moves_with_noop_capture",
       "serde_call": "serde_json::to_string",
       "count": 4,
-      "review": "nested_dto_or_third_party; prepare_moves_with_noop emits before/after node and GroupMoveImage presentation DTOs in forward/reverse semantic diffs. These calls belong to the actual outer preparation body after the local scope helper has ended.",
-      "families": []
+      "review": "Writes before/after node and group presentation witnesses for the exact move plan and its inverse. The existing candidate capture reuses the same plan.",
+      "families": [
+        "cell.semantic_diff"
+      ]
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
       "function": "transition",
       "serde_call": "serde_json::from_value",
-      "count": 5,
-      "review": "nested_dto_or_third_party; strict current standalone NodeInsert plus existing TopologyDelta/MemberDelta/MoveBatch/NodeDelta variants; insert dispatch verifies owning asset/graph and complete original request, then exact current member/identity/order in transition; no legacy create fallback or embedded capability expansion",
-      "families": []
+      "count": 1,
+      "review": "Decodes the typed topology after owning validation. Indexed standalone Program rejects the retired wire and node-delete topology variants before this path.",
+      "families": [
+        "cell.blueprint_program"
+      ]
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/topology.rs",
@@ -5410,8 +5457,10 @@
       "function": "apply_with_allocation",
       "serde_call": "serde_json::from_value",
       "count": 2,
-      "review": "nested_dto_or_third_party; the existing full UI reducer moved behind apply_with_allocation, decoding the original Plot binding and namespaced ui.edits StoredSlot DTOs with complete owning widget references; apply_with_sources delegates without allocation, while Reference uses the pre-admitted nonce path. No new document format or broader operation profile.",
-      "families": []
+      "review": "Decodes typed PlotCurveBinding and StoredSlot command arguments in the owning layout adapter. Complete request target, binding, layout and author validation remain in the reducer.",
+      "families": [
+        "cell.ui"
+      ]
     },
     {
       "owner": "editor/ui/src/layout_adapter.rs",
@@ -5447,18 +5496,20 @@
     },
     {
       "owner": "editor/ui/src/layout_adapter.rs",
-      "function": "snapshot",
+      "function": "snapshot_in",
       "serde_call": "serde_json::to_value",
-      "count": 7,
-      "review": "nested_dto_or_third_party; projects attributes, ordered child links, resource instance, public slots, attachment and slot declaration DTOs into complete semantic snapshots; does not publish or replace author authority",
-      "families": []
+      "count": 1,
+      "review": "Projects a public Slot declaration into a read-only semantic row with its complete owning target reference.",
+      "families": [
+        "cell.semantic_snapshot"
+      ]
     },
     {
       "owner": "editor/ui/src/layout_document/composition.rs",
-      "function": "decode_resource_document",
+      "function": "decode_fields",
       "serde_call": "serde_json::from_slice",
       "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
+      "review": "Shared cell.ui ResourceDocument decoder observes the opening byte cap and exact schema/version/row guards before composing and validating the owner.",
       "families": [
         "cell.ui"
       ]
@@ -5669,14 +5720,6 @@
       "families": []
     },
     {
-      "owner": "project/src/change_set.rs",
-      "function": "estimated_bytes",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "nested_dto_or_third_party; estimates serialized semantic diff metadata for the existing history budget, with no document codec or publication",
-      "families": []
-    },
-    {
       "owner": "project/src/domain_query.rs",
       "function": "query_in_mode",
       "serde_call": "serde_json::from_str",
@@ -5687,17 +5730,9 @@
     {
       "owner": "project/src/domain_query.rs",
       "function": "query_in_mode",
-      "serde_call": "serde_json::to_string",
-      "count": 1,
-      "review": "nested_dto_cursor_encode; encodes only binding digest and next page offset for the existing domain query DTO; source/authorization binding is verified by the same shared query implementation",
-      "families": []
-    },
-    {
-      "owner": "project/src/domain_query.rs",
-      "function": "query_in_mode",
       "serde_call": "serde_json::to_vec",
-      "count": 6,
-      "review": "nested_dto_budget_and_cursor_binding; retains exact original raw cursor tuple and full response; projected mode additionally binds explicit projection options and complete source schema fingerprint before independent projected paging. Full authority/Diff snapshots remain untouched.",
+      "count": 3,
+      "review": "Encodes the full/saved cursor source tuple and binds explicit projection options plus the complete adapter schema fingerprint when querying projected rows.",
       "families": []
     },
     {
@@ -6031,14 +6066,6 @@
       "families": [
         "cell.remote"
       ]
-    },
-    {
-      "owner": "project/src/resource_operation.rs",
-      "function": "estimated_bytes",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "nested_dto_or_third_party; estimates the serialized domain delta retained by a reversible operation for history limits, not an author envelope",
-      "families": []
     },
     {
       "owner": "project/src/resource_package.rs",
@@ -7453,18 +7480,18 @@
     },
     {
       "owner": "project/src/domain_query/projected.rs",
-      "function": "projected_page",
+      "function": "projected_rows",
       "serde_call": "serde_json::to_string",
       "count": 1,
-      "review": "nested_dto_cursor; same bounded binding/offset cursor role with projection/source/schema fingerprint binding, isolated from raw/full cursors.",
+      "review": "Emits only the source- and projection-bound query binding and offset for the actual projected result page.",
       "families": []
     },
     {
       "owner": "project/src/domain_query/projected.rs",
-      "function": "projected_page",
+      "function": "projected_rows",
       "serde_call": "serde_json::to_vec",
       "count": 2,
-      "review": "nested_dto_budget; measures complete projected metadata and each selected node before paging, keeps original identity/state and explicit source omission markers, never affects authoritative Diff snapshots.",
+      "review": "Measures complete projected paging metadata and each candidate row against the requested byte bound, preserving the explicit coverage/omission model.",
       "families": []
     },
     {
@@ -7583,10 +7610,10 @@
     },
     {
       "owner": "editor/ui/src/author_codec.rs",
-      "function": "encode_nodes_with_definition_capacity",
+      "function": "encode_view",
       "serde_call": "serde_json::to_writer_pretty",
       "count": 1,
-      "review": "Shared borrowed owning cell.ui canonical document writer and bounded append-only encoded-length sink; original public entry passes None/Vec::new. Private fallible capacity hint preserves every field/order/node-overlay/Inline/Shared attachment branch and byte bound, returns actual initial capacity, and supplies no identity or result-length authority.",
+      "review": "Shared canonical document writer streams the complete borrowed current DocumentView through its encoded-byte cap. Initial buffer capacity remains an allocation hint.",
       "families": [
         "cell.ui"
       ]
@@ -7605,16 +7632,6 @@
       "owner": "editor/ui/src/property_effect.rs",
       "function": "json_len",
       "serde_call": "serde_json::to_vec_pretty",
-      "count": 1,
-      "review": "nested property value/size accounting only; strict PropertyBatch discriminator and bounded reversible changes, no standalone author envelope",
-      "families": [
-        "cell.ui"
-      ]
-    },
-    {
-      "owner": "editor/ui/src/property_effect.rs",
-      "function": "property_value",
-      "serde_call": "serde_json::to_value",
       "count": 1,
       "review": "nested property value/size accounting only; strict PropertyBatch discriminator and bounded reversible changes, no standalone author envelope",
       "families": [
@@ -7767,66 +7784,22 @@
     },
     {
       "owner": "editor/ui/src/owning_working.rs",
-      "function": "plot_effect",
+      "function": "prepare_action",
       "serde_call": "serde_json::to_vec",
       "count": 1,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
-      "families": []
-    },
-    {
-      "owner": "editor/ui/src/owning_working.rs",
-      "function": "plot_effect",
-      "serde_call": "serde_json::from_value",
-      "count": 3,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
-      "families": []
-    },
-    {
-      "owner": "editor/ui/src/owning_working.rs",
-      "function": "prepare_action",
-      "serde_call": "serde_json::to_value",
-      "count": 2,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
+      "review": "Measures both complete local property-record Diff envelopes against the applicable normal or byte-no-op Diff bound.",
       "families": [
-        "cell.ui"
+        "cell.semantic_diff"
       ]
-    },
-    {
-      "owner": "editor/ui/src/owning_working.rs",
-      "function": "prepare_action",
-      "serde_call": "serde_json::to_vec",
-      "count": 4,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
-      "families": [
-        "cell.ui"
-      ]
-    },
-    {
-      "owner": "editor/ui/src/owning_working.rs",
-      "function": "is_noop_action",
-      "serde_call": "serde_json::to_vec",
-      "count": 2,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
-      "families": []
     },
     {
       "owner": "editor/ui/src/owning_working.rs",
       "function": "transition",
       "serde_call": "serde_json::to_vec",
       "count": 1,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
+      "review": "Checks the current property-record history discriminator and 64 KiB wire extent before typed PropertyBatch decoding and exact old-record validation in the forward or inverse reducer.",
       "families": [
-        "cell.ui"
-      ]
-    },
-    {
-      "owner": "editor/ui/src/owning_working.rs",
-      "function": "transition",
-      "serde_call": "serde_json::from_value",
-      "count": 1,
-      "review": "strict nested PropertyBatch/PlotSafeBlueprintEffect decode and bounded size; Plot scalar inner owner and target exactly paired; owning current schema, target and action validators gate persistence",
-      "families": [
-        "cell.ui"
+        "cell.ui.property_records"
       ]
     },
     {
@@ -7934,30 +7907,6 @@
       "families": []
     },
     {
-      "owner": "editor/ui/src/blueprint_incremental.rs",
-      "function": "plot_scalar_delta",
-      "serde_call": "serde_json::from_value",
-      "count": 3,
-      "review": "bounded owning UI decode and strict Plot scalar inner target/asset decode; no standalone wrapper envelope, guard validated before persistence",
-      "families": []
-    },
-    {
-      "owner": "editor/ui/src/blueprint_incremental.rs",
-      "function": "delta",
-      "serde_call": "serde_json::from_value",
-      "count": 7,
-      "review": "bounded owning UI decode and strict Plot scalar inner target/asset decode; no standalone wrapper envelope, guard validated before persistence",
-      "families": []
-    },
-    {
-      "owner": "editor/ui/src/blueprint_incremental.rs",
-      "function": "open_shared",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "bounded owning UI decode and strict Plot scalar inner target/asset decode; no standalone wrapper envelope, guard validated before persistence",
-      "families": []
-    },
-    {
       "owner": "editor/blueprint/src/embedded_incremental_adapter.rs",
       "function": "validate_persisted_blueprint_delta",
       "serde_call": "serde_json::from_value",
@@ -7969,17 +7918,21 @@
       "owner": "editor/ui/src/owning_working.rs",
       "function": "validate_persisted_ui_delta",
       "serde_call": "serde_json::to_vec",
-      "count": 2,
-      "review": "closed-history nested UI property/Plot scalar encoded-size admission; 64 KiB budget before strict variant decode and current-schema and owning action validation",
-      "families": []
+      "count": 1,
+      "review": "Enforces the 64 KiB compact wire cap on the current property-record history discriminator before owning typed validation.",
+      "families": [
+        "cell.ui.property_records"
+      ]
     },
     {
       "owner": "editor/ui/src/owning_working.rs",
       "function": "validate_persisted_ui_delta",
       "serde_call": "serde_json::from_value",
-      "count": 6,
-      "review": "closed-history strict PropertyBatch/PlotSafeBlueprintEffect and inner typed property decode; exact working schema, asset/target, unique fields and finite/type rules; returns validation success only after the complete current structure and owner checks",
-      "families": []
+      "count": 1,
+      "review": "Decodes the current PropertyBatch and checks exact schema/version/asset, nonempty bounded unique fields, complete target refs and valid before/after values. All-unchanged batches and unknown history discriminators are rejected.",
+      "families": [
+        "cell.ui.property_records"
+      ]
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter.rs",
@@ -8361,11 +8314,13 @@
     },
     {
       "owner": "editor/ui/src/layout_adapter.rs",
-      "function": "snapshot",
+      "function": "widget_row",
       "serde_call": "serde_json::to_string",
       "count": 1,
-      "review": "nested_dto_or_third_party; serialize the real ordered ChildLink/StoredSlot array once per parent into readonly ui.child_links_canonical Text, preserving exact JSON float spelling including signed zero and explicit Slot fields for complete Diff. This is a source-bound semantic witness, not a document writer or new envelope; its string/escaping costs remain in the original preparation budget.",
-      "families": []
+      "review": "Projects the exact ordered ChildLink/StoredSlot array as ui.child_links_canonical, preserving signed zero and explicit Slot fields.",
+      "families": [
+        "cell.semantic_snapshot"
+      ]
     },
     {
       "owner": "editor/ui/src/domain_full.rs",
@@ -8469,38 +8424,6 @@
       "serde_call": "serde_json::from_value",
       "count": 1,
       "review": "Decodes only strict internal SpatialDelta, checks owner/source and verifies original reducer before reopening the same Scene/Prefab codec.",
-      "families": []
-    },
-    {
-      "owner": "editor/ui/src/structure_effect.rs",
-      "function": "bounded_request",
-      "serde_call": "serde_json::to_writer",
-      "count": 1,
-      "review": "Lexically attributed Buffer writer in bounded_request caps the ephemeral request witness at 256 KiB, no new format or author storage. Actual enclosing Rust function body is source-scoped; completed local methods/functions do not own following calls.",
-      "families": []
-    },
-    {
-      "owner": "editor/ui/src/structure_effect.rs",
-      "function": "decode",
-      "serde_call": "serde_json::to_vec",
-      "count": 2,
-      "review": "Counts the nested structure effect and exact paired Diff against original 4/8 MiB limits, before accepting its source/request identity and reducer equivalence.",
-      "families": []
-    },
-    {
-      "owner": "editor/ui/src/structure_effect.rs",
-      "function": "decode",
-      "serde_call": "serde_json::from_value",
-      "count": 1,
-      "review": "Strict nested StructureEffect rejects unknown fields/schema/version/asset/operation and re-executes the unchanged full UI reducer on canonical source bytes.",
-      "families": []
-    },
-    {
-      "owner": "editor/ui/src/structure_effect.rs",
-      "function": "prepare_structure",
-      "serde_call": "serde_json::to_value",
-      "count": 2,
-      "review": "Encodes either validated reversible StructureEffect or ephemeral exact-request proof only after full UI reducer; zero-change proof is not allowed as persistent history.",
       "families": []
     },
     {
@@ -8627,11 +8550,13 @@
     },
     {
       "owner": "editor/blueprint/src/incremental_adapter/common_mutation_plan.rs",
-      "function": "prepare_common_field",
+      "function": "prepare_common_field_capture",
       "serde_call": "serde_json::to_string",
       "count": 2,
-      "review": "Exact existing before/after NodeImage text witnesses in paired semantic Diff for the common title/enabled NodeData field contract. Original complete target/scope/revision/apply checks and paid row preparation remain; no new author document or storage format.",
-      "families": []
+      "review": "Writes full before/after NodeImage text witnesses for the current title/enabled graph field contract with shared target, source and revision validation.",
+      "families": [
+        "cell.semantic_diff"
+      ]
     },
     {
       "owner": "editor/blueprint/src/pin_row_source.rs",
@@ -8743,6 +8668,581 @@
       "serde_call": "serde_json::to_string",
       "count": 2,
       "review": "nested_dto_or_third_party; Local PresentationId map-key byte contribution for before/after auxiliary rows, exact canonical indentation/count arithmetic only. No full author writer.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/behavior_author_identity.rs",
+      "function": "with_confirmed_behavior_ids",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Bounded original SemanticActionRequest is streamed into a 256 KiB request buffer solely to bind the synchronous confirmed-author identity namespace to the original Project/CID/source/owner/revision and complete request. Not an author envelope, authorization token, allocator sandbox or persisted context proof; Core original-source reprepare remains required.",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/authoring_effect.rs",
+      "function": "request_bytes",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Bounded 256 KiB Writer materializes the original semantic request witness for checked preparation/no-op matching; rejects growth before extending beyond the request cap. No author body or independent envelope.",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/authoring_effect.rs",
+      "function": "record_diff",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Hashes a canonical typed record path to form the owner-bound SemanticRef of the local Diff witness. Stable Node, Child, Series and Blueprint keys identify record membership within their owning collections.",
+      "families": [
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/authoring_effect.rs",
+      "function": "record_diff",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "Emits the complete typed path and explicit Missing/Present image in each local SemanticDiff1 PropertyChanged witness. Reverse witnesses use inverse patch order; the witness is read as an accepted-result projection only.",
+      "families": [
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/attachment_working.rs",
+      "function": "make",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Projects only the typed old and new attachment Slot member values into record witnesses. Slot identity, source and ordering remain owned by the shared attachment reducer.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/attachment_working.rs",
+      "function": "pretty_at",
+      "serde_call": "serde_json::to_writer_pretty",
+      "count": 1,
+      "review": "Count-only pretty writer measures the exact nested Slot record contribution at its real document indentation.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/attachment_working.rs",
+      "function": "exact",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Compares typed Slot record bytes after PartialEq, retaining wire distinctions including signed zero in values.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/graph_actions/request_profile.rs",
+      "function": "wire",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Bounded counting sink measures each graph-action request's actual nested wire extent before typed sequence preparation.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/graph_actions/sequence.rs",
+      "function": "exact",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Compares canonical supplied and freshly prepared typed sequence values for the original command and verified source.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/definition_component.rs",
+      "function": "open",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Opening decodes the original inline BlueprintDefinition slice from its owning document, checks the byte limit and Definition invariants, then builds the current record root. The UI document codec retains header and host validation.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/definition_declaration_crud.rs",
+      "function": "prepare_declaration_mutation_in",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Serializes the local Definition declaration edits after owner and payload shape checks. The same plan yields attachment Slot edits for UI history.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/definition_declarations.rs",
+      "function": "prepare_declaration_with_candidate_in",
+      "serde_call": "serde_json::to_value",
+      "count": 2,
+      "review": "Encodes the nested Definition declaration edits from the owning planner, including source-bound graph/declaration changes and changed-member validation for the candidate.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/definition_declarations.rs",
+      "function": "prepare_handler_with_candidate_in",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Emits nested Definition handler declaration records after owner and shape checks. The shared attachment reducer supplies the associated Slot edits.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/definition_declarations.rs",
+      "function": "install_first_handler_definition",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Captures local Definition records for the first handler and its graph after validating changed members on the candidate root.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/definition_host_nodes.rs",
+      "function": "prepare_node_host_records_in",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Serializes linked Definition and Slot changes after host-node planning and exact owner and shape checks.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/definition_library_install.rs",
+      "function": "prepare_builtin_call_install_in",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Serializes the owning Definition's local declaration edits for a call installation, including the exact library source and affected records.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/definition_library_replacement.rs",
+      "function": "compact_matches",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Streams a typed library source into an exact byte comparator for current Definition source replacement. Stops on actual mismatch and requires exact remainder exhaustion.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/definition_library_sources.rs",
+      "function": "update",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Derives a content digest and length for the actual library specification and each callable in the current Definition index. Source entries remain bound to their owning records.",
+      "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/definition_record_witness.rs",
+      "function": "row",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Projects an individual typed Definition record through the same wire fields used for its local before/after witness.",
+      "families": [
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/definition_record_witness.rs",
+      "function": "record_changes",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Compares before/after wire values for touched Definition records, preserving numeric distinctions and representing order changes as separate removal and insertion witnesses.",
+      "families": [
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter/node_budget/ui_validation_budget.rs",
+      "function": "paths",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Parses a borrowed inline Definition shape for open pricing and collection/path bounds. Complete owning Definition and UI validation still occur at open.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/authoring_effect.rs",
+      "function": "check_wire_size",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Count-only bounded sink enforces 4 MiB on authoring effects and 8 MiB on paired Diff. Admission charges for input and typed work remain with the owning caller.",
+      "families": [
+        "cell.ui.authoring_effect",
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/authoring_effect.rs",
+      "function": "into_wire",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Encodes the validated typed mutation and moves the separately owned nested Definition delta into its exact field. A prepared no-op uses a process-local witness outside persisted history.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/authoring_effect.rs",
+      "function": "decode_normalized",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Compares the typed envelope echo with the original object. The embedded Definition delta is restored and delegated to the owning Blueprint shape validator. Header, request revision, owner and birth fields are checked here.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_behavior.rs",
+      "function": "apply",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Serializes only the selected typed inline Definition when constructing or restoring a behavior attachment. The owning Definition opener validates the original bytes before building its root.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_behavior.rs",
+      "function": "changes",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Projects the newly created typed attachment into an explicit Missing/Present authoring-record witness. Existing attachments use local Slot and Definition witnesses.",
+      "families": [
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_curves.rs",
+      "function": "exact",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Compares the two touched Plot curve record images by canonical compact bytes, retaining typed identity and signed zero.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_curves.rs",
+      "function": "prepare",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "Decodes a bounded PlotCurveBinding after confirmed creation identity insertion or existing-series selection. The planner verifies complete target and host contracts before applying the curve edit.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_curves.rs",
+      "function": "member",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "Measures one concrete curve's canonical pretty contribution including its array context when updating current author body byte accounting.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_open.rs",
+      "function": "quote",
+      "serde_call": "serde_json::from_slice",
+      "count": 3,
+      "review": "Decodes a borrowed header and the budgeted stylesheet and node rows for exact opening relation and owning allocation bounds. The complete current owner opener validates and installs the root.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_open/relations.rs",
+      "function": "cost",
+      "serde_call": "serde_json::from_str",
+      "count": 6,
+      "review": "Borrows projected Plot parameter and attachment/Slot/inline Definition shapes for opening bounds after prepayment. The owning decoder validates complete source, identity, and schema.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_open/relations.rs",
+      "function": "constructor_parse",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Reads borrowed constructor row headers from the owning UI source within the reserved parse bound.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_open/relations.rs",
+      "function": "constructor_parse",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "Reads each nested constructor property shape from borrowed bytes to quote retained typed rows before actual decoding and validation.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_plan.rs",
+      "function": "verify_cause",
+      "serde_call": "serde_json::to_value",
+      "count": 6,
+      "review": "Compares original-source replanned curve edits, tree curve-retirement closure, and the remaining typed mutation plan with the history payload. Blueprint Definition edits use their owning cause checks.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_query.rs",
+      "function": "parse",
+      "serde_call": "serde_json::from_str",
+      "count": 2,
+      "review": "Reads two bounded authoring-record witnesses only to incrementally project an already accepted same-owner layout. Matching paths, canonical target digest and recognized record shapes are required; other changes trigger a view refresh.",
+      "families": [
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_query.rs",
+      "function": "parse",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Derives the witness target digest from the common typed path before treating a Diff as a view patch.",
+      "families": [
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_query.rs",
+      "function": "created_ui_widget",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "Reads a witness node ID and requires exact equality with the typed node path before focusing the new widget in the view.",
+      "families": [
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_query.rs",
+      "function": "exact",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Verifies exact projected placement and link images, including numeric spellings, before consuming a view-only patch.",
+      "families": [
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_query.rs",
+      "function": "layout_read_patch",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "Reads the old and new edge placement images to patch the view. It verifies parent, ordered siblings and exact old link, and declines an inconsistent or unsupported witness.",
+      "families": [
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_tree/plan.rs",
+      "function": "exact",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Compares complete touched typed tree records by compact JSON bytes before applying the reversible mutation.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_tree/plan.rs",
+      "function": "parse_slot",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "Converts the request's semantic Slot argument to the current typed layout Slot for the owning tree planner and validation.",
+      "families": [
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_tree/plan.rs",
+      "function": "diff",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Projects exact optional typed edge placements into local before/after Diff witnesses for changed tree relations.",
+      "families": [
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/current_tree/plan.rs",
+      "function": "link_bytes",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "Measures the canonical ChildLink contribution, including indentation and separator, for current author body byte accounting.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter.rs",
+      "function": "transition_record",
+      "serde_call": "serde_json::from_value",
+      "count": 4,
+      "review": "Decodes owned nested node-insert, member, move and scalar records after their current shape or wire-size checks. The corresponding owner-specific reducer validates the actual source and direction; node deletion and Pin shapes retain dedicated strict decoders.",
+      "families": [
+        "cell.blueprint_program",
+        "cell.ui.authoring_effect"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/incremental_adapter.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "Materializes the current inline Definition from its validated records for the explicit canonical encoding boundary.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/author_codec.rs",
+      "function": "node_view_bytes",
+      "serde_call": "serde_json::to_writer_pretty",
+      "count": 1,
+      "review": "Counts the canonical NodeView byte contribution and indentation in a streaming sink for one typed node row.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/author_codec.rs",
+      "function": "empty_slot_bytes",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "Measures the nested canonical empty behavior Slot contribution at its actual author body indentation.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/author_codec.rs",
+      "function": "attachment_member_bytes",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "Measures the exact typed attachment member, newlines and delimiter contribution to canonical UI bytes.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/author_codec.rs",
+      "function": "node_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Projects the actual canonical borrowed NodeView for the corresponding local authoring-record Diff.",
+      "families": [
+        "cell.ui",
+        "cell.semantic_diff"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/layout_adapter.rs",
+      "function": "plot_creation_value",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Converts a validated typed curve to a semantic creation command argument with its ID omitted. Confirmed planning assigns the actual series identity.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/layout_adapter.rs",
+      "function": "widget_row",
+      "serde_call": "serde_json::to_value",
+      "count": 6,
+      "review": "Projects attributes, ordered child links, resource instance, current curves, public slots and behavior attachment into owner-bound Widget semantic query rows.",
+      "families": [
+        "cell.semantic_snapshot"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "function": "inline_source",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Borrows the original inline Definition slice from the owning UI source; the current UI and Blueprint owning decoders retain full validation.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "function": "property_batch",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Measures the current semantic input and exact prepared typed PropertyBatch against the applicable 64 KiB limit.",
+      "families": [
+        "cell.ui.property_records"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/owning_working.rs",
+      "function": "property_batch",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Encodes the owning current field edits as PropertyBatch after reading their exact earlier values from the current root.",
+      "families": [
+        "cell.ui.property_records"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/project_adapter.rs",
+      "function": "prepare_environment",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Quotes the actual byte shape of a fixed typed empty Definition to price the current attachment opener. Actual request and authority still come from Project preparation.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "project/src/change_set.rs",
+      "function": "history_json_len",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Counts serialized retained history metadata and delta bytes with a streaming sink and checked arithmetic, returning a conservative fallback size on encoding failure.",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query.rs",
+      "function": "full_page",
+      "serde_call": "serde_json::to_vec",
+      "count": 3,
+      "review": "Measures full query schema, candidate rows and final response for the existing complete semantic query byte cap.",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query.rs",
+      "function": "full_page",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "Emits the source-bound query binding and next offset in the full-page DTO cursor.",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query.rs",
+      "function": "current_page",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "Rejects over-1024-byte cursors before decoding the current in-memory root query binding and offset. The method verifies the binding for the actual source and scope.",
+      "families": []
+    },
+    {
+      "owner": "project/src/domain_query.rs",
+      "function": "current_page",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Binds the exact current policy, owner, revision, schema and filter to the current-source page cursor using canonical serialized inputs.",
       "families": []
     }
   ]

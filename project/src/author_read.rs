@@ -98,6 +98,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             &self.domain_adapters,
             request.asset,
             &bounded,
+            self.reference_runtime().map(|runtime| &runtime.head.head),
         )
         .await
         .map_err(|e| crate::ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;

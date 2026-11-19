@@ -827,12 +827,14 @@ where
         self.read_authority_receipt().await.map_err(|error| {
             ProjectCommandError::new(ProjectErrorCode::RevisionConflict, error.to_string())
         })?;
-        let document = crate::domain_query::read_document(
+        let document = crate::domain_query::read_document_with_context(
             &self.storage,
             &self.state,
             principal,
             &self.domain_adapters,
             asset,
+            &cell_storage::OperationContext::default(),
+            self.reference_runtime().map(|runtime| &runtime.head.head),
         )
         .await?;
         self.read_authority_receipt().await.map_err(|error| {
@@ -841,17 +843,17 @@ where
         Ok(document)
     }
 
-    fn current_query_head(&self, asset: db::AssetId) -> crate::domain_query::QueryReadHead {
+    fn query_head(&self, asset: Option<db::AssetId>) -> crate::domain_query::QueryReadHead<'_> {
+        let runtime = self.reference_runtime();
         crate::domain_query::QueryReadHead {
             published: self
                 .last_publication
                 .as_ref()
                 .and_then(|p| p.head_storage_image),
-            author_image: self
-                .reference
-                .as_ref()
-                .and_then(|r| r.owners.get(&asset))
+            author_image: asset
+                .and_then(|asset| runtime?.owners.get(&asset))
                 .map(|o| o.image.into_raw()),
+            pack_head: runtime.map(|runtime| &runtime.head.head),
         }
     }
     pub async fn query_domain(
@@ -876,7 +878,7 @@ where
             principal,
             &self.domain_adapters,
             request,
-            self.current_query_head(request.asset),
+            self.query_head(Some(request.asset)),
         )
         .await?;
         self.read_authority_receipt().await.map_err(|error| {
@@ -915,9 +917,7 @@ where
             principal,
             &self.domain_adapters,
             request,
-            self.last_publication
-                .as_ref()
-                .and_then(|receipt| receipt.head_storage_image),
+            self.query_head(None),
         )
         .await?;
         self.read_authority_receipt().await.map_err(|error| {
@@ -950,7 +950,7 @@ where
             principal,
             &self.domain_adapters,
             request,
-            self.current_query_head(request.asset),
+            self.query_head(Some(request.asset)),
             false,
             projection,
         )
@@ -990,9 +990,7 @@ where
             principal,
             &self.domain_adapters,
             request,
-            self.last_publication
-                .as_ref()
-                .and_then(|receipt| receipt.head_storage_image),
+            self.query_head(None),
             true,
             projection,
         )

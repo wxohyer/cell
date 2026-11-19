@@ -61,6 +61,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             &self.domain_adapters,
             *asset,
             &OperationContext::default().with_budget(MAX_IMAGE as u64),
+            self.reference_runtime().map(|runtime| &runtime.head.head),
         )
         .await?;
         if action.expected_revision != Some(current.revision) {

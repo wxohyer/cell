@@ -845,7 +845,7 @@ struct ExactSourceQueryAdapter {
 }
 impl ProjectDomainAdapter for ExactSourceQueryAdapter {
     fn domain(&self) -> SemanticName {
-        "test.exact_source_query".parse().unwrap()
+        GraphAdapter.domain()
     }
     fn supports(&self, kind: &AssetKind) -> bool {
         *kind == AssetKind::Model
@@ -864,6 +864,13 @@ impl ProjectDomainAdapter for ExactSourceQueryAdapter {
         _: &SemanticActionRequest,
     ) -> Result<ProjectDomainApplyResult, ProjectCommandError> {
         Err(invalid("exact query fixture"))
+    }
+    fn operation_schema(&self) -> Result<ProjectDomainSchema, ProjectCommandError> {
+        Ok(ProjectDomainSchema {
+            schema_version: 1,
+            domain: self.domain(),
+            operations: Vec::new(),
+        })
     }
     fn query_source_requirements(
         &self,
@@ -886,6 +893,117 @@ impl ProjectDomainAdapter for ExactSourceQueryAdapter {
             ]))
         }
     }
+    fn query_snapshot_with_sources(
+        &self,
+        _: db::ProjectId,
+        asset: AssetId,
+        bytes: &[u8],
+        revision: u64,
+        descriptors: &ProjectDomainDescriptors,
+    ) -> Result<cell_semantics::SemanticSnapshot, ProjectCommandError> {
+        let document: Document = serde_json::from_slice(bytes).map_err(invalid)?;
+        if document.asset != Some(asset) || document.bindings.get("material") != Some(&self.exact) {
+            return Err(invalid("query did not read the exact saved model binding"));
+        }
+        let descriptor = descriptors
+            .get(self.exact.asset, self.exact.revision)
+            .ok_or_else(|| invalid("query did not resolve the exact material"))?;
+        let digest = db::BlobId::for_bytes(&descriptor.bytes);
+        let mut snapshot = cell_semantics::SemanticSnapshot::new(self.domain(), revision);
+        let kind: SemanticName = "test.packed_query".parse().unwrap();
+        snapshot.nodes.push(cell_semantics::SemanticNode {
+            reference: SemanticRef::persistent(kind.clone(), asset.into_raw()),
+            kind,
+            label: digest.to_string(),
+            description: None,
+            state: Default::default(),
+            properties: Default::default(),
+            relations: Vec::new(),
+            affordances: Vec::new(),
+            origin: None,
+        });
+        Ok(snapshot)
+    }
+}
+
+#[test]
+fn packed_saved_domain_queries_read_the_model_and_exact_material_without_loose_objects() {
+    pollster::block_on(async {
+        let (dir, _provider, session) = create().await;
+        let (_run, seal, graph) = material_graph(&session, false).await;
+        let prepared = session
+            .prepare_import_graph(
+                seal,
+                graph,
+                destination(&session),
+                "packed saved query".into(),
+                session.current_project_revision().unwrap(),
+                OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        let model = prepared.preview().imported_assets[&key("model")].asset;
+        let exact = prepared.preview().imported_assets[&key("middle")];
+        let imported = session
+            .accept_prepared_session_edit(prepared, session.edit_cursor().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(imported.status, ProjectSessionEditStatus::AcceptedInSession);
+        save(&session).await;
+        let catalog = session.current_catalog().unwrap();
+        let content = |revision: db::AssetRevisionId| {
+            catalog.revisions[&revision]
+                .blobs
+                .iter()
+                .find(|blob| blob.role == "content")
+                .unwrap()
+                .blob
+        };
+        let material = content(exact.revision.unwrap());
+        let root_path = dir.join("actual.cell");
+        for digest in [
+            content(catalog.assets[&model].current_revision.unwrap()),
+            material,
+        ] {
+            let hex = digest.hex();
+            assert!(
+                !root_path
+                    .join(".cell/objects")
+                    .join(&hex[..2])
+                    .join(hex)
+                    .exists()
+            );
+        }
+        drop(session);
+        crate::finish_idle_project_object_collection();
+        let cold = provider(&dir.join("query-reader"))
+            .open_project(
+                ProjectLocator::DesktopPath(root_path.clone()),
+                ProjectAccessMode::ReadOnly,
+            )
+            .await
+            .unwrap();
+        cold.configure_domain_adapter(Arc::new(ExactSourceQueryAdapter { exact }))
+            .unwrap();
+        let head = root_path.join(".cell/HEAD.json");
+        let before = std::fs::read(&head).unwrap();
+        let cursor = cold.edit_cursor().unwrap();
+        let request = ProjectDomainQuery::new(model);
+        let full = cold.query_saved_domain(request.clone()).await.unwrap();
+        let projected = cold
+            .query_saved_projected_domain(request, Default::default())
+            .await
+            .unwrap();
+        assert!(full.read_only && projected.read_only);
+        assert_eq!(full.document_revision, 0);
+        assert_eq!(projected.document_revision, 0);
+        assert_eq!(full.snapshot.nodes.len(), 1);
+        assert_eq!(projected.nodes.len(), 1);
+        assert_eq!(full.snapshot.nodes[0].label, material.to_string());
+        assert_eq!(projected.nodes[0].label, material.to_string());
+        assert_eq!(cold.edit_cursor().unwrap(), cursor);
+        assert_eq!(std::fs::read(&head).unwrap(), before);
+    });
 }
 struct EncodeProbeRoot {
     root: GraphRoot,

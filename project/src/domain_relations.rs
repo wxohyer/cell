@@ -14,7 +14,7 @@ use std::{
 
 use cell_permission::PrincipalContext;
 use cell_storage::{AsyncStorage, OperationContext, StorageError, StorageScheme, VirtualPath};
-use db::{AssetId, AssetKind, AssetRevisionId, BlobId};
+use db::{AssetId, AssetKind, AssetRevisionId, BlobId, ProjectId};
 
 use crate::{
     ProjectCommandError, ProjectDomainAdapter, ProjectDomainAssetReference, ProjectErrorCode,
@@ -243,7 +243,9 @@ impl<'a> Budget<'a> {
             job.work(upper)?;
             job.stage(upper)?;
             job.resident(upper)?;
-            job.io(len)?;
+            if !job.pack_is_bound() {
+                job.io(len)?;
+            }
         }
         self.bytes = next;
         self.descriptors += 1;
@@ -395,6 +397,7 @@ async fn resolve_sources<S: AsyncStorage>(
                 if let Some(job) = resolver.budget.project_budget.as_deref_mut() {
                     verify_stored_objects_with_budget(
                         storage,
+                        state.catalog.project_id,
                         &resolver.evidence.objects,
                         context,
                         job,
@@ -566,7 +569,17 @@ impl<'a, S: AsyncStorage> Resolver<'a, S> {
             // This is an exact saved object image, never a draft-by-asset fallback.
             Arc::from(copy.bytes.as_slice())
         } else {
-            Arc::from(read_object(self.storage, blob.blob, blob.len, self.budget.context).await?)
+            Arc::from(
+                read_object_in(
+                    self.storage,
+                    self.state.catalog.project_id,
+                    blob.blob,
+                    blob.len,
+                    self.budget.context,
+                    self.budget.project_budget.as_deref_mut(),
+                )
+                .await?,
+            )
         };
         self.budget.check()?;
         // Pinned dependencies may use a newer author format than their current revision.
@@ -962,27 +975,62 @@ pub(crate) async fn verify_stored_objects<S: AsyncStorage>(
 }
 pub(crate) async fn verify_stored_objects_with_budget<S: AsyncStorage>(
     storage: &S,
+    project: ProjectId,
     objects: &BTreeMap<BlobId, u64>,
     context: &OperationContext,
     job: &mut crate::reference_format::Budget,
 ) -> Result<(), ProjectCommandError> {
-    verify_stored_objects_in(storage, objects, context, Some(job)).await
+    verify_stored_objects_in(storage, objects, context, Some((project, job))).await
 }
 async fn verify_stored_objects_in<S: AsyncStorage>(
     storage: &S,
     objects: &BTreeMap<BlobId, u64>,
     context: &OperationContext,
-    job: Option<&mut crate::reference_format::Budget>,
+    source: Option<(ProjectId, &mut crate::reference_format::Budget)>,
 ) -> Result<(), ProjectCommandError> {
     let mut budget = Budget::new(context);
-    budget.project_budget = job;
+    let project = source.map(|(project, job)| {
+        budget.project_budget = Some(job);
+        project
+    });
     budget.check()?;
     for (&hash, &len) in objects {
         budget.descriptor(len)?;
-        read_object(storage, hash, len, context).await?;
+        if let Some(project) = project {
+            read_object_in(
+                storage,
+                project,
+                hash,
+                len,
+                context,
+                budget.project_budget.as_deref_mut(),
+            )
+            .await?;
+        } else {
+            read_object(storage, hash, len, context).await?;
+        }
         budget.check()?;
     }
     Ok(())
+}
+
+pub(crate) async fn read_object_in<S: AsyncStorage>(
+    storage: &S,
+    project: ProjectId,
+    hash: BlobId,
+    len: u64,
+    context: &OperationContext,
+    job: Option<&mut crate::reference_format::Budget>,
+) -> Result<Vec<u8>, ProjectCommandError> {
+    let Some(job) = job.filter(|job| job.pack_is_bound()) else {
+        return read_object(storage, hash, len, context).await;
+    };
+    context.check(len).map_err(storage_error)?;
+    let result =
+        crate::reference_format::read_packed_resource(storage, project, hash, len, job, context)
+            .await;
+    context.check(len).map_err(storage_error)?;
+    result
 }
 
 pub(crate) async fn read_object<S: AsyncStorage>(
@@ -1015,7 +1063,7 @@ pub(crate) async fn read_object<S: AsyncStorage>(
 
 fn verify_bytes(bytes: &[u8], hash: BlobId, len: u64) -> Result<(), ProjectCommandError> {
     if bytes.len() as u64 != len || BlobId::for_bytes(bytes) != hash {
-        return Err(invalid("relation descriptor length or digest mismatch"));
+        return Err(invalid("relation descriptor integrity mismatch"));
     }
     Ok(())
 }

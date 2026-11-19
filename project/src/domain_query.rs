@@ -2,7 +2,9 @@
 use crate::*;
 use cell_permission::PrincipalContext;
 use cell_semantics::*;
-use cell_storage::{AsyncStorage, OperationContext, StorageScheme, VirtualPath};
+use cell_storage::{AsyncStorage, OperationContext};
+#[cfg(test)]
+use cell_storage::{StorageScheme, VirtualPath};
 use db::{AssetId, BlobId, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, sync::Arc};
@@ -67,15 +69,17 @@ impl ProjectDomainView {
 /// Bind a current page to the persistent author image when available. A local
 /// non-reference session uses its immutable body identity instead.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct QueryReadHead {
+pub(crate) struct QueryReadHead<'a> {
     pub published: Option<BlobId>,
     pub author_image: Option<cell_id::CellId>,
+    pub pack_head: Option<&'a crate::reference_format::Head>,
 }
-impl From<Option<BlobId>> for QueryReadHead {
+impl From<Option<BlobId>> for QueryReadHead<'_> {
     fn from(published: Option<BlobId>) -> Self {
         Self {
             published,
             author_image: None,
+            pack_head: None,
         }
     }
 }
@@ -140,6 +144,7 @@ pub fn domain_parameter(
 }
 
 /// Read the current document without creating or updating a working copy.
+#[cfg(test)]
 pub(crate) async fn read_document<S: AsyncStorage>(
     storage: &S,
     state: &ProjectResourceState,
@@ -154,6 +159,7 @@ pub(crate) async fn read_document<S: AsyncStorage>(
         adapters,
         asset_id,
         &OperationContext::default(),
+        None,
     )
     .await
 }
@@ -250,37 +256,26 @@ pub(crate) async fn read_document_image_with_budget<S: AsyncStorage>(
             return Err(budget());
         }
         context.check(blob.len).map_err(storage_error)?;
-        let hex = blob.blob.hex();
-        let path = VirtualPath::new(
-            StorageScheme::Project,
-            format!(".cell/objects/{}/{hex}", &hex[..2]),
-        )
-        .map_err(|e| invalid(e.to_string()))?;
-        let metadata = storage
-            .metadata_async(&path)
-            .await
-            .map_err(|e| invalid(e.to_string()))?;
-        context.check(metadata.len).map_err(storage_error)?;
-        if metadata.is_directory || metadata.len != blob.len {
-            return Err(invalid("saved domain metadata integrity mismatch"));
-        }
         let upper = blob
             .len
             .checked_mul(2)
             .and_then(|n| n.checked_add(4096))
             .ok_or_else(budget)?;
-        job.io(blob.len)?;
         job.work(upper)?;
         job.stage(upper)?;
         job.resident(upper)?;
-        let bytes = storage
-            .read_async(&path, &context.clone().with_budget(blob.len))
-            .await
-            .map_err(storage_error)?;
-        context.check(bytes.len() as u64).map_err(storage_error)?;
-        if bytes.len() as u64 != blob.len || BlobId::for_bytes(&bytes) != blob.blob {
-            return Err(invalid("saved domain content integrity mismatch"));
+        if !job.pack_is_bound() {
+            job.io(blob.len)?;
         }
+        let bytes = crate::domain_relations::read_object_in(
+            storage,
+            state.catalog.project_id,
+            blob.blob,
+            blob.len,
+            &context,
+            Some(job),
+        )
+        .await?;
         (bytes, 0, false)
     } else {
         let bound = adapter
@@ -326,8 +321,27 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     asset_id: AssetId,
     context: &OperationContext,
+    pack_head: Option<&crate::reference_format::Head>,
 ) -> Result<ProjectWorkingCopy, ProjectCommandError> {
     let mut job = crate::reference_format::Budget::cold();
+    if let Some(head) = pack_head {
+        job.bind_pack(head)?;
+    }
+    read_document_in_job(
+        storage, state, principal, adapters, asset_id, context, &mut job,
+    )
+    .await
+}
+
+pub(crate) async fn read_document_in_job<S: AsyncStorage>(
+    storage: &S,
+    state: &ProjectResourceState,
+    principal: &PrincipalContext,
+    adapters: &[Arc<dyn ProjectDomainAdapter>],
+    asset_id: AssetId,
+    context: &OperationContext,
+    job: &mut crate::reference_format::Budget,
+) -> Result<ProjectWorkingCopy, ProjectCommandError> {
     if let Some((adapter, copy, _)) = working_query_source(state, principal, adapters, asset_id)? {
         context
             .check(copy.bytes.size_upper_bound() as u64)
@@ -344,7 +358,7 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
                     e.to_string(),
                 )
             })?;
-        crate::domain_preparation::prepare_environment(adapter, &mut job)?;
+        crate::domain_preparation::prepare_environment(adapter, job)?;
         // The explicit document caller may request the complete byte projection.
         // Preserve the original encoding allowance even if a typed GUI caller
         // only borrows the shared body.
@@ -354,10 +368,7 @@ pub(crate) async fn read_document_with_context<S: AsyncStorage>(
         job.resident(upper)?;
         return Ok(copy.clone());
     }
-    read_document_with_budget(
-        storage, state, principal, adapters, asset_id, context, &mut job,
-    )
-    .await
+    read_document_with_budget(storage, state, principal, adapters, asset_id, context, job).await
 }
 
 pub(crate) async fn read_document_with_budget<S: AsyncStorage>(
@@ -398,6 +409,7 @@ pub(crate) async fn read_document_with_budget<S: AsyncStorage>(
     .await?;
     crate::domain_relations::verify_stored_objects_with_budget(
         storage,
+        state.catalog.project_id,
         &relations.objects,
         context,
         job,
@@ -443,7 +455,7 @@ pub(crate) async fn query_at_head<S: AsyncStorage>(
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
-    source_head: impl Into<QueryReadHead>,
+    source_head: QueryReadHead<'_>,
 ) -> Result<ProjectDomainView, ProjectCommandError> {
     query_in(
         storage,
@@ -454,7 +466,7 @@ pub(crate) async fn query_at_head<S: AsyncStorage>(
         adapters,
         request,
         false,
-        source_head.into(),
+        source_head,
     )
     .await
 }
@@ -467,7 +479,7 @@ pub(crate) async fn query_saved<S: AsyncStorage>(
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
-    source_head: Option<BlobId>,
+    source_head: QueryReadHead<'_>,
 ) -> Result<ProjectDomainView, ProjectCommandError> {
     query_in(
         storage,
@@ -478,7 +490,7 @@ pub(crate) async fn query_saved<S: AsyncStorage>(
         adapters,
         request,
         true,
-        source_head.into(),
+        source_head,
     )
     .await
 }
@@ -493,7 +505,7 @@ async fn query_in<S: AsyncStorage>(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
     saved: bool,
-    source_head: QueryReadHead,
+    source_head: QueryReadHead<'_>,
 ) -> Result<ProjectDomainView, ProjectCommandError> {
     match query_in_mode(
         storage,
@@ -520,7 +532,7 @@ enum DomainQueryResult {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn query_projected_at_head<S: AsyncStorage>(
+pub(crate) async fn query_projected_at_head<'a, S: AsyncStorage>(
     storage: &S,
     state: &ProjectResourceState,
     revision: ProjectRevision,
@@ -528,7 +540,7 @@ pub(crate) async fn query_projected_at_head<S: AsyncStorage>(
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
-    source_head: impl Into<QueryReadHead>,
+    source_head: impl Into<QueryReadHead<'a>>,
     saved: bool,
     projection: &ProjectDomainProjection,
 ) -> Result<ProjectDomainProjectedView, ProjectCommandError> {
@@ -561,7 +573,7 @@ async fn query_in_mode<S: AsyncStorage>(
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
     saved: bool,
-    source_head: QueryReadHead,
+    source_head: QueryReadHead<'_>,
     projection: Option<&ProjectDomainProjection>,
 ) -> Result<DomainQueryResult, ProjectCommandError> {
     if let Some(projection) = projection {
@@ -574,6 +586,9 @@ async fn query_in_mode<S: AsyncStorage>(
         ));
     }
     let mut job = crate::reference_format::Budget::cold();
+    if let Some(head) = source_head.pack_head {
+        job.bind_pack(head)?;
+    }
     let context = OperationContext::default().with_budget(MAX_DOCUMENT);
     if !saved
         && let Some(view) = current_page(
@@ -1105,7 +1120,7 @@ fn current_page(
     principal: &PrincipalContext,
     adapters: &[Arc<dyn ProjectDomainAdapter>],
     request: &ProjectDomainQuery,
-    head: QueryReadHead,
+    head: QueryReadHead<'_>,
     projection: Option<&ProjectDomainProjection>,
     job: &mut crate::reference_format::Budget,
 ) -> Result<Option<DomainQueryResult>, ProjectCommandError> {

@@ -197,40 +197,31 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
             Arc::new(selected)
         }
     };
-    require(
-        root.folders.is_some() == root.selected_folders.is_some(),
-        "Folders author/selected explicit shape",
-    )?;
-    let (author_folders, folders) =
-        read_folders(storage, project, root.folders.as_ref(), &catalog, b).await?;
-    let (_, selected_folders) = read_folders(
-        storage,
-        project,
-        root.selected_folders.as_ref(),
-        selected_resource_catalog_value.as_ref(),
-        b,
-    )
-    .await?;
-    let folders_value: Folders = codec::read(
-        storage,
-        root.folders
-            .as_ref()
-            .ok_or_else(|| invalid("new Folders root required"))?,
-        project,
-        Role::Folders,
-        b,
-    )
-    .await?;
-    let selected_folders_value: Folders = codec::read(
-        storage,
-        root.selected_folders
-            .as_ref()
-            .ok_or_else(|| invalid("selected Folders root required"))?,
-        project,
-        Role::Folders,
-        b,
-    )
-    .await?;
+    let folders = root
+        .folders
+        .clone()
+        .ok_or_else(|| invalid("author Folders root required"))?;
+    let selected_folders = root
+        .selected_folders
+        .clone()
+        .ok_or_else(|| invalid("selected Folders root required"))?;
+    let folders_value: Arc<Folders> =
+        Arc::new(codec::read(storage, &folders, project, Role::Folders, b).await?);
+    let author_folders =
+        crate::history::reference_folders::validate_state(&folders_value, &catalog, b)?;
+    let selected_folders_value = if folders == selected_folders {
+        folders_value.clone()
+    } else {
+        Arc::new(codec::read(storage, &selected_folders, project, Role::Folders, b).await?)
+    };
+    // The same verified bytes may be selected against a different asset inventory.
+    if folders != selected_folders || root.catalog != selected_resource_catalog_ref {
+        crate::history::reference_folders::validate_state(
+            &selected_folders_value,
+            selected_resource_catalog_value.as_ref(),
+            b,
+        )?;
+    }
     let selected_settings_value: db::ProjectSettings = codec::read(
         storage,
         selected_settings(&root),
@@ -592,27 +583,13 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
             "legacy Settings fallback cannot erase independent selection",
         )?;
     }
-    if root.folders.is_none() {
-        require(
-            publication_record.folders.is_none()
-                && history.iter_undo().chain(history.iter_redo()).all(|entry| {
-                    entry.reference_entry().is_some_and(|stored| {
-                        !matches!(&stored.effect, Effect::Folders { .. })
-                            && !matches!(
-                                &stored.effect,
-                                Effect::SavedSelection {
-                                    folders: Some(_),
-                                    ..
-                                }
-                            )
-                    })
-                }),
-            "legacy Folders fallback cannot erase explicit directory history/publication",
-        )?;
-    }
     // 物理publication元数据是明确验证依赖，不递归parent或Catalog所有revision正文。
-    let physical_catalog = if publication_record.catalog != root.catalog {
-        let physical_catalog: db::ResourceCatalog = codec::read(
+    let physical_catalog = if publication_record.catalog == root.catalog {
+        std::borrow::Cow::Borrowed(catalog_value.as_ref())
+    } else if publication_record.catalog == selected_resource_catalog_ref {
+        std::borrow::Cow::Borrowed(selected_resource_catalog_value.as_ref())
+    } else {
+        let owned_physical_catalog = codec::read(
             storage,
             &publication_record.catalog,
             project,
@@ -620,41 +597,43 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
             b,
         )
         .await?;
-        db::validate_catalog(&physical_catalog).map_err(io)?;
+        db::validate_catalog(&owned_physical_catalog).map_err(io)?;
         require(
-            physical_catalog.project_id == project,
+            owned_physical_catalog.project_id == project,
             "physical closure catalog project",
         )?;
         required.record_verified(&publication_record.catalog, b)?;
-        Some(physical_catalog)
-    } else {
-        None
+        std::borrow::Cow::Owned(owned_physical_catalog)
     };
     // 解释层保真实Published的单调时间；raw cache/ref继续绑定原持久字节。
     crate::history::reference_resource_save::retain_publication_times(
         &mut author_state.catalog,
-        physical_catalog.as_ref().unwrap_or(catalog_value.as_ref()),
+        &physical_catalog,
     )?;
-    read_folders(
-        storage,
-        project,
-        publication_record.folders.as_ref(),
-        physical_catalog.as_ref().unwrap_or(catalog_value.as_ref()),
-        b,
-    )
-    .await?;
-    images
-        .hydrate_archive(
-            &publication_record.archive,
-            physical_catalog.as_ref().unwrap_or(catalog_value.as_ref()),
+    let checked_author_folders =
+        publication_record.catalog == root.catalog && publication_record.folders == root.folders;
+    let checked_selected_folders = publication_record.catalog == selected_resource_catalog_ref
+        && publication_record.folders == root.selected_folders;
+    if !checked_author_folders && !checked_selected_folders {
+        read_folders(
+            storage,
+            project,
+            publication_record.folders.as_ref(),
+            &physical_catalog,
             b,
         )
+        .await?;
+    }
+    images
+        .hydrate_archive(&publication_record.archive, &physical_catalog, b)
         .await?;
     required.record_verified(&publication_record.archive, b)?;
     if let Some(reference) = &publication_record.folders {
         required.record_verified(reference, b)?;
     }
-    if publication_record.settings != root.settings {
+    if publication_record.settings != root.settings
+        && &publication_record.settings != selected_settings(&root)
+    {
         let physical_settings: db::ProjectSettings = codec::read(
             storage,
             &publication_record.settings,
@@ -676,12 +655,7 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
     .await?;
     require(
         physical_slots.len() <= MAX_ACTIVE_AUTHORS as u64
-            && physical_slots.len()
-                == physical_catalog
-                    .as_ref()
-                    .unwrap_or(catalog_value.as_ref())
-                    .assets
-                    .len() as u64,
+            && physical_slots.len() == physical_catalog.assets.len() as u64,
         "history baseline actual physical owner set",
     )?;
     let mut history_baseline = BTreeMap::new();
@@ -691,8 +665,6 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
         require(
             key == slot.owner.to_string()
                 && physical_catalog
-                    .as_ref()
-                    .unwrap_or(catalog_value.as_ref())
                     .assets
                     .get(&slot.owner)
                     .is_some_and(|asset| {
@@ -705,11 +677,7 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
                     .get(&slot.owner)
                     .or_else(|| author_state.catalog.retired_assets.get(&slot.owner))
                     .is_some()
-                && physical_catalog
-                    .as_ref()
-                    .unwrap_or(catalog_value.as_ref())
-                    .revisions
-                    .get(&slot.revision)
+                && physical_catalog.revisions.get(&slot.revision)
                     == author_state.catalog.revisions.get(&slot.revision),
             "history baseline actual physical pin/library/known owner",
         )?;
@@ -1061,8 +1029,8 @@ pub(super) async fn state_with_prior<S: AsyncStorage>(
         selected_resource_catalog_value,
         archive_value,
         selected_archive_value,
-        folders_value: Arc::new(folders_value),
-        selected_folders_value: Arc::new(selected_folders_value),
+        folders_value,
+        selected_folders_value,
         selected_settings_value: Arc::new(selected_settings_value),
         state: author_state,
         settings,

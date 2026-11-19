@@ -847,19 +847,24 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 return Ok(Some(snapshot));
             }
         }
-        let document = crate::domain_query::read_document_with_context(
+        let mut job = crate::reference_format::Budget::cold();
+        if let Some(runtime) = self.reference_runtime() {
+            job.bind_pack(&runtime.head.head)?;
+        }
+        let document = crate::domain_query::read_document_in_job(
             &self.storage,
             state,
             principal,
             &self.domain_adapters,
             asset,
             &context,
+            &mut job,
         )
         .await?;
         *remaining = remaining
             .checked_sub(document.bytes.len())
             .ok_or_else(budget)?;
-        let sources = crate::domain_relations::resolve_query_sources(
+        let sources = crate::domain_relations::resolve_query_sources_with_budget(
             &self.storage,
             state,
             principal,
@@ -870,6 +875,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 bytes: &document.bytes,
             },
             &context,
+            &mut job,
         )
         .await?;
         *remaining = remaining

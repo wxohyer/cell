@@ -501,7 +501,7 @@ fn folder_moves_checkpoint_actual_effect_missing_corrupt_restores_exact_cold() {
                 crate::reference_format::Role::Folders => {
                     let envelope: crate::reference_format::Envelope<
                         crate::reference_format::Folders,
-                    > = crate::reference_format::decode(
+                    > = crate::reference_format::decode_object_for_test(
                         &bytes,
                         r.role,
                         &mut crate::reference_format::Budget::cold(),
@@ -517,7 +517,7 @@ fn folder_moves_checkpoint_actual_effect_missing_corrupt_restores_exact_cold() {
                 }
                 crate::reference_format::Role::Diff => {
                     let envelope: crate::reference_format::Envelope<Vec<ProjectChange>> =
-                        crate::reference_format::decode(
+                        crate::reference_format::decode_object_for_test(
                             &bytes,
                             r.role,
                             &mut crate::reference_format::Budget::cold(),
@@ -613,7 +613,8 @@ fn fresh_history_projection_maximum_entry_metadata_fits_original_budget() {
             .expect("fresh batch emits every reachable node");
         assert_eq!(bytes.len() as u64, r.length);
         assert_eq!(BlobId::for_bytes(bytes), r.digest);
-        let wire: refs::Envelope<refs::HistoryNode> = refs::decode(bytes, r.role, budget).unwrap();
+        let wire: refs::Envelope<refs::HistoryNode> =
+            refs::decode_object_for_test(bytes, r.role, budget).unwrap();
         assert_eq!(wire.project, project);
         assert_eq!(wire.role, r.role);
         assert_eq!(wire.version, r.version);
@@ -746,7 +747,7 @@ fn fresh_history_projection_maximum_entry_metadata_fits_original_budget() {
     assert_eq!(root.length, bytes.len() as u64);
     assert_eq!(root.digest, BlobId::for_bytes(bytes));
     let wire: refs::Envelope<refs::HistoryRoot> =
-        refs::decode(bytes, refs::Role::HistoryRoot, &mut budget).unwrap();
+        refs::decode_object_for_test(bytes, refs::Role::HistoryRoot, &mut budget).unwrap();
     assert_eq!(wire.project, project);
     assert_eq!(wire.role, refs::Role::HistoryRoot);
     assert_eq!(wire.version, root.version);

@@ -353,12 +353,7 @@ fn folders_checkpoint_folder_and_reverse_diff_missing_corrupt_restore_exact_cold
             assert_eq!(bytes.len() as u64, r.length);
             assert_eq!(BlobId::for_bytes(&bytes), r.digest);
             let envelope: crate::reference_format::Envelope<serde_json::Value> =
-                crate::reference_format::decode(
-                    &bytes,
-                    r.role,
-                    &mut crate::reference_format::Budget::cold(),
-                )
-                .unwrap();
+                crate::reference_format::inspect_object(&bytes, r.role).unwrap();
             assert_eq!(envelope.role, r.role);
             assert_eq!(envelope.project, r.project);
             assert_eq!(envelope.version, r.version);
@@ -495,13 +490,13 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
                     .collect(),
             },
         };
-        let bytes = serde_json::to_vec(&too_many).unwrap();
+        let bytes = crate::reference_format::encode_object_for_test(&too_many).unwrap();
         let mut budget = crate::reference_format::Budget::cold();
         let before = budget.remaining_allowance();
         let decoded: std::result::Result<
             crate::reference_format::Envelope<crate::reference_format::Folders>,
             _,
-        > = crate::reference_format::decode(
+        > = crate::reference_format::decode_object_for_test(
             &bytes,
             crate::reference_format::Role::Folders,
             &mut budget,
@@ -538,14 +533,13 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
             project,
             payload: value,
         };
-        let encoded = crate::reference_format::encode(
+        let encoded = crate::reference_format::encode_object(
             &envelope,
-            PROJECT_FOLDERS_OBJECT_BYTES,
             &mut crate::reference_format::Budget::cold(),
         )
         .unwrap();
         let restored: crate::reference_format::Envelope<crate::reference_format::Folders> =
-            crate::reference_format::decode(
+            crate::reference_format::decode_object_for_test(
                 &encoded,
                 crate::reference_format::Role::Folders,
                 &mut crate::reference_format::Budget::cold(),
@@ -597,14 +591,13 @@ fn folders_codec_preflight_rejects_excess_items_and_accepts_escaped_legal_name()
             project,
             payload: nested,
         };
-        let bytes = crate::reference_format::encode(
+        let bytes = crate::reference_format::encode_object(
             &nested_envelope,
-            PROJECT_FOLDERS_OBJECT_BYTES,
             &mut crate::reference_format::Budget::cold(),
         )
         .unwrap();
         let decoded: crate::reference_format::Envelope<crate::reference_format::ResourceArchive> =
-            crate::reference_format::decode(
+            crate::reference_format::decode_object_for_test(
                 &bytes,
                 crate::reference_format::Role::ResourceArchive,
                 &mut crate::reference_format::Budget::cold(),

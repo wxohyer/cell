@@ -4,6 +4,7 @@ use db::{BlobId, ProjectId};
 use serde::{Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, io::Write, sync::Arc};
 
+mod binary;
 #[cfg(test)]
 mod escrow_tests;
 #[cfg(test)]
@@ -577,26 +578,33 @@ pub(crate) fn encode<T: Serialize + ?Sized>(
     encode_profile(value, cap, limits, b)
 }
 
-/// 总字节cap与角色的分项profile独立。1MiB的Diff仍是Data而非Control；
-/// 不改变serde canonical字节、角色总上限或原作业池。
-pub(crate) fn encode_for_role<T: Serialize + ?Sized>(
+/// Count a payload before allocating either member of a bounded Diff pair.
+pub(crate) fn measure_payload_for_role<T: Serialize + ?Sized>(
     value: &T,
     role: Role,
     cap: u64,
     b: &mut Budget,
-) -> Result<Vec<u8>> {
+) -> Result<u64> {
     require(
-        role != Role::RawBody && cap <= role.cap(),
-        "typed role encode cap",
+        role != Role::RawBody && cap > 0 && cap <= role.cap(),
+        "typed payload size cap",
     )?;
-    let (depth, items, string_bytes) = profile(role);
-    // 分项string上界不能大于本次更紧的总cap；这不提高任何角色限制。
-    encode_profile(
+    let limits = binary_limits(role);
+    let native_work = crate::recovery_record_transport::audit_native_json(
         value,
-        cap,
-        (depth, items, string_bytes.min(cap as usize)),
-        b,
-    )
+        role.cap(),
+        limits.depth,
+        limits.items,
+        b.work,
+    )?;
+    b.work(native_work)?;
+    let mut count = Count {
+        count: 0,
+        cap: cap.min(b.work),
+    };
+    binary::write_payload(&mut count, value, limits).map_err(binary_error)?;
+    b.work(count.count)?;
+    Ok(count.count)
 }
 fn encode_profile<T: Serialize + ?Sized>(
     value: &T,
@@ -694,6 +702,141 @@ pub(crate) fn decode<T: DeserializeOwned + Serialize>(
     require(compare.at == bytes.len(), "noncanonical object suffix")?;
     Ok(value)
 }
+
+fn binary_limits(role: Role) -> binary::Limits {
+    let (depth, items, string_bytes) = profile(role);
+    // The fixed binary envelope occupies the old outer record level.
+    binary::Limits {
+        depth: depth - 1,
+        items,
+        string_bytes,
+    }
+}
+
+fn binary_error(error: binary::Error) -> crate::ProjectCommandError {
+    match error {
+        error @ binary::Error::Limit(_) => budget(error.to_string()),
+        error => io(error),
+    }
+}
+
+pub(crate) fn encode_object<T: Serialize>(
+    envelope: &Envelope<T>,
+    b: &mut Budget,
+) -> Result<Vec<u8>> {
+    let role = envelope.role;
+    require(role != Role::RawBody, "raw body needs byte path")?;
+    let cap = role.cap();
+    let limits = binary_limits(role);
+    let native_work = crate::recovery_record_transport::audit_native_json(
+        envelope,
+        cap,
+        limits.depth + 1,
+        limits.items,
+        b.work,
+    )?;
+    b.work(native_work)?;
+    let mut count = Count {
+        count: 0,
+        cap: cap.min(b.work),
+    };
+    binary::write_object(&mut count, envelope, limits).map_err(binary_error)?;
+    b.work(count.count)?;
+    b.stage(count.count)?;
+    b.work(count.count)?;
+    let len = usize::try_from(count.count).map_err(|_| budget("binary object length"))?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(len)
+        .map_err(|_| budget("binary object allocation"))?;
+    let mut output = Buffer { bytes, cap: len };
+    binary::write_object(&mut output, envelope, limits).map_err(binary_error)?;
+    require(output.bytes.len() == len, "unstable binary serializer")?;
+    Ok(output.bytes)
+}
+
+pub(super) fn detect_object_role(bytes: &[u8], project: ProjectId) -> Result<Role> {
+    if !bytes.starts_with(binary::MAGIC) {
+        return Ok(Role::RawBody);
+    }
+    let (role, found_project) = binary::header(bytes).map_err(binary_error)?;
+    require(
+        found_project == project,
+        "CAS envelope identity in retention inventory",
+    )?;
+    Ok(role)
+}
+
+#[cfg(test)]
+pub(crate) fn decode_object_for_test<T: DeserializeOwned + Serialize>(
+    bytes: &[u8],
+    role: Role,
+    budget: &mut Budget,
+) -> Result<Envelope<T>> {
+    let (_, project) = binary::header(bytes).map_err(binary_error)?;
+    Ok(Envelope {
+        role,
+        project,
+        version: VERSION,
+        payload: decode_envelope(bytes, project, role, budget)?,
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn encode_object_for_test<T: Serialize>(envelope: &Envelope<T>) -> Result<Vec<u8>> {
+    // Crafts valid token streams even when the fixture intentionally exceeds
+    // its role's normal admission limits.
+    let mut bytes = Vec::new();
+    binary::write_object(
+        &mut bytes,
+        envelope,
+        binary::Limits {
+            depth: 127,
+            items: 16_000_000,
+            string_bytes: DATA_BYTES as usize,
+        },
+    )
+    .map_err(binary_error)?;
+    Ok(bytes)
+}
+
+/// Read a bounded structural projection for fixture assertions. Production
+/// consumers must verify references and decode the requested role's DTO.
+#[cfg(any(test, feature = "packed-object-test-support"))]
+#[doc(hidden)]
+pub fn inspect_packed_object_for_test(bytes: &[u8]) -> Result<serde_json::Value> {
+    require(bytes.len() <= 4 * 1024 * 1024, "QA object byte limit")?;
+    let (role, project) = binary::header(bytes).map_err(binary_error)?;
+    require(bytes.len() as u64 <= role.cap(), "QA object role cap")?;
+    let mut limits = binary_limits(role);
+    limits.items = limits.items.min(100_000);
+    binary::scan_object(bytes, limits).map_err(binary_error)?;
+    let payload: serde_json::Value = binary::read_payload(bytes).map_err(binary_error)?;
+    serde_json::to_value(Envelope {
+        role,
+        project,
+        version: VERSION,
+        payload,
+    })
+    .map_err(io)
+}
+
+#[cfg(test)]
+pub(crate) fn inspect_object<T: DeserializeOwned>(bytes: &[u8], role: Role) -> Result<Envelope<T>> {
+    let (actual, project) = binary::header(bytes).map_err(binary_error)?;
+    require(
+        actual == role && bytes.len() as u64 <= role.cap(),
+        "test envelope identity",
+    )?;
+    binary::scan_object(bytes, binary_limits(role)).map_err(binary_error)?;
+    Ok(Envelope {
+        role,
+        project,
+        version: VERSION,
+        payload: binary::read_payload(bytes).map_err(binary_error)?,
+    })
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct ObjectBatch {
     pub(crate) ledger_facts: Vec<(history_ledger::Key, history_ledger::Fact)>,
@@ -720,6 +863,7 @@ pub(crate) struct VerifiedBatch {
     source: std::sync::Weak<ObjectBatch>,
     project: ProjectId,
 }
+// Positions are the packed-format v1 role codes.
 const BATCH_ROLES: [Role; 23] = [
     Role::RawBody,
     Role::Catalog,
@@ -1042,7 +1186,7 @@ impl ObjectBatch {
             project,
             payload: value,
         };
-        let bytes = encode_for_role(&envelope, role, role.cap(), b)?;
+        let bytes = encode_object(&envelope, b)?;
         b.work(bytes.len() as u64)?;
         let reference = ObjectRef {
             role,
@@ -1171,12 +1315,59 @@ pub(super) fn decode_envelope<T: DeserializeOwned + Serialize>(
     role: Role,
     b: &mut Budget,
 ) -> Result<T> {
-    let envelope: Envelope<T> = decode(bytes, role, b)?;
+    require(bytes.len() as u64 <= role.cap(), "typed envelope size")?;
+    let (envelope_role, envelope_project) = binary::header(bytes).map_err(binary_error)?;
     require(
-        envelope.role == role && envelope.version == VERSION && envelope.project == project,
+        envelope_role == role && envelope_project == project,
         "object envelope identity",
     )?;
-    Ok(envelope.payload)
+    let limits = binary_limits(role);
+    let length = bytes.len() as u64;
+    b.work(length)?;
+    let shape = binary::scan_object(bytes, limits).map_err(binary_error)?;
+    let logical = length
+        .checked_add(shape.decoded_text_extra)
+        .ok_or_else(|| budget("binary decoded text size"))?;
+    b.work(
+        logical
+            .checked_mul(2)
+            .ok_or_else(|| budget("binary decode passes"))?,
+    )?;
+    b.note_decode::<Envelope<T>>(role, length);
+    b.resident(logical)?;
+    if role == Role::ImportProof {
+        let native = logical
+            .checked_mul(32)
+            .and_then(|n| n.checked_add(65536))
+            .ok_or_else(|| budget("ImportProof decode native upper"))?;
+        b.work(native)?;
+        b.stage(native)?;
+        b.resident(native)?;
+    }
+    if role == Role::Folders || role == Role::ResourceArchive {
+        crate::history::reference_folders::reserve_decode_nodes(shape.items, b)?;
+    }
+    if role == Role::Delta || role == Role::Diff || role == Role::Request {
+        // Compact containers can allocate far more Value or tagged-enum
+        // Content nodes than their wire length suggests.
+        let values = shape
+            .items
+            .checked_mul(64)
+            .ok_or_else(|| budget("dynamic object decode nodes"))?;
+        b.stage(values)?;
+        b.resident(values)?;
+    }
+    let payload: T = binary::read_payload(bytes).map_err(binary_error)?;
+    let envelope = Envelope {
+        role,
+        version: VERSION,
+        project,
+        payload: &payload,
+    };
+    let mut compare = Compare { bytes, at: 0 };
+    binary::write_object(&mut compare, &envelope, limits).map_err(binary_error)?;
+    require(compare.at == bytes.len(), "noncanonical object suffix")?;
+    Ok(payload)
 }
 
 pub(super) async fn head_bytes<S: AsyncStorage>(storage: &S) -> Result<Option<Vec<u8>>> {

@@ -361,7 +361,7 @@ fn domain_resource_valid_hash_after_body_image_revision_dependencies_and_pins_re
                 .await
                 .unwrap();
                 catalog.dependencies.retain(|edge| edge.source != a);
-                let bytes = serde_json::to_vec(&r::Envelope {
+                let bytes = r::encode_object_for_test(&r::Envelope {
                     role: r::Role::Catalog,
                     version: r::VERSION,
                     project: head.project,
@@ -388,7 +388,7 @@ fn domain_resource_valid_hash_after_body_image_revision_dependencies_and_pins_re
                     "pins" => changed.pinned_content.clear(),
                     _ => unreachable!(),
                 }
-                let bytes = serde_json::to_vec(&r::Envelope {
+                let bytes = r::encode_object_for_test(&r::Envelope {
                     role: r::Role::Image,
                     version: r::VERSION,
                     project: head.project,

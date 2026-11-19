@@ -50,13 +50,8 @@ Core 还要求本次真实 typed 尝试已经支付完整 `Some(A)`，并重新�
 它不授予 cause 留存结算或 transition 复用信用；无 A 时仍走完整原路径，已消费的
 捕获费用不会退回。证明不可序列化，也不能从调用方提供的作者 DTO 构造。
 
-2026-11-19 起，新建工程使用带 `object_collection_v1` 读取协议的 HEAD v2。
-已有 HEAD v1 工程可以照常保存和恢复，并继续使用 v1。对象回收只接收新协议工程。
-Reference Bootstrap／Envelope／ObjectRef、领域 codec 及历史关联 wire 保持
-2026-11-06 确立的整数 `1`。重置时移除了更早格式的兼容、迁移、能力协商和升级回退实现。
-重置前的项目和未引用的迁移材料保留原字节。当前格式映射见
-[格式基线](../docs/architecture/format-baseline.md)，本轮测试见
-[重置记录](../docs/development/document-format-reset-2026-11-06.md)。下方日期、提交和
+当前可编辑工程的 Bootstrap 为 `cell-packed-project/1`，HEAD 只接受同一标识及 `packed_v1` 读取协议。control 文件使用规范 JSON，typed CAS 独立使用有界二进制信封。旧格式由封存的程序读取。阶段及验收见[格式基线](../docs/architecture/format-baseline.md)和[实施计划](../docs/development/packed-project-format-plan.md)。
+下方日期、提交和
 Reference v4 等表述属于各阶段收据，不表示重置后的版本或新的通过结论。
 
 作者状态、编辑回执、持久队列、保存、关闭与恢复必须遵守

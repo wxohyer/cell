@@ -514,7 +514,7 @@ fn real_history_byte_trim_resumes_original_b_candidate_without_deleting_author_a
             "{result:?}"
         );
         let terminal_bytes = facts.objects.objects.get(&facts.terminal.digest).unwrap();
-        let envelope: refs::Envelope<refs::TerminalResult> = refs::decode(
+        let envelope: refs::Envelope<refs::TerminalResult> = refs::decode_object_for_test(
             terminal_bytes,
             refs::Role::TerminalResult,
             &mut refs::Budget::cold(),
@@ -522,7 +522,7 @@ fn real_history_byte_trim_resumes_original_b_candidate_without_deleting_author_a
         .unwrap();
         assert_eq!(envelope.payload.history_summary, result.history);
         let root_bytes = facts.objects.objects.get(&facts.history.digest).unwrap();
-        let root: refs::Envelope<refs::HistoryRoot> = refs::decode(
+        let root: refs::Envelope<refs::HistoryRoot> = refs::decode_object_for_test(
             root_bytes,
             refs::Role::HistoryRoot,
             &mut refs::Budget::cold(),
@@ -559,8 +559,12 @@ fn real_history_byte_trim_resumes_original_b_candidate_without_deleting_author_a
                 .objects
                 .get(&projected.frame.digest)
                 .unwrap();
-            let frame: refs::Envelope<refs::WalFrame> =
-                refs::decode(frame_bytes, refs::Role::WalFrame, &mut refs::Budget::cold()).unwrap();
+            let frame: refs::Envelope<refs::WalFrame> = refs::decode_object_for_test(
+                frame_bytes,
+                refs::Role::WalFrame,
+                &mut refs::Budget::cold(),
+            )
+            .unwrap();
             assert_eq!(frame.payload.terminal, terminal);
             assert_eq!(frame.payload.entry, Some(entry.clone()));
             assert_eq!(frame.payload.command_id, original.command.command_id);

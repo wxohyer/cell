@@ -77,9 +77,16 @@ pub(crate) use saved_anchor::{
 };
 mod schema;
 
+#[cfg(any(test, feature = "packed-object-test-support"))]
+pub use codec::inspect_packed_object_for_test;
 pub(crate) use codec::{
     Budget, BudgetAllowance, JsonShapeBounds, LockedProjectionBudgets, ObjectBatch,
-    RegularEventProjectionCommitment, RegularWalShape, VisitPhase, decode, encode, encode_for_role,
+    RegularEventProjectionCommitment, RegularWalShape, VisitPhase, decode, encode,
+    measure_payload_for_role,
+};
+#[cfg(test)]
+pub(crate) use codec::{
+    decode_object_for_test, encode_object, encode_object_for_test, inspect_object,
 };
 pub(crate) use flush::Lane as PublicationLane;
 pub(crate) use history::{HistoryProjection, StoredEntry};

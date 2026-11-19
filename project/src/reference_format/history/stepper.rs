@@ -166,14 +166,12 @@ impl HistoryProjectionStepper {
                 .ok_or_else(|| budget("history memo retained overflow"))?,
         )?;
         let body = if local {
-            let envelope: Envelope<HistoryNode> = decode(bytes, Role::HistoryNode, b)?;
-            require(
-                envelope.project == project
-                    && envelope.role == Role::HistoryNode
-                    && envelope.version == VERSION,
-                "local history envelope identity",
-            )?;
-            Some(envelope.payload)
+            Some(codec::decode_envelope(
+                bytes,
+                project,
+                Role::HistoryNode,
+                b,
+            )?)
         } else {
             None
         };

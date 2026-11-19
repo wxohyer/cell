@@ -125,11 +125,11 @@ fn formal_project_has_only_current_reference_headers_and_reopens_without_writes(
         create(&root, false).await;
         let bootstrap = json(&root.join("project.json"));
         let head = json(&root.join(".cell/HEAD.json"));
-        assert_eq!(bootstrap["format"], "cell-project-refs");
+        assert_eq!(bootstrap["format"], "cell-packed-project");
         assert_eq!(bootstrap["version"], 1);
-        assert_eq!(head["format"], "cell-project-refs");
-        assert_eq!(head["version"], 2);
-        assert_eq!(head["reader_protocol"], "object_collection_v1");
+        assert_eq!(head["format"], "cell-packed-project");
+        assert_eq!(head["version"], 1);
+        assert_eq!(head["reader_protocol"], "packed_v1");
         assert_eq!(head["phase"], "ready");
         assert_eq!(head["project"], bootstrap["project"]);
         assert!(head["storage_generation"].as_u64().unwrap() > 0);
@@ -144,11 +144,13 @@ fn formal_project_has_only_current_reference_headers_and_reopens_without_writes(
                 name.rsplit('/').next().unwrap(),
                 db::BlobId::for_bytes(bytes).hex()
             );
-            let envelope: serde_json::Value = serde_json::from_slice(bytes).unwrap();
-            assert_eq!(envelope["version"], 1, "{name}");
-            assert!(envelope["role"].is_string(), "{name}");
-            assert_eq!(envelope["project"], bootstrap["project"], "{name}");
-            assert!(envelope.get("payload").is_some(), "{name}");
+            assert_eq!(&bytes[..8], b"CELLOB\x01\0", "{name}");
+            assert_eq!(bytes[8], 1, "{name}");
+            assert!((1..=22).contains(&bytes[9]), "{name}");
+            let project: db::ProjectId =
+                serde_json::from_value(bootstrap["project"].clone()).unwrap();
+            assert_eq!(bytes[10..26], project.to_bytes(), "{name}");
+            assert!(bytes.len() > 26, "{name}");
             typed_objects += 1;
         }
         assert!(
@@ -163,6 +165,20 @@ fn formal_project_has_only_current_reference_headers_and_reopens_without_writes(
         assert_eq!(inventory(&root), before);
         assert!(!root.join(".cell/migration").exists());
         assert!(!root.join(".cell/session/resource-state.json").exists());
+    });
+}
+
+#[test]
+fn prior_project_family_is_rejected_without_changing_any_files() {
+    pollster::block_on(async {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().join("Legacy.cell");
+        create(&root, false).await;
+        let path = root.join("project.json");
+        let mut bootstrap = json(&path);
+        bootstrap["format"] = "cell-project-refs".into();
+        std::fs::write(path, serde_json::to_vec(&bootstrap).unwrap()).unwrap();
+        assert_refused_without_writes(&root, "previous format").await;
     });
 }
 
@@ -190,19 +206,15 @@ fn mixed_head_reference_and_rehashed_object_headers_fail_without_a_lease_or_rewr
                         .unwrap()
                         .remove("version");
                 }),
-                5..=8 => replace_referenced_bytes(&root, "checkpoint", |raw| {
-                    let mut envelope: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+                5..=8 => replace_referenced_bytes(&root, "checkpoint", |mut raw| {
+                    assert_eq!(&raw[..8], b"CELLOB\x01\0");
                     match case {
-                        5 => envelope["version"] = 4.into(),
-                        6 => envelope["role"] = "published_commit".into(),
-                        7 => {
-                            envelope.as_object_mut().unwrap().remove("version");
-                        }
-                        _ => {
-                            envelope["unexpected_header"] = true.into();
-                        }
+                        5 => raw[8] = 4,
+                        6 => raw[9] = 5, // PublishedCommit
+                        7 => raw.truncate(8),
+                        _ => raw.push(0),
                     }
-                    serde_json::to_vec(&envelope).unwrap()
+                    raw
                 }),
                 _ => unreachable!(),
             }
@@ -227,11 +239,11 @@ fn current_reference_wal_refuses_previous_binary_magic_and_old_envelope_version(
                 if case == 0 {
                     return b"CELLWAL2previous binary frame".to_vec();
                 }
-                let mut envelope: serde_json::Value = serde_json::from_slice(&raw).unwrap();
-                assert_eq!(envelope["role"], "wal_frame");
-                assert_eq!(envelope["version"], 1);
-                envelope["version"] = 4.into();
-                serde_json::to_vec(&envelope).unwrap()
+                let mut raw = raw;
+                assert_eq!(&raw[..8], b"CELLOB\x01\0");
+                assert_eq!(raw[9], 20); // WalFrame
+                raw[8] = 4;
+                raw
             });
             assert_refused_without_writes(&root, &format!("WAL case {case}")).await;
         }

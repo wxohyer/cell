@@ -3,12 +3,9 @@
 Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目标是在桌面端与 Web
 端提供统一的节点编辑、执行、调试、输入和渲染体验。
 
-2026-11-19 起，新建工程使用带 `object_collection_v1` 读取协议的 HEAD v2。既有 HEAD v1
-工程继续以 v1 打开和保存。正文、CAS 与引导文件沿用 2026-11-06 的 **1.0** 基线，
-wire 为整数 `1`。重置时已移除更早格式的兼容、迁移、能力协商和升级回退实现。
-当前映射与拒绝边界见[格式基线](docs/architecture/format-baseline.md)，本轮验证范围见
-[重置记录](docs/development/document-format-reset-2026-11-06.md)。以下历史收据保留当时版本，
-不能替代重置候选的验证。
+可编辑工程采用独立的 `cell-packed-project` 引导标识和 `packed_v1` 读取协议。
+课件通过正式命令从空工程重建。封存的旧程序和旧工程用于性能对照。
+见[格式设计](docs/architecture/packed-project-format-design.md)、[实施计划](docs/development/packed-project-format-plan.md)和[旧版实测](docs/development/packed-project-format-baseline.md)。
 
 本地 UI 行为、图构造、Plot 与样式的通用作者命令接入初始 1.0 格式，
 复用 GUI／CLI／Agent 的 Project Command 和项目会话。二次函数课件已从空项目通过

@@ -325,7 +325,8 @@ impl<'a> Oracle<'a> {
     }
     fn read<T: DeserializeOwned>(&self, reference: &ObjectRef, role: Role) -> T {
         assert_eq!(reference.role, role);
-        let env: Envelope<T> = serde_json::from_slice(&self.bytes(reference)).unwrap();
+        let env: Envelope<T> =
+            codec::inspect_object(&self.bytes(reference), reference.role).unwrap();
         assert_eq!(env.role, role);
         assert_eq!(env.project, self.project);
         assert_eq!(env.version, VERSION);

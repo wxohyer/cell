@@ -595,36 +595,7 @@ async fn published_versions<S: AsyncStorage>(
 fn apparent_role(bytes: &[u8], project: ProjectId) -> Result<Role> {
     // This is a role label for an otherwise unreachable file. Reachability
     // never follows fields from this probe, including digest-shaped strings.
-    let probe = &bytes[..bytes.len().min(256)];
-    let Some(rest) = probe.strip_prefix(b"{\"role\":\"") else {
-        return Ok(Role::RawBody);
-    };
-    let Some(split) = rest.iter().position(|&byte| byte == b'"') else {
-        return Ok(Role::RawBody);
-    };
-    let Some(header) = rest[split + 1..].strip_prefix(b",\"version\":") else {
-        return Ok(Role::RawBody);
-    };
-    if !header
-        .windows(b",\"project\":\"project:".len())
-        .any(|window| window == b",\"project\":\"project:")
-    {
-        return Ok(Role::RawBody);
-    }
-    let prefix = format!("{VERSION},\"project\":\"{project}\",\"payload\":");
-    require(
-        header.starts_with(prefix.as_bytes()),
-        "unsupported CAS envelope identity in retention inventory",
-    )?;
-    let mut quoted = &probe[b"{\"role\":".len()..];
-    quoted = &quoted[..split + 2];
-    let role = serde_json::from_slice(&quoted)
-        .map_err(|_| invalid("unknown CAS envelope role in retention inventory"))?;
-    require(
-        role != Role::RawBody,
-        "RawBody cannot use reference envelope namespace",
-    )?;
-    Ok(role)
+    codec::detect_object_role(bytes, project)
 }
 
 async fn inventory_objects<S: AsyncStorage>(

@@ -438,8 +438,18 @@ fn full_paired_diff_counts_both_envelopes_before_accept_and_cold_reopens_inside_
             f.accept(&request).await;
             f.session.flush_recovery().await.unwrap();
             let change = f.session.history.next_undo().unwrap();
-            payload_pair = serde_json::to_vec(change.forward_changes()).unwrap().len() as u64
-                + serde_json::to_vec(change.reverse_changes()).unwrap().len() as u64;
+            payload_pair = [change.forward_changes(), change.reverse_changes()]
+                .into_iter()
+                .map(|changes| {
+                    refs::measure_payload_for_role(
+                        changes,
+                        refs::Role::Diff,
+                        MAX,
+                        &mut refs::Budget::cold(),
+                    )
+                    .unwrap()
+                })
+                .sum();
             let refs::Effect::DomainFull {
                 forward_diff,
                 reverse_diff,
@@ -743,13 +753,8 @@ fn reference_version3_rejects_old_headers_and_manifest_capability_sets() {
             let mut wrong = legal.clone();
             wrong.version = version;
             assert!(wrong.check(project, refs::Role::Effect).is_err());
-            let envelope = refs::Envelope {
-                role: refs::Role::Effect,
-                version,
-                project,
-                payload: &effect,
-            };
-            let bytes = serde_json::to_vec(&envelope).unwrap();
+            let mut bytes = batch.objects[&legal.digest].to_vec();
+            bytes[8] = u8::try_from(version).unwrap_or(u8::MAX);
             let digest = db::BlobId::for_bytes(&bytes);
             let hex = digest.hex();
             let path = cell_storage::VirtualPath::new(
@@ -1012,7 +1017,17 @@ pub(super) fn copy_full_tree(source: &std::path::Path, destination: &std::path::
     std::fs::create_dir_all(destination).unwrap();
     for row in std::fs::read_dir(source).unwrap() {
         let row = row.unwrap();
-        let target = destination.join(row.file_name());
+        let name = row.file_name();
+        // The source still has a live writer. Its unfinished atomic
+        // heartbeat temporary can disappear while this fixture is copied.
+        if source.ends_with(".cell/journal/lease-heartbeats")
+            && name
+                .to_str()
+                .is_some_and(|name| name.starts_with(".heartbeat-") && name.ends_with(".tmp"))
+        {
+            continue;
+        }
+        let target = destination.join(name);
         if row.file_type().unwrap().is_dir() {
             copy_full_tree(&row.path(), &target)
         } else {
@@ -1051,7 +1066,8 @@ fn typed_envelope_bytes(
     use crate::reference_format as r;
     macro_rules! encode {
         ($t:ty) => {
-            serde_json::to_vec(&serde_json::from_value::<r::Envelope<$t>>(value).unwrap()).unwrap()
+            r::encode_object_for_test(&serde_json::from_value::<r::Envelope<$t>>(value).unwrap())
+                .unwrap()
         };
     }
     match role {
@@ -1089,7 +1105,7 @@ fn typed_envelope_bytes(
             }
             envelope.payload.final_head = rewrite(&envelope.payload.final_head);
             envelope.payload.final_digest = db::BlobId::for_bytes(&envelope.payload.final_head);
-            serde_json::to_vec(&envelope).unwrap()
+            r::encode_object_for_test(&envelope).unwrap()
         }
         _ => panic!("unreviewed rehash ancestor {role:?}"),
     }
@@ -1146,7 +1162,7 @@ pub(super) fn rehash_full_ancestors(
                 dirs.push(path)
             } else {
                 let data = std::fs::read(path).unwrap();
-                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data) {
+                if let Ok(v) = r::inspect_packed_object_for_test(&data) {
                     if let Some(role) = v
                         .get("role")
                         .and_then(|v| serde_json::from_value::<r::Role>(v.clone()).ok())
@@ -1269,7 +1285,7 @@ fn valid_hash_full_nonce_source_body_diff_and_actual_object_mutations_refuse_col
                     } else {
                         source.header.cursor.seq = source.header.cursor.seq.checked_add(1).unwrap();
                     }
-                    let bytes = serde_json::to_vec(&r::Envelope {
+                    let bytes = r::encode_object_for_test(&r::Envelope {
                         role: r::Role::Effect,
                         version: r::VERSION,
                         project: head.project,
@@ -1296,7 +1312,7 @@ fn valid_hash_full_nonce_source_body_diff_and_actual_object_mutations_refuse_col
                     let r::Effect::DomainFull { forward_diff, .. } = &effect else {
                         panic!("actual Full")
                     };
-                    let bytes = serde_json::to_vec(&r::Envelope {
+                    let bytes = r::encode_object_for_test(&r::Envelope {
                         role: r::Role::Diff,
                         version: r::VERSION,
                         project: head.project,
@@ -1318,7 +1334,7 @@ fn valid_hash_full_nonce_source_body_diff_and_actual_object_mutations_refuse_col
                     .await
                     .unwrap();
                     entry.label.push_str(" / invalid independent label");
-                    let bytes = serde_json::to_vec(&r::Envelope {
+                    let bytes = r::encode_object_for_test(&r::Envelope {
                         role: r::Role::HistoryEntry,
                         version: r::VERSION,
                         project: head.project,
@@ -1331,7 +1347,7 @@ fn valid_hash_full_nonce_source_body_diff_and_actual_object_mutations_refuse_col
                     let mut changed = frame.clone();
                     assert!(!changed.new_objects.is_empty());
                     changed.new_objects.clear();
-                    let bytes = serde_json::to_vec(&r::Envelope {
+                    let bytes = r::encode_object_for_test(&r::Envelope {
                         role: r::Role::WalFrame,
                         version: r::VERSION,
                         project: head.project,

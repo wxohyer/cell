@@ -2,7 +2,7 @@ use super::*;
 use db::{AssetId, AssetRevisionId, BlobId, ChangeSetId, ProjectId};
 use serde::{Deserialize, Serialize};
 
-pub(crate) const FORMAT: &str = "cell-project-refs";
+pub(crate) const FORMAT: &str = "cell-packed-project";
 pub(crate) const VERSION: u32 = 1;
 pub(crate) const CONTROL_BYTES: u64 = 1024 * 1024;
 pub(crate) const DATA_BYTES: u64 = 64 * 1024 * 1024;
@@ -108,12 +108,12 @@ pub(crate) struct HeadView {
     pub wal_tip: Option<ObjectRef>,
 }
 
-pub(crate) const HEAD_COLLECTION_VERSION: u32 = 2;
+pub(crate) const HEAD_COLLECTION_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum ReaderProtocol {
-    ObjectCollectionV1,
+    PackedV1,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -132,7 +132,7 @@ pub(crate) struct Head {
 impl Head {
     pub(crate) fn supports_object_collection(&self) -> bool {
         self.version == HEAD_COLLECTION_VERSION
-            && self.reader_protocol == Some(ReaderProtocol::ObjectCollectionV1)
+            && self.reader_protocol == Some(ReaderProtocol::PackedV1)
     }
 
     pub(super) fn same_reader_protocol(&self, other: &Self) -> bool {
@@ -141,9 +141,7 @@ impl Head {
 
     pub fn validate(&self) -> Result<()> {
         require(
-            self.format == FORMAT
-                && ((self.version == VERSION && self.reader_protocol.is_none())
-                    || self.supports_object_collection()),
+            self.format == FORMAT && self.supports_object_collection(),
             "unsupported project HEAD format or reader protocol",
         )?;
         require(self.storage_generation > 0, "zero storage generation")?;

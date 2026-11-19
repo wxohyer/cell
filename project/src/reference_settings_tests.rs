@@ -445,7 +445,7 @@ fn settings_checkpoint_reverse_diff_missing_or_corrupt_fails_cold_and_restores_e
         assert_eq!(original.len() as u64, reverse.length);
         assert_eq!(BlobId::for_bytes(&original), reverse.digest);
         let actual: crate::reference_format::Envelope<Vec<ProjectChange>> =
-            crate::reference_format::decode(
+            crate::reference_format::decode_object_for_test(
                 &original,
                 crate::reference_format::Role::Diff,
                 &mut crate::reference_format::Budget::cold(),

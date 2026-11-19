@@ -591,8 +591,9 @@ fn replace_raw(bytes: &[u8], old: &[u8], new: &[u8], exact: Option<usize>) -> Ve
 }
 fn read_cas(root: &Path, r: &CasRef) -> Vec<u8> {
     let path = cas_path(root, r.digest);
-    assert_eq!(std::fs::metadata(&path).unwrap().len(), r.length);
-    let bytes = std::fs::read(path).unwrap();
+    let bytes =
+        db::publication_object_codec::decode(std::fs::read(path).unwrap(), r.digest, 64 << 20)
+            .unwrap();
     assert_eq!(bytes.len() as u64, r.length);
     assert_eq!(db::BlobId::for_bytes(&bytes), r.digest);
     bytes
@@ -605,6 +606,9 @@ fn readdress(bytes: &[u8], old: &CasRef, new: &CasRef) -> Vec<u8> {
     // changes. Replace the quoted digest everywhere, including bare commitments
     // such as checkpoint.source_state_digest and HEAD.covered_frame_id.
     assert_eq!(old.length, new.length);
+    if bytes.starts_with(b"CELLOB\x01\0") {
+        return replace_raw(bytes, old.digest.as_bytes(), new.digest.as_bytes(), None);
+    }
     let old = format!("\"{}\"", old.digest);
     let new = format!("\"{}\"", new.digest);
     replace_raw(bytes, old.as_bytes(), new.as_bytes(), None)
@@ -620,7 +624,8 @@ fn audit_cas(root: &Path, r: &CasRef, seen: &mut BTreeMap<db::BlobId, CasRef>) {
     let bytes = read_cas(root, r);
     seen.insert(r.digest, r.clone());
     if r.role != "raw_body" {
-        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let value: serde_json::Value =
+            cell_project::inspect_packed_object_for_test(&bytes).unwrap();
         assert_eq!(value["role"], r.role);
         assert_eq!(value["version"], r.version);
         assert_eq!(value["project"], serde_json::json!(r.project));
@@ -646,7 +651,8 @@ fn recas(
     let original = read_cas(root, r);
     let mut bytes = original.clone();
     if r.role != "raw_body" {
-        let value: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        let value: serde_json::Value =
+            cell_project::inspect_packed_object_for_test(&original).unwrap();
         assert_eq!(value["role"], r.role);
         assert_eq!(value["version"], r.version);
         assert_eq!(value["project"], serde_json::json!(r.project));
@@ -658,7 +664,7 @@ fn recas(
                 *changed, 0,
                 "fixture must expose one original property birth Delta"
             );
-            bytes = replace_raw(&bytes, b"\"seq\":0", b"\"seq\":9", Some(1));
+            bytes = replace_raw(&bytes, b"\x87\x03seq\x00", b"\x87\x03seq\x09", Some(1));
             let mut expected = value.clone();
             assert_eq!(
                 expected["payload"]["pin_shape"]["birth"]["source_cursor"]["seq"],
@@ -667,7 +673,7 @@ fn recas(
             expected["payload"]["pin_shape"]["birth"]["source_cursor"]["seq"] =
                 serde_json::json!(9);
             assert_eq!(
-                serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+                cell_project::inspect_packed_object_for_test(&bytes).unwrap(),
                 expected
             );
             *changed += 1;
@@ -693,7 +699,7 @@ fn recas(
         let path = cas_path(root, next.digest);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         if path.exists() {
-            assert_eq!(std::fs::read(&path).unwrap(), bytes);
+            assert_eq!(read_cas(root, &next), bytes);
         } else {
             use std::io::Write;
             let mut file = std::fs::OpenOptions::new()

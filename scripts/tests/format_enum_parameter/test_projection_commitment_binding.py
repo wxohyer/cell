@@ -34,7 +34,7 @@ class ProjectionCommitmentBindingTests(unittest.TestCase):
                     root, ROWS, {'formats': ROWS, 'non_envelope_version_types': []})
 
             self.assertEqual(errors(), [])
-            self.assertEqual(len(CHECKER._EPH_METHOD_PROFILE), 24)
+            self.assertEqual(len(CHECKER._EPH_METHOD_PROFILE), 25)
             self.assertTrue({'decode', 'decode_envelope', 'read_with_context', 'Budget.note_decode'}.issubset(CHECKER._EPH_METHOD_PROFILE))
             cases = [
                 (edge, ''),
@@ -81,7 +81,7 @@ class ProjectionCommitmentBindingTests(unittest.TestCase):
             self.assertEqual(errors(source), [])
             self.assertTrue({'decode_envelope', 'read_with_context'}.issubset(CHECKER._EPH_METHOD_PROFILE))
             # Independently delete each conjunct; no weaker identity predicate is accepted.
-            for guard in ['envelope.role == role && ', 'envelope.version == VERSION && ', ' && envelope.project == project']:
+            for guard in ['envelope_role == role && ', ' && envelope_project == project', 'let (envelope_role, envelope_project) = binary::header(bytes).map_err(binary_error)?;']:
                 with self.subTest(identity_guard=guard):
                     self.assertIn(guard, source)
                     self.assertTrue(errors(source.replace(guard, '', 1)))

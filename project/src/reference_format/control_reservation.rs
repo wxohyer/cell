@@ -57,19 +57,18 @@ impl ControlReservation {
             covered_sequence: u64::MAX,
             covered_frame_id: Some(state.digest),
         };
-        let checkpoint_bound = encode(
+        let checkpoint_bound = codec::encode_object(
             &Envelope {
                 role: Role::Checkpoint,
                 version: VERSION,
                 project,
                 payload: checkpoint,
             },
-            CONTROL_BYTES,
             b,
         )?
         .len() as u64;
-        // u8 arrays have at most four JSON bytes per input byte. Use the
-        // maximal actual encoded digit width, not a CONTROL_BYTES raw array.
+        // Reserve the largest binary u8 representation for each byte in
+        // a maximum-sized HEAD image.
         let operation = cell_id::NamespacedIdGenerator::new(project.into_raw())
             .derive::<crate::ProjectCommandId>("count-only-publication-control");
         let plan = PublicationPlan {
@@ -80,14 +79,13 @@ impl ControlReservation {
             final_digest: state.digest,
             roots: vec![max_ref(Role::StateRoot)],
         };
-        let plan_bound = encode(
+        let plan_bound = codec::encode_object(
             &Envelope {
                 role: Role::PublicationPlan,
                 version: VERSION,
                 project,
                 payload: plan,
             },
-            CONTROL_BYTES,
             b,
         )?
         .len() as u64;

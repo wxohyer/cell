@@ -538,7 +538,7 @@ fn raw_object(root: &Path, r: &Ref) -> Vec<u8> {
     bytes
 }
 fn object(root: &Path, r: &Ref) -> Value {
-    let value: Value = serde_json::from_slice(&raw_object(root, r)).unwrap();
+    let value: Value = cell_project::inspect_packed_object_for_test(&raw_object(root, r)).unwrap();
     assert_eq!(value["role"], r.role);
     assert_eq!(value["version"], r.version);
     assert_eq!(value["project"], json!(r.project));

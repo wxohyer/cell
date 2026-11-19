@@ -169,87 +169,96 @@ fn history_projection_cache_pressure_reclaims_expired_nodes_and_keeps_live_proof
     assert_eq!(nodes.get(live_key), Some(live_ref));
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn history_projection_cache_pressure_restarts_stepper_and_skips_late_dead_confirmation() {
-    pollster::block_on(async {
-        let project = SequenceIdGenerator::new(712_000).generate();
-        let context = reference(project, Role::PublishedCommit, 1);
-        let projection = HistoryProjection::default();
-        let storage = MemoryStorage::default();
-        let live = single(change(project, 712_001));
-        let (_, live_objects) = project_history(&projection, &live, &context);
-        live_objects
-            .persist(&storage, &mut Budget::cold())
-            .await
-            .unwrap();
-        let (_, live_key, live_ref) = &live_objects.history_nodes[0];
-        let late = single(change(project, 712_002));
-        let (_, late_objects) = project_history(&projection, &late, &context);
-        let (_, late_key, late_ref) = &late_objects.history_nodes[0];
-        fill_with_expired_history(&projection, &live, live_ref);
-        late_objects
-            .persist(&storage, &mut Budget::cold())
-            .await
-            .unwrap();
-        assert_eq!(projection.nodes.lock().unwrap().len(), CACHE_LIMIT);
-        assert!(!projection.nodes.lock().unwrap().contains_key(late_key));
-        drop(late);
-        assert!(!late_key.is_alive());
+    pollster::block_on(cache_pressure_restarts_stepper_and_skips_late_dead_confirmation());
+}
 
-        let mut prepared = live
-            .prepare_record::<crate::ProjectResourceState>(change(project, 712_003))
-            .unwrap();
-        let mut b = Budget::cold();
-        let mut stepper = projection
-            .stepper(
-                &prepared.candidate_history(),
-                project,
-                context.clone(),
-                PendingReservations::default(),
-                &mut b,
-            )
-            .unwrap();
-        let mut objects = ObjectBatch::default();
-        while stepper.step(&mut objects, &mut b).unwrap() == ProjectionStep::More {}
-        let (expected, _) = project_history(
-            &HistoryProjection::default(),
-            &prepared.candidate_history(),
-            &context,
-        );
-        assert_eq!(stepper.result().unwrap(), expected);
-        assert_eq!(stepper.encoded_nodes(), 2);
-        assert!(!objects.objects.contains_key(&live_ref.digest));
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test]
+async fn history_projection_cache_pressure_restarts_stepper_and_skips_late_dead_confirmation() {
+    cache_pressure_restarts_stepper_and_skips_late_dead_confirmation().await;
+}
 
-        assert!(prepared.trim_oldest_undo_for_admission());
-        let trimmed = prepared.candidate_history();
-        let (expected, expected_objects) =
-            project_history(&HistoryProjection::default(), &trimmed, &context);
-        stepper.restart(&trimmed, &mut b).unwrap();
-        let mut objects = ObjectBatch::default();
-        while stepper.step(&mut objects, &mut b).unwrap() == ProjectionStep::More {}
-        assert_eq!(stepper.result().unwrap(), expected);
-        assert_eq!(stepper.encoded_nodes(), 2, "surviving leaf memo replayed");
-        assert_eq!(objects.objects, expected_objects.objects);
-
-        late_objects
-            .persist(&storage, &mut Budget::cold())
-            .await
-            .unwrap();
-        projection.confirm_verified_graph(&late_objects).unwrap();
-        let nodes = projection.nodes.lock().unwrap();
-        assert_eq!(nodes.len(), 1);
-        assert_eq!(nodes.get(live_key), Some(live_ref));
-        assert!(!nodes.contains_key(late_key));
-        drop(nodes);
-        let bytes = super::super::codec::read_raw(
-            &storage,
-            late_ref,
-            project,
-            Role::HistoryNode,
-            &mut Budget::cold(),
-        )
+async fn cache_pressure_restarts_stepper_and_skips_late_dead_confirmation() {
+    let project = SequenceIdGenerator::new(712_000).generate();
+    let context = reference(project, Role::PublishedCommit, 1);
+    let projection = HistoryProjection::default();
+    let storage = MemoryStorage::default();
+    let live = single(change(project, 712_001));
+    let (_, live_objects) = project_history(&projection, &live, &context);
+    live_objects
+        .persist(&storage, &mut Budget::cold())
         .await
         .unwrap();
-        assert_eq!(db::BlobId::for_bytes(&bytes), late_ref.digest);
-    });
+    let (_, live_key, live_ref) = &live_objects.history_nodes[0];
+    let late = single(change(project, 712_002));
+    let (_, late_objects) = project_history(&projection, &late, &context);
+    let (_, late_key, late_ref) = &late_objects.history_nodes[0];
+    fill_with_expired_history(&projection, &live, live_ref);
+    late_objects
+        .persist(&storage, &mut Budget::cold())
+        .await
+        .unwrap();
+    assert_eq!(projection.nodes.lock().unwrap().len(), CACHE_LIMIT);
+    assert!(!projection.nodes.lock().unwrap().contains_key(late_key));
+    drop(late);
+    assert!(!late_key.is_alive());
+
+    let mut prepared = live
+        .prepare_record::<crate::ProjectResourceState>(change(project, 712_003))
+        .unwrap();
+    let mut b = Budget::cold();
+    let mut stepper = projection
+        .stepper(
+            &prepared.candidate_history(),
+            project,
+            context.clone(),
+            PendingReservations::default(),
+            &mut b,
+        )
+        .unwrap();
+    let mut objects = ObjectBatch::default();
+    while stepper.step(&mut objects, &mut b).unwrap() == ProjectionStep::More {}
+    let (expected, _) = project_history(
+        &HistoryProjection::default(),
+        &prepared.candidate_history(),
+        &context,
+    );
+    assert_eq!(stepper.result().unwrap(), expected);
+    assert_eq!(stepper.encoded_nodes(), 2);
+    assert!(!objects.objects.contains_key(&live_ref.digest));
+
+    assert!(prepared.trim_oldest_undo_for_admission());
+    let trimmed = prepared.candidate_history();
+    let (expected, expected_objects) =
+        project_history(&HistoryProjection::default(), &trimmed, &context);
+    stepper.restart(&trimmed, &mut b).unwrap();
+    let mut objects = ObjectBatch::default();
+    while stepper.step(&mut objects, &mut b).unwrap() == ProjectionStep::More {}
+    assert_eq!(stepper.result().unwrap(), expected);
+    assert_eq!(stepper.encoded_nodes(), 2, "surviving leaf memo replayed");
+    assert_eq!(objects.objects, expected_objects.objects);
+
+    late_objects
+        .persist(&storage, &mut Budget::cold())
+        .await
+        .unwrap();
+    projection.confirm_verified_graph(&late_objects).unwrap();
+    let nodes = projection.nodes.lock().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes.get(live_key), Some(live_ref));
+    assert!(!nodes.contains_key(late_key));
+    drop(nodes);
+    let bytes = super::super::codec::read_raw(
+        &storage,
+        late_ref,
+        project,
+        Role::HistoryNode,
+        &mut Budget::cold(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(db::BlobId::for_bytes(&bytes), late_ref.digest);
 }

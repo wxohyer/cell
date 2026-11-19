@@ -2758,7 +2758,7 @@
       "decode_policy": "Reviewed source declaration/token shape only; no Rust type/dataflow/auth/closure proof. One shared generic Envelope, supplied role, strict caller/runtime gates remain required."
     },
     {
-      "schema_id": "cell-project-refs",
+      "schema_id": "cell-packed-project",
       "schema_version": 1,
       "owner": "db/src/project_layout.rs",
       "type": "ProjectBootstrap",
@@ -2774,7 +2774,7 @@
     },
     {
       "schema_id": "cell.project.reference.head",
-      "schema_version": 2,
+      "schema_version": 1,
       "owner": "project/src/reference_format/schema.rs",
       "type": "Head",
       "version_field": "version",
@@ -2783,15 +2783,17 @@
       "version_constant": "HEAD_COLLECTION_VERSION",
       "constant_source": "project/src/reference_format/schema.rs",
       "reader_profiles": [
-        {"version": 1, "reader_protocol": null},
-        {"version": 2, "reader_protocol": "object_collection_v1"}
+        {
+          "version": 1,
+          "reader_protocol": "packed_v1"
+        }
       ],
       "codec_sources": [
         "project/src/reference_format/runtime.rs",
         "project/src/reference_format/publication.rs",
         "project/src/reference_format/retention.rs"
       ],
-      "decode_policy": "Fixed .cell/HEAD.json with mandatory format cell-project-refs. New creation uses HEAD v2 with the object collection reader protocol. A v1 HEAD omits the marker and all existing publications preserve their source profile. Both profiles reference the same version-1 Bootstrap and CAS schema."
+      "decode_policy": "Fixed .cell/HEAD.json with mandatory cell-packed-project format, version 1 and packed_v1 reader marker. An earlier project format cannot acquire write access."
     },
     {
       "schema_id": "cell.project.reference.import_proof",
@@ -3867,7 +3869,7 @@
     },
     {
       "owner": "db/src/project_layout.rs",
-      "format": "cell-project-refs",
+      "format": "cell-packed-project",
       "purpose": "New sole project bootstrap/Head owner; independent typed role envelope v1, original-byte identity/source checked. Implementation WIP, no Save/fault readiness implied."
     },
     {
@@ -4002,14 +4004,6 @@
     }
   ],
   "serialization_boundary_audit": [
-    {
-      "owner": "project/src/reference_format/retention.rs",
-      "function": "apparent_role",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "A bounded CAS envelope role token is decoded for candidate classification. The original digest and canonical typed envelope are verified before the candidate is eligible; no payload string supplies a retention edge.",
-      "families": []
-    },
     {
       "owner": "app/cell_editor/src/automation/breakpoint_protocol.rs",
       "function": "tool_request",
@@ -4734,7 +4728,7 @@
       "count": 1,
       "review": "Actual sole ProjectBootstrap write/read under reference baseline; metadata projection and obsolete cell-project family are not file authority.",
       "families": [
-        "cell-project-refs"
+        "cell-packed-project"
       ],
       "purpose": "Actual new sole ProjectBootstrap serialization, not the metadata projection."
     },
@@ -4745,7 +4739,7 @@
       "count": 1,
       "review": "owned_envelope_codec_or_nested_payload; shared ProjectBootstrap decoder moved from open_with_manifest_reader into open_layout_with_manifest_reader so normal and retained creation layouts use the same64KiB actual-byte admission, typed closed bootstrap identity/version validation and canonical comparison. Normal wrapper still owns its reader allocations; retained/target creation caller additionally checks non-symlink topology, file type/metadata size, preallocation and64KiB+1 read before invoking this decoder, then binds expected ProjectId. No publication proof or rich settings are reconstructed here.",
       "families": [
-        "cell-project-refs"
+        "cell-packed-project"
       ]
     },
     {
@@ -6303,7 +6297,7 @@
       "count": 1,
       "review": "Actual strict ProjectBootstrap decode before domain-aware Web open; index format is not this payload.",
       "families": [
-        "cell-project-refs"
+        "cell-packed-project"
       ],
       "purpose": "Actual new bootstrap decode before domain-aware open; exact format/version/source checks."
     },
@@ -8123,7 +8117,14 @@
       "function": "encode_profile",
       "serde_call": "serde_json::to_writer",
       "count": 2,
-      "purpose": "Shared bounded original formatter: actual Count/Buffer to_writer passes after native shape audit, exact byte-count/stability and lexical checks. encode_for_role selects profile(role) with cap<=role.cap; legacy encode retains Control choice. This call-site registration is not runtime admission proof."
+      "purpose": "Bounded control JSON formatter using counting and writing passes. Typed object payloads use their role-bound binary writer."
+    },
+    {
+      "owner": "project/src/reference_format/codec.rs",
+      "function": "inspect_packed_object_for_test",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "purpose": "Read-only diagnostic projection of a bounded binary fixture envelope under the QA feature."
     },
     {
       "owner": "project/src/reference_format/codec.rs",
@@ -8164,7 +8165,7 @@
       "count": 1,
       "purpose": "Re-encode the just-decoded closed ProjectBootstrap solely to compare exact compact canonical input bytes in the shared layout reader; original producer remains materialize with ProjectBootstrap::new.",
       "families": [
-        "cell-project-refs"
+        "cell-packed-project"
       ],
       "review": "owned_envelope_codec_or_nested_payload; exact canonical bootstrap byte comparison after64KiB actual-byte bound and identity/version validation. Reader location changed only; this does not write metadata, create a format or confer writer authority."
     },
@@ -9270,6 +9271,30 @@
       "serde_call": "serde_json::to_vec",
       "count": 2,
       "review": "Binds the exact current policy, owner, revision, schema and filter to the current-source page cursor using canonical serialized inputs.",
+      "families": []
+    },
+    {
+      "owner": "scripts/packed_course_session.rs",
+      "function": "request",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "The isolated A/B client reads bounded QA input and official session results. It submits edits only through the public Project Session API.",
+      "families": []
+    },
+    {
+      "owner": "scripts/packed_course_session.rs",
+      "function": "request",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "The isolated A/B client reads bounded QA input and official session results. It submits edits only through the public Project Session API.",
+      "families": []
+    },
+    {
+      "owner": "scripts/packed_course_session.rs",
+      "function": "main",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "The isolated A/B client reads bounded QA input and official session results. It submits edits only through the public Project Session API.",
       "families": []
     }
   ]

@@ -544,7 +544,7 @@ fn trash_checkpoint_actual_bundle_and_diff_missing_corrupt_restore_cold() {
                 crate::reference_format::Role::Folders => {
                     let envelope: crate::reference_format::Envelope<
                         crate::reference_format::Folders,
-                    > = crate::reference_format::decode(
+                    > = crate::reference_format::decode_object_for_test(
                         &bytes,
                         r.role,
                         &mut crate::reference_format::Budget::cold(),
@@ -593,7 +593,7 @@ fn trash_checkpoint_actual_bundle_and_diff_missing_corrupt_restore_cold() {
                 crate::reference_format::Role::ResourceArchive => {
                     let envelope: crate::reference_format::Envelope<
                         crate::reference_format::ResourceArchive,
-                    > = crate::reference_format::decode(
+                    > = crate::reference_format::decode_object_for_test(
                         &bytes,
                         r.role,
                         &mut crate::reference_format::Budget::cold(),
@@ -617,7 +617,7 @@ fn trash_checkpoint_actual_bundle_and_diff_missing_corrupt_restore_cold() {
                 }
                 crate::reference_format::Role::Diff => {
                     let envelope: crate::reference_format::Envelope<Vec<ProjectChange>> =
-                        crate::reference_format::decode(
+                        crate::reference_format::decode_object_for_test(
                             &bytes,
                             r.role,
                             &mut crate::reference_format::Budget::cold(),

@@ -478,7 +478,7 @@ impl Runtime {
         let head = Head {
             format: FORMAT.into(),
             version: HEAD_COLLECTION_VERSION,
-            reader_protocol: Some(ReaderProtocol::ObjectCollectionV1),
+            reader_protocol: Some(ReaderProtocol::PackedV1),
             project,
             phase: Phase::Ready,
             storage_generation: 2,
@@ -1540,21 +1540,21 @@ pub(crate) fn stage_domain_full(
     objects.merge_charged(source.verified, b)?;
     let body = objects.raw(source.project, Arc::from(bytes), b)?;
     // 在 put 的完整 Envelope 之前先用原有限 cap 检查全部 ProjectChange，不截断。
-    let forward_bytes = encode_for_role(
+    let forward_bytes = measure_payload_for_role(
         &change.forward_changes(),
         Role::Diff,
         upper.paired_diff_bytes,
         b,
     )?;
-    let reverse_bytes = encode_for_role(
+    let reverse_bytes = measure_payload_for_role(
         &change.reverse_changes(),
         Role::Diff,
         upper.paired_diff_bytes,
         b,
     )?;
     require(
-        (forward_bytes.len() as u64)
-            .checked_add(reverse_bytes.len() as u64)
+        forward_bytes
+            .checked_add(reverse_bytes)
             .is_some_and(|n| n <= upper.paired_diff_bytes),
         "Full complete paired Diff bound",
     )?;

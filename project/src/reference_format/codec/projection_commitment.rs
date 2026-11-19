@@ -10,7 +10,8 @@ pub(crate) struct RegularWalShape {
     pub(crate) has_previous: bool,
 }
 
-/// 紧凑JSON闭合DTO的数值形状；不是wire类型，不能序列化或成为ObjectRef。
+/// 闭合 DTO 的保守额度形状。保留基于紧凑 JSON 得出的尺寸上界；
+/// binary 的固定信封、字段编号、紧凑真实 ID 与整数均在该上界以内。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct JsonShapeBounds {
     pub(crate) encoded_bytes: u64,
@@ -302,7 +303,8 @@ impl JsonShapeBounds {
     fn codec_allowance(self) -> Result<BudgetAllowance> {
         self.check_profile()?;
         Ok(BudgetAllowance {
-            // audit(S+N), count(B), buffer(B), lexical(B+T), ObjectBatch.put hash(B)。
+            // audit(S+N), count(B), buffer(B), ObjectBatch.put hash(B)。
+            // 保留原 lexical(B+T) 余量，供同作业其余校验使用。
             work: sum([
                 self.native_string_bytes,
                 self.native_items,

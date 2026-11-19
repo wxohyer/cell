@@ -34,14 +34,6 @@ struct Ref {
     digest: db::BlobId,
     length: u64,
 }
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct DiffEnvelope {
-    role: String,
-    version: u32,
-    project: db::ProjectId,
-    payload: Vec<ProjectChange>,
-}
 #[derive(Clone)]
 struct Object {
     reference: Ref,
@@ -65,7 +57,7 @@ fn read_object(root: &Path, r: Ref) -> Object {
     let bytes = db::publication_object_codec::decode(physical, r.digest, CAP).unwrap();
     assert_eq!(bytes.len() as u64, r.length);
     assert_eq!(db::BlobId::for_bytes(&bytes), r.digest);
-    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    let value = cell_project::inspect_packed_object_for_test(&bytes).unwrap();
     assert_eq!(value["role"], r.role);
     assert_eq!(value["version"], r.version);
     assert_eq!(value["project"], json!(r.project));
@@ -109,9 +101,58 @@ fn relink_bytes(bytes: &[u8], old: &Ref, new: &Ref) -> Vec<u8> {
         (&new.role, new.version, new.project, new.length)
     );
     assert_ne!(old.digest, new.digest);
+    if bytes.starts_with(b"CELLOB\x01\0") {
+        return replace_once(bytes, old.digest.as_bytes(), new.digest.as_bytes());
+    }
     let needle = format!("\"digest\":{}", serde_json::to_string(&old.digest).unwrap());
     let replacement = format!("\"digest\":{}", serde_json::to_string(&new.digest).unwrap());
     replace_once(bytes, needle.as_bytes(), replacement.as_bytes())
+}
+/// Mutate the one revision owner while preserving every other original wire byte.
+fn wrong_revision_owner(
+    diff: &Object,
+    changes: &[ProjectChange],
+    a: db::AssetId,
+    b: db::AssetId,
+) -> Vec<u8> {
+    let mut expected: Vec<ProjectChange> =
+        serde_json::from_value(diff.value["payload"].clone()).unwrap();
+    assert_eq!(expected, changes);
+    let mut count = 0;
+    for change in &mut expected {
+        if let ProjectChange::AssetRevisionChanged { asset, .. } = change
+            && *asset == a
+        {
+            *asset = b;
+            count += 1;
+        }
+    }
+    assert_eq!(count, 1);
+    let mut envelope = diff.value.clone();
+    envelope["payload"] = serde_json::to_value(expected).unwrap();
+    let from = a.to_bytes();
+    let mut matches = diff
+        .bytes
+        .windows(from.len())
+        .enumerate()
+        .filter(|(_, data)| *data == from)
+        .filter_map(|(offset, _)| {
+            let mut candidate = diff.bytes.clone();
+            candidate[offset..offset + from.len()].copy_from_slice(&b.to_bytes());
+            (cell_project::inspect_packed_object_for_test(&candidate)
+                .ok()
+                .as_ref()
+                == Some(&envelope))
+            .then_some(candidate)
+        });
+    let bytes = matches
+        .next()
+        .expect("revision owner present in canonical Diff");
+    assert!(
+        matches.next().is_none(),
+        "ambiguous change to revision owner"
+    );
+    bytes
 }
 fn write_variant(root: &Path, old: &Object, bytes: Vec<u8>, journal: &mut Vec<Value>) -> Object {
     assert_eq!(bytes.len(), old.bytes.len());
@@ -121,15 +162,14 @@ fn write_variant(root: &Path, old: &Object, bytes: Vec<u8>, journal: &mut Vec<Va
     let path = object_path(root, r.digest);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     // New immutable address only. Never overwrite original CAS objects.
-    let physical = db::publication_object_codec::encode(&bytes).unwrap();
     match fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)
     {
-        Ok(mut file) => file.write_all(&physical).unwrap(),
+        Ok(mut file) => file.write_all(&bytes).unwrap(),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            assert_eq!(fs::read(&path).unwrap(), physical);
+            assert_eq!(fs::read(&path).unwrap(), bytes);
         }
         Err(error) => panic!("new task-owned CAS object: {error}"),
     }
@@ -462,53 +502,14 @@ fn cold_open_rejects_hash_valid_scoped_save_diff_with_foreign_owner() {
             &root,
             reference(&terminal.value["payload"]["actual_diff"], "diff", project),
         );
-        let mut typed: DiffEnvelope = serde_json::from_slice(&diff.bytes).unwrap();
-        assert_eq!(
-            serde_json::to_vec(&typed).unwrap(),
-            diff.bytes,
-            "original typed canonical Diff"
-        );
-        assert_eq!(typed.payload, saved.command.diff.changes);
-        let edges: Vec<_> = typed
-            .payload
-            .iter_mut()
-            .filter_map(|change| match change {
-                ProjectChange::AssetRevisionChanged { asset, .. } if *asset == a => Some(asset),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(edges.len(), 1);
-        for asset in edges {
-            *asset = b;
-        }
-        // A and B are actual valid same-type persistent IDs. Touch exactly the
-        // declared owner of A's revision-change edge, not schema/unknown fields.
-        let before = format!(
-            "\"change\":\"asset_revision_changed\",\"asset\":{}",
-            serde_json::to_string(&a).unwrap()
-        );
-        let after = format!(
-            "\"change\":\"asset_revision_changed\",\"asset\":{}",
-            serde_json::to_string(&b).unwrap()
-        );
-        let wrong_diff = replace_once(&diff.bytes, before.as_bytes(), after.as_bytes());
-        assert_eq!(
-            serde_json::to_vec(&typed).unwrap(),
-            wrong_diff,
-            "still actual typed canonical wire"
-        );
-        assert_ne!(typed.payload, saved.command.diff.changes);
+        let wrong_diff = wrong_revision_owner(&diff, &saved.command.diff.changes, a, b);
 
         let original_files = snapshot_files(&root.join(".cell/objects"));
         let original_bootstrap = fs::read(root.join("project.json")).unwrap();
         let original_closure = verify_reachable_bytes(&root, &original_head, project);
         fs::write(directory.join("original-head.json"), &original_head).unwrap();
-        fs::write(directory.join("original-state-root.json"), &state.bytes).unwrap();
-        fs::write(
-            directory.join("original-save-actual-diff.json"),
-            &diff.bytes,
-        )
-        .unwrap();
+        fs::write(directory.join("original-state-root.bin"), &state.bytes).unwrap();
+        fs::write(directory.join("original-save-actual-diff.bin"), &diff.bytes).unwrap();
         let mut journal = Vec::new();
         let changed_diff = write_variant(&root, &diff, wrong_diff, &mut journal);
         let mut child = write_variant(
@@ -956,49 +957,24 @@ fn later_ordinary_checkpoint_rejects_rebound_save_diff_with_original_proof_uncha
         );
         assert_eq!(terminal.value["payload"]["outcome"]["kind"], "publication");
         assert_eq!(terminal.value["payload"]["command_id"], json!(save_cid));
-        let mut typed: DiffEnvelope = serde_json::from_slice(&diff.bytes).unwrap();
-        assert_eq!(serde_json::to_vec(&typed).unwrap(), diff.bytes);
-        assert_eq!(typed.payload, saved.command.diff.changes);
-        let edges: Vec<_> = typed
-            .payload
-            .iter_mut()
-            .filter_map(|change| match change {
-                ProjectChange::AssetRevisionChanged { asset, .. } if *asset == a => Some(asset),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(edges.len(), 1);
-        for asset in edges {
-            *asset = b;
-        }
-        let before = format!(
-            "\"change\":\"asset_revision_changed\",\"asset\":{}",
-            serde_json::to_string(&a).unwrap()
-        );
-        let after = format!(
-            "\"change\":\"asset_revision_changed\",\"asset\":{}",
-            serde_json::to_string(&b).unwrap()
-        );
-        let wrong_diff = replace_once(&diff.bytes, before.as_bytes(), after.as_bytes());
-        assert_eq!(serde_json::to_vec(&typed).unwrap(), wrong_diff);
-        assert_ne!(typed.payload, saved.command.diff.changes);
+        let wrong_diff = wrong_revision_owner(&diff, &saved.command.diff.changes, a, b);
         let original_files = snapshot_files(&root.join(".cell/objects"));
         let original_bootstrap = fs::read(root.join("project.json")).unwrap();
         let original_closure = verify_later_reachable_bytes(&root, &original_head, project);
         fs::write(directory.join("original-head.json"), &original_head).unwrap();
-        fs::write(directory.join("original-current-state.json"), &state.bytes).unwrap();
+        fs::write(directory.join("original-current-state.bin"), &state.bytes).unwrap();
         fs::write(
-            directory.join("original-save-proof-frame.json"),
+            directory.join("original-save-proof-frame.bin"),
             &proof.bytes,
         )
         .unwrap();
         fs::write(
-            directory.join("original-save-proof-state.json"),
+            directory.join("original-save-proof-state.bin"),
             &proof_state.bytes,
         )
         .unwrap();
         fs::write(
-            directory.join("original-save-terminal.json"),
+            directory.join("original-save-terminal.bin"),
             &terminal.bytes,
         )
         .unwrap();

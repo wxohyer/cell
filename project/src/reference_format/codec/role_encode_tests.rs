@@ -5,17 +5,19 @@ use super::*;
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 fn data_role_small_cap_keeps_long_strings_and_control_profile_stays_closed() {
     let text = "x".repeat(65 * 1024);
-    let canonical = serde_json::to_vec(&text).unwrap();
     for role in [Role::Diff, Role::Delta, Role::Request] {
-        let bytes = encode_for_role(&text, role, CONTROL_BYTES, &mut Budget::hot()).unwrap();
-        assert_eq!(
-            bytes, canonical,
-            "profile choice cannot rewrite canonical bytes or original hash"
-        );
+        let length =
+            measure_payload_for_role(&text, role, CONTROL_BYTES, &mut Budget::hot()).unwrap();
+        assert_eq!(length, text.len() as u64 + 4);
     }
     assert!(encode(&text, CONTROL_BYTES, &mut Budget::hot()).is_err());
-    assert!(encode_for_role(&text, Role::Image, CONTROL_BYTES, &mut Budget::hot()).is_err());
-    assert!(encode_for_role(&text, Role::StateRoot, CONTROL_BYTES, &mut Budget::hot()).is_err());
+    assert!(
+        measure_payload_for_role(&text, Role::Image, CONTROL_BYTES, &mut Budget::hot()).is_err()
+    );
+    assert!(
+        measure_payload_for_role(&text, Role::StateRoot, CONTROL_BYTES, &mut Budget::hot())
+            .is_err()
+    );
 }
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -38,13 +40,17 @@ fn explicit_role_does_not_raise_the_total_cap_or_change_batch_on_rejection() {
         text: &text,
         calls: std::cell::Cell::new(0),
     };
-    assert!(encode_for_role(&counted, Role::Diff, CONTROL_BYTES, &mut Budget::hot()).is_err());
+    assert!(
+        measure_payload_for_role(&counted, Role::Diff, CONTROL_BYTES, &mut Budget::hot()).is_err()
+    );
     assert_eq!(
         counted.calls.get(),
-        1,
-        "native preflight rejects before count/format/output allocation passes"
+        2,
+        "a bounded counting pass measures the payload without allocating output"
     );
-    assert!(encode_for_role(&0, Role::Image, CONTROL_BYTES + 1, &mut Budget::hot()).is_err());
+    assert!(
+        measure_payload_for_role(&0, Role::Image, CONTROL_BYTES + 1, &mut Budget::hot()).is_err()
+    );
     let mut batch = ObjectBatch::default();
     let project = db::ProjectId::from_raw(cell_id::CellId::from_bytes([1; 16]).unwrap());
     // 正式batch Control角色仍拒绝长string且失败不留下半个对象/引用。
@@ -60,12 +66,8 @@ fn explicit_role_does_not_raise_the_total_cap_or_change_batch_on_rejection() {
     assert!(batch.ledger_facts.is_empty());
 }
 
-// Reference's Envelope<Value> boundary, deliberately independent of Blueprint's
-// private WireDelta DTO and graph/Pin rules. A Role::Delta positive below means
-// canonical opaque payload bytes were accepted, not a legal Blueprint operation.
-// The real envelope field is `payload`, not `data`. Production adapters receive
-// its Value only after codec::read succeeds; no Value validator can reconstruct
-// duplicate keys already collapsed by serde_json::from_slice::<Value>.
+// The production CAS read still verifies original digest and length before
+// a typed Delta can reach an adapter.
 fn raw_duplicate_project() -> db::ProjectId {
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
     SequenceIdGenerator::new(0x5233b301).generate()
@@ -135,16 +137,6 @@ async fn raw_duplicate_canonical_fixture() -> (Vec<u8>, serde_json::Value) {
     (bytes, payload)
 }
 
-fn raw_duplicate_replace_once(canonical: &[u8], original: &str, duplicate: &str) -> Vec<u8> {
-    let source = std::str::from_utf8(canonical).unwrap();
-    assert_eq!(
-        source.matches(original).count(),
-        1,
-        "raw mutation must select one exact object location"
-    );
-    source.replacen(original, duplicate, 1).into_bytes()
-}
-
 fn raw_duplicate_storage(bytes: &[u8]) -> (cell_storage::MemoryStorage, ObjectRef) {
     let storage = cell_storage::MemoryStorage::default();
     let reference = ObjectRef {
@@ -182,152 +174,145 @@ async fn raw_delta_canonical_distinct_objects_case() {
 
 async fn raw_delta_nested_duplicates_case() {
     let (canonical, _) = raw_duplicate_canonical_fixture().await;
-    let cases = [
-        (
-            "payload_same",
-            "\"schema_version\":1",
-            "\"schema_version\":1,\"schema_version\":1",
-        ),
-        (
-            "payload_different",
-            "\"schema_version\":1",
-            "\"schema_version\":1,\"schema_version\":2",
-        ),
-        (
-            "wire_count_same",
-            "\"before_edge_count\":0",
-            "\"before_edge_count\":0,\"before_edge_count\":0",
-        ),
-        (
-            "wire_count_different",
-            "\"before_edge_count\":0",
-            "\"before_edge_count\":0,\"before_edge_count\":1",
-        ),
-        (
-            "run_nullable_same",
-            "\"removed_runs\":[{\"edges\":[],\"left\":null",
-            "\"removed_runs\":[{\"edges\":[],\"left\":null,\"left\":null",
-        ),
-        (
-            "run_nullable_null_then_value",
-            "\"removed_runs\":[{\"edges\":[],\"left\":null",
-            "\"removed_runs\":[{\"edges\":[],\"left\":null,\"left\":{\"probe\":1}",
-        ),
-        (
-            "run_nullable_value_then_null",
-            "\"removed_runs\":[{\"edges\":[],\"left\":null",
-            "\"removed_runs\":[{\"edges\":[],\"left\":{\"probe\":1},\"left\":null",
-        ),
-        (
-            "run_escaped_alias",
-            "\"removed_runs\":[{\"edges\":[],\"left\":null",
-            "\"removed_runs\":[{\"edges\":[],\"left\":null,\"\\u006ceft\":null",
-        ),
-        ("deep_map_same", "\"marker\":7", "\"marker\":7,\"marker\":7"),
-        (
-            "deep_map_different",
-            "\"marker\":7",
-            "\"marker\":7,\"marker\":8",
-        ),
-    ];
-    for (name, original, duplicate) in cases {
-        let raw = raw_duplicate_replace_once(&canonical, original, duplicate);
-        // Typed Envelope<Value> parsing alone succeeds and collapses each
-        // duplicate. This sanity check excludes malformed JSON/typed-envelope
-        // errors as the reason for the full codec read rejection below.
-        let parsed: Envelope<serde_json::Value> = serde_json::from_slice(&raw).unwrap();
-        let normalized =
-            encode_for_role(&parsed, Role::Delta, Role::Delta.cap(), &mut Budget::hot()).unwrap();
-        let (positive_storage, positive_ref) = raw_duplicate_storage(&normalized);
-        let positive: serde_json::Value = read(
-            &positive_storage,
-            &positive_ref,
-            raw_duplicate_project(),
-            Role::Delta,
-            &mut Budget::hot(),
-        )
-        .await
-        .unwrap();
-        assert_eq!(
-            positive, parsed.payload,
-            "{name}: collapsed content itself remains role-decodable"
-        );
-
+    let marker = [0x87, 6, b'm', b'a', b'r', b'k', b'e', b'r', 7];
+    let mut map_start = vec![0x8a, 3];
+    map_start.extend(marker);
+    let at = canonical
+        .windows(map_start.len())
+        .position(|window| window == map_start)
+        .expect("recognizable nested map");
+    for other_value in [7, 8] {
+        let mut raw = canonical.clone();
+        raw[at + 1] = 4;
+        let duplicate = marker[..marker.len() - 1]
+            .iter()
+            .copied()
+            .chain([other_value]);
+        raw.splice(at + map_start.len()..at + map_start.len(), duplicate);
         let (storage, reference) = raw_duplicate_storage(&raw);
-        let verified_raw = read_raw(
-            &storage,
-            &reference,
-            raw_duplicate_project(),
-            Role::Delta,
-            &mut Budget::hot(),
-        )
-        .await
-        .unwrap();
         assert_eq!(
-            verified_raw, raw,
-            "{name}: correct digest/length must pass fresh raw CAS checks"
+            read_raw(
+                &storage,
+                &reference,
+                raw_duplicate_project(),
+                Role::Delta,
+                &mut Budget::hot(),
+            )
+            .await
+            .unwrap(),
+            raw,
         );
-        let mut budget = Budget::hot();
         let result: Result<serde_json::Value> = read(
             &storage,
             &reference,
             raw_duplicate_project(),
             Role::Delta,
-            &mut budget,
+            &mut Budget::hot(),
         )
         .await;
         let error = result.unwrap_err();
-        assert_eq!(
-            error.code,
-            crate::ProjectErrorCode::OperationFailed,
-            "{name}: {error:?}"
-        );
-        assert!(
-            error.message.contains("noncanonical object"),
-            "{name}: must fail at original-byte Compare, got {error:?}"
-        );
-        assert!(budget.remaining_allowance().work > 0 && budget.remaining_allowance().resident > 0);
-        // No payload Value was returned by read; the production adapter call
-        // after this boundary cannot receive these duplicate-bearing bytes.
+        assert_eq!(error.code, crate::ProjectErrorCode::OperationFailed);
+        assert!(error.message.contains("noncanonical object"), "{error:?}");
     }
 }
 
-async fn raw_delta_envelope_duplicate_case() {
+async fn raw_delta_bad_header_and_payload_case() {
     let (canonical, _) = raw_duplicate_canonical_fixture().await;
-    let needle = format!("\"version\":{VERSION}");
-    let replacement = format!("{needle},{needle}");
-    let raw = raw_duplicate_replace_once(&canonical, &needle, &replacement);
-    assert!(
-        serde_json::from_slice::<serde_json::Value>(&raw).is_ok(),
-        "duplicate fields are still valid JSON syntax"
-    );
-    let (storage, reference) = raw_duplicate_storage(&raw);
-    assert_eq!(
-        read_raw(
+    let mut wrong_version = canonical.clone();
+    wrong_version[binary::MAGIC.len()] = 0;
+    let mut wrong_role = canonical.clone();
+    wrong_role[binary::MAGIC.len() + 1] = 0;
+    let mut unknown_tag = canonical.clone();
+    unknown_tag[binary::HEADER_BYTES] = 0xff;
+    let mut trailing = canonical.clone();
+    trailing.push(0x84);
+    for raw in [
+        wrong_version,
+        wrong_role,
+        unknown_tag,
+        trailing,
+        canonical[..canonical.len() - 1].to_vec(),
+    ] {
+        let (storage, reference) = raw_duplicate_storage(&raw);
+        let result: Result<serde_json::Value> = read(
             &storage,
             &reference,
             raw_duplicate_project(),
             Role::Delta,
-            &mut Budget::hot()
+            &mut Budget::hot(),
         )
-        .await
-        .unwrap(),
-        raw
+        .await;
+        assert!(result.is_err());
+    }
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn canonical_binary_golden_vector_and_numeric_semantics() {
+    let project = ProjectId::from_bytes([1; 16]).unwrap();
+    let payload = serde_json::json!({"a": -1, "x": -0.0, "z": 64});
+    let mut batch = ObjectBatch::default();
+    let reference = batch
+        .put(project, Role::Delta, &payload, &mut Budget::hot())
+        .unwrap();
+    let mut expected = b"CELLOB\x01\0\x01\x0c".to_vec();
+    expected.extend([1; 16]);
+    expected.extend([
+        0x8a, 3, 0x87, 1, b'a', 0x40, 0x87, 1, b'x', 0x85, 0, 0, 0, 0x80, 0x87, 1, b'z', 0x80, 0x40,
+    ]);
+    let bytes = batch.objects.get(&reference.digest).unwrap();
+    assert_eq!(&**bytes, expected);
+    assert_eq!(
+        reference.digest.hex(),
+        "06f948e8008ff2445ef0c168d682c59ae73cb9ff113425f92b1389afe9523b16",
     );
-    let result: Result<serde_json::Value> = read(
-        &storage,
-        &reference,
-        raw_duplicate_project(),
-        Role::Delta,
+    let decoded: serde_json::Value =
+        decode_envelope(bytes, project, Role::Delta, &mut Budget::hot()).unwrap();
+    assert_eq!(decoded, payload);
+    assert_eq!(
+        decoded["x"].as_f64().unwrap().to_bits(),
+        (-0.0f64).to_bits()
+    );
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn binary_keeps_ids_and_integer_map_keys_through_serde_tags() {
+    #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+    #[serde(tag = "kind")]
+    enum Sample {
+        Item {
+            owner: db::AssetId,
+            target: db::BlobId,
+            table: BTreeMap<u64, db::AssetId>,
+        },
+    }
+    let project = ProjectId::from_bytes([1; 16]).unwrap();
+    let owner = db::AssetId::from_bytes([2; 16]).unwrap();
+    let target = BlobId::for_bytes(b"test target");
+    let payload = Sample::Item {
+        owner,
+        target,
+        table: BTreeMap::from([(2, owner), (10, owner), (u64::MAX, owner)]),
+    };
+    let bytes = encode_object(
+        &Envelope {
+            role: Role::Request,
+            version: VERSION,
+            project,
+            payload: &payload,
+        },
         &mut Budget::hot(),
     )
-    .await;
-    let error = result.unwrap_err();
-    assert_eq!(error.code, crate::ProjectErrorCode::OperationFailed);
+    .unwrap();
     assert!(
-        error.message.contains("duplicate field") && error.message.contains("version"),
-        "typed Envelope duplicate must be distinguished from a CAS/budget error: {error:?}"
+        !bytes
+            .windows(32)
+            .any(|window| window == &target.hex().as_bytes()[..32])
     );
+    let decoded: Sample =
+        decode_envelope(&bytes, project, Role::Request, &mut Budget::hot()).unwrap();
+    assert_eq!(decoded, payload);
 }
 
 macro_rules! raw_delta_async_case {
@@ -353,6 +338,6 @@ raw_delta_async_case!(
     raw_delta_nested_duplicates_case
 );
 raw_delta_async_case!(
-    raw_delta_duplicate_envelope_version_rejects_in_typed_decode,
-    raw_delta_envelope_duplicate_case
+    raw_delta_rejects_incorrect_header_or_payload_with_correct_cas_identity,
+    raw_delta_bad_header_and_payload_case
 );

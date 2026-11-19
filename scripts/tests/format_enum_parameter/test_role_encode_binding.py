@@ -7,7 +7,7 @@ PARENT = "project/src/reference_format.rs"
 SCHEMA = "project/src/reference_format/schema.rs"
 CODEC = "project/src/reference_format/codec.rs"
 CHECKER = ROOT = ROWS = None
-ROLE_CALL = 'encode_profile(\n        value,\n        cap,\n        (depth, items, string_bytes.min(cap as usize)),\n        b,\n    )'
+ROLE_CALL = 'binary::write_payload(&mut count, value, limits).map_err(binary_error)?;'
 RESIDENT = '''#[track_caller]
     pub fn resident(&mut self, n: u64) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
@@ -71,13 +71,13 @@ class RoleEncodeBindingTests(unittest.TestCase):
     def test_36_role_not_numeric_cap_selects_profile_and_writer_identity(self):
         self.assertEqual(self.errors(), [])
         cases = [
-            ("role != Role::RawBody && cap <= role.cap()", "true"),
-            ("role != Role::RawBody && cap <= role.cap()", "cap <= 512 << 20"),
-            (ROLE_CALL, "encode(value, cap, b)"),
-            (ROLE_CALL, "encode_profile(value, cap, profile(Role::Diff), b)"),
-            ("string_bytes.min(cap as usize)", "string_bytes"),
-            ("let bytes = encode_for_role(&envelope, role, role.cap(), b)?;", "let bytes = encode(&envelope, role.cap(), b)?;"),
-            ("let bytes = encode_for_role(&envelope, role, role.cap(), b)?;", "let bytes = encode_for_role(&envelope, Role::Diff, role.cap(), b)?;"),
+            ("role != Role::RawBody && cap > 0 && cap <= role.cap()", "true"),
+            ("role != Role::RawBody && cap > 0 && cap <= role.cap()", "cap <= 512 << 20"),
+            (ROLE_CALL, "Ok(())?;"),
+            (ROLE_CALL, ROLE_CALL.replace("value, limits", "&(), limits")),
+            ("let limits = binary_limits(role);", "let limits = binary_limits(Role::Diff);"),
+            ("let bytes = encode_object(&envelope, b)?;", "let bytes = encode(&envelope, role.cap(), b)?;"),
+            ("let bytes = encode_object(&envelope, b)?;", "let bytes = encode_object(&value, b)?;"),
             ("if role.cap() == CONTROL_BYTES", "if false"),
             ("(32, 100_000, 4096)", "(96, 16_000_000, cap as usize)"),
         ]
@@ -85,7 +85,7 @@ class RoleEncodeBindingTests(unittest.TestCase):
             with self.subTest(change=old):
                 self.replace(CODEC, old, new)
                 self.assertTrue(self.errors())
-        self.replace(CODEC, ROLE_CALL, ROLE_CALL.replace("string_bytes.min", "string_bytes . min"))
+        self.replace(CODEC, ROLE_CALL, ROLE_CALL.replace("value, limits", "value , limits"))
         self.assertEqual(self.errors(), [])
 
     def test_37_original_formatter_preflight_counts_and_canonical_stability_remain_pinned(self):

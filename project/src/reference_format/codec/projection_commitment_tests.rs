@@ -225,8 +225,8 @@ fn controls(project: db::ProjectId) -> ControlReservation {
     let mut ids = SequenceIdGenerator::new(0x721b2a21);
     let head = Head {
         format: FORMAT.into(),
-        version: VERSION,
-        reader_protocol: None,
+        version: HEAD_COLLECTION_VERSION,
+        reader_protocol: Some(ReaderProtocol::PackedV1),
         project,
         phase: Phase::Ready,
         storage_generation: 1,
@@ -330,14 +330,15 @@ fn full_512_ref_frame_encodes_and_the_next_fact_is_rejected_before_output() {
     commitment
         .allocate_from(&mut Budget::cold(), &controls(project))
         .unwrap();
-    let envelope: Envelope<WalFrame> = decode(
+    let decoded: WalFrame = decode_envelope(
         &objects.objects[&frame.digest],
+        project,
         Role::WalFrame,
         &mut Budget::cold(),
     )
     .unwrap();
-    assert_eq!(envelope.payload.new_objects.len(), 512);
-    assert!(envelope.payload.save.is_none());
+    assert_eq!(decoded.new_objects.len(), 512);
+    assert!(decoded.save.is_none());
     let mut too_many = facts.clone();
     too_many
         .raw(

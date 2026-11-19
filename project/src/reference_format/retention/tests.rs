@@ -230,9 +230,16 @@ fn reference_retention_rejects_foreign_and_malformed_cas_envelopes() {
         let (storage, head, expected) = fixture().await;
         let mut foreign = SequenceIdGenerator::new(0x1480_82bf);
         let project: ProjectId = foreign.generate();
-        let foreign =
-            format!(r#"{{"role":"checkpoint","version":1,"project":"{project}","payload":null}}"#);
-        let digest = write_cas(&storage, foreign.as_bytes());
+        let checkpoint_without_body = |project| {
+            codec::encode_object_for_test(&Envelope {
+                role: Role::Checkpoint,
+                version: VERSION,
+                project,
+                payload: (),
+            })
+            .unwrap()
+        };
+        let digest = write_cas(&storage, &checkpoint_without_body(project));
         assert!(
             inventory(&storage, expected)
                 .await
@@ -244,10 +251,7 @@ fn reference_retention_rejects_foreign_and_malformed_cas_envelopes() {
             .remove(&crate::publication::resource_object_path(digest).unwrap())
             .unwrap();
 
-        let project = head.project;
-        let malformed =
-            format!(r#"{{"role":"checkpoint","version":1,"project":"{project}","payload":null}}"#);
-        write_cas(&storage, malformed.as_bytes());
+        write_cas(&storage, &checkpoint_without_body(head.project));
         assert!(inventory(&storage, expected).await.is_err());
     });
 }
@@ -304,17 +308,17 @@ fn reference_collection_current_creation_excludes_prior_reader_and_rejects_wrong
         head.reader_protocol = None;
         assert!(
             head.validate().is_err(),
-            "wire 2 requires the reader marker"
+            "packed HEAD requires the reader marker"
         );
-        head.reader_protocol = Some(ReaderProtocol::ObjectCollectionV1);
-        head.version = VERSION;
+        head.reader_protocol = Some(ReaderProtocol::PackedV1);
+        head.version = 2;
         assert!(
             head.validate().is_err(),
-            "wire 1 cannot declare the reader marker"
+            "previous HEAD version cannot declare the packed marker"
         );
         let unsupported = String::from_utf8(bytes)
             .unwrap()
-            .replace("object_collection_v1", "future_reader");
+            .replace("packed_v1", "future_reader");
         assert!(
             decode::<Head>(
                 unsupported.as_bytes(),
@@ -326,137 +330,20 @@ fn reference_collection_current_creation_excludes_prior_reader_and_rejects_wrong
     });
 }
 
-#[cfg(feature = "memory-first-authoring")]
 #[test]
-fn reference_collection_legacy_head_keeps_its_profile_through_flush_and_save() {
+fn packed_session_rejects_a_head_without_its_reader_protocol() {
     pollster::block_on(async {
-        use crate::{
-            ProjectCommand, ProjectCommandRequest, ProjectCommandStatus, ProjectSessionEditRequest,
-            ProjectSessionEditStatus, ProjectSettingsSource, ProjectSettingsSourceQuery,
-        };
         let (storage, mut head, _) = fixture().await;
-        let project = head.project;
-        let head_path = path(crate::publication::PROJECT_HEAD_PATH).unwrap();
-        head.version = VERSION;
         head.reader_protocol = None;
+        let path = path(crate::publication::PROJECT_HEAD_PATH).unwrap();
         let bytes = encode(&head, CONTROL_BYTES, &mut Budget::hot()).unwrap();
-        let legacy: PriorHead = decode(&bytes, Role::PublicationPlan, &mut Budget::hot()).unwrap();
-        assert_eq!(legacy.version, VERSION);
-        write(&storage, &head_path, &bytes);
-        let digest = BlobId::for_bytes(&bytes);
-        assert_eq!(
-            validate_reference_collection_source(&storage, digest)
+        write(&storage, &path, &bytes);
+        assert!(
+            inventory(&storage, BlobId::for_bytes(&bytes))
                 .await
-                .unwrap_err()
-                .code,
-            ProjectErrorCode::Unsupported
+                .is_err()
         );
-
-        let mut ids = SequenceIdGenerator::new(0x5ce0_4332);
-        let principal = crate::host::local_principal(project, FIXTURE_HOST);
-        let mut writer = crate::ProjectResourceSession::open_with_domains(
-            crate::staging::BorrowedStorage(&storage),
-            ProjectAccessMode::Writable,
-            ids.clone(),
-            db::HistoryLimits::default(),
-            vec![],
-            Some(ProjectReferenceWriterGuard::backend(Arc::new(Writer(
-                project,
-            )))),
-        )
-        .await
-        .unwrap();
-        let settings_view = writer
-            .query_project_settings_source(
-                &principal,
-                &ProjectSettingsSourceQuery {
-                    project,
-                    expected_revision: writer.revision(),
-                    expected_cursor: writer.edit_cursor(),
-                    source: ProjectSettingsSource::Author,
-                },
-            )
-            .await
-            .unwrap();
-        let mut settings = settings_view.settings;
-        settings.name = "Legacy updated through Save".into();
-        let edit = ProjectSessionEditRequest {
-            expected: writer.edit_cursor(),
-            command: ProjectCommandRequest {
-                command_id: ids.generate(),
-                expected_revision: writer.revision(),
-                principal: principal.clone(),
-                label: "Change legacy settings".into(),
-                merge_key: None,
-                dry_run: false,
-                command: ProjectCommand::UpdateProjectSettings {
-                    settings: settings.clone(),
-                    expected_manifest: settings_view.source_token,
-                },
-            },
-        };
-        let accepted = writer.accept_in_session(&edit).await;
-        assert_eq!(
-            accepted.status,
-            ProjectSessionEditStatus::AcceptedInSession,
-            "{accepted:?}"
-        );
-        writer.flush_recovery().await.unwrap();
-        let assert_legacy_head = |bytes: &[u8]| {
-            let head: PriorHead = decode(bytes, Role::PublicationPlan, &mut Budget::hot()).unwrap();
-            assert_eq!(head.version, VERSION);
-        };
-        assert_legacy_head(&codec::head_bytes(&storage).await.unwrap().unwrap());
-        let save = ProjectCommandRequest {
-            command_id: ids.generate(),
-            expected_revision: writer.revision(),
-            principal: principal.clone(),
-            label: "Save legacy settings".into(),
-            merge_key: None,
-            dry_run: false,
-            command: ProjectCommand::SaveSettings,
-        };
-        let cursor = writer.edit_cursor();
-        let saved = writer.save_settings_in_session(&save, cursor).await;
-        assert_eq!(
-            saved.command.status,
-            ProjectCommandStatus::Applied,
-            "{saved:?}"
-        );
-        let saved_head = codec::head_bytes(&storage).await.unwrap().unwrap();
-        assert_legacy_head(&saved_head);
-        assert_eq!(
-            validate_reference_collection_source(&storage, BlobId::for_bytes(&saved_head))
-                .await
-                .unwrap_err()
-                .code,
-            ProjectErrorCode::Unsupported
-        );
-        drop(writer);
-
-        let reopened = crate::ProjectResourceSession::open_with_domains(
-            crate::staging::BorrowedStorage(&storage),
-            ProjectAccessMode::ReadOnly,
-            ids,
-            db::HistoryLimits::default(),
-            vec![],
-            None,
-        )
-        .await
-        .unwrap();
-        let restored = reopened
-            .query_project_settings_source(
-                &principal,
-                &ProjectSettingsSourceQuery {
-                    project,
-                    expected_revision: reopened.revision(),
-                    expected_cursor: reopened.edit_cursor(),
-                    source: ProjectSettingsSource::Published,
-                },
-            )
-            .await
-            .unwrap();
-        assert_eq!(restored.settings, settings);
+        assert_eq!(codec::head_bytes(&storage).await.unwrap().unwrap(), bytes);
     });
 }
 

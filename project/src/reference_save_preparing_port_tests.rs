@@ -178,7 +178,7 @@ impl Audit {
         let decoded = db::publication_object_codec::decode(encoded, r.digest, 64 << 20).unwrap();
         assert_eq!(decoded.len() as u64, r.length);
         assert_eq!(db::BlobId::for_bytes(&decoded), r.digest);
-        let v: serde_json::Value = serde_json::from_slice(&decoded).unwrap();
+        let v = crate::reference_format::inspect_packed_object_for_test(&decoded).unwrap();
         assert_eq!(v["role"], r.role);
         assert_eq!(v["version"], r.version);
         assert_eq!(v["project"], serde_json::json!(self.project));

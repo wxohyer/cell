@@ -9,7 +9,7 @@ use thiserror::Error;
 
 use crate::{AssetId, ProjectId};
 
-pub const PROJECT_FORMAT: &str = "cell-project-refs";
+pub const PROJECT_FORMAT: &str = "cell-packed-project";
 pub const PROJECT_FORMAT_VERSION: u32 = 1;
 
 /// Sole on-disk project bootstrap. Settings live in the HEAD-selected CAS graph.
@@ -813,7 +813,7 @@ mod tests {
 
     // 固定wire字段与顺序的独立oracle，不调用被测bootstrap serializer。
     fn canonical_bootstrap_bytes(project: ProjectId) -> Vec<u8> {
-        format!(r#"{{"format":"cell-project-refs","version":1,"project":"{project}"}}"#)
+        format!(r#"{{"format":"cell-packed-project","version":1,"project":"{project}"}}"#)
             .into_bytes()
     }
 
@@ -825,14 +825,14 @@ mod tests {
         let mut keys = object.keys().map(String::as_str).collect::<Vec<_>>();
         keys.sort_unstable();
         assert_eq!(keys, vec!["format", "project", "version"]);
-        assert_eq!(object["format"], "cell-project-refs");
+        assert_eq!(object["format"], "cell-packed-project");
         assert_eq!(object["version"], 1);
         assert_eq!(object["project"], project.to_string());
     }
 
     fn assert_identity(view: &ProjectManifest, project: ProjectId) {
         assert_eq!(view.project_id, project);
-        assert_eq!(view.format, "cell-project-refs");
+        assert_eq!(view.format, "cell-packed-project");
         assert_eq!(view.format_version, 1);
     }
 
@@ -980,15 +980,15 @@ mod tests {
         let identity = expected.project_id;
         let invalid = [
             format!(
-                r#"{{"format":"cell-project-refs","version":1,"project":"{identity}","vendor.large":"x"}}"#
+                r#"{{"format":"cell-packed-project","version":1,"project":"{identity}","vendor.large":"x"}}"#
             ),
             format!(" {}", String::from_utf8(bytes.clone()).unwrap()),
-            format!(r#"{{"project":"{identity}","version":1,"format":"cell-project-refs"}}"#),
-            format!(r#"{{"format":"cell-project-refs","version":4,"project":"{identity}"}}"#),
+            format!(r#"{{"project":"{identity}","version":1,"format":"cell-packed-project"}}"#),
+            format!(r#"{{"format":"cell-packed-project","version":4,"project":"{identity}"}}"#),
             format!(r#"{{"format":"unknown","version":1,"project":"{identity}"}}"#),
-            format!(r#"{{"format":"cell-project-refs","version":2,"project":"{identity}"}}"#),
-            format!(r#"{{"format":"cell-project-refs","version":3,"project":"{identity}"}}"#),
-            format!(r#"{{"format":"cell-project-refs","version":5,"project":"{identity}"}}"#),
+            format!(r#"{{"format":"cell-packed-project","version":2,"project":"{identity}"}}"#),
+            format!(r#"{{"format":"cell-packed-project","version":3,"project":"{identity}"}}"#),
+            format!(r#"{{"format":"cell-packed-project","version":5,"project":"{identity}"}}"#),
         ];
         for (case, raw) in invalid.into_iter().enumerate() {
             let rejected =
@@ -1026,14 +1026,14 @@ mod tests {
         let identity = expected.project_id;
         let invalid = [
             format!(r#"{{"version":1,"project":"{identity}"}}"#),
-            format!(r#"{{"format":"cell-project-refs","project":"{identity}"}}"#),
-            r#"{"format":"cell-project-refs","version":1}"#.into(),
+            format!(r#"{{"format":"cell-packed-project","project":"{identity}"}}"#),
+            r#"{"format":"cell-packed-project","version":1}"#.into(),
             format!(
-                r#"{{"format":"cell-project-refs","version":1,"version":1,"project":"{identity}"}}"#
+                r#"{{"format":"cell-packed-project","version":1,"version":1,"project":"{identity}"}}"#
             ),
-            format!(r#"{{"format":"cell-project-refs","version":"1","project":"{identity}"}}"#),
-            r#"{"format":"cell-project-refs","version":1,"project":null}"#.into(),
-            r#"{"format":"cell-project-refs","version":1,"project":"invalid-id"}"#.into(),
+            format!(r#"{{"format":"cell-packed-project","version":"1","project":"{identity}"}}"#),
+            r#"{"format":"cell-packed-project","version":1,"project":null}"#.into(),
+            r#"{"format":"cell-packed-project","version":1,"project":"invalid-id"}"#.into(),
         ];
         for raw in invalid {
             assert!(matches!(
@@ -1045,19 +1045,19 @@ mod tests {
     }
 
     #[test]
-    fn opening_reference_v3_bootstrap_refuses_without_migration() {
+    fn opening_previous_project_format_refuses_without_migration() {
         let temporary = tempfile::tempdir().unwrap();
         let root = temporary.path().join("OldBootstrap.cell");
         let expected = manifest();
         let created = ProjectWorkspace::create(&root, expected.clone()).unwrap();
         let path = created.layout().manifest_path();
         let identity = expected.project_id;
-        let old = format!(r#"{{"format":"cell-project-refs","version":3,"project":"{identity}"}}"#);
+        let old = format!(r#"{{"format":"cell-project-refs","version":1,"project":"{identity}"}}"#);
         fs::write(&path, old.as_bytes()).unwrap();
         assert!(matches!(
             ProjectWorkspace::open(&root),
             Err(ProjectLayoutError::UnsupportedFormat(ref format))
-                if format == "cell-project-refs/3"
+                if format == "cell-project-refs/1"
         ));
         assert_eq!(fs::read(path).unwrap(), old.as_bytes());
     }

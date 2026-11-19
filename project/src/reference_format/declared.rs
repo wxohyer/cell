@@ -115,10 +115,10 @@ pub(crate) async fn verify_declared<S: AsyncStorage>(
     cache: &mut ByteVerifiedCache,
     b: &mut Budget,
 ) -> Result<VerifiedDeclared> {
-    // 单帧wire受1MiB约束，完整ObjectRef的canonical JSON至少128字节。
-    // 普通帧原512门仍由调用方执行，Save不能机械套用普通帧容量。
+    // Preserve the existing explicit fanout ceiling independently of the
+    // smaller binary references. The ordinary WAL has its own tighter cap.
     require(
-        declared.len() as u64 <= CONTROL_BYTES / 128,
+        declared.len() <= 8192,
         "declared inventory structural bound",
     )?;
     require(

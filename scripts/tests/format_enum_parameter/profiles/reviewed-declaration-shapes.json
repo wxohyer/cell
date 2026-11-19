@@ -255,6 +255,15 @@
       "kind": "mod",
       "head": [
         "mod",
+        "open_preview",
+        ";"
+      ],
+      "attributes": []
+    },
+    {
+      "kind": "mod",
+      "head": [
+        "mod",
         "publication",
         ";"
       ],
@@ -591,6 +600,33 @@
         "codec",
         ":",
         ":",
+        "inspect_packed_object_for_test",
+        ";"
+      ],
+      "attributes": [
+        "#",
+        "[",
+        "cfg",
+        "(",
+        "any",
+        "(",
+        "test",
+        ",",
+        "feature",
+        "=",
+        "\"packed-object-test-support\"",
+        ")",
+        ")",
+        "]"
+      ]
+    },
+    {
+      "kind": "use",
+      "head": [
+        "use",
+        "codec",
+        ":",
+        ":",
         "{",
         "Budget",
         ",",
@@ -612,7 +648,7 @@
         ",",
         "encode",
         ",",
-        "encode_for_role",
+        "measure_payload_for_role",
         ",",
         "}",
         ";"
@@ -1238,7 +1274,7 @@
         "&",
         "str",
         "=",
-        "\"cell-project-refs\"",
+        "\"cell-packed-project\"",
         ";"
       ],
       "attributes": []
@@ -1837,7 +1873,7 @@
         ":",
         "u32",
         "=",
-        "2",
+        "1",
         ";"
       ],
       "attributes": []
@@ -1879,7 +1915,7 @@
         "]"
       ],
       "body": [
-        "ObjectCollectionV1",
+        "PackedV1",
         ","
       ]
     },
@@ -5864,6 +5900,15 @@
       "kind": "mod",
       "head": [
         "mod",
+        "binary",
+        ";"
+      ],
+      "attributes": []
+    },
+    {
+      "kind": "mod",
+      "head": [
+        "mod",
         "projection_commitment",
         ";"
       ],
@@ -7517,7 +7562,7 @@
       "kind": "fn",
       "head": [
         "fn",
-        "encode_for_role",
+        "measure_payload_for_role",
         "<",
         "T",
         ":",
@@ -7551,10 +7596,7 @@
         ">",
         "Result",
         "<",
-        "Vec",
-        "<",
-        "u8",
-        ">",
+        "u64",
         ">"
       ],
       "attributes": []
@@ -7656,6 +7698,158 @@
         ">"
       ],
       "attributes": []
+    },
+    {
+      "kind": "fn",
+      "head": [
+        "fn",
+        "binary_limits",
+        "(",
+        "role",
+        ":",
+        "Role",
+        ")",
+        "-",
+        ">",
+        "binary",
+        ":",
+        ":",
+        "Limits"
+      ],
+      "attributes": []
+    },
+    {
+      "kind": "fn",
+      "head": [
+        "fn",
+        "binary_error",
+        "(",
+        "error",
+        ":",
+        "binary",
+        ":",
+        ":",
+        "Error",
+        ")",
+        "-",
+        ">",
+        "crate",
+        ":",
+        ":",
+        "ProjectCommandError"
+      ],
+      "attributes": []
+    },
+    {
+      "kind": "fn",
+      "head": [
+        "fn",
+        "encode_object",
+        "<",
+        "T",
+        ":",
+        "Serialize",
+        ">",
+        "(",
+        "envelope",
+        ":",
+        "&",
+        "Envelope",
+        "<",
+        "T",
+        ">",
+        ",",
+        "b",
+        ":",
+        "&",
+        "mut",
+        "Budget",
+        ",",
+        ")",
+        "-",
+        ">",
+        "Result",
+        "<",
+        "Vec",
+        "<",
+        "u8",
+        ">",
+        ">"
+      ],
+      "attributes": []
+    },
+    {
+      "kind": "fn",
+      "head": [
+        "fn",
+        "detect_object_role",
+        "(",
+        "bytes",
+        ":",
+        "&",
+        "[",
+        "u8",
+        "]",
+        ",",
+        "project",
+        ":",
+        "ProjectId",
+        ")",
+        "-",
+        ">",
+        "Result",
+        "<",
+        "Role",
+        ">"
+      ],
+      "attributes": []
+    },
+    {
+      "kind": "fn",
+      "head": [
+        "fn",
+        "inspect_packed_object_for_test",
+        "(",
+        "bytes",
+        ":",
+        "&",
+        "[",
+        "u8",
+        "]",
+        ")",
+        "-",
+        ">",
+        "Result",
+        "<",
+        "serde_json",
+        ":",
+        ":",
+        "Value",
+        ">"
+      ],
+      "attributes": [
+        "#",
+        "[",
+        "cfg",
+        "(",
+        "any",
+        "(",
+        "test",
+        ",",
+        "feature",
+        "=",
+        "\"packed-object-test-support\"",
+        ")",
+        ")",
+        "]",
+        "#",
+        "[",
+        "doc",
+        "(",
+        "hidden",
+        ")",
+        "]"
+      ]
     },
     {
       "kind": "struct",

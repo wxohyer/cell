@@ -45,7 +45,7 @@ class ProjectEnvelopePolicyTests(unittest.TestCase):
         checker.initial_baseline_source_self_test()
 
     def test_special_family_ownership_and_constants_are_still_pinned(self):
-        for key, field, bad in [('cell-project-refs', 'constant_source', 'project/src/reference_format/schema.rs'),
+        for key, field, bad in [('cell-packed-project', 'constant_source', 'project/src/reference_format/schema.rs'),
                                 ('cell.semantic_diff', 'version_constant', 'SEMANTIC_SCHEMA_VERSION'),
                                 (checker.P3_WAL_FAMILY, 'version_constant', 'OBJECT_SCHEMA_VERSION')]:
             row = copy.deepcopy(next(r for r in self.rows if r['schema_id'] == key))

@@ -165,9 +165,9 @@ impl LongAudit {
         let value: serde_json::Value =
             serde_json::from_slice(&self.file(".cell/HEAD.json").await).unwrap();
         assert_eq!(value["project"], serde_json::json!(self.project));
-        assert_eq!(value["format"], "cell-project-refs");
-        assert_eq!(value["version"], 2);
-        assert_eq!(value["reader_protocol"], "object_collection_v1");
+        assert_eq!(value["format"], "cell-packed-project");
+        assert_eq!(value["version"], 1);
+        assert_eq!(value["reader_protocol"], "packed_v1");
         value
     }
     fn reference(&self, value: &serde_json::Value, role: &str) -> LongRef {
@@ -186,7 +186,8 @@ impl LongAudit {
         let bytes = db::publication_object_codec::decode(encoded, r.digest, 64 << 20).unwrap();
         assert_eq!(bytes.len() as u64, r.length);
         assert_eq!(db::BlobId::for_bytes(&bytes), r.digest);
-        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let value: serde_json::Value =
+            cell_project::inspect_packed_object_for_test(&bytes).unwrap();
         assert_eq!(value["project"], serde_json::json!(self.project));
         assert_eq!(value["role"], r.role);
         assert_eq!(value["version"], r.version);

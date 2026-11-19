@@ -225,7 +225,8 @@ async fn fault_fixture() -> Fixture {
         64 << 20,
     )
     .unwrap();
-    let envelope: serde_json::Value = serde_json::from_slice(&plan_bytes).unwrap();
+    let envelope: serde_json::Value =
+        cell_project::inspect_packed_object_for_test(&plan_bytes).unwrap();
     assert_eq!(
         envelope["project"],
         serde_json::json!(context.publication().project())

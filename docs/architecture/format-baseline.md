@@ -1,6 +1,10 @@
 # Cell 当前格式基线
 
-## 2026-11-19：新建工程的 HEAD 读取协议
+## 下一代可编辑工程
+
+工程引导与 HEAD 均使用标识 `cell-packed-project`，wire 版本为 1，HEAD 还必须匹配 `packed_v1`。旧标识 `cell-project-refs` 在打开写会话前即被拒绝。控制记录保留规范 JSON，typed CAS 的固定头为 8 字节魔数 `CELLOB\x01\0`、1 字节版本、1 字节角色与 16 字节工程 ID，之后是有界的规范二进制载荷。RawBody 保存其原始字节。对象大小、权限、引用类型、语义校验及崩溃顺序分别验证。见[详细设计](packed-project-format-design.md)。
+
+## 2026-11-19 封存旧版的 HEAD 读取协议
 
 正式创建写入 `.cell/HEAD.json` 的 `version: 2` 与
 `reader_protocol: "object_collection_v1"`。新 HEAD 要求支持该读取协议的程序打开，

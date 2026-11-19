@@ -477,7 +477,8 @@ async fn case(mode: &str, fixture_only: bool) {
             serde_json::from_value(head_json["pending_plan"]["digest"].clone()).unwrap();
         let hex = digest.hex();
         let path = format!("project://.cell/objects/{}/{}", &hex[..2], hex);
-        let plan: serde_json::Value = serde_json::from_slice(&interrupted[&path]).unwrap();
+        let plan: serde_json::Value =
+            cell_project::inspect_packed_object_for_test(&interrupted[&path]).unwrap();
         let final_bytes: Vec<u8> =
             serde_json::from_value(plan["payload"]["final_head"].clone()).unwrap();
         assert_eq!(
@@ -591,7 +592,8 @@ async fn case(mode: &str, fixture_only: bool) {
             serde_json::from_value(head_json["pending_plan"]["digest"].clone()).unwrap();
         let hex = digest.hex();
         let path = format!("project://.cell/objects/{}/{}", &hex[..2], hex);
-        let plan: serde_json::Value = serde_json::from_slice(&interrupted[&path]).unwrap();
+        let plan: serde_json::Value =
+            cell_project::inspect_packed_object_for_test(&interrupted[&path]).unwrap();
         let expected_final: Vec<u8> =
             serde_json::from_value(plan["payload"]["final_head"].clone()).unwrap();
         assert_eq!(

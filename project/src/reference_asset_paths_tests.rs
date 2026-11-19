@@ -585,7 +585,7 @@ fn asset_paths_checkpoint_actual_catalog_diff_missing_corrupt_and_restored_cold(
             );
             if index < 2 {
                 let wire: crate::reference_format::Envelope<db::ResourceCatalog> =
-                    crate::reference_format::decode(
+                    crate::reference_format::decode_object_for_test(
                         &bytes,
                         r.role,
                         &mut crate::reference_format::Budget::cold(),
@@ -606,7 +606,7 @@ fn asset_paths_checkpoint_actual_catalog_diff_missing_corrupt_and_restored_cold(
                 );
             } else if index == 4 {
                 let wire: crate::reference_format::Envelope<crate::reference_format::Folders> =
-                    crate::reference_format::decode(
+                    crate::reference_format::decode_object_for_test(
                         &bytes,
                         r.role,
                         &mut crate::reference_format::Budget::cold(),
@@ -633,7 +633,7 @@ fn asset_paths_checkpoint_actual_catalog_diff_missing_corrupt_and_restored_cold(
                 assert!(archive.entries.is_empty());
             } else {
                 let wire: crate::reference_format::Envelope<Vec<ProjectChange>> =
-                    crate::reference_format::decode(
+                    crate::reference_format::decode_object_for_test(
                         &bytes,
                         r.role,
                         &mut crate::reference_format::Budget::cold(),

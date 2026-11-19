@@ -527,12 +527,7 @@ fn integrated_archive_actual_material_absence_allocation_authorization_and_cance
             version: refs::VERSION,
             payload: wire.clone(),
         };
-        let bytes = refs::encode(
-            &envelope,
-            crate::PROJECT_FOLDERS_OBJECT_BYTES,
-            &mut refs::Budget::cold(),
-        )
-        .unwrap();
+        let bytes = refs::encode_object(&envelope, &mut refs::Budget::cold()).unwrap();
         assert_eq!(BlobId::for_bytes(&bytes), archive_ref.digest);
         let hex = archive_ref.digest.hex();
         let path = f.root.join(".cell/objects").join(&hex[..2]).join(&hex);
@@ -835,7 +830,7 @@ impl ActualUnion<'_> {
         bytes
     }
     fn read<T: DeserializeOwned>(&self, r: &refs::ObjectRef) -> T {
-        let envelope: refs::Envelope<T> = serde_json::from_slice(&self.bytes(r)).unwrap();
+        let envelope: refs::Envelope<T> = refs::inspect_object(&self.bytes(r), r.role).unwrap();
         assert_eq!(envelope.project, self.project);
         assert_eq!(envelope.role, r.role);
         assert_eq!(envelope.version, refs::VERSION);

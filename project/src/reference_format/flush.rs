@@ -643,12 +643,7 @@ pub(crate) async fn read_mixed<
             bytes.len() as u64 == r.length && BlobId::for_bytes(bytes) == r.digest,
             "frozen object original bytes",
         )?;
-        let envelope: Envelope<T> = decode(bytes, role, b)?;
-        require(
-            envelope.project == project && envelope.role == role && envelope.version == VERSION,
-            "frozen object envelope",
-        )?;
-        Ok(envelope.payload)
+        codec::decode_envelope(bytes, project, role, b)
     } else {
         codec::read(storage, r, project, role, b).await
     }

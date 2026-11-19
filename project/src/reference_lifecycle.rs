@@ -499,19 +499,19 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 None,
             );
         };
-        let delta = refs::encode_for_role(
+        let delta = refs::measure_payload_for_role(
             &applied.delta,
             refs::Role::Delta,
             profile.max_delta_bytes,
             &mut budget,
         )?;
-        let forward = refs::encode_for_role(
+        let forward = refs::measure_payload_for_role(
             &applied.diff,
             refs::Role::Diff,
             profile.max_paired_diff_bytes,
             &mut budget,
         )?;
-        let reverse = refs::encode_for_role(
+        let reverse = refs::measure_payload_for_role(
             &applied.reverse_diff,
             refs::Role::Diff,
             profile.max_paired_diff_bytes,
@@ -519,9 +519,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         )?;
         refs::require(
             forward
-                .len()
-                .checked_add(reverse.len())
-                .is_some_and(|n| n as u64 <= profile.max_paired_diff_bytes),
+                .checked_add(reverse)
+                .is_some_and(|n| n <= profile.max_paired_diff_bytes),
             "paired Diff budget",
         )?;
         let current = self
@@ -561,7 +560,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 body.as_ref(),
                 &applied.delta,
                 false,
-                delta.len() as u64,
+                delta,
                 &mut budget,
                 || {
                     adapter

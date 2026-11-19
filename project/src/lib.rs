@@ -40,6 +40,8 @@ pub use document_root_reader::{
     ProjectFullAuthorReadRequest, ProjectFullAuthorReader,
 };
 mod reference_format;
+#[cfg(feature = "packed-object-test-support")]
+pub use reference_format::inspect_packed_object_for_test;
 pub use reference_format::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
 mod working_document;
 pub use working_document::{ProjectDocumentBytes, ProjectDocumentRootId, WeakProjectDocumentBytes};

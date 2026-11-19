@@ -4,20 +4,24 @@ use crate::project_controller::file_manager::{LocalRevealTarget, resolve_local_e
 #[test]
 fn file_manager_resolves_current_authorized_asset_and_root_without_writes() {
     let (temp, mut controller) = controller_fixture("资源定位 空格");
-    let session = controller.session.clone().unwrap();
-    let project = session.manifest().project_id;
-    pollster::block_on(session.execute_command(
-        ProjectCommand::ImportFiles {
-            destination: ProjectEntryRef::Project { id: project },
-            files: vec![cell_project::ProjectImportFile {
+    let project = controller.current_project_id().unwrap();
+    let initial = controller.handle(
+        PROJECT_BROWSER_SOURCE_ID,
+        ProjectExplorerAction::ImportFiles {
+            destination_key: project.to_string(),
+            files: vec![eui_components::ProjectExplorerImportFile {
                 name: "资源, name.bin".into(),
                 bytes: vec![1, 2, 3],
             }],
         },
-        "Create reveal fixture".into(),
-    ))
-    .unwrap();
-    controller.refresh();
+    );
+    let imported = drain_scene_tasks(&mut controller, initial);
+    assert!(
+        imported.iter().all(|result| result.error_code.is_none()),
+        "{imported:?}"
+    );
+    save_fixture_before_durable_operation(&mut controller);
+    let session = controller.session.clone().unwrap();
     let catalog = session.current_catalog().unwrap();
     let record = catalog
         .assets
@@ -25,6 +29,11 @@ fn file_manager_resolves_current_authorized_asset_and_root_without_writes() {
         .find(|asset| asset.path.as_str() == "资源, name.bin")
         .unwrap();
     let root = temp.path().join("资源定位 空格.cell");
+    let local_file = root.join("Content/资源, name.bin");
+    // Supply the optional physical projection in a fixture for current projects.
+    if !local_file.exists() {
+        std::fs::write(&local_file, [1, 2, 3]).unwrap();
+    }
     let before = std::fs::read(root.join(".cell/HEAD.json")).unwrap();
     let history = session.history_state().unwrap();
     let dirty = session.has_unsaved_author_changes().unwrap();
@@ -37,7 +46,7 @@ fn file_manager_resolves_current_authorized_asset_and_root_without_writes() {
         pollster::block_on(resolve_local_entry(session.as_ref(), &target, generation)).unwrap();
     assert_eq!(
         path,
-        LocalRevealTarget::Entry(root.join("Content/资源, name.bin").canonicalize().unwrap())
+        LocalRevealTarget::Entry(local_file.canonicalize().unwrap())
     );
     let target = ProjectBrowserEntryRef {
         source_id: "project".into(),
@@ -94,7 +103,9 @@ fn file_manager_reveals_project_for_saved_logical_asset_without_creating_a_file(
     );
     let head = root.join(".cell/HEAD.json");
     let before = std::fs::read(&head).unwrap();
-    let provider = controller.provider.as_ref().unwrap();
+    let provider = controller.provider.clone().unwrap();
+    let source = controller.session.clone().unwrap();
+    retire_controller_for_reopen(controller, source);
     let reader = pollster::block_on(provider.open_project(
         ProjectLocator::DesktopPath(root.clone()),
         ProjectAccessMode::ReadOnly,

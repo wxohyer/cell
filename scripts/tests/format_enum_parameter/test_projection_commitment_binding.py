@@ -34,7 +34,7 @@ class ProjectionCommitmentBindingTests(unittest.TestCase):
                     root, ROWS, {'formats': ROWS, 'non_envelope_version_types': []})
 
             self.assertEqual(errors(), [])
-            self.assertEqual(len(CHECKER._EPH_METHOD_PROFILE), 25)
+            self.assertEqual(len(CHECKER._EPH_METHOD_PROFILE), 34)
             self.assertTrue({'decode', 'decode_envelope', 'read_with_context', 'Budget.note_decode'}.issubset(CHECKER._EPH_METHOD_PROFILE))
             cases = [
                 (edge, ''),
@@ -88,15 +88,20 @@ class ProjectionCommitmentBindingTests(unittest.TestCase):
             head = source.index('pub(crate) async fn read_with_context<')
             tail = source.index('fn decode_envelope<', head)
             helper = source[head:tail]
-            raw = 'let bytes = read_raw(storage, reference, project, role, b).await?;'
+            raw = 'let bytes = read_raw_with_context(storage, reference, project, role, b, context).await?;'
             self.assertIn(raw, helper)
             self.assertTrue(errors(source[:head] + helper.replace(raw, 'let bytes = Vec::new();', 1) + source[tail:]))
             raw_guard = 'role != Role::RawBody'
             self.assertIn(raw_guard, helper)
             self.assertTrue(errors(source[:head] + helper.replace(raw_guard, 'true', 1) + source[tail:]))
-            # All three cancellation gates are separate obligations, including final delivery.
+            # Entry and final delivery guard the typed reader. The raw reader checks after I/O.
             gate = 'context.check(0).map_err(io)?;'
-            self.assertEqual(helper.count(gate), 3)
+            self.assertEqual(helper.count(gate), 2)
+            raw_head = source.index('async fn read_raw_with_context<')
+            raw_tail = source.index('async fn read_loose_record<', raw_head)
+            raw_reader = source[raw_head:raw_tail]
+            self.assertEqual(raw_reader.count(gate), 1)
+            self.assertTrue(errors(source[:raw_head] + raw_reader.replace(gate, '', 1) + source[raw_tail:]))
             starts = []; offset = 0
             while True:
                 at = helper.find(gate, offset)

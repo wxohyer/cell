@@ -879,15 +879,19 @@ impl PreparedFlush {
             } else {
                 source_state
             };
-            let plan = Arc::new(publication::PreparedPublication::prepare(
-                source.project,
-                Some(source.head.bytes.to_vec()),
-                head,
-                SystemIdGenerator.generate(),
-                vec![state],
-                objects,
-                &mut job.budgets_mut()?.publication,
-            )?);
+            let plan = Arc::new(
+                publication::PreparedPublication::prepare(
+                    storage,
+                    source.project,
+                    Some(source.head.bytes.to_vec()),
+                    head,
+                    SystemIdGenerator.generate(),
+                    vec![state],
+                    objects,
+                    &mut job.budgets_mut()?.publication,
+                )
+                .await?,
+            );
             *self
                 .0
                 .flight

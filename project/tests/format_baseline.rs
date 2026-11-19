@@ -76,22 +76,65 @@ fn update_head(root: &Path, apply: impl FnOnce(&mut serde_json::Value)) {
     apply(&mut value);
     std::fs::write(path, serde_json::to_vec(&value).unwrap()).unwrap();
 }
-fn object_path(root: &Path, reference: &serde_json::Value) -> std::path::PathBuf {
-    let digest: db::BlobId = serde_json::from_value(reference["digest"].clone()).unwrap();
+fn pack_file(root: &Path, family: &str, digest: db::BlobId) -> std::path::PathBuf {
     let hex = digest.hex();
-    root.join(".cell/objects").join(&hex[..2]).join(hex)
+    root.join(".cell").join(family).join(&hex[..2]).join(hex)
+}
+const PACK_LEAF_ENTRY: usize = 81;
+fn read_initial_index(root: &Path, head: &serde_json::Value) -> Vec<Vec<u8>> {
+    let page: db::BlobId = serde_json::from_value(head["pack_index"].clone()).unwrap();
+    let bytes = std::fs::read(pack_file(root, "pack-index", page)).unwrap();
+    assert_eq!(db::BlobId::for_bytes(&bytes), page);
+    assert_eq!(&bytes[..5], b"CPI1\0", "small fixture has a leaf root");
+    bytes[7..]
+        .chunks_exact(PACK_LEAF_ENTRY)
+        .map(|entry| entry.to_vec())
+        .collect()
+}
+fn read_packed_record(root: &Path, entry: &[u8]) -> Vec<u8> {
+    let segment = db::BlobId::from_bytes(entry[32..64].try_into().unwrap());
+    let offset = u64::from_le_bytes(entry[64..72].try_into().unwrap()) as usize;
+    let length = u64::from_le_bytes(entry[72..80].try_into().unwrap()) as usize;
+    let contents = std::fs::read(pack_file(root, "segments", segment)).unwrap();
+    let bytes = &contents[offset..offset + length];
+    assert_eq!(db::BlobId::for_bytes(bytes).as_bytes(), &entry[..32]);
+    bytes.to_vec()
+}
+fn write_pack_file(root: &Path, family: &str, id: db::BlobId, bytes: &[u8]) {
+    let path = pack_file(root, family, id);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, bytes).unwrap();
 }
 fn replace_referenced_bytes(root: &Path, field: &str, mutate: impl FnOnce(Vec<u8>) -> Vec<u8>) {
     let mut head = json(&root.join(".cell/HEAD.json"));
+    let mut entries = read_initial_index(root, &head);
     let reference = &mut head["root_view"][field];
-    let bytes = mutate(std::fs::read(object_path(root, reference)).unwrap());
+    let old: db::BlobId = serde_json::from_value(reference["digest"].clone()).unwrap();
+    let entry = entries
+        .iter_mut()
+        .find(|entry| &entry[..32] == old.as_bytes())
+        .unwrap();
+    let bytes = mutate(read_packed_record(root, entry));
     let digest = db::BlobId::for_bytes(&bytes);
-    let hex = digest.hex();
-    let path = root.join(".cell/objects").join(&hex[..2]).join(&hex);
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, &bytes).unwrap();
+    let length = (bytes.len() as u64).to_le_bytes();
+    let mut manifest = b"cell.project.segment.v1\0".to_vec();
+    manifest.extend(digest.as_bytes());
+    manifest.extend(length);
+    let segment = db::BlobId::for_bytes(&manifest);
+    write_pack_file(root, "segments", segment, &bytes);
+    entry[..32].copy_from_slice(digest.as_bytes());
+    entry[32..64].copy_from_slice(segment.as_bytes());
+    entry[64..72].fill(0);
+    entry[72..80].copy_from_slice(&length);
+    entries.sort_unstable_by(|a, b| a[..32].cmp(&b[..32]));
+    let mut page = b"CPI1\0".to_vec();
+    page.extend((entries.len() as u16).to_le_bytes());
+    page.extend(entries.concat());
+    let index = db::BlobId::for_bytes(&page);
+    write_pack_file(root, "pack-index", index, &page);
     reference["digest"] = serde_json::to_value(digest).unwrap();
     reference["length"] = (bytes.len() as u64).into();
+    head["pack_index"] = serde_json::to_value(index).unwrap();
     std::fs::write(
         root.join(".cell/HEAD.json"),
         serde_json::to_vec(&head).unwrap(),
@@ -135,28 +178,23 @@ fn formal_project_has_only_current_reference_headers_and_reopens_without_writes(
         assert!(head["storage_generation"].as_u64().unwrap() > 0);
         assert!(head["pending_plan"].is_null());
         let before = inventory(&root);
-        let mut typed_objects = 0;
-        for (name, bytes) in &before {
-            if !name.starts_with(".cell/objects/") {
-                continue;
-            }
-            assert_eq!(
-                name.rsplit('/').next().unwrap(),
-                db::BlobId::for_bytes(bytes).hex()
-            );
-            assert_eq!(&bytes[..8], b"CELLOB\x01\0", "{name}");
-            assert_eq!(bytes[8], 1, "{name}");
-            assert!((1..=22).contains(&bytes[9]), "{name}");
+        let entries = read_initial_index(&root, &head);
+        assert!(!entries.is_empty());
+        assert!(
+            before
+                .keys()
+                .all(|path| !path.starts_with(".cell/objects/"))
+        );
+        for entry in entries {
+            let bytes = read_packed_record(&root, &entry);
+            assert_eq!(&bytes[..8], b"CELLOB\x01\0");
+            assert_eq!(bytes[8], 1);
+            assert!((1..=22).contains(&bytes[9]));
             let project: db::ProjectId =
                 serde_json::from_value(bootstrap["project"].clone()).unwrap();
-            assert_eq!(bytes[10..26], project.to_bytes(), "{name}");
-            assert!(bytes.len() > 26, "{name}");
-            typed_objects += 1;
+            assert_eq!(bytes[10..26], project.to_bytes());
+            assert!(bytes.len() > 26);
         }
-        assert!(
-            typed_objects > 0,
-            "formal creation must publish current typed CAS objects"
-        );
         let session = DesktopProjectSession::open(&root, ProjectAccessMode::ReadOnly)
             .await
             .unwrap();

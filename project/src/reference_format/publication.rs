@@ -99,6 +99,7 @@ pub(crate) struct PreparedPublication {
     intent_digest: BlobId,
     final_head: Head,
     objects: ObjectBatch,
+    pack: pack_store::PreparedPack,
 }
 #[derive(Clone)]
 pub(crate) struct ConfirmedHead {
@@ -116,7 +117,8 @@ fn same_source(actual: Option<&[u8]>, expected: Option<&[u8]>) -> Result<()> {
     require(actual == expected, "publication source HEAD changed")
 }
 impl PreparedPublication {
-    pub(crate) fn prepare(
+    pub(crate) async fn prepare<S: AsyncStorage>(
+        storage: &S,
         project: ProjectId,
         source: Option<Vec<u8>>,
         mut final_head: Head,
@@ -125,7 +127,7 @@ impl PreparedPublication {
         mut objects: ObjectBatch,
         b: &mut Budget,
     ) -> Result<Self> {
-        let generation = if let Some(bytes) = &source {
+        let (generation, previous_index) = if let Some(bytes) = &source {
             let old: Head = decode(bytes, Role::PublicationPlan, b)?;
             old.validate()?;
             require(
@@ -134,14 +136,17 @@ impl PreparedPublication {
                     && old.same_reader_protocol(&final_head),
                 "publication source identity/phase/reader protocol",
             )?;
-            old.storage_generation
+            (old.storage_generation, old.pack_index)
         } else {
             require(
                 final_head.supports_object_collection(),
                 "new publication requires the current reader protocol",
             )?;
-            0
+            (0, None)
         };
+        let pack =
+            pack_store::PreparedPack::for_publication(storage, previous_index, &objects, b).await?;
+        final_head.pack_index = Some(pack.root);
         final_head.phase = Phase::Ready;
         final_head.pending_plan = None;
         final_head.storage_generation = generation
@@ -178,6 +183,7 @@ impl PreparedPublication {
             intent_digest,
             final_head,
             objects,
+            pack,
         })
     }
     pub(crate) fn control_reservation(
@@ -217,7 +223,10 @@ impl PreparedPublication {
             codec::head_bytes(storage).await?.as_deref(),
             self.plan.source.as_deref(),
         )?;
-        self.objects.persist(storage, b).await?;
+        self.pack.persist(storage, b).await?;
+        self.objects
+            .persist_control_plan(storage, &self.plan_ref, self.plan.source.is_none(), b)
+            .await?;
         fence.publication_check(self.project)?;
         same_source(
             codec::head_bytes(storage).await?.as_deref(),
@@ -254,10 +263,7 @@ impl PreparedPublication {
             "final HEAD readback changed",
         )
         .map_err(unknown)?;
-        Ok(ConfirmedHead {
-            head: self.final_head.clone(),
-            bytes: Arc::from(self.plan.final_head.clone()),
-        })
+        self.confirmed()
     }
     pub(crate) async fn reconcile<S: AsyncStorage>(
         &self,
@@ -294,10 +300,7 @@ impl PreparedPublication {
                 "reconciled final backend ACK/readback",
             )
             .map_err(unknown)?;
-            return Ok(Some(ConfirmedHead {
-                head: self.final_head.clone(),
-                bytes: Arc::from(self.plan.final_head.clone()),
-            }));
+            return self.confirmed().map(Some);
         }
         if actual.as_deref() == self.plan.source.as_deref() {
             return Ok(None);
@@ -326,35 +329,43 @@ impl PreparedPublication {
             "reconciled HEAD readback",
         )
         .map_err(unknown)?;
-        Ok(Some(ConfirmedHead {
+        self.confirmed().map(Some)
+    }
+    fn confirmed(&self) -> Result<ConfirmedHead> {
+        // A staged segment is not a durable logical object until the HEAD
+        // that locates it is selected. Earlier node confirmation lets later
+        // projections reuse a location not visible through their source.
+        self.objects.confirm_persisted_nodes().map_err(unknown)?;
+        Ok(ConfirmedHead {
             head: self.final_head.clone(),
             bytes: Arc::from(self.plan.final_head.clone()),
-        }))
+        })
     }
     pub(crate) fn fund_reconcile(&self, owner: &mut Budget, phase: &mut Budget) -> Result<()> {
         phase.fund_from(owner, 0, RECONCILE_IO, RECONCILE_WORK, RECONCILE_STAGE, 0)
     }
     pub(crate) fn fund_persist(&self, owner: &mut Budget, phase: &mut Budget) -> Result<()> {
-        let bytes = self.objects.objects.values().try_fold(0u64, |sum, bytes| {
-            sum.checked_add(bytes.len() as u64)
-                .ok_or_else(|| budget("original publication object bytes"))
-        })?;
-        // Match ObjectBatch::persist's one visit and two conservative byte
-        // passes per owning object, plus the fixed mutable-HEAD allowance.
-        // These are admission bounds, not measured backend IO.
-        let passes = bytes
+        let (visits, pack_passes, buffer) = self.pack.persistence_cost()?;
+        let passes = self
+            .plan_ref
+            .length
             .checked_mul(2)
+            .and_then(|plan_passes| plan_passes.checked_add(pack_passes))
             .ok_or_else(|| budget("original publication object passes"))?;
         phase.fund_from(
             owner,
-            self.objects.objects.len() as u64,
+            visits
+                .checked_add(1)
+                .ok_or_else(|| budget("publication persist visits"))?,
             PERSIST_IO
                 .checked_add(passes)
                 .ok_or_else(|| budget("original publication IO"))?,
             PERSIST_WORK
                 .checked_add(passes)
                 .ok_or_else(|| budget("original publication work"))?,
-            PERSIST_STAGE,
+            PERSIST_STAGE
+                .checked_add(buffer)
+                .ok_or_else(|| budget("publication persist buffer"))?,
             0,
         )
     }
@@ -397,7 +408,7 @@ impl CreationPublicationPlan {
             hint.source_head.is_none() && hint.storage_generation == 2,
             "creation recovery is not an initial publication",
         )?;
-        let path = crate::publication::resource_object_path(hint.plan).map_err(io)?;
+        let path = pack_store::plan_path(hint.plan, true)?;
         let metadata = storage.metadata_async(&path).await.map_err(io)?;
         require(
             !metadata.is_directory && metadata.len > 0 && metadata.len <= CONTROL_BYTES,
@@ -410,8 +421,7 @@ impl CreationPublicationPlan {
             digest: hint.plan,
             length: metadata.len,
         };
-        let plan: PublicationPlan =
-            codec::read(storage, &plan_ref, hint.project, Role::PublicationPlan, b).await?;
+        let plan = codec::read_control_plan(storage, &plan_ref, hint.project, true, b).await?;
         require(
             plan.operation == hint.publication
                 && plan.source.is_none()
@@ -611,8 +621,14 @@ impl RestartIntent {
             .pending_plan
             .as_ref()
             .ok_or_else(|| invalid("missing pending plan"))?;
-        let plan: PublicationPlan =
-            codec::read(storage, reference, head.project, Role::PublicationPlan, b).await?;
+        let plan = codec::read_control_plan(
+            storage,
+            reference,
+            head.project,
+            head.storage_generation == 1,
+            b,
+        )
+        .await?;
         require(
             BlobId::for_bytes(&plan.final_head) == plan.final_digest,
             "plan final original hash",
@@ -646,6 +662,7 @@ impl RestartIntent {
         require(
             source_generation.checked_add(1) == Some(head.storage_generation)
                 && source_generation.checked_add(2) == Some(candidate.storage_generation)
+                && head.pack_index == candidate.pack_index
                 && head.root_view == candidate.root_view,
             "plan topology/generations",
         )?;

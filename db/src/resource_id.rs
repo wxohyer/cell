@@ -14,6 +14,10 @@ cell_id::define_id!(pub struct ChangeSetId("changeset"));
 pub struct BlobId([u8; 32]);
 
 impl BlobId {
+    pub const fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
     pub fn for_bytes(bytes: &[u8]) -> Self {
         Self(Sha256::digest(bytes).into())
     }

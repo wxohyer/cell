@@ -36,7 +36,8 @@ impl DesktopProjectMountIdentity {
 
 /// Owns an exclusive project mount, including the storage handle used for
 /// inspection. Ordinary project mounts cannot open while this handle lives.
-/// Inspection is read-only. Removal is relative to the locked directory FD.
+/// The inspection handle is read-only. A scoped publisher borrows this
+/// exclusive mount, and removal is relative to the locked directory FD.
 pub struct DesktopExclusiveMount {
     root: PathBuf,
     storage: DesktopFsStorage,
@@ -80,6 +81,30 @@ impl DesktopExclusiveMount {
 
     pub fn storage(&self) -> &DesktopFsStorage {
         &self.storage
+    }
+
+    /// Invoke an atomic publisher while this mount continuously holds its
+    /// exclusive lock. The temporary writable view cannot outlive the call.
+    pub fn with_writable_storage<T>(
+        &self,
+        publish: impl FnOnce(&DesktopFsStorage) -> T,
+    ) -> Result<T, StorageError> {
+        self.verify_current_root()?;
+        let storage = DesktopFsStorage::from_mounts(
+            [(
+                StorageScheme::Project,
+                Mount {
+                    root: self.root.clone(),
+                    read_only: false,
+                },
+            )]
+            .into(),
+            Default::default(),
+            None,
+        )?;
+        let result = publish(&storage);
+        self.verify_current_root()?;
+        Ok(result)
     }
 
     pub fn verify_current_root(&self) -> Result<(), StorageError> {

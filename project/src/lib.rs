@@ -41,7 +41,26 @@ pub use document_root_reader::{
 };
 mod reference_format;
 #[cfg(feature = "packed-object-test-support")]
-pub use reference_format::inspect_packed_object_for_test;
+pub use reference_format::{inspect_packed_object_for_test, stage_packed_records_for_test};
+/// Read a bounded immutable record from a disposable fixture's selected packed HEAD.
+#[cfg(feature = "packed-object-test-support")]
+#[doc(hidden)]
+pub async fn read_packed_object_for_test<S: cell_storage::AsyncStorage>(
+    storage: &S,
+    project: db::ProjectId,
+    digest: db::BlobId,
+    length: u64,
+) -> Result<Vec<u8>, ProjectCommandError> {
+    reference_format::read_packed_resource(
+        storage,
+        project,
+        digest,
+        length,
+        &mut reference_format::Budget::cold(),
+        &cell_storage::OperationContext::default().with_budget(64 << 20),
+    )
+    .await
+}
 pub use reference_format::{ProjectExclusiveBackendWriter, ProjectReferenceWriterGuard};
 mod working_document;
 pub use working_document::{ProjectDocumentBytes, ProjectDocumentRootId, WeakProjectDocumentBytes};

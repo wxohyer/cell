@@ -32,8 +32,26 @@ pub(crate) async fn read_metadata<S: AsyncStorage>(
     catalog: &db::ResourceCatalog,
     b: &mut Budget,
 ) -> Result<ResourceArchive> {
-    let archive: ResourceArchive =
-        codec::read(storage, reference, project, Role::ResourceArchive, b).await?;
+    read_metadata_with_pending(storage, None, project, reference, catalog, b).await
+}
+
+pub(super) async fn read_metadata_with_pending<S: AsyncStorage>(
+    storage: &S,
+    pending: Option<&ObjectBatch>,
+    project: db::ProjectId,
+    reference: &ObjectRef,
+    catalog: &db::ResourceCatalog,
+    b: &mut Budget,
+) -> Result<ResourceArchive> {
+    let archive: ResourceArchive = codec::read_with_pending(
+        storage,
+        pending,
+        reference,
+        project,
+        Role::ResourceArchive,
+        b,
+    )
+    .await?;
     crate::history::reference_resource_save::validate_archive_layer(&archive, catalog, b)?;
     Ok(archive)
 }
@@ -177,158 +195,6 @@ pub(crate) async fn read_mixed_raw<S: AsyncStorage>(
         Ok(bytes.to_vec())
     } else {
         codec::read_raw(storage, reference, project, Role::RawBody, b).await
-    }
-}
-
-/// 原不可变pending对象的只读Storage视图；不持writer，不改变HEAD或作品规则。
-pub(crate) struct PendingObjects<'a, S> {
-    pub storage: &'a S,
-    pub pending: &'a ObjectBatch,
-}
-impl<S> PendingObjects<'_, S> {
-    fn bytes(&self, path: &cell_storage::VirtualPath) -> Option<&std::sync::Arc<[u8]>> {
-        if path.scheme() != cell_storage::StorageScheme::Project {
-            return None;
-        }
-        let text = path.path();
-        let rest = text.strip_prefix(".cell/objects/")?;
-        let (prefix, hex) = rest.split_once('/')?;
-        if hex.len() != 64
-            || prefix.len() != 2
-            || prefix != &hex[..2]
-            || !hex.bytes().all(|c| c.is_ascii_hexdigit())
-        {
-            return None;
-        }
-        let id: db::BlobId = format!("blob:{hex}").parse().ok()?;
-        self.pending.objects.get(&id)
-    }
-}
-impl<S: AsyncStorage> AsyncStorage for PendingObjects<'_, S> {
-    fn capabilities_async(
-        &self,
-        scheme: cell_storage::StorageScheme,
-    ) -> cell_storage::StorageFuture<'_, cell_storage::StorageCapabilities> {
-        Box::pin(async move {
-            let mut caps = self.storage.capabilities_async(scheme).await?;
-            caps.read_only = true;
-            caps.atomic_replace = false;
-            caps.atomic_batch = false;
-            Ok(caps)
-        })
-    }
-    fn read_async<'a>(
-        &'a self,
-        path: &'a cell_storage::VirtualPath,
-        context: &'a cell_storage::OperationContext,
-    ) -> cell_storage::StorageFuture<'a, Vec<u8>> {
-        Box::pin(async move {
-            if let Some(bytes) = self.bytes(path) {
-                context.check(bytes.len() as u64)?;
-                Ok(bytes.to_vec())
-            } else {
-                self.storage.read_async(path, context).await
-            }
-        })
-    }
-    fn read_range_async<'a>(
-        &'a self,
-        path: &'a cell_storage::VirtualPath,
-        range: cell_storage::ByteRange,
-        context: &'a cell_storage::OperationContext,
-    ) -> cell_storage::StorageFuture<'a, Vec<u8>> {
-        Box::pin(async move {
-            if let Some(bytes) = self.bytes(path) {
-                context.check(range.length)?;
-                let end = range
-                    .offset
-                    .checked_add(range.length)
-                    .filter(|end| *end <= bytes.len() as u64)
-                    .ok_or_else(|| cell_storage::StorageError::InvalidRange {
-                        path: path.clone(),
-                        offset: range.offset,
-                        length: range.length,
-                        size: bytes.len() as u64,
-                    })?;
-                Ok(bytes[range.offset as usize..end as usize].to_vec())
-            } else {
-                self.storage.read_range_async(path, range, context).await
-            }
-        })
-    }
-    fn metadata_async<'a>(
-        &'a self,
-        path: &'a cell_storage::VirtualPath,
-    ) -> cell_storage::StorageFuture<'a, cell_storage::StorageMetadata> {
-        Box::pin(async move {
-            if let Some(bytes) = self.bytes(path) {
-                Ok(cell_storage::StorageMetadata {
-                    path: path.clone(),
-                    len: bytes.len() as u64,
-                    is_directory: false,
-                    read_only: true,
-                })
-            } else {
-                self.storage.metadata_async(path).await
-            }
-        })
-    }
-    fn list_async<'a>(
-        &'a self,
-        path: &'a cell_storage::VirtualPath,
-    ) -> cell_storage::StorageFuture<'a, Vec<cell_storage::StorageMetadata>> {
-        self.storage.list_async(path)
-    }
-    fn write_atomic_async<'a>(
-        &'a self,
-        path: &'a cell_storage::VirtualPath,
-        _bytes: &'a [u8],
-        _context: &'a cell_storage::OperationContext,
-    ) -> cell_storage::StorageFuture<'a, ()> {
-        Box::pin(async move { Err(cell_storage::StorageError::ReadOnly(path.clone())) })
-    }
-    fn apply_batch_atomic_async<'a>(
-        &'a self,
-        _values: &'a [cell_storage::StorageMutation],
-        _context: &'a cell_storage::OperationContext,
-    ) -> cell_storage::StorageFuture<'a, ()> {
-        Box::pin(async {
-            Err(cell_storage::StorageError::Unsupported(
-                "pending resource readonly view",
-            ))
-        })
-    }
-    fn copy_async<'a>(
-        &'a self,
-        _source: &'a cell_storage::VirtualPath,
-        target: &'a cell_storage::VirtualPath,
-        _context: &'a cell_storage::OperationContext,
-    ) -> cell_storage::StorageFuture<'a, ()> {
-        Box::pin(async move { Err(cell_storage::StorageError::ReadOnly(target.clone())) })
-    }
-    fn move_path_async<'a>(
-        &'a self,
-        _source: &'a cell_storage::VirtualPath,
-        target: &'a cell_storage::VirtualPath,
-        _context: &'a cell_storage::OperationContext,
-    ) -> cell_storage::StorageFuture<'a, ()> {
-        Box::pin(async move { Err(cell_storage::StorageError::ReadOnly(target.clone())) })
-    }
-    fn remove_async<'a>(
-        &'a self,
-        path: &'a cell_storage::VirtualPath,
-    ) -> cell_storage::StorageFuture<'a, ()> {
-        Box::pin(async move { Err(cell_storage::StorageError::ReadOnly(path.clone())) })
-    }
-    fn flush_async(
-        &self,
-        _scheme: cell_storage::StorageScheme,
-    ) -> cell_storage::StorageFuture<'_, ()> {
-        Box::pin(async {
-            Err(cell_storage::StorageError::Unsupported(
-                "pending resource readonly view flush",
-            ))
-        })
     }
 }
 

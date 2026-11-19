@@ -230,6 +230,7 @@ fn controls(project: db::ProjectId) -> ControlReservation {
         project,
         phase: Phase::Ready,
         storage_generation: 1,
+        pack_index: Some(db::BlobId::for_bytes(b"synthetic control reservation root")),
         root_view: HeadView {
             published_commit: reference(project, Role::PublishedCommit, 200),
             checkpoint: reference(project, Role::Checkpoint, 201),

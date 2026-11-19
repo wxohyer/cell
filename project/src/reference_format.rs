@@ -38,6 +38,11 @@ pub(crate) use load::{
     saved_image_reuse_probe,
 };
 pub(crate) mod open_preview;
+mod pack_store;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use pack_store::collectible_path_digest;
+#[cfg(feature = "packed-object-test-support")]
+pub use pack_store::stage_packed_records_for_test;
 mod publication;
 mod quota_set;
 pub(crate) use quota_set::QuotaSet;
@@ -82,7 +87,7 @@ pub use codec::inspect_packed_object_for_test;
 pub(crate) use codec::{
     Budget, BudgetAllowance, JsonShapeBounds, LockedProjectionBudgets, ObjectBatch,
     RegularEventProjectionCommitment, RegularWalShape, VisitPhase, decode, encode,
-    measure_payload_for_role,
+    measure_payload_for_role, read_packed_resource,
 };
 #[cfg(test)]
 pub(crate) use codec::{

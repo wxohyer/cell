@@ -287,38 +287,78 @@ where
             binding
                 .map_err(|e| ProjectSessionPortError::from_command(OPERATION, e.code, e.message))?;
         }
-        let path =
-            crate::publication::resource_object_path(reference.blob).map_err(storage_error)?;
-        let metadata = storage.metadata_async(&path).await.map_err(storage_error)?;
-        context.check(0).map_err(storage_error)?;
-        if metadata.is_directory || metadata.len != reference.len {
-            return Err(error(
-                ProjectSessionErrorCode::StorageUnavailable,
-                "resource block metadata does not match its declared length",
-            ));
-        }
-        // As in db::ResourceRepository::load_revision_blob, the declared length bounds the
-        // allocation even if the object grows after metadata was checked.
-        let bounded = context.clone().with_budget(reference.len);
-        let bytes = storage
-            .read_async(&path, &bounded)
-            .await
-            .map_err(storage_error)?;
-        bounded.check(bytes.len() as u64).map_err(storage_error)?;
-        let verified = if metered {
-            context.check(0).map_err(storage_error)?;
-            let digest = BlobId::for_bytes(&bytes);
-            context.check(0).map_err(storage_error)?;
-            bytes.len() as u64 == reference.len && digest == reference.blob
+        let bytes = if let Some(runtime) = self.reference_runtime() {
+            let mut fallback_budget;
+            let b = match budget.as_deref_mut() {
+                Some(b) => b,
+                None => {
+                    fallback_budget = crate::reference_format::Budget::cold();
+                    &mut fallback_budget
+                }
+            };
+            let map_read_error = |e: crate::ProjectCommandError| {
+                ProjectSessionPortError::from_command(OPERATION, e.code, e.message)
+            };
+            if let Some(bytes) = (!saved)
+                .then(|| runtime.pending.objects.get(&reference.blob))
+                .flatten()
+            {
+                if bytes.len() as u64 != reference.len || BlobId::for_bytes(bytes) != reference.blob
+                {
+                    return Err(error(
+                        ProjectSessionErrorCode::StorageUnavailable,
+                        "accepted resource block failed length or digest verification",
+                    ));
+                }
+                bytes.to_vec()
+            } else {
+                b.bind_pack(&runtime.head.head).map_err(map_read_error)?;
+                crate::reference_format::read_packed_resource(
+                    storage,
+                    request.project,
+                    reference.blob,
+                    reference.len,
+                    b,
+                    context,
+                )
+                .await
+                .map_err(map_read_error)?
+            }
         } else {
-            bytes.len() as u64 == reference.len && BlobId::for_bytes(&bytes) == reference.blob
+            let path =
+                crate::publication::resource_object_path(reference.blob).map_err(storage_error)?;
+            let metadata = storage.metadata_async(&path).await.map_err(storage_error)?;
+            context.check(0).map_err(storage_error)?;
+            if metadata.is_directory || metadata.len != reference.len {
+                return Err(error(
+                    ProjectSessionErrorCode::StorageUnavailable,
+                    "resource block metadata does not match its declared length",
+                ));
+            }
+            // As in db::ResourceRepository::load_revision_blob, the declared length bounds the
+            // allocation even if the object grows after metadata was checked.
+            let bounded = context.clone().with_budget(reference.len);
+            let bytes = storage
+                .read_async(&path, &bounded)
+                .await
+                .map_err(storage_error)?;
+            bounded.check(bytes.len() as u64).map_err(storage_error)?;
+            let verified = if metered {
+                context.check(0).map_err(storage_error)?;
+                let digest = BlobId::for_bytes(&bytes);
+                context.check(0).map_err(storage_error)?;
+                bytes.len() as u64 == reference.len && digest == reference.blob
+            } else {
+                bytes.len() as u64 == reference.len && BlobId::for_bytes(&bytes) == reference.blob
+            };
+            if !verified {
+                return Err(error(
+                    ProjectSessionErrorCode::StorageUnavailable,
+                    "resource block failed length or digest verification",
+                ));
+            }
+            bytes
         };
-        if !verified {
-            return Err(error(
-                ProjectSessionErrorCode::StorageUnavailable,
-                "resource block failed length or digest verification",
-            ));
-        }
         // A read-only session may share storage with another writer. Reject a Head switch
         // during I/O; never return bytes labelled with the old project generation.
         if request.role == "content" {

@@ -526,12 +526,13 @@ fn reference(value: &Value, role: &str, project: db::ProjectId) -> Ref {
     r
 }
 fn raw_object(root: &Path, r: &Ref) -> Vec<u8> {
-    let hex = r.digest.hex();
-    let bytes = db::publication_object_codec::decode(
-        fs::read(root.join(".cell/objects").join(&hex[..2]).join(hex)).unwrap(),
-        r.digest,
-        CAP,
-    )
+    let storage = cell_storage::DesktopFsStorage::builder()
+        .mount(cell_storage::StorageScheme::Project, root)
+        .build()
+        .unwrap();
+    let bytes = pollster::block_on(cell_project::read_packed_object_for_test(
+        &storage, r.project, r.digest, r.length,
+    ))
     .unwrap();
     assert_eq!(bytes.len() as u64, r.length);
     assert_eq!(db::BlobId::for_bytes(&bytes), r.digest);

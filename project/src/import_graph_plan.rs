@@ -813,6 +813,18 @@ pub(crate) async fn plan_import_graph<S: AsyncStorage>(
     }
     for (hash, len) in retained {
         context.check(len).map_err(storage_error)?;
+        if let Some((_, budget)) = reference.as_mut() {
+            crate::reference_format::read_packed_resource(
+                storage,
+                state.catalog.project_id,
+                hash,
+                len,
+                budget,
+                context,
+            )
+            .await?;
+            continue;
+        }
         let path = crate::publication::resource_object_path(hash).map_err(storage_error)?;
         let metadata = storage.metadata_async(&path).await.map_err(storage_error)?;
         if metadata.is_directory || metadata.len != len {

@@ -1202,7 +1202,7 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         Ok(hash)
     }
 
-    async fn store_immutable_at(
+    pub(crate) async fn store_immutable_at(
         &self,
         target: VirtualPath,
         bytes: &[u8],

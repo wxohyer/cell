@@ -16,7 +16,7 @@ def category(relative):
         return "content"
     if parts[0] != ".cell" or len(parts) == 1:
         return "root_metadata"
-    if parts[1] in {"objects", "packs", "indexes", "journal", "refs"}:
+    if parts[1] in {"objects", "segments", "pack-index", "publish-plans", "creation-plans", "journal", "refs", "packs", "indexes"}:
         return parts[1]
     return "internal_metadata"
 

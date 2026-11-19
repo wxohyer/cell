@@ -12,7 +12,7 @@ pub use crate::reference_format::retention::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use crate::reference_format::retention::{
-    reference_collection_head, validate_reference_collection_source,
+    plan_packed_collection, reference_collection_head, validate_reference_collection_source,
 };
 
 #[derive(Clone, Debug, Serialize)]
@@ -32,6 +32,41 @@ pub struct ProjectRetentionReport {
     pub missing_references: Vec<BlobId>,
     pub inventory_bytes: u64,
     pub notes: Vec<String>,
+}
+
+pub(crate) fn from_reference_inventory(
+    inventory: ReferenceRetentionInventory,
+) -> Result<ProjectRetentionReport, ProjectCommitError> {
+    let inventory_bytes = inventory
+        .retained_bytes
+        .checked_add(inventory.candidate_bytes)
+        .ok_or_else(|| error("pack inventory byte count overflowed"))?;
+    let objects = inventory
+        .retained
+        .into_iter()
+        .map(|object| (object, true))
+        .chain(
+            inventory
+                .candidates
+                .into_iter()
+                .map(|object| (object, false)),
+        )
+        .map(|(object, reachable)| ProjectObjectRetention {
+            path: object.path.path().into(),
+            hash: object.digest,
+            bytes: object.bytes,
+            reachable,
+        })
+        .collect();
+    Ok(ProjectRetentionReport {
+        schema_version: 1,
+        deletion_authorized: false,
+        root_files: vec![crate::publication::PROJECT_HEAD_PATH.into()],
+        objects,
+        missing_references: Vec::new(),
+        inventory_bytes,
+        notes: vec!["Rows describe logical objects in the selected durable index. A physical segment can have multiple rows and requires a new index before reclamation.".into()],
+    })
 }
 fn error(message: &str) -> ProjectCommitError {
     ProjectCommitError::RecoveryRequired {
@@ -91,6 +126,17 @@ pub async fn project_retention_report<S: AsyncStorage>(
 ) -> Result<ProjectRetentionReport, ProjectCommitError> {
     const LIMIT: u64 = 512 * 1024 * 1024;
     let before = optional(storage, ".cell/HEAD.json").await?;
+    let bootstrap = optional(storage, "project.json").await?;
+    let packed = |bytes: &[u8]| {
+        serde_json::from_slice::<serde_json::Value>(bytes)
+            .ok()
+            .is_some_and(|root| root["format"].as_str() == Some(crate::reference_format::FORMAT))
+    };
+    if before.as_deref().is_some_and(packed) || bootstrap.as_deref().is_some_and(packed) {
+        return Err(error(
+            "packed project retention requires the registered domain adapters",
+        ));
+    }
     let mut stack = vec![path(".cell")?];
     let mut files = BTreeMap::new();
     let mut bytes_total = 0u64;
@@ -220,7 +266,10 @@ async fn optional<S: AsyncStorage>(
     name: &str,
 ) -> Result<Option<Vec<u8>>, ProjectCommitError> {
     match storage
-        .read_async(&path(name)?, &OperationContext::default())
+        .read_async(
+            &path(name)?,
+            &OperationContext::default().with_budget(crate::reference_format::CONTROL_BYTES),
+        )
         .await
     {
         Ok(b) => Ok(Some(b)),

@@ -34,6 +34,7 @@ impl ControlReservation {
             length: role.cap(),
         };
         shape.storage_generation = u64::MAX;
+        shape.pack_index = Some(digest);
         shape.root_view.last_sequence = u64::MAX;
         shape.root_view.covered_sequence = u64::MAX - 1;
         shape.root_view.covered_frame_id = Some(digest);

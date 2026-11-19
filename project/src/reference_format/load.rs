@@ -179,6 +179,9 @@ enum EntryDeltaProof<'a> {
 }
 
 impl<S: AsyncStorage> Images<'_, S> {
+    fn pending(&self) -> Option<&ObjectBatch> {
+        self.warm_images.as_ref().map(|(_, pending)| *pending)
+    }
     fn cold_index(&self) -> Result<&Index> {
         require(
             self.warm_images.is_none(),
@@ -327,7 +330,15 @@ impl<S: AsyncStorage> Images<'_, S> {
             // get_exact writes a separate map and cannot lend this authority.
             // Keep this scan's real read/length/hash check: only the repeated
             // envelope parse and temporary Image allocation are unnecessary.
-            codec::read_raw(self.storage, reference, self.project, Role::Image, b).await?;
+            codec::read_raw_with_pending(
+                self.storage,
+                self.pending(),
+                reference,
+                self.project,
+                Role::Image,
+                b,
+            )
+            .await?;
             return Ok(());
         }
         let retained_owner = match &self.entry_reuse {
@@ -338,7 +349,15 @@ impl<S: AsyncStorage> Images<'_, S> {
             // Keep the old scan-before-get I/O order. A current rule changed
             // during this read must still be observed by get's validators.
             // Only the duplicate envelope parse and temporary DTO disappear.
-            codec::read_raw(self.storage, reference, self.project, Role::Image, b).await?;
+            codec::read_raw_with_pending(
+                self.storage,
+                self.pending(),
+                reference,
+                self.project,
+                Role::Image,
+                b,
+            )
+            .await?;
             require(
                 catalog.assets.contains_key(&owner) || catalog.retired_assets.contains_key(&owner),
                 "image index identity/owner",
@@ -357,8 +376,15 @@ impl<S: AsyncStorage> Images<'_, S> {
             return Ok(());
         }
         let owner = {
-            let image: Image =
-                codec::read(self.storage, reference, self.project, Role::Image, b).await?;
+            let image: Image = codec::read_with_pending(
+                self.storage,
+                self.pending(),
+                reference,
+                self.project,
+                Role::Image,
+                b,
+            )
+            .await?;
             require(
                 image.id == id
                     && (catalog.assets.contains_key(&image.owner)
@@ -434,8 +460,15 @@ impl<S: AsyncStorage> Images<'_, S> {
                 canonical: None,
             });
         }
-        let record: Image =
-            codec::read(self.storage, reference, self.project, Role::Image, b).await?;
+        let record: Image = codec::read_with_pending(
+            self.storage,
+            self.pending(),
+            reference,
+            self.project,
+            Role::Image,
+            b,
+        )
+        .await?;
         require(
             record.id == id
                 && record.owner == owner
@@ -459,8 +492,15 @@ impl<S: AsyncStorage> Images<'_, S> {
                     "exact Full body bound",
                 )?;
                 b.resident(body.length)?;
-                let bytes =
-                    codec::read_raw(self.storage, body, self.project, Role::RawBody, b).await?;
+                let bytes = codec::read_raw_with_pending(
+                    self.storage,
+                    self.pending(),
+                    body,
+                    self.project,
+                    Role::RawBody,
+                    b,
+                )
+                .await?;
                 let kind = ProjectDomainFullImageOpenKind::Exact;
                 crate::domain_preparation::with_full_image_open_budget(
                     adapter.as_ref(),
@@ -558,8 +598,15 @@ impl<S: AsyncStorage> Images<'_, S> {
                     delta.length <= delta_limit,
                     "exact historical delta envelope bound",
                 )?;
-                let value: serde_json::Value =
-                    codec::read(self.storage, delta, self.project, Role::Delta, b).await?;
+                let value: serde_json::Value = codec::read_with_pending(
+                    self.storage,
+                    self.pending(),
+                    delta,
+                    self.project,
+                    Role::Delta,
+                    b,
+                )
+                .await?;
                 let root = previous
                     .body
                     .working_state()
@@ -789,7 +836,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         };
         let actual = super::resource_archive::read_mixed_raw(
             self.storage,
-            &ObjectBatch::default(),
+            self.pending().unwrap_or(&ObjectBatch::default()),
             &raw,
             self.project,
             b,
@@ -811,8 +858,9 @@ impl<S: AsyncStorage> Images<'_, S> {
         catalog: &db::ResourceCatalog,
         b: &mut Budget,
     ) -> Result<(Arc<ResourceArchive>, Vec<crate::ProjectResourceTombstone>)> {
-        let archive = super::resource_archive::read_metadata(
+        let archive = super::resource_archive::read_metadata_with_pending(
             self.storage,
+            self.pending(),
             self.project,
             reference,
             catalog,
@@ -937,8 +985,15 @@ impl<S: AsyncStorage> Images<'_, S> {
                 .ok_or_else(|| budget("Saved anchor retained overflow"))?
         };
         b.resident(retained)?;
-        let bytes =
-            codec::read_raw(self.storage, &reference, self.project, Role::RawBody, b).await?;
+        let bytes = codec::read_raw_with_pending(
+            self.storage,
+            self.pending(),
+            &reference,
+            self.project,
+            Role::RawBody,
+            b,
+        )
+        .await?;
         // 完整RawBody哈希与已验证canonical语义digest相同，复用同一typed语义root；
         // baseline确切采用此revision的实际content，不重编码或借当前表示取地址。
         let body = saved_baseline::finish(&image, &reference, bytes, borrow_baseline, b)?;
@@ -960,6 +1015,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             .body
             .working_state()
             .ok_or_else(|| invalid("pinned source typed root missing"))?;
+        let pending = self.warm_images.as_ref().map(|(_, pending)| *pending);
         let cache = if self.warm_images.is_none() && self.index.is_some() {
             Some(&mut self.descriptor_roots)
         } else {
@@ -967,7 +1023,7 @@ impl<S: AsyncStorage> Images<'_, S> {
         };
         let expected = crate::history::reference_pin_closure::resolve_with_roots(
             self.storage,
-            &ObjectBatch::default(),
+            pending.unwrap_or(&ObjectBatch::default()),
             self.state,
             self.domains,
             root.referenced_assets(),
@@ -990,7 +1046,7 @@ impl<S: AsyncStorage> Images<'_, S> {
             };
             let _ = super::resource_archive::read_mixed_raw(
                 self.storage,
-                &ObjectBatch::default(),
+                self.pending().unwrap_or(&ObjectBatch::default()),
                 &reference,
                 self.project,
                 b,
@@ -1048,8 +1104,15 @@ impl<S: AsyncStorage> Images<'_, S> {
                 break;
             }
             let reference = self.image_reference(at, b).await?;
-            let image: Image =
-                codec::read(self.storage, &reference, self.project, Role::Image, b).await?;
+            let image: Image = codec::read_with_pending(
+                self.storage,
+                self.pending(),
+                &reference,
+                self.project,
+                Role::Image,
+                b,
+            )
+            .await?;
             self.ledger.ledger_image(&reference, &image);
             require(
                 image.id == at && image.owner == owner,
@@ -1069,8 +1132,15 @@ impl<S: AsyncStorage> Images<'_, S> {
                         body.length <= limits.max_body_bytes,
                         "domain full body budget",
                     )?;
-                    let bytes =
-                        codec::read_raw(self.storage, body, self.project, Role::RawBody, b).await?;
+                    let bytes = codec::read_raw_with_pending(
+                        self.storage,
+                        self.pending(),
+                        body,
+                        self.project,
+                        Role::RawBody,
+                        b,
+                    )
+                    .await?;
                     let kind = &self
                         .state
                         .catalog
@@ -1081,7 +1151,7 @@ impl<S: AsyncStorage> Images<'_, S> {
                         .kind;
                     super::saved_anchor::verify_auxiliary(
                         self.storage,
-                        &ObjectBatch::default(),
+                        self.pending().unwrap_or(&ObjectBatch::default()),
                         self.project,
                         owner,
                         None,
@@ -1218,8 +1288,15 @@ impl<S: AsyncStorage> Images<'_, S> {
                 delta.length <= limits.max_delta_bytes + 1024,
                 "delta envelope bound",
             )?;
-            let value: serde_json::Value =
-                codec::read(self.storage, delta, self.project, Role::Delta, b).await?;
+            let value: serde_json::Value = codec::read_with_pending(
+                self.storage,
+                self.pending(),
+                delta,
+                self.project,
+                Role::Delta,
+                b,
+            )
+            .await?;
             let reducer = base
                 .body
                 .working_state()
@@ -1400,8 +1477,15 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     codec::expected_reference(project, Role::Catalog, catalog, &header.catalog, b)
         .map_err(|error| exact_context(error, "cold load.rs original L520: "))?;
     warm_images.matches_source(project, source, &header.images)?;
-    let view = super::resource_archive::PendingObjects { storage, pending };
-    let (folders, _) = read_folders(&view, project, header.folders.as_ref(), catalog, b).await?;
+    let (folders, _) = read_folders_with_pending(
+        storage,
+        Some(pending),
+        project,
+        header.folders.as_ref(),
+        catalog,
+        b,
+    )
+    .await?;
     crate::history::reference_settings::reserve_catalog_copy(catalog, 1, b)?;
     let context = ProjectResourceState {
         catalog: catalog.clone(),
@@ -1412,7 +1496,7 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     };
     // context仅作已核known owner的域lookup；完整source档案由下面真hydrate，不将它冒充作者state。
     let mut images = Images {
-        storage: &view,
+        storage,
         project,
         state: &context,
         domains,
@@ -1506,8 +1590,9 @@ pub(crate) async fn verify_resource_archive_context<S: AsyncStorage>(
     }
     images.pin_capture = None;
     images.hydrate_archive(&header.archive, catalog, b).await?;
-    let selected: db::ResourceCatalog = codec::read(
-        &view,
+    let selected: db::ResourceCatalog = codec::read_with_pending(
+        storage,
+        Some(pending),
         &header.selected_resource_catalog,
         project,
         Role::Catalog,
@@ -2602,8 +2687,24 @@ pub(super) async fn read_folders<S: AsyncStorage>(
     crate::history::reference_folders::DecodedFolderState,
     ObjectRef,
 )> {
+    read_folders_with_pending(storage, None, project, reference, catalog, b).await
+}
+
+async fn read_folders_with_pending<S: AsyncStorage>(
+    storage: &S,
+    pending: Option<&ObjectBatch>,
+    project: db::ProjectId,
+    reference: Option<&ObjectRef>,
+    catalog: &db::ResourceCatalog,
+    b: &mut Budget,
+) -> Result<(
+    crate::history::reference_folders::DecodedFolderState,
+    ObjectRef,
+)> {
     let value = match reference {
-        Some(reference) => codec::read(storage, reference, project, Role::Folders, b).await?,
+        Some(reference) => {
+            codec::read_with_pending(storage, pending, reference, project, Role::Folders, b).await?
+        }
         None => crate::history::reference_folders::seed(catalog, b)?,
     };
     let state = crate::history::reference_folders::validate_state(&value, catalog, b)?;
@@ -4040,6 +4141,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
         observed.project == project,
         "bootstrap/HEAD project identity",
     )?;
+    b.bind_pack(&observed)?;
     let restart = if observed.phase == Phase::Intent {
         require(
             access == crate::ProjectAccessMode::Writable,
@@ -4340,18 +4442,13 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             let digest = frame
                 .previous
                 .ok_or_else(|| invalid("WAL previous digest missing"))?;
-            let path = crate::publication::resource_object_path(digest).map_err(io)?;
-            let meta = storage.metadata_async(&path).await.map_err(io)?;
-            require(
-                !meta.is_directory && meta.len > 0 && meta.len <= CONTROL_BYTES,
-                "previous WAL frame length",
-            )?;
+            let length = codec::object_length(storage, project, Role::WalFrame, digest, b).await?;
             next = Some(ObjectRef {
                 role: Role::WalFrame,
                 version: VERSION,
                 project,
                 digest,
-                length: meta.len,
+                length,
             });
         }
         frames.push((reference, frame));

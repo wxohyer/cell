@@ -126,6 +126,7 @@ pub(crate) struct Head {
     pub project: ProjectId,
     pub phase: Phase,
     pub storage_generation: u64,
+    pub pack_index: Option<BlobId>,
     pub root_view: HeadView,
     pub pending_plan: Option<ObjectRef>,
 }
@@ -145,6 +146,7 @@ impl Head {
             "unsupported project HEAD format or reader protocol",
         )?;
         require(self.storage_generation > 0, "zero storage generation")?;
+        require(self.pack_index.is_some(), "missing HEAD pack index")?;
         self.root_view
             .published_commit
             .check(self.project, Role::PublishedCommit)?;

@@ -6112,8 +6112,8 @@
       "owner": "project/src/retention.rs",
       "function": "project_retention_report",
       "serde_call": "serde_json::from_slice",
-      "count": 2,
-      "review": "owned_envelope_codec_or_nested_payload",
+      "count": 3,
+      "review": "Checks the bootstrap and HEAD format before loose layout inventory. Packed projects require the typed retention service and registered domain adapters.",
       "families": [
         "cell.project_retention_report"
       ]

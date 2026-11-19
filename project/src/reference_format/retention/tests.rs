@@ -16,7 +16,7 @@ impl ProjectExclusiveBackendWriter for Writer {
     }
 }
 
-async fn fixture() -> (MemoryStorage, Head, BlobId) {
+pub(super) async fn fixture() -> (MemoryStorage, Head, BlobId) {
     let mut ids = SequenceIdGenerator::new(0x43ce_0245);
     let storage = MemoryStorage::default();
     let project = ids.generate();
@@ -57,14 +57,25 @@ fn write<T: Storage>(storage: &T, path: &VirtualPath, bytes: &[u8]) {
         .unwrap();
 }
 
-fn write_cas(storage: &MemoryStorage, bytes: &[u8]) -> BlobId {
-    let digest = BlobId::for_bytes(bytes);
+pub(super) async fn attach_pack(
+    storage: &MemoryStorage,
+    mut head: Head,
+    batch: &ObjectBatch,
+) -> (Head, BlobId) {
+    let mut budget = Budget::cold();
+    let pack =
+        pack_store::PreparedPack::for_publication(storage, head.pack_index, batch, &mut budget)
+            .await
+            .unwrap();
+    pack.persist(storage, &mut budget).await.unwrap();
+    head.pack_index = Some(pack.root);
+    let bytes = encode(&head, CONTROL_BYTES, &mut budget).unwrap();
     write(
         storage,
-        &crate::publication::resource_object_path(digest).unwrap(),
-        bytes,
+        &path(crate::publication::PROJECT_HEAD_PATH).unwrap(),
+        &bytes,
     );
-    digest
+    (head, BlobId::for_bytes(&bytes))
 }
 
 fn inventory(
@@ -95,7 +106,7 @@ fn snapshot(storage: &MemoryStorage) -> BTreeMap<VirtualPath, Vec<u8>> {
 #[test]
 fn reference_retention_reports_verified_roots_and_orphan_without_mutations() {
     pollster::block_on(async {
-        let (storage, head, expected) = fixture().await;
+        let (storage, head, _) = fixture().await;
         let mut batch = ObjectBatch::default();
         let orphan = batch
             .put(
@@ -121,11 +132,14 @@ fn reference_retention_reports_verified_roots_and_orphan_without_mutations() {
                 &mut Budget::hot(),
             )
             .unwrap();
-        batch.persist(&storage, &mut Budget::cold()).await.unwrap();
-        let opaque = write_cas(
-            &storage,
-            format!("opaque document literal {}", orphan.digest).as_bytes(),
-        );
+        let opaque = batch
+            .raw(
+                head.project,
+                Arc::from(format!("opaque document literal {}", orphan.digest).into_bytes()),
+                &mut Budget::cold(),
+            )
+            .unwrap();
+        let (head, expected) = attach_pack(&storage, head, &batch).await;
         let before = snapshot(&storage);
 
         let report = inventory(&storage, expected).await.unwrap();
@@ -145,7 +159,7 @@ fn reference_retention_reports_verified_roots_and_orphan_without_mutations() {
                     .contains(&ReferenceRetentionReason::PublishedVersion)
         }));
         assert!(report.retained.iter().any(|object| {
-            object.digest == opaque
+            object.digest == opaque.digest
                 && object
                     .reasons
                     .contains(&ReferenceRetentionReason::OpaqueBody)
@@ -156,19 +170,11 @@ fn reference_retention_reports_verified_roots_and_orphan_without_mutations() {
                     .reasons
                     .contains(&ReferenceRetentionReason::ResultMaterial)
         }));
-        assert!(report.retained.iter().any(|object| {
-            object.roles.contains(&Role::PublicationPlan.into())
-                && object
-                    .reasons
-                    .contains(&ReferenceRetentionReason::CreationRecovery)
-        }));
         assert!(
             report
                 .candidates
                 .iter()
-                .any(|object| object.digest == orphan.digest
-                    && object.roles.contains(&Role::Settings.into())
-                    && object.bytes == orphan.length)
+                .any(|object| object.digest == orphan.digest && object.bytes == orphan.length)
         );
         assert_eq!(
             report.candidate_bytes,
@@ -199,9 +205,9 @@ fn reference_retention_rejects_changed_head_unknown_control_and_missing_root() {
         );
         storage.remove(&unrecognized).unwrap();
 
-        let checkpoint =
-            crate::publication::resource_object_path(head.root_view.checkpoint.digest).unwrap();
-        storage.remove(&checkpoint).unwrap();
+        storage
+            .remove(&pack_store::page_path(head.pack_index.unwrap()).unwrap())
+            .unwrap();
         assert!(inventory(&storage, expected).await.is_err());
     });
 }
@@ -227,32 +233,29 @@ fn reference_retention_listing_failure_cannot_hide_an_existing_root_directory() 
 #[test]
 fn reference_retention_rejects_foreign_and_malformed_cas_envelopes() {
     pollster::block_on(async {
-        let (storage, head, expected) = fixture().await;
-        let mut foreign = SequenceIdGenerator::new(0x1480_82bf);
-        let project: ProjectId = foreign.generate();
-        let checkpoint_without_body = |project| {
-            codec::encode_object_for_test(&Envelope {
+        let (storage, head, _) = fixture().await;
+        let foreign: ProjectId = SequenceIdGenerator::new(0x1480_82bf).generate();
+        for project in [foreign, head.project] {
+            let original = codec::encode_object_for_test(&Envelope {
                 role: Role::Checkpoint,
                 version: VERSION,
                 project,
                 payload: (),
             })
-            .unwrap()
-        };
-        let digest = write_cas(&storage, &checkpoint_without_body(project));
-        assert!(
-            inventory(&storage, expected)
-                .await
-                .unwrap_err()
-                .message
-                .contains("envelope identity")
-        );
-        storage
-            .remove(&crate::publication::resource_object_path(digest).unwrap())
             .unwrap();
-
-        write_cas(&storage, &checkpoint_without_body(head.project));
-        assert!(inventory(&storage, expected).await.is_err());
+            let mut batch = ObjectBatch::default();
+            let raw = batch
+                .raw(head.project, Arc::from(original), &mut Budget::cold())
+                .unwrap();
+            let mut candidate = head.clone();
+            candidate.root_view.checkpoint.digest = raw.digest;
+            candidate.root_view.checkpoint.length = raw.length;
+            let (_, expected) = attach_pack(&storage, candidate, &batch).await;
+            let cause = inventory(&storage, expected).await.unwrap_err();
+            if project == foreign {
+                assert!(cause.message.contains("envelope identity"), "{cause:?}");
+            }
+        }
     });
 }
 
@@ -358,6 +361,7 @@ fn reference_collection_rejects_cross_profile_publish_and_restart_intent() {
         source.reader_protocol = None;
         let source = encode(&source, CONTROL_BYTES, &mut Budget::hot()).unwrap();
         let err = publication::PreparedPublication::prepare(
+            &storage,
             project,
             Some(source.clone()),
             candidate.clone(),
@@ -366,6 +370,7 @@ fn reference_collection_rejects_cross_profile_publish_and_restart_intent() {
             ObjectBatch::default(),
             &mut Budget::cold(),
         )
+        .await
         .err()
         .expect("mixed publication blocked");
         assert!(err.message.contains("reader protocol"));

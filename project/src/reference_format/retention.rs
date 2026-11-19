@@ -52,7 +52,6 @@ impl From<Role> for ReferenceRetentionRole {
 
 // Separate fixed maintenance bounds. These do not change recovery or history admission.
 const MAX_INVENTORY_OBJECTS: usize = 262_144;
-const MAX_INVENTORY_BYTES: u64 = 2 << 30;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -262,7 +261,16 @@ async fn source<S: AsyncStorage>(storage: &S, expected_head: BlobId) -> Result<H
                 | ".cell/session.lock",
                 false,
             ) => {}
-            (".cell/objects" | ".cell/refs" | ".cell/journal", true) => {}
+            (
+                ".cell/objects"
+                | ".cell/refs"
+                | ".cell/journal"
+                | ".cell/segments"
+                | ".cell/pack-index"
+                | ".cell/publish-plans"
+                | ".cell/creation-plans",
+                true,
+            ) => {}
             (name, false) if native_owner_metadata(name) => {}
             _ => return Err(control(&row.path)),
         }
@@ -426,7 +434,19 @@ impl Obligations {
             .get(&reference.digest)
             .is_none_or(|row| !row.roles.contains(&reference.role))
         {
-            codec::read_raw(storage, reference, project, reference.role, b).await?;
+            if reference.role == Role::RawBody {
+                // Catalog obligations retain the complete block by identity. Its
+                // body is needed only by domain validation or an actual reader.
+                let length =
+                    codec::object_length(storage, project, Role::RawBody, reference.digest, b)
+                        .await?;
+                require(
+                    length == reference.length,
+                    "referenced pack block logical length",
+                )?;
+            } else {
+                codec::read_raw(storage, reference, project, reference.role, b).await?;
+            }
         }
         self.retain(reference, reason)
     }
@@ -592,170 +612,16 @@ async fn published_versions<S: AsyncStorage>(
     Ok(catalogs)
 }
 
-fn apparent_role(bytes: &[u8], project: ProjectId) -> Result<Role> {
-    // This is a role label for an otherwise unreachable file. Reachability
-    // never follows fields from this probe, including digest-shaped strings.
-    codec::detect_object_role(bytes, project)
-}
-
-async fn inventory_objects<S: AsyncStorage>(
-    storage: &S,
-    head: Head,
-    head_digest: BlobId,
-    state: &ObjectRef,
-    mut obligations: Obligations,
-) -> Result<ReferenceRetentionInventory> {
-    let mut report = ReferenceRetentionInventory {
-        project: head.project,
-        head: head_digest,
-        storage_generation: head.storage_generation,
-        retained: Vec::new(),
-        candidates: Vec::new(),
-        retained_bytes: 0,
-        candidate_bytes: 0,
-    };
-    let mut count = 0;
-    let mut total = 0u64;
-    let mut candidate_validation = Budget::cold();
-    let mut previous_shard = None;
-    let mut shards = list(storage, ".cell/objects").await?;
-    shards.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-    for shard in shards {
-        let prefix = shard.path.path().rsplit('/').next().unwrap_or_default();
-        require(
-            shard.is_directory
-                && prefix.len() == 2
-                && prefix
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-                && previous_shard.as_ref() != Some(&shard.path),
-            "noncanonical reference CAS shard",
-        )?;
-        let mut files = list(storage, shard.path.path()).await?;
-        files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
-        let mut previous_digest = None;
-        for row in files {
-            count += 1;
-            require(
-                count <= MAX_INVENTORY_OBJECTS,
-                "retention inventory object bound",
-            )?;
-            total = total
-                .checked_add(row.len)
-                .ok_or_else(|| budget("retention inventory byte overflow"))?;
-            require(
-                total <= MAX_INVENTORY_BYTES,
-                "retention inventory byte bound",
-            )?;
-            let name = row.path.path().rsplit('/').next().unwrap_or_default();
-            let digest: BlobId = format!("blob:{name}")
-                .parse()
-                .map_err(|_| invalid("malformed reference CAS filename"))?;
-            require(
-                !row.is_directory
-                    && row.len > 0
-                    && row.len <= Role::RawBody.cap()
-                    && previous_digest != Some(digest)
-                    && row.path == crate::publication::resource_object_path(digest).map_err(io)?,
-                "noncanonical reference CAS object",
-            )?;
-            previous_digest = Some(digest);
-            let retained = if let Some(retained) = obligations.objects.remove(&digest) {
-                require(
-                    row.len == retained.length,
-                    "retention verified object length moved",
-                )?;
-                retained
-            } else {
-                let bytes = storage
-                    .read_if_length_matches_async(
-                        &row.path,
-                        row.len,
-                        &OperationContext::default().with_budget(row.len),
-                    )
-                    .await
-                    .map_err(io)?
-                    .ok_or_else(|| invalid("retention candidate length moved"))?;
-                require(
-                    bytes.len() as u64 == row.len && BlobId::for_bytes(&bytes) == digest,
-                    "retention candidate CAS digest mismatch",
-                )?;
-                let role = apparent_role(&bytes, head.project)?;
-                let reason = if role == Role::PublicationPlan {
-                    let plan: PublicationPlan = codec::decode_envelope(
-                        &bytes,
-                        head.project,
-                        role,
-                        &mut candidate_validation,
-                    )?;
-                    if plan.source.is_none() {
-                        // An explicitly retained creation recovery hint
-                        // locates the original plan by digest, even at Ready.
-                        // Current initial roots are already covered by open.
-                        require(
-                            plan.source_digest.is_none()
-                                && BlobId::for_bytes(&plan.final_head) == plan.final_digest
-                                && (plan.final_digest != head_digest
-                                    || plan.roots.as_slice() == std::slice::from_ref(state)),
-                            "retention creation plan source or current roots",
-                        )?;
-                        Some(ReferenceRetentionReason::CreationRecovery)
-                    } else {
-                        None
-                    }
-                } else if role == Role::RawBody {
-                    Some(ReferenceRetentionReason::OpaqueBody)
-                } else {
-                    declared::decode_payload(
-                        &bytes,
-                        head.project,
-                        role,
-                        &mut candidate_validation,
-                    )?;
-                    // Result and command causes may share exact content. Keep
-                    // even unreferenced Request and Diff for this pass.
-                    matches!(role, Role::Request | Role::Diff)
-                        .then_some(ReferenceRetentionReason::ResultMaterial)
-                };
-                Retained {
-                    roles: BTreeSet::from([role]),
-                    reasons: reason.into_iter().collect(),
-                    length: row.len,
-                }
-            };
-            let object = ReferenceRetentionObject {
-                path: row.path,
-                digest,
-                bytes: row.len,
-                roles: retained
-                    .roles
-                    .into_iter()
-                    .map(ReferenceRetentionRole::from)
-                    .collect(),
-                reasons: retained.reasons,
-            };
-            if object.reasons.is_empty() {
-                report.candidate_bytes += object.bytes;
-                report.candidates.push(object);
-            } else {
-                report.retained_bytes += object.bytes;
-                report.retained.push(object);
-            }
-        }
-        previous_shard = Some(shard.path);
-    }
-    require(
-        obligations.objects.is_empty(),
-        "reference CAS listing omitted retained objects",
-    )?;
-    Ok(report)
-}
+mod packed_retention;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use packed_retention::plan_packed_collection;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 
-/// Read-only typed retention inventory for an exact Ready reference-format HEAD.
-/// The caller must separately exclude live readers and writers before using candidates.
+/// Read-only typed retention inventory for an exact Ready HEAD.
+/// Candidate rows are logical objects, which may share a physical segment
+/// with retained rows. The maintenance planner chooses physical paths.
 pub async fn reference_retention_inventory<S: AsyncStorage>(
     storage: &S,
     domains: &[Arc<dyn ProjectDomainAdapter>],
@@ -763,6 +629,19 @@ pub async fn reference_retention_inventory<S: AsyncStorage>(
     expected_head: BlobId,
 ) -> Result<ReferenceRetentionInventory> {
     let head = source(storage, expected_head).await?;
+    let obligations = typed_obligations(storage, domains, limits, expected_head, &head).await?;
+    let report = packed_retention::report(storage, &head, expected_head, obligations).await?;
+    validate_reference_retention_source(storage, expected_head).await?;
+    Ok(report)
+}
+
+async fn typed_obligations<S: AsyncStorage>(
+    storage: &S,
+    domains: &[Arc<dyn ProjectDomainAdapter>],
+    limits: db::HistoryLimits,
+    expected_head: BlobId,
+    head: &Head,
+) -> Result<Obligations> {
     let capture = ReadCapture::default();
     let mut b = Budget::cold();
     b.set_retention_capture(capture.clone());
@@ -776,7 +655,6 @@ pub async fn reference_retention_inventory<S: AsyncStorage>(
         &mut b,
     )
     .await?;
-    let state = loaded.runtime.state_root.clone();
     drop(loaded);
     drop(b);
     let mut obligations = Obligations::default();
@@ -793,13 +671,15 @@ pub async fn reference_retention_inventory<S: AsyncStorage>(
     let capture = ReadCapture::default();
     let mut b = Budget::cold();
     b.set_retention_capture(capture.clone());
-    let published_catalogs = published_versions(storage, &head, &mut obligations, &mut b).await?;
+    b.bind_pack(head)?;
+    let published_catalogs = published_versions(storage, head, &mut obligations, &mut b).await?;
     drop(b);
     for reference in capture.finish()?.refs.values() {
         obligations.retain(reference, ReferenceRetentionReason::PublishedVersion)?;
     }
 
     let mut b = Budget::cold();
+    b.bind_pack(head)?;
     for reference in captured.refs.values().filter(|reference| {
         reference.role == Role::Catalog && !published_catalogs.contains(&reference.digest)
     }) {
@@ -819,7 +699,5 @@ pub async fn reference_retention_inventory<S: AsyncStorage>(
         checkpoint.reanchored.is_empty(),
         "unsupported checkpoint reanchoring in retention inventory",
     )?;
-    let report = inventory_objects(storage, head, expected_head, &state, obligations).await?;
-    validate_reference_retention_source(storage, expected_head).await?;
-    Ok(report)
+    Ok(obligations)
 }

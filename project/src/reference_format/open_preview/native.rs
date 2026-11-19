@@ -120,6 +120,7 @@ async fn read_inner(root: PathBuf) -> Result<Option<ProjectSavedOpenPreview>> {
     let head: Head = decode(&source.head, Role::PublicationPlan, &mut b)?;
     head.validate()?;
     require(head.project == project, "bootstrap/HEAD project")?;
+    b.bind_pack(&head)?;
     if head.phase != Phase::Ready
         || head.root_view.last_sequence - head.root_view.covered_sequence > MAX_WAL_HEADERS
     {
@@ -316,18 +317,13 @@ async fn unchanged_catalog(
             let digest = frame
                 .previous
                 .ok_or_else(|| invalid("WAL previous digest missing"))?;
-            let path = crate::publication::resource_object_path(digest).map_err(io)?;
-            let meta = storage.metadata_async(&path).await.map_err(io)?;
-            require(
-                !meta.is_directory && meta.len > 0 && meta.len <= CONTROL_BYTES,
-                "previous WAL size",
-            )?;
+            let length = codec::object_length(storage, project, Role::WalFrame, digest, b).await?;
             next = Some(ObjectRef {
                 role: Role::WalFrame,
                 version: VERSION,
                 project,
                 digest,
-                length: meta.len,
+                length,
             });
         }
         newer_source = Some((frame.source, frame.from));

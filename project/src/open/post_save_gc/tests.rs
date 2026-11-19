@@ -4,11 +4,11 @@ use std::thread;
 use std::time::Instant;
 
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
-use cell_storage::{OperationContext, Storage};
+use cell_storage::{OperationContext, Storage, VirtualPath};
 use db::AssetPath;
 
 use super::*;
-use crate::reference_format::{Budget, Head, ObjectBatch, Role};
+use crate::reference_format::Head;
 use crate::{
     DesktopProjectSession, DesktopProjectStoreProvider, ProjectAccessMode, ProjectCommand,
     ProjectCommandStatus, ProjectCreateRequest, ProjectEntryRef, ProjectFoldersSource,
@@ -113,24 +113,15 @@ fn folder(session: &DesktopProjectSession, name: &str, source: ProjectFoldersSou
 }
 
 fn place_orphan(storage: &DesktopFsStorage, writer: &DesktopProjectSession) -> PathBuf {
-    let mut settings = writer.manifest().settings();
-    settings.name = "Unreferenced project settings".into();
-    let mut batch = ObjectBatch::default();
-    let object = batch
-        .put(
-            writer.manifest().project_id,
-            Role::Settings,
-            &settings,
-            &mut Budget::hot(),
-        )
-        .unwrap();
-    let path = crate::publication::resource_object_path(object.digest).unwrap();
+    let bytes = b"abandoned unpublished segment";
+    let digest = BlobId::for_bytes(bytes).hex();
+    let path = VirtualPath::new(
+        StorageScheme::Project,
+        format!(".cell/segments/{}/{}", &digest[..2], digest),
+    )
+    .unwrap();
     storage
-        .write_atomic(
-            &path,
-            &batch.objects[&object.digest],
-            &OperationContext::default(),
-        )
+        .write_atomic(&path, bytes, &OperationContext::default())
         .unwrap();
     writer.root().join(path.path())
 }
@@ -257,7 +248,11 @@ fn run_scheduler_case() {
         !orphan.exists(),
         "the eligible object survived an idle drain"
     );
-    assert_eq!(head_bytes(&root), before_collection);
+    let before: Head = serde_json::from_slice(&before_collection).unwrap();
+    let after: Head = serde_json::from_slice(&head_bytes(&root)).unwrap();
+    assert_eq!(before.root_view, after.root_view);
+    assert_eq!(before.pending_plan, after.pending_plan);
+    assert!(after.storage_generation >= before.storage_generation);
 
     let cold = open(&root, ProjectAccessMode::Writable);
     assert_eq!(

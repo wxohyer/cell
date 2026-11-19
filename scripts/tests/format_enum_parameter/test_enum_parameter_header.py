@@ -31,8 +31,8 @@ class EnumParameterHeaderTests(unittest.TestCase):
     def mutate_read_raw_guard(self,replacement):
         # 库存预检也调用同名guard；负例必须命中真正受保护的read_raw入口。
         original=self.original[CODEC]
-        start_marker='pub(crate) async fn read_raw<'
-        end_marker='pub(crate) async fn read<'
+        start_marker='async fn read_raw_with_context<'
+        end_marker='async fn read_loose_record<'
         self.assertEqual(original.count(start_marker),1)
         self.assertEqual(original.count(end_marker),1)
         start=original.index(start_marker);end=original.index(end_marker,start)
@@ -90,12 +90,15 @@ class EnumParameterHeaderTests(unittest.TestCase):
           (CODEC,'require(role != Role::RawBody, "raw body needs byte path")?;','if false { require(role != Role::RawBody, "raw body needs byte path")?; }'),
           (CODEC,'let envelope = Envelope {\n            role,','let envelope = Envelope {\n            role: Role::RawBody,'),
           (CODEC,'payload: value,','payload: None,'),
-          (CODEC,'        role != Role::RawBody,','        true,'),
+          (CODEC,'        role != Role::RawBody,\n        "raw body cannot be decoded as typed envelope",\n    )?;\n    let bytes = read_raw(storage', '        true,\n        "raw body cannot be decoded as typed envelope",\n    )?;\n    let bytes = read_raw(storage'),
           (CODEC,'reference.check(project, role)?;','// reference.check(project, role)?;'),
           (CODEC,'reference.check(project, role)?;','let fake="reference.check(project, role)?;";'),
           (CODEC,'reference.check(project, role)?;','if false { reference.check(project, role)?; }'),
-          (CODEC,'.read_if_length_matches_async(\n            &path,\n            reference.length,','.read_if_length_matches_async(\n            &path,\n            0,'),
+          (CODEC,'.read_if_length_matches_async(path, reference.length, context)','.read_if_length_matches_async(path, 0, context)'),
           (CODEC,'.ok_or_else(|| invalid("CAS logical length"))?;','.unwrap_or_default();'),
+          (CODEC,'require(reader.project == project, "packed index project identity")?;', ''),
+          (CODEC,'location.length == reference.length', 'true'),
+          (CODEC,'pack_store::read_record(storage, location, reference.digest, &bounded).await?', 'Vec::new()'),
           (CODEC,'bytes.len() as u64 == reference.length && BlobId::for_bytes(&bytes) == reference.digest','true'),
           (CODEC,'bytes.len() as u64 == reference.length && BlobId::for_bytes(&bytes) == reference.digest','BlobId::for_bytes(&bytes) == reference.digest'),
           (CODEC,'bytes.len() as u64 == reference.length && BlobId::for_bytes(&bytes) == reference.digest','bytes.len() as u64 == reference.length'),

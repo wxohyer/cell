@@ -214,11 +214,19 @@ impl<S: AsyncStorage> AsyncStorage for MeteredReadStorage<'_, S> {
     }
     fn read_range_async<'a>(
         &'a self,
-        _path: &'a VirtualPath,
-        _range: ByteRange,
-        _context: &'a OperationContext,
+        path: &'a VirtualPath,
+        range: ByteRange,
+        context: &'a OperationContext,
     ) -> StorageFuture<'a, Vec<u8>> {
-        Box::pin(async { Err(StorageError::Unsupported("Saved Full reader range read")) })
+        Box::pin(async move {
+            context.check(range.length)?;
+            let bounded = self.reserve(&context.clone().with_budget(range.length))?;
+            let bytes = self.storage.read_range_async(path, range, &bounded).await?;
+            self.returned(bytes.len())?;
+            bounded.check(bytes.len() as u64)?;
+            self.check()?;
+            Ok(bytes)
+        })
     }
     fn metadata_async<'a>(&'a self, path: &'a VirtualPath) -> StorageFuture<'a, StorageMetadata> {
         Box::pin(async move {

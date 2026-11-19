@@ -46,8 +46,8 @@ class R15ProfileTests(unittest.TestCase):
   self.assertEqual(self.errors(),[])
   self.assertIn(CFG,self.original[SCHEMA]);self.assertIn(MERGE,self.original[CODEC])
   self.assertEqual(set(CHECKER._EPH_METHOD_PROFILE)-{'Budget.visit','Budget.maintenance_slice'},
-                   {'require','ObjectRef.check','ObjectBatch.put','ObjectBatch.raw','read_raw','read','decode','decode_envelope','read_with_context','derive_image','derive_change','derive_domain_allocation','required_option','Budget.resident','Budget.stage','Budget.note_decode','Budget.with_escrow','Budget.take_allowance','profile','encode','measure_payload_for_role','encode_object','encode_profile'})
-  self.assertEqual(len(CHECKER._EPH_METHOD_PROFILE),25)
+                   {'require','ObjectRef.check','ObjectBatch.put','ObjectBatch.raw','read_raw','read','decode','decode_envelope','read_with_context','derive_image','derive_change','derive_domain_allocation','required_option','Budget.resident','Budget.stage','Budget.note_decode','Budget.with_escrow','Budget.take_allowance','profile','encode','measure_payload_for_role','encode_object','encode_profile','read_raw_with_context','read_loose_record','read_control_plan','pack_source','object_length','read_raw_with_pending','read_packed_resource','Budget.bind_pack','Budget.pack_is_bound'})
+  self.assertEqual(len(CHECKER._EPH_METHOD_PROFILE),34)
   self.replace(SCHEMA,'pub image: ImageId,','pub /* same field */ image : ImageId,');self.assertEqual(self.errors(),[])
   self.replace(SCHEMA,'#[cfg(feature = "memory-first-authoring")]','#[cfg ( feature = "memory-first-authoring" )]');self.assertEqual(self.errors(),[])
  def test_22_feature_cfg_is_one_exact_direct_conversion_only(self):

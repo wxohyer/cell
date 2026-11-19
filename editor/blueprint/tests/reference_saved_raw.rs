@@ -179,11 +179,14 @@ impl LongAudit {
         r
     }
     async fn object(&self, r: &LongRef) -> serde_json::Value {
-        let hex = r.digest.hex();
-        let encoded = self
-            .file(&format!(".cell/objects/{}/{}", &hex[..2], hex))
-            .await;
-        let bytes = db::publication_object_codec::decode(encoded, r.digest, 64 << 20).unwrap();
+        let bytes = cell_project::read_packed_object_for_test(
+            &self.storage,
+            self.project,
+            r.digest,
+            r.length,
+        )
+        .await
+        .unwrap();
         assert_eq!(bytes.len() as u64, r.length);
         assert_eq!(db::BlobId::for_bytes(&bytes), r.digest);
         let value: serde_json::Value =
@@ -269,10 +272,14 @@ async fn capture_anchor(
     assert_eq!(content.role, "content");
     assert_eq!(content.blob, db::BlobId::for_bytes(golden));
     assert_eq!(content.len, golden.len() as u64);
-    let hash = content.blob.hex();
-    let raw = audit
-        .file(&format!(".cell/objects/{}/{}", &hash[..2], hash))
-        .await;
+    let raw = cell_project::read_packed_object_for_test(
+        &audit.storage,
+        audit.project,
+        content.blob,
+        content.len,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         raw, golden,
         "actual raw CAS content must match independent literal"

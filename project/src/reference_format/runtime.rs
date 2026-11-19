@@ -482,6 +482,7 @@ impl Runtime {
             project,
             phase: Phase::Ready,
             storage_generation: 2,
+            pack_index: None,
             root_view: HeadView {
                 published_commit: published_ref,
                 checkpoint,
@@ -504,6 +505,7 @@ impl Runtime {
         b.resident(cache_upper)?;
         let catalog_value = Arc::new(candidate.catalog.clone());
         let publication = publication::PreparedPublication::prepare(
+            storage,
             project,
             None,
             head,
@@ -511,7 +513,8 @@ impl Runtime {
             vec![state_root.clone()],
             objects,
             &mut b,
-        )?;
+        )
+        .await?;
         // Before the first potentially visible publication, prove future
         // canonical control records can be encoded and budgeted.
         let control_reservation = publication.control_reservation(&state_root, &mut b)?;

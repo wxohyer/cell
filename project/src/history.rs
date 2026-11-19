@@ -537,6 +537,20 @@ where
     pub async fn retention_report(
         &self,
     ) -> Result<crate::retention::ProjectRetentionReport, crate::ProjectCommitError> {
+        if let Some(runtime) = self.reference_runtime() {
+            let inventory = crate::retention::reference_retention_inventory(
+                &self.storage,
+                &self.domain_adapters,
+                self.history.limits(),
+                db::BlobId::for_bytes(&runtime.head.bytes),
+            )
+            .await
+            .map_err(|cause| crate::ProjectCommitError::RecoveryRequired {
+                path: crate::publication::PROJECT_HEAD_PATH.into(),
+                message: cause.to_string(),
+            })?;
+            return crate::retention::from_reference_inventory(inventory);
+        }
         let (undo, redo) = self.history.entries_for_backup();
         let mut roots = vec![serde_json::to_value(&self.state)?];
         roots.extend(undo.iter().chain(redo).map(ProjectChangeSet::backup_record));

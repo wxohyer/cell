@@ -2661,15 +2661,19 @@ impl ReferenceSaveFlight {
             .epoch
             .checked_add(1)
             .ok_or_else(|| refs::budget("Save completion epoch"))?;
-        let plan = Arc::new(refs::PreparedPublication::prepare(
-            project,
-            Some(live.runtime.head.bytes.to_vec()),
-            head,
-            binding.request.command_id,
-            vec![state.clone()],
-            objects,
-            b,
-        )?);
+        let plan = Arc::new(
+            refs::PreparedPublication::prepare(
+                storage,
+                project,
+                Some(live.runtime.head.bytes.to_vec()),
+                head,
+                binding.request.command_id,
+                vec![state.clone()],
+                objects,
+                b,
+            )
+            .await?,
+        );
         let candidate = Arc::new(SaveCandidate {
             images,
             saved,

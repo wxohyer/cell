@@ -77,7 +77,22 @@ pub(crate) struct Budget {
     staged: u64,
     resident: u64,
     retention: Option<retention::ReadCapture>,
+    pack_source: Option<PackSource>,
 }
+
+#[derive(Clone)]
+enum PackSource {
+    Published(Arc<PackReader>),
+    #[cfg(test)]
+    Fixture,
+}
+
+struct PackReader {
+    project: ProjectId,
+    root: BlobId,
+    pages: pack_store::PageCache,
+}
+
 impl Budget {
     pub(crate) const HOT_WORK_UNITS: u64 = 512 << 20;
     pub(crate) const HOT_STAGED_BYTES: u64 = 64 << 20;
@@ -86,6 +101,29 @@ impl Budget {
 
     pub(crate) fn set_retention_capture(&mut self, capture: retention::ReadCapture) {
         self.retention = Some(capture);
+    }
+    pub(crate) fn bind_pack(&mut self, head: &Head) -> Result<()> {
+        let root = head
+            .pack_index
+            .ok_or_else(|| invalid("missing HEAD pack index"))?;
+        if let Some(PackSource::Published(reader)) = &self.pack_source
+            && reader.project == head.project
+            && reader.root == root
+        {
+            return Ok(());
+        }
+        self.pack_source = Some(PackSource::Published(Arc::new(PackReader {
+            project: head.project,
+            root,
+            pages: pack_store::PageCache::default(),
+        })));
+        Ok(())
+    }
+    pub(crate) fn pack_is_bound(&self) -> bool {
+        match &self.pack_source {
+            Some(PackSource::Published(_)) => true,
+            _ => false,
+        }
     }
     pub(super) fn record_retention_archive_image(&self, reference: &ObjectRef) -> Result<()> {
         if let Some(capture) = &self.retention {
@@ -133,6 +171,7 @@ impl Budget {
             staged: 0,
             resident: 0,
             retention: None,
+            pack_source: None,
         };
         std::mem::replace(self, empty)
     }
@@ -250,6 +289,7 @@ impl Budget {
             staged: 8 << 30,
             resident: Self::COLD_RESIDENT_BYTES,
             retention: None,
+            pack_source: None,
         }
     }
     pub fn hot() -> Self {
@@ -264,6 +304,7 @@ impl Budget {
             staged: Self::HOT_STAGED_BYTES,
             resident: Self::HOT_RESIDENT_BYTES,
             retention: None,
+            pack_source: None,
         }
     }
     fn take(axis: &mut u64, n: u64, label: &str) -> Result<()> {
@@ -336,6 +377,7 @@ impl Budget {
             logical_io: 0,
             resident: 0,
             retention: self.retention.clone(),
+            pack_source: self.pack_source.clone(),
         };
         let result = run(&mut slice);
         let used = (V - slice.visits, W - slice.work, S - slice.staged);
@@ -409,6 +451,7 @@ impl Budget {
             staged: stage,
             resident,
             retention: self.retention.clone(),
+            pack_source: self.pack_source.clone(),
         })
     }
     pub(crate) fn require_projection_room(&self, visits: u64, work: u64, stage: u64) -> Result<()> {
@@ -1203,6 +1246,7 @@ impl ObjectBatch {
             .insert((reference.role, reference.digest), reference.clone());
         Ok(reference)
     }
+    #[cfg(test)]
     pub async fn persist<S: AsyncStorage>(&self, storage: &S, b: &mut Budget) -> Result<()> {
         let publisher =
             crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage));
@@ -1230,6 +1274,40 @@ impl ObjectBatch {
                 "stored object digest",
             )?;
         }
+        self.confirm_persisted_nodes()
+    }
+    pub(super) async fn persist_control_plan<S: AsyncStorage>(
+        &self,
+        storage: &S,
+        plan: &ObjectRef,
+        creation: bool,
+        b: &mut Budget,
+    ) -> Result<()> {
+        plan.check(plan.project, Role::PublicationPlan)?;
+        let bytes = self
+            .objects
+            .get(&plan.digest)
+            .ok_or_else(|| invalid("missing prepared publication plan"))?;
+        require(
+            bytes.len() as u64 == plan.length,
+            "publication plan logical length",
+        )?;
+        b.visit()?;
+        b.io(2 * plan.length)?;
+        b.work(2 * plan.length)?;
+        let publisher =
+            crate::publication::ProjectPublisher::new(crate::staging::BorrowedStorage(storage));
+        publisher
+            .store_immutable_at(
+                pack_store::plan_path(plan.digest, creation)?,
+                bytes,
+                &OperationContext::default().with_budget(plan.length),
+            )
+            .await
+            .map_err(io)?;
+        Ok(())
+    }
+    pub(super) fn confirm_persisted_nodes(&self) -> Result<()> {
         for (cache, node, reference) in &self.history_nodes {
             let mut nodes = cache
                 .lock()
@@ -1251,18 +1329,122 @@ pub(crate) async fn read_raw<S: AsyncStorage>(
     role: Role,
     b: &mut Budget,
 ) -> Result<Vec<u8>> {
+    read_raw_with_context(
+        storage,
+        reference,
+        project,
+        role,
+        b,
+        &OperationContext::default(),
+    )
+    .await
+}
+
+pub(super) async fn read_raw_with_pending<S: AsyncStorage>(
+    storage: &S,
+    pending: Option<&ObjectBatch>,
+    reference: &ObjectRef,
+    project: ProjectId,
+    role: Role,
+    b: &mut Budget,
+) -> Result<Vec<u8>> {
+    let Some(bytes) = pending.and_then(|objects| objects.objects.get(&reference.digest)) else {
+        return read_raw(storage, reference, project, role, b).await;
+    };
     reference.check(project, role)?;
     b.visit()?;
     b.io(reference.length)?;
     b.stage(reference.length)?;
     b.work(reference.length)?;
-    let path = crate::publication::resource_object_path(reference.digest).map_err(io)?;
+    require(
+        bytes.len() as u64 == reference.length && BlobId::for_bytes(bytes) == reference.digest,
+        "pending object original byte identity",
+    )?;
+    if let Some(capture) = &b.retention {
+        capture.record(reference)?;
+    }
+    Ok(bytes.to_vec())
+}
+
+pub(super) async fn read_with_pending<S: AsyncStorage, T: DeserializeOwned + Serialize>(
+    storage: &S,
+    pending: Option<&ObjectBatch>,
+    reference: &ObjectRef,
+    project: ProjectId,
+    role: Role,
+    b: &mut Budget,
+) -> Result<T> {
+    require(
+        role != Role::RawBody,
+        "raw body cannot be decoded as typed envelope",
+    )?;
+    let bytes = read_raw_with_pending(storage, pending, reference, project, role, b).await?;
+    decode_envelope(&bytes, project, role, b)
+}
+
+async fn read_raw_with_context<S: AsyncStorage>(
+    storage: &S,
+    reference: &ObjectRef,
+    project: ProjectId,
+    role: Role,
+    b: &mut Budget,
+    context: &OperationContext,
+) -> Result<Vec<u8>> {
+    reference.check(project, role)?;
+    context.check(reference.length).map_err(io)?;
+    b.visit()?;
+    b.io(reference.length)?;
+    b.stage(reference.length)?;
+    b.work(reference.length)?;
+    let bounded = context.clone().with_budget(reference.length);
+    let bytes = if role == Role::PublicationPlan {
+        let path = pack_store::plan_path(reference.digest, false)?;
+        #[cfg(test)]
+        let path = match storage.metadata_async(&path).await {
+            Err(StorageError::NotFound(_)) => {
+                crate::publication::resource_object_path(reference.digest).map_err(io)?
+            }
+            _ => path,
+        };
+        read_loose_record(storage, &path, reference, &bounded).await?
+    } else {
+        match pack_source(storage, b).await? {
+            PackSource::Published(reader) => {
+                require(reader.project == project, "packed index project identity")?;
+                let location = reader
+                    .pages
+                    .locate_with_context(storage, reader.root, reference.digest, b, context)
+                    .await?
+                    .ok_or_else(|| invalid("object digest missing from HEAD pack index"))?;
+                require(
+                    location.length == reference.length,
+                    "packed object logical length",
+                )?;
+                pack_store::read_record(storage, location, reference.digest, &bounded).await?
+            }
+            #[cfg(test)]
+            PackSource::Fixture => {
+                let path =
+                    crate::publication::resource_object_path(reference.digest).map_err(io)?;
+                read_loose_record(storage, &path, reference, &bounded).await?
+            }
+        }
+    };
+    context.check(0).map_err(io)?;
+    if let Some(capture) = &b.retention {
+        capture.record(reference)?;
+    }
+    Ok(bytes)
+}
+
+async fn read_loose_record<S: AsyncStorage>(
+    storage: &S,
+    path: &VirtualPath,
+    reference: &ObjectRef,
+    context: &OperationContext,
+) -> Result<Vec<u8>> {
     let bytes = storage
-        .read_if_length_matches_async(
-            &path,
-            reference.length,
-            &OperationContext::default().with_budget(reference.length),
-        )
+        .read_if_length_matches_async(path, reference.length, context)
         .await
         .map_err(io)?
         .ok_or_else(|| invalid("CAS logical length"))?;
@@ -1270,10 +1452,107 @@ pub(crate) async fn read_raw<S: AsyncStorage>(
         bytes.len() as u64 == reference.length && BlobId::for_bytes(&bytes) == reference.digest,
         "CAS original byte identity",
     )?;
-    if let Some(capture) = &b.retention {
-        capture.record(reference)?;
-    }
     Ok(bytes)
+}
+
+pub(super) async fn read_control_plan<S: AsyncStorage>(
+    storage: &S,
+    reference: &ObjectRef,
+    project: ProjectId,
+    creation: bool,
+    b: &mut Budget,
+) -> Result<PublicationPlan> {
+    reference.check(project, Role::PublicationPlan)?;
+    b.visit()?;
+    b.io(reference.length)?;
+    b.stage(reference.length)?;
+    b.work(reference.length)?;
+    let path = pack_store::plan_path(reference.digest, creation)?;
+    #[cfg(test)]
+    let path = match storage.metadata_async(&path).await {
+        Err(StorageError::NotFound(_)) => {
+            crate::publication::resource_object_path(reference.digest).map_err(io)?
+        }
+        _ => path,
+    };
+    let bytes = read_loose_record(
+        storage,
+        &path,
+        reference,
+        &OperationContext::default().with_budget(reference.length),
+    )
+    .await?;
+    decode_envelope(&bytes, project, Role::PublicationPlan, b)
+}
+
+async fn pack_source<S: AsyncStorage>(storage: &S, b: &mut Budget) -> Result<PackSource> {
+    if let Some(source) = &b.pack_source {
+        return Ok(source.clone());
+    }
+    let Some(bytes) = head_bytes(storage).await? else {
+        #[cfg(test)]
+        {
+            return Ok(PackSource::Fixture);
+        }
+        #[cfg(not(test))]
+        return Err(invalid("packed object read without a published HEAD"));
+    };
+    b.io(bytes.len() as u64)?;
+    let head: Head = decode(&bytes, Role::PublicationPlan, b)?;
+    head.validate()?;
+    b.bind_pack(&head)?;
+    b.pack_source
+        .clone()
+        .ok_or_else(|| invalid("missing packed read source"))
+}
+
+pub(super) async fn object_length<S: AsyncStorage>(
+    storage: &S,
+    project: ProjectId,
+    role: Role,
+    digest: BlobId,
+    b: &mut Budget,
+) -> Result<u64> {
+    match pack_source(storage, b).await? {
+        PackSource::Published(reader) => {
+            require(reader.project == project, "packed index project identity")?;
+            let location = reader
+                .pages
+                .locate(storage, reader.root, digest, b)
+                .await?
+                .ok_or_else(|| invalid("object digest missing from HEAD pack index"))?;
+            require(location.length <= role.cap(), "packed object role length")?;
+            Ok(location.length)
+        }
+        #[cfg(test)]
+        PackSource::Fixture => {
+            let path = crate::publication::resource_object_path(digest).map_err(io)?;
+            let meta = storage.metadata_async(&path).await.map_err(io)?;
+            require(
+                !meta.is_directory && meta.len > 0 && meta.len <= role.cap(),
+                "CAS object role length",
+            )?;
+            Ok(meta.len)
+        }
+    }
+}
+
+pub(crate) async fn read_packed_resource<S: AsyncStorage>(
+    storage: &S,
+    project: ProjectId,
+    digest: BlobId,
+    length: u64,
+    b: &mut Budget,
+    context: &OperationContext,
+) -> Result<Vec<u8>> {
+    let reference = ObjectRef {
+        role: Role::RawBody,
+        version: VERSION,
+        project,
+        digest,
+        length,
+    };
+    read_raw_with_context(storage, &reference, project, Role::RawBody, b, context).await
 }
 pub(crate) async fn read<S: AsyncStorage, T: DeserializeOwned + Serialize>(
     storage: &S,
@@ -1303,8 +1582,7 @@ pub(crate) async fn read_with_context<S: AsyncStorage, T: DeserializeOwned + Ser
         role != Role::RawBody,
         "raw body cannot be decoded as typed envelope",
     )?;
-    let bytes = read_raw(storage, reference, project, role, b).await?;
-    context.check(0).map_err(io)?;
+    let bytes = read_raw_with_context(storage, reference, project, role, b, context).await?;
     let decoded = decode_envelope(&bytes, project, role, b);
     context.check(0).map_err(io)?;
     decoded

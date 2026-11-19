@@ -14,8 +14,7 @@ use crate::{
     ProjectDomainAdapter,
     project_object_lease::{ProjectObjectLeaseError, ProjectObjectMaintenance},
     retention::{
-        reference_collection_head, reference_retention_inventory,
-        validate_reference_collection_source,
+        plan_packed_collection, reference_collection_head, validate_reference_collection_source,
     },
 };
 
@@ -194,8 +193,7 @@ fn collect(root: &Path, request: &CollectionRequest, worker: &Worker) -> Result<
             let planned = pollster::block_on(async {
                 let head =
                     reference_collection_head(&reader, request.project, request.generation).await?;
-                reference_retention_inventory(&reader, &request.adapters, request.limits, head)
-                    .await
+                plan_packed_collection(&reader, &request.adapters, request.limits, head).await
             });
             match planned {
                 Ok(inventory) => inventory,
@@ -223,29 +221,34 @@ fn collect(root: &Path, request: &CollectionRequest, worker: &Worker) -> Result<
                 }
             }
         };
-        for batch in inventory.candidates.chunks(BATCH_OBJECTS) {
-            let Some(mut protected) = exclusive_access(root, request, worker)? else {
-                return Ok(());
-            };
-            let project = match pollster::block_on(validate_reference_collection_source(
-                protected.storage(),
-                inventory.head,
-            )) {
-                Ok(project) => project,
-                Err(error) if error.code == crate::ProjectErrorCode::RevisionConflict => {
-                    drop(protected);
-                    if worker.replan(request, &mut retried_on_exit) {
-                        continue 'plan;
-                    }
-                    return Ok(());
+        let Some(mut protected) = exclusive_access(root, request, worker)? else {
+            return Ok(());
+        };
+        let published = protected
+            .with_publication_storage(|storage| pollster::block_on(inventory.publish(storage)))
+            .map_err(|e| e.to_string())?;
+        let head = match published {
+            Ok(head) => head,
+            Err(error) if error.code == crate::ProjectErrorCode::RevisionConflict => {
+                drop(protected);
+                if worker.replan(request, &mut retried_on_exit) {
+                    continue 'plan;
                 }
-                Err(error) => return Err(error.to_string()),
-            };
-            if project != request.project {
-                return Err("project identity changed".into());
+                return Ok(());
             }
+            Err(error) => return Err(error.to_string()),
+        };
+        let project = pollster::block_on(validate_reference_collection_source(
+            protected.storage(),
+            head,
+        ))
+        .map_err(|e| e.to_string())?;
+        if project != request.project {
+            return Err("project identity changed".into());
+        }
+        for batch in inventory.remove.chunks(BATCH_OBJECTS) {
             protected
-                .remove_objects(batch.iter().map(|object| &object.path))
+                .remove_objects(batch.iter())
                 .map_err(|e| e.to_string())?;
         }
         return Ok(());

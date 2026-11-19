@@ -73,6 +73,16 @@ impl ProjectObjectMaintenance {
         self.mount.storage()
     }
 
+    pub(crate) fn with_publication_storage<T>(
+        &self,
+        publish: impl FnOnce(&DesktopFsStorage) -> T,
+    ) -> Result<T, ProjectObjectLeaseError> {
+        self.verify_current_root()?;
+        let result = self.mount.with_writable_storage(publish)?;
+        self.verify_current_root()?;
+        Ok(result)
+    }
+
     pub(crate) fn verify_current_root(&self) -> Result<(), ProjectObjectLeaseError> {
         self.mount.verify_current_root()?;
         self.writer.verify_object_maintenance_owner()?;
@@ -99,6 +109,9 @@ impl ProjectObjectMaintenance {
 }
 
 fn verify_object_path(path: &VirtualPath) -> Result<(), ProjectObjectLeaseError> {
+    if crate::reference_format::collectible_path_digest(path).is_some() {
+        return Ok(());
+    }
     let digest = path.path().rsplit('/').next().unwrap_or_default();
     let digest: BlobId = format!("blob:{digest}")
         .parse()

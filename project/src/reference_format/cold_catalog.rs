@@ -288,10 +288,10 @@ pub(in super::super) async fn read<S: AsyncStorage>(
     if let Some((old, catalog, fee)) = found {
         require(old == reference, "Cold Catalog cache complete Ref identity")?;
         // pending只是本次实际输入的只读视图；缓存从不补缺少/损坏的CAS对象。
-        let view = super::super::resource_archive::PendingObjects { storage, pending };
         // 原codec decode对鲜读输入Vec的resident费用仍保留；只省重复解析对象。
         b.resident(reference.length)?;
-        codec::read_raw(&view, reference, project, Role::Catalog, b).await?;
+        codec::read_raw_with_pending(storage, Some(pending), reference, project, Role::Catalog, b)
+            .await?;
         let metadata = (size_of::<Arc<db::ResourceCatalog>>() + 32) as u64;
         b.work(metadata)?;
         b.stage(metadata)?;

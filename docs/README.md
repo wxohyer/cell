@@ -26,6 +26,7 @@
 
 ## 架构
 
+- [下一代 Cell 工程存储格式设计（设计稿）](architecture/packed-project-format-design.md)
 - [600～700 节点蓝图编辑与存储设计（当前接续）](architecture/blueprint-storage-700-design.md)
 - [大文档编辑与存储统一重构方案（已批准）](architecture/large-document-authoring-and-storage-design.md)
 
@@ -79,6 +80,7 @@
 
 ## 开发
 
+- [下一代工程格式实施与性能对照计划（设计稿）](development/packed-project-format-plan.md)
 - [600～700 节点蓝图存储实施计划（双契约修订，S1通用化进行中）](development/blueprint-storage-700-implementation-plan.md)
 - [600～700 节点蓝图存储实施与基线记录](development/blueprint-storage-700-progress.md)
 - [大文档 P0/P1 合入 main 验证记录（2026-10-24）](development/large-document-p1-main-merge-2026-10-24.md)

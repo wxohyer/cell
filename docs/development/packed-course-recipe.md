@@ -139,3 +139,10 @@ Undo 3581、Redo 3582 分别达到 RecoverySynced。新进程恢复发布修订 
 1000 Undo／0 Redo，最新 Author 字节等于精确 Saved。收据见 `B/summary.json`、
 `B/terminal-check.jsonl`、`B/final-cold.json`。用于此续跑的 CLI SHA-256 为
 `6b8e34d7e15afa937e3b3cc39c50ca1f11d0a8b4837bc99c483ccc1960ed257f`。
+
+整理完成后的选中 HEAD 为 `46a9fae390c3d7b9b7430bed95cd8f44e8f5845b8148f37375991f115d363ae5`。
+只读审计从该 HEAD 的分页索引定位包内记录，验证原字节摘要、角色和项目身份，逐条核对保存后、
+Undo 后和 Redo 后的完整有序双栈。持久命令 ID、标签和源游标均与 `B/replay-complete.jsonl`
+对应。checkpoint 覆盖至 3674，WAL 3675 为 Undo，3676 为 Redo，三态依次为 1000/0、999/1、
+1000/0，与 A2 一致。`B/history.json` 的 SHA-256 为
+`cfa42783e13d8195fe4148c4ff1b9a01326fcdc683afcb020992c480c17d6cf8`。审计前后 HEAD 字节相同。

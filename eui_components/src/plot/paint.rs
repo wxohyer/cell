@@ -22,6 +22,7 @@ impl Plot {
             );
             let badge = match &s.status {
                 PlotStatus::Ready => "",
+                PlotStatus::AwaitingRuntime => " · 运行时绘制",
                 PlotStatus::Sampling if s.curve.segments.is_empty() => " · 更新中",
                 PlotStatus::Sampling => " · 更新中（上次结果）",
                 PlotStatus::Limited => " · 采样受限",

@@ -129,6 +129,7 @@ pub enum PlotAnnotation {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlotStatus {
     Ready,
+    AwaitingRuntime,
     Sampling,
     Limited,
     Error(String),

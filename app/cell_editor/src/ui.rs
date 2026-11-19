@@ -156,6 +156,9 @@ mod run_targets;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "ui/saved_open_preview.rs"]
 mod saved_open_preview;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "ui/saved_scene_preview.rs"]
+mod saved_scene_preview;
 #[path = "ui/scene_create.rs"]
 mod scene_create;
 #[path = "ui/scene_display_panel.rs"]
@@ -345,6 +348,8 @@ pub struct CellEditor {
     editor_documents: crate::editor_documents::EditorDocuments,
     #[cfg(not(target_arch = "wasm32"))]
     saved_open_preview: Option<saved_open_preview::MountedPreview>,
+    #[cfg(not(target_arch = "wasm32"))]
+    saved_scene_gpu: saved_scene_preview::SavedSceneGpu,
     structure_editor: Option<crate::editor_registry::EditorKind>,
     presented_document: Option<(
         db::ProjectId,
@@ -727,6 +732,8 @@ impl CellEditor {
             editor_documents,
             #[cfg(not(target_arch = "wasm32"))]
             saved_open_preview: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            saved_scene_gpu: Default::default(),
             structure_editor: None,
             presented_document: None,
             preview_error: None,
@@ -1314,7 +1321,7 @@ impl CellEditor {
             #[cfg(not(target_arch = "wasm32"))]
             if preview_detached
                 && outcome.error_code.is_none()
-                && self.project_controller.active_ui_asset().is_some()
+                && self.project_controller.active_document().is_some()
             {
                 // Reveal the newly opened Main tab even if the restored browser
                 // preference had covered the entire editor.
@@ -4102,6 +4109,8 @@ impl EuiApplication for CellEditor {
         } else {
             Default::default()
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        demand.merge(self.saved_scene_gpu.gpu_frame_demand());
         demand.merge(self.editor_documents.recipe_trace_readback_demand());
         let thumbnail = self.asset_thumbnail_host.frame_demand();
         demand.merge(eui_winit::FrameDemand {
@@ -5555,6 +5564,13 @@ impl EuiApplication for CellEditor {
     }
 
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.saved_scene_gpu.encode(
+            frame,
+            self.project_controller
+                .saved_open_preview()
+                .map(|source| source.generation),
+        );
         #[cfg(feature = "read-scale-benchmark")]
         self.read_scale_benchmark
             .observe_scale_factor(f64::from(frame.scale_factor));

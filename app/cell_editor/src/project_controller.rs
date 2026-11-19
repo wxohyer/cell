@@ -10,7 +10,7 @@ mod saved_open;
 #[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
 pub(crate) use entrypoints::main_entrypoint_policy;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use saved_open::SavedOpenPreview;
+pub(crate) use saved_open::{SavedOpenDocument, SavedOpenPreview};
 mod lifecycle;
 #[cfg(feature = "memory-authoring-test")]
 mod production_authoring;
@@ -4413,17 +4413,39 @@ impl ProjectController {
                 }
             }
             #[cfg(not(target_arch = "wasm32"))]
-            ProjectTaskEvent::SavedPreviewAvailable { preview, open } => {
+            ProjectTaskEvent::SavedPreviewAvailable { mut preview, open } => {
                 saved_open::trace_stage(preview.selected_at, "controller_received");
-                if preview.proof.recheck().is_ok() {
+                let presented = if preview.proof.recheck().is_ok() {
+                    let (signal, presented) = std::sync::mpsc::sync_channel(1);
+                    preview.presented_signal = Some(signal);
                     self.saved_preview = Some(*preview);
-                }
+                    Some((std::time::Instant::now(), presented))
+                } else {
+                    None
+                };
                 let status = if self.saved_preview.is_some() {
                     "已保存版本 · 正在恢复编辑状态"
                 } else {
                     "正在打开项目…"
                 };
-                let result = self.dispatch_task(move || async move { open.restore().await }, status.into());
+                let result = self.dispatch_task(
+                    move || async move {
+                        let recovered = open.restore().await;
+                        // Start recovery immediately. Let fast sessions present one frame before
+                        // handing off. A hidden window or failed renderer must still finish open.
+                        if matches!(
+                            &recovered,
+                            ProjectTaskEvent::NativeOpenFinished { main: Some(_), .. }
+                        ) && let Some((started, presented)) = presented
+                        {
+                            let _ = presented.recv_timeout(
+                                Duration::from_secs(2).saturating_sub(started.elapsed()),
+                            );
+                        }
+                        recovered
+                    },
+                    status.into(),
+                );
                 if result.error_code.is_some() {
                     self.saved_preview = None;
                 }

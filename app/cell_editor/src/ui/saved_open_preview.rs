@@ -1,13 +1,17 @@
 use std::cell::Cell;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Instant;
 
+use blueprint_editor::BlueprintEditor;
+use blueprint_editor_frontend::blueprint_surface::BlueprintViews;
 use eui::{Renderer, SharedUiMesh, Theme, Widget, WidgetId};
 use math::{Rect, Vec2};
 use ui_editor::layout_document::{LayoutBudget, LayoutDocument};
 use ui_editor_frontend::author_preview::LayoutPreview;
 
 use super::CellEditor;
+use crate::project_controller::SavedOpenDocument;
 
 const HEADER_HEIGHT: f32 = 38.0;
 
@@ -66,15 +70,23 @@ impl CellEditor {
             trace.record("mount_begin");
         }
         let painted = Rc::new(Cell::new(false));
-        let surface = SavedLayoutSurface::build(
-            &source.layout,
-            source.revision,
-            &source.path,
-            self.declarative.runtime().scene(),
-            painted.clone(),
-        );
-        let surface = match surface {
-            Ok(surface) => {
+        let host = self.declarative.runtime().scene();
+        let view = match &source.document {
+            SavedOpenDocument::Ui(document) => PreviewCanvas::ui(document, source.revision, host),
+            SavedOpenDocument::Blueprint(document) => PreviewCanvas::blueprint(document, host),
+            SavedOpenDocument::Scene(document) => {
+                let viewport = super::saved_scene_preview::scene_viewport(
+                    &mut self.saved_scene_gpu,
+                    generation,
+                    document.clone(),
+                );
+                PreviewCanvas::from_widget(viewport, host)
+            }
+        };
+        let surface = match view {
+            Ok(view) => {
+                let surface =
+                    SavedPreviewSurface::new(view, &source.path, host.theme(), painted.clone());
                 if let Some(trace) = trace {
                     trace.record("scene_built");
                     surface.trace.set(Some(trace));
@@ -93,7 +105,7 @@ impl CellEditor {
                 installed.then_some((id, painted))
             }
             Err(error) => {
-                log::warn!(target: "cell_editor::saved_open_preview", "Saved layout presentation failed: {error}");
+                log::warn!(target: "cell_editor::saved_open_preview", "Saved document presentation failed: {error}");
                 None
             }
         };
@@ -123,9 +135,14 @@ impl CellEditor {
         if source.generation != view.generation {
             return;
         }
+        if matches!(&source.document, SavedOpenDocument::Scene(_))
+            && !self.saved_scene_gpu.ready_for(view.generation)
+        {
+            return;
+        }
         view.presented = true;
         self.project_controller
-            .mark_saved_ui_preview_presented(view.generation);
+            .mark_saved_preview_presented(view.generation);
     }
 
     pub(super) fn reveal_saved_preview_handoff(&mut self) {
@@ -143,14 +160,96 @@ impl CellEditor {
     }
 }
 
-/// The nested layout is painted from the saved document. It stays outside the
-/// host widget tree so every input, focus, clipboard and AX action stays in
-/// the normal Workbench.
-struct SavedLayoutSurface {
+enum PreviewCanvas {
+    Ui(Box<LayoutPreview>),
+    Canvas(Box<eui::UiScene>),
+}
+
+impl PreviewCanvas {
+    fn ui(document: &LayoutDocument, revision: u64, host: &eui::UiScene) -> Result<Self, String> {
+        let registry = ui_editor::layout_document::author_registry();
+        let mut preview = LayoutPreview::build_with_shared_resources_and_theme(
+            document,
+            revision,
+            &registry,
+            LayoutBudget::default(),
+            host.font_atlas(),
+            host.image_atlas(),
+            host.theme(),
+        )
+        .map_err(|error| error.to_string())?;
+        if let Some(icons) = host.icon_resources() {
+            preview.with_scene_mut(|scene| scene.set_icon_resources(icons));
+        }
+        for curve in &document.plot_curves {
+            let Some(widget) = document
+                .nodes
+                .get(&curve.target)
+                .and_then(|target| preview.build_output().id(&target.name))
+            else {
+                continue;
+            };
+            preview
+                .with_scene_mut(|scene| {
+                    scene.with_widget_mut_preserving_structure(widget, |widget| {
+                        cell_ui_eui::plot::set_saved_curve_legend(
+                            widget,
+                            &curve.id.to_string(),
+                            &curve.label,
+                            curve.color,
+                        )
+                    })
+                })
+                .transpose()?;
+        }
+        Ok(Self::Ui(Box::new(preview)))
+    }
+
+    fn blueprint(document: &Arc<BlueprintEditor>, host: &eui::UiScene) -> Result<Self, String> {
+        let views = BlueprintViews::new();
+        let canvas = views.canvas_widget();
+        views.sync(Some(document.clone()), None, String::new());
+        Self::from_widget(canvas, host)
+    }
+
+    fn from_widget(canvas: eui::WidgetRef, host: &eui::UiScene) -> Result<Self, String> {
+        let mut scene = eui::UiScene::from_boxed_with_shared_resources(
+            canvas,
+            host.font_atlas(),
+            host.image_atlas(),
+        );
+        scene.set_root_slot_layout(true);
+        scene
+            .set_theme(host.theme())
+            .map_err(|error| error.to_string())?;
+        if let Some(icons) = host.icon_resources() {
+            scene.set_icon_resources(icons);
+        }
+        Ok(Self::Canvas(Box::new(scene)))
+    }
+
+    fn render(&mut self, size: Vec2) -> SharedUiMesh {
+        match self {
+            Self::Ui(preview) => preview.with_scene_mut(|scene| scene.render(size)),
+            Self::Canvas(scene) => scene.render(size),
+        }
+    }
+
+    fn set_theme(&mut self, theme: Theme) -> bool {
+        match self {
+            Self::Ui(preview) => preview.set_theme(theme).is_ok(),
+            Self::Canvas(scene) => scene.set_theme(theme).is_ok(),
+        }
+    }
+}
+
+/// The nested document stays outside the host widget tree. Rendering never
+/// forwards input, focus, clipboard or accessibility actions into it.
+struct SavedPreviewSurface {
     id: WidgetId,
     title: String,
     theme: Theme,
-    preview: LayoutPreview,
+    preview: PreviewCanvas,
     painted: Rc<Cell<bool>>,
     trace: Cell<Option<PreviewTrace>>,
     layout_dirty: bool,
@@ -160,30 +259,10 @@ struct SavedLayoutSurface {
     content: Rect,
 }
 
-impl SavedLayoutSurface {
-    fn build(
-        document: &LayoutDocument,
-        revision: u64,
-        path: &str,
-        host: &eui::UiScene,
-        painted: Rc<Cell<bool>>,
-    ) -> Result<Self, eui::layout::LayoutError> {
-        let theme = host.theme();
-        let registry = ui_editor::layout_document::author_registry();
-        let mut preview = LayoutPreview::build_with_shared_resources_and_theme(
-            document,
-            revision,
-            &registry,
-            LayoutBudget::default(),
-            host.font_atlas(),
-            host.image_atlas(),
-            theme,
-        )?;
-        if let Some(icons) = host.icon_resources() {
-            preview.with_scene_mut(|scene| scene.set_icon_resources(icons));
-        }
+impl SavedPreviewSurface {
+    fn new(preview: PreviewCanvas, path: &str, theme: Theme, painted: Rc<Cell<bool>>) -> Self {
         let empty = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
-        Ok(Self {
+        Self {
             id: WidgetId::new_v4(),
             title: format!("已保存的只读预览 · {path} · 正在恢复项目"),
             theme,
@@ -195,7 +274,7 @@ impl SavedLayoutSurface {
             mesh: None,
             bounds: empty,
             content: empty,
-        })
+        }
     }
 }
 
@@ -224,13 +303,15 @@ mod tests {
             .unwrap();
         let host = eui::UiScene::new(eui::Label::new("Host"));
         let painted = Rc::new(Cell::new(false));
-        let surface =
-            SavedLayoutSurface::build(&document, 1, "Main.eui", &host, painted.clone()).unwrap();
-        let rendered_button = surface
-            .preview
+        let preview = PreviewCanvas::ui(&document, 1, &host).unwrap();
+        let PreviewCanvas::Ui(layout) = &preview else {
+            unreachable!()
+        };
+        let rendered_button = layout
             .build_output()
             .id("saved-button")
             .expect("the saved control was materialized");
+        let surface = SavedPreviewSurface::new(preview, "Main.eui", host.theme(), painted.clone());
         let surface_id = surface.id();
         let home = eui::Label::new("Editor Home");
         let home_id = home.id();
@@ -296,9 +377,30 @@ mod tests {
             "the Workbench resumes its existing editor body"
         );
     }
+
+    #[test]
+    fn saved_blueprint_uses_the_existing_canvas_for_nodes_and_wires() {
+        let host = eui::UiScene::new(eui::Label::new("Host"));
+        let size = Vec2::new(900.0, 600.0);
+        let empty = PreviewCanvas::blueprint(&Arc::new(BlueprintEditor::new()), &host)
+            .unwrap()
+            .render(size);
+        let mut graph = BlueprintEditor::new();
+        let number = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(30.0, 80.0));
+        let add = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(450.0, 140.0));
+        let nodes = PreviewCanvas::blueprint(&Arc::new(graph.clone()), &host)
+            .unwrap()
+            .render(size);
+        graph.connect(number, 0, add, 0).unwrap();
+        let connected = PreviewCanvas::blueprint(&Arc::new(graph), &host)
+            .unwrap()
+            .render(size);
+        assert!(nodes.glyphs.len() > empty.glyphs.len());
+        assert!(connected.indices.len() > nodes.indices.len());
+    }
 }
 
-impl Widget for SavedLayoutSurface {
+impl Widget for SavedPreviewSurface {
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -321,9 +423,7 @@ impl Widget for SavedLayoutSurface {
             if let Some(trace) = trace {
                 trace.record("layout_begin");
             }
-            let mesh = self
-                .preview
-                .with_scene_mut(|scene| scene.render(self.content.size()));
+            let mesh = self.preview.render(self.content.size());
             if let Some(trace) = trace {
                 trace.record("layout_complete");
             }
@@ -357,7 +457,7 @@ impl Widget for SavedLayoutSurface {
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
-        if self.preview.set_theme(*theme).is_ok() {
+        if self.preview.set_theme(*theme) {
             self.theme = *theme;
             self.layout_dirty = true;
         }

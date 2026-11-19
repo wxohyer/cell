@@ -96,6 +96,23 @@ pub fn set_curve(
     p.set_external_status(key, status)
         .map_err(|e| e.to_string())
 }
+
+/// Display the saved series legend before the runtime supplies sampled points.
+pub fn set_saved_curve_legend(
+    widget: &mut dyn Widget,
+    key: &str,
+    label: &str,
+    color: [f32; 4],
+) -> Result<(), String> {
+    let [red, green, blue, alpha] = color.map(|channel| (channel * 255.0).round() as u8);
+    let color = Color32::from_rgba_unmultiplied(red, green, blue, alpha);
+    let plot = plot(widget)?;
+    plot.set_points(key, label, color, Vec::new())
+        .map_err(|error| error.to_string())?;
+    plot.set_external_status(key, Status::AwaitingRuntime)
+        .map_err(|error| error.to_string())
+}
+
 pub fn set_annotations(widget: &mut dyn Widget, items: Vec<Annotation>) -> Result<(), String> {
     plot(widget)?
         .set_annotations(items)
@@ -114,4 +131,32 @@ pub fn set_trace(
         p.remove_trace(key);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_curve_legend_waits_for_runtime_without_sampling() {
+        let mut plot = Plot::new();
+        set_saved_curve_legend(
+            &mut plot,
+            "saved-curve",
+            "Saved curve",
+            [0.1, 0.2, 0.3, 1.0],
+        )
+        .unwrap();
+        assert_eq!(
+            plot.series_status("saved-curve"),
+            Some(&Status::AwaitingRuntime)
+        );
+        assert!(
+            plot.sampled_curve("saved-curve")
+                .unwrap()
+                .segments
+                .is_empty()
+        );
+        assert_eq!(plot.advance_sampling(), 0);
+    }
 }

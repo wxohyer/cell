@@ -1307,7 +1307,8 @@ impl ProjectController {
     ) -> ProjectControllerOutcome {
         let is_open = matches!(&event, ProjectTaskEvent::ProjectOpened { .. });
         let result = self.apply_authoring_task_event(event);
-        if is_open && result.error_code.is_some()
+        if is_open
+            && result.error_code.is_some()
             && let Some(open) = self.authoring_activation_retry.deferred_open.as_mut()
             && open.generation == self.session_binding_generation
         {

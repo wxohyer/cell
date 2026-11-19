@@ -11,6 +11,8 @@ Plot仍是独立的eui_components控件，以custom身份注册纯属性校验�
 - `lowering::UiTree` 借用中立 UI 节点，复用 EUI 注册表/CSS/布局验证，生成原有来源映射、
   隐藏包装、Dock 区域和资源挂载分区。作者与运行准备使用同一份算法。
 - `validate_public_slots` 复用真实容器描述，检查公开槽的布局、基数、目标与默认空内容。
+- `plot::set_saved_curve_legend` 在只读预览中显示已保存的曲线名称、颜色和「运行时绘制」状态。
+  曲线点由运行实例计算并投影到同一 Plot 控件。
 
 `ProgressBar` 的形态、状态、尺寸及值沿同一注册表校验和运行投影，`size` 保留为控件档位，
 不被误当作父 Slot 几何剥离。它只读展示数值；正式合同见[EUI Progress](../eui/docs/progress.md)。

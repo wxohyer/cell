@@ -18,8 +18,8 @@ static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(1);
 
 #[path = "desktop_mount_lease.rs"]
 mod mount_lease;
-pub use mount_lease::DesktopExclusiveMount;
 use mount_lease::MountLease;
+pub use mount_lease::{DesktopExclusiveMount, DesktopProjectMountIdentity};
 
 #[derive(Clone, Debug)]
 struct Mount {
@@ -85,10 +85,20 @@ impl DesktopFsStorage {
         DesktopFsStorageBuilder::default()
     }
 
-    /// Whether this project mount participates in native maintenance exclusion.
-    /// Other schemes and filesystems can still provide ordinary byte storage.
-    pub fn has_project_mount_lease(&self) -> bool {
-        self._project_lease.is_some()
+    /// Pin the identity of this project mount without sharing its active lock.
+    pub fn project_mount_identity(
+        &self,
+    ) -> Result<Option<DesktopProjectMountIdentity>, StorageError> {
+        self._project_lease
+            .as_ref()
+            .map(MountLease::identity)
+            .transpose()
+    }
+
+    pub fn same_project_mount(&self, identity: &DesktopProjectMountIdentity) -> bool {
+        self._project_lease
+            .as_ref()
+            .is_some_and(|lease| lease.matches(identity))
     }
 
     fn from_mounts(

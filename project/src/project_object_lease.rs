@@ -2,7 +2,8 @@
 use std::path::Path;
 
 use cell_storage::{
-    DesktopExclusiveMount, DesktopFsStorage, Storage, StorageError, StorageScheme, VirtualPath,
+    DesktopExclusiveMount, DesktopFsStorage, DesktopProjectMountIdentity, Storage, StorageError,
+    StorageScheme, VirtualPath,
 };
 use db::{BlobId, ProjectLayoutError, ProjectWorkspace};
 
@@ -41,8 +42,11 @@ pub(crate) struct ProjectObjectMaintenance {
 }
 
 impl ProjectObjectMaintenance {
-    pub(crate) fn try_acquire(root: &Path) -> Result<Self, ProjectObjectLeaseError> {
-        let mount = DesktopExclusiveMount::try_acquire(root)?;
+    pub(crate) fn try_acquire(
+        root: &Path,
+        expected: &DesktopProjectMountIdentity,
+    ) -> Result<Self, ProjectObjectLeaseError> {
+        let mount = DesktopExclusiveMount::try_acquire(root, expected)?;
         // Do not allow native stale-writer recovery to create an audit record
         // through a symlink or under a substitute file.
         for directory in [".cell", ".cell/journal", ".cell/journal/stale-leases"] {

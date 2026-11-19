@@ -17,19 +17,23 @@ const TEST_PROCESS: &str = "project_object_lease::tests::object_lease_child_proc
 const TEST_MODE: &str = "CELL_PROJECT_OBJECT_LEASE_TEST_MODE";
 const TEST_ROOT: &str = "CELL_PROJECT_OBJECT_LEASE_TEST_ROOT";
 
-fn create() -> Option<(tempfile::TempDir, PathBuf, ProjectSessionHandle)> {
+fn read_mount_identity(root: &Path) -> Option<DesktopProjectMountIdentity> {
+    DesktopFsStorage::builder()
+        .mount_read_only(StorageScheme::Project, root)
+        .build()
+        .unwrap()
+        .project_mount_identity()
+        .unwrap()
+}
+
+fn create() -> Option<(
+    tempfile::TempDir,
+    PathBuf,
+    ProjectSessionHandle,
+    DesktopProjectMountIdentity,
+)> {
     let directory = tempfile::tempdir().unwrap();
     let root = directory.path().join("Project.cell");
-    fs::create_dir(&root).unwrap();
-    match DesktopExclusiveMount::try_acquire(&root) {
-        Ok(mount) => drop(mount),
-        Err(StorageError::Unsupported(_)) if cfg!(target_os = "linux") => {
-            eprintln!("test filesystem has no supported directory lock");
-            return None;
-        }
-        Err(error) => panic!("test filesystem does not support directory locking: {error}"),
-    }
-    fs::remove_dir(&root).unwrap();
     let provider =
         DesktopProjectStoreProvider::with_user_state_root(directory.path().join("state"));
     let writer = pollster::block_on(provider.create_project(ProjectCreateRequest {
@@ -37,12 +41,20 @@ fn create() -> Option<(tempfile::TempDir, PathBuf, ProjectSessionHandle)> {
         locator: Some(ProjectLocator::DesktopPath(root.clone())),
     }))
     .unwrap();
-    Some((directory, root, writer))
+    let identity = match read_mount_identity(&root) {
+        Some(identity) => identity,
+        None if cfg!(target_os = "linux") => {
+            eprintln!("test filesystem has no supported directory lock");
+            return None;
+        }
+        None => panic!("test filesystem does not support directory locking"),
+    };
+    Some((directory, root, writer, identity))
 }
 
 #[test]
 fn mount_guard_outlives_writer_and_old_read_only_view() {
-    let Some((_directory, root, writer)) = create() else {
+    let Some((_directory, root, writer, identity)) = create() else {
         return;
     };
     let reader = pollster::block_on(DesktopProjectSession::open(
@@ -51,17 +63,17 @@ fn mount_guard_outlives_writer_and_old_read_only_view() {
     ))
     .unwrap();
     assert!(matches!(
-        ProjectObjectMaintenance::try_acquire(&root),
+        ProjectObjectMaintenance::try_acquire(&root, &identity),
         Err(ProjectObjectLeaseError::Busy)
     ));
     drop(writer);
     assert!(!root.join(".cell/session.lock").exists());
     assert!(matches!(
-        ProjectObjectMaintenance::try_acquire(&root),
+        ProjectObjectMaintenance::try_acquire(&root, &identity),
         Err(ProjectObjectLeaseError::Busy)
     ));
     drop(reader);
-    let mut maintenance = ProjectObjectMaintenance::try_acquire(&root).unwrap();
+    let mut maintenance = ProjectObjectMaintenance::try_acquire(&root, &identity).unwrap();
     let workspace = ProjectWorkspace::open(&root).unwrap();
     assert!(matches!(
         ProjectWriteLease::acquire(workspace.layout(), workspace.manifest().project_id),
@@ -83,22 +95,22 @@ fn mount_guard_outlives_writer_and_old_read_only_view() {
     let legacy =
         ProjectWriteLease::acquire(workspace.layout(), workspace.manifest().project_id).unwrap();
     assert!(matches!(
-        ProjectObjectMaintenance::try_acquire(&root),
+        ProjectObjectMaintenance::try_acquire(&root, &identity),
         Err(ProjectObjectLeaseError::Busy)
     ));
     drop(legacy);
-    assert!(ProjectObjectMaintenance::try_acquire(&root).is_ok());
+    assert!(ProjectObjectMaintenance::try_acquire(&root, &identity).is_ok());
 }
 
 #[test]
 fn anchored_removal_refuses_symlinks_and_rebound_workspace() {
     use std::os::unix::fs::symlink;
 
-    let Some((directory, root, writer)) = create() else {
+    let Some((directory, root, writer, identity)) = create() else {
         return;
     };
     drop(writer);
-    let mut maintenance = ProjectObjectMaintenance::try_acquire(&root).unwrap();
+    let mut maintenance = ProjectObjectMaintenance::try_acquire(&root, &identity).unwrap();
     let (bytes, path, native) = (0u32..)
         .map(|seed| {
             let bytes = seed.to_le_bytes();
@@ -131,6 +143,15 @@ fn anchored_removal_refuses_symlinks_and_rebound_workspace() {
     fs::rename(&root, &moved).unwrap();
     fs::create_dir_all(&shard).unwrap();
     fs::write(&native, bytes).unwrap();
+    let replacement = read_mount_identity(&root).unwrap();
+    assert!(!identity.same_mount(&replacement));
+    assert!(matches!(
+        ProjectObjectMaintenance::try_acquire(&root, &identity),
+        Err(ProjectObjectLeaseError::Storage(StorageError::PathEscape(
+            _
+        )))
+    ));
+    assert!(!root.join(".cell/session.lock").exists());
     assert!(maintenance.remove_objects([&path]).is_err());
     assert_eq!(fs::read(&native).unwrap(), bytes);
     assert_eq!(fs::read(moved.join(path.path())).unwrap(), bytes);
@@ -190,7 +211,8 @@ fn object_lease_child_process() {
             }
         }
         "exclusive" => {
-            let _maintenance = ProjectObjectMaintenance::try_acquire(&root).unwrap();
+            let identity = read_mount_identity(&root).unwrap();
+            let _maintenance = ProjectObjectMaintenance::try_acquire(&root, &identity).unwrap();
             fs::write(ready_path(&root), b"").unwrap();
             loop {
                 std::thread::park();
@@ -219,18 +241,18 @@ fn object_lease_child_process() {
 
 #[test]
 fn process_exit_releases_shared_and_exclusive_ownership() {
-    let Some((_directory, root, writer)) = create() else {
+    let Some((_directory, root, writer, identity)) = create() else {
         return;
     };
     drop(writer);
     let mut reader = child(&root, "read");
     await_child_ready(&mut reader, &root);
     assert!(matches!(
-        ProjectObjectMaintenance::try_acquire(&root),
+        ProjectObjectMaintenance::try_acquire(&root, &identity),
         Err(ProjectObjectLeaseError::Busy)
     ));
     drop(reader);
-    assert!(ProjectObjectMaintenance::try_acquire(&root).is_ok());
+    assert!(ProjectObjectMaintenance::try_acquire(&root, &identity).is_ok());
 
     let mut maintenance = child(&root, "exclusive");
     await_child_ready(&mut maintenance, &root);
@@ -239,7 +261,7 @@ fn process_exit_releases_shared_and_exclusive_ownership() {
     let owner = fs::read(&lock).unwrap();
     drop(maintenance);
     assert_eq!(fs::read(&lock).unwrap(), owner);
-    let resumed = ProjectObjectMaintenance::try_acquire(&root).unwrap();
+    let resumed = ProjectObjectMaintenance::try_acquire(&root, &identity).unwrap();
     assert_ne!(fs::read(&lock).unwrap(), owner);
     let mut archived = fs::read_dir(root.join(".cell/journal/stale-leases")).unwrap();
     assert_eq!(

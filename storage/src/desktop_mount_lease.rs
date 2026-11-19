@@ -6,6 +6,34 @@ use super::{DesktopFsStorage, Mount};
 
 const EXCLUSIVE_MOUNT: &str = "exclusive project mount on this filesystem";
 
+/// An open directory identity with no advisory lock. Holding this token keeps
+/// the source inode from being recycled while maintenance waits or reopens.
+#[derive(Clone)]
+pub struct DesktopProjectMountIdentity {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    _directory: std::sync::Arc<std::fs::File>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    device: u64,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    inode: u64,
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    _unsupported: (),
+}
+
+impl DesktopProjectMountIdentity {
+    pub fn same_mount(&self, other: &Self) -> bool {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        {
+            self.device == other.device && self.inode == other.inode
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            let _ = other;
+            false
+        }
+    }
+}
+
 /// Owns an exclusive project mount, including the storage handle used for
 /// inspection. Ordinary project mounts cannot open while this handle lives.
 /// Inspection is read-only. Removal is relative to the locked directory FD.
@@ -16,11 +44,14 @@ pub struct DesktopExclusiveMount {
 }
 
 impl DesktopExclusiveMount {
-    pub fn try_acquire(root: &Path) -> Result<Self, StorageError> {
+    pub fn try_acquire(
+        root: &Path,
+        expected: &DesktopProjectMountIdentity,
+    ) -> Result<Self, StorageError> {
         let root = root
             .canonicalize()
             .map_err(|error| StorageError::io("canonicalize exclusive mount", error))?;
-        let lease = MountLease::try_acquire(&root, true)?
+        let lease = MountLease::try_acquire(&root, Some(expected))?
             .ok_or(StorageError::Unsupported(EXCLUSIVE_MOUNT))?;
         let storage = DesktopFsStorage::from_mounts(
             [(
@@ -133,14 +164,25 @@ pub(super) struct MountLease {
 
 impl MountLease {
     pub(super) fn try_shared(root: &Path) -> Result<Option<Self>, StorageError> {
-        Self::try_acquire(root, false)
+        Self::try_acquire(root, None)
     }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 impl MountLease {
-    fn try_acquire(_root: &Path, _exclusive: bool) -> Result<Option<Self>, StorageError> {
+    fn try_acquire(
+        _root: &Path,
+        _expected: Option<&DesktopProjectMountIdentity>,
+    ) -> Result<Option<Self>, StorageError> {
         Ok(None)
+    }
+
+    pub(super) fn identity(&self) -> Result<DesktopProjectMountIdentity, StorageError> {
+        Err(StorageError::Unsupported(EXCLUSIVE_MOUNT))
+    }
+
+    pub(super) fn matches(&self, _identity: &DesktopProjectMountIdentity) -> bool {
+        false
     }
 
     fn verify_current_root(&self, _root: &Path) -> Result<(), StorageError> {
@@ -166,12 +208,15 @@ mod posix {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     use std::path::Path;
 
-    use super::{MountLease, RemovalParents, StorageError, StorageScheme, VirtualPath};
+    use super::{
+        DesktopProjectMountIdentity, MountLease, RemovalParents, StorageError, StorageScheme,
+        VirtualPath,
+    };
 
     impl MountLease {
         pub(super) fn try_acquire(
             root_path: &Path,
-            exclusive: bool,
+            expected: Option<&DesktopProjectMountIdentity>,
         ) -> Result<Option<Self>, StorageError> {
             let root = OpenOptions::new()
                 .read(true)
@@ -183,7 +228,15 @@ mod posix {
             {
                 return Ok(None);
             }
-            let result = if exclusive {
+            let identity = root
+                .metadata()
+                .map_err(|error| StorageError::io("inspect project mount handle", error))?;
+            if expected.is_some_and(|expected| {
+                expected.device != identity.dev() || expected.inode != identity.ino()
+            }) {
+                return Err(root_changed());
+            }
+            let result = if expected.is_some() {
                 root.try_lock()
             } else {
                 root.try_lock_shared()
@@ -197,9 +250,6 @@ mod posix {
                     return Err(StorageError::io("lock project mount directory", error));
                 }
             }
-            let identity = root
-                .metadata()
-                .map_err(|error| StorageError::io("inspect project mount handle", error))?;
             let lease = Self {
                 root,
                 device: identity.dev(),
@@ -209,6 +259,24 @@ mod posix {
             Ok(Some(lease))
         }
 
+        pub(in crate::desktop) fn identity(
+            &self,
+        ) -> Result<DesktopProjectMountIdentity, StorageError> {
+            // A duplicated FD would keep this lease's flock alive. Open a fresh
+            // description of the same directory to hold its identity alone.
+            let directory = openat(&self.root, c".", libc::O_DIRECTORY)
+                .map_err(|error| StorageError::io("pin project mount identity", error))?;
+            Ok(DesktopProjectMountIdentity {
+                _directory: std::sync::Arc::new(directory),
+                device: self.device,
+                inode: self.inode,
+            })
+        }
+
+        pub(in crate::desktop) fn matches(&self, identity: &DesktopProjectMountIdentity) -> bool {
+            self.device == identity.device && self.inode == identity.inode
+        }
+
         pub(super) fn verify_current_root(&self, root: &Path) -> Result<(), StorageError> {
             let named = root
                 .symlink_metadata()
@@ -216,9 +284,7 @@ mod posix {
             // The open FD keeps this inode alive. A renamed or replaced root
             // can never redirect an unlink to the new pathname occupant.
             if !named.is_dir() || named.dev() != self.device || named.ino() != self.inode {
-                return Err(StorageError::PathEscape(VirtualPath::root(
-                    StorageScheme::Project,
-                )));
+                return Err(root_changed());
             }
             Ok(())
         }
@@ -285,6 +351,10 @@ mod posix {
             }
             parents.retain(parent)
         }
+    }
+
+    fn root_changed() -> StorageError {
+        StorageError::PathEscape(VirtualPath::root(StorageScheme::Project))
     }
 
     fn component(name: &str) -> CString {

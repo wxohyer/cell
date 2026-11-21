@@ -46,6 +46,13 @@ A2 的后续 Undo、Redo 和 Save 沿用同一 Session。观察 Saved 用时 1.8
 
 仓内[选择器首编量具](../../../scripts/measure_document_first_edit.py)在另一副本复跑，PID 32313，选择至首帧 0.927 秒、至开放写入 18.027 秒、至 Accepted 18.996 秒、至 RecoverySynced 20.662 秒。原始记录在 `/Volumes/App/codex/b4-first-edit/RepoB4/`。两轮均未清系统页缓存。
 
+新版选择器的 `--document-gate` 仍以同一观察者收到正式 Accepted 为端点。
+计时后运行[读区间核对](../../../scripts/document_read_audit.py)，分别从冻结副本和编辑后副本的
+HEAD 遍历目录及文档索引，按每个不可变段内的实际区间归属统计。验收夹具须同时有
+Main.eui 和另一份未打开的文档。整段读取即使从 Main.eui 页开头起读，覆盖邻近文档的
+部分也会单独计入。无归属区间、无当前正文读数、读取无关正文或首帧/首编超过 2 秒
+都会令该轮失败。计量范围是 Native Storage Port 请求的文件正文，不含 OS 块预读。
+
 ## 读取诊断和缺测项
 
 B4 独立桌面副本的 LLDB 分段从 Provider 恢复到 Main.eui 交接共 17.576 s，其中 checkpoint 9.568 s，保存证明及首帧 WAL 准备 5.891 s，两帧 WAL 验证 1.005 s。含调试停顿，另以启动路径打开。`compare/edit-gate-profile/phases.log` SHA-256 为 `26ae83975cf12fa8983eceecbf139fc2d056fc41a0db8edc2dcdd316e79fa57a`。

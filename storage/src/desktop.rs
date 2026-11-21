@@ -15,6 +15,24 @@ use crate::{
 const TEMPORARY_CREATE_ATTEMPTS: usize = 16;
 static PROCESS_NONCE: OnceLock<Result<u64, String>> = OnceLock::new();
 static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(1);
+static TRACE_PROJECT_READS: OnceLock<bool> = OnceLock::new();
+
+// Record admitted spans before file I/O, including an attempt that later fails.
+// A mixed segment can then be audited by byte range without teaching Storage
+// what a document or a page is. No trace of user/cache/temp mounts is emitted.
+fn trace_project_read(path: &VirtualPath, offset: u64, length: u64) {
+    if path.scheme() == StorageScheme::Project
+        && *TRACE_PROJECT_READS.get_or_init(|| {
+            std::env::var_os("CELL_TRACE_PROJECT_READS").as_deref() == Some("1".as_ref())
+        })
+    {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "CELL_PROJECT_READ\t{offset}\t{length}\t{}",
+            path.path().as_bytes().escape_ascii()
+        );
+    }
+}
 
 #[path = "desktop_mount_lease.rs"]
 mod mount_lease;
@@ -247,6 +265,7 @@ fn open_with_metadata(
 // 按已打开 FD 的声明长度准入并固定分配，再检查 EOF；文件增长不能触发 Vec 扩容。
 fn read_sized(
     file: &mut File,
+    path: &VirtualPath,
     size: u64,
     context: &OperationContext,
 ) -> Result<Vec<u8>, StorageError> {
@@ -256,6 +275,7 @@ fn read_sized(
         limit: usize::MAX as u64,
     })?;
     let mut bytes = vec![0; len];
+    trace_project_read(path, 0, size);
     file.read_exact(&mut bytes)
         .map_err(|error| StorageError::io("read", error))?;
     if file
@@ -301,7 +321,7 @@ impl Storage for DesktopFsStorage {
             return Err(StorageError::IsDirectory(path.clone()));
         }
         self.check_size(metadata.len())?;
-        read_sized(&mut file, metadata.len(), context)
+        read_sized(&mut file, path, metadata.len(), context)
     }
 
     fn read_if_length_matches(
@@ -334,7 +354,7 @@ impl Storage for DesktopFsStorage {
         self.check_size(metadata.len())?;
         #[cfg(test)]
         conditional_read_tests::after_file_metadata(&native);
-        read_sized(&mut file, expected_length, context).map(Some)
+        read_sized(&mut file, path, expected_length, context).map(Some)
     }
 
     fn read_range(
@@ -377,6 +397,7 @@ impl Storage for DesktopFsStorage {
         let mut bytes = vec![0; length];
         file.seek(SeekFrom::Start(range.offset))
             .map_err(|error| StorageError::io("seek", error))?;
+        trace_project_read(path, range.offset, range.length);
         file.read_exact(&mut bytes)
             .map_err(|error| StorageError::io("read range", error))?;
         Ok(bytes)
@@ -896,6 +917,7 @@ mod tests {
     #[test]
     fn sized_read_rejects_growth_and_shrink_after_metadata() {
         let mut file = tempfile::tempfile().unwrap();
+        let source = path("project://source");
         file.write_all(b"small").unwrap();
         let size = file.metadata().unwrap().len();
         file.write_all(&[1; 8192]).unwrap();
@@ -903,6 +925,7 @@ mod tests {
         assert_eq!(
             read_sized(
                 &mut file,
+                &source,
                 size,
                 &OperationContext::default().with_budget(size)
             ),
@@ -914,12 +937,12 @@ mod tests {
         file.set_len(2).unwrap();
         file.rewind().unwrap();
         assert!(matches!(
-            read_sized(&mut file, size, &OperationContext::default()),
+            read_sized(&mut file, &source, size, &OperationContext::default()),
             Err(StorageError::Io { .. })
         ));
         file.rewind().unwrap();
         assert_eq!(
-            read_sized(&mut file, 2, &OperationContext::default()).unwrap(),
+            read_sized(&mut file, &source, 2, &OperationContext::default()).unwrap(),
             b"sm"
         );
     }

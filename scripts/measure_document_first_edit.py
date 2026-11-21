@@ -7,6 +7,7 @@ The output records observer timing, application markers, RPC receipts, RSS and d
 """
 
 import argparse
+import codecs
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ import subprocess
 import threading
 import time
 import uuid
+from document_read_audit import audit_first_edit
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--fixture", required=True, type=Path, help="Frozen source project to copy")
@@ -29,7 +31,13 @@ parser.add_argument("--target", required=True, type=Path, help="Title widget Sem
 parser.add_argument("--expected-saved-revision", required=True, type=int)
 parser.add_argument("--lease", type=Path, default=Path(".cell/session.lock"),
                     help="Write lease path inside the selected project copy")
+parser.add_argument("--trace-project-reads", action="store_true",
+                    help="Record DesktopFsStorage byte-read attempts in each observed phase")
+parser.add_argument("--document-gate", action="store_true",
+                    help="Open the new document format in the desktop picker and enforce the first-edit gate")
 args = parser.parse_args()
+if args.document_gate:
+    args.trace_project_reads = True
 
 if not __debug__:
     parser.error("Run without Python optimization so receipt checks stay enabled")
@@ -68,18 +76,50 @@ env = {**os.environ, "CELL_USER_DATA_PATH": str(out / "user"), "CELL_EDITOR_AUTO
        "TMPDIR": str(out / "tmp")}
 (out / "tmp").mkdir()
 env.pop("CELL_PROJECT_PATH", None)
+if args.trace_project_reads:
+    env["CELL_TRACE_PROJECT_READS"] = "1"
+else:
+    env.pop("CELL_TRACE_PROJECT_READS", None)
 event_log = (out / "events.jsonl").open("w", buffering=1)
 samples = []
 stopped = threading.Event()
 events = {}
 host = None
+trace_boundaries = {}
 
 def emit(phase, **data):
     now = time.monotonic()
     events[phase] = now
+    if args.trace_project_reads and phase in (
+        "selection_input", "present", "handoff", "edit_accepted", "edit_synced"
+    ):
+        trace_boundaries[phase] = stderr_path.stat().st_size
     event_log.write(json.dumps(dict(phase=phase,t=now,**data),ensure_ascii=False)+"\n")
     print(phase, data if phase in ("complete", "failure") else "", flush=True)
     return now
+
+def collect_read_spans():
+    counts = {}
+    with stderr_path.open("rb") as source, (out/"project-reads.jsonl").open("w") as rows:
+        for start, end in zip(trace_boundaries, list(trace_boundaries)[1:]):
+            source.seek(trace_boundaries[start])
+            phase = start + "_to_" + end
+            calls = requested = 0
+            while source.tell() < trace_boundaries[end]:
+                line = source.readline()
+                if not line:
+                    break
+                if line.startswith(b"CELL_PROJECT_READ\t"):
+                    _, offset, length, path = line.rstrip(b"\n").split(b"\t", 3)
+                    path = codecs.escape_decode(path)[0].decode("utf-8")
+                    rows.write(json.dumps(dict(phase=phase, path=path, offset=int(offset),
+                                               length=int(length)), ensure_ascii=False)+"\n")
+                    calls += 1
+                    requested += int(length)
+            counts[phase] = dict(attempts=calls, requested_bytes=requested)
+    if sum(r["attempts"] for r in counts.values()) == 0:
+        raise RuntimeError("No native project read spans observed in the selected run")
+    return counts
 
 def inventory():
     rows = {}
@@ -227,7 +267,8 @@ def edit(state):
 emit("initial_disk",rows=inventory())
 emit("launch",route="picker",project=str(project))
 with (out/"gui.stdout").open("wb") as stdout, stderr_path.open("wb") as stderr:
-    process=subprocess.Popen([app],env=env,stdout=stdout,stderr=stderr)
+    process=subprocess.Popen([app] + (["--document-project"] if args.document_gate else []),
+                             env=env,stdout=stdout,stderr=stderr)
 rss_thread=threading.Thread(target=sample_rss,args=(process.pid,),daemon=True)
 rss_thread.start()
 try:
@@ -290,7 +331,18 @@ try:
     result = {"pid":process.pid, "seconds_from_picker_confirm":{mark:events[mark]-events["selection_input"] for mark in marks},
               "program_reported_present_seconds":elapsed,"rss_peak_KiB":max(open_samples),
               "rss_samples":len(open_samples),"project":project_id,"asset":asset_id}
+    if args.trace_project_reads:
+        result["native_project_read_attempts"] = collect_read_spans()
+    if args.document_gate:
+        result["first_edit_read_bytes"] = audit_first_edit(
+            fixture, project, out/"project-reads.jsonl", project_id, asset_id)
     (out/"summary.json").write_text(json.dumps(result,indent=2)+"\n")
+    if args.document_gate:
+        reads = result["first_edit_read_bytes"]
+        times = result["seconds_from_picker_confirm"]
+        if (max(times["present"], times["edit_accepted"]) > 2 or reads["selected"] <= 0
+                or reads["unrelated"] or reads["unclassified"]):
+            raise RuntimeError(f"Document first-edit gate failed: {result}")
     emit("complete",**result)
 except BaseException as error:
     emit("failure",error=repr(error))

@@ -94,6 +94,12 @@ assert_eq!(storage.read(&path, &OperationContext::default())?, b"scene");
 本 crate 不理解 Asset、版本、权限、Blueprint 或领域格式。详细边界见
 [跨平台存储系统](../docs/architecture/storage-system.md)。
 
+桌面验收时设置 `CELL_TRACE_PROJECT_READS=1`，会在 stderr 记录每次通过准入、
+开始读取的 Project 文件区间。记录包含虚拟路径、偏移和请求长度，整读从偏移 0 开始。
+后续 I/O 失败也保留这次请求。该计量针对应用从文件请求的内容区间，OS 页缓存和
+设备预读另行计量。[首编量具](../scripts/measure_document_first_edit.py)的
+`--trace-project-reads` 会把区间按选择、首帧、交接、Accepted 与 RecoverySynced 分窗。
+
 ## 验证
 
 ```bash

@@ -923,6 +923,15 @@ impl ProjectSessionAdapterPort for SelectedDocumentPort {
     }
 }
 
+fn is_project_command(command: &ProjectCommand) -> bool {
+    matches!(
+        command,
+        ProjectCommand::SaveAll
+            | ProjectCommand::CreateAsset { .. }
+            | ProjectCommand::SetEntrypoint { .. }
+    )
+}
+
 impl ProjectSessionCommandPort for SelectedDocumentPort {
     fn prepare_command(
         &self,
@@ -931,9 +940,16 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
         expected_revision: ProjectRevision,
     ) -> ProjectSessionFuture<'_, ProjectPreparedCommand> {
         Box::pin(async move {
+            let command_id = SystemIdGenerator.generate();
+            if is_project_command(&command) {
+                return self
+                    .session
+                    .prepare_project_command(expected_revision, command_id, command)
+                    .await;
+            }
             let baseline = self.command_baseline(&command, expected_revision)?;
             self.session
-                .prepare_document_command(baseline, SystemIdGenerator.generate(), command)
+                .prepare_document_command(baseline, command_id, command)
                 .await
                 .map(ProjectPreparedCommand::document)
         })
@@ -944,6 +960,9 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
         plan: ProjectPreparedCommand,
     ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
         Box::pin(async move {
+            if plan.is_document_project_command() {
+                return self.session.apply_prepared_project_command(plan).await;
+            }
             let plan = plan.into_document().ok_or_else(|| {
                 error(
                     ProjectSessionErrorCode::InvalidTarget,
@@ -982,12 +1001,7 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
         revision: ProjectRevision,
     ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
         Box::pin(async move {
-            if matches!(
-                command,
-                ProjectCommand::SaveAll
-                    | ProjectCommand::CreateAsset { .. }
-                    | ProjectCommand::SetEntrypoint { .. }
-            ) {
+            if is_project_command(&command) {
                 return self
                     .session
                     .execute_project_command(revision, SystemIdGenerator.generate(), command)

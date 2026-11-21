@@ -511,19 +511,28 @@ impl PreparedPlan {
                 from,
                 published_revision,
             } => {
+                let command_id = plan.preview().command_id;
                 let command =
                     pollster::block_on(session.apply_prepared(plan)).map_err(BridgeError::from)?;
-                if command.status != cell_project::ProjectCommandStatus::AcceptedInSession {
-                    return Ok(CompletedProjectOutcome::Command(command));
+                if command.command_id != command_id {
+                    return Err(BridgeError::new(
+                        "unknown",
+                        "document command returned a foreign command identity",
+                    ));
                 }
-                if command.diff.from_revision.value() != from.seq
-                    || command.diff.to_revision != command.revision
-                    || from.seq.checked_add(1) != Some(command.revision.value())
+                use cell_project::ProjectCommandStatus::{AcceptedInSession, Applied};
+                if matches!(command.status, AcceptedInSession | Applied)
+                    && (command.diff.from_revision.value() != from.seq
+                        || command.diff.to_revision != command.revision
+                        || from.seq.checked_add(1) != Some(command.revision.value()))
                 {
                     return Err(BridgeError::new(
                         "unknown",
-                        "document acceptance returned a foreign author transition",
+                        "document command returned a foreign author transition",
                     ));
+                }
+                if command.status != AcceptedInSession {
+                    return Ok(CompletedProjectOutcome::Command(command));
                 }
                 let to = cell_project::ProjectEditCursor {
                     session: from.session,

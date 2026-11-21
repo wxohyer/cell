@@ -599,6 +599,125 @@ mod document_open_tests {
     }
 
     #[test]
+    fn document_project_prepared_save_does_not_require_open_views() {
+        use cell_project::{
+            ProjectDocumentCommandAcknowledgement, ProjectDocumentCommandOutcome,
+            ProjectDocumentSource, ProjectEntryRef, ProjectSessionCommandPort,
+            ProjectSessionErrorCode,
+        };
+
+        pollster::block_on(async {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("Reviewed.cell");
+            let provider =
+                DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+            let ui = Arc::new(UiProjectAdapter::new());
+            provider.register_domain_adapters(vec![ui]).unwrap();
+            let documents = ProjectLifecycleCommands::trusted_local(&provider)
+                .create_empty_document_project(ProjectCreateRequest {
+                    name: "Reviewed save".into(),
+                    locator: Some(ProjectLocator::DesktopPath(path.clone())),
+                })
+                .await
+                .unwrap();
+            let port = SelectedDocumentPort::mount(
+                documents.clone(),
+                None,
+                path,
+                std::time::Instant::now(),
+            )
+            .unwrap();
+            let initial = documents.current_revision().unwrap();
+            let stale_empty = port
+                .prepare_command(ProjectCommand::SaveAll, "Empty save".into(), initial)
+                .await
+                .unwrap();
+            assert!(stale_empty.preview().changes.is_empty());
+
+            let create = port
+                .prepare_command(
+                    ProjectCommand::CreateAsset {
+                        parent: ProjectEntryRef::Project {
+                            id: documents.manifest().project_id,
+                        },
+                        name: "Unopened.eui".into(),
+                        kind: AssetKind::Custom("ui".into()),
+                    },
+                    "Create unopened document".into(),
+                    initial,
+                )
+                .await
+                .unwrap();
+            assert_eq!(documents.current_revision().unwrap(), initial);
+            let create_id = create.preview().command_id;
+            let accepted = port.apply_prepared(create).await.unwrap();
+            assert_eq!(accepted.command_id, create_id);
+            assert_eq!(accepted.status, ProjectCommandStatus::AcceptedInSession);
+            documents.flush_document_recovery().await.unwrap();
+            assert_eq!(
+                port.apply_prepared(stale_empty).await.unwrap_err().code(),
+                ProjectSessionErrorCode::RevisionConflict
+            );
+            let asset = documents
+                .list_project_documents(ProjectDocumentSource::Author, None, 1)
+                .await
+                .unwrap()
+                .assets[0]
+                .id;
+            assert!(documents.current_open_document(asset).is_err());
+            let save = port
+                .prepare_command(
+                    ProjectCommand::SaveAll,
+                    "Reviewed SaveAll".into(),
+                    accepted.revision,
+                )
+                .await
+                .unwrap();
+            assert_eq!(save.preview().expected_revision, accepted.revision);
+            assert!(save.preview().affected_assets.contains(&asset));
+            assert!(
+                save.authorization_requirements()
+                    .unwrap()
+                    .iter()
+                    .any(|requirement| requirement.capability.as_str() == "project.domain.commit")
+            );
+            let save_id = save.preview().command_id;
+            let ticket = save.document_project_result_ticket().unwrap();
+            assert_eq!(ticket.command_id, save_id);
+            assert_eq!(documents.state().unwrap().saved_through, initial.value());
+            let saved = port.apply_prepared(save).await.unwrap();
+            assert_eq!(saved.status, ProjectCommandStatus::Applied);
+            assert_eq!(saved.command_id, save_id);
+            assert_eq!(saved.diff.from_revision, accepted.revision);
+            assert_eq!(
+                documents.state().unwrap().saved_through,
+                saved.revision.value()
+            );
+            assert!(documents.current_open_document(asset).is_err());
+            assert_eq!(
+                documents
+                    .query_command_result(ticket.clone())
+                    .await
+                    .unwrap(),
+                ProjectDocumentCommandOutcome::Synced {
+                    result: saved.clone()
+                }
+            );
+            assert_eq!(
+                documents
+                    .acknowledge_observed_command_result(saved)
+                    .await
+                    .unwrap(),
+                ProjectDocumentCommandAcknowledgement::Acknowledged
+            );
+            assert_eq!(
+                documents.query_command_result(ticket).await.unwrap(),
+                ProjectDocumentCommandOutcome::Expired
+            );
+        });
+    }
+
+    #[test]
     fn document_open_clean_handoff_installs_author_and_patches_exact_title() {
         let temp = std::env::var_os("CELL_DOCUMENT_TEST_ROOT")
             .map_or_else(tempfile::tempdir, tempfile::tempdir_in)

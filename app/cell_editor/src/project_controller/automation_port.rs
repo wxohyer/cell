@@ -73,7 +73,10 @@ impl ProjectController {
         self.apply_task_event(ProjectTaskEvent::CommandCompleted {
             result,
             label: "自动化命令".into(),
-            effects: CommandCompletionEffects::default(),
+            effects: CommandCompletionEffects {
+                external_result_owner: true,
+                ..Default::default()
+            },
         })
     }
 

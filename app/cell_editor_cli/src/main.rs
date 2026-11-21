@@ -18,6 +18,7 @@ fn main() -> std::process::ExitCode {
     // This owner must outlive stdout/stderr, including output failure paths.
     // LocalTransport cannot own it: that match arm ends before output below.
     let mut recipe_execution: Option<cell_editor_cli::recipe::RecipeExecution> = None;
+    let mut document_execution = None;
     let (outcome, json_output, compact_output) = match args::parse(arguments) {
         Ok(args) => {
             agent_output = args.agent || args.command.is_agent();
@@ -34,16 +35,20 @@ fn main() -> std::process::ExitCode {
                     | args::Command::AgentWorkflowRecover
             );
             let outcome = if args.local_document_project() {
-                if std::io::stdin().is_terminal()
+                let execution = if std::io::stdin().is_terminal()
                     && matches!(
                         args.command,
-                        args::Command::ProjectCreate | args::Command::AssetList
-                    )
-                {
+                        args::Command::ProjectCreate
+                            | args::Command::AssetList
+                            | args::Command::ProjectCompact
+                    ) {
                     cell_editor_cli::run_local_document(&args, &mut std::io::empty())
                 } else {
                     cell_editor_cli::run_local_document(&args, &mut std::io::stdin().lock())
-                }
+                };
+                let outcome = execution.outcome.clone();
+                document_execution = Some(execution);
+                outcome
             } else if matches!(
                 args.command,
                 args::Command::RecipeInspect | args::Command::RecipeRender
@@ -119,6 +124,14 @@ fn main() -> std::process::ExitCode {
     if let Err(error) = written {
         let _ = writeln!(std::io::stderr().lock(), "output_failed: {error}");
         exit_code = output::FAILURE;
+    } else if let Some(execution) = document_execution
+        && let Err(error) = execution.acknowledge_output()
+    {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "result_acknowledgement_failed: {error}"
+        );
+        exit_code = output::error_exit_code(&error);
     }
     if recipe_execution
         .as_ref()

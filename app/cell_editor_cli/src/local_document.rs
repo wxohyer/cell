@@ -7,9 +7,11 @@ use cell_editor::automation::protocol::{MAX_RESULT_BYTES, encode_bounded};
 use cell_editor::automation::{BridgeError, Reply};
 use cell_project::{
     DesktopProjectStoreProvider, ProjectAccessMode, ProjectCommand, ProjectCommandId,
-    ProjectCommandStatus, ProjectCreateRequest, ProjectDocumentProjectHandle,
-    ProjectDocumentSource, ProjectDomainQuery, ProjectLifecycleCommands, ProjectLocator,
-    ProjectRevision, ProjectStoreError, ProjectStoreProvider,
+    ProjectCommandResult, ProjectCommandStatus, ProjectCreateRequest,
+    ProjectDocumentCommandOutcome, ProjectDocumentCommandTicket, ProjectDocumentProjectHandle,
+    ProjectDocumentResultConfirmation, ProjectDocumentSource, ProjectDomainQuery,
+    ProjectLifecycleCommands, ProjectLocator, ProjectRevision, ProjectStoreError,
+    ProjectStoreProvider,
 };
 use db::AssetId;
 use serde_json::{Map, Value, json};
@@ -24,14 +26,39 @@ enum Operation {
         limit: usize,
     },
     Query(ProjectDomainQuery),
-    Execute {
-        revision: ProjectRevision,
-        id: ProjectCommandId,
-        command: ProjectCommand,
-    },
+    Execute(OriginalCommand),
+    QueryResult(ResultLookup),
+    AckResult(ProjectDocumentResultConfirmation),
+    Compact,
 }
 
-pub(super) fn run(args: &CliArgs, stdin: &mut dyn Read) -> Reply {
+struct OriginalCommand {
+    revision: ProjectRevision,
+    id: ProjectCommandId,
+    command: ProjectCommand,
+}
+
+enum ResultLookup {
+    Ticket(ProjectDocumentCommandTicket),
+    Original(OriginalCommand),
+}
+
+pub(super) struct Delivery {
+    session: ProjectDocumentProjectHandle,
+    result: ProjectCommandResult,
+}
+
+impl Delivery {
+    pub(super) fn confirm(self) -> Result<(), BridgeError> {
+        pollster::block_on(
+            self.session
+                .acknowledge_observed_command_result(self.result),
+        )?;
+        Ok(())
+    }
+}
+
+pub(super) fn run(args: &CliArgs, stdin: &mut dyn Read, delivery: &mut Option<Delivery>) -> Reply {
     let path = args
         .project
         .as_ref()
@@ -61,41 +88,28 @@ pub(super) fn run(args: &CliArgs, stdin: &mut dyn Read) -> Reply {
             serde_json::from_value(crate::read_input(&args.input, stdin)?)
                 .map_err(|error| invalid(error.to_string()))?,
         ),
-        Command::DocumentExecute | Command::ProjectSave => {
-            let mut input = into_object(crate::read_input(&args.input, stdin)?)?;
-            let command = if args.command == Command::ProjectSave {
-                ProjectCommand::SaveAll
-            } else {
-                serde_json::from_value(
-                    input
-                        .remove("command")
-                        .ok_or_else(|| invalid("command is required"))?,
+        Command::DocumentExecute | Command::ProjectSave => Operation::Execute(parse_command(
+            crate::read_input(&args.input, stdin)?,
+            args.command == Command::ProjectSave,
+        )?),
+        Command::DocumentResultGet => {
+            let input = crate::read_input(&args.input, stdin)?;
+            let lookup = if input.get("request_binding").is_some() {
+                ResultLookup::Ticket(
+                    serde_json::from_value(input).map_err(|error| invalid(error.to_string()))?,
                 )
-                .map_err(|error| invalid(error.to_string()))?
+            } else {
+                ResultLookup::Original(parse_command(input, false)?)
             };
-            if !matches!(
-                command,
-                ProjectCommand::CreateAsset { .. }
-                    | ProjectCommand::SetEntrypoint { .. }
-                    | ProjectCommand::SaveAll
-                    | ProjectCommand::ApplySemanticAction { .. }
-            ) {
-                return Err(BridgeError::unsupported(
-                    "command unavailable for terminal document projects",
-                ));
-            }
-            let (revision, id) =
-                serde_json::from_value::<(ProjectRevision, ProjectCommandId)>(json!([
-                    input.remove("expected_revision"),
-                    input.remove("command_id")
-                ]))
-                .map_err(|error| invalid(error.to_string()))?;
-            require_consumed(input)?;
-            Operation::Execute {
-                revision,
-                id,
-                command,
-            }
+            Operation::QueryResult(lookup)
+        }
+        Command::DocumentResultAck => Operation::AckResult(
+            serde_json::from_value(crate::read_input(&args.input, stdin)?)
+                .map_err(|error| invalid(error.to_string()))?,
+        ),
+        Command::ProjectCompact => {
+            crate::require_empty_input(stdin)?;
+            Operation::Compact
         }
         _ => {
             return Err(BridgeError::unsupported(
@@ -110,7 +124,9 @@ pub(super) fn run(args: &CliArgs, stdin: &mut dyn Read) -> Reply {
         ProjectSource::Author => ProjectDocumentSource::Author,
         ProjectSource::Saved => ProjectDocumentSource::Saved,
     };
-    let value = pollster::block_on(execute(&provider, path, operation, source))?;
+    let value = pollster::block_on(execute(
+        &provider, path, operation, source, args.write, delivery,
+    ))?;
     encode_bounded(&value, MAX_RESULT_BYTES)?;
     Ok(value)
 }
@@ -120,6 +136,8 @@ async fn execute(
     path: &Path,
     operation: Operation,
     source: ProjectDocumentSource,
+    write: bool,
+    delivery: &mut Option<Delivery>,
 ) -> Reply {
     let locator = ProjectLocator::DesktopPath(path.to_path_buf());
     if let Operation::Create(name) = operation {
@@ -132,7 +150,7 @@ async fn execute(
             .map_err(document_store_error)?;
         return project_info(&session, path, source);
     }
-    let mode = if matches!(operation, Operation::Execute { .. }) {
+    let mode = if write {
         ProjectAccessMode::Writable
     } else {
         ProjectAccessMode::ReadOnly
@@ -166,11 +184,12 @@ async fn execute(
             serde_json::to_value(view)
                 .map_err(|error| BridgeError::new("internal", error.to_string()))
         }
-        Operation::Execute {
+        Operation::Execute(OriginalCommand {
             revision,
             id,
             command,
-        } => {
+        }) => {
+            let ticket = session.project_command_result_ticket(revision, id, &command)?;
             let result = if let ProjectCommand::ApplySemanticAction { asset, .. } = &command {
                 let doc = session.open_document(*asset).await?;
                 if doc.baseline.project_revision() != revision {
@@ -194,15 +213,108 @@ async fn execute(
                 session.flush_document_recovery().await?;
             }
             let state = session.state()?;
-            Ok(json!({
+            let value = json!({
                 "project": session.manifest().project_id,
                 "command": result,
+                "result_ticket": ticket,
                 "recovery_synced": state.recovery_synced,
                 "saved_through": state.saved_through,
                 "dirty": state.dirty,
+            });
+            if matches!(
+                result.status,
+                ProjectCommandStatus::AcceptedInSession | ProjectCommandStatus::Applied
+            ) {
+                *delivery = Some(Delivery { session, result });
+            }
+            Ok(value)
+        }
+        Operation::QueryResult(lookup) => {
+            let ticket = match lookup {
+                ResultLookup::Ticket(ticket) => ticket,
+                ResultLookup::Original(original) => session.project_command_result_ticket(
+                    original.revision,
+                    original.id,
+                    &original.command,
+                )?,
+            };
+            let status = match session.query_command_result(ticket.clone()).await? {
+                ProjectDocumentCommandOutcome::Synced { result } => {
+                    let confirmation = ticket
+                        .confirmation(&result)
+                        .map_err(|error| invalid(error.to_string()))?;
+                    return Ok(json!({
+                        "status": "synced",
+                        "result_ticket": ticket,
+                        "result_confirmation": confirmation,
+                        "command": result,
+                    }));
+                }
+                ProjectDocumentCommandOutcome::Expired => "result_details_expired",
+                ProjectDocumentCommandOutcome::AwaitingRecovery => "pending",
+                ProjectDocumentCommandOutcome::NotCommitted => "not_committed",
+                ProjectDocumentCommandOutcome::Unknown => "unknown",
+            };
+            Ok(json!({"status": status, "result_ticket": ticket}))
+        }
+        Operation::AckResult(confirmation) => {
+            let acknowledgement = session.acknowledge_command_result(confirmation).await?;
+            Ok(json!({"acknowledgement": acknowledgement}))
+        }
+        Operation::Compact => {
+            let maintenance = session.maintain_document_storage().await?;
+            Ok(json!({
+                "examined_segments": maintenance.examined_segments,
+                "removed_segments": maintenance.removed_segments,
+                "removed_logical_bytes": maintenance.removed_logical_bytes,
+                "deferred_for_readers": maintenance.deferred_for_readers,
+                "reader_epoch": maintenance.reader_epoch,
             }))
         }
     }
+}
+
+fn parse_command(input: Value, save: bool) -> Result<OriginalCommand, BridgeError> {
+    let mut input = into_object(input)?;
+    let command = if save {
+        ProjectCommand::SaveAll
+    } else {
+        serde_json::from_value(
+            input
+                .remove("command")
+                .ok_or_else(|| invalid("command is required"))?,
+        )
+        .map_err(|error| invalid(error.to_string()))?
+    };
+    if !matches!(
+        command,
+        ProjectCommand::CreateAsset { .. }
+            | ProjectCommand::SetEntrypoint { .. }
+            | ProjectCommand::SaveAll
+            | ProjectCommand::ApplySemanticAction { .. }
+    ) {
+        return Err(BridgeError::unsupported(
+            "command unavailable for terminal document projects",
+        ));
+    }
+    if let ProjectCommand::ApplySemanticAction { request, .. } = &command
+        && request.expected_revision.is_none()
+    {
+        return Err(invalid(
+            "semantic command requires the original document revision",
+        ));
+    }
+    let (revision, id) = serde_json::from_value::<(ProjectRevision, ProjectCommandId)>(json!([
+        input.remove("expected_revision"),
+        input.remove("command_id")
+    ]))
+    .map_err(|error| invalid(error.to_string()))?;
+    require_consumed(input)?;
+    Ok(OriginalCommand {
+        revision,
+        id,
+        command,
+    })
 }
 
 fn project_info(

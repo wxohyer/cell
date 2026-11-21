@@ -31,6 +31,16 @@ cell_editor_cli --project /absolute/Empty.cell --write --json project save --fil
 回执单独报告 `recovery_synced` 与 `saved_through`。Undo/Redo 历史随最后一个文档
 编辑视图释放。需要跨多次操作的历史时，使用持续打开的文档编辑会话。
 
+终端把完整结果写入标准输出并 flush 成功后确认交付。输出失败会保留原结果，调用
+`command result get --file command.json` 可读取同一请求的结果。也可把原回执的
+`result_ticket` 对象作为输入。语义命令需要原请求中的文档修订。
+`project save` 的查询输入应包含原两个字段和 `"command":{"command":"save_all"}`。
+查询返回的 `result_confirmation` 对象可传给 `--write command result ack`。
+已过期的原请求返回明确的过期状态。
+
+macOS 和 Linux 的 `--project PATH --write project compact` 运行原项目会话的空间整理，
+报告段数、逻辑字节、读代和读者占用情况。
+
 面向 Agent 的下一轮增强见[接入设计](../../docs/architecture/cell-editor-cli-agent.md)与
 [实施计划](../../docs/development/cell-editor-cli-agent-plan.md)。A0 已接入离线 `agent contract`
 与显式 `--agent` 结果 profile；A1 已接入能力摘要、按需 schema 与共享查询投影，验收见阶段记录。

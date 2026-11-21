@@ -233,6 +233,11 @@ struct PrivateDebugReceipt {
     generation: u64,
     host_generation: Option<u64>,
 }
+struct UnacknowledgedDocumentResult {
+    source: std::sync::Weak<dyn cell_project::ProjectSessionPort + Send + Sync>,
+    result: cell_project::ProjectCommandResult,
+}
+
 struct Receipt {
     bytes: usize,
     generation: u64,
@@ -857,6 +862,8 @@ pub struct Automation {
     mutating: bool,
     closing: bool,
     completed_results: Vec<CompletedProjectResult>,
+    document_results: HashMap<String, UnacknowledgedDocumentResult>,
+    acknowledged_document_results: Vec<(ProjectSessionHandle, cell_project::ProjectCommandResult)>,
     // Uncertain writes retain their original authority, without polling or replaying it.
     unresolved_sources: HashMap<String, SourceLease>,
     runtime_pending: HashMap<String, (u64, u64)>,
@@ -921,6 +928,8 @@ impl Automation {
             mutating: false,
             closing: false,
             completed_results: Vec::new(),
+            document_results: HashMap::new(),
+            acknowledged_document_results: Vec::new(),
             unresolved_sources: HashMap::new(),
             runtime_pending: HashMap::new(),
             runtime_preflights: HashMap::new(),
@@ -990,6 +999,21 @@ impl Automation {
                 )
             })
     }
+    pub fn take_acknowledged_document_results(
+        &mut self,
+    ) -> Vec<(ProjectSessionHandle, cell_project::ProjectCommandResult)> {
+        std::mem::take(&mut self.acknowledged_document_results)
+    }
+
+    fn deliver_document_acknowledgement(&mut self, operation: &str) {
+        if let Some(entry) = self.document_results.remove(operation)
+            && let Some(source) = entry.source.upgrade()
+        {
+            self.acknowledged_document_results
+                .push((source, entry.result));
+        }
+    }
+
     pub fn take_completed_results(&mut self) -> Vec<CompletedProjectResult> {
         std::mem::take(&mut self.completed_results)
     }
@@ -1013,6 +1037,8 @@ impl Automation {
         self.prepared
             .retain(|_, v| v.created.elapsed() < Duration::from_secs(300));
         self.expire_result_bodies();
+        self.document_results
+            .retain(|id, _| self.receipts.contains_key(id) || self.tombstones.contains_key(id));
         self.archive_query_receipts
             .retain(|id, _| self.receipts.contains_key(id));
         self.private_debug_receipts
@@ -1252,6 +1278,24 @@ impl Automation {
                             #[cfg(feature = "memory-authoring-test")]
                             self.retain_result_read_guard(&completion.id, &source, &result);
                             let reply = result.wire_value();
+                            if reply.is_ok()
+                                && source.session.document_session().is_some()
+                                && let (CompletedProjectOutcome::DocumentEdit { command, .. }
+                                | CompletedProjectOutcome::Command(command)) = &result
+                                && matches!(
+                                    command.status,
+                                    cell_project::ProjectCommandStatus::AcceptedInSession
+                                        | cell_project::ProjectCommandStatus::Applied
+                                )
+                            {
+                                self.document_results.insert(
+                                    completion.id.clone(),
+                                    UnacknowledgedDocumentResult {
+                                        source: Arc::downgrade(&source.session),
+                                        result: command.clone(),
+                                    },
+                                );
+                            }
                             self.completed_results.push(CompletedProjectResult {
                                 project: source.project,
                                 session_generation: source.generation,
@@ -1922,6 +1966,7 @@ impl Automation {
                 ));
             }
             tomb.acknowledged = true;
+            self.deliver_document_acknowledgement(operation);
             return Ok(
                 json!({"operation":operation,"acknowledged":true,"session_generation":generation}),
             );
@@ -1950,6 +1995,7 @@ impl Automation {
             .receipts
             .remove(operation)
             .expect("checked original receipt");
+        self.deliver_document_acknowledgement(operation);
         self.archive_query_receipts.remove(operation);
         self.private_debug_receipts.remove(operation);
         self.private_editor_ui_receipts.remove(operation);

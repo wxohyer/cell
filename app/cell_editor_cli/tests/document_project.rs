@@ -106,6 +106,53 @@ fn terminal_document_project_create_author_save_and_cold_open() {
     );
     assert_eq!(view["project_revision"], 3);
     assert_eq!(view["read_only"], true);
+
+    let lost = json!({
+        "expected_revision": 3,
+        "command_id": id(),
+        "command": {
+            "command": "create_asset",
+            "parent": {"entry":"project", "id":created["project"]},
+            "name":"Second.eui",
+            "kind":{"custom":"ui"}
+        }
+    });
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cell_editor_cli"))
+        .args(["--json", "--project"])
+        .arg(&path)
+        .args(["--write", "command", "execute"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(lost.to_string().as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("output_failed"));
+    let recovered = passed(&path, &["command", "result", "get"], Some(lost));
+    assert_eq!(recovered["status"], "synced");
+    assert_eq!(recovered["command"]["revision"], 4);
+    let ack = passed(
+        &path,
+        &["--write", "command", "result", "ack"],
+        Some(recovered["result_confirmation"].clone()),
+    );
+    assert_eq!(ack["acknowledgement"], "acknowledged");
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        let compact = passed(&path, &["--write", "project", "compact"], None);
+        assert!(compact["examined_segments"].as_u64().unwrap() > 0);
+    }
+    let still_current = passed(&path, &["project", "info"], None);
+    assert_eq!(still_current["project_revision"], 4);
+    assert_eq!(still_current["saved_through"], 3);
 }
 
 #[test]

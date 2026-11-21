@@ -530,28 +530,26 @@ fn publication_process_preserves_closed_checked_and_fixed_profile_contract() {
 }
 
 #[test]
-fn c5b_unsupported_local_sources_and_historical_export_body_fail_before_provider() {
+fn local_saved_settings_opens_provider_and_rejects_historical_export_before_open() {
     let missing = "/Volumes/App/codex/Cell-editor-cli/c5b/no-project/Project.cell";
     let project = serde_json::json!("project:01a13a2a-0917-75e0-9d36-729bae92ca15");
     let query =
         serde_json::to_vec(&serde_json::json!({"query":{"project":project,"expected_revision":0}}))
             .unwrap();
-    assert_eq!(
-        run(
-            &[
-                "--json",
-                "--project",
-                missing,
-                "--source",
-                "saved",
-                "project",
-                "settings"
-            ],
-            &query
-        )
-        .0,
-        5
+    let (exit, value, _) = run(
+        &[
+            "--json",
+            "--project",
+            missing,
+            "--source",
+            "saved",
+            "project",
+            "settings",
+        ],
+        &query,
     );
+    assert_eq!(exit, 1);
+    assert_eq!(value["error"]["code"], "not_found");
     for body in [
         serde_json::json!({"selection":[],"expected_context":{}}),
         serde_json::json!({"selection":[],"source":"saved"}),

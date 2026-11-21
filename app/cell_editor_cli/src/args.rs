@@ -57,6 +57,7 @@ Commands:
   project create             GUI lifecycle JSON, or --project PATH --name NAME terminal create
   project recover-creation   Original recovery context JSON; connected or closed --project PATH
   project open               GUI lifecycle JSON, or --project PATH terminal document open
+  project compact            Compact unreferenced native document project segments
   import3d prepare           Prepare bounded glTF/GLB import (checked JSON input)
   import3d cancel [HANDLE]   Cancel an original unconsumed glTF prepared import
   function-package prepare   Prepare a bounded .cellfn import (checked JSON input)
@@ -92,6 +93,8 @@ Commands:
   operation ack ID           Explicitly release a completed receipt payload
   command prepare            Prepare a checked project command (JSON input)
   command execute            Execute a local document project --write command (JSON input)
+  command result get         Read a native document command's original outcome (JSON input)
+  command result ack         Acknowledge a native document command's complete receipt (JSON input)
   command apply [HANDLE]     Apply an opaque plan with its original context (JSON input)
   project save               Save through the selected session (JSON input)
   project save-settings      Save only project settings through the session (JSON input)
@@ -142,7 +145,7 @@ Recipe facade project/out/OIDN paths require lossless UTF-8 for machine results.
 
 Runtime commands require the optional CLI runtime feature and an explicit existing
 --instance or --session connection. Feature-off named commands return Unsupported
-before input/Provider. --project never starts a run or opens a writable session.
+before input/Provider. --project never starts a run.
 Original runtime/execution controls retain exact run/owner/object/grant/debug leases.
 Raw checked Start/TestUi may pin an exact author context when the Host declares it;
 other controls reject Checked wrappers. Named legacy run inputs remain unchanged.
@@ -255,6 +258,7 @@ pub struct CliArgs {
     pub session: Option<String>,
     pub project: Option<PathBuf>,
     pub document_project: bool,
+    pub write: bool,
     pub source: ProjectSource,
     pub command: Command,
     pub input: InputSource,
@@ -348,8 +352,11 @@ pub enum Command {
     ProjectCreate,
     ProjectRecoverCreation,
     ProjectOpen,
+    ProjectCompact,
     CommandPrepare,
     DocumentExecute,
+    DocumentResultGet,
+    DocumentResultAck,
     CommandApply { prepared: Option<String> },
     ProjectSave,
     ProjectSaveSettings,
@@ -400,10 +407,13 @@ impl Command {
             self,
             Self::ProjectCreate
                 | Self::ProjectOpen
+                | Self::ProjectCompact
                 | Self::ProjectInfo
                 | Self::AssetList
                 | Self::DocumentQuery
                 | Self::DocumentExecute
+                | Self::DocumentResultGet
+                | Self::DocumentResultAck
                 | Self::ProjectSave
         )
     }
@@ -477,6 +487,8 @@ impl Command {
                 | Self::Batch
                 | Self::CommandPrepare
                 | Self::DocumentExecute
+                | Self::DocumentResultGet
+                | Self::DocumentResultAck
                 | Self::CommandApply { .. }
                 | Self::ProjectSave
                 | Self::ProjectSaveSettings
@@ -1007,13 +1019,17 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
             ));
         }
         match command {
-            Command::DocumentExecute | Command::ProjectSave => {
+            Command::DocumentExecute
+            | Command::ProjectSave
+            | Command::ProjectCompact
+            | Command::DocumentResultAck => {
                 if !write || source == Some(ProjectSource::Saved) {
                     return Err(ParseError::invalid(
                         "document project commands require --write and the author source",
                     ));
                 }
             }
+            Command::DocumentResultGet => {}
             Command::ProjectCreate
             | Command::ProjectOpen
             | Command::ProjectInfo
@@ -1031,9 +1047,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
                 ));
             }
         }
-    } else if command == Command::DocumentExecute {
+    } else if matches!(
+        command,
+        Command::DocumentExecute
+            | Command::DocumentResultGet
+            | Command::DocumentResultAck
+            | Command::ProjectCompact
+    ) {
         return Err(ParseError::invalid(
-            "command execute requires --project PATH --write",
+            "document project command requires --project PATH",
         ));
     } else if command == Command::SessionServe {
         if project.is_none() || !write {
@@ -1090,6 +1112,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         session,
         project,
         document_project,
+        write,
         source: source.unwrap_or_default(),
         command,
         input: input.unwrap_or(InputSource::Stdin),
@@ -1177,6 +1200,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["project", "create"] => Command::ProjectCreate,
         ["project", "recover-creation"] => Command::ProjectRecoverCreation,
         ["project", "open"] => Command::ProjectOpen,
+        ["project", "compact"] => Command::ProjectCompact,
         ["import3d", "prepare"] => Command::Import3dPrepare,
         ["import3d", "cancel"] => Command::Import3dCancel { prepared: None },
         ["import3d", "cancel", prepared] => Command::Import3dCancel {
@@ -1246,6 +1270,8 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["recipe", "render"] => Command::RecipeRender,
         ["command", "prepare"] => Command::CommandPrepare,
         ["command", "execute"] => Command::DocumentExecute,
+        ["command", "result", "get"] => Command::DocumentResultGet,
+        ["command", "result", "ack"] => Command::DocumentResultAck,
         ["command", "apply"] => Command::CommandApply { prepared: None },
         ["command", "apply", prepared] => Command::CommandApply {
             prepared: Some((*prepared).to_owned()),

@@ -1,18 +1,19 @@
 //! Retain each original Core until its accepted author prefix is durable.
 use super::*;
-use cell_project::ProjectDocumentSessionState;
+use cell_project::{ProjectCommandResult, ProjectDocumentSessionState};
 
 struct PendingRecovery {
     source: ProjectSessionHandle,
     through: u64,
     queued: bool,
+    observed: VecDeque<Arc<ProjectCommandResult>>,
 }
 
 #[derive(Default)]
 pub(super) struct DocumentRecovery {
     pub(super) tasks: ProjectTaskHost<Result<u64, ProjectSessionPortError>>,
     pending: VecDeque<PendingRecovery>,
-    in_flight: Option<(ProjectSessionHandle, u64)>,
+    in_flight: Option<(ProjectSessionHandle, u64, usize)>,
 }
 
 fn confirmed(state: ProjectDocumentSessionState, through: u64) -> bool {
@@ -54,7 +55,25 @@ impl DocumentRecovery {
                 source,
                 through,
                 queued: true,
+                observed: VecDeque::new(),
             });
+        }
+    }
+
+    fn observed(&mut self, source: ProjectSessionHandle, result: ProjectCommandResult) {
+        self.retain(source.clone(), result.revision.value());
+        let entry = self
+            .pending
+            .iter_mut()
+            .find(|entry| ProjectSessionHandle::ptr_eq(&entry.source, &source))
+            .expect("retained document source");
+        if !entry
+            .observed
+            .iter()
+            .any(|queued| queued.command_id == result.command_id)
+        {
+            entry.observed.push_back(Arc::new(result));
+            entry.queued = true;
         }
     }
 
@@ -67,17 +86,24 @@ impl DocumentRecovery {
         entry.queued = false;
         let through = entry.through;
         let source = entry.source.clone();
+        let observed = entry.observed.clone();
+        let count = observed.len();
         self.pending.push_back(entry);
         let worker_source = source.clone();
         match self.tasks.dispatch(move || async move {
-            worker_source
+            let document = worker_source
                 .document_session()
-                .expect("document recovery source")
-                .flush_document_recovery()
-                .await
+                .expect("document recovery source");
+            let synced = document.flush_document_recovery().await?;
+            for receipt in observed {
+                document
+                    .acknowledge_observed_command_result((*receipt).clone())
+                    .await?;
+            }
+            Ok(synced)
         }) {
             Ok(ProjectTaskDispatch::Pending) => {
-                self.in_flight = Some((source, through));
+                self.in_flight = Some((source, through, count));
                 None
             }
             result => Some(controller_error(
@@ -95,7 +121,7 @@ impl DocumentRecovery {
 
     fn poll(&mut self, current: Option<&ProjectSessionHandle>) -> Option<ProjectControllerOutcome> {
         let completed = self.tasks.poll().and_then(|result| {
-            let (source, attempted_through) = self
+            let (source, attempted_through, completed_receipts) = self
                 .in_flight
                 .take()
                 .expect("original recovery task source");
@@ -126,6 +152,11 @@ impl DocumentRecovery {
                 Ok(state) => state,
                 Err(error) => return Some(recovery_error(&source, error)),
             };
+            entry.observed.drain(..completed_receipts);
+            if !entry.observed.is_empty() {
+                entry.queued = true;
+                return None;
+            }
             if confirmed(state, entry.through) {
                 self.pending.remove(index);
                 if std::env::var_os("CELL_SAVED_PREVIEW_TRACE").is_some() {
@@ -159,7 +190,7 @@ impl DocumentRecovery {
             if self
                 .in_flight
                 .as_ref()
-                .is_some_and(|(source, _)| ProjectSessionHandle::ptr_eq(source, &entry.source))
+                .is_some_and(|(source, _, _)| ProjectSessionHandle::ptr_eq(source, &entry.source))
             {
                 return true;
             }
@@ -167,9 +198,10 @@ impl DocumentRecovery {
                 .source
                 .document_session()
                 .expect("document recovery source");
-            if document
-                .state()
-                .is_ok_and(|state| confirmed(state, entry.through))
+            if entry.observed.is_empty()
+                && document
+                    .state()
+                    .is_ok_and(|state| confirmed(state, entry.through))
             {
                 return false;
             }
@@ -180,6 +212,24 @@ impl DocumentRecovery {
 }
 
 impl ProjectController {
+    pub(crate) fn confirm_consumed_document_result(
+        &mut self,
+        source: ProjectSessionHandle,
+        result: ProjectCommandResult,
+    ) {
+        if source.document_session().is_some()
+            && matches!(
+                result.status,
+                ProjectCommandStatus::AcceptedInSession | ProjectCommandStatus::Applied
+            )
+        {
+            self.document_recovery.observed(source, result);
+            if let Some(error) = self.document_recovery.start_next() {
+                self.browser_state_warnings.push_back(error);
+            }
+        }
+    }
+
     pub(super) fn request_document_recovery(&mut self, source: ProjectSessionHandle, through: u64) {
         if source.document_session().is_none() {
             return;
@@ -242,6 +292,7 @@ mod tests {
     struct EditedProject {
         source: ProjectSessionHandle,
         result: ProjectCommandResult,
+        ticket: cell_project::ProjectDocumentCommandTicket,
         path: PathBuf,
         asset: AssetId,
         label: UiNodeId,
@@ -299,8 +350,16 @@ mod tests {
                     dry_run: false,
                 },
             };
+            let command_id = SystemIdGenerator.generate();
+            let ticket = source
+                .document_command_result_ticket(author.baseline, command_id, &command)
+                .unwrap();
+            let plan = source
+                .prepare_document_command(author.baseline, command_id, command)
+                .await
+                .unwrap();
             let result = source
-                .execute_document_command(author.baseline, command)
+                .apply_prepared_document_command(plan)
                 .await
                 .unwrap()
                 .result;
@@ -319,11 +378,32 @@ mod tests {
             EditedProject {
                 source,
                 result,
+                ticket,
                 path,
                 asset,
                 label,
             }
         })
+    }
+
+    #[test]
+    fn confirmed_workbench_receipt_retires_only_after_durable_delivery() {
+        let temp = tempfile::tempdir().unwrap();
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+        provider
+            .register_domain_adapters(vec![Arc::new(UiProjectAdapter::new())])
+            .unwrap();
+        let edit = edited_project(&provider, temp.path().join("Receipt.cell"), "Observed");
+        let mut controller = ProjectController::new();
+        let document = edit.source.document_session().unwrap();
+        controller.confirm_consumed_document_result(edit.source.clone(), edit.result);
+        let outcomes = drain(&mut controller);
+        assert!(outcomes.iter().all(|status| status.error_code.is_none()));
+        assert_eq!(document.state().unwrap().recovery_synced, 1);
+        assert!(matches!(
+            pollster::block_on(document.query_command_result(edit.ticket)).unwrap(),
+            cell_project::ProjectDocumentCommandOutcome::Expired
+        ));
     }
 
     fn drain(controller: &mut ProjectController) -> Vec<ProjectControllerOutcome> {

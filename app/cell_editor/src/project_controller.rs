@@ -303,6 +303,7 @@ struct ProjectClipboard {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 struct CommandCompletionEffects {
     finish_rename: bool,
+    external_result_owner: bool,
     clear_clipboard_generation: Option<u64>,
     preserve_ui_snapshot: bool,
 }
@@ -311,6 +312,7 @@ impl CommandCompletionEffects {
     const fn finish_rename() -> Self {
         Self {
             finish_rename: true,
+            external_result_owner: false,
             clear_clipboard_generation: None,
             preserve_ui_snapshot: false,
         }
@@ -319,6 +321,7 @@ impl CommandCompletionEffects {
     const fn clear_clipboard(generation: u64) -> Self {
         Self {
             finish_rename: false,
+            external_result_owner: false,
             clear_clipboard_generation: Some(generation),
             preserve_ui_snapshot: false,
         }
@@ -327,6 +330,7 @@ impl CommandCompletionEffects {
     const fn preserve_ui_snapshot() -> Self {
         Self {
             finish_rename: false,
+            external_result_owner: false,
             clear_clipboard_generation: None,
             preserve_ui_snapshot: true,
         }
@@ -4728,6 +4732,13 @@ impl ProjectController {
                 label,
                 effects,
             } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if !effects.external_result_owner
+                    && let Some(source) = self.session.clone()
+                    && source.document_session().is_some()
+                {
+                    self.confirm_consumed_document_result(source, result.clone());
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 if result.diff.changes.iter().any(|change| {
                     matches!(

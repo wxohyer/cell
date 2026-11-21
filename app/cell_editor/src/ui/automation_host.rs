@@ -194,6 +194,11 @@ impl CellEditor {
                 self.apply_project_outcome(outcome);
                 changed = true;
             }
+            for (source, result) in server.take_acknowledged_document_results() {
+                self.project_controller
+                    .confirm_consumed_document_result(source, result);
+                changed = true;
+            }
             self.automation = Some(server);
             changed
         }

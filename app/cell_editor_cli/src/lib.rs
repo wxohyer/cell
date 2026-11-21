@@ -33,7 +33,7 @@ pub fn run_with_transport(
     transport: &mut impl Transport,
 ) -> CliOutcome {
     if args.document_project && !matches!(args.command, Command::Help | Command::Version) {
-        return run_local_document(&args, stdin);
+        return run_local_document(&args, stdin).outcome;
     }
     if matches!(args.command, Command::AgentObserve | Command::AgentRunCheck) {
         return agent_runtime::run(args, stdin, transport);
@@ -71,10 +71,31 @@ pub fn run_with_transport(
     }
 }
 
-pub fn run_local_document(args: &CliArgs, stdin: &mut dyn Read) -> CliOutcome {
-    match local_document::run(args, stdin) {
-        Ok(value) => CliOutcome::value(value),
-        Err(error) => CliOutcome::error(error),
+pub struct LocalDocumentExecution {
+    pub outcome: CliOutcome,
+    delivery: Option<local_document::Delivery>,
+}
+
+impl LocalDocumentExecution {
+    pub fn acknowledge_output(self) -> Result<(), BridgeError> {
+        if let Some(delivery) = self.delivery {
+            delivery.confirm()?;
+        }
+        Ok(())
+    }
+}
+
+pub fn run_local_document(args: &CliArgs, stdin: &mut dyn Read) -> LocalDocumentExecution {
+    let mut delivery = None;
+    match local_document::run(args, stdin, &mut delivery) {
+        Ok(value) => LocalDocumentExecution {
+            outcome: CliOutcome::value(value),
+            delivery,
+        },
+        Err(error) => LocalDocumentExecution {
+            outcome: CliOutcome::error(error),
+            delivery: None,
+        },
     }
 }
 

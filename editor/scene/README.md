@@ -46,6 +46,16 @@ RenderRecipe 同步提供 `cell.render_recipe.working` 根，预算为 256 KiB �
 交付结果由本轮全局验收记录分别列出，源码入口不代替运行证明。
 完整范围、默认项目与 Native 门见[资源创建与基础编辑](../../docs/development/resource-creation-basic-editing.md)。
 
+## 按文档打开的工程
+
+按文档打开的 ProjectSession 独立保存 Scene 的根与主相机／监听器元数据、按稳定身份组织的
+实体组与组件组、行为 Attachment。选中 Scene 时验证该 Scene 的层级和组件归属。模型、
+材质等资源仍以原 ID／修订引用，由 ProjectSession 解析依赖元数据；各 Scene 可共享资源正文。
+
+实体改名、启用、变换、剖切均使用原 Scene 命令与 reducer，Project 接受后回显。
+候选在内存中验证完整选中 Scene，持久化只换实际受影响的实体组或组件组。其它结构命令、
+Prefab 以及需要跨资产解析的 Shared Behavior 查询尚未接入此分页入口。
+
 ## 作者能力
 
 - 完整 Material Definition 支持薄片/实体透射与体积吸收参数；基础、高光三字段与纹理操作保留完整参数块，见[作者合同](docs/material-transmission-authoring.md)。

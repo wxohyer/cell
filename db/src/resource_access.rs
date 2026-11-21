@@ -253,16 +253,25 @@ where
 }
 
 pub fn project_scope(catalog: &ResourceCatalog) -> Result<ScopePath, PermissionError> {
-    "project"
-        .parse::<ScopePath>()?
-        .child(catalog.project_id.to_string())
+    project_scope_for(catalog.project_id)
+}
+
+pub fn project_scope_for(project: crate::ProjectId) -> Result<ScopePath, PermissionError> {
+    "project".parse::<ScopePath>()?.child(project.to_string())
 }
 
 pub fn asset_scope(
     catalog: &ResourceCatalog,
     asset: AssetId,
 ) -> Result<ScopePath, PermissionError> {
-    project_scope(catalog)?
+    asset_scope_for(catalog.project_id, asset)
+}
+
+pub fn asset_scope_for(
+    project: crate::ProjectId,
+    asset: AssetId,
+) -> Result<ScopePath, PermissionError> {
+    project_scope_for(project)?
         .child("asset")?
         .child(asset.to_string())
 }

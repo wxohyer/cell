@@ -20,6 +20,7 @@ use db::AssetId;
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
+pub(crate) mod project;
 #[cfg(test)]
 mod tests;
 mod widgets;
@@ -56,6 +57,13 @@ pub struct UiWidgetPage {
     pub first: UiNodeId,
     pub last: UiNodeId,
     pub chunks: Vec<Vec<u8>>,
+}
+
+#[derive(Clone, Copy)]
+struct WidgetPageView<'a> {
+    first: UiNodeId,
+    last: UiNodeId,
+    chunks: &'a [Vec<u8>],
 }
 
 /// The unchanged page groups and attachment need no payload reads or writes.
@@ -95,9 +103,23 @@ impl UiPagedAuthorShell {
 }
 
 impl UiWidgetPage {
+    fn view(&self) -> WidgetPageView<'_> {
+        WidgetPageView {
+            first: self.first,
+            last: self.last,
+            chunks: &self.chunks,
+        }
+    }
+
     /// Decode one grouped range independently of metadata and behavior payloads.
     pub fn widgets(&self, asset: AssetId) -> Result<Vec<UiLayoutNode>> {
-        let payload = open_chunks(asset, PageRole::Widgets, &self.chunks)?;
+        self.view().widgets(asset)
+    }
+}
+
+impl WidgetPageView<'_> {
+    fn widgets(&self, asset: AssetId) -> Result<Vec<UiLayoutNode>> {
+        let payload = open_chunks(asset, PageRole::Widgets, self.chunks)?;
         let roots = widgets::decode_group(&payload)?;
         if roots.first().map(|node| node.id) != Some(self.first)
             || roots.last().map(|node| node.id) != Some(self.last)
@@ -168,44 +190,12 @@ impl UiProjectAdapter {
         asset: AssetId,
         image: &UiPagedAuthorImage,
     ) -> Result<LayoutDocument> {
-        image.check_extent()?;
-        let shell = UiPagedAuthorShell::decode(asset, &image.shell)?;
-        let mut nodes = BTreeMap::new();
-        let mut previous = None;
-        for group in &image.widgets {
-            if previous.is_some_and(|id| id >= group.first) {
-                return Err(invalid("UI widget page ranges overlap or are unordered"));
-            }
-            for widget in group.widgets(asset)? {
-                if nodes.len() == LayoutBudget::default().max_nodes {
-                    return Err(budget("UI paged document exceeds node limit"));
-                }
-                nodes.insert(widget.id, widget);
-            }
-            previous = Some(group.last);
-        }
-        let attachment = image
-            .attachment
-            .as_ref()
-            .map(|chunks| {
-                let bytes = open_chunks(asset, PageRole::Attachment, chunks)?;
-                serde_json::from_slice::<BehaviorAttachment<UiBehaviorResource, UiBehaviorTarget>>(
-                    &bytes,
-                )
-                .map_err(invalid)
-            })
-            .transpose()?;
-        let document = LayoutDocument {
-            plot_curves: shell.plot_curves,
-            attachment,
-            public_slots: shell.public_slots,
-            schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
-            schema_id: UI_SCHEMA_ID.into(),
-            title: shell.title,
-            root: shell.root,
-            nodes,
-            stylesheet: shell.stylesheet,
-        };
+        let document = read_layout(
+            asset,
+            &image.shell,
+            image.widgets.iter().map(UiWidgetPage::view),
+            image.attachment.as_deref(),
+        )?;
         validate_layout(&document)?;
         Ok(document)
     }
@@ -219,6 +209,17 @@ impl UiProjectAdapter {
         revision: u64,
         source: &Arc<dyn ProjectDomainWorkingState>,
         page: &UiWidgetPage,
+        request: &SemanticActionRequest,
+    ) -> Result<UiPagedPropertyChange> {
+        self.prepare_widget_page_change(asset, revision, source, page.view(), request)
+    }
+
+    fn prepare_widget_page_change(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        source: &Arc<dyn ProjectDomainWorkingState>,
+        page: WidgetPageView<'_>,
         request: &SemanticActionRequest,
     ) -> Result<UiPagedPropertyChange> {
         if request.operation.as_str() != "ui.property_set"
@@ -289,27 +290,81 @@ impl UiPagedAuthorImage {
     }
 
     fn check_extent(&self) -> Result<()> {
-        if self.widgets.len() > LayoutBudget::default().max_nodes {
-            return Err(budget("too many UI widget page ranges"));
+        check_extent(
+            &self.shell,
+            self.widgets.iter().map(|group| group.chunks.as_slice()),
+            self.attachment.as_deref(),
+        )
+    }
+}
+
+fn read_layout<'a>(
+    asset: AssetId,
+    shell: &[Vec<u8>],
+    widgets: impl ExactSizeIterator<Item = WidgetPageView<'a>> + Clone,
+    attachment: Option<&[Vec<u8>]>,
+) -> Result<LayoutDocument> {
+    check_extent(shell, widgets.clone().map(|group| group.chunks), attachment)?;
+    let shell = UiPagedAuthorShell::decode(asset, shell)?;
+    let mut nodes = BTreeMap::new();
+    let mut previous = None;
+    for group in widgets {
+        if previous.is_some_and(|id| id >= group.first) {
+            return Err(invalid("UI widget page ranges overlap or are unordered"));
         }
-        let payloads = std::iter::once(&self.shell)
-            .chain(self.widgets.iter().map(|group| &group.chunks))
-            .chain(self.attachment.iter());
-        let mut bytes = 0;
-        for chunks in payloads {
-            check_chunk_count(chunks.len())?;
-            for chunk in chunks {
-                if !(HEADER_BYTES + 1..=UI_AUTHOR_PAGE_MAX_BYTES).contains(&chunk.len()) {
-                    return Err(invalid("invalid UI author page extent"));
-                }
-                bytes += chunk.len();
-                if bytes > MAX_IMAGE_BYTES {
-                    return Err(budget("UI paged document exceeds encoded byte limit"));
-                }
+        for widget in group.widgets(asset)? {
+            if nodes.len() == LayoutBudget::default().max_nodes {
+                return Err(budget("UI paged document exceeds node limit"));
+            }
+            nodes.insert(widget.id, widget);
+        }
+        previous = Some(group.last);
+    }
+    let attachment = attachment
+        .map(|chunks| {
+            let bytes = open_chunks(asset, PageRole::Attachment, chunks)?;
+            serde_json::from_slice::<BehaviorAttachment<UiBehaviorResource, UiBehaviorTarget>>(
+                &bytes,
+            )
+            .map_err(invalid)
+        })
+        .transpose()?;
+    Ok(LayoutDocument {
+        plot_curves: shell.plot_curves,
+        attachment,
+        public_slots: shell.public_slots,
+        schema_version: LAYOUT_DOCUMENT_SCHEMA_VERSION,
+        schema_id: UI_SCHEMA_ID.into(),
+        title: shell.title,
+        root: shell.root,
+        nodes,
+        stylesheet: shell.stylesheet,
+    })
+}
+
+fn check_extent<'a>(
+    shell: &'a [Vec<u8>],
+    widgets: impl ExactSizeIterator<Item = &'a [Vec<u8>]>,
+    attachment: Option<&'a [Vec<u8>]>,
+) -> Result<()> {
+    if widgets.len() > LayoutBudget::default().max_nodes {
+        return Err(budget("too many UI widget page ranges"));
+    }
+    let payloads = std::iter::once(shell).chain(widgets).chain(attachment);
+    let mut bytes = 0;
+    for chunks in payloads {
+        check_chunk_count(chunks.len())?;
+        for chunk in chunks {
+            if !(HEADER_BYTES + 1..=UI_AUTHOR_PAGE_MAX_BYTES).contains(&chunk.len()) {
+                return Err(invalid("invalid UI author page extent"));
+            }
+            bytes += chunk.len();
+            if bytes > MAX_IMAGE_BYTES {
+                return Err(budget("UI paged document exceeds encoded byte limit"));
             }
         }
-        Ok(())
     }
+    Ok(())
 }
 
 fn validate_layout(source: &LayoutDocument) -> Result<()> {

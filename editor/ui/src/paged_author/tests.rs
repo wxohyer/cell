@@ -250,6 +250,44 @@ fn continuations_keep_large_fields_and_reject_reordering() {
     assert!(image.widgets[index].widgets(owner).is_err());
 }
 
+#[test]
+fn project_domain_pages_reopen_with_the_original_author_reducer() {
+    let (adapter, owner, document, title) = fixture();
+    let bytes = adapter.encode_layout(&document).unwrap();
+    let domain: &dyn ProjectDomainAdapter = &adapter;
+    let kind = db::AssetKind::Custom("ui".into());
+    let mut pages = domain.encode_document_pages(owner, &kind, &bytes).unwrap();
+    let state = domain.open_document_pages(owner, &kind, &pages).unwrap();
+    assert_eq!(state.encode(), bytes);
+    let action = request(owner, title, "Updated through the domain adapter");
+    let result = domain
+        .prepare_document_page_edit(owner, 7, &state, &pages, &action)
+        .unwrap();
+    let (index, replacement) = result.replacement.unwrap();
+    assert_eq!(
+        (replacement.role, replacement.first, replacement.last),
+        (
+            pages.groups[index].role,
+            pages.groups[index].first,
+            pages.groups[index].last,
+        )
+    );
+    let mut missing = cell_project::ProjectDocumentPages {
+        groups: pages.groups.clone(),
+    };
+    missing.groups.last_mut().unwrap().chunks = Arc::from([]);
+    assert!(domain.open_document_pages(owner, &kind, &missing).is_err());
+    assert!(
+        domain
+            .prepare_document_page_edit(owner, 7, &state, &missing, &action)
+            .is_ok()
+    );
+    pages.groups[index] = replacement;
+    let reopened = domain.open_document_pages(owner, &kind, &pages).unwrap();
+    assert_eq!(reopened.encode(), result.candidate.encode());
+    assert_eq!(result.result.diff.changes.len(), 1);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires an explicitly selected Saved UI copy and its identities"]

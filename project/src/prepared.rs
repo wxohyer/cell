@@ -73,6 +73,7 @@ pub struct ProjectPreparedCommand {
 }
 pub(crate) enum PreparedCommandBody {
     Local(Box<PreparedProjectCommand>),
+    Document(Box<crate::ProjectDocumentPreparedCommand>),
     #[cfg(feature = "memory-first-authoring")]
     ReferenceImport(Box<crate::history::reference_import::PreparedReferenceImport>),
     Remote {
@@ -82,6 +83,18 @@ pub(crate) enum PreparedCommandBody {
     },
 }
 impl ProjectPreparedCommand {
+    pub fn document(plan: crate::ProjectDocumentPreparedCommand) -> Self {
+        Self {
+            preview: plan.preview().clone(),
+            body: PreparedCommandBody::Document(Box::new(plan)),
+        }
+    }
+    pub fn into_document(self) -> Option<crate::ProjectDocumentPreparedCommand> {
+        match self.body {
+            PreparedCommandBody::Document(plan) => Some(*plan),
+            _ => None,
+        }
+    }
     /// Keep this opaque ticket and the original session if an apply reply is lost.
     pub fn outcome_ticket(
         &self,
@@ -90,11 +103,13 @@ impl ProjectPreparedCommand {
             PreparedCommandBody::Local(plan) => Ok(plan.outcome_ticket()),
             #[cfg(feature = "memory-first-authoring")]
             PreparedCommandBody::ReferenceImport(plan) => Ok(plan.control.ticket.clone()),
-            PreparedCommandBody::Remote { .. } => Err(crate::ProjectSessionPortError::new(
-                crate::ProjectSessionErrorCode::Unsupported,
-                "prepared outcome ticket",
-                "remote provider has no local prepared outcome evidence",
-            )),
+            PreparedCommandBody::Remote { .. } | PreparedCommandBody::Document(_) => {
+                Err(crate::ProjectSessionPortError::new(
+                    crate::ProjectSessionErrorCode::Unsupported,
+                    "prepared outcome ticket",
+                    "remote provider has no local prepared outcome evidence",
+                ))
+            }
         }
     }
     pub fn preview(&self) -> &ProjectCommandPreview {
@@ -105,6 +120,7 @@ impl ProjectPreparedCommand {
     pub fn is_verified_domain_noop(&self) -> Option<bool> {
         match &self.body {
             PreparedCommandBody::Local(plan) => Some(plan.is_verified_domain_noop()),
+            PreparedCommandBody::Document(plan) => Some(plan.is_verified_domain_noop()),
             #[cfg(feature = "memory-first-authoring")]
             PreparedCommandBody::ReferenceImport(_) => Some(false),
             PreparedCommandBody::Remote { .. } => None,
@@ -118,6 +134,7 @@ impl ProjectPreparedCommand {
     ) -> Result<&[AuthorizationRequirement], crate::ProjectSessionPortError> {
         match &self.body {
             PreparedCommandBody::Local(plan) => Ok(plan.authorization_requirements()),
+            PreparedCommandBody::Document(plan) => Ok(plan.authorization_requirements()),
             #[cfg(feature = "memory-first-authoring")]
             PreparedCommandBody::ReferenceImport(plan) => {
                 Ok(plan.plan.authorization_requirements())

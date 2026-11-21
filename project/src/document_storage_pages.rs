@@ -144,7 +144,7 @@ impl DocumentDirectoryPage {
         }
     }
 
-    pub(super) fn bounds(&self) -> Option<(AssetId, AssetId)> {
+    pub(crate) fn bounds(&self) -> Option<(AssetId, AssetId)> {
         match self {
             Self::Leaf(entries) => Some((entries.first()?.asset, entries.last()?.asset)),
             Self::Branch { children, .. } => Some((children.first()?.first, children.last()?.last)),
@@ -225,7 +225,7 @@ impl DocumentRootPage {
     }
 }
 
-pub(super) fn page_buffer(project: ProjectId, role: u8, payload_bytes: usize) -> Vec<u8> {
+pub(crate) fn page_buffer(project: ProjectId, role: u8, payload_bytes: usize) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(HEADER_BYTES + payload_bytes);
     bytes.extend(PAGE_MAGIC);
     bytes.extend([PAGE_VERSION, role]);
@@ -233,7 +233,7 @@ pub(super) fn page_buffer(project: ProjectId, role: u8, payload_bytes: usize) ->
     bytes
 }
 
-pub(super) fn page_payload(project: ProjectId, role: u8, mut bytes: &[u8]) -> Result<&[u8]> {
+pub(crate) fn page_payload(project: ProjectId, role: u8, mut bytes: &[u8]) -> Result<&[u8]> {
     if !(HEADER_BYTES..=DOCUMENT_PAGE_MAX_BYTES as usize).contains(&bytes.len()) {
         return Err(damaged("document storage page size"));
     }
@@ -248,20 +248,20 @@ pub(super) fn page_payload(project: ProjectId, role: u8, mut bytes: &[u8]) -> Re
     Ok(bytes)
 }
 
-pub(super) fn validate_page_ref(record: DocumentStorageRecordRef) -> Result<()> {
+pub(crate) fn validate_page_ref(record: DocumentStorageRecordRef) -> Result<()> {
     record
         .validate(DOCUMENT_PAGE_MAX_BYTES)
         .map_err(|error| damaged(error.to_string()))
 }
 
-pub(super) fn push_record(bytes: &mut Vec<u8>, record: DocumentStorageRecordRef) {
+pub(crate) fn push_record(bytes: &mut Vec<u8>, record: DocumentStorageRecordRef) {
     bytes.extend(record.segment.as_bytes());
     bytes.extend(record.offset.to_le_bytes());
     bytes.extend(record.length.to_le_bytes());
     bytes.extend(record.digest.as_bytes());
 }
 
-pub(super) fn read_record(bytes: &mut &[u8]) -> Result<DocumentStorageRecordRef> {
+pub(crate) fn read_record(bytes: &mut &[u8]) -> Result<DocumentStorageRecordRef> {
     Ok(DocumentStorageRecordRef {
         segment: BlobId::from_bytes(read_field(bytes)?),
         offset: u64::from_le_bytes(read_field(bytes)?),
@@ -274,7 +274,7 @@ fn read_asset(bytes: &mut &[u8]) -> Result<AssetId> {
     AssetId::from_bytes(read_field(bytes)?).map_err(|_| damaged("invalid directory asset ID"))
 }
 
-pub(super) fn read_field<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N]> {
+pub(crate) fn read_field<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N]> {
     let (field, remainder) = bytes
         .split_first_chunk::<N>()
         .ok_or_else(|| damaged("truncated document storage page"))?;

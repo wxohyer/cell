@@ -18,8 +18,8 @@ pub(super) fn author_build_passes() -> u64 {
     AUTHOR_BUILD_PASSES.with(std::cell::Cell::get)
 }
 
-/// 完整Adapter opener的唯一输入专线。只能从原始bytes实际decode+Widget检查
-/// 构造，独占Doc/refs且保留raw借用；不接受替换Doc、无Clone/可变或Serde入口。
+/// 完整 Adapter opener 独占经过当前注册表检查的文档和引用，保留原字节借用。
+/// 分页入口用同一次解析生成规范字节，之后执行同一套 Widget 校验。
 pub(crate) struct FullyValidatedOpening<'raw> {
     owner: AssetId,
     raw: &'raw [u8],
@@ -36,6 +36,18 @@ impl<'raw> FullyValidatedOpening<'raw> {
     ) -> Result<Self, ProjectCommandError> {
         let budget = LayoutBudget::default();
         let document = LayoutDocument::decode_fields(raw, budget).map_err(adapter_error)?;
+        Self::validate_document(adapter, owner, raw, document, budget)
+    }
+
+    /// The paged opener reconstructs the same typed schema and creates the raw
+    /// canonical bytes in the same job. Both entry points use these rules.
+    pub(super) fn validate_document(
+        adapter: &UiProjectAdapter,
+        owner: AssetId,
+        raw: &'raw [u8],
+        document: LayoutDocument,
+        budget: LayoutBudget,
+    ) -> Result<Self, ProjectCommandError> {
         let (references, rules) = with_document_registry(&document, |registry, local| {
             validate_current_document(&document, registry, budget, local)?;
             let references = super::resource_relations::references(&document);

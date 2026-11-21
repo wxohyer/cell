@@ -2,7 +2,9 @@
 
 ## 文档分区存储的实施进度
 
-阶段二的 `document_storage` 提供不可变段、按文档 ID 点查的目录页和局部替换。当前作者与精确 Saved 分别选根。在单写者保护下先写冻结段，再原子发布 HEAD；一个检查点后的日志尾最多 64 帧。已提交尾部断链拒绝恢复。定向测试覆盖桌面存储重新挂载、同一发布计划的结果确认、旁支缺失和局部修改保留旧根。此代码仍在接入 ProjectSession；现行桌面程序沿用下述 Saved 预览和完整恢复。门槛与实测分别见[实施计划](../docs/architecture/document-scoped-project-storage.md)和[旧版首编基线](../docs/evidence/document-storage-baseline/README.md)。
+阶段二的 `document_storage` 提供不可变段、按文档 ID 点查的目录页和局部替换。当前作者与精确 Saved 分别选根。在单写者保护下先写冻结段，再原子发布 HEAD；一个检查点后的日志尾最多 64 帧。已提交尾部断链拒绝恢复。定向测试覆盖桌面存储重新挂载、同一发布计划的结果确认、旁支缺失和局部修改保留旧根。
+
+文档格式由 ProjectLifecycleCommands 创建，ProjectStoreProvider 按明确的格式入口打开。打开会话从同一 HEAD 验证检查点和有界日志尾，按项目权限取得元数据。打开文档时再点查资产、精确 Saved 及必要权限；领域 Adapter 解释该文档自己的页组。准备与应用命令绑定会话、项目代、文档修订和目标权限。桌面阶段二入口为 `--document-project` 搭配正常的文件选择器。门槛与实测分别见[实施计划](../docs/architecture/document-scoped-project-storage.md)和[旧版首编基线](../docs/evidence/document-storage-baseline/README.md)。
 
 ## 桌面首次打开的 Saved 视图
 

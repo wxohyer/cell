@@ -1,6 +1,6 @@
 use cell_id::NamespacedIdGenerator;
 use cell_permission::{
-    Effect, PolicyId, PolicyRule, PrincipalContext, PrincipalId, ScopePath, SubjectSelector,
+    Effect, PolicyId, PolicyRule, PrincipalContext, PrincipalId, SubjectSelector,
 };
 use db::{ProjectId, ResourceCatalog};
 
@@ -33,13 +33,20 @@ pub(crate) fn bootstrap_local_permissions(
     principal: &PrincipalContext,
     host: &str,
 ) -> Result<(), cell_permission::PermissionError> {
-    let generator = NamespacedIdGenerator::new(catalog.project_id.into_raw());
-    let scope = "project"
-        .parse::<ScopePath>()?
-        .child(catalog.project_id.to_string())?;
+    bootstrap_local_policy(catalog.project_id, &mut catalog.policies, principal, host)
+}
+
+pub(crate) fn bootstrap_local_policy(
+    project: ProjectId,
+    policies: &mut cell_permission::PolicySet,
+    principal: &PrincipalContext,
+    host: &str,
+) -> Result<(), cell_permission::PermissionError> {
+    let generator = NamespacedIdGenerator::new(project.into_raw());
+    let scope = db::project_scope_for(project)?;
     for capability in LOCAL_RESOURCE_CAPABILITIES {
         let capability_id = capability.parse()?;
-        if catalog.policies.rules().any(|rule| {
+        if policies.rules().any(|rule| {
             rule.subject == SubjectSelector::Principal(principal.principal())
                 && rule.capability == capability_id
                 && rule.scope == scope
@@ -47,7 +54,7 @@ pub(crate) fn bootstrap_local_permissions(
         }) {
             continue;
         }
-        catalog.policies.insert(PolicyRule::new(
+        policies.insert(PolicyRule::new(
             generator.derive::<PolicyId>(format!("{host}-local-owner:{capability}")),
             SubjectSelector::Principal(principal.principal()),
             capability_id,

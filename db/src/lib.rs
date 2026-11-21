@@ -30,7 +30,7 @@ pub use resource::{
 };
 pub use resource_access::{
     AuthorizedResourceRepository, ResourceAccessError, ResourceCapability, asset_scope,
-    project_scope,
+    asset_scope_for, project_scope, project_scope_for,
 };
 pub use resource_error::ResourceError;
 pub use resource_id::{

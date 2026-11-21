@@ -102,6 +102,9 @@ pub(crate) struct DocumentPublication {
 }
 
 impl DocumentPublication {
+    pub(crate) fn target(&self) -> &DocumentStorageHead {
+        &self.target
+    }
     pub(crate) fn prepare(
         original: &DocumentStorageHead,
         source: BlobId,

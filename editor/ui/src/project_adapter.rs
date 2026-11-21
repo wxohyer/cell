@@ -248,6 +248,44 @@ impl UiProjectAdapter {
 }
 
 impl ProjectDomainAdapter for UiProjectAdapter {
+    fn encode_document_pages(
+        &self,
+        asset: AssetId,
+        kind: &AssetKind,
+        bytes: &[u8],
+    ) -> Result<cell_project::ProjectDocumentPages, ProjectCommandError> {
+        crate::paged_author::project::encode(self, asset, kind, bytes)
+    }
+
+    fn open_document_pages(
+        &self,
+        asset: AssetId,
+        kind: &AssetKind,
+        pages: &cell_project::ProjectDocumentPages,
+    ) -> Result<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>, ProjectCommandError> {
+        let document = crate::paged_author::project::decode_layout(asset, kind, pages)?;
+        let budget = crate::layout_document::LayoutBudget::default();
+        let raw = crate::author_codec::encode_document(&document, budget.max_bytes)
+            .map_err(adapter_error)?;
+        let input = FullyValidatedOpening::validate_document(self, asset, &raw, document, budget)?;
+        crate::owning_working::UiOwningWorking::open_completed(
+            input,
+            self.environment.clone(),
+            self.seed_open.clone(),
+        )
+    }
+
+    fn prepare_document_page_edit(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        source: &std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>,
+        pages: &cell_project::ProjectDocumentPages,
+        request: &SemanticActionRequest,
+    ) -> Result<cell_project::ProjectDocumentPageEdit, ProjectCommandError> {
+        crate::paged_author::project::prepare_edit(self, asset, revision, source, pages, request)
+    }
+
     fn prepare_environment(
         &self,
         budget: &mut dyn cell_project::ProjectDomainPreparationBudget,

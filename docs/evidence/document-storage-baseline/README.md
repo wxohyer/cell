@@ -53,6 +53,13 @@ Main.eui 和另一份未打开的文档。整段读取即使从 Main.eui 页开�
 部分也会单独计入。无归属区间、无当前正文读数、读取无关正文或首帧/首编超过 2 秒
 都会令该轮失败。计量范围是 Native Storage Port 请求的文件正文，不含 OS 块预读。
 
+阶段二使用[独立 UI 夹具创建器](../../../editor/ui/examples/document_first_edit_fixture.rs)
+把只读导出的 Saved UI 交给正式项目创建入口，并加入第二份 UI。实测夹具为
+`/Volumes/App/codex/cell-document-storage-stage2/ui/PickFixture.cell`。初始 5 个文件
+共 894,024 逻辑字节、909,312 分配字节，3 个不可变段有 29 个可独立归属的区间。
+此入口冻结第一笔编辑的内容与身份。阶段四的 8 MiB 验收另用冻结配方从空工程重建，
+执行编辑、保存、恢复及整理后再统计全部文件和目录。
+
 ## 读取诊断和缺测项
 
 B4 独立桌面副本的 LLDB 分段从 Provider 恢复到 Main.eui 交接共 17.576 s，其中 checkpoint 9.568 s，保存证明及首帧 WAL 准备 5.891 s，两帧 WAL 验证 1.005 s。含调试停顿，另以启动路径打开。`compare/edit-gate-profile/phases.log` SHA-256 为 `26ae83975cf12fa8983eceecbf139fc2d056fc41a0db8edc2dcdd316e79fa57a`。

@@ -101,6 +101,11 @@ impl ProjectSessionPortError {
 
 /// Read-only project session queries.
 pub trait ProjectSessionQueryPort {
+    /// The document-addressed backend exposes its exact selected-document port
+    /// when the host implements the corresponding workspace integration.
+    fn document_session(&self) -> Option<&dyn crate::ProjectDocumentSessionPort> {
+        None
+    }
     /// Native-only QA seam. Default providers expose neither a lock nor data.
     #[cfg(all(feature = "resource-mutex-test-support", not(target_arch = "wasm32")))]
     fn hold_resource_mutex_for_test(

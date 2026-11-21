@@ -37,7 +37,14 @@ pub use saved_document_root_reader::{
     ProjectExactSavedSource, ProjectFullSavedReadRequest, ProjectFullSavedReader,
     ProjectSavedDocumentReadLimits, ProjectSavedDocumentReadUsage,
 };
+mod document_session;
 mod domain;
+pub use document_session::{
+    ProjectDocumentBaseline, ProjectDocumentCommandReceipt, ProjectDocumentInitialState,
+    ProjectDocumentPageEdit, ProjectDocumentPageGroup, ProjectDocumentPages,
+    ProjectDocumentPreparedCommand, ProjectDocumentProjectHandle, ProjectDocumentSessionPort,
+    ProjectDocumentSessionState, ProjectDocumentSnapshot,
+};
 mod domain_preparation;
 #[cfg(feature = "memory-first-authoring")]
 pub use document_root_reader::{

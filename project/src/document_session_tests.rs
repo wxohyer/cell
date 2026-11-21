@@ -1,0 +1,492 @@
+use super::*;
+use crate::{
+    DesktopProjectStoreProvider, ProjectCommandStatus, ProjectCreateRequest,
+    ProjectDomainApplyResult, ProjectDomainOperation, ProjectDomainSchema,
+    ProjectLifecycleCommands, ProjectLocator, ProjectSessionErrorCode, ProjectStoreProvider,
+    document_storage::{
+        DocumentDirectorySource, DocumentStorageReadBudget, DocumentStorageReader,
+        control::read_selected_head, segment_path,
+    },
+};
+use cell_semantics::{
+    ActionRisk, SemanticActionDescriptor, SemanticActionRequest, SemanticChange, SemanticDiff,
+    SemanticName, SemanticRef, SemanticValue,
+};
+use cell_storage::OperationContext;
+use db::{AssetImport, AssetKind, AssetPath};
+use std::io::{Seek, Write};
+
+struct Adapter;
+struct Working(Vec<u8>);
+
+impl ProjectDomainWorkingState for Working {
+    fn schema(&self) -> &str {
+        "test.paged"
+    }
+    fn encoded_size_upper_bound(&self) -> usize {
+        self.0.len()
+    }
+    fn prepare_action(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainDeltaResult>> {
+        if request.expected_revision != Some(revision) || request.target != target(asset) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidTarget,
+                "test source",
+            ));
+        }
+        let diff = |before, after| SemanticDiff {
+            changes: vec![SemanticChange::PropertyChanged {
+                target: target(asset),
+                property: "test.value".parse().unwrap(),
+                before: Some(SemanticValue::Text(before)),
+                after: Some(SemanticValue::Text(after)),
+            }],
+        };
+        let before = String::from_utf8(self.0.clone()).unwrap();
+        Ok(Some(ProjectDomainDeltaResult {
+            delta: serde_json::Value::String("after".into()),
+            diff: diff(before.clone(), "after".into()),
+            reverse_diff: diff("after".into(), before),
+        }))
+    }
+    fn transition(
+        &self,
+        delta: &serde_json::Value,
+        _: bool,
+    ) -> Result<Arc<dyn ProjectDomainWorkingState>> {
+        Ok(Arc::new(Working(
+            delta.as_str().unwrap().as_bytes().to_vec(),
+        )))
+    }
+    fn encode(&self) -> Vec<u8> {
+        self.0.clone()
+    }
+    fn referenced_assets(&self) -> &[crate::ProjectDomainAssetReference] {
+        &[]
+    }
+}
+
+impl ProjectDomainAdapter for Adapter {
+    fn domain(&self) -> SemanticName {
+        "test.paged".parse().unwrap()
+    }
+    fn supports(&self, kind: &AssetKind) -> bool {
+        *kind == AssetKind::Document
+    }
+    fn create_document(&self, _: AssetId) -> Result<Vec<u8>> {
+        Ok(b"initial".to_vec())
+    }
+    fn apply_action(
+        &self,
+        _: AssetId,
+        _: &[u8],
+        _: u64,
+        _: &SemanticActionRequest,
+    ) -> Result<ProjectDomainApplyResult> {
+        Err(unsupported("test adapter requires page action"))
+    }
+    fn validate_document(&self, bytes: &[u8]) -> Result<()> {
+        std::str::from_utf8(bytes).map(|_| ()).map_err(|error| {
+            ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+        })
+    }
+    fn operation_schema(&self) -> Result<ProjectDomainSchema> {
+        Ok(ProjectDomainSchema {
+            schema_version: cell_semantics::SEMANTIC_SCHEMA_VERSION,
+            domain: self.domain(),
+            operations: vec![ProjectDomainOperation {
+                target_kinds: ["test.document".parse().unwrap()].into_iter().collect(),
+                action: SemanticActionDescriptor {
+                    operation: "test.edit".parse().unwrap(),
+                    label: "Edit".into(),
+                    description: None,
+                    parameters: Vec::new(),
+                    permission: None,
+                    risk: ActionRisk::Reversible,
+                    reversible: true,
+                },
+            }],
+        })
+    }
+    fn encode_document_pages(
+        &self,
+        _: AssetId,
+        _: &AssetKind,
+        bytes: &[u8],
+    ) -> Result<ProjectDocumentPages> {
+        self.validate_document(bytes)?;
+        Ok(ProjectDocumentPages {
+            groups: vec![group(bytes.to_vec())],
+        })
+    }
+    fn open_document_pages(
+        &self,
+        _: AssetId,
+        _: &AssetKind,
+        pages: &ProjectDocumentPages,
+    ) -> Result<Arc<dyn ProjectDomainWorkingState>> {
+        let bytes = pages.groups[0].chunks[0].clone();
+        self.validate_document(&bytes)?;
+        Ok(Arc::new(Working(bytes)))
+    }
+    fn prepare_document_page_edit(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        source: &Arc<dyn ProjectDomainWorkingState>,
+        _: &ProjectDocumentPages,
+        request: &SemanticActionRequest,
+    ) -> Result<ProjectDocumentPageEdit> {
+        let result = source.prepare_action(asset, revision, request)?.unwrap();
+        let candidate = source.transition(&result.delta, false)?;
+        let replacement = Some((0, group(candidate.encode())));
+        Ok(ProjectDocumentPageEdit {
+            candidate,
+            result,
+            replacement,
+        })
+    }
+}
+
+fn group(bytes: Vec<u8>) -> ProjectDocumentPageGroup {
+    ProjectDocumentPageGroup {
+        role: 1,
+        first: [0; 16],
+        last: [0; 16],
+        chunks: vec![bytes].into(),
+    }
+}
+
+fn target(asset: AssetId) -> SemanticRef {
+    SemanticRef::persistent("test.document".parse().unwrap(), asset.into_raw())
+}
+
+#[test]
+fn selected_document_accept_recover_save_and_reopen() {
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("Document.cell");
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+        provider
+            .register_domain_adapters(vec![Arc::new(Adapter)])
+            .unwrap();
+        let main: AssetId = SystemIdGenerator.generate();
+        let unrelated: AssetId = SystemIdGenerator.generate();
+        let request = ProjectCreateRequest {
+            name: "Document".into(),
+            locator: Some(ProjectLocator::DesktopPath(path.clone())),
+        };
+        let initial = || ProjectDocumentInitialState {
+            main: Some(main),
+            assets: [("Main", main), ("Other", unrelated)]
+                .into_iter()
+                .map(|(name, id)| AssetImport {
+                    id,
+                    kind: AssetKind::Document,
+                    path: AssetPath::new(format!("{name}.test")).unwrap(),
+                    display_name: name.into(),
+                    tags: Default::default(),
+                    message: "initial content".into(),
+                    bytes: b"before".to_vec(),
+                })
+                .collect(),
+        };
+        let lifecycle = ProjectLifecycleCommands::trusted_local(&provider);
+        let locator = ProjectLocator::DesktopPath(path.clone());
+        assert!(matches!(
+            provider.open_document_project(locator.clone(), ProjectAccessMode::Writable).await,
+            Err(error) if error.code() == ProjectStoreErrorCode::NotFound
+        ));
+        assert!(!path.exists());
+        let session = lifecycle
+            .create_document_project(request.clone(), initial())
+            .await
+            .unwrap();
+        assert!(matches!(
+            lifecycle.create_document_project(request, initial()).await,
+            Err(error) if error.code() == ProjectStoreErrorCode::AlreadyExists
+        ));
+        assert!(matches!(
+            provider.open_document_project(locator.clone(), ProjectAccessMode::Writable).await,
+            Err(error) if error.code() == ProjectStoreErrorCode::LeaseBusy
+        ));
+
+        // Damage a separate document's payload in the disposable fixture. The
+        // selected document's read/write gate must remain independent of that body.
+        let storage = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
+        let context = OperationContext::default();
+        let (head, _) = read_selected_head(&storage, &context).await.unwrap();
+        let reader = DocumentStorageReader::new(&storage, head.project, &context);
+        let entry = reader
+            .lookup(
+                DocumentDirectorySource::Saved(head.saved_directory),
+                unrelated,
+                &mut DocumentStorageReadBudget::new(32 << 10, 8),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let segment = segment_path(entry.root.segment).unwrap();
+        let mut corrupted = std::fs::OpenOptions::new()
+            .write(true)
+            .open(path.join(segment.path()))
+            .unwrap();
+        corrupted.seek(std::io::SeekFrom::Start(0)).unwrap();
+        corrupted.write_all(b"x").unwrap();
+        drop(corrupted);
+
+        let saved_preview = session.open_saved_document(main).await.unwrap();
+        session
+            .recheck_saved_document(saved_preview.baseline)
+            .await
+            .unwrap();
+        assert!(
+            session
+                .authorize_document_edit(saved_preview.baseline)
+                .is_err()
+        );
+        let initial = session.open_document(main).await.unwrap();
+        assert!(Arc::ptr_eq(&initial.working, &saved_preview.working));
+        assert_eq!(initial.working.encode(), b"before");
+        let initial_saved_revision = initial.asset.current_revision;
+        let command_id = SystemIdGenerator.generate();
+        let command = ProjectCommand::ApplySemanticAction {
+            asset: main,
+            request: SemanticActionRequest {
+                request_id: SystemIdGenerator.generate(),
+                target: target(main),
+                operation: "test.edit".parse().unwrap(),
+                arguments: Default::default(),
+                expected_revision: Some(initial.baseline.document_revision()),
+                dry_run: false,
+            },
+        };
+        let plan = session
+            .prepare_document_command(initial.baseline, command_id, command.clone())
+            .await
+            .unwrap();
+        assert_eq!(plan.preview().affected_assets, vec![main]);
+        assert!(
+            plan.authorization_requirements()
+                .iter()
+                .any(|requirement| requirement.capability.as_str() == "project.domain.edit")
+        );
+        assert_eq!(
+            session
+                .current_open_document(main)
+                .unwrap()
+                .working
+                .encode(),
+            b"before"
+        );
+        let accepted = session.apply_prepared_document_command(plan).await.unwrap();
+        assert_eq!(
+            accepted.result.status,
+            ProjectCommandStatus::AcceptedInSession
+        );
+        assert_eq!(
+            session
+                .current_open_document(main)
+                .unwrap()
+                .working
+                .encode(),
+            b"after"
+        );
+        assert_eq!(
+            (
+                session.state().unwrap().author,
+                session.state().unwrap().recovery_synced
+            ),
+            (1, 0)
+        );
+
+        let before_sync = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        assert_eq!(
+            before_sync
+                .open_document(main)
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            b"before"
+        );
+        assert_eq!(session.flush_document_recovery().await.unwrap(), 1);
+        assert!(session.state().unwrap().dirty);
+        drop(before_sync);
+        drop(session);
+
+        let reopened = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let recovered = reopened.open_document(main).await.unwrap();
+        assert_eq!(recovered.working.encode(), b"after");
+        assert_eq!(recovered.asset.current_revision, initial_saved_revision);
+        assert!(recovered.dirty);
+        let stale = reopened
+            .prepare_document_command(accepted.baseline, command_id, command)
+            .await;
+        assert!(
+            matches!(stale, Err(error) if error.code() == ProjectSessionErrorCode::RevisionConflict)
+        );
+        let saved_preview = reopened.open_saved_document(main).await.unwrap();
+        assert_eq!(saved_preview.working.encode(), b"before");
+        let saved = reopened
+            .save_document_project(recovered.baseline, SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        assert_eq!(saved.result.status, ProjectCommandStatus::Applied);
+        assert!(!reopened.state().unwrap().dirty);
+        assert_eq!(reopened.state().unwrap().saved_through, 2);
+        assert_ne!(
+            reopened
+                .current_open_document(main)
+                .unwrap()
+                .asset
+                .current_revision,
+            initial_saved_revision
+        );
+        drop(reopened);
+
+        let final_read = provider
+            .open_document_project(locator, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        assert_eq!(
+            final_read
+                .open_saved_document(main)
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            b"after"
+        );
+        assert!(final_read.open_document(unrelated).await.is_err());
+    });
+}
+
+#[test]
+fn save_all_rejects_unsaved_changes_in_a_distinct_document_after_switch_and_reopen() {
+    use cell_permission::{Effect, PolicyRule, SubjectSelector};
+
+    pollster::block_on(async {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("Distinct.cell");
+        let provider =
+            DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("state"));
+        let adapter: Arc<dyn ProjectDomainAdapter> = Arc::new(Adapter);
+        provider
+            .register_domain_adapters(vec![Arc::clone(&adapter)])
+            .unwrap();
+
+        let project: ProjectId = SystemIdGenerator.generate();
+        let a: AssetId = SystemIdGenerator.generate();
+        let b: AssetId = SystemIdGenerator.generate();
+        let mut manifest = ProjectManifest::new(project, "Distinct");
+        manifest.set_entrypoint("main", a);
+        let staging = ProjectWorkspace::stage(&path, manifest.clone()).unwrap();
+        manifest.format = db::DOCUMENT_STORAGE_FORMAT.into();
+        manifest.format_version = db::DOCUMENT_STORAGE_VERSION;
+        let principal = crate::host::local_principal(project, "desktop");
+        let mut policies = PolicySet::new();
+        crate::host::bootstrap_local_policy(project, &mut policies, &principal, "desktop").unwrap();
+        policies
+            .insert(PolicyRule::new(
+                SystemIdGenerator.generate(),
+                SubjectSelector::Principal(principal.principal()),
+                "project.domain.commit".parse().unwrap(),
+                db::asset_scope_for(project, b).unwrap(),
+                Effect::Deny,
+            ))
+            .unwrap();
+        let initial = ProjectDocumentInitialState {
+            main: Some(a),
+            assets: [("A", a), ("B", b)]
+                .into_iter()
+                .map(|(name, id)| AssetImport {
+                    id,
+                    kind: AssetKind::Document,
+                    path: AssetPath::new(format!("{name}.test")).unwrap(),
+                    display_name: name.into(),
+                    tags: Default::default(),
+                    message: String::new(),
+                    bytes: b"before".to_vec(),
+                })
+                .collect(),
+        };
+        let storage = mount(staging.layout().root(), ProjectAccessMode::Writable).unwrap();
+        let publisher = ProjectPublisher::new(storage);
+        runtime::initialize(&publisher, manifest, initial, &[adapter], policies)
+            .await
+            .unwrap();
+        drop(publisher);
+        staging.publish().unwrap();
+
+        let locator = ProjectLocator::DesktopPath(path);
+        let session = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        for asset in [b, a] {
+            let opened = session.open_document(asset).await.unwrap();
+            let receipt = session
+                .execute_document_command(
+                    opened.baseline,
+                    ProjectCommand::ApplySemanticAction {
+                        asset,
+                        request: SemanticActionRequest {
+                            request_id: SystemIdGenerator.generate(),
+                            target: target(asset),
+                            operation: "test.edit".parse().unwrap(),
+                            arguments: Default::default(),
+                            expected_revision: Some(opened.baseline.document_revision()),
+                            dry_run: false,
+                        },
+                    },
+                )
+                .await
+                .unwrap();
+            session.flush_document_recovery().await.unwrap();
+            let result = session
+                .save_document_project(receipt.baseline, SystemIdGenerator.generate())
+                .await;
+            let expected = if asset == b {
+                ProjectSessionErrorCode::PermissionDenied
+            } else {
+                ProjectSessionErrorCode::Unsupported
+            };
+            assert!(matches!(result, Err(error) if error.code() == expected));
+            assert_eq!(session.state().unwrap().saved_through, 0);
+        }
+        drop(session);
+
+        let reopened = provider
+            .open_document_project(locator, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let a_author = reopened.open_document(a).await.unwrap();
+        assert_eq!(a_author.working.encode(), b"after");
+        assert_eq!(reopened.state().unwrap().recovery_synced, 2);
+        let result = reopened
+            .save_document_project(a_author.baseline, SystemIdGenerator.generate())
+            .await;
+        assert!(
+            matches!(result, Err(error) if error.code() == ProjectSessionErrorCode::Unsupported)
+        );
+        assert_eq!(reopened.state().unwrap().saved_through, 0);
+        assert!(reopened.state().unwrap().dirty);
+        let b_saved = reopened.open_saved_document(b).await.unwrap();
+        assert_eq!(b_saved.working.encode(), b"before");
+        assert_eq!(
+            reopened.open_document(b).await.unwrap().working.encode(),
+            b"after"
+        );
+    });
+}

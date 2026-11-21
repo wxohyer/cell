@@ -601,6 +601,49 @@ pub fn derive_domain_local_identity<T: cell_id::TypedCellId>(
 }
 
 pub trait ProjectDomainAdapter: Send + Sync {
+    fn document_operation_schema(&self) -> Result<crate::ProjectDomainSchema, ProjectCommandError> {
+        self.operation_schema()
+    }
+
+    /// Prepare bounded, independently addressable domain payload groups for
+    /// the document-addressed store. The caller owns all physical references.
+    fn encode_document_pages(
+        &self,
+        _asset: AssetId,
+        _kind: &AssetKind,
+        _bytes: &[u8],
+    ) -> Result<crate::ProjectDocumentPages, ProjectCommandError> {
+        Err(crate::document_session::unsupported(
+            "domain has no paged author codec",
+        ))
+    }
+
+    /// Verify and open the selected document under the current domain rules.
+    fn open_document_pages(
+        &self,
+        _asset: AssetId,
+        _kind: &AssetKind,
+        _pages: &crate::ProjectDocumentPages,
+    ) -> Result<std::sync::Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+        Err(crate::document_session::unsupported(
+            "domain has no paged author opener",
+        ))
+    }
+
+    /// Prepare a typed author candidate and the replacement of a single existing
+    /// group. None is reserved for a verified domain no-op.
+    fn prepare_document_page_edit(
+        &self,
+        _asset: AssetId,
+        _revision: u64,
+        _source: &std::sync::Arc<dyn ProjectDomainWorkingState>,
+        _pages: &crate::ProjectDocumentPages,
+        _request: &SemanticActionRequest,
+    ) -> Result<crate::ProjectDocumentPageEdit, ProjectCommandError> {
+        Err(crate::document_session::unsupported(
+            "domain has no paged edit producer",
+        ))
+    }
     /// 正式领域入口前，在调用方原作业预算内准备共享只读环境。
     /// 默认无准备；实现不得另建 Session、预算池或把未付款缓存发布为已准备。
     fn prepare_environment(

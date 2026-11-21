@@ -9301,7 +9301,7 @@
     },
     {
       "owner": "project/src/domain_query.rs",
-      "function": "current_page",
+      "function": "render_working_page",
       "serde_call": "serde_json::from_str",
       "count": 1,
       "review": "Rejects over-1024-byte cursors before decoding the current in-memory root query binding and offset. The method verifies the binding for the actual source and scope.",
@@ -9401,7 +9401,7 @@
     },
     {
       "owner": "editor/ui/src/paged_author.rs",
-      "function": "decode_paged_author",
+      "function": "read_layout",
       "serde_call": "serde_json::from_slice",
       "count": 1,
       "review": "Decode the optional typed behavior attachment after chunk checks and validate the reassembled UI.",
@@ -9428,6 +9428,44 @@
       "families": [
         "cell.ui"
       ]
+    },
+    {
+      "owner": "project/src/document_session_runtime.rs",
+      "function": "prepare",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Bind the reviewed Project Command to the publication by hashing its serialized request.",
+      "families": [
+        "cell-document-project"
+      ]
+    },
+    {
+      "owner": "project/src/document_session_pages.rs",
+      "function": "encode_metadata",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Typed manifest/policies and asset metadata in distinct role- and owner-bound CDP2 metadata pages.",
+      "families": [
+        "cell-document-project"
+      ]
+    },
+    {
+      "owner": "project/src/document_session_pages.rs",
+      "function": "decode_metadata",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Decode metadata after validating bounded record ranges and project, role and optional asset binding.",
+      "families": [
+        "cell-document-project"
+      ]
+    },
+    {
+      "owner": "project/src/domain_query.rs",
+      "function": "query_selected_document",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Hash the selected-document cursor binding including project, session, revision, source, read-only state, filter, projection and schema.",
+      "families": []
     }
   ]
 }

@@ -182,6 +182,29 @@ impl ProjectStoreError {
 }
 
 pub trait ProjectStoreProvider {
+    fn create_document_project(
+        &self,
+        _request: ProjectCreateRequest,
+        _initial: crate::ProjectDocumentInitialState,
+    ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "create document project",
+            })
+        })
+    }
+
+    fn open_document_project(
+        &self,
+        _locator: ProjectLocator,
+        _access_mode: ProjectAccessMode,
+    ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "open document project",
+            })
+        })
+    }
     /// Reconcile only the original creation candidate. The request is a
     /// locator hint; the provider must reacquire authority and verify it.
     fn recover_project_creation(
@@ -463,7 +486,7 @@ impl ProjectStoreProvider for RemoteProjectStoreProvider {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-mod desktop {
+pub(crate) mod desktop {
     use std::sync::{Arc, OnceLock};
 
     use cell_id::{CellId, IdGenerator, IdGeneratorExt, SystemIdGenerator};
@@ -1164,6 +1187,40 @@ mod desktop {
     }
 
     impl ProjectStoreProvider for DesktopProjectStoreProvider {
+        fn create_document_project(
+            &self,
+            request: ProjectCreateRequest,
+            initial: crate::ProjectDocumentInitialState,
+        ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
+            Box::pin(async move {
+                let Some(ProjectLocator::DesktopPath(root)) = request.locator else {
+                    return Err(ProjectStoreError::Unsupported {
+                        operation: "create document project without a desktop path",
+                    });
+                };
+                let root = canonical_creation_target(&root)?;
+                crate::document_session::native::create(
+                    root,
+                    request.name,
+                    initial,
+                    self.creation.domains()?,
+                )
+                .await
+            })
+        }
+        fn open_document_project(
+            &self,
+            locator: ProjectLocator,
+            access_mode: ProjectAccessMode,
+        ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
+            Box::pin(async move {
+                let ProjectLocator::DesktopPath(root) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                crate::document_session::native::open(root, access_mode, self.creation.domains()?)
+                    .await
+            })
+        }
         fn recover_project_creation(
             &self,
             request: crate::ProjectCreationRecoveryRequest,
@@ -1523,7 +1580,7 @@ mod desktop {
             })
     }
 
-    fn desktop_layout_error(
+    pub(crate) fn desktop_layout_error(
         operation: &'static str,
         error: ProjectLayoutError,
     ) -> ProjectStoreError {

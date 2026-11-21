@@ -103,6 +103,44 @@ pub struct ProjectLifecycleCommands<'a> {
     scope: ScopePath,
 }
 impl<'a> ProjectLifecycleCommands<'a> {
+    /// Create an independently versioned document project under the same
+    /// trusted lifecycle capability used for ordinary project creation.
+    pub async fn create_document_project(
+        &self,
+        request: ProjectCreateRequest,
+        initial: crate::ProjectDocumentInitialState,
+    ) -> Result<crate::ProjectDocumentProjectHandle, ProjectStoreError> {
+        let operation = "create document project";
+        let capability = CREATE.parse().expect("static capability");
+        if !self
+            .policies
+            .authorize(AuthorizationRequest::new(
+                &self.principal,
+                &capability,
+                &self.scope,
+            ))
+            .is_allowed()
+        {
+            return Err(ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::PermissionDenied,
+                operation,
+                "project creation is not authorized",
+            ));
+        }
+        if request.name.trim().is_empty()
+            || request.name.len() > 255
+            || request.name.chars().any(char::is_control)
+        {
+            return Err(ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::InvalidRequest,
+                operation,
+                "project name is empty, invalid or too long",
+            ));
+        }
+        self.provider
+            .create_document_project(request, initial)
+            .await
+    }
     /// Construct only at a trusted composition boundary, never from request-supplied identity.
     pub fn new(
         provider: &'a dyn ProjectStoreProvider,

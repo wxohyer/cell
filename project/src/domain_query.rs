@@ -526,7 +526,7 @@ async fn query_in<S: AsyncStorage>(
     }
 }
 
-enum DomainQueryResult {
+pub(crate) enum DomainQueryResult {
     Full(ProjectDomainView),
     Projected(ProjectDomainProjectedView),
 }
@@ -1129,6 +1129,144 @@ fn current_page(
     else {
         return Ok(None);
     };
+    let asset = request.asset;
+    let project = state.catalog.project_id;
+    let read_only = mode != ProjectAccessMode::Writable
+        || crate::external_plan::authorize(state, principal, "project.domain.edit", Some(asset))
+            .is_err();
+    let metadata = projected::ProjectedMetadata {
+        project,
+        asset,
+        project_revision: revision,
+        document_revision: copy.revision,
+        dirty: copy.dirty,
+        read_only,
+    };
+    render_working_page(
+        adapter,
+        root,
+        metadata,
+        request,
+        projection,
+        job,
+        || adapter.operation_schema(),
+        |schema, filter| {
+            let schema_ref = BlobId::for_bytes(
+                &serde_json::to_vec(&schema).map_err(|e| invalid(e.to_string()))?,
+            );
+            let policy = BlobId::for_bytes(&crate::history::bounded_json(
+                &state.catalog.policies,
+                4 * 1024 * 1024,
+            )?);
+            Ok(BlobId::for_bytes(
+                &serde_json::to_vec(&(
+                    "current-domain-page",
+                    project,
+                    asset,
+                    revision,
+                    copy.revision,
+                    copy.dirty,
+                    head.published,
+                    head.author_image,
+                    head.author_image
+                        .is_none()
+                        .then(|| copy.bytes.root_identity()),
+                    principal,
+                    policy,
+                    mode,
+                    filter,
+                    projection,
+                    schema_ref,
+                    root.schema(),
+                ))
+                .map_err(|e| invalid(e.to_string()))?,
+            ))
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn query_selected_document(
+    adapter: &dyn ProjectDomainAdapter,
+    root: &dyn ProjectDomainWorkingState,
+    baseline: ProjectDocumentBaseline,
+    source: BlobId,
+    dirty: bool,
+    read_only: bool,
+    request: &ProjectDomainQuery,
+    projection: Option<&ProjectDomainProjection>,
+) -> Result<DomainQueryResult, ProjectCommandError> {
+    if request.asset != baseline.asset() {
+        return Err(invalid("query asset differs from the document scope"));
+    }
+    if request.schema_version != SEMANTIC_SCHEMA_VERSION {
+        return Err(error(
+            ProjectErrorCode::Unsupported,
+            "unsupported semantic protocol version",
+        ));
+    }
+    if let Some(projection) = projection {
+        projection.validate(request)?;
+    }
+    if !adapter.supports_independent_working_read(request.asset, root) {
+        return Err(error(
+            ProjectErrorCode::Unsupported,
+            "selected document requires a source-dependent query producer",
+        ));
+    }
+    let metadata = projected::ProjectedMetadata {
+        project: baseline.project(),
+        asset: request.asset,
+        project_revision: baseline.project_revision(),
+        document_revision: baseline.document_revision(),
+        dirty,
+        read_only,
+    };
+    render_working_page(
+        adapter,
+        root,
+        metadata,
+        request,
+        projection,
+        &mut crate::reference_format::Budget::cold(),
+        || adapter.document_operation_schema(),
+        |schema, filter| {
+            serde_json::to_vec(&(
+                "selected-document-domain-page",
+                baseline.project(),
+                baseline.session(),
+                baseline.project_revision(),
+                request.asset,
+                baseline.document_revision(),
+                source,
+                read_only,
+                filter,
+                projection,
+                schema,
+            ))
+            .map(|bytes| BlobId::for_bytes(&bytes))
+            .map_err(|e| invalid(e.to_string()))
+        },
+    )?
+    .ok_or_else(|| {
+        error(
+            ProjectErrorCode::Unsupported,
+            "domain has no selected document query producer",
+        )
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_working_page(
+    adapter: &dyn ProjectDomainAdapter,
+    root: &dyn ProjectDomainWorkingState,
+    metadata: projected::ProjectedMetadata,
+    request: &ProjectDomainQuery,
+    projection: Option<&ProjectDomainProjection>,
+    job: &mut crate::reference_format::Budget,
+    schema: impl FnOnce() -> Result<ProjectDomainSchema, ProjectCommandError>,
+    bind: impl FnOnce(&ProjectDomainSchema, &SemanticQuery) -> Result<BlobId, ProjectCommandError>,
+) -> Result<Option<DomainQueryResult>, ProjectCommandError> {
     crate::domain_preparation::prepare_environment(adapter, job)?;
     let query = &request.query;
     let limit = query.limit.unwrap_or(256);
@@ -1146,12 +1284,12 @@ fn current_page(
         })
         .transpose()?;
     let offset = cursor.as_ref().map_or(0, |c| c.offset);
-    let project = state.catalog.project_id;
-    let asset = request.asset;
+    let project = metadata.project;
+    let asset = metadata.asset;
     let Some((mut snapshot, total)) = adapter.query_working_page(
         project,
         asset,
-        copy.revision,
+        metadata.document_revision,
         root,
         query,
         offset,
@@ -1168,7 +1306,7 @@ fn current_page(
         || (snapshot.nodes.is_empty()
             && offset < total
             && !projection.is_some_and(|p| p.schema_only))
-        || snapshot.revision != copy.revision
+        || snapshot.revision != metadata.document_revision
         || snapshot.domain != adapter.domain()
         || snapshot.next_cursor.is_some()
         || snapshot.nodes.iter().any(|n| {
@@ -1190,18 +1328,7 @@ fn current_page(
     {
         return Err(invalid("current query rows are not in canonical order"));
     }
-    let schema = adapter.operation_schema()?;
-    let read_only = mode != ProjectAccessMode::Writable
-        || crate::external_plan::authorize(state, principal, "project.domain.edit", Some(asset))
-            .is_err();
-    let metadata = projected::ProjectedMetadata {
-        project,
-        asset,
-        project_revision: revision,
-        document_revision: copy.revision,
-        dirty: copy.dirty,
-        read_only,
-    };
+    let schema = schema()?;
     if let Some(p) = projection.filter(|p| p.schema_only) {
         let view = projected::projected_view(metadata, schema, None, p)?;
         projected::validate_projected_size(&view)?;
@@ -1209,35 +1336,7 @@ fn current_page(
     }
     let mut filter = query.clone();
     filter.cursor = None;
-    let schema_ref =
-        BlobId::for_bytes(&serde_json::to_vec(&schema).map_err(|e| invalid(e.to_string()))?);
-    let policy = BlobId::for_bytes(&crate::history::bounded_json(
-        &state.catalog.policies,
-        4 * 1024 * 1024,
-    )?);
-    let binding = BlobId::for_bytes(
-        &serde_json::to_vec(&(
-            "current-domain-page",
-            project,
-            asset,
-            revision,
-            copy.revision,
-            copy.dirty,
-            head.published,
-            head.author_image,
-            head.author_image
-                .is_none()
-                .then(|| copy.bytes.root_identity()),
-            principal,
-            policy,
-            mode,
-            &filter,
-            projection,
-            schema_ref,
-            root.schema(),
-        ))
-        .map_err(|e| invalid(e.to_string()))?,
-    );
+    let binding = bind(&schema, &filter)?;
     if cursor.is_some_and(|c| c.binding != binding) {
         return Err(error(
             ProjectErrorCode::RevisionConflict,
@@ -1264,10 +1363,10 @@ fn current_page(
     full_page(
         project,
         asset,
-        revision,
-        copy.revision,
-        copy.dirty,
-        read_only,
+        metadata.project_revision,
+        metadata.document_revision,
+        metadata.dirty,
+        metadata.read_only,
         schema,
         snapshot,
         query.scope.as_ref(),

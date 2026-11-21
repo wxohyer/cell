@@ -2827,6 +2827,38 @@
       },
       "status": "reference_format_work_in_progress",
       "decode_policy": "Strict Reference1 typed ImportProof role, CONTROL_BYTES <=1MiB; proof payload schema1 in reference_import_proof.rs holds original raw input refs, original request binding, exact staged inventory and deterministic allocation; codec/closure/cause/planner validation remain separate gates."
+    },
+    {
+      "schema_id": "cell-document-project",
+      "schema_version": 1,
+      "owner": "db/src/project_layout.rs",
+      "type": "ProjectBootstrap",
+      "version_field": "version",
+      "identity_field": "format",
+      "identity_mode": "wire_field",
+      "version_constant": "DOCUMENT_STORAGE_VERSION",
+      "constant_source": "db/src/document_storage.rs",
+      "identity_source": "db/src/document_storage.rs",
+      "codec_sources": [
+        "db/src/document_storage.rs"
+      ],
+      "status": "document_storage_work_in_progress"
+    },
+    {
+      "schema_id": "cell.document-project.head",
+      "schema_version": 1,
+      "owner": "project/src/document_storage_control.rs",
+      "type": "DocumentStorageHead",
+      "version_field": "version",
+      "identity_field": "schema",
+      "identity_mode": "wire_field",
+      "version_constant": "HEAD_VERSION",
+      "constant_source": "project/src/document_storage_control.rs",
+      "identity_source": "project/src/document_storage_control.rs",
+      "codec_sources": [
+        "project/src/document_storage_control.rs"
+      ],
+      "status": "document_storage_work_in_progress"
     }
   ],
   "scope": "Cell-owned envelopes. Fixed-role IDs identify endpoints or canonical files rather than a schema_id wire field. Nested DTOs and algorithm/Revision values are not independent file formats.",
@@ -4001,6 +4033,16 @@
       "owner": "editor/ui/src/property_effect.rs",
       "format": "cell.ui.property_records",
       "policy": "Nested initial 1.0 UI property history payload in Project ApplyDomainDelta. Admission checks the exact discriminator, version, owner, wire size, bounded distinct fields, complete WidgetRef and valid before/after values. The owning reversible reducer checks actual old values and validates the candidate. Original Project cause verification binds the request and complete paired local record Diff. The previous property discriminator and rich-Diff history were retired."
+    },
+    {
+      "owner": "db/src/project_layout.rs",
+      "format": "cell-document-project",
+      "purpose": "Staged document storage. Closed identity and canonical control bytes checked before document lookup."
+    },
+    {
+      "owner": "project/src/document_storage_control.rs",
+      "format": "cell.document-project.head",
+      "purpose": "Staged document storage. Closed identity and canonical control bytes checked before document lookup."
     }
   ],
   "serialization_boundary_audit": [
@@ -9296,6 +9338,46 @@
       "count": 1,
       "review": "The isolated A/B client reads bounded QA input and official session results. It submits edits only through the public Project Session API.",
       "families": []
+    },
+    {
+      "owner": "db/src/document_storage.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Canonical document-project bootstrap; the three-field envelope is shared with db but uses a distinct mandatory discriminator.",
+      "families": [
+        "cell-document-project"
+      ]
+    },
+    {
+      "owner": "db/src/document_storage.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Read at most 512 bytes, require the document format/version and exact canonical bytes before reading HEAD.",
+      "families": [
+        "cell-document-project"
+      ]
+    },
+    {
+      "owner": "project/src/document_storage_control.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Bounded HEAD, tied to the bootstrap project, monotone watermarks, exact WAL presence and checked record ranges.",
+      "families": [
+        "cell.document-project.head"
+      ]
+    },
+    {
+      "owner": "project/src/document_storage_control.rs",
+      "function": "bytes",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Canonical encoding of the bounded document HEAD for exact storage-image selection and comparison.",
+      "families": [
+        "cell.document-project.head"
+      ]
     }
   ]
 }

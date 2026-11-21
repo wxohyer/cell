@@ -5,6 +5,8 @@
 
 ## 当前格式
 
+正在接入的文档分区格式使用独立的 `cell-document-project/1` 引导标识。`DocumentStorageBootstrap` 严格解码规范入口，`DocumentStorageRecordRef` 在读段之前检查长度和 64 位偏移。两种引导入口分别验证自身身份。桌面默认格式的切换须通过[首编验收](../docs/architecture/document-scoped-project-storage.md)。
+
 当前单一新格式以 canonical `ProjectBootstrap` 标识项目，只持久保存 `format`、`version`
 和完整 `project` 身份，bootstrap 读取上限为64KiB。项目设置、Catalog、历史和作者状态
 由Project在同一已验证HEAD下加载，不把bootstrap扩充为第二份作者或设置权威。

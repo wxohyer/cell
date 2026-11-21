@@ -1,3 +1,4 @@
+pub mod document_storage;
 pub mod operation_history;
 pub mod project_layout;
 pub mod project_settings;
@@ -8,6 +9,10 @@ pub mod resource_error;
 pub mod resource_id;
 pub mod resource_repository;
 
+pub use document_storage::{
+    DOCUMENT_STORAGE_FORMAT, DOCUMENT_STORAGE_VERSION, DocumentStorageBootstrap,
+    DocumentStorageRecordRef,
+};
 pub use operation_history::{
     ChangeSet, ChangeSetError, HistoryLimitError, HistoryLimits, OperationHistory,
     OperationHistoryError, ReversibleOperation,

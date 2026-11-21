@@ -21,6 +21,11 @@ mod diff;
 mod document_read_meter;
 #[cfg(feature = "memory-first-authoring")]
 mod document_root_reader;
+#[allow(
+    dead_code,
+    reason = "staged document storage primitives await session integration"
+)]
+mod document_storage;
 #[cfg(feature = "memory-first-authoring")]
 mod saved_document_root_reader;
 #[cfg(feature = "memory-first-authoring")]

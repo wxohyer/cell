@@ -544,7 +544,22 @@ impl Runner {
                     hook();
                 }
             });
-            let removed = self.storage().unlink_project_records(&paths);
+            let removed = (|| {
+                self.writer.publication_check(project)?;
+                let (_, selected) = pollster::block_on(read_selected_head(
+                    self.storage(),
+                    &OperationContext::default(),
+                ))?;
+                if selected != image {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::RevisionConflict,
+                        "on-disk document HEAD changed before retired segment removal",
+                    ));
+                }
+                self.storage()
+                    .unlink_project_records(&paths)
+                    .map_err(storage_read_error)
+            })();
             // Update the inventory before permitting the same ID to publish.
             // A failed batch might have already unlinked a prefix.
             if let Ok(mut cache) = self.inventory.lock() {
@@ -561,7 +576,7 @@ impl Runner {
                 .map_err(|_| damaged("segment retirement lock poisoned"))?
                 .clear();
             self.retired_batch.notify_all();
-            removed.map_err(storage_read_error)?;
+            removed?;
             std::thread::yield_now();
             report.removed_segments += paths.len();
             report.removed_logical_bytes += batch.iter().map(|(_, bytes)| **bytes).sum::<u64>();

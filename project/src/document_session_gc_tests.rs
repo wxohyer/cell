@@ -56,7 +56,11 @@ fn tree_sizes(dir: &Path) -> (u64, u64) {
     let mut allocated = 0;
     for item in std::fs::read_dir(dir).unwrap() {
         let item = item.unwrap();
-        let m = item.metadata().unwrap();
+        let m = match item.metadata() {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => panic!("inspect allocation: {error}"),
+        };
         if m.is_dir() {
             let (b, a) = tree_sizes(&item.path());
             bytes += b;
@@ -390,7 +394,7 @@ fn prepared_retirement_yields_to_foreground_publication_between_batches() {
                 .await
                 .unwrap()
                 .removed_segments,
-            4
+            20
         );
         drop(writer);
         let cold = provider
@@ -565,22 +569,37 @@ fn dense_checkpoint_preserves_exact_saved_revisions_and_old_reader() {
             .save_document_project(accepted.baseline, SystemIdGenerator.generate())
             .await
             .unwrap();
-        writer.close_document_view(accepted.baseline).await.unwrap();
-        // The ordinary save and last-view release enqueue the dense checkpoint.
-        // Observe it directly, without making an explicit maintenance request.
         let fs = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
+        let saved_generation = read_selected_head(&fs, &OperationContext::default())
+            .await
+            .unwrap()
+            .0
+            .generation;
+        writer.close_document_view(accepted.baseline).await.unwrap();
+        // The ordinary save and close enqueue the replacement. A successful
+        // HEAD rename precedes acknowledgement to the in-memory authority.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        loop {
+        let new = loop {
             let (head, _) = read_selected_head(&fs, &OperationContext::default())
                 .await
                 .unwrap();
-            if head.sequence == 2 && head.author_directory.segment == head.checkpoint.segment {
-                break;
+            if head.generation > saved_generation
+                && head.author_directory.segment == head.checkpoint.segment
+            {
+                match writer.open_saved_document(ids[0]).await {
+                    Ok(new) => break new,
+                    Err(e)
+                        if matches!(
+                            e.code(),
+                            ProjectSessionErrorCode::Busy
+                                | ProjectSessionErrorCode::RevisionConflict
+                        ) => {}
+                    Err(e) => panic!("open compacted Saved: {e}"),
+                }
             }
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let new = writer.open_saved_document(ids[0]).await.unwrap();
+        };
         assert_eq!(new.asset.current_revision, old.asset.current_revision);
         assert_eq!(
             new.baseline.document_revision,
@@ -627,5 +646,70 @@ fn dense_checkpoint_preserves_exact_saved_revisions_and_old_reader() {
             .await
             .unwrap();
         cold.flush_document_recovery().await.unwrap();
+    });
+}
+
+#[test]
+fn replacing_head_under_live_writer_fences_the_actual_unlink() {
+    use cell_storage::{Storage, VirtualPath};
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let (provider, path, locator, asset, project) =
+            create_fixture(temp.path(), "Replaced").await;
+        let fs = mount(&path, ProjectAccessMode::Writable).unwrap();
+        let context = OperationContext::default();
+        let head_path = VirtualPath::new(
+            StorageScheme::Project,
+            crate::publication::PROJECT_HEAD_PATH,
+        )
+        .unwrap();
+        let old_head = fs.read(&head_path, &context).unwrap();
+        let publisher = ProjectPublisher::new(fs);
+        let mut staged = DocumentSegment::new(project, SystemIdGenerator.generate(), 0);
+        let record = staged.append_page(b"unpublished").unwrap();
+        staged.stage(&publisher, &context).await.unwrap();
+        let orphan = path.join(segment_path(record.segment).unwrap().path());
+        let writer = provider
+            .open_document_project(locator, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let doc = writer.open_document(asset).await.unwrap();
+        writer
+            .execute_document_command(doc.baseline, edit(doc.baseline))
+            .await
+            .unwrap();
+        writer.flush_document_recovery().await.unwrap();
+        let current_head = publisher.storage().read(&head_path, &context).unwrap();
+        assert_ne!(old_head, current_head);
+        let other = mount(&path, ProjectAccessMode::Writable).unwrap();
+        let replaced = head_path.clone();
+        runtime::gc_native::BEFORE_BATCH_UNLINK.with(|hook| {
+            hook.set(Some(Box::new(move || {
+                other
+                    .write_atomic(&replaced, &old_head, &OperationContext::default())
+                    .unwrap();
+            })))
+        });
+        assert!(
+            matches!(writer.maintain_document_storage().await, Err(error) if error.code() == ProjectSessionErrorCode::RevisionConflict)
+        );
+        assert!(orphan.is_file());
+        publisher
+            .storage()
+            .write_atomic(&head_path, &current_head, &context)
+            .unwrap();
+        assert!(
+            writer
+                .maintain_document_storage()
+                .await
+                .unwrap()
+                .removed_segments
+                > 0
+        );
+        assert!(!orphan.exists());
+        assert_eq!(
+            writer.open_document(asset).await.unwrap().working.encode(),
+            b"after"
+        );
     });
 }

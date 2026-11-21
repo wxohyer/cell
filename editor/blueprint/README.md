@@ -18,6 +18,18 @@
 `decode_graph(bytes, requested)` 的省略目标仅从已解析的实际正文选择 main_graph；
 Shared 图在实际 Library 来源编辑。编辑器状态不能单独充当作者文档编码入口。
 
+## 按文档打开的工程
+
+按文档打开的 ProjectSession 将独立 Inline Program 拆为声明与 Attachment shell、按 GraphId
+寻址的图拓扑以及按 NodeId 排序的节点组。节点组保留实际图归属、原图节点顺序与可选显示记录；
+读取时校验每组的拥有者、角色、键和原拓扑。读取所选 Program 会完整验证该 Program，
+相关精确资源继续由 ProjectSession 核对。其它资产正文随各自的选择打开。
+
+该入口复用现有 typed reducer 接入普通节点创建、单／批移动、节点属性、Pin 连接与断开、
+函数库错误模式。Project 接受后按实际 Diff 回显，通过节点组或受影响的图拓扑组持久化。
+当前图拓扑以单图为组，大图拓扑修改可能写入该组的多个页；Shared Program、节点删除与
+跨资产依赖变更沿用各自尚有的既有入口。独立 codec 继续提供完整 Program 导出与运行准备。
+
 ## 宿主行为的确认身份与图动作
 
 共享领域内核提供 `behavior::author_identity::with_confirmed_behavior_ids`，由正式宿主

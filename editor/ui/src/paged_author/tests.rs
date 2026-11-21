@@ -288,6 +288,77 @@ fn project_domain_pages_reopen_with_the_original_author_reducer() {
     assert_eq!(result.result.diff.changes.len(), 1);
 }
 
+#[test]
+fn tree_birth_and_behavior_create_reopen_with_their_original_identities() {
+    use cell_project::{ProjectDomainPrepareContext, ProjectEditCursor};
+    let mut ids = SequenceIdGenerator::new(0xC017);
+    let asset = ids.generate();
+    let project = ids.generate();
+    let session = ids.generate();
+    let adapter = crate::project_adapter::prepared_test_adapter();
+    let bytes = adapter.create_document(asset).unwrap();
+    let root = adapter.decode_layout(&bytes).unwrap().root;
+    let kind = db::AssetKind::Custom("ui".into());
+    let mut pages = adapter.encode_document_pages(asset, &kind, &bytes).unwrap();
+    let mut author = adapter.open_document_pages(asset, &kind, &pages).unwrap();
+    let mut create = request(asset, root, "");
+    create.operation = "ui.widget_create".parse().unwrap();
+    create.arguments = BTreeMap::from([
+        (
+            "ui.widget_kind".parse().unwrap(),
+            SemanticValue::Text("VBox".into()),
+        ),
+        (
+            "ui.name".parse().unwrap(),
+            SemanticValue::Text("Created".into()),
+        ),
+    ]);
+    let mut ensure = create.clone();
+    ensure.operation = "behavior.ensure".parse().unwrap();
+    ensure.target = blueprint_editor::behavior::behavior_owner_ref(asset.into_raw());
+    ensure.arguments.clear();
+    for (seq, mut action) in [create, ensure].into_iter().enumerate() {
+        let seq = seq as u64;
+        action.expected_revision = Some(seq);
+        let context = ProjectDomainPrepareContext::new(
+            project,
+            asset,
+            ids.generate(),
+            ProjectEditCursor { session, seq },
+        );
+        let edit = adapter
+            .prepare_document_page_changes(asset, seq, &author, &pages, &action, &context)
+            .unwrap();
+        assert_eq!(edit.splices.len(), 1);
+        let role = if seq == 0 {
+            PageRole::Widgets
+        } else {
+            PageRole::Attachment
+        };
+        assert!(
+            edit.splices[0]
+                .insert
+                .iter()
+                .all(|group| group.role == role as u8)
+        );
+        for splice in edit.splices.into_iter().rev() {
+            pages
+                .groups
+                .splice(splice.start..splice.start + splice.remove, splice.insert);
+        }
+        let reopened = adapter.open_document_pages(asset, &kind, &pages).unwrap();
+        assert_eq!(reopened.encode(), edit.candidate.encode());
+        assert_eq!(
+            edit.candidate
+                .transition(&edit.result.delta, true)
+                .unwrap()
+                .encode(),
+            author.encode()
+        );
+        author = reopened;
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires an explicitly selected Saved UI copy and its identities"]
@@ -316,6 +387,44 @@ fn roundtrip_selected_saved_ui_copy() {
             .unwrap(),
         layout_bytes
     );
+    let kind = db::AssetKind::Custom("ui".into());
+    let groups = adapter
+        .encode_document_pages(owner, &kind, &original)
+        .unwrap();
+    assert!(
+        groups
+            .groups
+            .iter()
+            .any(|g| g.role == PageRole::GraphInventory as u8)
+    );
+    assert_eq!(
+        adapter
+            .open_document_pages(owner, &kind, &groups)
+            .unwrap()
+            .encode(),
+        layout_bytes
+    );
+    let mut moved = document.clone();
+    let blueprint_definition::BehaviorSource::Inline { definition } =
+        &mut moved.attachment.as_mut().unwrap().source
+    else {
+        panic!("expected private graphs")
+    };
+    let row = definition
+        .graphs
+        .iter_mut()
+        .find_map(|g| g.data.presentation.nodes.values_mut().next())
+        .unwrap();
+    row.position[0] += 1.0;
+    let moved_bytes = adapter.encode_layout(&moved).unwrap();
+    let moved_pages = adapter
+        .encode_document_pages(owner, &kind, &moved_bytes)
+        .unwrap();
+    let edits = cell_project::ProjectDocumentPageSplice::between(&groups, moved_pages);
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].remove, 1);
+    assert_eq!(edits[0].insert.len(), 1);
+    assert_eq!(edits[0].insert[0].role, 6);
     let widget_bytes = image
         .widgets
         .iter()

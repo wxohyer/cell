@@ -504,6 +504,16 @@ fn open_program_source(
             registry: environment.registry(),
         },
     )?;
+    open_validated_program(asset, bytes, document, environment, original)
+}
+
+pub(crate) fn open_validated_program(
+    asset: AssetId,
+    bytes: &[u8],
+    document: BlueprintProgramDocument,
+    environment: Arc<node_budget::domain_environment::PreparedEnvironment>,
+    original: Option<Arc<Vec<u8>>>,
+) -> Result<Option<Arc<dyn ProjectDomainWorkingState>>, ProjectCommandError> {
     if document.attachment.inline_definition().is_none() {
         return Ok(None);
     }
@@ -3829,6 +3839,49 @@ impl BlueprintWorkingDefinition {
     > {
         self.state.current_members.known_handlers()
     }
+    pub(crate) fn prepare_paged_action(
+        &self,
+        revision: u64,
+        request: &SemanticActionRequest,
+        context: &cell_project::ProjectDomainPrepareContext,
+    ) -> Result<
+        Option<(
+            ProjectDomainDeltaResult,
+            Option<Arc<dyn ProjectDomainWorkingState>>,
+        )>,
+        ProjectCommandError,
+    > {
+        let mut candidate = None;
+        let result = self.state.prepare_with_context_capture(
+            self.asset(),
+            revision,
+            request,
+            Some(context),
+            Some(&mut candidate),
+        )?;
+        Ok(result.map(|result| {
+            let candidate =
+                candidate.map(|root| Arc::new(root) as Arc<dyn ProjectDomainWorkingState>);
+            (result, candidate)
+        }))
+    }
+
+    pub(crate) fn materialize_program(&self) -> Option<BlueprintProgramDocument> {
+        let Document::Program(program) = &self.state.base.document else {
+            return None;
+        };
+        Some(BlueprintProgramDocument::new(
+            BehaviorAttachment {
+                slot_id: program.attachment.slot_id,
+                source: BehaviorSource::Inline {
+                    definition: Box::new(self.materialize()),
+                },
+                slot: program.attachment.slot.clone(),
+            },
+            program.main_graph,
+        ))
+    }
+
     /// Explicit full typed snapshot for compilation/export. This clones the
     /// complete definition; warm projection delivery should use graph leases.
     pub fn materialize(&self) -> BlueprintDefinition {

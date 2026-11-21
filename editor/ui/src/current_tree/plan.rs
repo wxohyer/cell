@@ -362,6 +362,22 @@ impl Builder<'_> {
 }
 
 impl TreePlan {
+    /// Widgets own their outgoing edges in the paged author format.
+    pub(crate) fn changed_widget_rows(&self) -> BTreeSet<UiNodeId> {
+        let mut rows = BTreeSet::new();
+        for step in &self.steps {
+            match step {
+                Step::Node { id, .. } => {
+                    rows.insert(*id);
+                }
+                Step::Edge { before, after, .. } => {
+                    rows.extend(before.iter().chain(after).map(|edge| edge.parent));
+                }
+            }
+        }
+        rows
+    }
+
     pub(crate) fn prepare(
         root: &UiOwningWorking,
         r: &SemanticActionRequest,

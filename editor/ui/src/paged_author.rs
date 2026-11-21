@@ -39,6 +39,7 @@ enum PageRole {
     Shell = 1,
     Widgets = 2,
     Attachment = 3,
+    GraphInventory = 4,
 }
 
 /// Layout metadata, sorted widget page groups and the separately addressed
@@ -85,7 +86,7 @@ struct ShellRef<'a> {
 
 /// UI root, styles and interface metadata available before loading widgets or
 /// the embedded attachment. A complete author open validates their relations.
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UiPagedAuthorShell {
     pub title: String,
@@ -137,6 +138,14 @@ impl UiProjectAdapter {
         source: &LayoutDocument,
     ) -> Result<UiPagedAuthorImage> {
         validate_layout(source)?;
+        self.pack_layout_pages(asset, source)
+    }
+
+    fn pack_layout_pages(
+        &self,
+        asset: AssetId,
+        source: &LayoutDocument,
+    ) -> Result<UiPagedAuthorImage> {
         let shell = ShellRef {
             title: &source.title,
             root: source.root,
@@ -144,24 +153,13 @@ impl UiProjectAdapter {
             public_slots: &source.public_slots,
             plot_curves: &source.plot_curves,
         };
-        let mut groups = Vec::new();
-        let mut rows = Vec::new();
-        let mut len = 2; // The logical group count.
-        for node in source.nodes.values() {
-            let bytes = widgets::encode_widget(node)?;
-            if !rows.is_empty()
-                && (rows.len() == WIDGETS_PER_GROUP || len + bytes.len() > TARGET_WIDGET_BYTES)
-            {
-                groups.push(write_widgets(asset, &rows)?);
-                rows.clear();
-                len = 2;
-            }
-            len += bytes.len();
-            rows.push((node.id, bytes));
-        }
-        if !rows.is_empty() {
-            groups.push(write_widgets(asset, &rows)?);
-        }
+        let groups = pack_widget_rows(
+            asset,
+            source
+                .nodes
+                .values()
+                .map(|node| Ok((node.id, widgets::encode_widget(node)?))),
+        )?;
         let attachment = source
             .attachment
             .as_ref()
@@ -403,6 +401,31 @@ fn write_widgets(asset: AssetId, rows: &[(UiNodeId, Vec<u8>)]) -> Result<UiWidge
         last,
         chunks: write_chunks(asset, PageRole::Widgets, &payload)?,
     })
+}
+
+fn pack_widget_rows(
+    asset: AssetId,
+    rows: impl IntoIterator<Item = Result<(UiNodeId, Vec<u8>)>>,
+) -> Result<Vec<UiWidgetPage>> {
+    let mut pages = Vec::new();
+    let mut pending = Vec::new();
+    let mut bytes = 2; // Group count.
+    for row in rows {
+        let (id, encoded) = row?;
+        if !pending.is_empty()
+            && (pending.len() == WIDGETS_PER_GROUP || bytes + encoded.len() > TARGET_WIDGET_BYTES)
+        {
+            pages.push(write_widgets(asset, &pending)?);
+            pending.clear();
+            bytes = 2;
+        }
+        bytes += encoded.len();
+        pending.push((id, encoded));
+    }
+    if !pending.is_empty() {
+        pages.push(write_widgets(asset, &pending)?);
+    }
+    Ok(pages)
 }
 
 fn unsupported(message: &'static str) -> ProjectCommandError {

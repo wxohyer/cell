@@ -292,6 +292,81 @@ impl BlueprintProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for BlueprintProjectAdapter {
+    fn supports_document_project_creation(&self) -> bool {
+        true
+    }
+
+    fn document_operation_schema(
+        &self,
+    ) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
+        Ok(crate::document_pages::schema(self.operation_schema()?))
+    }
+
+    fn encode_document_pages(
+        &self,
+        asset: AssetId,
+        kind: &AssetKind,
+        bytes: &[u8],
+    ) -> Result<cell_project::ProjectDocumentPages, ProjectCommandError> {
+        crate::document_pages::encode(self.environment.require()?.as_ref(), asset, kind, bytes)
+    }
+
+    fn open_document_pages(
+        &self,
+        asset: AssetId,
+        kind: &AssetKind,
+        pages: &cell_project::ProjectDocumentPages,
+    ) -> Result<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>, ProjectCommandError>
+    {
+        crate::document_pages::open(self.environment.require()?, asset, kind, pages)
+    }
+
+    fn prepare_document_page_changes(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        source: &std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>,
+        pages: &cell_project::ProjectDocumentPages,
+        request: &SemanticActionRequest,
+        context: &cell_project::ProjectDomainPrepareContext,
+    ) -> Result<cell_project::ProjectDocumentPageChanges, ProjectCommandError> {
+        crate::document_pages::prepare(asset, revision, source, pages, request, context)
+    }
+
+    fn supports_independent_working_read(
+        &self,
+        asset: AssetId,
+        root: &dyn cell_project::ProjectDomainWorkingState,
+    ) -> bool {
+        crate::document_pages::can_query(asset, root)
+    }
+
+    fn query_working_page(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        revision: u64,
+        root: &dyn cell_project::ProjectDomainWorkingState,
+        query: &cell_semantics::SemanticQuery,
+        offset: usize,
+        limit: usize,
+        projection: Option<&cell_project::ProjectDomainProjection>,
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<Option<(SemanticSnapshot, usize)>, ProjectCommandError> {
+        crate::document_pages::query(
+            self.environment.require()?.as_ref(),
+            project,
+            asset,
+            revision,
+            root,
+            query,
+            offset,
+            limit,
+            projection,
+            budget,
+        )
+    }
+
     fn prepare_environment(
         &self,
         budget: &mut dyn cell_project::ProjectDomainPreparationBudget,

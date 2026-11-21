@@ -1,7 +1,11 @@
 //! Mapping between the Project transport and the UI author page roles.
 use super::*;
+use cell_project::{
+    ProjectDocumentPageChanges, ProjectDocumentPageSplice, ProjectDomainPrepareContext,
+};
 use cell_project::{ProjectDocumentPageEdit, ProjectDocumentPageGroup, ProjectDocumentPages};
 use db::AssetKind;
+use std::collections::BTreeSet;
 
 pub(crate) fn encode(
     adapter: &UiProjectAdapter,
@@ -10,15 +14,20 @@ pub(crate) fn encode(
     bytes: &[u8],
 ) -> Result<ProjectDocumentPages> {
     require_ui(kind)?;
-    let source = LayoutDocument::decode_fields(bytes, LayoutBudget::default()).map_err(invalid)?;
-    let image = adapter.encode_paged_author(asset, &source)?;
+    let mut source =
+        LayoutDocument::decode_fields(bytes, LayoutBudget::default()).map_err(invalid)?;
+    validate_layout(&source)?;
+    let attachment = source.attachment.take();
+    let image = adapter.pack_layout_pages(asset, &source)?;
     let mut groups = Vec::with_capacity(image.widgets.len() + 2);
     groups.push(unkeyed(PageRole::Shell, image.shell));
     groups.extend(image.widgets.into_iter().map(widget_group));
-    if let Some(chunks) = image.attachment {
-        groups.push(unkeyed(PageRole::Attachment, chunks));
+    if let Some(attachment) = attachment {
+        groups.extend(attachment_groups(asset, attachment, &[])?);
     }
-    Ok(ProjectDocumentPages { groups })
+    let pages = ProjectDocumentPages { groups };
+    pages.validate_payload_extent(MAX_IMAGE_BYTES)?;
+    Ok(pages)
 }
 
 pub(crate) fn decode_layout(
@@ -27,31 +36,25 @@ pub(crate) fn decode_layout(
     pages: &ProjectDocumentPages,
 ) -> Result<LayoutDocument> {
     require_ui(kind)?;
-    if pages.groups.len() > LayoutBudget::default().max_nodes + 2 {
-        return Err(budget("too many UI author page groups"));
-    }
-    let (shell, mut widgets) = pages
+    pages.validate_payload_extent(MAX_IMAGE_BYTES)?;
+    let (shell, groups) = pages
         .groups
         .split_first()
         .ok_or_else(|| invalid("UI shell group missing"))?;
-    let attachment = if let Some((last, prior)) = widgets.split_last()
-        && last.role == PageRole::Attachment as u8
-    {
-        widgets = prior;
-        Some(unkeyed_chunks(last, PageRole::Attachment)?)
-    } else {
-        None
-    };
+    let (widgets, attachment) =
+        groups.split_at(groups.partition_point(|g| g.role == PageRole::Widgets as u8));
     let widget_pages = widgets
         .iter()
         .map(widget_view)
         .collect::<Result<Vec<_>>>()?;
-    read_layout(
+    let mut layout = read_layout(
         asset,
         unkeyed_chunks(shell, PageRole::Shell)?,
         widget_pages.into_iter(),
-        attachment,
-    )
+        None,
+    )?;
+    layout.attachment = decode_attachment_groups(asset, attachment)?;
+    Ok(layout)
 }
 
 pub(crate) fn prepare_edit(
@@ -78,6 +81,223 @@ pub(crate) fn prepare_edit(
         result: change.result,
         replacement: change.replacement.map(|page| (index, widget_group(page))),
     })
+}
+
+pub(crate) fn prepare_changes(
+    asset: AssetId,
+    revision: u64,
+    source: &Arc<dyn ProjectDomainWorkingState>,
+    pages: &ProjectDocumentPages,
+    request: &SemanticActionRequest,
+    context: &ProjectDomainPrepareContext,
+) -> Result<ProjectDocumentPageChanges> {
+    let current = owning(source.as_ref(), asset)?;
+    let result = current
+        .prepare_action_with_context(asset, revision, request, Some(context))?
+        .ok_or_else(|| unsupported("UI command requires a different authoring capability"))?;
+    if result.diff.changes.is_empty() && result.reverse_diff.changes.is_empty() {
+        if !current.is_noop_action(asset, revision, request, &result)? {
+            return Err(invalid(
+                "UI command returned no changes without a no-op proof",
+            ));
+        }
+        return Ok(ProjectDocumentPageChanges {
+            candidate: source.clone(),
+            result,
+            splices: Vec::new(),
+        });
+    }
+    let candidate = current.transition(&result.delta, false)?;
+    let next = owning(candidate.as_ref(), asset)?;
+    let rows = crate::owning_working::authoring_effect::changed_page_rows(asset, &result.delta)?;
+    let mut updated = pages.clone();
+    if rows.shell {
+        let shell = updated
+            .groups
+            .first_mut()
+            .ok_or_else(|| invalid("missing UI shell"))?;
+        unkeyed_chunks(shell, PageRole::Shell)?;
+        *shell = unkeyed(
+            PageRole::Shell,
+            write_chunks(
+                asset,
+                PageRole::Shell,
+                &serde_json::to_vec(&next.page_shell()).map_err(invalid)?,
+            )?,
+        );
+    }
+    if rows.attachment {
+        let previous_ends = updated
+            .groups
+            .iter()
+            .filter(|g| g.role == HOST_NODE_ROLE)
+            .map(|g| g.last)
+            .collect::<Vec<_>>();
+        updated.groups.truncate(
+            updated
+                .groups
+                .partition_point(|g| g.role < PageRole::Attachment as u8),
+        );
+        if let Some(attachment) = next.page_attachment() {
+            updated
+                .groups
+                .extend(attachment_groups(asset, attachment, &previous_ends)?);
+        }
+    }
+    update_widget_groups(asset, current, next, &mut updated.groups, rows.widgets)?;
+    let splices = ProjectDocumentPageSplice::between(pages, updated);
+    if splices.is_empty() {
+        return Err(invalid("UI change does not alter any author page"));
+    }
+    Ok(ProjectDocumentPageChanges {
+        candidate,
+        result,
+        splices,
+    })
+}
+
+type Attachment = BehaviorAttachment<UiBehaviorResource, UiBehaviorTarget>;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GraphInventory {
+    attachment: Attachment,
+    order: Vec<blueprint_definition::GraphId>,
+}
+
+// The host reserves roles 1..=4. Topology and node frames retain the
+// Blueprint codec's original role inside each chunk.
+const GRAPH_ROLE_OFFSET: u8 = 3;
+const HOST_NODE_ROLE: u8 = 6;
+
+fn attachment_groups(
+    asset: AssetId,
+    mut attachment: Attachment,
+    previous_node_ends: &[[u8; 16]],
+) -> Result<Vec<ProjectDocumentPageGroup>> {
+    if let blueprint_definition::BehaviorSource::Inline { definition } = &mut attachment.source
+        && definition
+            .graphs
+            .iter()
+            .map(|g| g.data.nodes.len())
+            .sum::<usize>()
+            > 32
+    {
+        let graphs = std::mem::take(&mut definition.graphs);
+        let order = graphs.iter().map(|g| g.id).collect();
+        let metadata = GraphInventory { attachment, order };
+        let role = PageRole::GraphInventory;
+        let mut groups = vec![unkeyed(
+            role,
+            write_chunks(
+                asset,
+                role,
+                &serde_json::to_vec(&metadata).map_err(invalid)?,
+            )?,
+        )];
+        groups.extend(
+            blueprint_editor::encode_definition_graph_pages(asset, graphs, previous_node_ends)?
+                .into_iter()
+                .map(|mut group| {
+                    group.role += GRAPH_ROLE_OFFSET;
+                    group
+                }),
+        );
+        return Ok(groups);
+    }
+    let role = PageRole::Attachment;
+    Ok(vec![unkeyed(
+        role,
+        write_chunks(
+            asset,
+            role,
+            &serde_json::to_vec(&attachment).map_err(invalid)?,
+        )?,
+    )])
+}
+
+fn decode_attachment_groups(
+    asset: AssetId,
+    groups: &[ProjectDocumentPageGroup],
+) -> Result<Option<Attachment>> {
+    let Some((header, parts)) = groups.split_first() else {
+        return Ok(None);
+    };
+    if header.role == PageRole::Attachment as u8 && parts.is_empty() {
+        let role = PageRole::Attachment;
+        let bytes = open_chunks(asset, role, unkeyed_chunks(header, role)?)?;
+        return serde_json::from_slice(&bytes).map(Some).map_err(invalid);
+    }
+    let role = PageRole::GraphInventory;
+    let bytes = open_chunks(asset, role, unkeyed_chunks(header, role)?)?;
+    let GraphInventory {
+        mut attachment,
+        order,
+    } = serde_json::from_slice(&bytes).map_err(invalid)?;
+    let blueprint_definition::BehaviorSource::Inline { definition } = &mut attachment.source else {
+        return Err(invalid("graph pages require an inline UI attachment"));
+    };
+    if !definition.graphs.is_empty() {
+        return Err(invalid("UI attachment shell contains graph bodies"));
+    }
+    let mut pages = parts.to_vec();
+    for group in &mut pages {
+        group.role = group
+            .role
+            .checked_sub(GRAPH_ROLE_OFFSET)
+            .ok_or_else(|| invalid("invalid attached graph page role"))?;
+    }
+    definition.graphs = blueprint_editor::decode_definition_graph_pages(asset, order, &pages)?;
+    Ok(Some(attachment))
+}
+
+fn update_widget_groups(
+    asset: AssetId,
+    source: &UiOwningWorking,
+    candidate: &UiOwningWorking,
+    groups: &mut Vec<ProjectDocumentPageGroup>,
+    ids: BTreeSet<UiNodeId>,
+) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let widget_role = PageRole::Widgets as u8;
+    let start = groups.partition_point(|g| g.role < widget_role);
+    let end = groups.partition_point(|g| g.role <= widget_role);
+    if start == end {
+        return Err(invalid("UI author has no widget groups"));
+    }
+    let mut affected = BTreeMap::<usize, Vec<UiNodeId>>::new();
+    for id in ids {
+        let step = groups[start..end].partition_point(|g| g.last < id.to_bytes());
+        affected
+            .entry((start + step).min(end - 1))
+            .or_default()
+            .push(id);
+    }
+    for (index, changed) in affected.into_iter().rev() {
+        let mut records = BTreeMap::new();
+        for node in widget_view(&groups[index])?.widgets(asset)? {
+            records.insert(node.id, widgets::encode_widget(&node)?);
+        }
+        for id in changed {
+            let original = source
+                .raw_or_project(id)
+                .map(|n| widgets::encode_widget(&n))
+                .transpose()?;
+            if records.get(&id) != original.as_ref() {
+                return Err(conflict("changed UI widget differs from its source page"));
+            }
+            if let Some(node) = candidate.raw_or_project(id) {
+                records.insert(id, widgets::encode_widget(&node)?);
+            } else {
+                records.remove(&id);
+            }
+        }
+        let new_pages = pack_widget_rows(asset, records.into_iter().map(Ok))?;
+        groups.splice(index..=index, new_pages.into_iter().map(widget_group));
+    }
+    Ok(())
 }
 
 fn require_ui(kind: &AssetKind) -> Result<()> {

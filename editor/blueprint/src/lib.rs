@@ -154,7 +154,9 @@ pub mod local_authoring;
 pub mod program_document;
 pub use program_document::{BlueprintProgramDocument, decode_program, encode_program};
 
+mod document_pages;
 mod program_adapter;
+pub use document_pages::{decode_definition_graph_pages, encode_definition_graph_pages};
 
 pub mod type_authoring;
 

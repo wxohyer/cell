@@ -1,0 +1,773 @@
+//! Program declarations, graph topology and sorted stable Node rows for the
+//! selected author document. Durable roots and all writes belong to Project.
+
+use crate::{
+    BehaviorSource, BlueprintProgramDocument, BlueprintWorkingGraph, DefinitionLimits, GraphData,
+    GraphDefinition, GraphId, GraphPresentation, GraphTarget, NodeData, NodeId, NodePresentation,
+    parse_graph_target, parse_node_target, parse_pin_target,
+    program_adapter::incremental::{self, BlueprintWorkingDefinition},
+    standalone_host::PreparedProgramHost,
+};
+use cell_project::{
+    ProjectCommandError, ProjectDocumentPageChanges, ProjectDocumentPageGroup,
+    ProjectDocumentPageSplice, ProjectDocumentPages, ProjectDomainAssetReference,
+    ProjectDomainPreparationBudget, ProjectDomainPrepareContext, ProjectDomainProjection,
+    ProjectDomainSchema, ProjectDomainWorkingState, ProjectErrorCode,
+};
+use cell_semantics::{
+    SemanticActionRequest, SemanticChange, SemanticQuery, SemanticRef, SemanticSnapshot,
+};
+use db::{AssetId, AssetKind, ProjectId};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+type Result<T> = std::result::Result<T, ProjectCommandError>;
+type Environment = incremental::node_budget::domain_environment::PreparedEnvironment;
+
+const SHELL: u8 = 1;
+const GRAPH: u8 = 2;
+const NODE: u8 = 3;
+const FORMAT: [u8; 4] = *b"CBPP";
+const VERSION: u8 = 1;
+const UNKEYED: [u8; 16] = [0; 16];
+const MAX_BODY: usize = 32 << 20;
+const ROWS_PER_GROUP: usize = 32;
+const TARGET_PAYLOAD: usize = 48 << 10;
+
+const OPERATIONS: &[&str] = &[
+    "blueprint.node_create",
+    "blueprint.node_move",
+    "blueprint.nodes_move",
+    "blueprint.property_set",
+    "blueprint.pin_connect",
+    "blueprint.pin_disconnect",
+    "blueprint.library_error_mode",
+];
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Shell {
+    program: BlueprintProgramDocument,
+    graph_order: Vec<GraphId>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NodeRow<Node, Presentation> {
+    graph: GraphId,
+    ordinal: u32,
+    node: Node,
+    presentation: Presentation,
+}
+
+type OwnedNodeRow = NodeRow<NodeData, Option<NodePresentation>>;
+type BorrowedNodeRow<'a> = NodeRow<&'a NodeData, Option<&'a NodePresentation>>;
+
+struct Working {
+    inner: Arc<dyn ProjectDomainWorkingState>,
+}
+
+impl ProjectDomainWorkingState for Working {
+    fn schema(&self) -> &str {
+        self.inner.schema()
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn component(&self, schema: &str) -> Option<&dyn std::any::Any> {
+        self.inner.component(schema)
+    }
+
+    fn encoded_size_upper_bound(&self) -> usize {
+        self.inner.encoded_size_upper_bound()
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        self.inner.encode()
+    }
+
+    fn prepare_action(
+        &self,
+        _asset: AssetId,
+        _revision: u64,
+        _request: &SemanticActionRequest,
+    ) -> Result<Option<cell_project::ProjectDomainDeltaResult>> {
+        Ok(None)
+    }
+
+    fn transition(
+        &self,
+        _delta: &serde_json::Value,
+        _reverse: bool,
+    ) -> Result<Arc<dyn ProjectDomainWorkingState>> {
+        Err(unsupported(
+            "paged Program transitions require the document session",
+        ))
+    }
+
+    fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
+        self.inner.referenced_assets()
+    }
+}
+
+pub(crate) fn schema(mut schema: ProjectDomainSchema) -> ProjectDomainSchema {
+    schema
+        .operations
+        .retain(|op| OPERATIONS.contains(&op.action.operation.as_str()));
+    schema
+}
+
+pub(crate) fn can_query(asset: AssetId, root: &dyn ProjectDomainWorkingState) -> bool {
+    root.as_any().is_some_and(|root| root.is::<Working>()) && definition(root, asset).is_ok()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn query(
+    environment: &Environment,
+    project: ProjectId,
+    asset: AssetId,
+    revision: u64,
+    root: &dyn ProjectDomainWorkingState,
+    query: &SemanticQuery,
+    offset: usize,
+    limit: usize,
+    projection: Option<&ProjectDomainProjection>,
+    budget_sink: &mut dyn ProjectDomainPreparationBudget,
+) -> Result<Option<(SemanticSnapshot, usize)>> {
+    let profile = schema(environment.operation_schema().clone());
+    if projection.is_some_and(|projection| projection.schema_only) {
+        return Ok(Some((SemanticSnapshot::new(profile.domain, revision), 0)));
+    }
+    let size = root.encoded_size_upper_bound() as u64;
+    budget_sink.reserve(size * 8, size * 6, size * 4)?;
+    let doc = definition(root, asset)?
+        .materialize_program()
+        .ok_or_else(|| invalid("selected Program document is missing"))?;
+    let mut snapshot = crate::program_adapter::query_document_with_host(
+        project,
+        asset,
+        &doc,
+        revision,
+        &Default::default(),
+        &host(environment),
+    )?;
+    for node in &mut snapshot.nodes {
+        node.affordances.retain(|action| {
+            profile
+                .operations
+                .iter()
+                .any(|entry| entry.action.operation == action.operation)
+        });
+    }
+    cell_project::filter_domain_snapshot(&mut snapshot, query)?;
+    let total = snapshot.nodes.len();
+    snapshot.nodes = snapshot
+        .nodes
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .collect();
+    Ok(Some((snapshot, total)))
+}
+
+pub(crate) fn encode(
+    environment: &Environment,
+    asset: AssetId,
+    kind: &AssetKind,
+    bytes: &[u8],
+) -> Result<ProjectDocumentPages> {
+    require_blueprint(kind)?;
+    let mut program = crate::program_document::decode_program_with_host(bytes, &host(environment))?;
+    let BehaviorSource::Inline { definition } = &mut program.attachment.source else {
+        return Err(unsupported(
+            "selected Program pages require an inline definition",
+        ));
+    };
+    let graphs = std::mem::take(&mut definition.graphs);
+    let graph_order = graphs.iter().map(|graph| graph.id).collect();
+    let mut groups = vec![group(
+        asset,
+        SHELL,
+        UNKEYED,
+        UNKEYED,
+        &Shell {
+            program,
+            graph_order,
+        },
+    )?];
+    groups.extend(encode_definition_graph_pages(asset, graphs, &[])?);
+    let pages = ProjectDocumentPages { groups };
+    pages.validate_payload_extent(MAX_BODY)?;
+    Ok(pages)
+}
+
+/// Independent topology and node pages shared by Program and inline host documents.
+pub fn encode_definition_graph_pages(
+    asset: AssetId,
+    mut graphs: Vec<GraphDefinition>,
+    previous_node_ends: &[[u8; 16]],
+) -> Result<Vec<ProjectDocumentPageGroup>> {
+    let mut groups = Vec::new();
+    graphs.sort_unstable_by_key(|graph| graph.id);
+    let mut rows = Vec::new();
+    for graph in &mut graphs {
+        let mut presentation = std::mem::take(&mut graph.data.presentation.nodes);
+        for (ordinal, node) in std::mem::take(&mut graph.data.nodes)
+            .into_iter()
+            .enumerate()
+        {
+            let appearance = presentation.remove(&node.id);
+            rows.push(NodeRow {
+                graph: graph.id,
+                ordinal: ordinal as u32,
+                node,
+                presentation: appearance,
+            });
+        }
+        let key = graph.id.to_bytes();
+        groups.push(group(asset, GRAPH, key, key, graph)?);
+    }
+    rows.sort_unstable_by_key(|row| row.node.id);
+    // Keep each established node range independent on later edits, including
+    // insertions at the beginning of the document's key space.
+    let mut remaining = rows.as_slice();
+    for end in previous_node_ends {
+        let count = remaining.partition_point(|row| row.node.id.to_bytes() <= *end);
+        let (range, rest) = remaining.split_at(count);
+        groups.extend(encode_nodes(asset, range.iter().map(borrow))?);
+        remaining = rest;
+    }
+    groups.extend(encode_nodes(asset, remaining.iter().map(borrow))?);
+    Ok(groups)
+}
+
+pub(crate) fn open(
+    environment: Arc<Environment>,
+    asset: AssetId,
+    kind: &AssetKind,
+    pages: &ProjectDocumentPages,
+) -> Result<Arc<dyn ProjectDomainWorkingState>> {
+    require_blueprint(kind)?;
+    pages.validate_payload_extent(MAX_BODY)?;
+    let (shell, groups) = pages
+        .groups
+        .split_first()
+        .ok_or_else(|| invalid("Program shell missing"))?;
+    if (shell.role, shell.first, shell.last) != (SHELL, UNKEYED, UNKEYED) {
+        return Err(invalid("invalid Program shell key"));
+    }
+    let Shell {
+        mut program,
+        graph_order,
+    } = decode_group(asset, shell)?;
+    let BehaviorSource::Inline { definition } = &mut program.attachment.source else {
+        return Err(invalid("Program shell is missing its inline definition"));
+    };
+    let limits = DefinitionLimits::default();
+    if !definition.graphs.is_empty() || graph_order.len() > limits.graphs {
+        return Err(invalid("invalid Program shell graph inventory"));
+    }
+    definition.graphs = decode_definition_graph_pages(asset, graph_order, groups)?;
+    let bytes = crate::program_document::encode_program_with_host(&program, &host(&environment))?;
+    let bytes = Arc::new(bytes.into_boxed_slice().into_vec());
+    environment.require_record_construction_plan()?;
+    let inner = incremental::open_validated_program(
+        asset,
+        bytes.as_slice(),
+        program,
+        environment,
+        Some(bytes.clone()),
+    )?
+    .ok_or_else(|| invalid("paged Program working root is missing"))?;
+    Ok(Arc::new(Working { inner }))
+}
+
+/// Restore declared graph and node order, checking every page's owner and range.
+pub fn decode_definition_graph_pages(
+    asset: AssetId,
+    graph_order: Vec<GraphId>,
+    groups: &[ProjectDocumentPageGroup],
+) -> Result<Vec<GraphDefinition>> {
+    let limits = DefinitionLimits::default();
+    if graph_order.len() > limits.graphs {
+        return Err(budget("graph inventory exceeds definition limit"));
+    }
+    let mut output = Vec::with_capacity(graph_order.len());
+    let mut graphs = BTreeMap::<_, (GraphDefinition, Vec<OwnedNodeRow>)>::new();
+    let mut node_count = 0;
+    for group in groups {
+        match group.role {
+            GRAPH => {
+                if graphs.len() >= limits.graphs {
+                    return Err(budget("Program graph page count exceeds definition limit"));
+                }
+                let graph: GraphDefinition = decode_group(asset, group)?;
+                let key = graph.id.to_bytes();
+                if (group.first, group.last) != (key, key)
+                    || !graph.data.nodes.is_empty()
+                    || !graph.data.presentation.nodes.is_empty()
+                {
+                    return Err(invalid("Program graph page ownership or contents differ"));
+                }
+                if graphs.insert(graph.id, (graph, Vec::new())).is_some() {
+                    return Err(invalid("repeated graph page"));
+                }
+            }
+            NODE => {
+                let rows = decode_nodes(asset, group)?;
+                node_count += rows.len();
+                if node_count > limits.nodes {
+                    return Err(budget("Program node page count exceeds definition limit"));
+                }
+                for row in rows {
+                    let (_, nodes) = graphs
+                        .get_mut(&row.graph)
+                        .ok_or_else(|| invalid("Program node belongs to a missing graph"))?;
+                    nodes.push(row);
+                }
+            }
+            _ => return Err(invalid("unknown Program page role")),
+        }
+    }
+    for id in graph_order {
+        let (mut graph, mut rows) = graphs
+            .remove(&id)
+            .ok_or_else(|| invalid("missing or repeated Program graph in declaration order"))?;
+        rows.sort_unstable_by_key(|row| row.ordinal);
+        for (ordinal, row) in rows.into_iter().enumerate() {
+            if row.ordinal as usize != ordinal {
+                return Err(invalid("Program node order has a gap or repeated ordinal"));
+            }
+            if let Some(presentation) = row.presentation {
+                graph
+                    .data
+                    .presentation
+                    .nodes
+                    .insert(row.node.id, presentation);
+            }
+            graph.data.nodes.push(row.node);
+        }
+        output.push(graph);
+    }
+    if !graphs.is_empty() {
+        return Err(invalid(
+            "unexpected graph outside Program declaration order",
+        ));
+    }
+    Ok(output)
+}
+
+pub(crate) fn prepare(
+    asset: AssetId,
+    revision: u64,
+    source: &Arc<dyn ProjectDomainWorkingState>,
+    pages: &ProjectDocumentPages,
+    request: &SemanticActionRequest,
+    context: &ProjectDomainPrepareContext,
+) -> Result<ProjectDocumentPageChanges> {
+    if !OPERATIONS.contains(&request.operation.as_str()) {
+        return Err(unsupported("operation has no paged Program producer"));
+    }
+    let root = source
+        .as_any()
+        .and_then(|root| root.downcast_ref::<Working>())
+        .ok_or_else(|| invalid("selected Program working root is missing"))?;
+    let current = definition(root.inner.as_ref(), asset)?;
+    let (result, candidate) = current
+        .prepare_paged_action(revision, request, context)?
+        .ok_or_else(|| unsupported("action has no local Program effect"))?;
+    if result.diff.changes.is_empty()
+        && result.reverse_diff.changes.is_empty()
+        && root
+            .inner
+            .is_noop_action(asset, revision, request, &result)?
+    {
+        return Ok(ProjectDocumentPageChanges {
+            candidate: source.clone(),
+            result,
+            splices: Vec::new(),
+        });
+    }
+    let inner = match candidate {
+        Some(candidate) => candidate,
+        None => root.inner.transition(&result.delta, false)?,
+    };
+    let next = definition(inner.as_ref(), asset)?;
+    let (target, footprint) = effect(asset, request, &result.diff)?;
+    let before = current
+        .graph(target)
+        .ok_or_else(|| invalid("Program edit graph is missing"))?;
+    let after = next
+        .graph(target)
+        .ok_or_else(|| invalid("prepared Program graph is missing"))?;
+    let mut splices = Vec::new();
+    if footprint.topology {
+        let GraphTarget::Definition { graph, .. } = target;
+        let key = graph.to_bytes();
+        let start = pages
+            .groups
+            .partition_point(|group| (group.role, group.last) < (GRAPH, key));
+        let old = pages
+            .groups
+            .get(start)
+            .filter(|group| (group.role, group.first, group.last) == (GRAPH, key, key))
+            .ok_or_else(|| invalid("Program edit graph topology page is missing"))?;
+        if graph_group(asset, &before)?.chunks != old.chunks {
+            return Err(invalid("Program graph topology differs from author state"));
+        }
+        let edited = graph_group(asset, &after)?;
+        if edited.chunks != old.chunks {
+            splices.push(ProjectDocumentPageSplice {
+                start,
+                remove: 1,
+                insert: vec![edited],
+            });
+        }
+    }
+    edit_nodes(asset, pages, &before, &after, footprint.nodes, &mut splices)?;
+    if splices.is_empty() {
+        if !result.diff.changes.is_empty() || !result.reverse_diff.changes.is_empty() {
+            return Err(invalid(
+                "Program semantic effect has no changed author pages",
+            ));
+        }
+        return Ok(ProjectDocumentPageChanges {
+            candidate: source.clone(),
+            result,
+            splices,
+        });
+    }
+    Ok(ProjectDocumentPageChanges {
+        candidate: Arc::new(Working { inner }),
+        result,
+        splices,
+    })
+}
+
+fn definition(
+    root: &dyn ProjectDomainWorkingState,
+    asset: AssetId,
+) -> Result<BlueprintWorkingDefinition> {
+    incremental::working_definition_from_state(root)
+        .filter(|definition| definition.asset() == asset && definition.main_graph().is_some())
+        .ok_or_else(|| invalid("selected Program Definition identity differs"))
+}
+
+struct Effect {
+    nodes: BTreeSet<NodeId>,
+    topology: bool,
+}
+
+fn effect(
+    asset: AssetId,
+    request: &SemanticActionRequest,
+    diff: &cell_semantics::SemanticDiff,
+) -> Result<(GraphTarget, Effect)> {
+    let (owner, target) = parse_graph_target(&request.target)
+        .or_else(|| parse_node_target(&request.target).map(|(owner, graph, _)| (owner, graph)))
+        .or_else(|| parse_pin_target(&request.target).map(|(owner, graph, _, _)| (owner, graph)))
+        .filter(|(owner, _)| *owner == asset.into_raw())
+        .ok_or_else(|| invalid("paged Program action needs a complete graph identity"))?;
+    let mut nodes = BTreeSet::new();
+    let mut topology = false;
+    for change in &diff.changes {
+        let reference = match change {
+            SemanticChange::NodeAdded { node } => &node.reference,
+            SemanticChange::NodeRemoved { target } => target,
+            SemanticChange::NodeUpdated { after, .. } => &after.reference,
+            SemanticChange::NodeEnabledChanged { target, .. } => target,
+            SemanticChange::PropertyChanged {
+                target, property, ..
+            } => {
+                if property.as_str() == "behavior.group_presentation" {
+                    topology = true;
+                }
+                target
+            }
+            SemanticChange::RelationAdded { relation }
+            | SemanticChange::RelationRemoved { relation } => {
+                for reference in [&relation.source, &relation.target] {
+                    if let Some(id) = effect_node(reference, owner, target) {
+                        nodes.insert(id);
+                    }
+                }
+                &relation.source
+            }
+        };
+        if let Some(id) = effect_node(reference, owner, target) {
+            nodes.insert(id);
+        }
+        topology |= matches!(
+            reference.kind.as_str(),
+            "blueprint.connection_record"
+                | "blueprint.wire_route_record"
+                | "blueprint.group_pins_record"
+        );
+    }
+    Ok((target, Effect { nodes, topology }))
+}
+
+fn effect_node(
+    reference: &SemanticRef,
+    owner: cell_id::CellId,
+    target: GraphTarget,
+) -> Option<NodeId> {
+    parse_node_target(reference)
+        .or_else(|| parse_pin_target(reference).map(|(owner, graph, id, _)| (owner, graph, id)))
+        .filter(|(candidate_owner, candidate_target, _)| {
+            (*candidate_owner, *candidate_target) == (owner, target)
+        })
+        .map(|(_, _, id)| id)
+}
+
+fn edit_nodes(
+    asset: AssetId,
+    pages: &ProjectDocumentPages,
+    before: &BlueprintWorkingGraph,
+    after: &BlueprintWorkingGraph,
+    touched: BTreeSet<NodeId>,
+    splices: &mut Vec<ProjectDocumentPageSplice>,
+) -> Result<()> {
+    let mut by_group = BTreeMap::<usize, Vec<NodeId>>::new();
+    for id in touched {
+        let key = id.to_bytes();
+        let upper = pages
+            .groups
+            .partition_point(|page| (page.role, page.last) < (NODE, key));
+        let index = pages
+            .groups
+            .get(upper)
+            .filter(|page| page.role == NODE && page.first <= key)
+            .map(|_| upper)
+            .or_else(|| {
+                upper
+                    .checked_sub(1)
+                    .filter(|index| pages.groups[*index].role == NODE)
+            })
+            .or_else(|| {
+                pages
+                    .groups
+                    .get(upper)
+                    .filter(|page| page.role == NODE)
+                    .map(|_| upper)
+            });
+        by_group.entry(index.unwrap_or(upper)).or_default().push(id);
+    }
+    let GraphTarget::Definition { graph, .. } = before.target();
+    for (start, ids) in by_group {
+        let prior = pages.groups.get(start).filter(|group| group.role == NODE);
+        let mut rows: Vec<OwnedNodeRow> = prior
+            .map(|page| decode_nodes(asset, page))
+            .transpose()?
+            .unwrap_or_default();
+        let mut changed = false;
+        for id in ids {
+            let original = before.node(id);
+            let candidate = after
+                .node(id)
+                .ok_or_else(|| invalid("paged Program effect deleted an unsupported node"))?;
+            let new_presentation = after.node_presentation_override(id);
+            match rows.binary_search_by_key(&id, |row| row.node.id) {
+                Ok(index) => {
+                    let row = &mut rows[index];
+                    if row.graph != graph
+                        || !same(&Some(&row.node), &original)?
+                        || !same(
+                            &row.presentation.as_ref(),
+                            &before.node_presentation_override(id),
+                        )?
+                    {
+                        return Err(invalid("Program page node differs from author state"));
+                    }
+                    if !same(&row.node, candidate)?
+                        || !same(&row.presentation.as_ref(), &new_presentation)?
+                    {
+                        row.node = candidate.clone();
+                        row.presentation = new_presentation.cloned();
+                        changed = true;
+                    }
+                }
+                Err(index) => {
+                    if original.is_some() || after.node_count() != before.node_count() + 1 {
+                        return Err(invalid("unexpected Program page membership change"));
+                    }
+                    rows.insert(
+                        index,
+                        NodeRow {
+                            graph,
+                            ordinal: before.node_count() as u32,
+                            node: candidate.clone(),
+                            presentation: new_presentation.cloned(),
+                        },
+                    );
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            let insert = encode_nodes(asset, rows.iter().map(borrow))?;
+            splices.push(ProjectDocumentPageSplice {
+                start,
+                remove: usize::from(prior.is_some()),
+                insert,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn graph_group(asset: AssetId, graph: &BlueprintWorkingGraph) -> Result<ProjectDocumentPageGroup> {
+    let GraphTarget::Definition { graph: id, .. } = graph.target();
+    let page = GraphDefinition {
+        id,
+        name: graph.name().into(),
+        locals: graph.locals_iter().cloned().collect(),
+        data: GraphData {
+            nodes: Vec::new(),
+            connections: graph.connections_iter().cloned().collect(),
+            presentation: GraphPresentation {
+                nodes: BTreeMap::new(),
+                comments: graph
+                    .comments()
+                    .map(|(id, row)| (id, row.clone()))
+                    .collect(),
+                groups: graph
+                    .groups_iter()
+                    .map(|(id, row)| (id, row.clone()))
+                    .collect(),
+                group_pins: graph
+                    .group_pins()
+                    .map(|(id, row)| (id, row.clone()))
+                    .collect(),
+                routes: graph
+                    .routes_iter()
+                    .map(|(id, row)| (id, row.clone()))
+                    .collect(),
+            },
+        },
+    };
+    let key = id.to_bytes();
+    group(asset, GRAPH, key, key, &page)
+}
+
+fn borrow(row: &OwnedNodeRow) -> BorrowedNodeRow<'_> {
+    NodeRow {
+        graph: row.graph,
+        ordinal: row.ordinal,
+        node: &row.node,
+        presentation: row.presentation.as_ref(),
+    }
+}
+
+fn encode_nodes<'a>(
+    asset: AssetId,
+    rows: impl Iterator<Item = BorrowedNodeRow<'a>>,
+) -> Result<Vec<ProjectDocumentPageGroup>> {
+    let mut groups = Vec::new();
+    let mut pending = Vec::<BorrowedNodeRow<'_>>::new();
+    let mut bytes = 2;
+    for row in rows {
+        let size = serde_json::to_vec(&row).map_err(invalid)?.len() + 1;
+        if !pending.is_empty() && (pending.len() == ROWS_PER_GROUP || bytes + size > TARGET_PAYLOAD)
+        {
+            groups.push(node_group(asset, &pending)?);
+            pending.clear();
+            bytes = 2;
+        }
+        bytes += size;
+        pending.push(row);
+    }
+    if !pending.is_empty() {
+        groups.push(node_group(asset, &pending)?);
+    }
+    Ok(groups)
+}
+
+fn node_group(asset: AssetId, rows: &[BorrowedNodeRow<'_>]) -> Result<ProjectDocumentPageGroup> {
+    let first = rows[0].node.id.to_bytes();
+    let last = rows[rows.len() - 1].node.id.to_bytes();
+    group(asset, NODE, first, last, &rows)
+}
+
+fn decode_nodes(asset: AssetId, page: &ProjectDocumentPageGroup) -> Result<Vec<OwnedNodeRow>> {
+    let rows: Vec<OwnedNodeRow> = decode_group(asset, page)?;
+    if rows.is_empty()
+        || rows.len() > ROWS_PER_GROUP
+        || rows.first().map(|row| row.node.id.to_bytes()) != Some(page.first)
+        || rows.last().map(|row| row.node.id.to_bytes()) != Some(page.last)
+        || rows
+            .windows(2)
+            .any(|pair| pair[0].node.id >= pair[1].node.id)
+    {
+        return Err(invalid("Program node page keys differ from ordered rows"));
+    }
+    Ok(rows)
+}
+
+fn group(
+    asset: AssetId,
+    role: u8,
+    first: [u8; 16],
+    last: [u8; 16],
+    value: &impl Serialize,
+) -> Result<ProjectDocumentPageGroup> {
+    let bytes = serde_json::to_vec(value).map_err(invalid)?;
+    ProjectDocumentPageGroup::encode_payload(
+        asset,
+        FORMAT,
+        VERSION,
+        (role, first, last),
+        &bytes,
+        MAX_BODY,
+    )
+}
+
+fn decode_group<T: DeserializeOwned + Serialize>(
+    asset: AssetId,
+    group: &ProjectDocumentPageGroup,
+) -> Result<T> {
+    let bytes = group.decode_payload(asset, FORMAT, VERSION, MAX_BODY)?;
+    let value = serde_json::from_slice(&bytes).map_err(invalid)?;
+    if serde_json::to_vec(&value).map_err(invalid)? != bytes.as_ref() {
+        return Err(invalid("Program page payload is not canonical"));
+    }
+    Ok(value)
+}
+
+fn same<T: Serialize>(before: &T, after: &T) -> Result<bool> {
+    Ok(serde_json::to_vec(before).map_err(invalid)?
+        == serde_json::to_vec(after).map_err(invalid)?)
+}
+
+fn host(environment: &Environment) -> PreparedProgramHost<'_> {
+    PreparedProgramHost {
+        catalog: environment.catalog(),
+        registry: environment.registry(),
+    }
+}
+
+fn require_blueprint(kind: &AssetKind) -> Result<()> {
+    if *kind != AssetKind::Blueprint {
+        return Err(unsupported(
+            "Program author pages require a Blueprint asset",
+        ));
+    }
+    Ok(())
+}
+
+fn unsupported(message: &'static str) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::Unsupported, message)
+}
+
+fn budget(message: &'static str) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::BudgetExceeded, message)
+}
+
+fn invalid(error: impl std::fmt::Display) -> ProjectCommandError {
+    ProjectCommandError::new(ProjectErrorCode::InvalidRequest, error.to_string())
+}

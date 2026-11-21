@@ -104,9 +104,11 @@ Plot 通过共享注册表进入 Palette 和 Inspector。默认范围、轴平�
 文档信息和单个控件页可独立读取，完整物化仍经原布局注册表和作者预算校验。
 
 `prepare_paged_property_change` 以已校验的 `UiOwningWorking` 为来源，沿用原属性命令与
-双向 Diff 规则，产出单控件名称、文本或可见性修改的候选和对应页替换。源根打开当前仍需要
-完整 UI 正文。ProjectSession 的授权、接受、发布及恢复接入按[文档存储设计](../../docs/architecture/document-scoped-project-storage.md)推进。
-当前 Provider 继续使用原作者入口。
+双向 Diff 规则，产出单控件名称、文本或可见性修改的候选和对应页替换。正式文档
+命令通过 ProjectSession 接受，按已验证的语义变化选择控件、文档信息和行为页。
+较大的私有内联蓝图与独立 Program 使用同一图和节点页编码，保留节点声明顺序及显示属性；
+增加节点时尽量沿用原有页范围。共享行为保存原资源引用。当前首次进入一个 UI 文档会
+物化该文档的正文。会话级撤销、关闭与恢复约定见[文档存储设计](../../docs/architecture/document-scoped-project-storage.md)。
 
 ## 资源组合与公开 Slot
 

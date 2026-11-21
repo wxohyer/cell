@@ -162,6 +162,46 @@ struct AuthoringEffect {
     birth: Birth,
     plan: current_plan::Mutation,
 }
+
+/// Physical UI rows affected by a validated transition, including indirect
+/// changes caused by widget retirement (curve removal and slot unbinding).
+#[derive(Default)]
+pub(crate) struct ChangedPageRows {
+    pub(crate) widgets: BTreeSet<UiNodeId>,
+    pub(crate) shell: bool,
+    pub(crate) attachment: bool,
+}
+
+pub(crate) fn changed_page_rows(
+    asset: AssetId,
+    delta: &Value,
+) -> Result<ChangedPageRows, ProjectCommandError> {
+    let mut rows = ChangedPageRows::default();
+    if delta.get("schema_id").and_then(Value::as_str) == Some(effect::UI_PROPERTY_RECORDS_SCHEMA) {
+        let records = PropertyBatch::deserialize(delta).map_err(invalid)?;
+        for edit in records.edits {
+            rows.widgets.insert(effect::node_ref(asset, &edit.target)?);
+        }
+        return Ok(rows);
+    }
+    let effect = AuthoringEffect::deserialize(delta).map_err(invalid)?;
+    match effect.plan {
+        current_plan::Mutation::Tree {
+            records,
+            retired_curves,
+            unbind,
+        } => {
+            rows.widgets = records.changed_widget_rows();
+            rows.shell = !retired_curves.is_empty();
+            rows.attachment = unbind.is_some();
+        }
+        current_plan::Mutation::Behavior { .. } => rows.attachment = true,
+        current_plan::Mutation::Curve { .. } | current_plan::Mutation::Stylesheet { .. } => {
+            rows.shell = true
+        }
+    }
+    Ok(rows)
+}
 pub(super) struct AuthoringNoopWitness {
     revision: u64,
     request: Vec<u8>,

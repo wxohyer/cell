@@ -95,13 +95,24 @@ pub(crate) fn query_with_host(
     host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
 ) -> Result<SemanticSnapshot, ProjectCommandError> {
     let document = crate::program_document::decode_program_with_host(bytes, host)?;
-    let source = resolve(&document, descriptors)?;
+    query_document_with_host(project, asset, &document, revision, descriptors, host)
+}
+
+pub(crate) fn query_document_with_host(
+    project: db::ProjectId,
+    asset: AssetId,
+    document: &BlueprintProgramDocument,
+    revision: u64,
+    descriptors: &ProjectDomainDescriptors,
+    host: &impl crate::behavior::BehaviorHost<ProjectDomainAssetReference, NoLocalTarget>,
+) -> Result<SemanticSnapshot, ProjectCommandError> {
+    let source = resolve(document, descriptors)?;
     let definition = source
         .as_ref()
         .map(|s| &s.definition)
         .or_else(|| document.attachment.inline_definition())
         .unwrap();
-    let mut result = snapshot_with_host(asset, revision, &document, source.as_ref(), host)?;
+    let mut result = snapshot_with_host(asset, revision, document, source.as_ref(), host)?;
     public_interface::enrich_attachment_public_interface_query(
         &mut result,
         project.into_raw(),

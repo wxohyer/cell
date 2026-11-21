@@ -4,6 +4,27 @@ use cell_semantics::{SemanticQuery, SemanticSnapshot};
 #[path = "current_query_cost.rs"]
 mod cost;
 impl UiOwningWorking {
+    pub(crate) fn page_shell(&self) -> crate::paged_author::UiPagedAuthorShell {
+        crate::paged_author::UiPagedAuthorShell {
+            title: self.base.title.clone(),
+            root: self.root(),
+            stylesheet: self.stylesheet().to_owned(),
+            public_slots: self.base.public_slots.clone(),
+            plot_curves: self.curves.iter().cloned().collect(),
+        }
+    }
+
+    pub(crate) fn page_attachment(
+        &self,
+    ) -> Option<
+        blueprint_definition::BehaviorAttachment<
+            crate::behavior::UiBehaviorResource,
+            crate::behavior::UiBehaviorTarget,
+        >,
+    > {
+        self.attachment.as_ref().map(AttachmentRoot::materialize)
+    }
+
     pub(crate) fn project_layout(&self) -> LayoutDocument {
         record_work(|s| s.materializations += 1);
         LayoutDocument {

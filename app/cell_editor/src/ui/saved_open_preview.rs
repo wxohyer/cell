@@ -38,6 +38,19 @@ pub(super) struct MountedPreview {
 }
 
 impl CellEditor {
+    pub(super) fn observe_clean_document_frame(&mut self) {
+        if let Some(frame) = self.project_controller.clean_document_open_frame()
+            && self.editor_area_visible()
+            && self.editor_documents.active_ui_layout_painted(
+                frame.project,
+                frame.asset,
+                frame.revision,
+            )
+        {
+            self.project_controller.mark_clean_document_presented();
+        }
+    }
+
     pub(super) fn sync_saved_open_preview(&mut self) -> bool {
         let source = self.project_controller.saved_open_preview();
         let generation = source.map(|source| source.generation);

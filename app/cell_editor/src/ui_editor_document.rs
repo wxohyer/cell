@@ -5,11 +5,22 @@ use eui::{
     BuildOutput, LayoutConstraints, Renderer, Widget, WidgetId, WidgetRef, WidgetVisibility,
 };
 use math::{Rect, Vec2};
+#[cfg(not(target_arch = "wasm32"))]
+use std::{cell::Cell, rc::Rc};
 use ui_editor_frontend::{UiAuthorViews, author_view::UiAuthorSurface, document::UiDocument};
 
 pub(crate) struct UiEditorDocument {
     pub layout: UiDocument,
     pub logic: BlueprintDocument,
+    #[cfg(not(target_arch = "wasm32"))]
+    layout_frame: Rc<LayoutFrame>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+struct LayoutFrame {
+    installed_revision: Cell<Option<u64>>,
+    painted_revision: Cell<Option<u64>>,
 }
 impl std::ops::Deref for UiEditorDocument {
     type Target = UiDocument;
@@ -31,16 +42,37 @@ impl UiEditorDocument {
         let (layout_root, layout) = UiDocument::new_with_theme(theme, font, images);
         let (logic_root, logic) = BlueprintDocument::new_with_theme(theme);
         let views = layout.views.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let layout_frame = Rc::new(LayoutFrame::default());
         let root = Box::new(AuthorSurfaces {
             id: WidgetId::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
+            #[cfg(not(target_arch = "wasm32"))]
+            layout_frame: Rc::clone(&layout_frame),
             children: [
                 SurfaceLayer::new(layout_root, views.clone(), UiAuthorSurface::Layout),
                 SurfaceLayer::new(logic_root, views, UiAuthorSurface::Logic),
             ],
         });
-        (root, Self { layout, logic })
+        (
+            root,
+            Self {
+                layout,
+                logic,
+                #[cfg(not(target_arch = "wasm32"))]
+                layout_frame,
+            },
+        )
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn observe_layout_revision(&self, revision: u64) {
+        self.layout_frame.installed_revision.set(Some(revision));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn layout_painted(&self, revision: u64) -> bool {
+        self.layout_frame.painted_revision.get() == Some(revision)
     }
     pub fn template_outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
         vec![
@@ -176,6 +208,39 @@ struct AuthorSurfaces {
     bounds: Rect,
     children: [SurfaceLayer; 2],
     dirty: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    layout_frame: Rc<LayoutFrame>,
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod open_paint_tests {
+    use super::*;
+    use ui_editor::layout_document::{LayoutDocument, UiLayoutNode};
+
+    #[test]
+    fn document_open_paint_requires_the_rendered_layout() {
+        let host = eui::UiScene::new(eui::Label::new("Host"));
+        let font = host.font_atlas();
+        let images = host.image_atlas();
+        let (root, mut editor) =
+            UiEditorDocument::new_with_theme(&host.theme(), font.clone(), images.clone());
+        let mut scene = eui::UiScene::from_boxed_with_shared_resources(root, font, images);
+        let revision = 1;
+        let size = Vec2::new(900., 600.);
+        editor.observe_layout_revision(revision);
+        scene.render(size);
+        assert!(!editor.layout_painted(revision));
+
+        let mut node = UiLayoutNode::new("Label");
+        node.text = "Main author layout".into();
+        let layout = LayoutDocument::new("Main", node);
+        editor.sync_author(Some(&layout), revision, None);
+        assert!(!editor.layout_painted(revision));
+        editor.views.invalidate_changed_views(&mut scene);
+        scene.render(size);
+        assert!(editor.layout_painted(revision));
+        assert!(!editor.layout_painted(revision + 1));
+    }
 }
 impl Widget for AuthorSurfaces {
     fn id(&self) -> WidgetId {
@@ -204,6 +269,16 @@ impl Widget for AuthorSurfaces {
         for child in &self.children {
             if child.visibility().is_visible() {
                 renderer.render_widget(child);
+                #[cfg(not(target_arch = "wasm32"))]
+                if child.surface == UiAuthorSurface::Layout
+                    && child.bounds.width() > 0.0
+                    && child.bounds.height() > 0.0
+                    && child.views.geometry_generation().is_some()
+                {
+                    self.layout_frame
+                        .painted_revision
+                        .set(self.layout_frame.installed_revision.get());
+                }
             }
         }
     }
@@ -271,6 +346,8 @@ fn retained_surface_invalidation_preserves_hidden_debt_and_active_child_paint() 
             id: WidgetId::new_v4(),
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             dirty: true,
+            #[cfg(not(target_arch = "wasm32"))]
+            layout_frame: Rc::new(LayoutFrame::default()),
             children: [
                 SurfaceLayer::new(layout, views.clone(), UiAuthorSurface::Layout),
                 SurfaceLayer::new(logic, views.clone(), UiAuthorSurface::Logic),

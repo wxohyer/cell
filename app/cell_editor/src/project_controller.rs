@@ -156,6 +156,8 @@ pub struct ProjectController {
     #[cfg(not(target_arch = "wasm32"))]
     open_preview_generation: u64,
     #[cfg(not(target_arch = "wasm32"))]
+    document_open_frame: Option<saved_open::DocumentOpenFrame>,
+    #[cfg(not(target_arch = "wasm32"))]
     document_recovery: document_recovery::DocumentRecovery,
     /// Disposable directory invalidation projection, derived from an already
     /// read Explorer snapshot. It never authorizes or resolves an implementation.
@@ -533,6 +535,13 @@ enum ProjectTaskEvent {
         event: Box<ProjectTaskEvent>,
         main: Option<AssetId>,
     },
+    #[cfg(not(target_arch = "wasm32"))]
+    CleanDocumentOpened {
+        event: Box<ProjectTaskEvent>,
+        baseline: cell_project::ProjectDocumentBaseline,
+        layout: Box<ui_editor::layout_document::LayoutDocument>,
+        presentation: saved_open::DocumentOpenFrame,
+    },
     ProjectOpened {
         session: ProjectSessionHandle,
         projects: Vec<ProjectStoreRecord>,
@@ -719,6 +728,7 @@ impl ProjectController {
                 session_binding_generation: 0,
                 saved_preview: None,
                 open_preview_generation: 0,
+                document_open_frame: None,
                 document_recovery: Default::default(),
                 function_package_stamp: Vec::new(),
                 #[cfg(feature = "memory-authoring-test")]
@@ -4490,6 +4500,28 @@ impl ProjectController {
                 #[cfg(not(feature = "memory-authoring-test"))]
                 let result = self.apply_task_event(*event);
                 self.open_recovered_main(result, main)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ProjectTaskEvent::CleanDocumentOpened {
+                event,
+                baseline,
+                layout,
+                presentation,
+            } => {
+                self.saved_preview = None;
+                let result = self.apply_task_event(*event);
+                if result.error_code.is_some() {
+                    return result;
+                }
+                let asset = baseline.asset();
+                if let Err(error) = self.install_open_document_ui(baseline, *layout) {
+                    return scene_port_outcome(error);
+                }
+                let result = self.open_recovered_main(result, Some(asset));
+                if result.error_code.is_none() {
+                    self.document_open_frame = Some(presentation);
+                }
+                result
             }
             ProjectTaskEvent::ProjectOpened {
                 session,

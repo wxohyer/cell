@@ -407,6 +407,44 @@ impl UiControllerState {
     }
 }
 impl ProjectController {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn install_open_document_ui(
+        &mut self,
+        baseline: cell_project::ProjectDocumentBaseline,
+        layout: LayoutDocument,
+    ) -> Result<(), ProjectSessionPortError> {
+        let source = self
+            .session
+            .as_ref()
+            .and_then(|source| source.document_session())
+            .ok_or_else(|| failure(ProjectSessionErrorCode::InvalidTarget, "主 UI 会话未安装"))?;
+        source.authorize_document_view(baseline)?;
+        let author = source.current_open_document(baseline.asset())?;
+        if author.baseline != baseline || author.dirty {
+            return Err(failure(
+                ProjectSessionErrorCode::RevisionConflict,
+                "主 UI 作者来源已变化",
+            ));
+        }
+        let snapshot = Arc::new(UiAuthorSnapshot {
+            project: baseline.project(),
+            asset: baseline.asset(),
+            project_revision: baseline.project_revision(),
+            document_revision: baseline.document_revision(),
+            document: Some(layout),
+            dirty: author.dirty,
+            #[cfg(feature = "memory-authoring-test")]
+            edit_cursor: Some(cell_project::ProjectEditCursor {
+                session: baseline.session(),
+                seq: baseline.project_revision().value(),
+            }),
+        });
+        self.ui_author.asset = Some(baseline.asset());
+        self.ui_author.sync_layout_selection(&snapshot);
+        self.ui_author.snapshot = Some(snapshot);
+        Ok(())
+    }
+
     #[cfg(feature = "memory-authoring-test")]
     pub(super) fn session_ui_projection_ready(
         &self,
@@ -3032,11 +3070,13 @@ impl ProjectController {
                             })
                             .await?,
                         )
+                    } else if session.document_session().is_some() {
+                        session.author_cursor()?
                     } else {
                         None
                     };
                     #[cfg(feature = "memory-authoring-test")]
-                    if let Some(cursor) = cursor {
+                    if session_edits && let Some(cursor) = cursor {
                         match crate::run_input::read_with_backoff(&read_context, || async {
                             session.session_author_image(
                                 key.project,
@@ -3093,10 +3133,14 @@ impl ProjectController {
                     #[cfg(feature = "memory-authoring-test")]
                     if let Some(cursor) = cursor
                         && crate::run_input::read_with_backoff(&read_context, || async {
-                            session.edit_cursor()
+                            if session_edits {
+                                session.edit_cursor().map(Some)
+                            } else {
+                                session.author_cursor()
+                            }
                         })
                         .await?
-                            != cursor
+                            != Some(cursor)
                     {
                         return Err(failure(
                             ProjectSessionErrorCode::RevisionConflict,
@@ -3799,13 +3843,110 @@ impl ProjectController {
         else {
             return false;
         };
-        if !source
-            .current_open_document(key.asset)
-            .is_ok_and(|document| document.baseline.project_revision() == result.revision)
+        let Ok(author) = source.current_open_document(key.asset) else {
+            return false;
+        };
+        if author.baseline.project_revision() != result.revision {
+            return false;
+        }
+        #[cfg(feature = "memory-authoring-test")]
+        if self.try_project_document_property(key, result, author) {
+            return true;
+        }
+        self.try_apply_ui_local_result(key, result)
+    }
+
+    #[cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+    fn try_project_document_property(
+        &mut self,
+        key: UiRequestKey,
+        result: &cell_project::ProjectCommandResult,
+        author: cell_project::ProjectDocumentSnapshot,
+    ) -> bool {
+        let [
+            cell_project::ProjectChange::Semantic {
+                asset,
+                diff,
+                before_author_revision: Some(before),
+                after_author_revision: Some(after),
+            },
+            cell_project::ProjectChange::WorkingCopyChanged {
+                asset: changed,
+                dirty,
+            },
+        ] = result.diff.changes.as_slice()
+        else {
+            return false;
+        };
+        if *asset != key.asset
+            || *changed != key.asset
+            || author.baseline.project() != key.project
+            || author.baseline.asset() != key.asset
+            || author.baseline.document_revision() != *after
+            || author.dirty != *dirty
+            || result.diff.to_revision != result.revision
         {
             return false;
         }
-        self.try_apply_ui_local_result(key, result)
+        let from = cell_project::ProjectEditCursor {
+            session: author.baseline.session(),
+            seq: result.diff.from_revision.value(),
+        };
+        let to = cell_project::ProjectEditCursor {
+            session: author.baseline.session(),
+            seq: result.revision.value(),
+        };
+        let Some(snapshot) = self.ui_author.snapshot.as_mut().and_then(Arc::get_mut) else {
+            return false;
+        };
+        if snapshot.project != key.project
+            || snapshot.asset != key.asset
+            || snapshot.project_revision != result.diff.from_revision
+            || snapshot.document_revision != *before
+            || snapshot.edit_cursor != Some(from)
+        {
+            return false;
+        }
+        let Some(document) = snapshot.document.as_mut() else {
+            return false;
+        };
+        let body = cell_project::ProjectDocumentBytes::from_working_state(author.working);
+        let Some(layout) = ui_editor::owning_working::project_working_layout(&body) else {
+            return false;
+        };
+        let Some(patch) = layout.layout_read_patch(document, diff) else {
+            return false;
+        };
+        let Some(nodes) = patch.property_rows().and_then(|rows| {
+            rows.map(|row| {
+                Some(ui_editor_frontend::UiPropertyNodePatch {
+                    before: document.nodes.get(&row.id)?.clone(),
+                    after: row.clone(),
+                })
+            })
+            .collect::<Option<Vec<_>>>()
+        }) else {
+            return false;
+        };
+        patch.apply(document);
+        snapshot.project_revision = result.revision;
+        snapshot.document_revision = *after;
+        snapshot.edit_cursor = Some(to);
+        snapshot.dirty = *dirty;
+        self.ui_author.property_receipt = Some(ui_editor_frontend::UiPropertyReceipt {
+            project: key.project,
+            asset: key.asset,
+            project_revision: result.revision,
+            before_revision: *before,
+            after_revision: *after,
+            before_cursor: from,
+            after_cursor: to,
+            nodes,
+        });
+        self.ui_author.font_receipt = None;
+        self.ui_author.error = None;
+        self.ui_author.refresh_requested = false;
+        true
     }
 
     pub(super) fn ui_task_failed(&mut self) {

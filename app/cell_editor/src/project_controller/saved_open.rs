@@ -97,6 +97,15 @@ pub(crate) struct SavedOpenPreview {
     presented: bool,
 }
 
+pub(crate) struct DocumentOpenFrame {
+    pub(crate) project: ProjectId,
+    pub(crate) asset: AssetId,
+    pub(crate) revision: u64,
+    pub(crate) selected_at: std::time::Instant,
+    generation: u64,
+    path: String,
+}
+
 pub(super) enum SavedOpenProof {
     Published(cell_project::ProjectSavedOpenPreview),
     Document {
@@ -152,6 +161,10 @@ impl NativeOpen {
                 Ok(source) => source,
                 Err(error) => return failed_open(error),
             };
+            if source.state().is_ok_and(|state| !state.dirty) {
+                self.document_source = Some(source);
+                return self.open_clean_document(generation, selected_at).await;
+            }
             let preview = Self::document_preview(&source, generation, selected_at).await;
             self.document_source = Some(source);
             if let Ok(preview) = preview {
@@ -194,6 +207,66 @@ impl NativeOpen {
         self.restore(selected_at).await
     }
 
+    async fn open_clean_document(
+        mut self,
+        generation: u64,
+        selected_at: std::time::Instant,
+    ) -> ProjectTaskEvent {
+        let (session, main) = match self.restore_document(selected_at).await {
+            Ok(opened) => opened,
+            Err(error) => return failed_open(error),
+        };
+        let document = session
+            .document_session()
+            .expect("selected document source");
+        let author = match document.current_open_document(main) {
+            Ok(author) => author,
+            Err(error) => return failed_open(ProjectTaskFailure::Session(error)),
+        };
+        let dirty = match document.state() {
+            Ok(state) => state.dirty,
+            Err(error) => return failed_open(ProjectTaskFailure::Session(error)),
+        };
+        if dirty || author.dirty {
+            // A generation replacement can make a previously clean open dirty.
+            // Install the verified recovered author using the ordinary handoff.
+            return ProjectTaskEvent::NativeOpenFinished {
+                main: Some(main),
+                event: Box::new(self.document_opened_event(session)),
+            };
+        }
+        let layout = match document_project::ui_layout(&author) {
+            Ok(layout) => layout,
+            Err(error) => return failed_open(ProjectTaskFailure::Session(error)),
+        };
+        let baseline = author.baseline;
+        let presentation = DocumentOpenFrame {
+            project: baseline.project(),
+            asset: main,
+            revision: baseline.document_revision(),
+            path: author.asset.path.as_str().to_owned(),
+            generation,
+            selected_at,
+        };
+        ProjectTaskEvent::CleanDocumentOpened {
+            event: Box::new(self.document_opened_event(session)),
+            baseline,
+            layout: Box::new(layout),
+            presentation,
+        }
+    }
+
+    fn document_opened_event(&self, session: ProjectSessionHandle) -> ProjectTaskEvent {
+        ProjectTaskEvent::ProjectOpened {
+            label: format!("{} · {}", self.label, session.manifest().name),
+            session,
+            projects: Vec::new(),
+            browser_state: None,
+            scene_tool_state: None,
+            scene_tool_warning: None,
+        }
+    }
+
     async fn document_preview(
         source: &cell_project::ProjectDocumentProjectHandle,
         generation: u64,
@@ -230,14 +303,7 @@ impl NativeOpen {
             return match self.restore_document(selected_at).await {
                 Ok((session, main)) => ProjectTaskEvent::NativeOpenFinished {
                     main: Some(main),
-                    event: Box::new(ProjectTaskEvent::ProjectOpened {
-                        label: format!("{} · {}", self.label, session.manifest().name),
-                        session,
-                        projects: Vec::new(),
-                        browser_state: None,
-                        scene_tool_state: None,
-                        scene_tool_warning: None,
-                    }),
+                    event: Box::new(self.document_opened_event(session)),
                 },
                 Err(error) => failed_open(error),
             };
@@ -376,6 +442,30 @@ pub(super) fn trace_stage(selected_at: std::time::Instant, stage: &str) {
 }
 
 impl ProjectController {
+    pub(crate) fn clean_document_open_frame(&self) -> Option<&DocumentOpenFrame> {
+        self.document_open_frame.as_ref().filter(|frame| {
+            frame.generation == self.open_preview_generation
+                && self.active_document() == Some((frame.asset, EditorKind::Ui))
+                && self.current_project_id() == Some(frame.project)
+        })
+    }
+
+    pub(crate) fn mark_clean_document_presented(&mut self) {
+        if let Some(frame) = self.document_open_frame.take()
+            && std::env::var_os("CELL_SAVED_PREVIEW_TRACE").is_some()
+        {
+            eprintln!(
+                "SAVED_PREVIEW_PRESENTED generation={} project={} asset={} path={:?} revision={} elapsed_us={} surface=author",
+                frame.generation,
+                frame.project,
+                frame.asset,
+                frame.path,
+                frame.revision,
+                frame.selected_at.elapsed().as_micros(),
+            );
+        }
+    }
+
     pub(super) fn open_recovered_main(
         &mut self,
         mut result: ProjectControllerOutcome,
@@ -419,5 +509,125 @@ impl ProjectController {
                 );
             }
         }
+    }
+}
+
+#[cfg(all(test, feature = "memory-authoring-test"))]
+mod document_open_tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    use cell_project::{
+        ProjectDocumentInitialState, ProjectLifecycleCommands, ProjectStoreProvider,
+    };
+    use cell_semantics::{SemanticActionRequest, SemanticValue};
+    use db::{AssetImport, AssetPath};
+    use ui_editor::{
+        UiProjectAdapter,
+        layout_document::{LayoutDocument, UiLayoutNode},
+    };
+
+    #[test]
+    fn document_open_clean_handoff_installs_author_and_patches_exact_title() {
+        let temp = std::env::var_os("CELL_DOCUMENT_TEST_ROOT")
+            .map_or_else(tempfile::tempdir, tempfile::tempdir_in)
+            .unwrap();
+        let path = temp.path().join("Open.cell");
+        let provider = Arc::new(DesktopProjectStoreProvider::with_user_state_root(
+            temp.path().join("state"),
+        ));
+        let adapter = Arc::new(UiProjectAdapter::new());
+        provider
+            .register_domain_adapters(vec![adapter.clone()])
+            .unwrap();
+        let layout = LayoutDocument::new("Main", UiLayoutNode::new("Label"));
+        let label = layout.root;
+        let asset = SystemIdGenerator.generate();
+        let initial = pollster::block_on(
+            ProjectLifecycleCommands::trusted_local(provider.as_ref()).create_document_project(
+                ProjectCreateRequest {
+                    name: "Open".into(),
+                    locator: Some(ProjectLocator::DesktopPath(path.clone())),
+                },
+                ProjectDocumentInitialState {
+                    main: Some(asset),
+                    assets: vec![AssetImport {
+                        id: asset,
+                        kind: AssetKind::Custom("ui".into()),
+                        path: AssetPath::new("Main.eui").unwrap(),
+                        display_name: "Main".into(),
+                        tags: Default::default(),
+                        message: "Open fixture".into(),
+                        bytes: adapter.encode_layout(&layout).unwrap(),
+                    }],
+                },
+            ),
+        )
+        .unwrap();
+        let project = initial.manifest().project_id;
+        drop(initial);
+        let mut open = NativeOpen::new(provider, &path, ProjectAccessMode::Writable, "Open");
+        open.document_project = true;
+        let selected_at = std::time::Instant::now();
+        let event = pollster::block_on(open.start(1, selected_at));
+        assert!(matches!(
+            &event,
+            ProjectTaskEvent::CleanDocumentOpened { .. }
+        ));
+        let mut controller = ProjectController::new();
+        controller.open_preview_generation = 1;
+        let outcome = controller.apply_task_event(event);
+        assert!(outcome.error_code.is_none(), "{}", outcome.status);
+        assert!(controller.saved_open_preview().is_none());
+        assert!(controller.has_project_write_access());
+        assert!(!controller.has_pending_operation());
+        assert_eq!(controller.active_document(), Some((asset, EditorKind::Ui)));
+        let frame = controller.clean_document_open_frame().unwrap();
+        assert_eq!(
+            (frame.project, frame.asset, frame.selected_at),
+            (project, asset, selected_at)
+        );
+        let ui = controller.ui_snapshot().unwrap();
+        let before = ui.document_revision;
+        let before_project = ui.project_revision;
+        let source = controller.session.as_ref().unwrap().clone();
+        let request = ProjectCommand::ApplySemanticAction {
+            asset,
+            request: SemanticActionRequest {
+                request_id: SystemIdGenerator.generate(),
+                target: ui_editor::widget_ref(asset, label),
+                operation: "ui.property_set".parse().unwrap(),
+                arguments: BTreeMap::from([
+                    (
+                        "ui.property_name".parse().unwrap(),
+                        SemanticValue::Text("text".into()),
+                    ),
+                    (
+                        "ui.property_value".parse().unwrap(),
+                        SemanticValue::Text("First edit".into()),
+                    ),
+                ]),
+                expected_revision: Some(before),
+                dry_run: false,
+            },
+        };
+        let plan = pollster::block_on(source.prepare_command(
+            request,
+            "First edit".into(),
+            before_project,
+        ))
+        .unwrap();
+        let result = pollster::block_on(source.apply_prepared(plan)).unwrap();
+        assert_eq!(result.status, ProjectCommandStatus::AcceptedInSession);
+        assert!(controller.try_apply_document_ui_result(&result));
+        let receipt = controller
+            .ui_property_receipt()
+            .expect("local property patch");
+        assert_eq!(receipt.nodes.len(), 1);
+        assert_eq!(receipt.nodes[0].after.text, "First edit");
+        assert_eq!(
+            controller.ui_snapshot().unwrap().document_revision,
+            before + 1
+        );
+        pollster::block_on(source.document_session().unwrap().flush_document_recovery()).unwrap();
     }
 }

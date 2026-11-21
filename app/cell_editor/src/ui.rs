@@ -1308,6 +1308,15 @@ impl CellEditor {
         self.sync_primary_structure();
         self.refresh_inspector_binding();
         self.sync_command_states();
+        #[cfg(not(target_arch = "wasm32"))]
+        if outcome.restore_browser_state
+            && self
+                .project_controller
+                .clean_document_open_frame()
+                .is_some()
+        {
+            self.reveal_saved_preview_handoff();
+        }
         self.refresh_scene_ui();
         // Completion may arrive during update with no UI actions in the frame.
         // Publish its bindings now instead of waiting for another user input.
@@ -4775,7 +4784,10 @@ impl EuiApplication for CellEditor {
 
     fn observe_host_frame(&mut self, stats: eui_winit::HostFrameStats) {
         #[cfg(not(target_arch = "wasm32"))]
-        self.observe_saved_open_preview_frame();
+        {
+            self.observe_clean_document_frame();
+            self.observe_saved_open_preview_frame();
+        }
         self.authoring_observations.observe_host_frame(stats);
     }
 

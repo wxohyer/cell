@@ -276,6 +276,7 @@ pub(super) struct State {
     mode: UiAuthorMode,
     surface: UiAuthorSurface,
     preview: Option<LayoutPreview>,
+    preview_awaits_viewport: bool,
     registry: WidgetFactoryRegistry,
     theme: eui::Theme,
     theme_signature: String,
@@ -301,6 +302,7 @@ pub(super) struct State {
     completions: Vec<eui::ClipboardCompletion>,
     canvas_origin: Vec2,
     canvas_bounds: Rect,
+    canvas_viewport_known: bool,
     font: eui::SharedFontAtlas,
     images: eui::SharedImageAtlas,
 }
@@ -447,6 +449,7 @@ impl UiAuthorViews {
                 mode: UiAuthorMode::Design,
                 surface: UiAuthorSurface::Layout,
                 preview: None,
+                preview_awaits_viewport: false,
                 registry,
                 theme: eui::Theme::default(),
                 theme_signature: format!("{:?}", eui::Theme::default()),
@@ -472,6 +475,7 @@ impl UiAuthorViews {
                 completions: vec![],
                 canvas_origin: Vec2::ZERO,
                 canvas_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+                canvas_viewport_known: false,
                 font: Rc::new(RefCell::new(eui::FontAtlas::default())),
                 images: Rc::new(RefCell::new(eui::UiTextureAtlas::default())),
             })),
@@ -1460,6 +1464,7 @@ impl UiAuthorViews {
         s.plot_catalog_error = None;
         s.epoch = s.epoch.wrapping_add(1);
         s.preview = None;
+        s.preview_awaits_viewport = false;
         s.pan_inertia.cancel();
         s.preview_focused = false;
         s.preview_pointer = None;
@@ -1468,23 +1473,7 @@ impl UiAuthorViews {
         s.completions.clear();
         s.error = None;
         if let Some(doc) = &document {
-            match LayoutPreview::build_with_shared_resources_and_theme(
-                doc,
-                revision,
-                &s.registry,
-                LayoutBudget::default(),
-                s.font.clone(),
-                s.images.clone(),
-                s.theme,
-            ) {
-                Ok(mut p) => {
-                    if let Err(e) = p.arrange(s.viewport) {
-                        s.error = Some(e.to_string());
-                    }
-                    s.preview = Some(p);
-                }
-                Err(e) => s.error = Some(e.to_string()),
-            }
+            mount_preview(&mut s, doc, revision);
         }
         s.document = document;
         s.revision = revision;
@@ -1520,26 +1509,8 @@ impl UiAuthorViews {
         s.completions.clear();
         s.epoch = s.epoch.wrapping_add(1);
         if let Some(doc) = s.document.clone() {
-            match LayoutPreview::build_with_shared_resources_and_theme(
-                &doc,
-                s.revision,
-                &s.registry,
-                LayoutBudget::default(),
-                s.font.clone(),
-                s.images.clone(),
-                s.theme,
-            ) {
-                Ok(mut preview) => {
-                    if let Err(error) = preview.arrange(s.viewport) {
-                        s.error = Some(error.to_string());
-                    }
-                    s.preview = Some(preview);
-                }
-                Err(error) => {
-                    s.preview = None;
-                    s.error = Some(error.to_string());
-                }
-            }
+            let revision = s.revision;
+            mount_preview(&mut s, &doc, revision);
         }
     }
     #[allow(dead_code)]
@@ -2330,10 +2301,44 @@ fn set_view_zoom(state: &mut State, zoom: f32) {
     state.epoch = state.epoch.wrapping_add(1);
 }
 
+fn mount_preview(state: &mut State, document: &LayoutDocument, revision: u64) {
+    let preview = LayoutPreview::build_with_shared_resources_and_theme(
+        document,
+        revision,
+        &state.registry,
+        LayoutBudget::default(),
+        state.font.clone(),
+        state.images.clone(),
+        state.theme,
+    );
+    state.preview_awaits_viewport = false;
+    state.preview = match preview {
+        Ok(mut preview) => {
+            // A newly mounted fullscreen canvas does not yet have a host slot.
+            // Its first positive arrangement supplies both the real viewport
+            // and the geometry used for editing and painting.
+            state.preview_awaits_viewport = state.canvas_size_mode == UiCanvasSizeMode::Fullscreen
+                && !state.canvas_viewport_known;
+            if !state.preview_awaits_viewport
+                && let Err(error) = preview.arrange(state.viewport)
+            {
+                state.error = Some(error.to_string());
+            }
+            Some(preview)
+        }
+        Err(error) => {
+            state.error = Some(error.to_string());
+            None
+        }
+    };
+}
+
 fn update_viewport(state: &mut State, viewport: Vec2) -> bool {
-    if state.viewport == viewport {
+    let initial = state.preview_awaits_viewport;
+    if state.viewport == viewport && !initial {
         return true;
     }
+    state.preview_awaits_viewport = false;
     if let Some(preview) = &mut state.preview {
         match preview.update(
             viewport,
@@ -2889,11 +2894,11 @@ impl Widget for AuthorView {
             state.canvas_bounds = rect;
             // 容器在最终布局前可能先产生尺寸为零的中间 Slot。确定正的最终尺寸前，
             // 保留内层视口及剪贴板租约；实际隐藏边界仍限制所有运行输入。
-            if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen
-                && rect.width() > 0.0
-                && rect.height() > 0.0
-            {
-                update_viewport(&mut state, Vec2::new(rect.width(), rect.height()));
+            if rect.width() > 0.0 && rect.height() > 0.0 {
+                state.canvas_viewport_known = true;
+                if state.canvas_size_mode == UiCanvasSizeMode::Fullscreen {
+                    update_viewport(&mut state, Vec2::new(rect.width(), rect.height()));
+                }
             }
         }
     }
@@ -4438,6 +4443,33 @@ mod tests {
         );
         let scene = eui::UiScene::new(AuthorView::new(Kind::Canvas, views.state.clone()));
         (views, scene, id)
+    }
+
+    #[test]
+    fn fullscreen_preview_waits_for_the_first_actual_slot_and_preserves_resize() {
+        let views = UiAuthorViews::new();
+        let mut canvas = views.canvas_widget();
+        let document = Arc::new(LayoutDocument::new(
+            "Initial viewport",
+            ui_editor::layout_document::UiLayoutNode::new("OverlayPanel"),
+        ));
+        views.set_document(Some(document.clone()), 1);
+        assert!(views.geometry_generation().is_none());
+        canvas.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+        assert!(views.geometry_generation().is_none());
+        let initial = Rect::from_min_max(Vec2::ZERO, Vec2::new(800., 600.));
+        canvas.arrange_in_slot(initial);
+        let first_geometry = views.geometry_generation().expect("actual initial slot");
+        canvas.arrange_in_slot(initial);
+        assert_eq!(views.geometry_generation(), Some(first_geometry));
+        let resized = Rect::from_min_max(Vec2::ZERO, Vec2::new(900., 700.));
+        canvas.arrange_in_slot(resized);
+        assert_ne!(views.geometry_generation(), Some(first_geometry));
+        canvas.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
+        views.set_document(Some(document), 2);
+        let state = views.state.borrow();
+        let geometry = state.preview.as_ref().unwrap().geometry().unwrap();
+        assert_eq!(geometry.viewport, resized.size());
     }
     fn pointer(position: Vec2, down: bool, up: bool) -> eui::UiInput {
         eui::UiInput {
@@ -6206,10 +6238,12 @@ mod tests {
         let views = UiAuthorViews::new();
         views.set_document(Some(Arc::new(doc.clone())), 12);
         views.set_selection(Some(ids[0]));
+        let mut canvas = views.canvas_widget();
+        canvas.layout(Vec2::ZERO, Vec2::new(800., 600.));
         let lease = views.geometry_generation().unwrap();
         let edits = lower_layout_tool(&views.state.borrow(), "宽度单位", "%", Some(lease)).unwrap();
         assert_eq!(edits[0].1.item().unwrap().width, StoredLength::Percent(0.4));
-        // Fullscreen 初始宿主占位尺寸为 800×600，因此第一个固定预设的几何相同；
+        // 首次 Fullscreen 宿主尺寸为 800×600，因此第一个固定预设的几何相同；
         // 下一个预设才会改变实际宿主尺寸。
         cycle_viewport(&mut views.state.borrow_mut());
         cycle_viewport(&mut views.state.borrow_mut());

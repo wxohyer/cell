@@ -649,6 +649,10 @@ impl EditorDocuments {
                                     cursor,
                                 );
                             }
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if snapshot.document.is_some() {
+                                document.observe_layout_revision(snapshot.document_revision);
+                            }
                             record.ui_observation = observations.iter().copied().find(|trace| {
                                 trace.domain == crate::authoring_diagnostics::Domain::Ui
                                     && trace.project == project
@@ -1316,6 +1320,20 @@ impl EditorDocuments {
             Surface::Ui(document) => Some(document.views.clone()),
             _ => None,
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn active_ui_layout_painted(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: u64,
+    ) -> bool {
+        self.project == Some(project)
+            && self.active.as_ref().and_then(|key| self.records.get(key)).is_some_and(|record| {
+                record.asset == asset
+                    && matches!(&record.surface, Surface::Ui(document) if document.layout_painted(revision))
+            })
     }
     pub fn active_blueprint_views(&self) -> Option<BlueprintViews> {
         let record = self.records.get(self.active.as_ref()?)?;

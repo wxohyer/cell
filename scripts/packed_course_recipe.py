@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import select
+import signal
 import subprocess
 import tempfile
 import time
@@ -254,7 +255,7 @@ class Identity:
 
 
 @contextmanager
-def session(binary, project, evidence, name, mode="write", user_state=None):
+def session(binary, project, evidence, name, mode="write", user_state=None, *, crash_after_recovery=False):
     with (evidence / f"{name}.stderr.log").open("xb") as errors:
         with subprocess.Popen([binary, project, user_state or evidence / "user-state", mode], stdin=subprocess.PIPE,
                               stdout=subprocess.PIPE, stderr=errors, text=True) as proc:
@@ -266,18 +267,25 @@ def session(binary, project, evidence, name, mode="write", user_state=None):
                 line = proc.stdout.readline()
                 require(line, f"Session {name} stopped while handling {op} (see {errors.name})")
                 return json.loads(line)
+            interrupted = False
             try:
                 yield call
+                if crash_after_recovery:
+                    proc.kill()
+                    require(proc.wait(timeout=30) == -signal.SIGKILL, "QA writer did not exit via SIGKILL")
+                    interrupted = True
+                    write(evidence / f"{name}.crash.json", {"pid": proc.pid, "signal": "SIGKILL"})
             finally:
                 proc.stdin.close()
-                try:
-                    status = proc.wait(timeout=600)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait()
-                    raise
-                require(status == 0, f"Session {name} failed (see {errors.name})")
-                write(evidence / f"{name}.close.json", json.loads(proc.stdout.readline()))
+                if not interrupted:
+                    try:
+                        status = proc.wait(timeout=600)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait()
+                        raise
+                    require(status == 0, f"Session {name} failed (see {errors.name})")
+                    write(evidence / f"{name}.close.json", json.loads(proc.stdout.readline()))
 
 
 def assert_source(snapshot, sequence, revision, undo, redo, dirty):
@@ -341,7 +349,8 @@ def build(args):
         if name in EXTERNS and libraries:
             artifacts[name], = libraries
     require(artifacts.keys() == EXTERNS, f"missing Cargo artifacts: {EXTERNS - artifacts.keys()}")
-    source = Path(__file__).with_name("packed_course_session.rs")
+    source = Path(__file__).with_name(
+        "document_course_session.rs" if args.document_project else "packed_course_session.rs")
     command = ["rustc", "--edition=2024", "-L", f"dependency={Path(artifacts['cell_project']).parent}"]
     for name, filename in sorted(artifacts.items()):
         command.extend(["--extern", f"{name}={filename}"])
@@ -648,6 +657,8 @@ def main():
         ("reference", reference, ("recipe", "session", "project", "output"), ("sha256",)),
     ]:
         command = commands.add_parser(name)
+        if name == "build":
+            command.add_argument("--document-project", action="store_true")
         for path in paths:
             command.add_argument(path, type=lambda value: Path(value).resolve())
         for argument in other:

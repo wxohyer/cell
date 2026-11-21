@@ -83,7 +83,19 @@ def registry_version_policy(row):
                 }.items())
                 and row.get('status') != 'retired'
                 and not any(key in row for key in ('supported_versions', 'capability_sets', 'default_write_version')))
-    if type(version) is not int or version != 1:
+    document_envelopes = {
+        'cell-document-project': 'db/src/project_layout.rs',
+        'cell.document-project.head': 'project/src/document_storage_control.rs',
+    }
+    if row['schema_id'] in document_envelopes:
+        if (row.get('owner') != document_envelopes[row['schema_id']]
+                or row.get('version_constant') != 'DOCUMENT_STORAGE_VERSION'
+                or row.get('constant_source') != 'db/src/document_storage.rs'):
+            return False
+        expected_version = 2
+    else:
+        expected_version = 1
+    if type(version) is not int or version != expected_version:
         return False
     if 'reader_profiles' in row:
         return False

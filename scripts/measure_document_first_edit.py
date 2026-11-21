@@ -36,7 +36,11 @@ parser.add_argument("--trace-project-reads", action="store_true",
                     help="Record DesktopFsStorage byte-read attempts in each observed phase")
 parser.add_argument("--document-gate", action="store_true",
                     help="Open the new document format in the desktop picker and enforce the first-edit gate")
+parser.add_argument("--default-document-gate", action="store_true",
+                    help="Check the document format and the timing gate through the default desktop entry point")
 args = parser.parse_args()
+document_launch_args = ["--document-project"] if args.document_gate and not args.default_document_gate else []
+args.document_gate = args.document_gate or args.default_document_gate
 if args.document_gate:
     args.trace_project_reads = True
 
@@ -105,7 +109,7 @@ def collect_read_spans():
         for start, end in zip(trace_boundaries, list(trace_boundaries)[1:]):
             source.seek(trace_boundaries[start])
             phase = start + "_to_" + end
-            calls = requested = 0
+            calls = requested = digests = hashed_bytes = 0
             while source.tell() < trace_boundaries[end]:
                 line = source.readline()
                 if not line:
@@ -117,7 +121,12 @@ def collect_read_spans():
                                                length=int(length)), ensure_ascii=False)+"\n")
                     calls += 1
                     requested += int(length)
+                elif line.startswith(b"CELL_BLOB_DIGEST\t"):
+                    digests += 1
+                    hashed_bytes += int(line.split(b"\t", 1)[1])
             counts[phase] = dict(attempts=calls, requested_bytes=requested)
+            if digests:
+                counts[phase].update(blob_digest_calls=digests, blob_digest_input_bytes=hashed_bytes)
     if sum(r["attempts"] for r in counts.values()) == 0:
         raise RuntimeError("No native project read spans observed in the selected run")
     return counts
@@ -390,12 +399,25 @@ end run""", str(self.process.pid), identifier],
     def main_window(self):
         windows = self.attribute(self.application, "AXWindows") or []
         if len(windows) == 1:
+            # Accessibility providers may expose the root of the content tree
+            # through AXWindows while returning the native window on AXMainWindow.
+            candidates = [windows[0], self.attribute(self.application, "AXMainWindow"),
+                          self.attribute(self.application, "AXFocusedWindow")]
+            for window in candidates:
+                if (self.attribute(window, "AXRole") == "AXWindow"
+                        and self.attribute(window, "AXSubrole") == "AXStandardWindow"
+                        and self.attribute(window, "AXTitle") == "Cell Editor"
+                        and not self.attribute(window, "AXSheets")):
+                    return window
+        self.detail = f"launched QA process has {len(windows)} AX windows"
+        if len(windows) == 1:
             window = windows[0]
-            if (self.attribute(window, "AXRole") == "AXWindow"
-                    and self.attribute(window, "AXSubrole") == "AXStandardWindow"
-                    and self.attribute(window, "AXTitle") == "Cell Editor"
-                    and not self.attribute(window, "AXSheets")):
-                return window
+            self.detail += (f"; role={self.attribute(window, 'AXRole')!r}"
+                            f", subrole={self.attribute(window, 'AXSubrole')!r}"
+                            f", expected_title={self.attribute(window, 'AXTitle') == 'Cell Editor'}"
+                            f", sheets={len(self.attribute(window, 'AXSheets') or [])}"
+                            f", main={self.attribute(self.attribute(self.application,'AXMainWindow'),'AXRole')}"
+                            f", focused={self.attribute(self.attribute(self.application,'AXFocusedWindow'),'AXRole')}")
         return None
 
     def native_panel(self, main):
@@ -483,11 +505,11 @@ end run""", str(self.process.pid), identifier],
         return entries[0]
 
     def select_project(self, project, confirm):
-        window = self.wait_for("verify blank Cell Editor window", self.main_window)
         if self.attribute(self.application, "AXFrontmost") is not True:
             self.check_process()
             enabled = c.c_void_p.in_dll(self.cf, "kCFBooleanTrue")
             self.set_value(self.application, "AXFrontmost", enabled)
+        window = self.wait_for("verify blank Cell Editor window", self.main_window, seconds=40)
         self.wait_for("focus blank Cell Editor window",
                       lambda: window if self.main_window() is not None
                       and self.same(window, self.attribute(self.application, "AXFocusedWindow"))
@@ -637,7 +659,7 @@ def edit(state):
 emit("initial_disk",rows=inventory())
 emit("launch",route="picker",project=str(project))
 with (out/"gui.stdout").open("wb") as stdout, stderr_path.open("wb") as stderr:
-    process=subprocess.Popen([app] + (["--document-project"] if args.document_gate else []),
+    process=subprocess.Popen([app] + document_launch_args,
                              env=env,stdout=stdout,stderr=stderr)
 rss_thread=threading.Thread(target=sample_rss,args=(process.pid,),daemon=True)
 rss_thread.start()

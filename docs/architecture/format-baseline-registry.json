@@ -2830,7 +2830,7 @@
     },
     {
       "schema_id": "cell-document-project",
-      "schema_version": 1,
+      "schema_version": 2,
       "owner": "db/src/project_layout.rs",
       "type": "ProjectBootstrap",
       "version_field": "version",
@@ -2846,14 +2846,14 @@
     },
     {
       "schema_id": "cell.document-project.head",
-      "schema_version": 1,
+      "schema_version": 2,
       "owner": "project/src/document_storage_control.rs",
       "type": "DocumentStorageHead",
       "version_field": "version",
       "identity_field": "schema",
       "identity_mode": "wire_field",
-      "version_constant": "HEAD_VERSION",
-      "constant_source": "project/src/document_storage_control.rs",
+      "version_constant": "DOCUMENT_STORAGE_VERSION",
+      "constant_source": "db/src/document_storage.rs",
       "identity_source": "project/src/document_storage_control.rs",
       "codec_sources": [
         "project/src/document_storage_control.rs"
@@ -9381,7 +9381,7 @@
     },
     {
       "owner": "editor/ui/src/paged_author.rs",
-      "function": "encode_paged_author",
+      "function": "pack_layout_pages",
       "serde_call": "serde_json::to_vec",
       "count": 2,
       "review": "Freeze UI shell and optional behavior as separate typed, role-bound CUI2 groups under the UI image limit.",
@@ -9430,16 +9430,6 @@
       ]
     },
     {
-      "owner": "project/src/document_session_runtime.rs",
-      "function": "prepare",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "Bind the reviewed Project Command to the publication by hashing its serialized request.",
-      "families": [
-        "cell-document-project"
-      ]
-    },
-    {
       "owner": "project/src/document_session_pages.rs",
       "function": "encode_metadata",
       "serde_call": "serde_json::to_vec",
@@ -9466,6 +9456,282 @@
       "count": 1,
       "review": "Hash the selected-document cursor binding including project, session, revision, source, read-only state, filter, projection and schema.",
       "families": []
+    },
+    {
+      "owner": "editor/blueprint/src/document_pages.rs",
+      "function": "encode_nodes",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Measure the encoded node row before appending it to a bounded blueprint group.",
+      "families": [
+        "cell.blueprint_program"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/document_pages.rs",
+      "function": "group",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Encode a typed program shell, graph or node group inside its CBPP ownership header.",
+      "families": [
+        "cell.blueprint_program"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/document_pages.rs",
+      "function": "decode_group",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Decode only the bounded, framed group into its expected blueprint DTO.",
+      "families": [
+        "cell.blueprint_program"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/document_pages.rs",
+      "function": "decode_group",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Check canonical group bytes before accepting the selected author body.",
+      "families": [
+        "cell.blueprint_program"
+      ]
+    },
+    {
+      "owner": "editor/blueprint/src/document_pages.rs",
+      "function": "same",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Compare the exact typed blueprint source and candidate rows for a local replacement.",
+      "families": [
+        "cell.blueprint_program"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/document_pages.rs",
+      "function": "encode",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "Materialize the canonical encoding of the validated selected scene for export.",
+      "families": [
+        "cell.scene"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/document_pages.rs",
+      "function": "replace_row",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Compare the selected record with its authorized original before replacing its group.",
+      "families": [
+        "cell.scene"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/document_pages.rs",
+      "function": "pretty_row_len",
+      "serde_call": "serde_json::to_vec_pretty",
+      "count": 1,
+      "review": "Measure the canonical scene row size for the materialization bound.",
+      "families": [
+        "cell.scene"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/document_pages.rs",
+      "function": "encode_rows",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Bound each typed scene row before grouping consecutive records.",
+      "families": [
+        "cell.scene"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/document_pages.rs",
+      "function": "group",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Encode the typed CSCN shell, entities, components or attachment.",
+      "families": [
+        "cell.scene"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/document_pages.rs",
+      "function": "decode_group",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Decode the bounded payload after validating its CSCN framing and owner.",
+      "families": [
+        "cell.scene"
+      ]
+    },
+    {
+      "owner": "editor/scene/src/document_pages.rs",
+      "function": "decode_group",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Verify the exact typed representation before installing the group.",
+      "families": [
+        "cell.scene"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/paged_author/project.rs",
+      "function": "prepare_changes",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Encode only the changed UI shell selected by the validated transition.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "project/src/document_session_results.rs",
+      "function": "make_result_ticket",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Bind the authenticated original project or document request and revision to its result ticket.",
+      "families": [
+        "cell-document-project"
+      ]
+    },
+    {
+      "owner": "project/src/document_session_results.rs",
+      "function": "result_principal_binding",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Bind the authenticated principal to a durable result before a lookup or confirmation.",
+      "families": [
+        "cell-document-project"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/local_document.rs",
+      "function": "parse_command",
+      "serde_call": "serde_json::from_value",
+      "count": 2,
+      "review": "Parse the exact revision-bound command and its caller-supplied identity at the terminal CLI boundary.",
+      "families": []
+    },
+    {
+      "owner": "project/src/document_storage_results.rs",
+      "function": "read_result",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Check the durable receipt referenced by its descriptor, identity, extent and digest.",
+      "families": [
+        "cell-document-project"
+      ]
+    },
+    {
+      "owner": "project/src/document_storage_results.rs",
+      "function": "encode_bounded",
+      "serde_call": "serde_json::to_writer",
+      "count": 1,
+      "review": "Enforce the result-byte budget while encoding before admitting or confirming a receipt.",
+      "families": [
+        "cell-document-project"
+      ]
+    },
+    {
+      "owner": "project/src/document_storage_results.rs",
+      "function": "decode_page",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Decode the bounded typed and owner-bound document result index or descriptor.",
+      "families": [
+        "cell-document-project"
+      ]
+    },
+    {
+      "owner": "scripts/document_course_session.rs",
+      "function": "request",
+      "serde_call": "serde_json::from_value",
+      "count": 6,
+      "review": "Decode explicit QA command, confirmation and document identity inputs through public project session types.",
+      "families": []
+    },
+    {
+      "owner": "scripts/document_course_session.rs",
+      "function": "request",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Return the storage maintenance receipt for the isolated rebuilt project.",
+      "families": []
+    },
+    {
+      "owner": "scripts/document_course_session.rs",
+      "function": "request",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Read the explicit canonical author projection to compare the complete rebuilt course.",
+      "families": []
+    },
+    {
+      "owner": "scripts/document_course_session.rs",
+      "function": "main",
+      "serde_call": "serde_json::from_str",
+      "count": 1,
+      "review": "Read one request per line in the isolated native acceptance process.",
+      "families": []
+    },
+    {
+      "owner": "editor/ui/src/paged_author/project.rs",
+      "function": "attachment_groups",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Choose the compact inline attachment or a typed inventory whose large graphs use the shared Blueprint pages.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/paged_author/project.rs",
+      "function": "decode_attachment_groups",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "Decode the owner-checked UI attachment or its graph inventory before assembling validated Blueprint pages.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "app/cell_editor_cli/src/local_document.rs",
+      "function": "run",
+      "serde_call": "serde_json::from_value",
+      "count": 4,
+      "review": "Decode typed project ids, command envelopes and query requests from explicit CLI arguments.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/local_document.rs",
+      "function": "execute",
+      "serde_call": "serde_json::to_value",
+      "count": 1,
+      "review": "Report the official Project Command receipt as CLI JSON.",
+      "families": []
+    },
+    {
+      "owner": "project/src/document_session_runtime.rs",
+      "function": "prepare_change",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Freeze bounded forward and reverse semantic changes for the live document history.",
+      "families": [
+        "cell-document-project"
+      ]
+    },
+    {
+      "owner": "project/src/document_session_runtime.rs",
+      "function": "prepare_change",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Read a change set owned by the selected live history item when applying its Undo or Redo.",
+      "families": [
+        "cell-document-project"
+      ]
     }
   ]
 }

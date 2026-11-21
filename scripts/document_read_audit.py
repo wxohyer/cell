@@ -49,8 +49,8 @@ class Inventory:
     def scan(self, root, project_id):
         bootstrap = json.loads((root / "project.json").read_bytes())
         head = json.loads((root / ".cell/HEAD.json").read_bytes())
-        if bootstrap["format"] != "cell-document-project" or bootstrap["version"] != 1:
-            raise ValueError("Diagnostic requires document-project/1")
+        if bootstrap["format"] != "cell-document-project" or bootstrap["version"] not in (1, 2):
+            raise ValueError("Diagnostic supports the frozen document-project/1 and /2 evidence")
         if bootstrap["project"] != project_id or head["project"] != project_id:
             raise ValueError("Different project in diagnostic snapshot")
         project = UUID(project_id.removeprefix("project:")).bytes
@@ -62,7 +62,7 @@ class Inventory:
             if (rec, role, asset) in visited:
                 return
             visited.add((rec, role, asset))
-            if role in (6, 7, "chunk"):
+            if role in (6, 7, "chunk", "result-chunk"):
                 return  # Ownership and exact interval come from the parent.
             with (root / rec.path()).open("rb") as stream:
                 stream.seek(rec.offset)
@@ -102,6 +102,17 @@ class Inventory:
                     for _ in range(chunks):
                         visit(ref(pos), "chunk", asset)
                         pos += 76
+            elif role == 8:
+                index = json.loads(data[22:])
+                for slot in index["slots"]:
+                    if slot["record"] is not None:
+                        visit(Record.from_head(slot["record"]), 9)
+                return
+            elif role == 9:
+                result = json.loads(data[22:])
+                for chunk in result["chunks"]:
+                    visit(Record.from_head(chunk), "result-chunk")
+                return
             else:
                 return  # Checkpoint/WAL record lengths are already bound by their references.
             if pos != len(data):
@@ -111,6 +122,8 @@ class Inventory:
             visit(Record.from_head(head[name]), 1)
         for name in ("project_metadata", "saved_project_metadata"):
             visit(Record.from_head(head[name]), 6)
+        if head.get("result_root"):
+            visit(Record.from_head(head["result_root"]), 8)
         checkpoint = Record.from_head(head["checkpoint"])
         visit(checkpoint, 3)
         count = head["sequence"] - head["checkpoint_through"]
@@ -127,6 +140,8 @@ class Inventory:
 
     def classify(self, path, offset, length, selected):
         if path in ("project.json", ".cell/HEAD.json"):
+            return {"metadata": length}
+        if path == ".cell/document-storage/reader-epoch" and offset == 0 and length == 8:
             return {"metadata": length}
         counts = Counter()
         limit = offset + length

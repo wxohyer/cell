@@ -1,6 +1,8 @@
 //! Split Native open into a bounded view of a published document and the ordinary
 //! author Session. Only the latter can be installed in the controller's Session slot.
 use super::*;
+use cell_project::{ProjectDocumentSnapshot, ProjectDocumentSource, ProjectSessionQueryPort};
+use document_project::SelectedDocumentPort;
 
 pub(crate) enum SavedOpenDocument {
     Ui(Arc<ui_editor::layout_document::LayoutDocument>),
@@ -9,79 +11,39 @@ pub(crate) enum SavedOpenDocument {
 }
 
 impl SavedOpenDocument {
-    fn supports(kind: &db::AssetKind) -> bool {
-        matches!(kind, db::AssetKind::Blueprint | db::AssetKind::Scene)
-            || matches!(kind, db::AssetKind::Custom(domain) if domain == "ui")
-    }
-
-    fn decode(source: &cell_project::ProjectSavedOpenPreview) -> Option<Self> {
-        match &source.kind {
-            db::AssetKind::Custom(kind) if kind == "ui" => ui_editor::UiProjectAdapter::new()
-                .decode_layout(&source.bytes)
-                .ok()
-                .map(|doc| Self::Ui(Arc::new(doc))),
+    fn decode(source: &ProjectDocumentSnapshot) -> Result<Self, ProjectTaskFailure> {
+        let unsupported = || {
+            ProjectTaskFailure::Session(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::Unsupported,
+                "open selected document",
+                "主入口没有可用的文档编辑器",
+            ))
+        };
+        match &source.asset.kind {
+            db::AssetKind::Custom(kind) if kind == "ui" => document_project::ui_layout(source)
+                .map(|layout| Self::Ui(Arc::new(layout)))
+                .map_err(ProjectTaskFailure::Session),
             db::AssetKind::Blueprint => blueprint_editor::BlueprintProjectAdapter::new()
-                .decode_graph(&source.bytes, None)
-                .ok()
-                .map(|(_, graph)| Self::Blueprint(Arc::new(graph))),
-            db::AssetKind::Scene => saved_scene(source).map(|scene| Self::Scene(Arc::new(scene))),
-            _ => None,
+                .decode_graph(&source.working.encode(), None)
+                .map(|(_, graph)| Self::Blueprint(Arc::new(graph)))
+                .map_err(|error| {
+                    ProjectTaskFailure::Session(ProjectSessionPortError::new(
+                        ProjectSessionErrorCode::InvalidTarget,
+                        "open saved Blueprint",
+                        error.to_string(),
+                    ))
+                }),
+            db::AssetKind::Scene => document_project::scene_projection(
+                source,
+                cell_3d::display::ResourceDemand::FULL,
+                true,
+                &|| false,
+            )
+            .map(|scene| Self::Scene(Arc::new(scene)))
+            .map_err(ProjectTaskFailure::Session),
+            _ => Err(unsupported()),
         }
     }
-}
-
-fn saved_scene(
-    source: &cell_project::ProjectSavedOpenPreview,
-) -> Option<scene_editor::SceneResourceSnapshot> {
-    use cell_3d::projection::{ProjectionLimits, project_static_scene};
-    use editor_resources::read_port::ResourceSourceKey;
-    use scene_editor::{SceneResourceSnapshot, SceneRootKind, SceneRuntimeSnapshot};
-
-    let scene = scene_editor::SceneProjectAdapter::new()
-        .decode(&source.bytes)
-        .ok()?;
-    let mut runtime = SceneRuntimeSnapshot::from_scene_document(
-        source.project,
-        source.asset,
-        SceneRootKind::Scene,
-        scene,
-    )
-    .ok()?
-    .with_published_source(
-        ResourceSourceKey {
-            project: source.project,
-            asset: source.asset,
-            revision: source.revision,
-        },
-        source.content,
-        source.head,
-    )
-    .ok()?;
-    // Only entirely local geometry is eligible. Missing external resources fall
-    // through to the ordinary Scene loader with its dependency authorization.
-    let limits = ProjectionLimits {
-        max_document_entities: 1024,
-        max_document_components: 4096,
-        max_expanded_entities: 1024,
-        max_depth: 128,
-        max_draws: 2048,
-        ..ProjectionLimits::default()
-    };
-    runtime.projection =
-        project_static_scene(&runtime.scene, &runtime.resources, limits, &|| false).ok()?;
-    runtime.resources.generated = runtime.projection.generated.clone();
-    runtime
-        .prepared
-        .prepare_generated(&runtime.projection)
-        .ok()?;
-    Some(SceneResourceSnapshot {
-        runtime: Arc::new(runtime),
-        project_revision: cell_project::ProjectRevision::new(source.publication_generation),
-        author_revision: source.author_revision,
-        author_dirty: false,
-        provenance: None,
-        stats: Default::default(),
-    })
 }
 
 pub(crate) struct SavedOpenPreview {
@@ -106,22 +68,16 @@ pub(crate) struct DocumentOpenFrame {
     path: String,
 }
 
-pub(super) enum SavedOpenProof {
-    Published(cell_project::ProjectSavedOpenPreview),
-    Document {
-        source: std::sync::Weak<dyn cell_project::ProjectDocumentSessionPort + Send + Sync>,
-        baseline: cell_project::ProjectDocumentBaseline,
-    },
+pub(super) struct SavedOpenProof {
+    source: std::sync::Weak<dyn cell_project::ProjectDocumentSessionPort + Send + Sync>,
+    baseline: cell_project::ProjectDocumentBaseline,
 }
 
 impl SavedOpenProof {
     pub(super) fn valid(&self) -> bool {
-        match self {
-            Self::Published(proof) => proof.recheck().is_ok(),
-            Self::Document { source, baseline } => source.upgrade().is_some_and(|source| {
-                pollster::block_on(source.recheck_saved_document(*baseline)).is_ok()
-            }),
-        }
+        self.source.upgrade().is_some_and(|source| {
+            pollster::block_on(source.recheck_saved_document(self.baseline)).is_ok()
+        })
     }
 }
 
@@ -130,7 +86,6 @@ pub(super) struct NativeOpen {
     locator: ProjectLocator,
     access: ProjectAccessMode,
     label: String,
-    document_project: bool,
     document_source: Option<cell_project::ProjectDocumentProjectHandle>,
 }
 
@@ -146,7 +101,6 @@ impl NativeOpen {
             locator: ProjectLocator::DesktopPath(path.to_owned()),
             access,
             label: label.to_owned(),
-            document_project: document_project::selected(),
             document_source: None,
         }
     }
@@ -156,49 +110,17 @@ impl NativeOpen {
         generation: u64,
         selected_at: std::time::Instant,
     ) -> ProjectTaskEvent {
-        if self.document_project {
-            let source = match self.open_document_source().await {
-                Ok(source) => source,
-                Err(error) => return failed_open(error),
-            };
-            if source.state().is_ok_and(|state| !state.dirty) {
-                self.document_source = Some(source);
-                return self.open_clean_document(generation, selected_at).await;
-            }
-            let preview = Self::document_preview(&source, generation, selected_at).await;
+        let source = match self.open_document_source().await {
+            Ok(source) => source,
+            Err(error) => return failed_open(error),
+        };
+        if source.state().is_ok_and(|state| !state.dirty) {
             self.document_source = Some(source);
-            if let Ok(preview) = preview {
-                return ProjectTaskEvent::SavedPreviewAvailable {
-                    preview: Box::new(preview),
-                    open: self,
-                };
-            }
-            return self.restore(selected_at).await;
+            return self.open_clean_document(generation, selected_at).await;
         }
-        let source = self
-            .provider
-            .read_saved_open_preview(self.locator.clone())
-            .await;
-        trace_stage(selected_at, "source_read");
-        if let Ok(Some(mut proof)) = source
-            && let Some(document) = SavedOpenDocument::decode(&proof)
-        {
-            trace_stage(selected_at, "domain_decoded");
-            // Keep the mount and immutable source seal for final delivery. The
-            // display model has already consumed the bounded original bytes.
-            drop(std::mem::take(&mut proof.bytes));
-            let preview = SavedOpenPreview {
-                generation,
-                project: proof.project,
-                asset: proof.asset,
-                path: proof.path.as_str().to_owned(),
-                revision: proof.author_revision,
-                document,
-                presented_signal: None,
-                proof: SavedOpenProof::Published(proof),
-                selected_at,
-                presented: false,
-            };
+        let preview = Self::document_preview(&source, generation, selected_at).await;
+        self.document_source = Some(source);
+        if let Ok(preview) = preview {
             return ProjectTaskEvent::SavedPreviewAvailable {
                 preview: Box::new(preview),
                 open: self,
@@ -207,63 +129,57 @@ impl NativeOpen {
         self.restore(selected_at).await
     }
 
+    /// A path supplied by the authorized lifecycle request has no picker
+    /// presentation stage. It uses the same verified author opener.
+    pub(super) async fn open_author_for_lifecycle(
+        &mut self,
+    ) -> Result<ProjectTaskEvent, ProjectTaskFailure> {
+        let selected_at = std::time::Instant::now();
+        self.document_source = Some(self.open_document_source().await?);
+        let (session, author) = self.restore_document(selected_at).await?;
+        Ok(ProjectTaskEvent::NativeOpenFinished {
+            main: author.map(|snapshot| snapshot.asset.id),
+            event: Box::new(document_opened_event(&self.label, session)),
+        })
+    }
+
     async fn open_clean_document(
         mut self,
         generation: u64,
         selected_at: std::time::Instant,
     ) -> ProjectTaskEvent {
-        let (session, main) = match self.restore_document(selected_at).await {
+        let (session, author) = match self.restore_document(selected_at).await {
             Ok(opened) => opened,
             Err(error) => return failed_open(error),
         };
-        let document = session
-            .document_session()
-            .expect("selected document source");
-        let author = match document.current_open_document(main) {
-            Ok(author) => author,
-            Err(error) => return failed_open(ProjectTaskFailure::Session(error)),
-        };
-        let dirty = match document.state() {
-            Ok(state) => state.dirty,
-            Err(error) => return failed_open(ProjectTaskFailure::Session(error)),
-        };
-        if dirty || author.dirty {
-            // A generation replacement can make a previously clean open dirty.
-            // Install the verified recovered author using the ordinary handoff.
-            return ProjectTaskEvent::NativeOpenFinished {
-                main: Some(main),
-                event: Box::new(self.document_opened_event(session)),
+        let main = author.as_ref().map(|snapshot| snapshot.asset.id);
+        if let Some(author) = author.as_ref()
+            && author.asset.kind == AssetKind::Custom("ui".into())
+            && !author.dirty
+        {
+            let layout = match document_project::ui_layout(author) {
+                Ok(layout) => layout,
+                Err(error) => return failed_open(ProjectTaskFailure::Session(error)),
+            };
+            let baseline = author.baseline;
+            let presentation = DocumentOpenFrame {
+                project: baseline.project(),
+                asset: author.asset.id,
+                revision: baseline.document_revision(),
+                path: author.asset.path.as_str().to_owned(),
+                generation,
+                selected_at,
+            };
+            return ProjectTaskEvent::CleanDocumentOpened {
+                event: Box::new(document_opened_event(&self.label, session)),
+                baseline,
+                layout: Box::new(layout),
+                presentation,
             };
         }
-        let layout = match document_project::ui_layout(&author) {
-            Ok(layout) => layout,
-            Err(error) => return failed_open(ProjectTaskFailure::Session(error)),
-        };
-        let baseline = author.baseline;
-        let presentation = DocumentOpenFrame {
-            project: baseline.project(),
-            asset: main,
-            revision: baseline.document_revision(),
-            path: author.asset.path.as_str().to_owned(),
-            generation,
-            selected_at,
-        };
-        ProjectTaskEvent::CleanDocumentOpened {
-            event: Box::new(self.document_opened_event(session)),
-            baseline,
-            layout: Box::new(layout),
-            presentation,
-        }
-    }
-
-    fn document_opened_event(&self, session: ProjectSessionHandle) -> ProjectTaskEvent {
-        ProjectTaskEvent::ProjectOpened {
-            label: format!("{} · {}", self.label, session.manifest().name),
-            session,
-            projects: Vec::new(),
-            browser_state: None,
-            scene_tool_state: None,
-            scene_tool_warning: None,
+        ProjectTaskEvent::NativeOpenFinished {
+            main,
+            event: Box::new(document_opened_event(&self.label, session)),
         }
     }
 
@@ -272,14 +188,21 @@ impl NativeOpen {
         generation: u64,
         selected_at: std::time::Instant,
     ) -> Result<SavedOpenPreview, ProjectTaskFailure> {
-        let main =
-            document_project::main_asset(source.as_ref()).map_err(ProjectTaskFailure::Session)?;
+        let main = document_project::main_asset(source.as_ref(), ProjectDocumentSource::Saved)
+            .map_err(ProjectTaskFailure::Session)?
+            .ok_or_else(|| {
+                ProjectTaskFailure::Session(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::NotFound,
+                    "open saved entrypoint",
+                    "项目没有已保存主入口",
+                ))
+            })?;
         let saved = source
             .open_saved_document(main)
             .await
             .map_err(ProjectTaskFailure::Session)?;
         trace_stage(selected_at, "source_read");
-        let document = document_project::ui_layout(&saved).map_err(ProjectTaskFailure::Session)?;
+        let document = SavedOpenDocument::decode(&saved)?;
         trace_stage(selected_at, "domain_decoded");
         Ok(SavedOpenPreview {
             generation,
@@ -287,9 +210,9 @@ impl NativeOpen {
             asset: main,
             path: saved.asset.path.as_str().to_owned(),
             revision: saved.baseline.document_revision(),
-            document: SavedOpenDocument::Ui(Arc::new(document)),
+            document,
             presented_signal: None,
-            proof: SavedOpenProof::Document {
+            proof: SavedOpenProof {
                 source: Arc::downgrade(source),
                 baseline: saved.baseline,
             },
@@ -299,61 +222,19 @@ impl NativeOpen {
     }
 
     pub(super) async fn restore(mut self, selected_at: std::time::Instant) -> ProjectTaskEvent {
-        if self.document_project {
-            return match self.restore_document(selected_at).await {
-                Ok((session, main)) => ProjectTaskEvent::NativeOpenFinished {
-                    main: Some(main),
-                    event: Box::new(self.document_opened_event(session)),
-                },
-                Err(error) => failed_open(error),
-            };
-        }
-        let session = match self.provider.open_project(self.locator, self.access).await {
-            Ok(session) => session,
-            Err(error) => return failed_open(ProjectTaskFailure::Store(error)),
-        };
-        let project = session.manifest().project_id;
-        let main = if let Ok(expected_revision) = session.current_project_revision() {
-            session
-                .query_entrypoint(cell_project::ProjectEntrypointQuery {
-                    project,
-                    expected_revision,
-                    role: "main".into(),
-                })
-                .await
-                .ok()
-                .and_then(|v| v.entry)
-                .filter(|e| SavedOpenDocument::supports(&e.kind))
-                .map(|e| e.asset)
-        } else {
-            None
-        };
-        let browser_state = self
-            .provider
-            .read_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|bytes| decode_browser_state(&bytes));
-        let (scene_tool_state, scene_tool_warning) =
-            read_scene_tool_state(&self.provider, project).await;
-        ProjectTaskEvent::NativeOpenFinished {
-            main,
-            event: Box::new(ProjectTaskEvent::ProjectOpened {
-                label: format!("{} · {}", self.label, session.manifest().name),
-                session,
-                projects: Vec::new(),
-                browser_state,
-                scene_tool_state,
-                scene_tool_warning,
-            }),
+        match self.restore_document(selected_at).await {
+            Ok((session, author)) => ProjectTaskEvent::NativeOpenFinished {
+                main: author.map(|snapshot| snapshot.asset.id),
+                event: Box::new(document_opened_event(&self.label, session)),
+            },
+            Err(error) => failed_open(error),
         }
     }
 
     async fn restore_document(
         &mut self,
         selected_at: std::time::Instant,
-    ) -> Result<(ProjectSessionHandle, AssetId), ProjectTaskFailure> {
+    ) -> Result<(SelectedDocumentPort, Option<ProjectDocumentSnapshot>), ProjectTaskFailure> {
         let ProjectLocator::DesktopPath(path) = &self.locator else {
             return Err(ProjectTaskFailure::Internal("需要本地文档工程路径".into()));
         };
@@ -393,22 +274,39 @@ impl NativeOpen {
         source: cell_project::ProjectDocumentProjectHandle,
         path: &std::path::Path,
         selected_at: std::time::Instant,
-    ) -> Result<(ProjectSessionHandle, AssetId), ProjectTaskFailure> {
-        let main =
-            document_project::main_asset(source.as_ref()).map_err(ProjectTaskFailure::Session)?;
-        let author = source
-            .open_document(main)
-            .await
+    ) -> Result<(SelectedDocumentPort, Option<ProjectDocumentSnapshot>), ProjectTaskFailure> {
+        let main = document_project::main_asset(source.as_ref(), ProjectDocumentSource::Author)
             .map_err(ProjectTaskFailure::Session)?;
-        let session = document_project::SelectedDocumentPort::new(
-            source,
-            &author,
-            path.to_owned(),
-            selected_at,
-        )
-        .map_err(ProjectTaskFailure::Session)?;
+        let author = match main {
+            Some(main) => Some(
+                source
+                    .open_document(main)
+                    .await
+                    .map_err(ProjectTaskFailure::Session)?,
+            ),
+            None => None,
+        };
+        let session =
+            SelectedDocumentPort::mount(source, author.as_ref(), path.to_owned(), selected_at)
+                .map_err(ProjectTaskFailure::Session)?;
         trace_stage(selected_at, "document_author_verified");
-        Ok((Arc::new(session), main))
+        Ok((session, author))
+    }
+}
+
+pub(super) fn document_opened_event(label: &str, source: SelectedDocumentPort) -> ProjectTaskEvent {
+    let directory = source.directory.clone();
+    let label = format!("{label} · {}", source.manifest().name);
+    ProjectTaskEvent::DocumentProjectMounted {
+        directory,
+        event: Box::new(ProjectTaskEvent::ProjectOpened {
+            label,
+            session: Arc::new(source),
+            projects: Vec::new(),
+            browser_state: None,
+            scene_tool_state: None,
+            scene_tool_warning: None,
+        }),
     }
 }
 
@@ -527,6 +425,180 @@ mod document_open_tests {
     };
 
     #[test]
+    fn document_workbench_directory_opens_requested_bodies_and_releases_main() {
+        use blueprint_editor::BlueprintProjectAdapter;
+        use cell_3d::document::SceneComponentKind;
+        use cell_project::{ProjectDomainAdapter, ProjectDomainPreparationBudget};
+        use db::AssetId;
+        use scene_editor::SceneProjectAdapter;
+
+        struct FixtureBudget;
+        impl ProjectDomainPreparationBudget for FixtureBudget {
+            fn reserve(
+                &mut self,
+                _: u64,
+                _: u64,
+                _: u64,
+            ) -> Result<(), cell_project::ProjectCommandError> {
+                Ok(())
+            }
+        }
+
+        let fixture = std::env::var_os("CELL_DOCUMENT_TABS_FIXTURE").map(std::path::PathBuf::from);
+        let temp = fixture.is_none().then(|| tempfile::tempdir().unwrap());
+        let root = fixture
+            .as_deref()
+            .unwrap_or_else(|| temp.as_ref().unwrap().path());
+        let path = root.join("DocumentTabs.cell");
+        let provider = Arc::new(DesktopProjectStoreProvider::with_user_state_root(
+            root.join("state"),
+        ));
+        let ui = Arc::new(UiProjectAdapter::new());
+        let blueprint = Arc::new(BlueprintProjectAdapter::new());
+        let scene = Arc::new(SceneProjectAdapter::new());
+        blueprint.prepare_environment(&mut FixtureBudget).unwrap();
+        provider
+            .register_domain_adapters(vec![ui.clone(), blueprint.clone(), scene.clone()])
+            .unwrap();
+        let a: AssetId = SystemIdGenerator.generate();
+        let b: AssetId = SystemIdGenerator.generate();
+        let program: AssetId = SystemIdGenerator.generate();
+        let spatial: AssetId = SystemIdGenerator.generate();
+        let a_layout = LayoutDocument::new("A", UiLayoutNode::new("Label"));
+        let b_layout = LayoutDocument::new("B", UiLayoutNode::new("Label"));
+        let mut scene_document = cell_3d::document::SceneDocument::new("Scene");
+        let entity = scene_document
+            .create_entity(&mut SystemIdGenerator, None, "Cube")
+            .unwrap();
+        scene_document
+            .add_component(
+                &mut SystemIdGenerator,
+                entity,
+                SceneComponentKind::CubeMesh(Default::default()),
+            )
+            .unwrap();
+        let program_bytes = blueprint.create_document(program).unwrap();
+        let graph = blueprint.decode_graph(&program_bytes, None).unwrap().0;
+        let imported = [
+            (
+                a,
+                "A.eui",
+                AssetKind::Custom("ui".into()),
+                ui.encode_layout(&a_layout).unwrap(),
+            ),
+            (
+                b,
+                "B.eui",
+                AssetKind::Custom("ui".into()),
+                ui.encode_layout(&b_layout).unwrap(),
+            ),
+            (
+                program,
+                "Graph.blueprint",
+                AssetKind::Blueprint,
+                program_bytes,
+            ),
+            (
+                spatial,
+                "Scene.scene",
+                AssetKind::Scene,
+                scene.encode(&scene_document).unwrap(),
+            ),
+        ];
+        let initial = pollster::block_on(
+            ProjectLifecycleCommands::trusted_local(provider.as_ref()).create_document_project(
+                ProjectCreateRequest {
+                    name: "Document Tabs".into(),
+                    locator: Some(ProjectLocator::DesktopPath(path.clone())),
+                },
+                ProjectDocumentInitialState {
+                    main: Some(a),
+                    assets: imported
+                        .into_iter()
+                        .map(|(id, path, kind, bytes)| AssetImport {
+                            id,
+                            kind,
+                            path: AssetPath::new(path).unwrap(),
+                            display_name: path.into(),
+                            tags: Default::default(),
+                            message: "Native tabs fixture".into(),
+                            bytes,
+                        })
+                        .collect(),
+                },
+            ),
+        )
+        .unwrap();
+        let project = initial.manifest().project_id;
+        drop(initial);
+        if fixture.is_some() {
+            let metadata = serde_json::json!({
+                "project": project,
+                "a": a,
+                "b": b,
+                "a_target": ui_editor::widget_ref(a, a_layout.root),
+                "b_target": ui_editor::widget_ref(b, b_layout.root),
+                "blueprint": program,
+                "blueprint_graph": blueprint_editor::graph_semantic_ref(program.into_raw(), graph),
+                "scene": spatial,
+                "scene_target": scene_editor::entity_ref(spatial, entity),
+            });
+            std::fs::write(
+                root.join("fixture.json"),
+                serde_json::to_vec_pretty(&metadata).unwrap(),
+            )
+            .unwrap();
+        }
+
+        let mut controller = ProjectController::new();
+        controller.open_preview_generation = 1;
+        let open = NativeOpen::new(provider, &path, ProjectAccessMode::Writable, "Open");
+        let event = pollster::block_on(open.start(1, std::time::Instant::now()));
+        let result = controller.apply_task_event(event);
+        assert!(result.error_code.is_none(), "{}", result.status);
+        assert_eq!(controller.active_document(), Some((a, EditorKind::Ui)));
+        let session = controller.session.as_ref().unwrap().clone();
+        let documents = session.document_session().unwrap();
+        assert!(documents.current_open_document(b).is_err());
+        assert!(documents.current_open_document(program).is_err());
+        assert!(documents.current_open_document(spatial).is_err());
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        while controller.document_directory.needs_poll() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "authorized directory did not finish"
+            );
+            if let Some(result) = controller.poll_document_directory() {
+                assert!(result.error_code.is_none(), "{}", result.status);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(controller.document_catalog().unwrap().len(), 4);
+        assert!(documents.current_open_document(spatial).is_err());
+
+        let opened = controller.open_document(project, b);
+        assert!(opened.error_code.is_none(), "{}", opened.status);
+        while controller.active_document() != Some((b, EditorKind::Ui)) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the selected B tab did not open"
+            );
+            if let Some(result) = controller.poll_async() {
+                assert!(result.error_code.is_none(), "{}", result.status);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let original = documents.current_open_document(a).unwrap();
+        documents
+            .try_close_document_view(original.baseline)
+            .unwrap();
+        controller.close_document(a);
+        assert!(documents.current_open_document(a).is_err());
+        assert!(documents.current_open_document(program).is_err());
+        assert!(documents.current_open_document(spatial).is_err());
+    }
+
+    #[test]
     fn document_open_clean_handoff_installs_author_and_patches_exact_title() {
         let temp = std::env::var_os("CELL_DOCUMENT_TEST_ROOT")
             .map_or_else(tempfile::tempdir, tempfile::tempdir_in)
@@ -565,8 +637,7 @@ mod document_open_tests {
         .unwrap();
         let project = initial.manifest().project_id;
         drop(initial);
-        let mut open = NativeOpen::new(provider, &path, ProjectAccessMode::Writable, "Open");
-        open.document_project = true;
+        let open = NativeOpen::new(provider, &path, ProjectAccessMode::Writable, "Open");
         let selected_at = std::time::Instant::now();
         let event = pollster::block_on(open.start(1, selected_at));
         assert!(matches!(

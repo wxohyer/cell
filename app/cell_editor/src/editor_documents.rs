@@ -31,6 +31,8 @@ mod clock_tests;
 type SceneHighlightState = (Option<SceneEntityId>, Option<(Vec2, math::Rect)>);
 
 struct Record {
+    #[cfg(not(target_arch = "wasm32"))]
+    document_view: Option<cell_project::ProjectDocumentBaseline>,
     asset: AssetId,
     kind: EditorKind,
     root: WidgetId,
@@ -91,6 +93,8 @@ pub struct EditorDocuments {
     /// One disposable image tab. Pinning is owned by the controller's document view session.
     preview_image: Option<String>,
     records: BTreeMap<String, Record>,
+    #[cfg(not(target_arch = "wasm32"))]
+    closing: BTreeMap<String, cell_project::ProjectDocumentBaseline>,
     material_images: std::collections::BTreeSet<ExternalImageId>,
     scene_camera_inertia_active: bool,
     effect_bindings: Option<crate::effect_binding_dialog::EffectBindingDialog>,
@@ -177,6 +181,8 @@ impl EditorDocuments {
             active: None,
             preview_image: None,
             records: BTreeMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            closing: BTreeMap::new(),
             material_images: Default::default(),
             scene_camera_inertia_active: false,
             effect_bindings: None,
@@ -277,10 +283,33 @@ impl EditorDocuments {
                     }
                 });
             self.records.clear();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.closing.clear();
             self.active = None;
             self.preview_image = None;
             self.scene_camera_inertia_active = false;
             self.project = project;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        for (key, baseline) in std::mem::take(&mut self.closing) {
+            if !self.records.contains_key(&key) {
+                continue;
+            }
+            match controller.release_document_view(baseline, false) {
+                Ok(()) => {
+                    self.finish_tab_close(
+                        ui,
+                        controller,
+                        baseline.project(),
+                        baseline.asset(),
+                        key,
+                    );
+                }
+                Err(error) if error.code() == cell_project::ProjectSessionErrorCode::Busy => {
+                    self.closing.insert(key, baseline);
+                }
+                Err(error) => controller.report_document_close_error(error),
+            }
         }
         let (Some(project), Ok(catalog)) = (project, controller.document_catalog()) else {
             return;
@@ -466,6 +495,8 @@ impl EditorDocuments {
                     self.records.insert(
                         key.clone(),
                         Record {
+                            #[cfg(not(target_arch = "wasm32"))]
+                            document_view: controller.document_close_handle(asset).ok().flatten(),
                             asset,
                             kind,
                             root,
@@ -3257,6 +3288,54 @@ impl EditorDocuments {
         if action.kind != UiActionKind::CloseRequested {
             return Some(controller.open_document(project, asset));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        match self
+            .records
+            .get(&key)
+            .and_then(|record| record.document_view)
+            .map_or_else(
+                || controller.document_close_handle(asset),
+                |view| Ok(Some(view)),
+            ) {
+            Ok(Some(baseline)) => match controller.release_document_view(baseline, true) {
+                Ok(()) => {
+                    self.closing.remove(&key);
+                }
+                Err(error) if error.code() == cell_project::ProjectSessionErrorCode::Busy => {
+                    self.closing.insert(key, baseline);
+                    return Some(ProjectControllerOutcome {
+                        status: "正在同步最后一笔编辑，同步后关闭文档".into(),
+                        ..Default::default()
+                    });
+                }
+                Err(error) => {
+                    controller.report_document_close_error(error);
+                    return Some(ProjectControllerOutcome {
+                        status: "文档关闭失败，已保留编辑视图".into(),
+                        ..Default::default()
+                    });
+                }
+            },
+            Ok(None) => {}
+            Err(error) => {
+                controller.report_document_close_error(error);
+                return Some(ProjectControllerOutcome {
+                    status: "无法确认要关闭的文档".into(),
+                    ..Default::default()
+                });
+            }
+        }
+        Some(self.finish_tab_close(ui, controller, project, asset, key))
+    }
+
+    fn finish_tab_close(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+        project: db::ProjectId,
+        asset: AssetId,
+        key: String,
+    ) -> ProjectControllerOutcome {
         let mut next = None;
         ui.runtime_mut()
             .scene_mut()
@@ -3291,13 +3370,13 @@ impl EditorDocuments {
         if was_active {
             self.active = None;
             if let Some(record) = next.as_ref().and_then(|key| self.records.get(key)) {
-                return Some(controller.open_document(project, record.asset));
+                return controller.open_document(project, record.asset);
             }
         }
-        Some(ProjectControllerOutcome {
+        ProjectControllerOutcome {
             status: "已关闭文档视图；修改保留在项目中".into(),
             ..Default::default()
-        })
+        }
     }
 }
 

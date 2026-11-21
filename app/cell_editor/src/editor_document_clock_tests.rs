@@ -77,6 +77,8 @@ fn scene_document_clock_uses_elapsed_time_and_stops_for_inactive_or_paused_views
         documents.records.insert(
             "clock".into(),
             Record {
+                #[cfg(not(target_arch = "wasm32"))]
+                document_view: None,
                 kind: EditorKind::Scene,
                 asset: snapshot.scene_asset,
                 root: id,

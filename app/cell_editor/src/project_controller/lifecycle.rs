@@ -98,6 +98,46 @@ fn guard_failure_outcome(failure: &ProjectTaskFailure) -> Option<HostLifecycleOu
     Some(HostLifecycleOutcome::AuthorGuardRejected { error })
 }
 impl LifecycleCoreReceipt {
+    #[cfg(not(target_arch = "wasm32"))]
+    fn from_document_result(
+        command_id: cell_project::ProjectCommandId,
+        locator: ProjectLocator,
+        result: &Result<
+            cell_project::ProjectDocumentProjectHandle,
+            cell_project::ProjectStoreError,
+        >,
+    ) -> Self {
+        use cell_project::ProjectStoreError;
+        let outcome = match result {
+            Ok(session) => LifecycleCoreOutcome::Created {
+                record: cell_project::ProjectStoreRecord {
+                    project_id: session.manifest().project_id,
+                    name: session.manifest().name.clone(),
+                    locator,
+                },
+            },
+            Err(ProjectStoreError::PublishedNeedsOpen { record, error }) => {
+                LifecycleCoreOutcome::CreatedNeedsOpen {
+                    record: record.clone(),
+                    error: store_error_evidence(error),
+                }
+            }
+            Err(
+                error @ (ProjectStoreError::OutcomeUnknown(_)
+                | ProjectStoreError::CreationRecovery { .. }),
+            ) => LifecycleCoreOutcome::Unknown {
+                error: store_error_evidence(error),
+            },
+            Err(error) => LifecycleCoreOutcome::Rejected {
+                error: store_error_evidence(error),
+            },
+        };
+        Self {
+            command_id,
+            outcome,
+        }
+    }
+
     fn from_result(
         result: &cell_project::ProjectLifecycleResult,
         locator: Option<ProjectLocator>,
@@ -214,6 +254,17 @@ impl ProjectLifecycleCompletion {
         Some(value)
     }
 }
+pub(super) fn project_open_event(event: &ProjectTaskEvent) -> &ProjectTaskEvent {
+    match event {
+        ProjectTaskEvent::LifecycleCompleted { event, .. } => project_open_event(event),
+        #[cfg(not(target_arch = "wasm32"))]
+        ProjectTaskEvent::DocumentProjectMounted { event, .. }
+        | ProjectTaskEvent::NativeOpenFinished { event, .. }
+        | ProjectTaskEvent::CleanDocumentOpened { event, .. } => project_open_event(event),
+        _ => event,
+    }
+}
+
 pub(super) fn returned_session_record(
     session: &ProjectSessionHandle,
     intent: &crate::automation::ProjectIntent,
@@ -430,13 +481,6 @@ impl ProjectController {
         if let Some(outcome) = self.guard_document_recovery_transition() {
             return outcome;
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        if document_project::selected() {
-            return scene_controller_error(
-                ProjectSessionErrorCode::Unsupported,
-                "请使用打开项目菜单选择文档格式工程",
-            );
-        }
         if self.has_pending_operation() || self.lifecycle.active.is_some() {
             return controller_error(
                 ProjectControllerErrorCode::Session(ProjectSessionErrorCode::Busy),
@@ -528,6 +572,47 @@ impl ProjectController {
                     {
                         host_outcome = guard_failure_outcome(&failure);
                         return Err(failure);
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    match &intent {
+                        crate::automation::ProjectIntent::Create {
+                            locator: ProjectLocator::DesktopPath(path),
+                            ..
+                        } => {
+                            let request = create_request.expect("original typed document Create request");
+                            let command_id = request.command_id;
+                            let selected_at = std::time::Instant::now();
+                            let result = cell_project::ProjectLifecycleCommands::trusted_local(provider.as_ref())
+                                .create_empty_document_project_for_request(request).await;
+                            core_receipt = Some(LifecycleCoreReceipt::from_document_result(
+                                command_id, ProjectLocator::DesktopPath(path.clone()), &result,
+                            ));
+                            let source = result.map_err(ProjectTaskFailure::Store)?;
+                            let session = document_project::SelectedDocumentPort::mount(source, None, path.clone(), selected_at)
+                                .map_err(ProjectTaskFailure::Session)?;
+                            return Ok(saved_open::document_opened_event("创建项目", session));
+                        }
+                        crate::automation::ProjectIntent::Open {
+                            locator: ProjectLocator::DesktopPath(path), access, ..
+                        } => {
+                            let mut open = saved_open::NativeOpen::new(provider.clone(), path, *access, "打开项目");
+                            match open.open_author_for_lifecycle().await {
+                                Ok(event) => return Ok(event),
+                                Err(failure) => {
+                                    host_outcome = match &failure {
+                                        ProjectTaskFailure::Store(error) => Some(HostLifecycleOutcome::ProviderOpenFailed {
+                                            error: store_error_evidence(error),
+                                        }),
+                                        ProjectTaskFailure::Session(error) => Some(HostLifecycleOutcome::ActivationFailed {
+                                            error: serde_json::json!({"kind":"session","code":error.code(),"operation":error.operation(),"message":error.provider_message()}),
+                                        }),
+                                        ProjectTaskFailure::Internal(_) => None,
+                                    };
+                                    return Err(failure);
+                                }
+                            }
+                        }
+                        _ => {}
                     }
                     let (session, label, created) = match intent {
                         crate::automation::ProjectIntent::Create { .. }

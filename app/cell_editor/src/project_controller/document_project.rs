@@ -4,31 +4,122 @@ use super::*;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
     AuthorizedAssetEntry, ProjectAuthorDocument, ProjectAuthorDocumentRequest,
-    ProjectCommandResult, ProjectDocumentBaseline, ProjectDocumentBytes,
+    ProjectCommandResult, ProjectDocumentBaseline, ProjectDocumentBytes, ProjectDocumentList,
     ProjectDocumentProjectHandle, ProjectDocumentSessionPort, ProjectDocumentSnapshot,
-    ProjectDomainAdapter, ProjectDomainProjectedView, ProjectDomainProjection, ProjectDomainQuery,
-    ProjectDomainView, ProjectEditCursor, ProjectEntrypointQuery, ProjectEntrypointView,
-    ProjectHistoryState, ProjectPreparedCommand, ProjectRevision, ProjectSessionAdapterPort,
-    ProjectSessionCommandPort, ProjectSessionExternalPort, ProjectSessionFuture,
-    ProjectSessionQueryPort, ProjectWorkingCopy,
+    ProjectDocumentSource, ProjectDomainAdapter, ProjectDomainProjectedView,
+    ProjectDomainProjection, ProjectDomainQuery, ProjectDomainView, ProjectEditCursor,
+    ProjectEntrypointQuery, ProjectEntrypointView, ProjectHistoryState, ProjectPreparedCommand,
+    ProjectRevision, ProjectSessionAdapterPort, ProjectSessionCommandPort,
+    ProjectSessionExternalPort, ProjectSessionFuture, ProjectSessionQueryPort, ProjectWorkingCopy,
 };
 use db::{AssetPath, AssetRecord, ProjectManifest, ResourceCatalog};
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Mutex, Weak},
+};
 use ui_editor::layout_document::LayoutDocument;
 
-pub(super) fn selected() -> bool {
-    std::env::args_os().any(|arg| arg == "--document-project")
+impl ProjectController {
+    pub(crate) fn document_close_handle(
+        &self,
+        asset: AssetId,
+    ) -> Result<Option<cell_project::ProjectDocumentBaseline>, ProjectSessionPortError> {
+        self.session
+            .as_ref()
+            .and_then(|s| s.document_session())
+            .map(|session| {
+                session
+                    .current_open_document(asset)
+                    .map(|snapshot| snapshot.baseline)
+            })
+            .transpose()
+    }
+
+    pub(crate) fn release_document_view(
+        &mut self,
+        baseline: ProjectDocumentBaseline,
+        request_flush: bool,
+    ) -> Result<(), ProjectSessionPortError> {
+        let source = self.session.clone().ok_or_else(unavailable)?;
+        let session = source.document_session().ok_or_else(unavailable)?;
+        let result = session.try_close_document_view(baseline);
+        if request_flush
+            && result
+                .as_ref()
+                .is_err_and(|e| e.code() == ProjectSessionErrorCode::Busy)
+        {
+            let through = session.state()?.author;
+            self.request_document_recovery(source, through);
+        }
+        result
+    }
+
+    pub(crate) fn report_document_close_error(&mut self, error: ProjectSessionPortError) {
+        self.browser_state_warnings
+            .push_back(scene_port_outcome(error));
+    }
+
+    pub(super) fn active_document_history(&self) -> Option<ProjectHistoryState> {
+        let session = self.session.as_ref()?.document_session()?;
+        let history = self
+            .active_document
+            .and_then(|(asset, _)| session.current_open_document(asset).ok())
+            .and_then(|snapshot| session.document_history(snapshot.baseline).ok())
+            .unwrap_or_default();
+        Some(history)
+    }
+
+    pub(super) fn execute_active_document_history(
+        &mut self,
+        command: ProjectCommand,
+        label: &str,
+        effects: CommandCompletionEffects,
+    ) -> ProjectControllerOutcome {
+        let Some(source) = self.session.clone() else {
+            return outcome("请先打开文档");
+        };
+        let Some((asset, _)) = self.active_document else {
+            return outcome("请选择要撤销或重做的文档");
+        };
+        let session = source.document_session().expect("document project");
+        let baseline = match session.current_open_document(asset) {
+            Ok(snapshot) => snapshot.baseline,
+            Err(cause) => return scene_port_outcome(cause),
+        };
+        let pending = format!("{label}…");
+        let label = label.to_owned();
+        // Capture the view at input time. A delayed worker cannot apply a click
+        // to a different tab or to a later opening of the same document.
+        self.dispatch_task(
+            move || async move {
+                match source
+                    .document_session()
+                    .expect("document project")
+                    .execute_document_command(baseline, command)
+                    .await
+                {
+                    Ok(receipt) => ProjectTaskEvent::CommandCompleted {
+                        result: receipt.result,
+                        label,
+                        effects,
+                    },
+                    Err(cause) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(cause)),
+                }
+            },
+            pending,
+        )
+    }
 }
 
 pub(super) fn main_asset(
     session: &dyn ProjectDocumentSessionPort,
-) -> Result<AssetId, ProjectSessionPortError> {
-    session
-        .manifest()
+    source: ProjectDocumentSource,
+) -> Result<Option<AssetId>, ProjectSessionPortError> {
+    Ok(session
+        .project_manifest(source)?
         .entrypoints
         .get("main")
-        .copied()
-        .ok_or_else(|| error(ProjectSessionErrorCode::NotFound, "项目没有主入口文档"))
+        .copied())
 }
 
 fn error(code: ProjectSessionErrorCode, message: impl Into<String>) -> ProjectSessionPortError {
@@ -38,7 +129,7 @@ fn error(code: ProjectSessionErrorCode, message: impl Into<String>) -> ProjectSe
 fn unavailable() -> ProjectSessionPortError {
     error(
         ProjectSessionErrorCode::Unsupported,
-        "文档会话仅提供已打开的 UI 主入口",
+        "此命令未接入当前文档工程",
     )
 }
 
@@ -59,9 +150,224 @@ pub(super) fn ui_layout(
         })
 }
 
+pub(super) fn scene_projection(
+    source: &ProjectDocumentSnapshot,
+    demand: cell_3d::display::ResourceDemand,
+    preview: bool,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<SceneResourceSnapshot, ProjectSessionPortError> {
+    use cell_3d::projection::{ProjectionError, ProjectionLimits, project_static_scene};
+    use scene_editor::{
+        SceneRootKind, SceneRuntimeSnapshot, SceneSnapshotProvenance, SceneSourceProvenance,
+    };
+
+    let fail = |message: String| error(ProjectSessionErrorCode::InvalidTarget, message);
+    let scene = source
+        .working
+        .component(source.working.schema())
+        .and_then(|root| root.downcast_ref::<cell_3d::document::SceneDocument>())
+        .ok_or_else(|| fail("场景工作集与领域不一致".into()))?
+        .clone();
+    let baseline = source.baseline;
+    let mut runtime = SceneRuntimeSnapshot::from_scene_document(
+        baseline.project(),
+        source.asset.id,
+        SceneRootKind::Scene,
+        scene,
+    )
+    .map_err(|cause| fail(cause.to_string()))?;
+    runtime.demand = demand;
+    let limits = if preview {
+        ProjectionLimits {
+            max_document_entities: 1024,
+            max_document_components: 4096,
+            max_expanded_entities: 1024,
+            max_depth: 128,
+            max_draws: 2048,
+            ..ProjectionLimits::default()
+        }
+    } else {
+        ProjectionLimits::default()
+    };
+    match project_static_scene(&runtime.scene, &runtime.resources, limits, cancelled) {
+        Ok(projection) => {
+            runtime.projection = projection;
+            runtime.resources.generated = runtime.projection.generated.clone();
+            runtime
+                .prepared
+                .prepare_generated(&runtime.projection)
+                .map_err(|cause| fail(cause.to_string()))?;
+        }
+        Err(ProjectionError::Resource(_)) if !preview => {
+            // Scene author controls retain the verified hierarchy and components.
+            // Missing external material is surfaced as unavailable in the workbench.
+        }
+        Err(ProjectionError::Cancelled) => {
+            return Err(error(ProjectSessionErrorCode::Cancelled, "场景读取已取消"));
+        }
+        Err(cause) => return Err(fail(cause.to_string())),
+    }
+    let provenance = (!preview).then(|| SceneSnapshotProvenance {
+        root_domain: "cell.scene".into(),
+        author: SceneSourceProvenance::Author {
+            project_revision: baseline.project_revision(),
+            document_revision: baseline.document_revision(),
+            fingerprint: db::BlobId::for_bytes(&source.working.encode()),
+            dirty: source.dirty,
+            saved_revision: source.asset.current_revision,
+            author_cursor: Some(ProjectEditCursor {
+                session: baseline.session(),
+                seq: baseline.project_revision().value(),
+            }),
+        },
+        resources: BTreeMap::new(),
+    });
+    Ok(SceneResourceSnapshot {
+        runtime: Arc::new(runtime),
+        project_revision: baseline.project_revision(),
+        author_revision: baseline.document_revision(),
+        author_dirty: source.dirty,
+        provenance,
+        stats: Default::default(),
+    })
+}
+
+pub(super) type DirectoryCache = Arc<Mutex<BTreeMap<AssetId, AssetRecord>>>;
+
+type DirectoryReply = (
+    ProjectSessionHandle,
+    Result<ProjectDocumentList, ProjectSessionPortError>,
+);
+
+#[derive(Default)]
+pub(super) struct DocumentDirectory {
+    source: Option<Weak<dyn ProjectSessionPort + Send + Sync>>,
+    cache: Option<DirectoryCache>,
+    read: ProjectTaskHost<DirectoryReply>,
+    after: Option<AssetId>,
+    revision: Option<ProjectRevision>,
+    complete: bool,
+}
+
+impl DocumentDirectory {
+    fn mount(&mut self, source: &ProjectSessionHandle, cache: DirectoryCache) {
+        self.source = Some(Arc::downgrade(source));
+        self.cache = Some(cache);
+        self.after = None;
+        self.revision = None;
+        self.complete = false;
+    }
+
+    pub(super) fn needs_poll(&self) -> bool {
+        self.read.is_pending()
+            || (!self.complete
+                && self
+                    .source
+                    .as_ref()
+                    .is_some_and(|source| source.strong_count() != 0))
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.revision = None;
+        self.after = None;
+        self.complete = false;
+    }
+}
+
+impl ProjectController {
+    pub(super) fn mount_document_directory(&mut self, cache: DirectoryCache) {
+        if let Some(source) = self.session.as_ref() {
+            self.document_directory.mount(source, cache);
+        }
+    }
+
+    pub(super) fn poll_document_directory(&mut self) -> Option<ProjectControllerOutcome> {
+        if let Some(result) = self.document_directory.read.poll() {
+            match result {
+                Ok((source, result))
+                    if self
+                        .session
+                        .as_ref()
+                        .is_some_and(|current| Arc::ptr_eq(current, &source)) =>
+                {
+                    match result {
+                        Ok(page) => {
+                            let state = &mut self.document_directory;
+                            if source.current_project_revision().ok() != Some(page.revision)
+                                || state
+                                    .revision
+                                    .is_some_and(|revision| revision != page.revision)
+                            {
+                                state.invalidate();
+                                return None;
+                            }
+                            let Some(cache) = state.cache.as_ref() else {
+                                return None;
+                            };
+                            let Ok(mut records) = cache.lock() else {
+                                state.complete = true;
+                                return Some(scene_port_outcome(unavailable()));
+                            };
+                            records.extend(page.assets.into_iter().map(|asset| (asset.id, asset)));
+                            drop(records);
+                            state.after = page.next_after;
+                            state.revision = Some(page.revision);
+                            state.complete = state.after.is_none();
+                            self.refresh();
+                            return Some(ProjectControllerOutcome {
+                                model_changed: true,
+                                ..Default::default()
+                            });
+                        }
+                        Err(error) if error.code() == ProjectSessionErrorCode::RevisionConflict => {
+                            self.document_directory.invalidate();
+                            return None;
+                        }
+                        Err(error) => {
+                            self.document_directory.complete = true;
+                            return Some(scene_port_outcome(error));
+                        }
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    self.document_directory.complete = true;
+                    return Some(outcome(format!("项目目录读取失败：{error}")));
+                }
+            }
+        }
+        let state = &mut self.document_directory;
+        if state.complete || state.read.is_pending() || self.tasks.is_pending() {
+            return None;
+        }
+        let source = state.source.as_ref()?.upgrade()?;
+        if self
+            .session
+            .as_ref()
+            .is_none_or(|current| !Arc::ptr_eq(current, &source))
+        {
+            state.complete = true;
+            return None;
+        }
+        let after = state.after;
+        if let Err(error) = state.read.dispatch(move || async move {
+            let result = source
+                .document_session()
+                .expect("document project")
+                .list_project_documents(ProjectDocumentSource::Author, after, 128)
+                .await;
+            (source, result)
+        }) {
+            state.complete = true;
+            return Some(outcome(format!("项目目录读取失败：{error}")));
+        }
+        None
+    }
+}
+
 pub(super) struct SelectedDocumentPort {
     session: ProjectDocumentProjectHandle,
-    asset: AssetId,
+    pub(super) directory: DirectoryCache,
     path: PathBuf,
     selected_at: std::time::Instant,
     first_edit_accepted: std::sync::atomic::AtomicBool,
@@ -74,14 +380,24 @@ impl SelectedDocumentPort {
         path: PathBuf,
         selected_at: std::time::Instant,
     ) -> Result<Self, ProjectSessionPortError> {
-        let asset = main_asset(session.as_ref())?;
-        if snapshot.asset.id != asset || snapshot.asset.kind != AssetKind::Custom("ui".into()) {
-            return Err(unavailable());
+        Self::mount(session, Some(snapshot), path, selected_at)
+    }
+
+    pub(super) fn mount(
+        session: ProjectDocumentProjectHandle,
+        snapshot: Option<&ProjectDocumentSnapshot>,
+        path: PathBuf,
+        selected_at: std::time::Instant,
+    ) -> Result<Self, ProjectSessionPortError> {
+        session.authorize_project_view()?;
+        let mut records = BTreeMap::new();
+        if let Some(snapshot) = snapshot {
+            session.authorize_document_view(snapshot.baseline)?;
+            records.insert(snapshot.asset.id, snapshot.asset.clone());
         }
-        session.authorize_document_view(snapshot.baseline)?;
         Ok(Self {
             session,
-            asset,
+            directory: Arc::new(Mutex::new(records)),
             path,
             selected_at,
             first_edit_accepted: std::sync::atomic::AtomicBool::new(false),
@@ -89,24 +405,38 @@ impl SelectedDocumentPort {
     }
 
     fn current(&self, asset: AssetId) -> Result<ProjectDocumentSnapshot, ProjectSessionPortError> {
-        if asset != self.asset {
-            return Err(unavailable());
-        }
         self.session.current_open_document(asset)
     }
 
-    fn exact(
+    fn exact_project(
         &self,
         project: ProjectId,
         revision: ProjectRevision,
-    ) -> Result<ProjectDocumentSnapshot, ProjectSessionPortError> {
+    ) -> Result<(), ProjectSessionPortError> {
+        self.session.authorize_project_view()?;
         if project != self.manifest().project_id {
             return Err(error(
                 ProjectSessionErrorCode::InvalidTarget,
                 "工程身份已变化",
             ));
         }
-        let snapshot = self.current(self.asset)?;
+        if self.session.current_revision()? != revision {
+            return Err(error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "工程版本已变化",
+            ));
+        }
+        Ok(())
+    }
+
+    fn exact(
+        &self,
+        project: ProjectId,
+        revision: ProjectRevision,
+        asset: AssetId,
+    ) -> Result<ProjectDocumentSnapshot, ProjectSessionPortError> {
+        self.exact_project(project, revision)?;
+        let snapshot = self.current(asset)?;
         if snapshot.baseline.project_revision() != revision {
             return Err(error(
                 ProjectSessionErrorCode::RevisionConflict,
@@ -122,28 +452,22 @@ impl SelectedDocumentPort {
         command: &ProjectCommand,
         revision: ProjectRevision,
     ) -> Result<ProjectDocumentBaseline, ProjectSessionPortError> {
-        match command {
-            ProjectCommand::ApplySemanticAction { asset, .. }
-            | ProjectCommand::CommitWorkingCopy { asset, .. }
-                if *asset == self.asset => {}
-            ProjectCommand::SaveAll => {}
+        let asset = match command {
+            ProjectCommand::ApplySemanticAction { asset, .. } => *asset,
             _ => return Err(unavailable()),
-        }
-        Ok(self.exact(self.manifest().project_id, revision)?.baseline)
+        };
+        Ok(self
+            .exact(self.manifest().project_id, revision, asset)?
+            .baseline)
     }
 
-    fn saved_revision_at(
+    fn records(
         &self,
-        baseline: &ProjectDocumentBaseline,
-    ) -> Result<ProjectRevision, ProjectSessionPortError> {
-        let state = self.session.state()?;
-        if baseline.project_revision().value() != state.author {
-            return Err(error(
-                ProjectSessionErrorCode::RevisionConflict,
-                "工程作者版本已变化",
-            ));
-        }
-        Ok(ProjectRevision::new(state.saved_through))
+    ) -> Result<std::sync::MutexGuard<'_, BTreeMap<AssetId, AssetRecord>>, ProjectSessionPortError>
+    {
+        self.directory
+            .lock()
+            .map_err(|_| error(ProjectSessionErrorCode::Internal, "项目目录读取失败"))
     }
 }
 
@@ -176,23 +500,14 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         expected_revision: ProjectRevision,
     ) -> ProjectSessionFuture<'_, PathBuf> {
         Box::pin(async move {
-            self.exact(project, expected_revision)?;
+            self.exact_project(project, expected_revision)?;
             Ok(self.path.clone())
         })
     }
 
     fn access_mode(&self) -> Result<ProjectAccessMode, ProjectSessionPortError> {
-        if self.session.access_mode() != ProjectAccessMode::Writable {
-            return Ok(ProjectAccessMode::ReadOnly);
-        }
-        let document = self.current(self.asset)?;
-        match self.session.authorize_document_edit(document.baseline) {
-            Ok(()) => Ok(ProjectAccessMode::Writable),
-            Err(error) if error.code() == ProjectSessionErrorCode::PermissionDenied => {
-                Ok(ProjectAccessMode::ReadOnly)
-            }
-            Err(error) => Err(error),
-        }
+        self.session.authorize_project_view()?;
+        Ok(self.session.access_mode())
     }
 
     fn has_unsaved_author_changes(&self) -> Result<bool, ProjectSessionPortError> {
@@ -206,11 +521,10 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
     }
 
     fn author_cursor(&self) -> Result<Option<ProjectEditCursor>, ProjectSessionPortError> {
-        let selected = self.current(self.asset)?;
-        self.session.authorize_document_view(selected.baseline)?;
+        self.session.authorize_project_view()?;
         Ok(Some(ProjectEditCursor {
-            session: selected.baseline.session(),
-            seq: selected.baseline.project_revision().value(),
+            session: self.session.edit_session_id(),
+            seq: self.session.current_revision()?.value(),
         }))
     }
 
@@ -221,9 +535,9 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         expected_revision: ProjectRevision,
         expected_cursor: ProjectEditCursor,
     ) -> Result<cell_project::ProjectSessionLifecycleStatus, ProjectSessionPortError> {
-        let current = self.exact(project, ProjectRevision::new(expected_cursor.seq))?;
+        self.exact_project(project, ProjectRevision::new(expected_cursor.seq))?;
         let state = self.session.state()?;
-        if current.baseline.session() != expected_cursor.session
+        if self.session.edit_session_id() != expected_cursor.session
             || state.author != expected_cursor.seq
             || state.saved_through != expected_revision.value()
         {
@@ -233,7 +547,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
             ));
         }
         let cursor = |seq| ProjectEditCursor {
-            session: current.baseline.session(),
+            session: self.session.edit_session_id(),
             seq,
         };
         Ok(cell_project::ProjectSessionLifecycleStatus {
@@ -253,77 +567,93 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
     fn current_explorer_snapshot(
         &self,
     ) -> Result<ProjectExplorerSnapshot, ProjectSessionPortError> {
-        let selected = self.current(self.asset)?;
-        self.session.authorize_document_view(selected.baseline)?;
-        let project_id = self.manifest().project_id;
-        let generation = selected.baseline.project_revision().value();
-        let state = if self.access_mode()? == ProjectAccessMode::ReadOnly {
-            cell_project::ProjectEntryState::ReadOnly
-        } else if selected.dirty {
-            cell_project::ProjectEntryState::Dirty
-        } else {
-            cell_project::ProjectEntryState::Clean
+        self.session.authorize_project_view()?;
+        let manifest = self
+            .session
+            .project_manifest(ProjectDocumentSource::Author)?;
+        let project_id = manifest.project_id;
+        let state = self.session.state()?;
+        let root_state = match (self.session.access_mode(), state.dirty) {
+            (ProjectAccessMode::ReadOnly, _) => cell_project::ProjectEntryState::ReadOnly,
+            (_, true) => cell_project::ProjectEntryState::Dirty,
+            (_, false) => cell_project::ProjectEntryState::Clean,
         };
         let root = ProjectEntryRef::Project { id: project_id };
         let mut entries = vec![ProjectEntrySnapshot {
             key: root.clone(),
             parent: None,
-            display_name: self.manifest().name.clone(),
+            display_name: manifest.name,
             relative_path: None,
             kind: ProjectEntryKind::ProjectRoot,
-            state,
+            state: root_state,
         }];
-        let mut parent = root;
-        let path = selected.asset.path;
-        // The selected asset's exact virtual path supplies the displayed ancestry.
-        if let Some((ancestors, _)) = path.as_str().rsplit_once('/') {
-            let mut prefix = String::new();
-            for segment in ancestors.split('/') {
-                if !prefix.is_empty() {
-                    prefix.push('/');
+        let mut folders = std::collections::BTreeSet::new();
+        for record in self.records()?.values() {
+            let mut parent = root.clone();
+            let path = &record.path;
+            if let Some((ancestors, _)) = path.as_str().rsplit_once('/') {
+                let mut prefix = String::new();
+                for segment in ancestors.split('/') {
+                    if !prefix.is_empty() {
+                        prefix.push('/');
+                    }
+                    prefix.push_str(segment);
+                    let folder = AssetPath::new(&prefix).map_err(|cause| {
+                        error(ProjectSessionErrorCode::InvalidTarget, cause.to_string())
+                    })?;
+                    let key = ProjectEntryRef::Folder {
+                        path: folder.clone(),
+                    };
+                    if folders.insert(folder.clone()) {
+                        entries.push(ProjectEntrySnapshot {
+                            key: key.clone(),
+                            parent: Some(parent),
+                            display_name: segment.to_owned(),
+                            relative_path: Some(folder),
+                            kind: ProjectEntryKind::Folder,
+                            state: root_state,
+                        });
+                    }
+                    parent = key;
                 }
-                prefix.push_str(segment);
-                let folder = AssetPath::new(&prefix).map_err(|cause| {
-                    error(ProjectSessionErrorCode::InvalidTarget, cause.to_string())
-                })?;
-                let key = ProjectEntryRef::Folder {
-                    path: folder.clone(),
-                };
-                entries.push(ProjectEntrySnapshot {
-                    key: key.clone(),
-                    parent: Some(parent),
-                    display_name: segment.to_owned(),
-                    relative_path: Some(folder),
-                    kind: ProjectEntryKind::Folder,
-                    state,
-                });
-                parent = key;
             }
+            let entry_state = if self.session.access_mode() == ProjectAccessMode::ReadOnly {
+                cell_project::ProjectEntryState::ReadOnly
+            } else if self.current(record.id).is_ok_and(|doc| doc.dirty) {
+                cell_project::ProjectEntryState::Dirty
+            } else {
+                cell_project::ProjectEntryState::Clean
+            };
+            entries.push(ProjectEntrySnapshot {
+                key: ProjectEntryRef::Asset { id: record.id },
+                parent: Some(parent),
+                display_name: record.display_name.clone(),
+                relative_path: Some(path.clone()),
+                kind: ProjectEntryKind::Asset {
+                    asset_kind: record.kind.clone(),
+                },
+                state: entry_state,
+            });
         }
-        entries.push(ProjectEntrySnapshot {
-            key: ProjectEntryRef::Asset { id: self.asset },
-            parent: Some(parent),
-            display_name: selected.asset.display_name,
-            relative_path: Some(path),
-            kind: ProjectEntryKind::Asset {
-                asset_kind: selected.asset.kind,
-            },
-            state,
-        });
         Ok(ProjectExplorerSnapshot {
             project_id,
-            generation,
+            generation: state.author,
             entries,
         })
     }
 
     fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
-        // Document history activation is a later phase.
+        self.session.authorize_project_view()?;
         Ok(ProjectHistoryState::default())
     }
 
     fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError> {
-        Err(unavailable())
+        let manifest = self
+            .session
+            .project_manifest(ProjectDocumentSource::Author)?;
+        let mut catalog = ResourceCatalog::new(manifest.project_id, manifest.name);
+        catalog.assets = self.records()?.clone();
+        Ok(catalog)
     }
 
     fn authorize_asset_views(
@@ -332,9 +662,10 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         assets: &[AssetId],
         expected_revision: ProjectRevision,
     ) -> Result<(), ProjectSessionPortError> {
-        self.exact(project, expected_revision)?;
-        if assets.iter().any(|asset| *asset != self.asset) {
-            return Err(unavailable());
+        self.exact_project(project, expected_revision)?;
+        let records = self.records()?;
+        if assets.iter().any(|asset| !records.contains_key(asset)) {
+            return Err(error(ProjectSessionErrorCode::NotFound, "目录没有此资源"));
         }
         Ok(())
     }
@@ -346,10 +677,14 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         expected_revision: ProjectRevision,
     ) -> ProjectSessionFuture<'_, AuthorizedAssetEntry> {
         Box::pin(async move {
-            if asset != self.asset {
-                return Err(unavailable());
-            }
-            Ok(asset_entry(self.exact(project, expected_revision)?.asset))
+            self.exact_project(project, expected_revision)?;
+            let asset = self
+                .session
+                .read_project_document_metadata(ProjectDocumentSource::Author, asset)
+                .await?;
+            self.exact_project(project, expected_revision)?;
+            self.records()?.insert(asset.id, asset.clone());
+            Ok(asset_entry(asset))
         })
     }
 
@@ -358,12 +693,25 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         query: ProjectEntrypointQuery,
     ) -> ProjectSessionFuture<'_, ProjectEntrypointView> {
         Box::pin(async move {
-            let selected = self.exact(query.project, query.expected_revision)?;
+            self.exact_project(query.project, query.expected_revision)?;
+            let manifest = self
+                .session
+                .project_manifest(ProjectDocumentSource::Author)?;
+            let entry = if let Some(asset) = manifest.entrypoints.get(&query.role) {
+                Some(asset_entry(
+                    self.session
+                        .read_project_document_metadata(ProjectDocumentSource::Author, *asset)
+                        .await?,
+                ))
+            } else {
+                None
+            };
+            self.exact_project(query.project, query.expected_revision)?;
             Ok(ProjectEntrypointView {
                 project: query.project,
                 project_revision: query.expected_revision,
                 policy_generation: 0,
-                entry: (query.role == "main").then(|| asset_entry(selected.asset)),
+                entry,
                 role: query.role,
                 policy: None,
             })
@@ -376,16 +724,17 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         context: OperationContext,
     ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
         Box::pin(async move {
-            if request.asset != self.asset {
-                return Err(unavailable());
-            }
-            let selected = self.exact(request.project, request.expected_project_revision)?;
+            let selected = self.exact(
+                request.project,
+                request.expected_project_revision,
+                request.asset,
+            )?;
             let bytes = ProjectDocumentBytes::from_working_state(selected.working.clone());
             let size = bytes.size_upper_bound() as u64;
             if size > request.max_bytes {
                 return Err(error(
                     ProjectSessionErrorCode::BudgetExceeded,
-                    "UI 工作集超过读取预算",
+                    "文档工作集超过读取预算",
                 ));
             }
             context.check(size).map_err(|cause| {
@@ -403,11 +752,119 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                 saved_revision: selected.asset.current_revision,
                 references: selected.working.referenced_assets().to_vec(),
                 document: ProjectWorkingCopy {
-                    domain: "cell.ui".into(),
+                    domain: match &selected.asset.kind {
+                        AssetKind::Blueprint => "cell.blueprint",
+                        AssetKind::Scene => "cell.scene",
+                        AssetKind::Custom(kind) if kind == "ui" => "cell.ui",
+                        _ => return Err(unavailable()),
+                    }
+                    .into(),
                     revision: selected.baseline.document_revision(),
                     bytes,
                     dirty: selected.dirty,
                 },
+            })
+        })
+    }
+
+    fn query_effective_capabilities(
+        &self,
+        query: cell_project::ProjectEffectiveCapabilitiesQuery,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectEffectiveCapabilities> {
+        Box::pin(async move {
+            use cell_project::{
+                ProjectEffectiveAssetCreationCapability, ProjectEffectiveCapabilities,
+                ProjectEffectiveOperationCapability,
+            };
+            let current = self.session.state()?;
+            let author = ProjectRevision::new(current.author);
+            let saved = ProjectRevision::new(current.saved_through);
+            self.exact_project(query.project, author)?;
+            if self.author_cursor()? != Some(query.expected_cursor)
+                || (query.expected_revision != author && query.expected_revision != saved)
+            {
+                return Err(error(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "工程作者游标已变化",
+                ));
+            }
+
+            let mut asset_creation = Vec::new();
+            for kind in query.create_kinds {
+                let failure = self.session.authorize_document_creation(&kind).err();
+                let reason = match failure.as_ref().map(ProjectSessionPortError::code) {
+                    None => None,
+                    Some(ProjectSessionErrorCode::Unsupported) => Some("unsupported"),
+                    Some(ProjectSessionErrorCode::ReadOnly) => Some("read_only"),
+                    Some(ProjectSessionErrorCode::PermissionDenied) => Some("permission_denied"),
+                    _ => return Err(failure.expect("failed capability")),
+                };
+                asset_creation.push(ProjectEffectiveAssetCreationCapability {
+                    kind,
+                    implemented: reason != Some("unsupported"),
+                    authorized: failure.is_none(),
+                    supported: failure.is_none(),
+                    reason: reason.map(str::to_owned),
+                });
+            }
+            let mut domain_operations = Vec::new();
+            if let Some(asset) = query.asset {
+                let document = self.exact(query.project, author, asset)?;
+                let failure = self
+                    .session
+                    .authorize_document_edit(document.baseline)
+                    .err();
+                let reason = match failure.as_ref().map(ProjectSessionPortError::code) {
+                    None => None,
+                    Some(ProjectSessionErrorCode::ReadOnly) => Some("read_only"),
+                    Some(ProjectSessionErrorCode::PermissionDenied) => Some("permission_denied"),
+                    _ => return Err(failure.expect("failed capability")),
+                };
+                let schema = self
+                    .session
+                    .query_projected_document(
+                        document.baseline,
+                        ProjectDomainQuery::new(asset),
+                        ProjectDomainProjection {
+                            include_schema: true,
+                            schema_only: true,
+                            max_bytes: 512 << 10,
+                            ..Default::default()
+                        },
+                    )
+                    .await?
+                    .schema
+                    .ok_or_else(unavailable)?;
+                domain_operations.extend(schema.operations.into_iter().map(|operation| {
+                    ProjectEffectiveOperationCapability {
+                        operation: operation.action.operation.to_string(),
+                        implemented: true,
+                        authorized: failure.is_none(),
+                        supported: failure.is_none(),
+                        reason: reason.map(str::to_owned),
+                    }
+                }));
+            }
+            self.exact_project(query.project, author)?;
+            Ok(ProjectEffectiveCapabilities {
+                project: query.project,
+                revision: query.expected_revision,
+                cursor: query.expected_cursor,
+                authority_profile: "document_project".into(),
+                query_scope: if query.asset.is_some() {
+                    "document"
+                } else {
+                    "project"
+                }
+                .into(),
+                asset: query.asset,
+                normal_project_ready: false,
+                commands: Vec::new(),
+                domain_operations,
+                asset_creation,
+                settings_fields: Vec::new(),
+                unchanged_settings_fields: Vec::new(),
+                limitations: Vec::new(),
             })
         })
     }
@@ -418,12 +875,12 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
     ) -> ProjectSessionFuture<'_, ProjectDomainView> {
         Box::pin(async move {
             let current = self.current(request.asset)?;
-            let saved = self.saved_revision_at(&current.baseline)?;
+            let state = self.session.state()?;
             let mut view = self
                 .session
                 .query_document(current.baseline, request)
                 .await?;
-            view.project_revision = saved;
+            view.project_revision = ProjectRevision::new(state.saved_through);
             Ok(view)
         })
     }
@@ -435,12 +892,12 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
     ) -> ProjectSessionFuture<'_, ProjectDomainProjectedView> {
         Box::pin(async move {
             let current = self.current(request.asset)?;
-            let saved = self.saved_revision_at(&current.baseline)?;
+            let state = self.session.state()?;
             let mut view = self
                 .session
                 .query_projected_document(current.baseline, request, projection)
                 .await?;
-            view.project_revision = saved;
+            view.project_revision = ProjectRevision::new(state.saved_through);
             Ok(view)
         })
     }
@@ -455,11 +912,14 @@ impl ProjectSessionAdapterPort for SelectedDocumentPort {
     }
 
     fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
-        Ok(1)
+        Ok(3)
     }
 
     fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
-        Ok(vec!["cell.ui".into()])
+        Ok(["cell.ui", "cell.blueprint", "cell.scene"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect())
     }
 }
 
@@ -510,9 +970,30 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
         label: String,
     ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
         Box::pin(async move {
-            let plan = self
-                .prepare_command(command, label, self.current_project_revision()?)
-                .await?;
+            self.execute_command_at_revision(command, label, self.current_project_revision()?)
+                .await
+        })
+    }
+
+    fn execute_command_at_revision(
+        &self,
+        command: ProjectCommand,
+        label: String,
+        revision: ProjectRevision,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(async move {
+            if matches!(
+                command,
+                ProjectCommand::SaveAll
+                    | ProjectCommand::CreateAsset { .. }
+                    | ProjectCommand::SetEntrypoint { .. }
+            ) {
+                return self
+                    .session
+                    .execute_project_command(revision, SystemIdGenerator.generate(), command)
+                    .await;
+            }
+            let plan = self.prepare_command(command, label, revision).await?;
             self.apply_prepared(plan).await
         })
     }

@@ -29,6 +29,44 @@ impl ProjectController {
         revision: cell_project::ProjectRevision,
         demand: cell_3d::display::ResourceDemand,
     ) -> ProjectControllerOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(documents) = session.document_session() {
+            let source = match documents.current_open_document(key.scene) {
+                Ok(source) => source,
+                Err(cause) => return scene_port_outcome(cause),
+            };
+            self.scene.refresh_requested = false;
+            self.scene.pending = Some(key);
+            self.scene.loading_notice = (!source.working.referenced_assets().is_empty())
+                .then(|| "外部资源预览未加载".into());
+            let mut read = ReadTaskControl::default();
+            let context = read.begin(cell_storage::OperationPriority::High);
+            self.scene.pending_read = Some((key, read));
+            let result = self.dispatch_task(
+                move || async move {
+                    let result = (|| {
+                        let documents = session.document_session().expect("document project");
+                        documents.authorize_document_view(source.baseline)?;
+                        let snapshot = super::document_project::scene_projection(
+                            &source,
+                            demand,
+                            false,
+                            &|| context.check(0).is_err(),
+                        )?;
+                        documents.authorize_document_view(source.baseline)?;
+                        Ok(Arc::new(snapshot))
+                    })();
+                    ProjectTaskEvent::SceneSnapshotLoaded { key, result }
+                },
+                "正在读取场景…".into(),
+            );
+            if result.error_code.is_some() {
+                self.scene.pending_read = None;
+                self.scene.pending = None;
+                self.scene.error = Some(result.status.clone());
+            }
+            return result;
+        }
         let plan = self.scene.load_plan.take();
         let residency_only = plan.is_some();
         self.scene.pending_payload = plan.is_some();

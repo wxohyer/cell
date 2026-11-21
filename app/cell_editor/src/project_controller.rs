@@ -158,6 +158,8 @@ pub struct ProjectController {
     #[cfg(not(target_arch = "wasm32"))]
     document_open_frame: Option<saved_open::DocumentOpenFrame>,
     #[cfg(not(target_arch = "wasm32"))]
+    document_directory: document_project::DocumentDirectory,
+    #[cfg(not(target_arch = "wasm32"))]
     document_recovery: document_recovery::DocumentRecovery,
     /// Disposable directory invalidation projection, derived from an already
     /// read Explorer snapshot. It never authorizes or resolves an implementation.
@@ -536,6 +538,18 @@ enum ProjectTaskEvent {
         main: Option<AssetId>,
     },
     #[cfg(not(target_arch = "wasm32"))]
+    DocumentProjectMounted {
+        event: Box<ProjectTaskEvent>,
+        directory: document_project::DirectoryCache,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
+    DocumentAssetOpened {
+        source: ProjectSessionHandle,
+        access: ProjectBrowserEntryRef,
+        pinned: bool,
+        result: Result<(), ProjectSessionPortError>,
+    },
+    #[cfg(not(target_arch = "wasm32"))]
     CleanDocumentOpened {
         event: Box<ProjectTaskEvent>,
         baseline: cell_project::ProjectDocumentBaseline,
@@ -729,6 +743,7 @@ impl ProjectController {
                 saved_preview: None,
                 open_preview_generation: 0,
                 document_open_frame: None,
+                document_directory: Default::default(),
                 document_recovery: Default::default(),
                 function_package_stamp: Vec::new(),
                 #[cfg(feature = "memory-authoring-test")]
@@ -1191,7 +1206,7 @@ impl ProjectController {
             return true;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if self.document_recovery.needs_poll() {
+        if self.document_recovery.needs_poll() || self.document_directory.needs_poll() {
             return true;
         }
         #[cfg(feature = "pathtrace")]
@@ -1253,10 +1268,18 @@ impl ProjectController {
     }
 
     pub fn can_undo(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(history) = self.active_document_history() {
+            return history.can_undo;
+        }
         self.model.can_undo
     }
 
     pub fn can_redo(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(history) = self.active_document_history() {
+            return history.can_redo;
+        }
         self.model.can_redo
     }
 
@@ -3124,12 +3147,6 @@ impl ProjectController {
             if let Some(outcome) = self.guard_document_recovery_transition() {
                 return outcome;
             }
-            if document_project::selected() {
-                return scene_controller_error(
-                    ProjectSessionErrorCode::Unsupported,
-                    "请先通过文档格式的项目创建命令初始化工程",
-                );
-            }
             let ProjectSelection::NativePath(path) = selection else {
                 return outcome("Desktop 项目创建需要原生 .cell 路径");
             };
@@ -3143,25 +3160,38 @@ impl ProjectController {
             let Some(provider) = self.provider.clone() else {
                 return outcome("项目存储服务未就绪");
             };
+            let previous = self.session.clone();
             self.dispatch_task(
                 move || async move {
-                    match crate::project_lifecycle_service::execute_create(
-                        provider.as_ref(),
-                        cell_project::ProjectLifecycleRequest::create(ProjectCreateRequest {
-                            name,
-                            locator: Some(ProjectLocator::DesktopPath(root)),
-                        }),
+                    if let Err(error) = lifecycle_guard::guard_author_state(
+                        previous
+                            .as_ref()
+                            .map(|source| source.as_ref() as &dyn ProjectSessionPort),
                     )
                     .await
-                    .into_session()
                     {
-                        Ok(session) => ProjectTaskEvent::ProjectOpened {
-                            label: format!("创建项目 · {}", session.manifest().name),
-                            session,
-                            projects: Vec::new(),
-                            browser_state: None,
-                            scene_tool_state: None,
-                            scene_tool_warning: None,
+                        return ProjectTaskEvent::Failed(error);
+                    }
+                    let request =
+                        cell_project::ProjectLifecycleRequest::create(ProjectCreateRequest {
+                            name,
+                            locator: Some(ProjectLocator::DesktopPath(root.clone())),
+                        });
+                    let selected_at = std::time::Instant::now();
+                    match cell_project::ProjectLifecycleCommands::trusted_local(provider.as_ref())
+                        .create_empty_document_project_for_request(request)
+                        .await
+                    {
+                        Ok(source) => match document_project::SelectedDocumentPort::mount(
+                            source,
+                            None,
+                            root,
+                            selected_at,
+                        ) {
+                            Ok(session) => saved_open::document_opened_event("创建项目", session),
+                            Err(error) => {
+                                ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error))
+                            }
                         },
                         Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
                     }
@@ -3532,6 +3562,46 @@ impl ProjectController {
             return outcome(format!("{} 不是可打开资源", entry.entry_key));
         };
         let descriptor = self.editor_registry.route_asset(&kind, path.as_str());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(source) = self.session.clone()
+            && let Some(documents) = source.document_session()
+        {
+            if !matches!(
+                descriptor.kind,
+                EditorKind::Ui | EditorKind::Blueprint | EditorKind::Scene
+            ) {
+                return scene_controller_error(
+                    ProjectSessionErrorCode::Unsupported,
+                    "该资产未接入文档编辑器",
+                );
+            }
+            if let Err(error) = documents.current_open_document(id) {
+                if !matches!(
+                    error.code(),
+                    ProjectSessionErrorCode::NotFound | ProjectSessionErrorCode::RevisionConflict
+                ) {
+                    return scene_port_outcome(error);
+                }
+                let access = entry.clone();
+                return self.dispatch_task(
+                    move || async move {
+                        let result = source
+                            .document_session()
+                            .expect("document project")
+                            .open_document(id)
+                            .await
+                            .map(|_| ());
+                        ProjectTaskEvent::DocumentAssetOpened {
+                            source,
+                            access,
+                            pinned,
+                            result,
+                        }
+                    },
+                    format!("正在打开 {}…", target.display_name),
+                );
+            }
+        }
         if (is_raster_asset(&kind)
             || matches!(descriptor.kind, EditorKind::Model | EditorKind::Effect))
             && pinned
@@ -3661,6 +3731,15 @@ impl ProjectController {
         }
         if self.has_pending_operation() {
             return outcome("项目操作正在进行，请稍候");
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(command, ProjectCommand::Undo | ProjectCommand::Redo)
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.document_session().is_some())
+        {
+            return self.execute_active_document_history(command, label, effects);
         }
         #[cfg(feature = "memory-authoring-test")]
         if self.scene.authoring_mode == ProjectAuthoringMode::Session
@@ -3793,10 +3872,12 @@ impl ProjectController {
                 }).take(33).collect();
                 self.function_package_stamp.sort();
             }
-            self.refresh_image_cache();
-            self.refresh_asset_thumbnails();
-            self.refresh_material_preview();
-            self.refresh_model_preview();
+            if session.document_session().is_none() {
+                self.refresh_image_cache();
+                self.refresh_asset_thumbnails();
+                self.refresh_material_preview();
+                self.refresh_model_preview();
+            }
 
             let mut snapshot =
                 snapshot_from_session_projection(session.as_ref(), &self.browser_projection);
@@ -4275,7 +4356,7 @@ impl ProjectController {
                 if self.lifecycle.active != Some(sequence) {
                     // Retain late facts without installing an old Session or
                     // disturbing the currently active lifecycle flight.
-                    let returned = match &*event {
+                    let returned = match lifecycle::project_open_event(&event) {
                         ProjectTaskEvent::ProjectOpened { session, .. } => Some((
                             lifecycle::returned_session_record(session, &original_intent),
                             self.session.as_ref().is_some_and(|current| {
@@ -4313,9 +4394,10 @@ impl ProjectController {
                 }
                 self.lifecycle.core_receipt = core_receipt;
                 self.lifecycle.host_outcome = host_outcome;
+                let opened = lifecycle::project_open_event(&event);
                 self.lifecycle.activation_started =
-                    matches!(&*event, ProjectTaskEvent::ProjectOpened { .. });
-                if let ProjectTaskEvent::ProjectOpened { session, .. } = &*event {
+                    matches!(opened, ProjectTaskEvent::ProjectOpened { .. });
+                if let ProjectTaskEvent::ProjectOpened { session, .. } = opened {
                     self.lifecycle
                         .observe_returned_session(session, &original_intent);
                 }
@@ -4502,6 +4584,43 @@ impl ProjectController {
                 self.open_recovered_main(result, main)
             }
             #[cfg(not(target_arch = "wasm32"))]
+            ProjectTaskEvent::DocumentProjectMounted { event, directory } => {
+                let expected = match lifecycle::project_open_event(&event) {
+                    ProjectTaskEvent::ProjectOpened { session, .. } => Some(session.clone()),
+                    _ => None,
+                };
+                let result = self.apply_task_event(*event);
+                if expected
+                    .as_ref()
+                    .zip(self.session.as_ref())
+                    .is_some_and(|(expected, actual)| {
+                        ProjectSessionHandle::ptr_eq(expected, actual)
+                    })
+                {
+                    self.mount_document_directory(directory);
+                }
+                result
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ProjectTaskEvent::DocumentAssetOpened {
+                source,
+                access,
+                pinned,
+                result,
+            } => {
+                if self
+                    .session
+                    .as_ref()
+                    .is_none_or(|current| !ProjectSessionHandle::ptr_eq(current, &source))
+                {
+                    return outcome("旧项目文档读取已完成");
+                }
+                match result {
+                    Ok(()) => self.open_asset(&access, pinned),
+                    Err(error) => scene_port_outcome(error),
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             ProjectTaskEvent::CleanDocumentOpened {
                 event,
                 baseline,
@@ -4609,6 +4728,18 @@ impl ProjectController {
                 label,
                 effects,
             } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if result.diff.changes.iter().any(|change| {
+                    matches!(
+                        change,
+                        cell_project::ProjectChange::EntryCreated { .. }
+                            | cell_project::ProjectChange::EntryRemoved { .. }
+                            | cell_project::ProjectChange::EntryRenamed { .. }
+                            | cell_project::ProjectChange::EntryMoved { .. }
+                    )
+                }) {
+                    self.document_directory.invalidate();
+                }
                 self.scene_import_cancel = None;
                 if result.status == ProjectCommandStatus::Validated && result.diagnostics.is_empty()
                 {
@@ -5493,6 +5624,10 @@ impl ProjectController {
             return Some(result);
         }
         if !self.has_pending_operation() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(outcome) = self.poll_document_directory() {
+                return Some(outcome);
+            }
             if let Some(outcome) = self.poll_model_preview() {
                 return Some(outcome);
             }
@@ -5933,11 +6068,13 @@ fn model_from_project_snapshot(
     #[cfg(target_arch = "wasm32")]
     let document_scope = false;
     if document_scope {
-        model.message = "当前视图 · 主入口文档".into();
+        model.message = "项目目录".into();
     }
     if read_only || document_scope {
         for item in &mut model.items {
-            item.capabilities.create = false;
+            if read_only {
+                item.capabilities.create = false;
+            }
             item.capabilities.rename = false;
             item.capabilities.duplicate = false;
             item.capabilities.delete = false;

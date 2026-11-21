@@ -97,13 +97,6 @@ pub(super) struct DeferredSceneSnapshot {
     )>,
 }
 
-fn project_open_event(event: &ProjectTaskEvent) -> &ProjectTaskEvent {
-    if let ProjectTaskEvent::LifecycleCompleted { event, .. } = event {
-        return project_open_event(event);
-    }
-    event
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct SessionAuthorMetadata {
     pub document_revision: u64,
@@ -1261,7 +1254,15 @@ impl ProjectController {
             // function before deciding whether its original receipt is final.
             return self.apply_task_event(event);
         }
-        let continuation = match project_open_event(&event) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(
+            &event,
+            ProjectTaskEvent::NativeOpenFinished { .. }
+                | ProjectTaskEvent::CleanDocumentOpened { .. }
+        ) {
+            return self.apply_task_event(event);
+        }
+        let continuation = match lifecycle::project_open_event(&event) {
             ProjectTaskEvent::ProjectOpened {
                 session,
                 projects,
@@ -1312,7 +1313,10 @@ impl ProjectController {
         event: ProjectTaskEvent,
         main: Option<AssetId>,
     ) -> ProjectControllerOutcome {
-        let is_open = matches!(&event, ProjectTaskEvent::ProjectOpened { .. });
+        let is_open = matches!(
+            lifecycle::project_open_event(&event),
+            ProjectTaskEvent::ProjectOpened { .. }
+        );
         let result = self.apply_authoring_task_event(event);
         if is_open
             && result.error_code.is_some()

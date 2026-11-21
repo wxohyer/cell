@@ -387,3 +387,351 @@ fn document_pages_scene_and_blueprint_keep_unopened_bodies_out_of_author_command
         assert!(reopened.open_document(unopened).await.is_err());
     });
 }
+
+#[test]
+fn document_pages_edit_empty_scene_and_blueprint_through_save_and_reopen() {
+    use blueprint_editor::{BlueprintNodeRegistry, NodeTemplate, pin_semantic_ref};
+    use cell_project::{
+        ProjectChange, ProjectDocumentProjectHandle, ProjectDocumentSource, ProjectEntryRef,
+    };
+    use cell_semantics::SemanticRef;
+    use scene_editor::scene_root_ref;
+
+    async fn edit<'a>(
+        session: &ProjectDocumentProjectHandle,
+        asset: AssetId,
+        ids: &mut SequenceIdGenerator,
+        operation: &str,
+        target: SemanticRef,
+        arguments: impl IntoIterator<Item = (&'a str, SemanticValue)>,
+    ) {
+        let baseline = session.current_open_document(asset).unwrap().baseline;
+        let result = session
+            .execute_document_command(
+                baseline,
+                ProjectCommand::ApplySemanticAction {
+                    asset,
+                    request: SemanticActionRequest {
+                        request_id: ids.generate(),
+                        operation: operation.parse().unwrap(),
+                        target,
+                        arguments: arguments
+                            .into_iter()
+                            .map(|(name, value)| (name.parse().unwrap(), value))
+                            .collect(),
+                        expected_revision: Some(baseline.document_revision()),
+                        dry_run: false,
+                    },
+                },
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{operation}: {error}"));
+        assert_eq!(
+            result.result.status,
+            ProjectCommandStatus::AcceptedInSession,
+            "{operation}: {:?}",
+            result.result.diagnostics
+        );
+        assert!(result.result.diff.changes.iter().any(
+            |change| matches!(change, ProjectChange::Semantic { diff, .. } if !diff.changes.is_empty())
+        ));
+        session.flush_document_recovery().await.unwrap();
+    }
+
+    async fn history(
+        session: &ProjectDocumentProjectHandle,
+        asset: AssetId,
+        command: ProjectCommand,
+    ) {
+        let baseline = session.current_open_document(asset).unwrap().baseline;
+        let result = session
+            .execute_document_command(baseline, command)
+            .await
+            .unwrap();
+        assert_eq!(
+            result.result.status,
+            ProjectCommandStatus::AcceptedInSession
+        );
+        session.flush_document_recovery().await.unwrap();
+    }
+
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let locator = ProjectLocator::DesktopPath(temp.path().join("EmptyDomainPages.cell"));
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+        let blueprint = Arc::new(BlueprintProjectAdapter::new());
+        blueprint.prepare_environment(&mut FixtureBudget).unwrap();
+        let scene = Arc::new(SceneProjectAdapter::new());
+        provider
+            .register_domain_adapters(vec![scene.clone(), blueprint.clone()])
+            .unwrap();
+        let session = ProjectLifecycleCommands::trusted_local(&provider)
+            .create_empty_document_project(ProjectCreateRequest {
+                name: "Empty domain documents".into(),
+                locator: Some(locator.clone()),
+            })
+            .await
+            .unwrap();
+        let mut ids = SequenceIdGenerator::new(9100);
+        let project = session.manifest().project_id;
+        for (name, kind) in [
+            ("World.scene", AssetKind::Scene),
+            ("Program.blueprint", AssetKind::Blueprint),
+        ] {
+            let result = session
+                .execute_project_command(
+                    session.current_revision().unwrap(),
+                    ids.generate(),
+                    ProjectCommand::CreateAsset {
+                        parent: ProjectEntryRef::Project { id: project },
+                        name: name.into(),
+                        kind,
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.status, ProjectCommandStatus::AcceptedInSession);
+            session.flush_document_recovery().await.unwrap();
+        }
+        let assets = session
+            .list_project_documents(ProjectDocumentSource::Author, None, 8)
+            .await
+            .unwrap()
+            .assets;
+        let scene_asset = assets
+            .iter()
+            .find(|row| row.kind == AssetKind::Scene)
+            .unwrap()
+            .id;
+        let program_asset = assets
+            .iter()
+            .find(|row| row.kind == AssetKind::Blueprint)
+            .unwrap()
+            .id;
+        let open_scene = session.open_document(scene_asset).await.unwrap();
+        assert!(
+            scene
+                .decode(&open_scene.working.encode())
+                .unwrap()
+                .entities
+                .is_empty()
+        );
+        let current_scene = || {
+            scene
+                .decode(
+                    &session
+                        .current_open_document(scene_asset)
+                        .unwrap()
+                        .working
+                        .encode(),
+                )
+                .unwrap()
+        };
+
+        edit(
+            &session,
+            scene_asset,
+            &mut ids,
+            "scene.entity_create",
+            scene_root_ref(scene_asset),
+            [("scene.name", SemanticValue::Text("First object".into()))],
+        )
+        .await;
+        let entity = current_scene().roots[0];
+        let target = entity_ref(scene_asset, entity);
+        edit(
+            &session,
+            scene_asset,
+            &mut ids,
+            "scene.component_add",
+            target.clone(),
+            [("scene.component_kind", SemanticValue::Text("camera".into()))],
+        )
+        .await;
+        let transform = [
+            ("scene.translation_x", 3.0),
+            ("scene.translation_y", 0.0),
+            ("scene.translation_z", 0.0),
+            ("scene.rotation_x", 0.0),
+            ("scene.rotation_y", 0.0),
+            ("scene.rotation_z", 0.0),
+            ("scene.rotation_w", 1.0),
+            ("scene.scale_x", 1.0),
+            ("scene.scale_y", 1.0),
+            ("scene.scale_z", 1.0),
+        ];
+        edit(
+            &session,
+            scene_asset,
+            &mut ids,
+            "scene.transform_set",
+            target.clone(),
+            transform
+                .into_iter()
+                .map(|(key, value)| (key, SemanticValue::Number(value))),
+        )
+        .await;
+        let authored_scene = current_scene();
+        assert!(authored_scene.components.values().any(|row| matches!(
+            &row.kind, SceneComponentKind::Transform(value) if value.translation[0] == 3.0
+        )));
+        assert!(
+            authored_scene
+                .components
+                .values()
+                .any(|row| matches!(row.kind, SceneComponentKind::Camera { .. }))
+        );
+        edit(
+            &session,
+            scene_asset,
+            &mut ids,
+            "scene.entity_delete",
+            target,
+            [],
+        )
+        .await;
+        assert!(current_scene().components.is_empty());
+        history(&session, scene_asset, ProjectCommand::Undo).await;
+        assert_eq!(current_scene(), authored_scene);
+        history(&session, scene_asset, ProjectCommand::Redo).await;
+        assert!(current_scene().entities.is_empty());
+        history(&session, scene_asset, ProjectCommand::Undo).await;
+
+        let open_program = session.open_document(program_asset).await.unwrap();
+        let target = blueprint
+            .decode_graph(&open_program.working.encode(), None)
+            .unwrap()
+            .0;
+        let graph_ref = graph_semantic_ref(program_asset.into_raw(), target);
+        let current_definition = || {
+            let root = session
+                .current_open_document(program_asset)
+                .unwrap()
+                .working;
+            blueprint_editor::working_definition_from_state(root.as_ref()).unwrap()
+        };
+        let registry = BlueprintNodeRegistry::new();
+        let float_kind = registry.definition(NodeTemplate::Float).kind.to_string();
+        let add_kind = registry.definition(NodeTemplate::Add).kind.to_string();
+        let initial_count = current_definition().graph(target).unwrap().node_count();
+        for kind in [&float_kind, &add_kind] {
+            edit(
+                &session,
+                program_asset,
+                &mut ids,
+                "blueprint.node_create",
+                graph_ref.clone(),
+                [("blueprint.node_kind", SemanticValue::Text(kind.clone()))],
+            )
+            .await;
+        }
+        let definition = current_definition();
+        let graph = definition.graph(target).unwrap();
+        let [float, add] = graph.nodes().skip(initial_count).collect::<Vec<_>>()[..] else {
+            panic!("expected new Float and Add");
+        };
+        let (float_id, add_id) = (float.id, add.id);
+        let source_pin =
+            pin_semantic_ref(program_asset.into_raw(), target, float_id, float.pins[0]);
+        let target_pin = pin_semantic_ref(program_asset.into_raw(), target, add_id, add.pins[0]);
+        edit(
+            &session,
+            program_asset,
+            &mut ids,
+            "blueprint.pin_connect",
+            source_pin,
+            [(
+                "blueprint.target_pin",
+                SemanticValue::Reference(Box::new(target_pin)),
+            )],
+        )
+        .await;
+        assert_eq!(
+            current_definition()
+                .graph(target)
+                .unwrap()
+                .connections_iter()
+                .count(),
+            1
+        );
+        edit(
+            &session,
+            program_asset,
+            &mut ids,
+            "blueprint.node_delete",
+            node_semantic_ref(program_asset.into_raw(), target, float_id),
+            [],
+        )
+        .await;
+        assert_eq!(
+            current_definition()
+                .graph(target)
+                .unwrap()
+                .connections_iter()
+                .count(),
+            0
+        );
+        history(&session, program_asset, ProjectCommand::Undo).await;
+        assert_eq!(
+            current_definition()
+                .graph(target)
+                .unwrap()
+                .connections_iter()
+                .count(),
+            1
+        );
+        history(&session, program_asset, ProjectCommand::Redo).await;
+        edit(
+            &session,
+            program_asset,
+            &mut ids,
+            "blueprint.node_create",
+            graph_ref,
+            [("blueprint.node_kind", SemanticValue::Text(float_kind))],
+        )
+        .await;
+        let definition = current_definition();
+        let graph = definition.graph(target).unwrap();
+        let nodes: Vec<_> = graph
+            .nodes()
+            .skip(initial_count)
+            .map(|row| row.id)
+            .collect();
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0], add_id);
+        assert_ne!(nodes[1], float_id);
+        assert_eq!(graph.connections_iter().count(), 0);
+
+        let baseline = session
+            .current_open_document(program_asset)
+            .unwrap()
+            .baseline;
+        session
+            .save_document_project(baseline, ids.generate())
+            .await
+            .unwrap();
+        drop(session);
+        let reopened = provider
+            .open_document_project(locator, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let scene_body = reopened.open_document(scene_asset).await.unwrap();
+        assert_eq!(
+            scene.decode(&scene_body.working.encode()).unwrap(),
+            authored_scene
+        );
+        let program = reopened.open_document(program_asset).await.unwrap();
+        let definition =
+            blueprint_editor::working_definition_from_state(program.working.as_ref()).unwrap();
+        assert_eq!(
+            definition
+                .graph(target)
+                .unwrap()
+                .nodes()
+                .skip(initial_count)
+                .map(|row| row.id)
+                .collect::<Vec<_>>(),
+            nodes
+        );
+    });
+}

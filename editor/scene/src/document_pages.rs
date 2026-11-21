@@ -28,6 +28,27 @@ const ROWS_PER_GROUP: usize = 32;
 const TARGET_PAYLOAD: usize = 48 << 10;
 const MAX_BODY: usize = crate::blueprint_incremental::spatial_working::MAX_BODY_BYTES;
 const OPERATIONS: &[&str] = &[
+    "scene.entity_create",
+    "scene.entity_delete",
+    "scene.entities_delete",
+    "scene.entity_clone",
+    "scene.entities_clone",
+    "scene.entity_reparent",
+    "scene.entity_reorder",
+    "scene.component_add",
+    "scene.component_remove",
+    "scene.component_property_set",
+    "scene.parametric_mesh_create",
+    "scene.parametric_mesh_set",
+    "scene.light_create",
+    "scene.light_set",
+    "scene.area_light_create",
+    "scene.area_light_set",
+    "scene.camera_add",
+    "scene.camera_create",
+    "scene.controlled_camera_create",
+    "scene.camera_set",
+    "scene.camera_main_set",
     "scene.entity_rename",
     "scene.entity_active_set",
     "scene.transform_set",
@@ -163,30 +184,39 @@ pub(crate) fn encode(
     if bytes.len() > MAX_BODY {
         return Err(budget("Scene document exceeds body limit"));
     }
-    let source = adapter.decode(bytes)?;
+    encode_scene(asset, &adapter.decode(bytes)?, &[])
+}
+
+fn encode_scene(
+    asset: AssetId,
+    scene: &SceneDocument,
+    previous: &[ProjectDocumentPageGroup],
+) -> Result<ProjectDocumentPages> {
     let shell = Shell {
-        name: source.name,
-        roots: source.roots,
-        main_camera: source.main_camera,
-        main_audio_listener: source.main_audio_listener,
+        name: scene.name.clone(),
+        roots: scene.roots.clone(),
+        main_camera: scene.main_camera,
+        main_audio_listener: scene.main_audio_listener,
     };
     let mut groups = vec![group(asset, SHELL, UNKEYED, UNKEYED, &shell)?];
-    encode_rows(
+    update_rows(
         asset,
         ENTITIES,
-        source.entities.values(),
+        scene.entities.values().collect(),
         |row| row.id.to_bytes(),
+        previous,
         &mut groups,
     )?;
-    encode_rows(
+    update_rows(
         asset,
         COMPONENTS,
-        source.components.values(),
+        scene.components.values().collect(),
         |row| row.id.to_bytes(),
+        previous,
         &mut groups,
     )?;
-    if let Some(attachment) = source.attachment {
-        groups.push(group(asset, ATTACHMENT, UNKEYED, UNKEYED, &attachment)?);
+    if let Some(attachment) = &scene.attachment {
+        groups.push(group(asset, ATTACHMENT, UNKEYED, UNKEYED, attachment)?);
     }
     let pages = ProjectDocumentPages { groups };
     pages.validate_payload_extent(MAX_BODY)?;
@@ -273,53 +303,24 @@ pub(crate) fn prepare(
         false,
         &Default::default(),
     )?;
-    let entity = crate::project_adapter::target_entity(&request.target)?;
-    let transform = request.operation.as_str() == "scene.transform_set";
-    let key = if transform {
-        let component = scene.entities[&entity]
-            .components
-            .iter()
-            .find(|id| {
-                matches!(
-                    scene.components[id].kind,
-                    cell_3d::document::SceneComponentKind::Transform(_)
-                )
-            })
-            .ok_or_else(|| invalid("edited Scene transform is missing"))?;
-        (COMPONENTS, component.to_bytes())
-    } else {
-        (ENTITIES, entity.to_bytes())
-    };
-    let index = pages
-        .groups
-        .partition_point(|group| (group.role, group.last) < key);
-    let prior = pages
-        .groups
-        .get(index)
-        .filter(|group| group.role == key.0 && group.first <= key.1)
-        .ok_or_else(|| invalid("Scene edit target has no page group"))?;
-    let (replacement, (before_len, after_len)) = if transform {
-        replace_row(
-            asset,
-            prior,
-            key.1,
-            &root.scene.components,
-            &scene.components,
-            |row| row.id,
-        )?
-    } else {
-        replace_row(
-            asset,
-            prior,
-            key.1,
-            &root.scene.entities,
-            &scene.entities,
-            |row| row.id,
-        )?
-    };
+    let references = crate::discovery::referenced_assets(&scene);
+    if references
+        .iter()
+        .any(|reference| !root.references.contains(reference))
+    {
+        return Err(unsupported(
+            "adding Scene resource references requires authorized source descriptors",
+        ));
+    }
+    let encoded_upper = adapter.encode(&scene)?.len();
+    if encoded_upper > MAX_BODY {
+        return Err(budget("canonical Scene document exceeds body limit"));
+    }
+    let edited = encode_scene(asset, &scene, &pages.groups)?;
+    let splices = ProjectDocumentPageSplice::between(pages, edited);
     let before =
         adapter.snapshot_for_owner_with_source(asset, revision, &root.scene, false, None)?;
-    let unchanged = prior.chunks == replacement.chunks;
+    let unchanged = splices.is_empty();
     let next_revision = if unchanged {
         revision
     } else {
@@ -348,18 +349,6 @@ pub(crate) fn prepare(
             splices: Vec::new(),
         });
     }
-    let references = crate::discovery::referenced_assets(&scene);
-    if root.references != references {
-        return Err(unsupported(
-            "paged Scene edit must preserve resource references",
-        ));
-    }
-    let encoded_upper = root
-        .encoded_upper
-        .checked_sub(before_len)
-        .and_then(|size| size.checked_add(after_len))
-        .filter(|size| *size <= MAX_BODY)
-        .ok_or_else(|| budget("canonical Scene document exceeds body limit"))?;
     Ok(ProjectDocumentPageChanges {
         candidate: Arc::new(Working {
             asset,
@@ -368,11 +357,7 @@ pub(crate) fn prepare(
             encoded_upper,
         }),
         result,
-        splices: vec![ProjectDocumentPageSplice {
-            start: index,
-            remove: 1,
-            insert: vec![replacement],
-        }],
+        splices,
     })
 }
 
@@ -383,50 +368,28 @@ fn working(asset: AssetId, root: &dyn ProjectDomainWorkingState) -> Result<&Work
         .ok_or_else(|| invalid("selected Scene working identity differs"))
 }
 
-fn replace_row<ID: cell_id::TypedCellId + Ord, T: DeserializeOwned + Serialize>(
+fn update_rows<'a, T: Serialize>(
     asset: AssetId,
-    prior: &ProjectDocumentPageGroup,
-    target: [u8; 16],
-    current: &BTreeMap<ID, T>,
-    next: &BTreeMap<ID, T>,
-    id: impl Fn(&T) -> ID,
-) -> Result<(ProjectDocumentPageGroup, (usize, usize))> {
-    let key = |row: &T| id(row).into_raw().to_bytes();
-    let rows: Vec<T> = decode_rows(asset, prior, key)?;
-    let mut size = None;
-    let mut projected = Vec::with_capacity(rows.len());
-    for row in &rows {
-        let id = id(row);
-        let original = current
-            .get(&id)
-            .ok_or_else(|| invalid("Scene page row is missing from author state"))?;
-        if serde_json::to_vec(row).map_err(invalid)?
-            != serde_json::to_vec(original).map_err(invalid)?
-        {
-            return Err(invalid("Scene page row differs from author state"));
+    role: u8,
+    rows: Vec<&'a T>,
+    key: impl Fn(&T) -> [u8; 16],
+    previous: &[ProjectDocumentPageGroup],
+    groups: &mut Vec<ProjectDocumentPageGroup>,
+) -> Result<()> {
+    // Keep existing row ranges as boundaries. Insertions and deletions only
+    // change the group owning that range even when they change the first key.
+    let mut earlier = previous.iter().filter(|page| page.role == role).peekable();
+    let mut remaining = rows.as_slice();
+    while let Some(page) = earlier.next() {
+        if earlier.peek().is_none() {
+            break;
         }
-        projected.push(if key(row) == target {
-            let edited = next
-                .get(&id)
-                .ok_or_else(|| invalid("edited Scene row disappeared"))?;
-            size = Some((pretty_row_len(original)?, pretty_row_len(edited)?));
-            edited
-        } else {
-            original
-        });
+        let count = remaining.partition_point(|row| key(row) <= page.last);
+        let (range, rest) = remaining.split_at(count);
+        encode_rows(asset, role, range.iter().copied(), &key, groups)?;
+        remaining = rest;
     }
-    let size = size.ok_or_else(|| invalid("Scene edit target is absent from its group"))?;
-    Ok((
-        group(asset, prior.role, prior.first, prior.last, &projected)?,
-        size,
-    ))
-}
-
-fn pretty_row_len(row: &impl Serialize) -> Result<usize> {
-    let bytes = serde_json::to_vec_pretty(row).map_err(invalid)?;
-    // The standalone Scene codec nests rows two levels into the document.
-    let indentation = 4 * bytes.iter().filter(|byte| **byte == b'\n').count();
-    Ok(bytes.len() + indentation)
+    encode_rows(asset, role, remaining.iter().copied(), key, groups)
 }
 
 fn encode_rows<'a, T: Serialize + 'a>(

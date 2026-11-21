@@ -393,6 +393,12 @@ end run""", str(self.process.pid), identifier],
         if before is not None:
             before()
         result = self.ax.AXUIElementPerformAction(button.pointer, action.pointer)
+        if result == -25204 and before is not None:
+            # AppKit can close the panel and open the project before replying to AX.
+            # Keep the original input timestamp. The caller independently requires
+            # the exact first-frame identity and this copy's PID-owned write lease.
+            emit("selection_reply_timeout", ax_error=result)
+            return
         if result:
             raise PickerSetupError(f"{self.stage}: AXPress failed ({result})")
 

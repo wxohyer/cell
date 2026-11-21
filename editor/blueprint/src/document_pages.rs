@@ -39,6 +39,8 @@ const TARGET_PAYLOAD: usize = 48 << 10;
 
 const OPERATIONS: &[&str] = &[
     "blueprint.node_create",
+    "blueprint.node_delete",
+    "blueprint.nodes_delete",
     "blueprint.node_move",
     "blueprint.nodes_move",
     "blueprint.property_set",
@@ -68,6 +70,7 @@ type BorrowedNodeRow<'a> = NodeRow<&'a NodeData, Option<&'a NodePresentation>>;
 
 struct Working {
     inner: Arc<dyn ProjectDomainWorkingState>,
+    next_ordinals: Arc<BTreeMap<GraphId, u32>>,
 }
 
 impl ProjectDomainWorkingState for Working {
@@ -272,7 +275,8 @@ pub(crate) fn open(
     if !definition.graphs.is_empty() || graph_order.len() > limits.graphs {
         return Err(invalid("invalid Program shell graph inventory"));
     }
-    definition.graphs = decode_definition_graph_pages(asset, graph_order, groups)?;
+    let (graphs, next_ordinals) = decode_graph_pages_with_order(asset, graph_order, groups)?;
+    definition.graphs = graphs;
     let bytes = crate::program_document::encode_program_with_host(&program, &host(&environment))?;
     let bytes = Arc::new(bytes.into_boxed_slice().into_vec());
     environment.require_record_construction_plan()?;
@@ -284,7 +288,10 @@ pub(crate) fn open(
         Some(bytes.clone()),
     )?
     .ok_or_else(|| invalid("paged Program working root is missing"))?;
-    Ok(Arc::new(Working { inner }))
+    Ok(Arc::new(Working {
+        inner,
+        next_ordinals: Arc::new(next_ordinals),
+    }))
 }
 
 /// Restore declared graph and node order, checking every page's owner and range.
@@ -293,11 +300,20 @@ pub fn decode_definition_graph_pages(
     graph_order: Vec<GraphId>,
     groups: &[ProjectDocumentPageGroup],
 ) -> Result<Vec<GraphDefinition>> {
+    decode_graph_pages_with_order(asset, graph_order, groups).map(|(graphs, _)| graphs)
+}
+
+fn decode_graph_pages_with_order(
+    asset: AssetId,
+    graph_order: Vec<GraphId>,
+    groups: &[ProjectDocumentPageGroup],
+) -> Result<(Vec<GraphDefinition>, BTreeMap<GraphId, u32>)> {
     let limits = DefinitionLimits::default();
     if graph_order.len() > limits.graphs {
         return Err(budget("graph inventory exceeds definition limit"));
     }
     let mut output = Vec::with_capacity(graph_order.len());
+    let mut next_ordinals = BTreeMap::new();
     let mut graphs = BTreeMap::<_, (GraphDefinition, Vec<OwnedNodeRow>)>::new();
     let mut node_count = 0;
     for group in groups {
@@ -339,10 +355,17 @@ pub fn decode_definition_graph_pages(
             .remove(&id)
             .ok_or_else(|| invalid("missing or repeated Program graph in declaration order"))?;
         rows.sort_unstable_by_key(|row| row.ordinal);
-        for (ordinal, row) in rows.into_iter().enumerate() {
-            if row.ordinal as usize != ordinal {
-                return Err(invalid("Program node order has a gap or repeated ordinal"));
+        let mut next_ordinal = 0;
+        for row in rows {
+            if row.ordinal < next_ordinal {
+                return Err(invalid("Program node order contains a repeated ordinal"));
             }
+            // Deleted nodes leave gaps so subsequent immutable groups retain
+            // their original payloads. Ordinals only describe graph order.
+            next_ordinal = row
+                .ordinal
+                .checked_add(1)
+                .ok_or_else(|| invalid("Program node order exhausted"))?;
             if let Some(presentation) = row.presentation {
                 graph
                     .data
@@ -352,6 +375,7 @@ pub fn decode_definition_graph_pages(
             }
             graph.data.nodes.push(row.node);
         }
+        next_ordinals.insert(id, next_ordinal);
         output.push(graph);
     }
     if !graphs.is_empty() {
@@ -359,7 +383,7 @@ pub fn decode_definition_graph_pages(
             "unexpected graph outside Program declaration order",
         ));
     }
-    Ok(output)
+    Ok((output, next_ordinals))
 }
 
 pub(crate) fn prepare(
@@ -405,9 +429,14 @@ pub(crate) fn prepare(
     let after = next
         .graph(target)
         .ok_or_else(|| invalid("prepared Program graph is missing"))?;
+    let GraphTarget::Definition { graph, .. } = target;
     let mut splices = Vec::new();
-    if footprint.topology {
-        let GraphTarget::Definition { graph, .. } = target;
+    if footprint.topology
+        || matches!(
+            request.operation.as_str(),
+            "blueprint.node_delete" | "blueprint.nodes_delete"
+        )
+    {
         let key = graph.to_bytes();
         let start = pages
             .groups
@@ -429,7 +458,25 @@ pub(crate) fn prepare(
             });
         }
     }
-    edit_nodes(asset, pages, &before, &after, footprint.nodes, &mut splices)?;
+    let ordinal = *root
+        .next_ordinals
+        .get(&graph)
+        .ok_or_else(|| invalid("Program graph order is missing"))?;
+    let next_ordinal = if after.node_count() > before.node_count() {
+        ordinal
+            .checked_add(1)
+            .ok_or_else(|| budget("Program node order exhausted"))?
+    } else {
+        ordinal
+    };
+    edit_nodes(
+        asset,
+        pages,
+        &before,
+        &after,
+        (footprint.nodes, ordinal),
+        &mut splices,
+    )?;
     if splices.is_empty() {
         if !result.diff.changes.is_empty() || !result.reverse_diff.changes.is_empty() {
             return Err(invalid(
@@ -442,8 +489,15 @@ pub(crate) fn prepare(
             splices,
         });
     }
+    let mut next_ordinals = Arc::clone(&root.next_ordinals);
+    if next_ordinal != ordinal {
+        Arc::make_mut(&mut next_ordinals).insert(graph, next_ordinal);
+    }
     Ok(ProjectDocumentPageChanges {
-        candidate: Arc::new(Working { inner }),
+        candidate: Arc::new(Working {
+            inner,
+            next_ordinals,
+        }),
         result,
         splices,
     })
@@ -530,7 +584,7 @@ fn edit_nodes(
     pages: &ProjectDocumentPages,
     before: &BlueprintWorkingGraph,
     after: &BlueprintWorkingGraph,
-    touched: BTreeSet<NodeId>,
+    (touched, ordinal): (BTreeSet<NodeId>, u32),
     splices: &mut Vec<ProjectDocumentPageSplice>,
 ) -> Result<()> {
     let mut by_group = BTreeMap::<usize, Vec<NodeId>>::new();
@@ -568,9 +622,7 @@ fn edit_nodes(
         let mut changed = false;
         for id in ids {
             let original = before.node(id);
-            let candidate = after
-                .node(id)
-                .ok_or_else(|| invalid("paged Program effect deleted an unsupported node"))?;
+            let candidate = after.node(id);
             let new_presentation = after.node_presentation_override(id);
             match rows.binary_search_by_key(&id, |row| row.node.id) {
                 Ok(index) => {
@@ -584,23 +636,33 @@ fn edit_nodes(
                     {
                         return Err(invalid("Program page node differs from author state"));
                     }
-                    if !same(&row.node, candidate)?
-                        || !same(&row.presentation.as_ref(), &new_presentation)?
-                    {
-                        row.node = candidate.clone();
-                        row.presentation = new_presentation.cloned();
-                        changed = true;
+                    match candidate {
+                        None => {
+                            rows.remove(index);
+                            changed = true;
+                        }
+                        Some(candidate) => {
+                            if !same(&row.node, candidate)?
+                                || !same(&row.presentation.as_ref(), &new_presentation)?
+                            {
+                                row.node = candidate.clone();
+                                row.presentation = new_presentation.cloned();
+                                changed = true;
+                            }
+                        }
                     }
                 }
                 Err(index) => {
                     if original.is_some() || after.node_count() != before.node_count() + 1 {
                         return Err(invalid("unexpected Program page membership change"));
                     }
+                    let candidate =
+                        candidate.ok_or_else(|| invalid("Program effect node is missing"))?;
                     rows.insert(
                         index,
                         NodeRow {
                             graph,
-                            ordinal: before.node_count() as u32,
+                            ordinal,
                             node: candidate.clone(),
                             presentation: new_presentation.cloned(),
                         },

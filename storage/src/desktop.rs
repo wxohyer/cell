@@ -37,7 +37,7 @@ fn trace_project_read(path: &VirtualPath, offset: u64, length: u64) {
 #[path = "desktop_mount_lease.rs"]
 mod mount_lease;
 use mount_lease::MountLease;
-pub use mount_lease::{DesktopExclusiveMount, DesktopProjectMountIdentity};
+pub use mount_lease::{DesktopExclusiveMount, DesktopProjectMountIdentity, DesktopRecordLease};
 
 #[derive(Clone, Debug)]
 struct Mount {
@@ -141,6 +141,34 @@ impl DesktopFsStorage {
         self.mounts
             .get(&path.scheme())
             .ok_or_else(|| StorageError::Unmounted(path.scheme().to_string()))
+    }
+
+    pub fn list_bounded(
+        &self,
+        directory: &VirtualPath,
+        max_entries: usize,
+    ) -> Result<Vec<StorageMetadata>, StorageError> {
+        let mount = self.mount(directory)?;
+        let native = self.resolve_existing(directory)?;
+        if !native.is_dir() {
+            return Err(StorageError::NotDirectory(directory.clone()));
+        }
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(&native).map_err(|error| StorageError::io("list", error))? {
+            if entries.len() == max_entries {
+                return Err(StorageError::BudgetExceeded {
+                    requested: max_entries as u64 + 1,
+                    budget: max_entries as u64,
+                });
+            }
+            let entry = entry.map_err(|error| StorageError::io("list entry", error))?;
+            let entry_path = entry.path();
+            reject_symlink_components(&mount.root, &entry_path, directory, true)?;
+            let path = self.path_from_native(directory.scheme(), &mount.root, &entry_path)?;
+            entries.push(self.metadata(&path)?);
+        }
+        entries.sort_by(|left, right| left.path.cmp(&right.path));
+        Ok(entries)
     }
 
     fn resolve_existing(&self, path: &VirtualPath) -> Result<PathBuf, StorageError> {
@@ -461,21 +489,7 @@ impl Storage for DesktopFsStorage {
     }
 
     fn list(&self, directory: &VirtualPath) -> Result<Vec<StorageMetadata>, StorageError> {
-        let mount = self.mount(directory)?;
-        let native = self.resolve_existing(directory)?;
-        if !native.is_dir() {
-            return Err(StorageError::NotDirectory(directory.clone()));
-        }
-        let mut entries = Vec::new();
-        for entry in fs::read_dir(&native).map_err(|error| StorageError::io("list", error))? {
-            let entry = entry.map_err(|error| StorageError::io("list entry", error))?;
-            let entry_path = entry.path();
-            reject_symlink_components(&mount.root, &entry_path, directory, true)?;
-            let path = self.path_from_native(directory.scheme(), &mount.root, &entry_path)?;
-            entries.push(self.metadata(&path)?);
-        }
-        entries.sort_by(|left, right| left.path.cmp(&right.path));
-        Ok(entries)
+        self.list_bounded(directory, usize::MAX)
     }
 
     fn copy(

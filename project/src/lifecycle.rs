@@ -107,12 +107,28 @@ impl<'a> ProjectLifecycleCommands<'a> {
         &self,
         request: ProjectCreateRequest,
     ) -> Result<crate::ProjectDocumentProjectHandle, ProjectStoreError> {
-        self.create_document_project(
+        self.create_empty_document_project_for_request(ProjectLifecycleRequest::create(request))
+            .await
+    }
+
+    /// Preserve the original lifecycle command identity when publishing the
+    /// project's initial checkpoint.
+    pub async fn create_empty_document_project_for_request(
+        &self,
+        original: ProjectLifecycleRequest,
+    ) -> Result<crate::ProjectDocumentProjectHandle, ProjectStoreError> {
+        let ProjectLifecycleCommand::Create(request) = original.command else {
+            return Err(ProjectStoreError::Unsupported {
+                operation: "create empty document project",
+            });
+        };
+        self.create_document_project_for_command(
             request,
             crate::ProjectDocumentInitialState {
                 main: None,
                 assets: Vec::new(),
             },
+            original.command_id,
         )
         .await
     }
@@ -123,6 +139,16 @@ impl<'a> ProjectLifecycleCommands<'a> {
         &self,
         request: ProjectCreateRequest,
         initial: crate::ProjectDocumentInitialState,
+    ) -> Result<crate::ProjectDocumentProjectHandle, ProjectStoreError> {
+        self.create_document_project_for_command(request, initial, SystemIdGenerator.generate())
+            .await
+    }
+
+    async fn create_document_project_for_command(
+        &self,
+        request: ProjectCreateRequest,
+        initial: crate::ProjectDocumentInitialState,
+        command: ProjectCommandId,
     ) -> Result<crate::ProjectDocumentProjectHandle, ProjectStoreError> {
         let operation = "create document project";
         let capability = CREATE.parse().expect("static capability");
@@ -152,7 +178,7 @@ impl<'a> ProjectLifecycleCommands<'a> {
             ));
         }
         self.provider
-            .create_document_project(request, initial)
+            .create_document_project(request, initial, command)
             .await
     }
     /// Construct only at a trusted composition boundary, never from request-supplied identity.

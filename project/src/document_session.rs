@@ -7,7 +7,9 @@ use db::{AssetId, AssetKind, AssetRecord, ProjectId, ProjectManifest};
 
 use crate::{
     AuthorizationRequirement, ProjectAccessMode, ProjectCommand, ProjectCommandError,
-    ProjectCommandId, ProjectCommandPreview, ProjectCommandResult, ProjectDomainDeltaResult,
+    ProjectCommandId, ProjectCommandPreview, ProjectCommandResult,
+    ProjectDocumentCommandAcknowledgement, ProjectDocumentCommandOutcome,
+    ProjectDocumentCommandTicket, ProjectDocumentResultConfirmation, ProjectDomainDeltaResult,
     ProjectDomainWorkingState, ProjectEditSessionId, ProjectErrorCode, ProjectRevision,
     ProjectSessionFuture, ProjectSessionPortError,
 };
@@ -200,7 +202,20 @@ pub struct ProjectDocumentSessionState {
     pub publication_uncertain: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct ProjectDocumentMaintenanceReceipt {
+    pub examined_segments: usize,
+    pub dense_segment_bytes: u64,
+    pub removed_segments: usize,
+    pub removed_logical_bytes: u64,
+    pub deferred_for_readers: bool,
+    pub reader_epoch: u64,
+}
+
 pub trait ProjectDocumentSessionPort {
+    fn maintain_document_storage(
+        &self,
+    ) -> ProjectSessionFuture<'_, ProjectDocumentMaintenanceReceipt>;
     fn edit_session_id(&self) -> ProjectEditSessionId;
     /// Mounted project identity. For revision-bound entrypoints use project_manifest.
     fn manifest(&self) -> &ProjectManifest;
@@ -226,6 +241,30 @@ pub trait ProjectDocumentSessionPort {
         command_id: ProjectCommandId,
         command: ProjectCommand,
     ) -> ProjectSessionFuture<'_, ProjectCommandResult>;
+    fn project_command_result_ticket(
+        &self,
+        expected_revision: ProjectRevision,
+        command_id: ProjectCommandId,
+        command: &ProjectCommand,
+    ) -> Result<ProjectDocumentCommandTicket, ProjectSessionPortError>;
+    fn document_command_result_ticket(
+        &self,
+        baseline: ProjectDocumentBaseline,
+        command_id: ProjectCommandId,
+        command: &ProjectCommand,
+    ) -> Result<ProjectDocumentCommandTicket, ProjectSessionPortError>;
+    fn query_command_result(
+        &self,
+        ticket: ProjectDocumentCommandTicket,
+    ) -> ProjectSessionFuture<'_, ProjectDocumentCommandOutcome>;
+    fn acknowledge_command_result(
+        &self,
+        confirmation: ProjectDocumentResultConfirmation,
+    ) -> ProjectSessionFuture<'_, ProjectDocumentCommandAcknowledgement>;
+    fn acknowledge_observed_command_result(
+        &self,
+        result: ProjectCommandResult,
+    ) -> ProjectSessionFuture<'_, ProjectDocumentCommandAcknowledgement>;
     fn access_mode(&self) -> ProjectAccessMode;
     fn current_revision(&self) -> Result<ProjectRevision, ProjectSessionPortError>;
     fn state(&self) -> Result<ProjectDocumentSessionState, ProjectSessionPortError>;

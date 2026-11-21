@@ -26,6 +26,10 @@ mod document_root_reader;
     reason = "staged document storage primitives await session integration"
 )]
 mod document_storage;
+pub use document_storage::results::{
+    ProjectDocumentCommandAcknowledgement, ProjectDocumentCommandOutcome,
+    ProjectDocumentCommandTicket, ProjectDocumentResultConfirmation,
+};
 #[cfg(feature = "memory-first-authoring")]
 mod saved_document_root_reader;
 #[cfg(feature = "memory-first-authoring")]
@@ -43,10 +47,10 @@ mod domain;
 pub use document_session::{
     PROJECT_DOCUMENT_MAX_GROUPS, PROJECT_DOCUMENT_PAGE_MAX_BYTES, ProjectDocumentBaseline,
     ProjectDocumentCommandReceipt, ProjectDocumentInitialState, ProjectDocumentList,
-    ProjectDocumentPageChanges, ProjectDocumentPageEdit, ProjectDocumentPageGroup,
-    ProjectDocumentPageSplice, ProjectDocumentPages, ProjectDocumentPreparedCommand,
-    ProjectDocumentProjectHandle, ProjectDocumentSessionPort, ProjectDocumentSessionState,
-    ProjectDocumentSnapshot, ProjectDocumentSource,
+    ProjectDocumentMaintenanceReceipt, ProjectDocumentPageChanges, ProjectDocumentPageEdit,
+    ProjectDocumentPageGroup, ProjectDocumentPageSplice, ProjectDocumentPages,
+    ProjectDocumentPreparedCommand, ProjectDocumentProjectHandle, ProjectDocumentSessionPort,
+    ProjectDocumentSessionState, ProjectDocumentSnapshot, ProjectDocumentSource,
 };
 mod domain_preparation;
 #[cfg(feature = "memory-first-authoring")]

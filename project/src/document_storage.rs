@@ -17,6 +17,8 @@ pub(crate) use directory::DIRECTORY_MAX_ASSETS;
 pub(crate) mod pages;
 #[path = "document_storage_recovery.rs"]
 pub(crate) mod recovery;
+#[path = "document_storage_results.rs"]
+pub(crate) mod results;
 #[path = "document_storage_segment.rs"]
 pub(crate) mod segment;
 use pages::{
@@ -100,6 +102,10 @@ pub(crate) struct DocumentStorageReader<'a, S: ?Sized> {
 }
 
 impl<'a, S: AsyncStorage + ?Sized> DocumentStorageReader<'a, S> {
+    pub(crate) fn project_id(&self) -> ProjectId {
+        self.project
+    }
+
     pub(crate) fn new(storage: &'a S, project: ProjectId, context: &'a OperationContext) -> Self {
         Self {
             storage,

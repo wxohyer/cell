@@ -5,7 +5,7 @@ use cell_storage::{AsyncStorage, OperationContext, StorageScheme, VirtualPath};
 use db::{BlobId, DocumentStorageBootstrap, DocumentStorageRecordRef, ProjectId};
 use serde::{Deserialize, Serialize};
 
-const HEAD_VERSION: u32 = 1;
+const HEAD_VERSION: u32 = db::DOCUMENT_STORAGE_VERSION;
 const HEAD_SCHEMA: &str = "cell.document-project.head";
 const MAX_HEAD_BYTES: usize = 8192;
 
@@ -23,6 +23,7 @@ pub(crate) struct DocumentStorageHead {
     pub saved_directory: DocumentStorageRecordRef,
     pub project_metadata: DocumentStorageRecordRef,
     pub saved_project_metadata: DocumentStorageRecordRef,
+    pub result_root: Option<DocumentStorageRecordRef>,
     pub checkpoint: DocumentStorageRecordRef,
     pub wal_tail: Option<DocumentStorageRecordRef>,
 }
@@ -53,6 +54,7 @@ impl DocumentStorageHead {
             saved_directory: state.saved,
             project_metadata: state.metadata,
             saved_project_metadata: state.saved_metadata,
+            result_root: state.result_root,
             checkpoint,
             wal_tail: None,
         })
@@ -82,6 +84,7 @@ impl DocumentStorageHead {
             head.checkpoint,
         ]
         .into_iter()
+        .chain(head.result_root)
         .chain(head.wal_tail)
         {
             root.validate(DOCUMENT_PAGE_MAX_BYTES)
@@ -102,6 +105,10 @@ pub(crate) struct DocumentPublication {
 }
 
 impl DocumentPublication {
+    pub(crate) fn inventory_entry(&self) -> (BlobId, u64) {
+        self.segment.inventory_entry()
+    }
+
     pub(crate) fn target(&self) -> &DocumentStorageHead {
         &self.target
     }
@@ -117,6 +124,53 @@ impl DocumentPublication {
             return Err(damaged("document publication source identity"));
         }
         let target = super::recovery::advance(original, next, command, binding, &mut segment)?;
+        Self::seal(source, target, segment)
+    }
+
+    /// Acknowledgement only changes result retention and the physical HEAD
+    /// generation. Reanchor the exact current author and Saved selections.
+    pub(crate) fn prepare_acknowledgement(
+        original: &DocumentStorageHead,
+        source: BlobId,
+        result_root: DocumentStorageRecordRef,
+        segment: super::segment::DocumentSegment,
+    ) -> super::Result<Self> {
+        let next = super::recovery::Checkpoint {
+            result_root: Some(result_root),
+            ..super::recovery::Checkpoint::selected(original)
+        };
+        Self::prepare_physical_checkpoint(original, source, next, segment)
+    }
+
+    pub(crate) fn prepare_physical_checkpoint(
+        original: &DocumentStorageHead,
+        source: BlobId,
+        next: super::recovery::Checkpoint,
+        mut segment: super::segment::DocumentSegment,
+    ) -> super::Result<Self> {
+        if BlobId::for_bytes(&original.bytes()?) != source
+            || next.sequence != original.sequence
+            || next.saved_through != original.saved_through
+        {
+            return Err(damaged(
+                "physical checkpoint source or logical sequence changed",
+            ));
+        }
+        let generation = original
+            .generation
+            .checked_add(1)
+            .ok_or_else(|| damaged("document generation exhausted"))?;
+        let checkpoint = segment.append_page(&next.encode(original.project)?)?;
+        let target =
+            DocumentStorageHead::at_checkpoint(original.project, generation, next, checkpoint)?;
+        Self::seal(source, target, segment)
+    }
+
+    fn seal(
+        source: BlobId,
+        target: DocumentStorageHead,
+        segment: super::segment::DocumentSegment,
+    ) -> super::Result<Self> {
         let target_bytes = target.bytes()?;
         let target_image = BlobId::for_bytes(&target_bytes);
         Ok(Self {
@@ -297,6 +351,7 @@ mod tests {
             saved_directory: page,
             project_metadata: page,
             saved_project_metadata: page,
+            result_root: None,
             checkpoint: page,
             wal_tail: Some(page),
         };
@@ -355,6 +410,7 @@ mod native_publication {
                 saved: page,
                 metadata: page,
                 saved_metadata: page,
+                result_root: None,
             };
             let anchor = segment
                 .append_page(&initial.encode(project).unwrap())

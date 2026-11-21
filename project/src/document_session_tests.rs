@@ -434,9 +434,16 @@ fn save_all_reauthorizes_unsaved_changes_in_a_distinct_document_after_switch_and
         };
         let storage = mount(staging.layout().root(), ProjectAccessMode::Writable).unwrap();
         let publisher = ProjectPublisher::new(storage);
-        runtime::initialize(&publisher, manifest, initial, &[adapter], policies)
-            .await
-            .unwrap();
+        runtime::initialize(
+            &publisher,
+            manifest,
+            initial,
+            &[adapter],
+            policies,
+            SystemIdGenerator.generate(),
+        )
+        .await
+        .unwrap();
         drop(publisher);
         staging.publish().unwrap();
 
@@ -731,3 +738,7 @@ fn independent_view_epochs_history_limits_and_atomic_save() {
 
 #[path = "document_session_fault_tests.rs"]
 mod faults;
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "document_session_gc_tests.rs"]
+mod gc;

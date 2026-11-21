@@ -16,10 +16,14 @@ pub(super) struct GroupLocation {
     pub role: u8,
     pub first: [u8; 16],
     pub last: [u8; 16],
-    chunks: Vec<Record>,
+    pub(super) chunks: Vec<Record>,
 }
 
 impl GroupLocation {
+    pub(super) fn retain_segments(&self, retained: &mut BTreeSet<BlobId>) {
+        retained.extend(self.chunks.iter().map(|record| record.segment));
+    }
+
     pub(super) fn append(
         group: &ProjectDocumentPageGroup,
         segment: &mut DocumentSegment,
@@ -214,7 +218,11 @@ pub(super) fn append_index(
     segment.append_page(&bytes)
 }
 
-fn decode_index(project: ProjectId, asset: AssetId, bytes: &[u8]) -> Result<Vec<GroupLocation>> {
+pub(super) fn decode_index(
+    project: ProjectId,
+    asset: AssetId,
+    bytes: &[u8],
+) -> Result<Vec<GroupLocation>> {
     let mut payload = page_payload(project, GROUP_INDEX_ROLE, bytes)?;
     if read_field::<16>(&mut payload)? != asset.to_bytes() {
         return Err(damaged("document group index asset identity"));

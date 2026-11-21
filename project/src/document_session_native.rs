@@ -68,6 +68,13 @@ pub(crate) async fn open(
     })?;
     let storage = mount(layout.root(), mode).map_err(|error| store(operation, error))?;
     // Select and authorize the new format before acquiring a writer.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let generation = storage
+        .project_mount_identity()
+        .map_err(|e| store(operation, storage_read_error(e)))?
+        .map(|identity| runtime::gc_native::pin(&storage).map(|pin| (pin, identity)))
+        .transpose()
+        .map_err(|e| store(operation, e))?;
     let selected = runtime::select_mount(&storage, "desktop")
         .await
         .map_err(|e| store(operation, e))?;
@@ -88,6 +95,16 @@ pub(crate) async fn open(
     let session = runtime::open_session(storage, mode, selected, writer, domains)
         .await
         .map_err(|error| store(operation, error))?;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let session = {
+        let mut session = session;
+        if let Some((pin, identity)) = generation {
+            session
+                .install_native_maintenance(layout.root(), pin, &identity)
+                .map_err(|e| store(operation, e))?;
+        }
+        session
+    };
     Ok(Arc::new(session))
 }
 
@@ -96,6 +113,7 @@ pub(crate) async fn create(
     name: String,
     initial: ProjectDocumentInitialState,
     domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+    command: ProjectCommandId,
 ) -> std::result::Result<ProjectDocumentProjectHandle, ProjectStoreError> {
     let operation = "create document project";
     let project = SystemIdGenerator.generate();
@@ -122,7 +140,7 @@ pub(crate) async fn create(
             )
         },
     )?;
-    runtime::initialize(&publisher, manifest, initial, &domains, policies)
+    runtime::initialize(&publisher, manifest, initial, &domains, policies, command)
         .await
         .map_err(|e| store(operation, e))?;
     drop(publisher);

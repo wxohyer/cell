@@ -8,7 +8,9 @@ use super::{DocumentStorageReadBudget, DocumentStorageReader, Result, damaged};
 use crate::ProjectCommandId;
 use cell_storage::AsyncStorage;
 use db::{BlobId, DocumentStorageRecordRef, ProjectId};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+type VerifiedCommands = BTreeMap<ProjectCommandId, (u64, BlobId)>;
 
 const CHECKPOINT: u8 = 3;
 const WAL_FRAME: u8 = 4;
@@ -34,10 +36,11 @@ pub(crate) fn advance(
         .checked_add(1)
         .ok_or_else(|| damaged("document generation exhausted"))?;
     let after = next.encode(head.project)?;
-    if next
-        .sequence
-        .checked_sub(head.checkpoint_through)
-        .is_none_or(|n| n > MAX_TAIL_FRAMES)
+    if next.saved_through > head.saved_through
+        || next
+            .sequence
+            .checked_sub(head.checkpoint_through)
+            .is_none_or(|n| n > MAX_TAIL_FRAMES)
     {
         let checkpoint = segment.append_page(&after)?;
         return DocumentStorageHead::at_checkpoint(head.project, generation, next, checkpoint);
@@ -59,6 +62,7 @@ pub(crate) fn advance(
     updated.saved_directory = next.saved;
     updated.project_metadata = next.metadata;
     updated.saved_project_metadata = next.saved_metadata;
+    updated.result_root = next.result_root;
     updated.wal_tail = Some(wal_tail);
     Ok(updated)
 }
@@ -71,6 +75,7 @@ pub(crate) struct Checkpoint {
     pub saved: DocumentStorageRecordRef,
     pub metadata: DocumentStorageRecordRef,
     pub saved_metadata: DocumentStorageRecordRef,
+    pub result_root: Option<DocumentStorageRecordRef>,
 }
 
 impl Checkpoint {
@@ -82,6 +87,7 @@ impl Checkpoint {
             saved: head.saved_directory,
             metadata: head.project_metadata,
             saved_metadata: head.saved_project_metadata,
+            result_root: head.result_root,
         }
     }
 
@@ -89,10 +95,19 @@ impl Checkpoint {
         if self.saved_through > self.sequence {
             return Err(damaged("checkpoint save cursor ahead of author"));
         }
-        let mut bytes = page_buffer(project, CHECKPOINT, 2 * 8 + 4 * 76);
+        let mut bytes = page_buffer(
+            project,
+            CHECKPOINT,
+            2 * 8 + 4 * 76 + 1 + 76 * usize::from(self.result_root.is_some()),
+        );
         bytes.extend(self.sequence.to_le_bytes());
         bytes.extend(self.saved_through.to_le_bytes());
         for root in [self.author, self.saved, self.metadata, self.saved_metadata] {
+            validate_page_ref(root)?;
+            push_record(&mut bytes, root);
+        }
+        bytes.push(u8::from(self.result_root.is_some()));
+        if let Some(root) = self.result_root {
             validate_page_ref(root)?;
             push_record(&mut bytes, root);
         }
@@ -108,6 +123,11 @@ impl Checkpoint {
             saved: read_record(&mut payload)?,
             metadata: read_record(&mut payload)?,
             saved_metadata: read_record(&mut payload)?,
+            result_root: match read_field::<1>(&mut payload)? {
+                [0] => None,
+                [1] => Some(read_record(&mut payload)?),
+                _ => return Err(damaged("invalid document result root tag")),
+            },
         };
         if !payload.is_empty() || checkpoint.saved_through > checkpoint.sequence {
             return Err(damaged("invalid document checkpoint"));
@@ -117,7 +137,10 @@ impl Checkpoint {
             checkpoint.saved,
             checkpoint.metadata,
             checkpoint.saved_metadata,
-        ] {
+        ]
+        .into_iter()
+        .chain(checkpoint.result_root)
+        {
             validate_page_ref(root)?;
         }
         Ok(checkpoint)
@@ -174,7 +197,25 @@ pub(crate) async fn verify_committed_tail<S: AsyncStorage + ?Sized>(
     reader: &DocumentStorageReader<'_, S>,
     head: &DocumentStorageHead,
     budget: &mut DocumentStorageReadBudget,
-) -> Result<BTreeSet<ProjectCommandId>> {
+) -> Result<VerifiedCommands> {
+    Ok(verified_tail(reader, head, budget).await?.0)
+}
+
+pub(crate) async fn retained_tail<S: AsyncStorage + ?Sized>(
+    reader: &DocumentStorageReader<'_, S>,
+    head: &DocumentStorageHead,
+    budget: &mut DocumentStorageReadBudget,
+) -> Result<(Checkpoint, BTreeSet<BlobId>)> {
+    let (_, checkpoint, segments) = verified_tail(reader, head, budget).await?;
+    Ok((checkpoint, segments))
+}
+
+async fn verified_tail<S: AsyncStorage + ?Sized>(
+    reader: &DocumentStorageReader<'_, S>,
+    head: &DocumentStorageHead,
+    budget: &mut DocumentStorageReadBudget,
+) -> Result<(VerifiedCommands, Checkpoint, BTreeSet<BlobId>)> {
+    let mut segments = BTreeSet::from([head.checkpoint.segment]);
     if reader.project != head.project
         || !matches!(head.sequence.checked_sub(head.checkpoint_through), Some(n) if n <= MAX_TAIL_FRAMES)
     {
@@ -184,13 +225,18 @@ pub(crate) async fn verify_committed_tail<S: AsyncStorage + ?Sized>(
     let mut expected = BlobId::for_bytes(&Checkpoint::selected(head).encode(project)?);
     let mut current = head.wal_tail.unwrap_or(head.checkpoint);
     let mut sequence = head.sequence;
-    let mut commands = BTreeSet::new();
+    let mut commands = BTreeMap::new();
     while sequence > head.checkpoint_through {
+        segments.insert(current.segment);
         let bytes = reader
             .read_record(current, RECOVERY_PAGE_LIMIT, budget)
             .await?;
         let frame = WalFrame::decode(project, &bytes)?;
-        if frame.sequence != sequence || frame.after != expected || !commands.insert(frame.command)
+        if frame.sequence != sequence
+            || frame.after != expected
+            || commands
+                .insert(frame.command, (sequence, frame.request_binding))
+                .is_some()
         {
             return Err(damaged("disconnected document WAL"));
         }
@@ -208,7 +254,7 @@ pub(crate) async fn verify_committed_tail<S: AsyncStorage + ?Sized>(
     if checkpoint.sequence != sequence {
         return Err(damaged("document checkpoint sequence"));
     }
-    Ok(commands)
+    Ok((commands, checkpoint, segments))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -235,6 +281,7 @@ mod tests {
                 saved: address,
                 metadata: address,
                 saved_metadata: address,
+                result_root: None,
             };
             let anchor = segment
                 .append_page(&state.encode(project).unwrap())

@@ -32,6 +32,7 @@ impl<S: AsyncStorage> Session<S> {
         after: Option<AssetId>,
         limit: usize,
     ) -> PortResult<ProjectDocumentList> {
+        let _generation = self.read_generation()?;
         self.authorize_project_view()?;
         if !(1..=LIST_LIMIT).contains(&limit) {
             return Err(port(
@@ -50,7 +51,7 @@ impl<S: AsyncStorage> Session<S> {
             )
         };
         let context = OperationContext::default();
-        self.verify_image(image, &context).await?;
+        self.verify_view_image(image, &context).await?;
         let reader = Reader::new(self.publisher.storage(), self.project(), &context);
         let mut budget = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
         let root = selected_directory(&head, source);
@@ -103,7 +104,7 @@ impl<S: AsyncStorage> Session<S> {
                     .map_err(|error| port("read document metadata", error))?,
             );
         }
-        self.verify_image(image, &context).await?;
+        self.verify_view_image(image, &context).await?;
         let state = self.lock()?;
         if state.durable_image != image
             || (source == ProjectDocumentSource::Author && state.author.sequence != expected)
@@ -125,6 +126,7 @@ impl<S: AsyncStorage> Session<S> {
         source: ProjectDocumentSource,
         asset: AssetId,
     ) -> PortResult<AssetRecord> {
+        let _generation = self.read_generation()?;
         self.authorize_project_view()?;
         self.check_asset(asset, "asset.view")?;
         let operation = "read document metadata";
@@ -142,7 +144,7 @@ impl<S: AsyncStorage> Session<S> {
             )
         };
         let context = OperationContext::default();
-        self.verify_image(image, &context).await?;
+        self.verify_view_image(image, &context).await?;
         let reader = Reader::new(self.publisher.storage(), self.project(), &context);
         let mut budget = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
         let row = reader
@@ -162,7 +164,7 @@ impl<S: AsyncStorage> Session<S> {
             .read_directory_record(&reader, &head, source, row, &mut budget)
             .await
             .map_err(|error| port(operation, error))?;
-        self.verify_image(image, &context).await?;
+        self.verify_view_image(image, &context).await?;
         let state = self.lock()?;
         if state.durable_image != image
             || (source == ProjectDocumentSource::Author && state.author.sequence != expected)
@@ -240,6 +242,7 @@ impl<S: AsyncStorage> Session<S> {
         command_id: ProjectCommandId,
         command: ProjectCommand,
     ) -> PortResult<ProjectCommandResult> {
+        let _generation = self.read_generation()?;
         self.writer()?;
         self.authorize_project_view()?;
         let operation = "execute document project command";
@@ -259,26 +262,19 @@ impl<S: AsyncStorage> Session<S> {
             .map_err(|error| port(operation, error))?;
         self.check(&required)?;
         requirements.insert(required);
-        let (head, image, manifest) = {
+        let (head, image, manifest, result_index) = {
             let state = self.lock()?;
             check_project_command(&state, expected, command_id)?;
             (
                 state.author.clone(),
                 state.durable_image,
                 Arc::clone(&state.author_manifest),
+                Arc::clone(&state.result_index),
             )
         };
         let context = OperationContext::default();
         self.verify_image(image, &context).await?;
-        let binding = serde_json::to_vec(&(command_id, expected, &self.principal, &command))
-            .map_err(|error| port(operation, invalid(error.to_string())))?;
-        if binding.len() > MAX_COMMAND_BYTES {
-            return Err(port(
-                operation,
-                budget("document project command is too large"),
-            ));
-        }
-        let binding = BlobId::for_bytes(&binding);
+        let ticket = self.make_result_ticket(expected, None, command_id, &command)?;
         let reader = Reader::new(self.publisher.storage(), self.project(), &context);
         let mut budget =
             DocumentStorageReadBudget::new(PROJECT_DIRECTORY_BYTES, PROJECT_DIRECTORY_RANGES);
@@ -376,26 +372,58 @@ impl<S: AsyncStorage> Session<S> {
                 .map_err(|error| port(operation, error))?,
             _ => unreachable!("project command validated above"),
         };
-        let publication = if changes.is_empty() {
-            None
+        for required in &requirements {
+            self.check(required)?;
+        }
+        let status = if changes.is_empty() {
+            ProjectCommandStatus::Validated
+        } else if saving {
+            ProjectCommandStatus::Applied
         } else {
+            ProjectCommandStatus::AcceptedInSession
+        };
+        if !changes.is_empty() {
             next.sequence = next
                 .sequence
                 .checked_add(1)
                 .ok_or_else(|| port(operation, invalid("document sequence exhausted")))?;
-            let plan =
-                DocumentPublication::prepare(&head, image, next, command_id, binding, segment)
-                    .map_err(|error| port(operation, error))?;
-            Some(Arc::new(Publication {
-                plan,
-                saving,
-                command: command_id,
-                created,
-            }))
-        };
-        for required in &requirements {
-            self.check(required)?;
         }
+        let revision = ProjectRevision::new(next.sequence);
+        let history = ProjectHistoryState::default();
+        let result = ProjectCommandResult {
+            command_id,
+            status,
+            revision,
+            diff: ProjectDiff {
+                from_revision: expected,
+                to_revision: revision,
+                changes,
+                history,
+            },
+            history,
+            diagnostics: Vec::new(),
+        };
+        let publication = if result.diff.changes.is_empty() {
+            None
+        } else {
+            let frozen = FrozenMutation {
+                head,
+                image,
+                next,
+                segment,
+            };
+            Some(
+                frozen
+                    .prepare_publication(
+                        &result_index,
+                        ticket,
+                        requirements.into_iter().collect(),
+                        &result,
+                        created,
+                    )
+                    .map_err(|error| port(operation, error))?,
+            )
+        };
         self.writer()?;
         self.verify_image(image, &context).await?;
         {
@@ -414,32 +442,14 @@ impl<S: AsyncStorage> Session<S> {
                     }
                 }
                 state.pending = Some(publication);
+            } else {
+                state.settled_commands.insert(command_id);
             }
-            state.settled_commands.insert(command_id);
         }
-        let status = if changes.is_empty() {
-            ProjectCommandStatus::Validated
-        } else if saving {
+        if status == ProjectCommandStatus::Applied {
             self.flush().await?;
-            ProjectCommandStatus::Applied
-        } else {
-            ProjectCommandStatus::AcceptedInSession
-        };
-        let revision = ProjectRevision::new(next.sequence);
-        let history = ProjectHistoryState::default();
-        Ok(ProjectCommandResult {
-            command_id,
-            status,
-            revision,
-            diff: ProjectDiff {
-                from_revision: expected,
-                to_revision: revision,
-                changes,
-                history,
-            },
-            history,
-            diagnostics: Vec::new(),
-        })
+        }
+        Ok(result)
     }
 
     async fn prepare_creation(
@@ -706,11 +716,11 @@ fn check_project_command(
     if state.pending.is_some() {
         return Err(busy());
     }
-    if expected.value() < state.author.checkpoint_through {
+    if expected.value() < state.result_index.retired_through() {
         return Err(ProjectSessionPortError::new(
             ProjectSessionErrorCode::ResultDetailsExpired,
             "document project command",
-            "the original project command source has been covered by a later checkpoint",
+            "the original project command source is below the acknowledged result watermark",
         ));
     }
     if expected.value() != state.author.sequence {

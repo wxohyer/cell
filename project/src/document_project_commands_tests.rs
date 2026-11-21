@@ -34,8 +34,10 @@ fn empty_project_commands_recover_dirty_and_publish_exact_saved() {
             name: "Empty".into(),
         };
         let lifecycle = ProjectLifecycleCommands::trusted_local(&provider);
+        let original = crate::ProjectLifecycleRequest::create(request.clone());
+        let lifecycle_command = original.command_id;
         let session = lifecycle
-            .create_empty_document_project(request.clone())
+            .create_empty_document_project_for_request(original)
             .await
             .unwrap();
         assert!(
@@ -43,6 +45,13 @@ fn empty_project_commands_recover_dirty_and_publish_exact_saved() {
             Err(error) if error.code() == ProjectStoreErrorCode::AlreadyExists)
         );
         let project = session.manifest().project_id;
+        let storage = mount(&path, ProjectAccessMode::ReadOnly).unwrap();
+        let (head, _) = read_selected_head(&storage, &OperationContext::default())
+            .await
+            .unwrap();
+        let origin =
+            crate::document_storage::segment::DocumentSegment::new(project, lifecycle_command, 0);
+        assert_eq!(head.checkpoint.segment, origin.inventory_entry().0);
         assert_eq!(session.state().unwrap().author, 0);
         assert!(
             session
@@ -68,12 +77,23 @@ fn empty_project_commands_recover_dirty_and_publish_exact_saved() {
         );
         let create_id = SystemIdGenerator.generate();
         let create = create_asset(project, "Main.test");
+        let ticket = session
+            .project_command_result_ticket(ProjectRevision::INITIAL, create_id, &create)
+            .unwrap();
+        assert!(matches!(
+            session.query_command_result(ticket.clone()).await.unwrap(),
+            ProjectDocumentCommandOutcome::NotCommitted
+        ));
         let accepted = session
             .execute_project_command(ProjectRevision::new(0), create_id, create.clone())
             .await
             .unwrap();
         assert_eq!(accepted.status, ProjectCommandStatus::AcceptedInSession);
         assert_eq!(accepted.revision.value(), 1);
+        assert!(matches!(
+            session.query_command_result(ticket.clone()).await.unwrap(),
+            ProjectDocumentCommandOutcome::AwaitingRecovery
+        ));
         let [
             ProjectChange::EntryCreated { entry },
             ProjectChange::WorkingCopyChanged {
@@ -195,9 +215,37 @@ fn empty_project_commands_recover_dirty_and_publish_exact_saved() {
                     .await
                     .unwrap_err()
                     .code(),
-                ProjectSessionErrorCode::ResultDetailsExpired
+                ProjectSessionErrorCode::RevisionConflict
             );
         }
+        assert_eq!(
+            session.query_command_result(ticket.clone()).await.unwrap(),
+            ProjectDocumentCommandOutcome::Synced {
+                result: accepted.clone()
+            }
+        );
+        let mut tampered = accepted.clone();
+        tampered.diff.changes.pop();
+        assert_eq!(
+            session
+                .acknowledge_observed_command_result(tampered)
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::InvalidRequest
+        );
+        assert_eq!(
+            session
+                .acknowledge_observed_command_result(accepted)
+                .await
+                .unwrap(),
+            ProjectDocumentCommandAcknowledgement::Acknowledged
+        );
+        assert!(matches!(
+            session.query_command_result(ticket).await.unwrap(),
+            ProjectDocumentCommandOutcome::Expired
+        ));
+        assert_eq!(session.state().unwrap(), state);
 
         let saved = session
             .execute_project_command(
@@ -348,6 +396,7 @@ fn project_command_authorization_filters_directory_and_rejects_writes() {
             },
             &[Arc::clone(&adapter)],
             policies,
+            SystemIdGenerator.generate(),
         )
         .await
         .unwrap();
@@ -395,7 +444,7 @@ fn project_command_authorization_filters_directory_and_rejects_writes() {
 }
 
 #[test]
-fn unpublished_project_create_is_discarded_and_checkpoint_retires_original_request() {
+fn unpublished_project_create_is_discarded_and_ack_retires_original_request() {
     pollster::block_on(async {
         let tmp = tempfile::tempdir().unwrap();
         let locator = ProjectLocator::DesktopPath(tmp.path().join("Checkpoint.cell"));
@@ -413,6 +462,9 @@ fn unpublished_project_create_is_discarded_and_checkpoint_retires_original_reque
         let create = create_asset(first.manifest().project_id, "Main.test");
         let command_id = SystemIdGenerator.generate();
         let initial = ProjectRevision::INITIAL;
+        let ticket = first
+            .project_command_result_ticket(initial, command_id, &create)
+            .unwrap();
         let original = first
             .execute_project_command(initial, command_id, create.clone())
             .await
@@ -423,6 +475,10 @@ fn unpublished_project_create_is_discarded_and_checkpoint_retires_original_reque
             .await
             .unwrap();
         assert_eq!(session.current_revision().unwrap(), initial);
+        assert_eq!(
+            session.query_command_result(ticket.clone()).await.unwrap(),
+            ProjectDocumentCommandOutcome::NotCommitted
+        );
         let create = session
             .execute_project_command(initial, command_id, create.clone())
             .await
@@ -454,6 +510,17 @@ fn unpublished_project_create_is_discarded_and_checkpoint_retires_original_reque
             .await
             .unwrap();
         assert_eq!(session.current_revision().unwrap(), revision);
+        assert_eq!(
+            session.query_command_result(ticket.clone()).await.unwrap(),
+            ProjectDocumentCommandOutcome::Synced {
+                result: create.clone()
+            }
+        );
+        let proof = ticket.confirmation(&create).unwrap();
+        assert_eq!(
+            session.acknowledge_command_result(proof).await.unwrap(),
+            ProjectDocumentCommandAcknowledgement::Acknowledged
+        );
         let error = session
             .execute_project_command(
                 initial,
@@ -463,7 +530,7 @@ fn unpublished_project_create_is_discarded_and_checkpoint_retires_original_reque
             .await
             .unwrap_err();
         assert_eq!(error.code(), ProjectSessionErrorCode::ResultDetailsExpired);
-        assert!(error.provider_message().contains("checkpoint"));
+        assert!(error.provider_message().contains("watermark"));
         let mut rows = session
             .list_project_documents(ProjectDocumentSource::Author, None, 1)
             .await

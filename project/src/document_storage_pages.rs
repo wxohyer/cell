@@ -137,7 +137,7 @@ impl DocumentDirectoryPage {
         Ok(page)
     }
 
-    pub(super) fn height(&self) -> u8 {
+    pub(crate) fn height(&self) -> u8 {
         match self {
             Self::Leaf(_) => 0,
             Self::Branch { height, .. } => *height,

@@ -186,6 +186,7 @@ pub trait ProjectStoreProvider {
         &self,
         _request: ProjectCreateRequest,
         _initial: crate::ProjectDocumentInitialState,
+        _command: crate::ProjectCommandId,
     ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
         Box::pin(async {
             Err(ProjectStoreError::Unsupported {
@@ -1191,6 +1192,7 @@ pub(crate) mod desktop {
             &self,
             request: ProjectCreateRequest,
             initial: crate::ProjectDocumentInitialState,
+            command: crate::ProjectCommandId,
         ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
             Box::pin(async move {
                 let Some(ProjectLocator::DesktopPath(root)) = request.locator else {
@@ -1204,6 +1206,7 @@ pub(crate) mod desktop {
                     request.name,
                     initial,
                     self.creation.domains()?,
+                    command,
                 )
                 .await
             })

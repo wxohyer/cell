@@ -16,6 +16,7 @@ pub use async_storage::{AsyncStorage, StorageFuture};
 #[cfg(not(target_arch = "wasm32"))]
 pub use desktop::{
     DesktopExclusiveMount, DesktopFsStorage, DesktopFsStorageBuilder, DesktopProjectMountIdentity,
+    DesktopRecordLease,
 };
 pub use error::StorageError;
 pub use memory::MemoryStorage;

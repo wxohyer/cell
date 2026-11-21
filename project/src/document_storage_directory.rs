@@ -23,7 +23,7 @@ impl<S: AsyncStorage + ?Sized> DocumentStorageReader<'_, S> {
         Ok(())
     }
 
-    async fn read_directory_page(
+    pub(crate) async fn read_directory_page(
         &self,
         page: DocumentStorageRecordRef,
         binding: Option<Binding>,

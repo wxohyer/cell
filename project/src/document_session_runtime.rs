@@ -10,6 +10,7 @@ use crate::document_storage::{
         page_buffer, page_payload, push_record, read_field, read_record, validate_page_ref,
     },
     recovery::{Checkpoint, verify_committed_tail},
+    results::{ResultIndex, read_result_index},
     segment::DocumentSegment,
     storage_read_error,
 };
@@ -31,12 +32,20 @@ use std::{
     },
 };
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "document_session_gc_native.rs"]
+pub(super) mod gc_native;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "document_session_gc_roots.rs"]
+mod gc_roots;
 #[path = "document_session_pages.rs"]
 mod pages;
 use pages::*;
 
 #[path = "document_project_commands.rs"]
 mod project_commands;
+#[path = "document_session_results.rs"]
+mod results;
 
 const OPEN_BYTES: u64 = 48 << 20;
 const OPEN_RANGES: u32 = 2048;
@@ -56,8 +65,10 @@ pub(super) struct Session<S> {
     principal: PrincipalContext,
     session: ProjectEditSessionId,
     domains: Vec<Arc<dyn ProjectDomainAdapter>>,
-    state: Mutex<State>,
-    publishing: AtomicBool,
+    state: Arc<Mutex<State>>,
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    maintenance: Option<gc_native::Maintenance>,
+    publishing: Arc<AtomicBool>,
 }
 
 struct State {
@@ -71,6 +82,7 @@ struct State {
     saved_preview: Option<Arc<Opened>>,
     pending: Option<Arc<Publication>>,
     settled_commands: BTreeSet<ProjectCommandId>,
+    result_index: Arc<ResultIndex>,
     publication_uncertain: bool,
 }
 
@@ -95,7 +107,7 @@ struct DocumentViews {
 const HISTORY_STEPS: usize = 100;
 const HISTORY_BYTES: usize = 128 << 20;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct DocumentHistory {
     steps: VecDeque<Arc<HistoryStep>>,
     cursor: usize,
@@ -182,24 +194,35 @@ impl DocumentHistory {
 }
 
 struct Publication {
+    relocating: bool,
     plan: DocumentPublication,
     created: Option<Arc<Opened>>,
     saving: bool,
     command: ProjectCommandId,
+    ticket: Option<ProjectDocumentCommandTicket>,
+    result_index: Arc<ResultIndex>,
 }
 
 pub(super) struct Prepared {
     baseline: ProjectDocumentBaseline,
+    ticket: ProjectDocumentCommandTicket,
     change: PreparedChange,
+}
+
+struct FrozenMutation {
+    head: DocumentStorageHead,
+    image: BlobId,
+    next: Checkpoint,
+    segment: DocumentSegment,
 }
 
 enum PreparedChange {
     Edit {
-        publication: Arc<Publication>,
+        frozen: FrozenMutation,
         opened: Arc<Opened>,
         history: HistoryChange,
     },
-    Save(Arc<Publication>),
+    Save(FrozenMutation),
     Noop,
 }
 
@@ -244,6 +267,7 @@ pub(super) struct SelectedMount {
     metadata: ProjectMetadata,
     saved_manifest: Arc<ProjectManifest>,
     settled_commands: BTreeSet<ProjectCommandId>,
+    result_index: Arc<ResultIndex>,
     principal: PrincipalContext,
 }
 
@@ -262,7 +286,7 @@ pub(super) async fn select_mount<S: AsyncStorage>(
     let (head, image) = read_selected_head(storage, &context).await?;
     let reader = Reader::new(storage, head.project, &context);
     let mut read_budget = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
-    let settled_commands = verify_committed_tail(&reader, &head, &mut read_budget).await?;
+    let committed_commands = verify_committed_tail(&reader, &head, &mut read_budget).await?;
     let bytes = reader
         .read_record(head.project_metadata, PAGE_LIMIT, &mut read_budget)
         .await?;
@@ -270,6 +294,19 @@ pub(super) async fn select_mount<S: AsyncStorage>(
     let principal = crate::host::local_principal(head.project, host);
     let scope = requirement(head.project, None, "project.view")?;
     authorize(&metadata.policies, &principal, &scope)?;
+    let result_index = read_result_index(&reader, head.result_root, &mut read_budget).await?;
+    if result_index.through() != head.sequence
+        || committed_commands.iter().any(|(id, (sequence, binding))| {
+            result_index.find(*id).is_none_or(|(found, slot)| {
+                found != *sequence || slot.binding != *binding || slot.record.is_none()
+            })
+        })
+    {
+        return Err(damaged(
+            "document result index does not cover the selected command sequence",
+        ));
+    }
+
     let saved_manifest = if head.project_metadata == head.saved_project_metadata {
         Arc::new(metadata.manifest.clone())
     } else {
@@ -333,7 +370,8 @@ pub(super) async fn select_mount<S: AsyncStorage>(
         image,
         metadata,
         saved_manifest,
-        settled_commands,
+        settled_commands: BTreeSet::new(),
+        result_index: Arc::new(result_index),
         principal,
     })
 }
@@ -351,6 +389,7 @@ pub(super) async fn open_session<S: AsyncStorage>(
         mut metadata,
         saved_manifest,
         settled_commands,
+        result_index,
         principal,
     } = selected;
     if (mode == ProjectAccessMode::Writable) != writer.is_some() {
@@ -384,7 +423,9 @@ pub(super) async fn open_session<S: AsyncStorage>(
         principal,
         domains,
         session: SystemIdGenerator.generate(),
-        state: Mutex::new(State {
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        maintenance: None,
+        state: Arc::new(Mutex::new(State {
             author: head.clone(),
             durable: head,
             author_manifest,
@@ -395,9 +436,10 @@ pub(super) async fn open_session<S: AsyncStorage>(
             saved_preview: None,
             pending: None,
             settled_commands,
+            result_index,
             publication_uncertain: false,
-        }),
-        publishing: AtomicBool::new(false),
+        })),
+        publishing: Arc::new(AtomicBool::new(false)),
     })
 }
 
@@ -434,10 +476,10 @@ pub(super) async fn initialize<S: AsyncStorage>(
     initial: ProjectDocumentInitialState,
     domains: &[Arc<dyn ProjectDomainAdapter>],
     policies: PolicySet,
+    command: ProjectCommandId,
 ) -> Result<()> {
     let project = manifest.project_id;
     let context = OperationContext::default();
-    let command = SystemIdGenerator.generate();
     let metadata = ProjectMetadata { manifest, policies };
     let mut entries = Vec::new();
     let mut domain_budget = crate::reference_format::Budget::cold();
@@ -505,6 +547,7 @@ pub(super) async fn initialize<S: AsyncStorage>(
         saved: root,
         metadata,
         saved_metadata: metadata,
+        result_root: None,
     };
     let checkpoint = segment.append_page(&initial.encode(project)?)?;
     let head = DocumentStorageHead::at_checkpoint(project, 1, initial, checkpoint)?;
@@ -632,6 +675,35 @@ fn authorize(
 }
 
 impl<S: AsyncStorage> Session<S> {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    pub(super) fn install_native_maintenance(
+        &mut self,
+        root: &std::path::Path,
+        pin: Arc<gc_native::ReaderLease>,
+        identity: &cell_storage::DesktopProjectMountIdentity,
+    ) -> Result<()> {
+        self.maintenance = Some(gc_native::Maintenance::new(
+            root,
+            pin,
+            self.writer.clone(),
+            Arc::clone(&self.state),
+            Arc::clone(&self.publishing),
+            identity,
+        )?);
+        Ok(())
+    }
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    fn read_generation(&self) -> PortResult<Option<Arc<gc_native::ReaderLease>>> {
+        self.maintenance
+            .as_ref()
+            .map(gc_native::Maintenance::read_pin)
+            .transpose()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    fn read_generation(&self) -> PortResult<()> {
+        Ok(())
+    }
+
     fn project(&self) -> ProjectId {
         self.metadata.manifest.project_id
     }
@@ -748,6 +820,20 @@ impl<S: AsyncStorage> Session<S> {
         Ok(())
     }
 
+    async fn verify_view_image(
+        &self,
+        expected: BlobId,
+        context: &OperationContext,
+    ) -> PortResult<()> {
+        // A Native read-only snapshot owns its original physical generation.
+        // Adoption as a current Saved preview still uses recheck_saved_document.
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if self.mode == ProjectAccessMode::ReadOnly && self.maintenance.is_some() {
+            return Ok(());
+        }
+        self.verify_image(expected, context).await
+    }
+
     async fn open_selected(
         &self,
         asset: AssetId,
@@ -757,8 +843,12 @@ impl<S: AsyncStorage> Session<S> {
         self.authorize_project_view()?;
         self.check_asset(asset, "asset.view")?;
         let context = OperationContext::default();
+        let _generation = self.read_generation()?;
         let (head, image, cached, preview) = {
             let state = self.lock()?;
+            if state.pending.as_ref().is_some_and(|p| p.relocating) {
+                return Err(busy());
+            }
             let cached = state
                 .opened
                 .get(&asset)
@@ -804,7 +894,7 @@ impl<S: AsyncStorage> Session<S> {
             }
             return self.attach_view(&mut state, cached, additional);
         }
-        self.verify_image(image, &context).await?;
+        self.verify_view_image(image, &context).await?;
         let opened = if let Some(preview) = preview {
             // A clean author root may reuse the same verified Saved body after
             // the exact on-disk generation and current permission checks.
@@ -821,12 +911,19 @@ impl<S: AsyncStorage> Session<S> {
                     .map_err(|error| port("open selected document", error))?,
             )
         };
-        self.verify_image(image, &context).await?;
+        self.verify_view_image(image, &context).await?;
         let mut state = self.lock()?;
         if (if saved { &state.durable } else { &state.author }) != &head
             || state.durable_image != image
         {
             return Err(conflict("document state changed during open"));
+        }
+        if state
+            .pending
+            .as_ref()
+            .is_some_and(|p| !saved || p.relocating)
+        {
+            return Err(busy());
         }
         if saved {
             let snapshot = self.snapshot(&opened, state.durable.saved_through, 0);
@@ -1008,6 +1105,7 @@ impl<S: AsyncStorage> Session<S> {
         command: ProjectCommand,
     ) -> PortResult<ProjectDocumentPreparedCommand> {
         self.authorize_document_edit(baseline)?;
+        let _generation = self.read_generation()?;
         let (opened, head, image, replay) = {
             let state = self.lock()?;
             self.check_baseline(baseline, &state)?;
@@ -1034,15 +1132,12 @@ impl<S: AsyncStorage> Session<S> {
         };
         let context = OperationContext::default();
         self.verify_image(image, &context).await?;
-        let binding_bytes = serde_json::to_vec(&(command_id, baseline, &self.principal, &command))
-            .map_err(|error| port("encode document command", invalid(error.to_string())))?;
-        if binding_bytes.len() > MAX_COMMAND_BYTES {
-            return Err(port(
-                "encode document command",
-                budget("document command is too large"),
-            ));
-        }
-        let binding = BlobId::for_bytes(&binding_bytes);
+        let ticket = self.make_result_ticket(
+            baseline.project_revision,
+            Some((baseline.asset, baseline.document_revision)),
+            command_id,
+            &command,
+        )?;
         let mut requirements = BTreeSet::from_iter(opened.dependencies.iter().cloned());
         let changes = command_requirements(self.project(), baseline.asset, &command)
             .map_err(|error| port("authorize document command", error))?;
@@ -1056,7 +1151,6 @@ impl<S: AsyncStorage> Session<S> {
             baseline,
             command,
             command_id,
-            binding,
             head,
             image,
             opened,
@@ -1082,7 +1176,11 @@ impl<S: AsyncStorage> Session<S> {
                 imported_assets: Default::default(),
             },
             requirements: requirements.into_iter().collect(),
-            body: Prepared { change, baseline },
+            body: Prepared {
+                change,
+                baseline,
+                ticket,
+            },
         })
     }
 
@@ -1096,7 +1194,6 @@ impl<S: AsyncStorage> Session<S> {
             baseline,
             command,
             command_id,
-            binding,
             head,
             image,
             opened,
@@ -1330,20 +1427,19 @@ impl<S: AsyncStorage> Session<S> {
             .sequence
             .checked_add(1)
             .ok_or_else(|| invalid("document sequence exhausted"))?;
-        let plan = DocumentPublication::prepare(&head, image, next, command_id, binding, segment)?;
-        let publication = Arc::new(Publication {
-            plan,
-            command: command_id,
-            saving: edit.is_none(),
-            created: None,
-        });
+        let frozen = FrozenMutation {
+            head,
+            image,
+            next,
+            segment,
+        };
         let prepared = match edit {
             Some((opened, history)) => PreparedChange::Edit {
-                publication,
+                frozen,
                 opened,
                 history,
             },
-            None => PreparedChange::Save(publication),
+            None => PreparedChange::Save(frozen),
         };
         Ok((prepared, changes))
     }
@@ -1352,10 +1448,16 @@ impl<S: AsyncStorage> Session<S> {
         &self,
         prepared: ProjectDocumentPreparedCommand,
     ) -> PortResult<ProjectDocumentCommandReceipt> {
+        let _generation = self.read_generation()?;
         let ProjectDocumentPreparedCommand {
             preview,
             requirements,
-            body: Prepared { baseline, change },
+            body:
+                Prepared {
+                    baseline,
+                    ticket,
+                    change,
+                },
         } = prepared;
         self.authorize_document_edit(baseline)?;
         for required in &requirements {
@@ -1364,11 +1466,16 @@ impl<S: AsyncStorage> Session<S> {
         let image = self.lock()?.durable_image;
         self.verify_image(image, &OperationContext::default())
             .await?;
-        let (save, result_baseline, history) = {
+        let (save, receipt) = {
             let mut state = self.lock()?;
             self.check_baseline(baseline, &state)?;
             check_command(&state, preview.command_id)?;
-            if state.author.sequence != preview.expected_revision.value() {
+            if state.pending.is_some() {
+                return Err(busy());
+            }
+            if state.author.sequence != preview.expected_revision.value()
+                || state.durable_image != image
+            {
                 return Err(conflict(
                     "project directory changed since command preparation",
                 ));
@@ -1377,53 +1484,36 @@ impl<S: AsyncStorage> Session<S> {
                 project_revision: preview.expected_revision,
                 ..baseline
             };
-            let save = match change {
-                PreparedChange::Noop if state.pending.is_none() => false,
+            let doc = &state.opened[&baseline.asset];
+            let mut opened_update = None;
+            let (frozen, history) = match change {
+                PreparedChange::Noop => (None, doc.history.state()),
                 PreparedChange::Edit {
-                    publication,
+                    frozen,
                     opened,
                     history,
-                } if state.pending.is_none() => {
-                    state.author = publication.plan.target().clone();
-                    result_baseline.project_revision = ProjectRevision::new(state.author.sequence);
+                } => {
+                    let mut next_history = doc.history.clone();
+                    next_history.apply(history);
+                    let history = next_history.state();
                     result_baseline.document_revision = opened.source.author_revision;
-                    let doc = state
-                        .opened
-                        .get_mut(&baseline.asset)
-                        .expect("validated view");
-                    doc.history.apply(history);
-                    doc.opened = opened;
-                    state.pending = Some(publication);
-                    false
+                    opened_update = Some((opened, next_history));
+                    (Some(frozen), history)
                 }
-                PreparedChange::Save(publication) if state.pending.is_none() => {
-                    result_baseline.project_revision =
-                        ProjectRevision::new(publication.plan.target().sequence);
-                    state.pending = Some(publication);
-                    true
-                }
-                _ => return Err(busy()),
+                PreparedChange::Save(frozen) => (Some(frozen), doc.history.state()),
             };
-            state.settled_commands.insert(preview.command_id);
-            (
-                save,
-                result_baseline,
-                state.opened[&baseline.asset].history.state(),
-            )
-        };
-        if save {
-            self.flush().await?;
-        }
-        let status = if save {
-            crate::ProjectCommandStatus::Applied
-        } else if preview.changes.is_empty() {
-            crate::ProjectCommandStatus::Validated
-        } else {
-            crate::ProjectCommandStatus::AcceptedInSession
-        };
-        Ok(ProjectDocumentCommandReceipt {
-            baseline: result_baseline,
-            result: ProjectCommandResult {
+            let save = frozen.is_some() && opened_update.is_none();
+            if let Some(frozen) = &frozen {
+                result_baseline.project_revision = ProjectRevision::new(frozen.next.sequence);
+            }
+            let status = if save {
+                crate::ProjectCommandStatus::Applied
+            } else if frozen.is_some() {
+                crate::ProjectCommandStatus::AcceptedInSession
+            } else {
+                crate::ProjectCommandStatus::Validated
+            };
+            let result = ProjectCommandResult {
                 command_id: preview.command_id,
                 status,
                 revision: result_baseline.project_revision,
@@ -1435,11 +1525,43 @@ impl<S: AsyncStorage> Session<S> {
                 },
                 history,
                 diagnostics: Vec::new(),
-            },
-        })
+            };
+            if let Some(frozen) = frozen {
+                if frozen.image != image || frozen.head != state.author {
+                    return Err(conflict("document publication source changed"));
+                }
+                let publication = frozen
+                    .prepare_publication(&state.result_index, ticket, requirements, &result, None)
+                    .map_err(|error| port("retain document command result", error))?;
+                if let Some((opened, history)) = opened_update {
+                    state.author = publication.plan.target().clone();
+                    let doc = state
+                        .opened
+                        .get_mut(&baseline.asset)
+                        .expect("validated view");
+                    doc.opened = opened;
+                    doc.history = history;
+                }
+                state.pending = Some(publication);
+            } else {
+                state.settled_commands.insert(preview.command_id);
+            }
+            (
+                save,
+                ProjectDocumentCommandReceipt {
+                    baseline: result_baseline,
+                    result,
+                },
+            )
+        };
+        if save {
+            self.flush().await?;
+        }
+        Ok(receipt)
     }
 
     async fn flush(&self) -> PortResult<u64> {
+        let _generation = self.read_generation()?;
         let writer = self.writer()?;
         if self
             .publishing
@@ -1457,6 +1579,10 @@ impl<S: AsyncStorage> Session<S> {
             state.publication_uncertain = true;
             pending
         };
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(maintenance) = &self.maintenance {
+            maintenance.wait_for_segment(pending.plan.inventory_entry().0)?;
+        }
         let context = OperationContext::default();
         let image = pending
             .plan
@@ -1472,8 +1598,14 @@ impl<S: AsyncStorage> Session<S> {
         let mut state = self.lock()?;
         state.durable = pending.plan.target().clone();
         state.durable_image = image;
+        state.author = state.durable.clone();
+        state.result_index = Arc::clone(&pending.result_index);
+        state.settled_commands.clear();
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(maintenance) = &self.maintenance {
+            maintenance.published(state.durable.generation, pending.plan.inventory_entry());
+        }
         if pending.saving {
-            state.author = state.durable.clone();
             state.saved_manifest = Arc::clone(&state.author_manifest);
             // HEAD selects the same immutable root; keep the accepted working
             // tree and its page bytes while updating its exact saved identity.
@@ -1486,7 +1618,15 @@ impl<S: AsyncStorage> Session<S> {
         state.pending = None;
         state.saved_preview = None;
         state.publication_uncertain = false;
-        Ok(state.durable.sequence)
+        let sequence = state.durable.sequence;
+        drop(state);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if pending.saving
+            && let Some(maintenance) = &self.maintenance
+        {
+            maintenance.schedule();
+        }
+        Ok(sequence)
     }
 }
 
@@ -1495,7 +1635,6 @@ struct EditPreparation<'a> {
     baseline: ProjectDocumentBaseline,
     command: ProjectCommand,
     command_id: ProjectCommandId,
-    binding: BlobId,
     head: DocumentStorageHead,
     image: BlobId,
     opened: Arc<Opened>,
@@ -1542,11 +1681,22 @@ fn check_command(state: &State, id: ProjectCommandId) -> PortResult<()> {
             "the original command is awaiting publication",
         ));
     }
+    if let Some((_, slot)) = state.result_index.find(id) {
+        return Err(ProjectSessionPortError::new(
+            if slot.record.is_some() {
+                ProjectSessionErrorCode::RevisionConflict
+            } else {
+                ProjectSessionErrorCode::ResultDetailsExpired
+            },
+            "document command",
+            "the original command is settled; query its original result ticket",
+        ));
+    }
     if state.settled_commands.contains(&id) {
         return Err(ProjectSessionPortError::new(
             ProjectSessionErrorCode::ResultDetailsExpired,
             "document command",
-            "the original command is already settled",
+            "the original no-op is already settled",
         ));
     }
     if state.settled_commands.len() >= 4096 {
@@ -1568,6 +1718,25 @@ fn pending_created(state: &State, asset: AssetId) -> Option<&Arc<Opened>> {
 }
 
 impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
+    fn maintain_document_storage(
+        &self,
+    ) -> ProjectSessionFuture<'_, ProjectDocumentMaintenanceReceipt> {
+        Box::pin(async {
+            self.writer()?;
+            let required = requirement(self.project(), None, "project.checkpoint")
+                .map_err(|e| port("document maintenance", e))?;
+            self.check(&required)?;
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            if let Some(maintenance) = &self.maintenance {
+                return maintenance.run();
+            }
+            Err(port(
+                "document maintenance",
+                unsupported("backend lacks document reader generation leases"),
+            ))
+        })
+    }
+
     fn edit_session_id(&self) -> ProjectEditSessionId {
         self.session
     }
@@ -1608,6 +1777,65 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
         command: ProjectCommand,
     ) -> ProjectSessionFuture<'_, crate::ProjectCommandResult> {
         Box::pin(self.execute_project(expected_revision, command_id, command))
+    }
+
+    fn project_command_result_ticket(
+        &self,
+        expected_revision: ProjectRevision,
+        command_id: ProjectCommandId,
+        command: &ProjectCommand,
+    ) -> PortResult<ProjectDocumentCommandTicket> {
+        self.authorize_project_view()?;
+        let document = if let ProjectCommand::ApplySemanticAction { asset, request } = command {
+            Some((
+                *asset,
+                request.expected_revision.ok_or_else(|| {
+                    port(
+                        "bind document command result",
+                        invalid("original document revision is required"),
+                    )
+                })?,
+            ))
+        } else {
+            None
+        };
+        self.make_result_ticket(expected_revision, document, command_id, command)
+    }
+
+    fn document_command_result_ticket(
+        &self,
+        baseline: ProjectDocumentBaseline,
+        command_id: ProjectCommandId,
+        command: &ProjectCommand,
+    ) -> PortResult<ProjectDocumentCommandTicket> {
+        self.authorize_document_edit(baseline)?;
+        self.make_result_ticket(
+            baseline.project_revision,
+            Some((baseline.asset, baseline.document_revision)),
+            command_id,
+            command,
+        )
+    }
+
+    fn query_command_result(
+        &self,
+        ticket: ProjectDocumentCommandTicket,
+    ) -> ProjectSessionFuture<'_, ProjectDocumentCommandOutcome> {
+        Box::pin(self.query_result(ticket))
+    }
+
+    fn acknowledge_command_result(
+        &self,
+        confirmation: ProjectDocumentResultConfirmation,
+    ) -> ProjectSessionFuture<'_, ProjectDocumentCommandAcknowledgement> {
+        Box::pin(self.acknowledge_result(results::ResultObservation::Confirmation(confirmation)))
+    }
+
+    fn acknowledge_observed_command_result(
+        &self,
+        result: ProjectCommandResult,
+    ) -> ProjectSessionFuture<'_, ProjectDocumentCommandAcknowledgement> {
+        Box::pin(self.acknowledge_result(results::ResultObservation::Result(result)))
     }
 
     fn access_mode(&self) -> ProjectAccessMode {
@@ -1766,7 +1994,13 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
         } else if pending {
             return Err(busy());
         } else {
-            state.opened.remove(&baseline.asset);
+            let retired = state.opened.remove(&baseline.asset);
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            if retired.is_some_and(|doc| !doc.history.steps.is_empty())
+                && let Some(maintenance) = &self.maintenance
+            {
+                maintenance.schedule();
+            }
         }
         Ok(())
     }

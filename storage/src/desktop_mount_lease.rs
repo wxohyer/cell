@@ -426,3 +426,83 @@ mod posix {
         }
     }
 }
+
+/// An advisory lock on a regular record in the same pinned Native mount.
+/// The owner of the upper-level generation protocol controls record lifetime.
+pub struct DesktopRecordLease {
+    _file: std::fs::File,
+}
+
+impl DesktopFsStorage {
+    pub fn try_lock_project_record(
+        &self,
+        path: &VirtualPath,
+        exclusive: bool,
+    ) -> Result<Option<DesktopRecordLease>, StorageError> {
+        use std::fs::TryLockError;
+        if path.scheme() != StorageScheme::Project || path.is_root() {
+            return Err(StorageError::PathEscape(path.clone()));
+        }
+        let mount = self
+            ._project_lease
+            .as_ref()
+            .ok_or(StorageError::Unsupported(EXCLUSIVE_MOUNT))?;
+        let root = &self.mount(path)?.root;
+        mount.verify_current_root(root)?;
+        let native = self.resolve_existing(path)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.custom_flags(libc::O_NOFOLLOW);
+        }
+        let file = options
+            .open(&native)
+            .map_err(|e| super::map_not_found(path, "open generation record", e))?;
+        if !file
+            .metadata()
+            .map_err(|e| StorageError::io("inspect generation record", e))?
+            .is_file()
+        {
+            return Err(StorageError::PathEscape(path.clone()));
+        }
+        let lock = if exclusive {
+            file.try_lock()
+        } else {
+            file.try_lock_shared()
+        };
+        match lock {
+            Ok(()) => {
+                mount.verify_current_root(root)?;
+                Ok(Some(DesktopRecordLease { _file: file }))
+            }
+            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::Error(e)) => Err(StorageError::io("lock generation record", e)),
+        }
+    }
+
+    /// Remove a bounded batch of regular files relative to the pinned root FD
+    /// and synchronize the affected parent directories. The caller is responsible
+    /// for authorization, liveness and exclusion of all relevant readers.
+    pub fn unlink_project_records(&self, paths: &[VirtualPath]) -> Result<(), StorageError> {
+        let mount = self
+            ._project_lease
+            .as_ref()
+            .ok_or(StorageError::Unsupported(EXCLUSIVE_MOUNT))?;
+        let mut parents = RemovalParents::default();
+        let removal = (|| {
+            for path in paths {
+                if path.scheme() != StorageScheme::Project || path.is_root() {
+                    return Err(StorageError::PathEscape(path.clone()));
+                }
+                let root = &self.ensure_writable(path)?.root;
+                mount.verify_current_root(root)?;
+                mount.unlink_file(path, &mut parents)?;
+            }
+            Ok(())
+        })();
+        let synced = parents.flush();
+        removal.and(synced)
+    }
+}

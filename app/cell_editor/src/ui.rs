@@ -3935,6 +3935,15 @@ impl EuiApplication for CellEditor {
         } else {
             true
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let ready = if ready
+            && let Some(outcome) = self.project_controller.guard_document_recovery_transition()
+        {
+            self.apply_project_outcome(outcome);
+            false
+        } else {
+            ready
+        };
         if !ready {
             // A refused close is not a persistent pause. Original work continues,
             // and clients can resolve/save/query it through the same service.

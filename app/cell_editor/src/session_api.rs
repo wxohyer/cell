@@ -145,6 +145,8 @@ pub fn configure_product_session(
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ProjectAuthoringMode {
     Session,
+    #[cfg(not(target_arch = "wasm32"))]
+    Document,
     #[default]
     PublishedOnly,
     ReadOnly,
@@ -170,6 +172,13 @@ pub fn inspect_authoring_capability(
         return Ok(AuthoringCapability {
             mode: ProjectAuthoringMode::ReadOnly,
             cursor: None,
+        });
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if session.document_session().is_some() {
+        return Ok(AuthoringCapability {
+            mode: ProjectAuthoringMode::Document,
+            cursor: session.author_cursor()?,
         });
     }
     let (mode, cursor) = match session.edit_cursor() {

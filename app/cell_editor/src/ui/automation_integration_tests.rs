@@ -118,7 +118,10 @@ fn consume_external_result(
     result: CompletedProjectOutcome,
 ) -> ExternalConsumption {
     let outcome = match result {
-        CompletedProjectOutcome::Command(result) => app
+        CompletedProjectOutcome::Command(result)
+        | CompletedProjectOutcome::DocumentEdit {
+            command: result, ..
+        } => app
             .project_controller
             .consume_automation_result_from_source(project, generation, source, result),
         #[cfg(feature = "memory-authoring-test")]
@@ -164,6 +167,9 @@ fn automation_completion_refreshes_same_session_author_projection_and_history() 
     let result = apply_external_node(&app);
     let revision = match &result {
         CompletedProjectOutcome::Command(result) => result.revision,
+        CompletedProjectOutcome::DocumentEdit {
+            published_revision, ..
+        } => *published_revision,
         #[cfg(feature = "memory-authoring-test")]
         CompletedProjectOutcome::SessionEdit(result) => result.published_revision,
         #[cfg(feature = "memory-authoring-test")]

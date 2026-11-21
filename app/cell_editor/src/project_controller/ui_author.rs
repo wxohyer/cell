@@ -3715,7 +3715,13 @@ impl ProjectController {
         result: &cell_project::ProjectCommandResult,
     ) -> bool {
         self.ui_author.font_receipt = None;
-        if result.status != cell_project::ProjectCommandStatus::Applied
+        let document_accepted = result.status
+            == cell_project::ProjectCommandStatus::AcceptedInSession
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|source| source.document_session().is_some());
+        if !(document_accepted || result.status == cell_project::ProjectCommandStatus::Applied)
             || self.ui_request_key() != Some(key)
         {
             return false;
@@ -3776,6 +3782,30 @@ impl ProjectController {
         self.ui_author.error = None;
         self.ui_author.refresh_requested = false;
         true
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn try_apply_document_ui_result(
+        &mut self,
+        result: &cell_project::ProjectCommandResult,
+    ) -> bool {
+        let Some(key) = self.ui_request_key() else {
+            return false;
+        };
+        let Some(source) = self
+            .session
+            .as_ref()
+            .and_then(|source| source.document_session())
+        else {
+            return false;
+        };
+        if !source
+            .current_open_document(key.asset)
+            .is_ok_and(|document| document.baseline.project_revision() == result.revision)
+        {
+            return false;
+        }
+        self.try_apply_ui_local_result(key, result)
     }
 
     pub(super) fn ui_task_failed(&mut self) {

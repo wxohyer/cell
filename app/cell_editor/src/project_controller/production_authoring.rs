@@ -1063,7 +1063,14 @@ impl ProjectController {
         })();
         match result {
             Ok((mode, cursor)) => {
-                if mode == ProjectAuthoringMode::PublishedOnly
+                #[cfg(not(target_arch = "wasm32"))]
+                let document_authoring = self
+                    .session
+                    .as_ref()
+                    .is_some_and(|source| source.document_session().is_some());
+                #[cfg(target_arch = "wasm32")]
+                let document_authoring = false;
+                if (mode == ProjectAuthoringMode::PublishedOnly || document_authoring)
                     && let Some(session) = self.session.as_ref()
                 {
                     self.session_recovery.forget_published_binding(session);

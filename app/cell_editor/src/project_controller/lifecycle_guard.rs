@@ -21,6 +21,12 @@ pub(super) async fn guard_author_state(
             "项目存在未保存作者状态，请明确保存或处理后再切换",
         )));
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    if session.document_session().is_some() {
+        // The Core's root state covers all documents. A scoped Workbench view
+        // must not traverse the directory or substitute its one visible asset.
+        return Ok(());
+    }
 
     let before =
         cell_project::retry_immutable_session_read(&context, "project switch preflight", || {

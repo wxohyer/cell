@@ -266,6 +266,12 @@ impl HeadlessHost {
                 CompletedProjectOutcome::Command(_command) => {
                     // Durable effects/history are already installed by the original Core.
                 }
+                CompletedProjectOutcome::DocumentEdit { .. } => {
+                    self.receipt_error = Some(BridgeError::new(
+                        "unknown",
+                        "document-edit receipt belongs to the desktop document host",
+                    ));
+                }
                 CompletedProjectOutcome::SessionEdit(edit) => {
                     self.recovery
                         .accepted(completed.project, completed.source, &edit);

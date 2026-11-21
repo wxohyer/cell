@@ -141,7 +141,10 @@ impl CellEditor {
             changed |= view_changed || was_mutating != server.is_mutating();
             for result in server.take_completed_results() {
                 let outcome = match result.result {
-                    crate::automation::CompletedProjectOutcome::Command(command) => self
+                    crate::automation::CompletedProjectOutcome::Command(command)
+                    | crate::automation::CompletedProjectOutcome::DocumentEdit {
+                        command, ..
+                    } => self
                         .project_controller
                         .consume_automation_result_from_source(
                             result.project,

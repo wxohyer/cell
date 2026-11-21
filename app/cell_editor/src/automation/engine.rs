@@ -276,16 +276,26 @@ struct SourceLease {
     original_write: Option<OriginalWrite>,
 }
 impl SourceLease {
+    fn published_revision(
+        session: &dyn cell_project::ProjectSessionPort,
+    ) -> Result<cell_project::ProjectRevision, cell_project::ProjectSessionPortError> {
+        if let Some(document) = session.document_session() {
+            document.authorize_project_view()?;
+            return Ok(cell_project::ProjectRevision::new(
+                document.state()?.saved_through,
+            ));
+        }
+        Ok(cell_project::ProjectRevision::new(
+            session.current_explorer_snapshot()?.generation,
+        ))
+    }
+
     fn capture(session: ProjectSessionHandle, generation: u64) -> Result<Self, BridgeError> {
         let source = Self {
             project: session.manifest().project_id,
             generation,
-            published_revision: cell_project::ProjectRevision::new(
-                session
-                    .current_explorer_snapshot()
-                    .map_err(BridgeError::from)?
-                    .generation,
-            ),
+            published_revision: Self::published_revision(session.as_ref())
+                .map_err(BridgeError::from)?,
             author_cursor: session.author_cursor().map_err(BridgeError::from)?,
             #[cfg(feature = "memory-authoring-test")]
             original_write: None,
@@ -326,8 +336,7 @@ impl SourceLease {
     }
     fn check_state_port(&self) -> Result<(), cell_project::ProjectSessionPortError> {
         if self.session.author_cursor()? != self.author_cursor
-            || self.session.current_explorer_snapshot()?.generation
-                != self.published_revision.value()
+            || Self::published_revision(self.session.as_ref())? != self.published_revision
         {
             return Err(cell_project::ProjectSessionPortError::new(
                 cell_project::ProjectSessionErrorCode::RevisionConflict,
@@ -369,6 +378,11 @@ enum PreparedPlan {
         expected_edit: Option<cell_project::ProjectEditCursor>,
     },
     Durable(ProjectPreparedCommand),
+    Document {
+        plan: ProjectPreparedCommand,
+        from: cell_project::ProjectEditCursor,
+        published_revision: cell_project::ProjectRevision,
+    },
     #[cfg(feature = "memory-authoring-test")]
     Author(Box<cell_project::ProjectPreparedSessionEdit>),
     #[cfg(feature = "memory-authoring-test")]
@@ -380,7 +394,9 @@ enum PreparedPlan {
 impl PreparedPlan {
     fn preview(&self) -> &cell_project::ProjectCommandPreview {
         match self {
-            Self::Durable(plan) | Self::Import { plan, .. } => plan.preview(),
+            Self::Durable(plan) | Self::Import { plan, .. } | Self::Document { plan, .. } => {
+                plan.preview()
+            }
             #[cfg(feature = "memory-authoring-test")]
             Self::Author(plan) => plan.preview(),
             #[cfg(feature = "memory-authoring-test")]
@@ -389,7 +405,7 @@ impl PreparedPlan {
     }
     fn authorization_requirements(&self) -> Result<&[AuthorizationRequirement], BridgeError> {
         match self {
-            Self::Durable(plan) | Self::Import { plan, .. } => {
+            Self::Durable(plan) | Self::Import { plan, .. } | Self::Document { plan, .. } => {
                 plan.authorization_requirements().map_err(Into::into)
             }
             #[cfg(feature = "memory-authoring-test")]
@@ -485,6 +501,36 @@ impl PreparedPlan {
             Self::Durable(plan) => pollster::block_on(session.apply_prepared(plan))
                 .map(CompletedProjectOutcome::Command)
                 .map_err(Into::into),
+            Self::Document {
+                plan,
+                from,
+                published_revision,
+            } => {
+                let command =
+                    pollster::block_on(session.apply_prepared(plan)).map_err(BridgeError::from)?;
+                if command.status != cell_project::ProjectCommandStatus::AcceptedInSession {
+                    return Ok(CompletedProjectOutcome::Command(command));
+                }
+                if command.diff.from_revision.value() != from.seq
+                    || command.diff.to_revision != command.revision
+                    || from.seq.checked_add(1) != Some(command.revision.value())
+                {
+                    return Err(BridgeError::new(
+                        "unknown",
+                        "document acceptance returned a foreign author transition",
+                    ));
+                }
+                let to = cell_project::ProjectEditCursor {
+                    session: from.session,
+                    seq: command.revision.value(),
+                };
+                Ok(CompletedProjectOutcome::DocumentEdit {
+                    command,
+                    from,
+                    to,
+                    published_revision,
+                })
+            }
             #[cfg(feature = "memory-authoring-test")]
             Self::Author(plan) => pollster::block_on(session.apply_prepared_session_edit(*plan))
                 .map(CompletedProjectOutcome::SessionEdit)
@@ -617,6 +663,12 @@ pub struct CompletedProjectResult {
 /// Typed Core receipts. Accepted author edits never claim durable Applied status.
 pub enum CompletedProjectOutcome {
     Command(cell_project::ProjectCommandResult),
+    DocumentEdit {
+        command: cell_project::ProjectCommandResult,
+        from: cell_project::ProjectEditCursor,
+        to: cell_project::ProjectEditCursor,
+        published_revision: cell_project::ProjectRevision,
+    },
     #[cfg(feature = "memory-authoring-test")]
     SessionEdit(cell_project::ProjectSessionEditResult),
     #[cfg(feature = "memory-authoring-test")]
@@ -636,6 +688,37 @@ impl CompletedProjectOutcome {
         }
         let value = match self {
             Self::Command(result) => encode_bounded(result, MAX_RESULT_BYTES - 4096),
+            Self::DocumentEdit {
+                command,
+                from,
+                to,
+                published_revision,
+            } => {
+                #[derive(serde::Serialize)]
+                struct AcceptedEdit<'a> {
+                    command_id: cell_project::ProjectCommandId,
+                    status: cell_project::ProjectSessionEditStatus,
+                    published_revision: cell_project::ProjectRevision,
+                    from: cell_project::ProjectEditCursor,
+                    to: cell_project::ProjectEditCursor,
+                    changes: &'a [cell_project::ProjectChange],
+                    history: cell_project::ProjectHistoryState,
+                    diagnostics: &'a [cell_project::ProjectDiagnostic],
+                }
+                encode_bounded(
+                    &AcceptedEdit {
+                        command_id: command.command_id,
+                        status: cell_project::ProjectSessionEditStatus::AcceptedInSession,
+                        published_revision: *published_revision,
+                        from: *from,
+                        to: *to,
+                        changes: &command.diff.changes,
+                        history: command.history,
+                        diagnostics: &command.diagnostics,
+                    },
+                    MAX_RESULT_BYTES - 4096,
+                )
+            }
             #[cfg(feature = "memory-authoring-test")]
             Self::SessionEdit(result) => encode_bounded(result, MAX_RESULT_BYTES - 4096),
             #[cfg(feature = "memory-authoring-test")]
@@ -697,6 +780,14 @@ impl CompletedProjectOutcome {
         }
         let mut proof = match self {
             Self::Command(result) => command(result),
+            Self::DocumentEdit {
+                command,
+                from,
+                to,
+                published_revision,
+            } => {
+                json!({"status":command.status,"command_id":command.command_id,"published_revision":published_revision,"from":from,"to":to,"diagnostics":diagnostics(&command.diagnostics)})
+            }
             #[cfg(feature = "memory-authoring-test")]
             Self::SessionEdit(result) => {
                 json!({"status":result.status,"command_id":result.command_id,"published_revision":result.published_revision,"from":result.from,"to":result.to,"diagnostics":diagnostics(&result.diagnostics)})
@@ -1916,7 +2007,7 @@ impl Automation {
                 | "command.prepare.settings"
         );
         let ordinary_plan = match &candidate.plan {
-            PreparedPlan::Durable(_) => true,
+            PreparedPlan::Durable(_) | PreparedPlan::Document { .. } => true,
             #[cfg(feature = "memory-authoring-test")]
             PreparedPlan::Author(_) => true,
             _ => false,
@@ -2881,6 +2972,26 @@ fn prepare_plan(
         ));
     }
     let session = &source.session;
+    if session.document_session().is_some() {
+        let cursor = source.author_cursor.ok_or_else(|| {
+            BridgeError::new(
+                "invalid_target",
+                "document command requires its original author cursor",
+            )
+        })?;
+        source.check_state()?;
+        return pollster::block_on(session.prepare_command(
+            command,
+            label,
+            cell_project::ProjectRevision::new(cursor.seq),
+        ))
+        .map(|plan| PreparedPlan::Document {
+            plan,
+            from: cursor,
+            published_revision: expected_revision,
+        })
+        .map_err(Into::into);
+    }
     #[cfg(feature = "memory-authoring-test")]
     if let Some(expected_edit) = source.author_cursor {
         let asset = match &command {

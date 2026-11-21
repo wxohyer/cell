@@ -426,6 +426,17 @@ impl ProjectController {
         sequence: u64,
         intent: crate::automation::ProjectIntent,
     ) -> ProjectControllerOutcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(outcome) = self.guard_document_recovery_transition() {
+            return outcome;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if document_project::selected() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Unsupported,
+                "请使用打开项目菜单选择文档格式工程",
+            );
+        }
         if self.has_pending_operation() || self.lifecycle.active.is_some() {
             return controller_error(
                 ProjectControllerErrorCode::Session(ProjectSessionErrorCode::Busy),

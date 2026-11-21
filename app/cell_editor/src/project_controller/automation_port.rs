@@ -4,6 +4,10 @@ use super::*;
 impl ProjectController {
     pub(crate) fn set_host_completion_waker(&self, wake: eui_winit::HostWaker) {
         self.tasks.set_completion_waker(Some(wake.clone()));
+        #[cfg(not(target_arch = "wasm32"))]
+        self.document_recovery
+            .tasks
+            .set_completion_waker(Some(wake.clone()));
         self.blueprint_capabilities.set_host_waker(wake.clone());
         self.asset_creation.set_host_waker(wake.clone());
         self.recent_projects
@@ -81,14 +85,19 @@ impl ProjectController {
         source: ProjectSessionHandle,
         result: cell_project::ProjectCommandResult,
     ) -> ProjectControllerOutcome {
-        if self
-            .session
-            .as_ref()
-            .is_none_or(|bound| !ProjectSessionHandle::ptr_eq(bound, &source))
+        if self.current_project_id() != Some(project)
+            || self.session_binding_generation != generation
+            || self
+                .session
+                .as_ref()
+                .is_none_or(|bound| !ProjectSessionHandle::ptr_eq(bound, &source))
         {
-            // Durable results already belong to their original Core. The retained
-            // source must not be confused with another handle for the same project.
-            return outcome("原项目自动化发布已完成，当前来源未被替换");
+            // The retained source may be another handle for the same project.
+            if result.status == ProjectCommandStatus::AcceptedInSession {
+                self.request_document_recovery(source, result.revision.value());
+                return outcome("原项目自动化编辑已接受");
+            }
+            return outcome("原项目自动化命令已完成");
         }
         self.consume_automation_result(project, generation, result)
     }

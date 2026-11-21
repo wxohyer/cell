@@ -601,6 +601,12 @@ pub fn derive_domain_local_identity<T: cell_id::TypedCellId>(
 }
 
 pub trait ProjectDomainAdapter: Send + Sync {
+    /// Advertise a bounded initial factory and a page codec which can open
+    /// its output under the same document project rules as a cold read.
+    fn supports_document_project_creation(&self) -> bool {
+        false
+    }
+
     fn document_operation_schema(&self) -> Result<crate::ProjectDomainSchema, ProjectCommandError> {
         self.operation_schema()
     }
@@ -643,6 +649,39 @@ pub trait ProjectDomainAdapter: Send + Sync {
         Err(crate::document_session::unsupported(
             "domain has no paged edit producer",
         ))
+    }
+    /// Prepare a single semantic transaction against the original ordered groups.
+    fn prepare_document_page_changes(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        source: &std::sync::Arc<dyn ProjectDomainWorkingState>,
+        pages: &crate::ProjectDocumentPages,
+        request: &SemanticActionRequest,
+        _context: &ProjectDomainPrepareContext,
+    ) -> Result<crate::ProjectDocumentPageChanges, ProjectCommandError> {
+        let change = self.prepare_document_page_edit(asset, revision, source, pages, request)?;
+        let mut splices = Vec::new();
+        if let Some((start, group)) = change.replacement {
+            if !pages.groups.get(start).is_some_and(|old| {
+                (old.role, old.first, old.last) == (group.role, group.first, group.last)
+            }) {
+                return Err(ProjectCommandError::new(
+                    crate::ProjectErrorCode::InvalidRequest,
+                    "invalid replacement group key",
+                ));
+            }
+            splices.push(crate::ProjectDocumentPageSplice {
+                start,
+                remove: 1,
+                insert: vec![group],
+            });
+        }
+        Ok(crate::ProjectDocumentPageChanges {
+            candidate: change.candidate,
+            result: change.result,
+            splices,
+        })
     }
     /// 正式领域入口前，在调用方原作业预算内准备共享只读环境。
     /// 默认无准备；实现不得另建 Session、预算池或把未付款缓存发布为已准备。

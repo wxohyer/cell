@@ -79,6 +79,64 @@ fn store_page(
     segment.append(&page.encode(project).unwrap())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn document_directory_split_retains_saved_rows_and_paginates_by_asset() {
+    pollster::block_on(async {
+        let mut ids = SequenceIdGenerator::new(0x427);
+        let project = ids.generate();
+        let publisher = crate::publication::ProjectPublisher::new(MemoryStorage::default());
+        let context = OperationContext::default();
+        let mut existing_segment = SegmentFixture::new(b"existing directory");
+        let mut existing = (0..DIRECTORY_MAX_ITEMS)
+            .map(|_| {
+                let mut row = existing_segment.document(project, ids.generate(), 1);
+                row.saved_revision = Some(ids.generate());
+                row
+            })
+            .collect::<Vec<_>>();
+        existing.sort_unstable_by_key(|row| row.asset);
+        let saved = store_page(
+            &mut existing_segment,
+            project,
+            DocumentDirectoryPage::Leaf(existing.clone()),
+        );
+        existing_segment.install(publisher.storage());
+        let mut new_segment = SegmentFixture::new(b"new asset");
+        let mut new = new_segment.document(project, ids.generate(), 1);
+        new.saved_revision = Some(ids.generate());
+        new_segment.install(publisher.storage());
+
+        let reader = DocumentStorageReader::new(publisher.storage(), project, &context);
+        let mut changed_segment = segment::DocumentSegment::new(project, ids.generate(), 0);
+        let mut budget = DocumentStorageReadBudget::new(256 << 10, 24);
+        let author = reader
+            .insert_author_entry(saved, new, &mut changed_segment, &mut budget)
+            .await
+            .unwrap();
+        changed_segment.stage(&publisher, &context).await.unwrap();
+        assert_eq!(
+            reader
+                .changed_author_entries(author, saved, &mut budget)
+                .await
+                .unwrap(),
+            vec![(new, None)]
+        );
+        let source = DocumentDirectorySource::Author(author);
+        let first = reader
+            .directory_entries(source, None, 32, &mut budget)
+            .await
+            .unwrap();
+        let rest = reader
+            .directory_entries(source, first.last().map(|row| row.asset), 64, &mut budget)
+            .await
+            .unwrap();
+        let index = existing.partition_point(|row| row.asset < new.asset);
+        existing.insert(index, new);
+        assert_eq!(first.into_iter().chain(rest).collect::<Vec<_>>(), existing);
+    });
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), test)]
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 fn document_storage_empty_directory_golden_page() {

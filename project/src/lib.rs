@@ -37,13 +37,16 @@ pub use saved_document_root_reader::{
     ProjectExactSavedSource, ProjectFullSavedReadRequest, ProjectFullSavedReader,
     ProjectSavedDocumentReadLimits, ProjectSavedDocumentReadUsage,
 };
+mod document_page_payload;
 mod document_session;
 mod domain;
 pub use document_session::{
-    ProjectDocumentBaseline, ProjectDocumentCommandReceipt, ProjectDocumentInitialState,
-    ProjectDocumentPageEdit, ProjectDocumentPageGroup, ProjectDocumentPages,
-    ProjectDocumentPreparedCommand, ProjectDocumentProjectHandle, ProjectDocumentSessionPort,
-    ProjectDocumentSessionState, ProjectDocumentSnapshot,
+    PROJECT_DOCUMENT_MAX_GROUPS, PROJECT_DOCUMENT_PAGE_MAX_BYTES, ProjectDocumentBaseline,
+    ProjectDocumentCommandReceipt, ProjectDocumentInitialState, ProjectDocumentList,
+    ProjectDocumentPageChanges, ProjectDocumentPageEdit, ProjectDocumentPageGroup,
+    ProjectDocumentPageSplice, ProjectDocumentPages, ProjectDocumentPreparedCommand,
+    ProjectDocumentProjectHandle, ProjectDocumentSessionPort, ProjectDocumentSessionState,
+    ProjectDocumentSnapshot, ProjectDocumentSource,
 };
 mod domain_preparation;
 #[cfg(feature = "memory-first-authoring")]

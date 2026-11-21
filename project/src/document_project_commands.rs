@@ -1,0 +1,720 @@
+//! Project-scoped document container commands. The publication lane and
+//! author roots are shared with ordinary document edits.
+use super::*;
+use crate::document_storage::DIRECTORY_MAX_ASSETS;
+use crate::{ProjectCommandResult, ProjectCommandStatus, ProjectEntryRef, ProjectEntryState};
+
+const LIST_LIMIT: usize = 128;
+const PROJECT_DIRECTORY_BYTES: u64 = 64 << 20;
+const PROJECT_DIRECTORY_RANGES: u32 = 8192;
+
+impl<S: AsyncStorage> Session<S> {
+    pub(super) fn selected_manifest(
+        &self,
+        source: ProjectDocumentSource,
+    ) -> PortResult<ProjectManifest> {
+        self.authorize_project_view()?;
+        let state = self.lock()?;
+        let selected = match source {
+            ProjectDocumentSource::Author => &state.author_manifest,
+            ProjectDocumentSource::Saved => &state.saved_manifest,
+        };
+        let mut selected = (**selected).clone();
+        selected
+            .entrypoints
+            .retain(|_, asset| self.check_asset(*asset, "asset.view").is_ok());
+        Ok(selected)
+    }
+
+    pub(super) async fn list_documents(
+        &self,
+        source: ProjectDocumentSource,
+        after: Option<AssetId>,
+        limit: usize,
+    ) -> PortResult<ProjectDocumentList> {
+        self.authorize_project_view()?;
+        if !(1..=LIST_LIMIT).contains(&limit) {
+            return Err(port(
+                "list project documents",
+                invalid("invalid directory page limit"),
+            ));
+        }
+        let (head, image, expected, created) = {
+            let state = self.lock()?;
+            let created = state.pending.as_ref().and_then(|plan| plan.created.clone());
+            (
+                state.durable.clone(),
+                state.durable_image,
+                state.author.sequence,
+                created,
+            )
+        };
+        let context = OperationContext::default();
+        self.verify_image(image, &context).await?;
+        let reader = Reader::new(self.publisher.storage(), self.project(), &context);
+        let mut budget = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
+        let root = selected_directory(&head, source);
+        let mut visible = Vec::new();
+        let mut scan_after = after;
+        loop {
+            let mut rows = reader
+                .directory_entries(root, scan_after, LIST_LIMIT, &mut budget)
+                .await
+                .map_err(|error| port("list project documents", error))?;
+            let exhausted = rows.len() < LIST_LIMIT;
+            let last = rows.last().map(|row| row.asset);
+            if source == ProjectDocumentSource::Author
+                && let Some(created) = &created
+                && scan_after.is_none_or(|after| created.asset.id > after)
+                && (exhausted || last.is_some_and(|last| created.asset.id <= last))
+            {
+                let index = rows.partition_point(|entry| entry.asset < created.asset.id);
+                rows.insert(index, created.source);
+            }
+            for row in rows {
+                match self.check_asset(row.asset, "asset.view") {
+                    Ok(()) => visible.push(row),
+                    Err(error) if error.code() == ProjectSessionErrorCode::PermissionDenied => {
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                }
+                if visible.len() > limit {
+                    break;
+                }
+            }
+            if exhausted || visible.len() > limit {
+                break;
+            }
+            scan_after = last;
+        }
+        let next_after = (visible.len() > limit).then(|| visible[limit - 1].asset);
+        let mut assets = Vec::new();
+        for row in visible.into_iter().take(limit) {
+            if let Some(created) = &created
+                && created.source == row
+            {
+                assets.push(created.asset.clone());
+                continue;
+            }
+            assets.push(
+                self.read_directory_record(&reader, &head, source, row, &mut budget)
+                    .await
+                    .map_err(|error| port("read document metadata", error))?,
+            );
+        }
+        self.verify_image(image, &context).await?;
+        let state = self.lock()?;
+        if state.durable_image != image
+            || (source == ProjectDocumentSource::Author && state.author.sequence != expected)
+        {
+            return Err(conflict("document directory changed while reading"));
+        }
+        Ok(ProjectDocumentList {
+            assets,
+            next_after,
+            revision: ProjectRevision::new(match source {
+                ProjectDocumentSource::Author => expected,
+                ProjectDocumentSource::Saved => head.saved_through,
+            }),
+        })
+    }
+
+    pub(super) async fn read_document_metadata(
+        &self,
+        source: ProjectDocumentSource,
+        asset: AssetId,
+    ) -> PortResult<AssetRecord> {
+        self.authorize_project_view()?;
+        self.check_asset(asset, "asset.view")?;
+        let operation = "read document metadata";
+        let (head, image, expected) = {
+            let state = self.lock()?;
+            if source == ProjectDocumentSource::Author
+                && let Some(created) = pending_created(&state, asset)
+            {
+                return Ok(created.asset.clone());
+            }
+            (
+                state.durable.clone(),
+                state.durable_image,
+                state.author.sequence,
+            )
+        };
+        let context = OperationContext::default();
+        self.verify_image(image, &context).await?;
+        let reader = Reader::new(self.publisher.storage(), self.project(), &context);
+        let mut budget = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
+        let row = reader
+            .lookup(selected_directory(&head, source), asset, &mut budget)
+            .await
+            .map_err(|error| port(operation, error))?
+            .ok_or_else(|| {
+                port(
+                    operation,
+                    ProjectCommandError::new(
+                        ProjectErrorCode::TargetNotFound,
+                        "document is absent from the selected directory",
+                    ),
+                )
+            })?;
+        let record = self
+            .read_directory_record(&reader, &head, source, row, &mut budget)
+            .await
+            .map_err(|error| port(operation, error))?;
+        self.verify_image(image, &context).await?;
+        let state = self.lock()?;
+        if state.durable_image != image
+            || (source == ProjectDocumentSource::Author && state.author.sequence != expected)
+        {
+            return Err(conflict("document directory changed while reading"));
+        }
+        Ok(record)
+    }
+
+    async fn read_directory_record(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        source: ProjectDocumentSource,
+        row: DocumentDirectoryEntry,
+        budget: &mut DocumentStorageReadBudget,
+    ) -> Result<AssetRecord> {
+        let bytes = reader.read_record(row.metadata, PAGE_LIMIT, budget).await?;
+        let mut asset = decode_asset(self.project(), row.asset, &bytes)?;
+        asset.current_revision = if source == ProjectDocumentSource::Saved
+            || head.author_directory == head.saved_directory
+        {
+            row.saved_revision
+        } else {
+            reader
+                .lookup(
+                    DocumentDirectorySource::Saved(head.saved_directory),
+                    row.asset,
+                    budget,
+                )
+                .await?
+                .and_then(|row| row.saved_revision)
+        };
+        Ok(asset)
+    }
+
+    pub(super) fn check_document_creation(&self, kind: &AssetKind) -> PortResult<()> {
+        self.writer()?;
+        self.authorize_project_view()?;
+        let operation = "authorize document creation";
+        let required = requirement(self.project(), None, "project.resource.create")
+            .map_err(|error| port(operation, error))?;
+        self.check(&required)?;
+        self.creation_adapter(kind)
+            .map(|_| ())
+            .map_err(|error| port(operation, error))
+    }
+
+    fn creation_adapter(
+        &self,
+        kind: &AssetKind,
+    ) -> Result<(&Arc<dyn ProjectDomainAdapter>, usize)> {
+        let mut matching = self.domains.iter().filter(|adapter| adapter.supports(kind));
+        let adapter = matching
+            .next()
+            .filter(|adapter| adapter.supports_document_project_creation())
+            .ok_or_else(|| {
+                unsupported("creation domain adapter is not registered or lacks a paged factory")
+            })?;
+        if matching.next().is_some() {
+            return Err(unsupported("creation domain adapter is ambiguous"));
+        }
+        let upper = adapter.initial_document_size_upper_bound().ok_or_else(|| {
+            unsupported("creation adapter has no bounded initial document factory")
+        })?;
+        if upper == 0 || upper > 8 << 20 {
+            return Err(super::budget("initial document factory size"));
+        }
+        Ok((adapter, upper))
+    }
+
+    pub(super) async fn execute_project(
+        &self,
+        expected: ProjectRevision,
+        command_id: ProjectCommandId,
+        command: ProjectCommand,
+    ) -> PortResult<ProjectCommandResult> {
+        self.writer()?;
+        self.authorize_project_view()?;
+        let operation = "execute document project command";
+        let mut requirements = BTreeSet::new();
+        let capability = match command {
+            ProjectCommand::CreateAsset { .. } => "project.resource.create",
+            ProjectCommand::SetEntrypoint { .. } => "project.resource.set_entrypoint",
+            ProjectCommand::SaveAll => "project.domain.commit",
+            _ => {
+                return Err(port(
+                    operation,
+                    unsupported("no project-scoped document command producer"),
+                ));
+            }
+        };
+        let required = requirement(self.project(), None, capability)
+            .map_err(|error| port(operation, error))?;
+        self.check(&required)?;
+        requirements.insert(required);
+        let (head, image, manifest) = {
+            let state = self.lock()?;
+            check_project_command(&state, expected, command_id)?;
+            (
+                state.author.clone(),
+                state.durable_image,
+                Arc::clone(&state.author_manifest),
+            )
+        };
+        let context = OperationContext::default();
+        self.verify_image(image, &context).await?;
+        let binding = serde_json::to_vec(&(command_id, expected, &self.principal, &command))
+            .map_err(|error| port(operation, invalid(error.to_string())))?;
+        if binding.len() > MAX_COMMAND_BYTES {
+            return Err(port(
+                operation,
+                budget("document project command is too large"),
+            ));
+        }
+        let binding = BlobId::for_bytes(&binding);
+        let reader = Reader::new(self.publisher.storage(), self.project(), &context);
+        let mut budget =
+            DocumentStorageReadBudget::new(PROJECT_DIRECTORY_BYTES, PROJECT_DIRECTORY_RANGES);
+        let mut next = Checkpoint::selected(&head);
+        let mut segment = DocumentSegment::new(self.project(), SystemIdGenerator.generate(), 0);
+        let mut manifest_update = None;
+        let mut created = None;
+        let saving = matches!(command, ProjectCommand::SaveAll);
+        let changes = match command {
+            ProjectCommand::CreateAsset { parent, name, kind } => {
+                let (doc, directory) = self
+                    .prepare_creation(
+                        &reader,
+                        &head,
+                        command_id,
+                        &parent,
+                        name,
+                        kind,
+                        &mut segment,
+                        &mut budget,
+                    )
+                    .await
+                    .map_err(|error| port(operation, error))?;
+                next.author = directory;
+                requirements.extend(doc.dependencies.iter().cloned());
+                let mut entry = crate::transaction::asset_snapshot(self.project(), &doc.asset);
+                entry.state = ProjectEntryState::Dirty;
+                let asset = doc.asset.id;
+                created = Some(Arc::new(doc));
+                vec![
+                    ProjectChange::EntryCreated {
+                        entry: Box::new(entry),
+                    },
+                    ProjectChange::WorkingCopyChanged { asset, dirty: true },
+                ]
+            }
+            ProjectCommand::SetEntrypoint { role, asset } => {
+                crate::transaction::validate_entrypoint_role(&role)
+                    .map_err(|error| port(operation, error))?;
+                let before = manifest.entrypoints.get(&role).copied();
+                for target in before.into_iter().chain(asset) {
+                    let required = requirement(self.project(), Some(target), "asset.view")
+                        .map_err(|error| port(operation, error))?;
+                    self.check(&required)?;
+                    requirements.insert(required);
+                }
+                if before == asset {
+                    return Err(port(
+                        operation,
+                        invalid("entrypoint is already set to that asset"),
+                    ));
+                }
+                let mut manifest = (*manifest).clone();
+                if let Some(asset) = asset {
+                    if reader
+                        .lookup(
+                            DocumentDirectorySource::Author(head.author_directory),
+                            asset,
+                            &mut budget,
+                        )
+                        .await
+                        .map_err(|error| port(operation, error))?
+                        .is_none()
+                    {
+                        return Err(port(
+                            operation,
+                            ProjectCommandError::new(
+                                ProjectErrorCode::TargetNotFound,
+                                "entrypoint document is absent",
+                            ),
+                        ));
+                    }
+                    manifest.set_entrypoint(role.clone(), asset);
+                } else {
+                    manifest.entrypoints.remove(&role);
+                    manifest.updated_at = chrono::Utc::now();
+                }
+                let metadata = ProjectMetadata {
+                    manifest,
+                    policies: self.metadata.policies.clone(),
+                };
+                next.metadata = segment
+                    .append_page(&metadata.encode().map_err(|error| port(operation, error))?)
+                    .map_err(|error| port(operation, error))?;
+                manifest_update = Some(Arc::new(metadata.manifest));
+                vec![ProjectChange::EntrypointChanged {
+                    role,
+                    before,
+                    after: asset,
+                }]
+            }
+            ProjectCommand::SaveAll => self
+                .prepare_project_save(&reader, &head, &mut next, &mut requirements)
+                .await
+                .map_err(|error| port(operation, error))?,
+            _ => unreachable!("project command validated above"),
+        };
+        let publication = if changes.is_empty() {
+            None
+        } else {
+            next.sequence = next
+                .sequence
+                .checked_add(1)
+                .ok_or_else(|| port(operation, invalid("document sequence exhausted")))?;
+            let plan =
+                DocumentPublication::prepare(&head, image, next, command_id, binding, segment)
+                    .map_err(|error| port(operation, error))?;
+            Some(Arc::new(Publication {
+                plan,
+                saving,
+                command: command_id,
+                created,
+            }))
+        };
+        for required in &requirements {
+            self.check(required)?;
+        }
+        self.writer()?;
+        self.verify_image(image, &context).await?;
+        {
+            let mut state = self.lock()?;
+            check_project_command(&state, expected, command_id)?;
+            if state.durable_image != image {
+                return Err(conflict(
+                    "project HEAD changed while preparing a document command",
+                ));
+            }
+            if let Some(publication) = publication {
+                if !publication.saving {
+                    state.author = publication.plan.target().clone();
+                    if let Some(manifest) = manifest_update {
+                        state.author_manifest = manifest;
+                    }
+                }
+                state.pending = Some(publication);
+            }
+            state.settled_commands.insert(command_id);
+        }
+        let status = if changes.is_empty() {
+            ProjectCommandStatus::Validated
+        } else if saving {
+            self.flush().await?;
+            ProjectCommandStatus::Applied
+        } else {
+            ProjectCommandStatus::AcceptedInSession
+        };
+        let revision = ProjectRevision::new(next.sequence);
+        let history = ProjectHistoryState::default();
+        Ok(ProjectCommandResult {
+            command_id,
+            status,
+            revision,
+            diff: ProjectDiff {
+                from_revision: expected,
+                to_revision: revision,
+                changes,
+                history,
+            },
+            history,
+            diagnostics: Vec::new(),
+        })
+    }
+
+    async fn prepare_creation(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        command_id: ProjectCommandId,
+        parent: &ProjectEntryRef,
+        name: String,
+        kind: AssetKind,
+        segment: &mut DocumentSegment,
+        budget: &mut DocumentStorageReadBudget,
+    ) -> Result<(Opened, Record)> {
+        crate::transaction::validate_name(&name)?;
+        let parent_path = match parent {
+            ProjectEntryRef::Project { id } if *id == self.project() => None,
+            ProjectEntryRef::Project { .. } => {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::TargetNotFound,
+                    "project root",
+                ));
+            }
+            ProjectEntryRef::Folder { path } => Some(path.as_str()),
+            ProjectEntryRef::Asset { .. } => {
+                return Err(invalid("destination must be a folder or project"));
+            }
+        };
+        let path = crate::transaction::join_optional(parent_path, &name)?;
+        let source = DocumentDirectorySource::Author(head.author_directory);
+        let rows = reader
+            .directory_entries(source, None, DIRECTORY_MAX_ASSETS, budget)
+            .await?;
+        if rows.len() == DIRECTORY_MAX_ASSETS {
+            return Err(super::budget("document directory asset limit"));
+        }
+        let mut parent_exists = parent_path.is_none();
+        let asset = cell_id::NamespacedIdGenerator::new(self.project().into_raw())
+            .derive::<AssetId>(format!("document-project/create/asset/{command_id}"));
+        for row in rows {
+            if row.asset == asset {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::InvalidRequest,
+                    "creation identity was already accepted",
+                ));
+            }
+            let bytes = reader.read_record(row.metadata, PAGE_LIMIT, budget).await?;
+            let existing = decode_asset(self.project(), row.asset, &bytes)?;
+            let existing = existing.path.as_str();
+            if existing == path.as_str()
+                || nested(existing, path.as_str())
+                || nested(path.as_str(), existing)
+            {
+                return Err(ProjectCommandError::new(
+                    ProjectErrorCode::PathConflict,
+                    "document path conflicts with the existing directory",
+                ));
+            }
+            parent_exists |= parent_path.is_some_and(|parent| nested(existing, parent));
+        }
+        if !parent_exists {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::TargetNotFound,
+                "document parent folder",
+            ));
+        }
+        let (adapter, upper) = self.creation_adapter(&kind)?;
+        let adapter = Arc::clone(adapter);
+        let mut domain_budget = crate::reference_format::Budget::cold();
+        crate::domain_preparation::prepare_environment(adapter.as_ref(), &mut domain_budget)?;
+        let footprint = (upper as u64 * 2 + 128) * 16;
+        domain_budget.work(footprint)?;
+        domain_budget.stage(footprint)?;
+        domain_budget.resident(footprint)?;
+        let initial = adapter.create_document(asset)?;
+        if initial.is_empty() || initial.len() > upper || initial.capacity() > upper * 2 + 128 {
+            return Err(super::budget("initial document factory exceeded its bound"));
+        }
+        let pages = adapter.encode_document_pages(asset, &kind, &initial)?;
+        if pages.groups.len() > PROJECT_DOCUMENT_MAX_GROUPS {
+            return Err(super::budget("initial document page group count"));
+        }
+        let page_bytes = pages
+            .groups
+            .iter()
+            .flat_map(|group| group.chunks.iter())
+            .try_fold(0usize, |total, chunk| {
+                total
+                    .checked_add(chunk.capacity())
+                    .filter(|total| *total <= upper * 2 + 128)
+                    .ok_or_else(|| super::budget("initial document page capacity"))
+            })?;
+        domain_budget.resident(page_bytes as u64)?;
+        let locations = pages
+            .groups
+            .iter()
+            .map(|group| GroupLocation::append(group, segment))
+            .collect::<Result<Vec<_>>>()?;
+        let index = append_index(self.project(), asset, &locations, segment)?;
+        let working = adapter.open_document_pages(asset, &kind, &pages)?;
+        let dependencies = self
+            .check_dependencies(reader, head, &working, false, budget)
+            .await?;
+        let author_revision = 1;
+        let root = segment.append_page(
+            &DocumentRootPage {
+                asset,
+                author_revision,
+                first_page: index,
+            }
+            .encode(self.project())?,
+        )?;
+        let at = chrono::Utc::now();
+        let record = AssetRecord {
+            id: asset,
+            kind,
+            path,
+            display_name: name,
+            tags: BTreeSet::new(),
+            current_revision: None,
+            created_at: at,
+            updated_at: at,
+        };
+        let metadata = segment.append_page(&encode_asset(self.project(), &record)?)?;
+        let entry = DocumentDirectoryEntry {
+            asset,
+            author_revision,
+            metadata,
+            root,
+            saved_revision: Some(SystemIdGenerator.generate()),
+        };
+        let directory = reader
+            .insert_author_entry(head.author_directory, entry, segment, budget)
+            .await?;
+        Ok((
+            Opened {
+                source: entry,
+                asset: record,
+                adapter,
+                body: Arc::new(PageBody {
+                    index,
+                    locations,
+                    pages,
+                }),
+                working,
+                dependencies,
+                dirty: true,
+            },
+            directory,
+        ))
+    }
+
+    pub(super) async fn prepare_project_save(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        next: &mut Checkpoint,
+        requirements: &mut BTreeSet<AuthorizationRequirement>,
+    ) -> Result<Vec<ProjectChange>> {
+        let mut changes = Vec::new();
+        let mut budget = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
+        if next.metadata != next.saved_metadata {
+            let (author, saved) = {
+                let state = self.lock().map_err(|e| invalid(e.to_string()))?;
+                (
+                    Arc::clone(&state.author_manifest),
+                    Arc::clone(&state.saved_manifest),
+                )
+            };
+            for asset in saved
+                .entrypoints
+                .values()
+                .chain(author.entrypoints.values())
+            {
+                let required = requirement(self.project(), Some(*asset), "asset.view")?;
+                authorize(&self.metadata.policies, &self.principal, &required)?;
+                requirements.insert(required);
+            }
+            changes.push(ProjectChange::SettingsSavedSelectionChanged {
+                before: next.saved_metadata.digest,
+                after: next.metadata.digest,
+            });
+        }
+        if next.author != next.saved {
+            changes.push(ProjectChange::ResourceSavedSelectionChanged {
+                before: next.saved.digest,
+                after: next.author.digest,
+            });
+            let changed = reader
+                .changed_author_entries(next.author, next.saved, &mut budget)
+                .await?;
+            for (author, saved) in changed {
+                for capability in ["asset.view", "project.domain.commit"] {
+                    let required = requirement(self.project(), Some(author.asset), capability)?;
+                    authorize(&self.metadata.policies, &self.principal, &required)?;
+                    requirements.insert(required);
+                }
+                let cached = self
+                    .lock()
+                    .map_err(|e| invalid(e.to_string()))?
+                    .opened
+                    .get(&author.asset)
+                    .map(|doc| Arc::clone(&doc.opened));
+                let doc = if let Some(cached) = cached {
+                    cached
+                } else {
+                    Arc::new(
+                        self.read_document(reader, head, author.asset, false, &mut budget)
+                            .await?,
+                    )
+                };
+                if author != doc.source {
+                    return Err(damaged("changed document does not match save source"));
+                }
+                for dep in &doc.dependencies {
+                    authorize(&self.metadata.policies, &self.principal, dep)?;
+                    requirements.insert(dep.clone());
+                }
+                changes.push(ProjectChange::AssetRevisionChanged {
+                    asset: author.asset,
+                    before: saved.and_then(|saved| saved.saved_revision),
+                    after: author.saved_revision,
+                });
+                changes.push(ProjectChange::WorkingCopyChanged {
+                    asset: author.asset,
+                    dirty: false,
+                });
+            }
+        }
+        if !changes.is_empty() {
+            next.saved = next.author;
+            next.saved_metadata = next.metadata;
+            next.saved_through = next
+                .sequence
+                .checked_add(1)
+                .ok_or_else(|| invalid("document sequence exhausted"))?;
+        }
+        Ok(changes)
+    }
+}
+
+fn nested(path: &str, parent: &str) -> bool {
+    path.strip_prefix(parent)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+fn selected_directory(
+    head: &DocumentStorageHead,
+    source: ProjectDocumentSource,
+) -> DocumentDirectorySource {
+    match source {
+        ProjectDocumentSource::Author if head.author_directory != head.saved_directory => {
+            DocumentDirectorySource::Author(head.author_directory)
+        }
+        _ => DocumentDirectorySource::Saved(head.saved_directory),
+    }
+}
+
+fn check_project_command(
+    state: &State,
+    expected: ProjectRevision,
+    command_id: ProjectCommandId,
+) -> PortResult<()> {
+    check_command(state, command_id)?;
+    if state.pending.is_some() {
+        return Err(busy());
+    }
+    if expected.value() < state.author.checkpoint_through {
+        return Err(ProjectSessionPortError::new(
+            ProjectSessionErrorCode::ResultDetailsExpired,
+            "document project command",
+            "the original project command source has been covered by a later checkpoint",
+        ));
+    }
+    if expected.value() != state.author.sequence {
+        return Err(conflict("project author revision changed"));
+    }
+    Ok(())
+}

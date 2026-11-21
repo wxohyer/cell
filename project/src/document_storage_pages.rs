@@ -16,7 +16,7 @@ const RECORD_BYTES: usize = 32 + 8 + 4 + 32;
 const DIRECTORY_ENTRY_BYTES: usize = 16 + 8 + 16 + 2 * RECORD_BYTES;
 const DIRECTORY_CHILD_BYTES: usize = 16 + 16 + RECORD_BYTES;
 const DOCUMENT_ROOT_BYTES: usize = 16 + 8 + RECORD_BYTES;
-const DIRECTORY_MAX_ITEMS: usize = 64;
+pub(super) const DIRECTORY_MAX_ITEMS: usize = 64;
 const DIRECTORY_MAX_HEIGHT: u8 = 8;
 
 const _: () = assert!(

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use db::{AssetId, AssetRecord, ProjectId, ProjectManifest};
+use db::{AssetId, AssetKind, AssetRecord, ProjectId, ProjectManifest};
 
 use crate::{
     AuthorizationRequirement, ProjectAccessMode, ProjectCommand, ProjectCommandError,
@@ -38,10 +38,92 @@ pub struct ProjectDocumentPageEdit {
     pub replacement: Option<(usize, ProjectDocumentPageGroup)>,
 }
 
+/// An ordered splice indexed against the original page list. Replacements,
+/// insertions and removals may affect independent groups in one transaction.
+pub struct ProjectDocumentPageSplice {
+    pub start: usize,
+    pub remove: usize,
+    pub insert: Vec<ProjectDocumentPageGroup>,
+}
+
+impl ProjectDocumentPageSplice {
+    /// Compare sorted domain group keys and payloads. Unchanged groups keep
+    /// their immutable references even when adjacent groups are inserted.
+    pub fn between(before: &ProjectDocumentPages, after: ProjectDocumentPages) -> Vec<Self> {
+        let key = |group: &ProjectDocumentPageGroup| (group.role, group.first, group.last);
+        let mut splices = Vec::new();
+        let mut old = before.groups.iter().peekable();
+        let mut new = after.groups.into_iter().peekable();
+        let mut index = 0;
+        while old.peek().is_some() || new.peek().is_some() {
+            let ordering = match (old.peek(), new.peek()) {
+                (Some(left), Some(right)) => key(left).cmp(&key(right)),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                _ => std::cmp::Ordering::Greater,
+            };
+            if ordering == std::cmp::Ordering::Equal
+                && old.peek().unwrap().chunks == new.peek().unwrap().chunks
+            {
+                old.next();
+                new.next();
+                index += 1;
+                continue;
+            }
+            let remove = usize::from(!ordering.is_gt());
+            let mut insert = Vec::new();
+            if !ordering.is_lt() {
+                insert.push(new.next().unwrap());
+            }
+            if remove > 0 {
+                old.next();
+            }
+            if let Some(last) = splices
+                .last_mut()
+                .filter(|last: &&mut Self| last.start + last.remove == index)
+            {
+                last.remove += remove;
+                last.insert.extend(insert);
+            } else {
+                splices.push(Self {
+                    start: index,
+                    remove,
+                    insert,
+                });
+            }
+            index += remove;
+        }
+        splices
+    }
+}
+
+pub struct ProjectDocumentPageChanges {
+    pub candidate: Arc<dyn ProjectDomainWorkingState>,
+    pub result: ProjectDomainDeltaResult,
+    pub splices: Vec<ProjectDocumentPageSplice>,
+}
+
+pub const PROJECT_DOCUMENT_PAGE_MAX_BYTES: usize =
+    crate::document_storage::DOCUMENT_PAGE_MAX_BYTES as usize;
+pub const PROJECT_DOCUMENT_MAX_GROUPS: usize = 768;
+
 /// Trusted lifecycle input for a newly created container.
 pub struct ProjectDocumentInitialState {
     pub main: Option<AssetId>,
     pub assets: Vec<db::AssetImport>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProjectDocumentSource {
+    Author,
+    Saved,
+}
+
+/// One authorized directory page in AssetId order. Resume with next_after
+/// and compare revision to detect a changed selection between pages.
+pub struct ProjectDocumentList {
+    pub assets: Vec<AssetRecord>,
+    pub next_after: Option<AssetId>,
+    pub revision: ProjectRevision,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
@@ -51,6 +133,7 @@ pub struct ProjectDocumentBaseline {
     session: ProjectEditSessionId,
     project_revision: ProjectRevision,
     document_revision: u64,
+    view: u64,
     saved: bool,
 }
 
@@ -66,6 +149,10 @@ impl ProjectDocumentBaseline {
     }
     pub const fn project_revision(self) -> ProjectRevision {
         self.project_revision
+    }
+    /// Process-local editing view identity. Zero identifies a Saved projection.
+    pub const fn view_id(self) -> u64 {
+        self.view
     }
     pub const fn document_revision(self) -> u64 {
         self.document_revision
@@ -114,7 +201,31 @@ pub struct ProjectDocumentSessionState {
 }
 
 pub trait ProjectDocumentSessionPort {
+    fn edit_session_id(&self) -> ProjectEditSessionId;
+    /// Mounted project identity. For revision-bound entrypoints use project_manifest.
     fn manifest(&self) -> &ProjectManifest;
+    fn project_manifest(
+        &self,
+        source: ProjectDocumentSource,
+    ) -> Result<ProjectManifest, ProjectSessionPortError>;
+    fn list_project_documents(
+        &self,
+        source: ProjectDocumentSource,
+        after: Option<AssetId>,
+        limit: usize,
+    ) -> ProjectSessionFuture<'_, ProjectDocumentList>;
+    fn read_project_document_metadata(
+        &self,
+        source: ProjectDocumentSource,
+        asset: AssetId,
+    ) -> ProjectSessionFuture<'_, AssetRecord>;
+    fn authorize_document_creation(&self, kind: &AssetKind) -> Result<(), ProjectSessionPortError>;
+    fn execute_project_command(
+        &self,
+        expected_revision: ProjectRevision,
+        command_id: ProjectCommandId,
+        command: ProjectCommand,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult>;
     fn access_mode(&self) -> ProjectAccessMode;
     fn current_revision(&self) -> Result<ProjectRevision, ProjectSessionPortError>;
     fn state(&self) -> Result<ProjectDocumentSessionState, ProjectSessionPortError>;
@@ -132,6 +243,28 @@ pub trait ProjectDocumentSessionPort {
         baseline: ProjectDocumentBaseline,
     ) -> ProjectSessionFuture<'_, ()>;
     fn open_document(&self, asset: AssetId) -> ProjectSessionFuture<'_, ProjectDocumentSnapshot>;
+    /// Acquire a separate view. Normal open_document is idempotent.
+    fn open_document_view(
+        &self,
+        asset: AssetId,
+    ) -> ProjectSessionFuture<'_, ProjectDocumentSnapshot>;
+    /// Returns Busy while a last view still needs its original recovery publication.
+    fn try_close_document_view(
+        &self,
+        baseline: ProjectDocumentBaseline,
+    ) -> Result<(), ProjectSessionPortError>;
+    fn close_document_view(
+        &self,
+        baseline: ProjectDocumentBaseline,
+    ) -> ProjectSessionFuture<'_, ()>;
+    fn document_history(
+        &self,
+        baseline: ProjectDocumentBaseline,
+    ) -> Result<crate::ProjectHistoryState, ProjectSessionPortError>;
+    fn current_document_view(
+        &self,
+        baseline: ProjectDocumentBaseline,
+    ) -> Result<ProjectDocumentSnapshot, ProjectSessionPortError>;
     fn current_open_document(
         &self,
         asset: AssetId,

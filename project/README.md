@@ -6,6 +6,17 @@
 
 文档格式由 ProjectLifecycleCommands 创建，ProjectStoreProvider 按明确的格式入口打开。打开会话从同一 HEAD 验证检查点和有界日志尾，按项目权限取得元数据。打开文档时再点查资产、精确 Saved 及必要权限；领域 Adapter 解释该文档自己的页组。准备与应用命令绑定会话、项目代、文档修订和目标权限。桌面阶段二入口为 `--document-project` 搭配正常的文件选择器。门槛与实测分别见[实施计划](../docs/architecture/document-scoped-project-storage.md)和[旧版首编基线](../docs/evidence/document-storage-baseline/README.md)。
 
+原生 Provider 支持通过 `create_empty_document_project` 创建空工程，再通过项目作用域的
+`CreateAsset`、`SetEntrypoint` 和 `SaveAll` 修改。新文档来自已注册领域的有界工厂，
+标准 Diff 返回新资产身份。项目入口和文档目录可按 Author 或精确 Saved 查询，目录按
+资产 ID 分页并检查每个资产的查看权限。创建时在现有目录预算内检查路径唯一性，
+发布只复制受影响的目录索引路径。
+
+已接受的创建与入口修改立即保留在作者态，`flush_document_recovery` 完成后即使未保存也可恢复。
+项目级 `SaveAll` 可从空工程或没有打开文档的工程执行，选中当时的完整目录和入口。
+会话检查已验证 WAL 尾部中的命令 ID，原命令来源早于检查点时明确返回已过期。
+有界结果索引和完整终态查询随下一阶段的整理协议交付。
+
 ## 桌面首次打开的 Saved 视图
 
 `ProjectStoreProvider::read_saved_open_preview` 可在完整恢复前提供主入口的已发布正文。

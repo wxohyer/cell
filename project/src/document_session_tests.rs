@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    DesktopProjectStoreProvider, ProjectCommandStatus, ProjectCreateRequest,
-    ProjectDomainApplyResult, ProjectDomainOperation, ProjectDomainSchema,
+    DesktopProjectStoreProvider, ProjectChange, ProjectCommandStatus, ProjectCreateRequest,
+    ProjectDomainApplyResult, ProjectDomainOperation, ProjectDomainSchema, ProjectHistoryState,
     ProjectLifecycleCommands, ProjectLocator, ProjectSessionErrorCode, ProjectStoreProvider,
     document_storage::{
         DocumentDirectorySource, DocumentStorageReadBudget, DocumentStorageReader,
@@ -15,6 +15,9 @@ use cell_semantics::{
 use cell_storage::OperationContext;
 use db::{AssetImport, AssetKind, AssetPath};
 use std::io::{Seek, Write};
+
+#[path = "document_project_commands_tests.rs"]
+mod project_commands;
 
 struct Adapter;
 struct Working(Vec<u8>);
@@ -47,10 +50,11 @@ impl ProjectDomainWorkingState for Working {
             }],
         };
         let before = String::from_utf8(self.0.clone()).unwrap();
+        let after = if before == "after" { "again" } else { "after" }.to_string();
         Ok(Some(ProjectDomainDeltaResult {
-            delta: serde_json::Value::String("after".into()),
-            diff: diff(before.clone(), "after".into()),
-            reverse_diff: diff("after".into(), before),
+            delta: serde_json::Value::String(after.clone()),
+            diff: diff(before.clone(), after.clone()),
+            reverse_diff: diff(after, before),
         }))
     }
     fn transition(
@@ -71,6 +75,10 @@ impl ProjectDomainWorkingState for Working {
 }
 
 impl ProjectDomainAdapter for Adapter {
+    fn supports_document_project_creation(&self) -> bool {
+        true
+    }
+
     fn domain(&self) -> SemanticName {
         "test.paged".parse().unwrap()
     }
@@ -79,6 +87,9 @@ impl ProjectDomainAdapter for Adapter {
     }
     fn create_document(&self, _: AssetId) -> Result<Vec<u8>> {
         Ok(b"initial".to_vec())
+    }
+    fn initial_document_size_upper_bound(&self) -> Option<usize> {
+        Some(64)
     }
     fn apply_action(
         &self,
@@ -373,7 +384,7 @@ fn selected_document_accept_recover_save_and_reopen() {
 }
 
 #[test]
-fn save_all_rejects_unsaved_changes_in_a_distinct_document_after_switch_and_reopen() {
+fn save_all_reauthorizes_unsaved_changes_in_a_distinct_document_after_switch_and_reopen() {
     use cell_permission::{Effect, PolicyRule, SubjectSelector};
 
     pollster::block_on(async {
@@ -457,11 +468,7 @@ fn save_all_rejects_unsaved_changes_in_a_distinct_document_after_switch_and_reop
             let result = session
                 .save_document_project(receipt.baseline, SystemIdGenerator.generate())
                 .await;
-            let expected = if asset == b {
-                ProjectSessionErrorCode::PermissionDenied
-            } else {
-                ProjectSessionErrorCode::Unsupported
-            };
+            let expected = ProjectSessionErrorCode::PermissionDenied;
             assert!(matches!(result, Err(error) if error.code() == expected));
             assert_eq!(session.state().unwrap().saved_through, 0);
         }
@@ -478,7 +485,7 @@ fn save_all_rejects_unsaved_changes_in_a_distinct_document_after_switch_and_reop
             .save_document_project(a_author.baseline, SystemIdGenerator.generate())
             .await;
         assert!(
-            matches!(result, Err(error) if error.code() == ProjectSessionErrorCode::Unsupported)
+            matches!(result, Err(error) if error.code() == ProjectSessionErrorCode::PermissionDenied)
         );
         assert_eq!(reopened.state().unwrap().saved_through, 0);
         assert!(reopened.state().unwrap().dirty);
@@ -490,3 +497,237 @@ fn save_all_rejects_unsaved_changes_in_a_distinct_document_after_switch_and_reop
         );
     });
 }
+
+fn edit(baseline: ProjectDocumentBaseline) -> ProjectCommand {
+    ProjectCommand::ApplySemanticAction {
+        asset: baseline.asset(),
+        request: SemanticActionRequest {
+            request_id: SystemIdGenerator.generate(),
+            target: target(baseline.asset()),
+            operation: "test.edit".parse().unwrap(),
+            arguments: Default::default(),
+            expected_revision: Some(baseline.document_revision()),
+            dry_run: false,
+        },
+    }
+}
+
+#[test]
+fn independent_view_epochs_history_limits_and_atomic_save() {
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let locator = ProjectLocator::DesktopPath(temp.path().join("History.cell"));
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+        provider
+            .register_domain_adapters(vec![Arc::new(Adapter)])
+            .unwrap();
+        let a = SystemIdGenerator.generate();
+        let b = SystemIdGenerator.generate();
+        let session = ProjectLifecycleCommands::trusted_local(&provider)
+            .create_document_project(
+                ProjectCreateRequest {
+                    name: "History".into(),
+                    locator: Some(locator.clone()),
+                },
+                ProjectDocumentInitialState {
+                    main: Some(a),
+                    assets: [("A", a), ("B", b)]
+                        .into_iter()
+                        .map(|(name, id)| AssetImport {
+                            id,
+                            kind: AssetKind::Document,
+                            path: AssetPath::new(format!("{name}.test")).unwrap(),
+                            display_name: name.into(),
+                            tags: Default::default(),
+                            message: String::new(),
+                            bytes: b"before".to_vec(),
+                        })
+                        .collect(),
+                },
+            )
+            .await
+            .unwrap();
+        let a1 = session.open_document(a).await.unwrap().baseline;
+        let b1 = session.open_document(b).await.unwrap().baseline;
+        let second = session.open_document_view(a).await.unwrap().baseline;
+        assert_ne!(a1, second);
+        assert_eq!(a1, session.open_document(a).await.unwrap().baseline);
+
+        let stale = session
+            .prepare_document_command(b1, SystemIdGenerator.generate(), edit(b1))
+            .await
+            .unwrap();
+        let accepted_a = session
+            .execute_document_command(a1, edit(a1))
+            .await
+            .unwrap();
+        assert_eq!(accepted_a.result.history.undo_len, 1);
+        session.flush_document_recovery().await.unwrap();
+        // B's frozen plan cannot publish over the newer directory, but the B
+        // view can prepare a new operation against its unchanged document.
+        assert!(
+            matches!(session.apply_prepared_document_command(stale).await,Err(e) if e.code()==ProjectSessionErrorCode::RevisionConflict)
+        );
+        let accepted_b = session
+            .execute_document_command(b1, edit(b1))
+            .await
+            .unwrap();
+        session
+            .close_document_view(accepted_b.baseline)
+            .await
+            .unwrap();
+        assert!(session.current_open_document(b).is_err());
+
+        session.close_document_view(a1).await.unwrap();
+        assert!(
+            session
+                .authorize_document_view(accepted_a.baseline)
+                .is_err()
+        );
+        let reopened_default = session.open_document(a).await.unwrap().baseline;
+        assert_ne!(reopened_default.view_id(), second.view_id());
+        session.try_close_document_view(reopened_default).unwrap();
+        assert_eq!(
+            session
+                .current_document_view(second)
+                .unwrap()
+                .baseline
+                .view_id(),
+            second.view_id()
+        );
+        let a_live = session.current_open_document(a).unwrap().baseline;
+        let saved = session
+            .save_document_project(a_live, SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        assert_eq!(saved.result.history.undo_len, 1);
+        let mut changed = saved
+            .result
+            .diff
+            .changes
+            .iter()
+            .filter_map(|change| match change {
+                ProjectChange::AssetRevisionChanged { asset, .. } => Some(*asset),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        changed.sort();
+        let mut both = vec![a, b];
+        both.sort();
+        assert_eq!(changed, both);
+
+        let b2 = session.open_document(b).await.unwrap();
+        assert_eq!(b2.working.encode(), b"after");
+        assert_eq!(session.document_history(b2.baseline).unwrap().undo_len, 0);
+        assert!(
+            session
+                .authorize_document_view(accepted_b.baseline)
+                .is_err()
+        );
+        let undo = session
+            .execute_document_command(saved.baseline, ProjectCommand::Undo)
+            .await
+            .unwrap();
+        assert_eq!(undo.result.history.redo_len, 1);
+        assert_eq!(
+            session.current_open_document(a).unwrap().working.encode(),
+            b"before"
+        );
+        session.flush_document_recovery().await.unwrap();
+        assert_eq!(
+            session
+                .open_saved_document(a)
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            b"after"
+        );
+
+        let b3 = session
+            .execute_document_command(b2.baseline, edit(b2.baseline))
+            .await
+            .unwrap();
+        session.flush_document_recovery().await.unwrap();
+        assert_eq!(session.document_history(undo.baseline).unwrap().redo_len, 1);
+        let undo_b = session
+            .execute_document_command(b3.baseline, ProjectCommand::Undo)
+            .await
+            .unwrap();
+        session.flush_document_recovery().await.unwrap();
+        let redone = session
+            .execute_document_command(undo.baseline, ProjectCommand::Redo)
+            .await
+            .unwrap();
+        assert_eq!(
+            session.current_open_document(a).unwrap().working.encode(),
+            b"after"
+        );
+        session.flush_document_recovery().await.unwrap();
+        let undone = session
+            .execute_document_command(redone.baseline, ProjectCommand::Undo)
+            .await
+            .unwrap();
+        session.flush_document_recovery().await.unwrap();
+        let branched = session
+            .execute_document_command(undone.baseline, edit(undone.baseline))
+            .await
+            .unwrap();
+        assert_eq!(branched.result.history.redo_len, 0);
+        assert_eq!(
+            session.document_history(undo_b.baseline).unwrap().redo_len,
+            1
+        );
+        session.flush_document_recovery().await.unwrap();
+
+        let mut last = branched.baseline;
+        for _ in 0..100 {
+            let r = session
+                .execute_document_command(last, edit(last))
+                .await
+                .unwrap();
+            last = r.baseline;
+            session.flush_document_recovery().await.unwrap();
+        }
+        assert_eq!(session.document_history(last).unwrap().undo_len, 100);
+        let one = session
+            .execute_document_command(last, ProjectCommand::Undo)
+            .await
+            .unwrap();
+        assert_eq!(
+            (one.result.history.undo_len, one.result.history.redo_len),
+            (99, 1)
+        );
+        session.flush_document_recovery().await.unwrap();
+        let recovery = session.current_open_document(a).unwrap().working.encode();
+        drop(session);
+        let reopened = provider
+            .open_document_project(locator, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let a2 = reopened.open_document(a).await.unwrap();
+        assert_eq!(a2.working.encode(), recovery);
+        assert_eq!(
+            reopened.document_history(a2.baseline).unwrap(),
+            ProjectHistoryState::default()
+        );
+        assert_eq!(
+            reopened
+                .open_saved_document(a)
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            b"after"
+        );
+        assert!(
+            reopened
+                .execute_document_command(one.baseline, ProjectCommand::Redo)
+                .await
+                .is_err()
+        );
+    });
+}
+
+#[path = "document_session_fault_tests.rs"]
+mod faults;

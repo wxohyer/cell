@@ -103,6 +103,20 @@ pub struct ProjectLifecycleCommands<'a> {
     scope: ScopePath,
 }
 impl<'a> ProjectLifecycleCommands<'a> {
+    pub async fn create_empty_document_project(
+        &self,
+        request: ProjectCreateRequest,
+    ) -> Result<crate::ProjectDocumentProjectHandle, ProjectStoreError> {
+        self.create_document_project(
+            request,
+            crate::ProjectDocumentInitialState {
+                main: None,
+                assets: Vec::new(),
+            },
+        )
+        .await
+    }
+
     /// Create an independently versioned document project under the same
     /// trusted lifecycle capability used for ordinary project creation.
     pub async fn create_document_project(

@@ -8,6 +8,7 @@ use super::{DocumentStorageReadBudget, DocumentStorageReader, Result, damaged};
 use crate::ProjectCommandId;
 use cell_storage::AsyncStorage;
 use db::{BlobId, DocumentStorageRecordRef, ProjectId};
+use std::collections::BTreeSet;
 
 const CHECKPOINT: u8 = 3;
 const WAL_FRAME: u8 = 4;
@@ -173,7 +174,7 @@ pub(crate) async fn verify_committed_tail<S: AsyncStorage + ?Sized>(
     reader: &DocumentStorageReader<'_, S>,
     head: &DocumentStorageHead,
     budget: &mut DocumentStorageReadBudget,
-) -> Result<()> {
+) -> Result<BTreeSet<ProjectCommandId>> {
     if reader.project != head.project
         || !matches!(head.sequence.checked_sub(head.checkpoint_through), Some(n) if n <= MAX_TAIL_FRAMES)
     {
@@ -183,12 +184,14 @@ pub(crate) async fn verify_committed_tail<S: AsyncStorage + ?Sized>(
     let mut expected = BlobId::for_bytes(&Checkpoint::selected(head).encode(project)?);
     let mut current = head.wal_tail.unwrap_or(head.checkpoint);
     let mut sequence = head.sequence;
+    let mut commands = BTreeSet::new();
     while sequence > head.checkpoint_through {
         let bytes = reader
             .read_record(current, RECOVERY_PAGE_LIMIT, budget)
             .await?;
         let frame = WalFrame::decode(project, &bytes)?;
-        if frame.sequence != sequence || frame.after != expected {
+        if frame.sequence != sequence || frame.after != expected || !commands.insert(frame.command)
+        {
             return Err(damaged("disconnected document WAL"));
         }
         current = frame.previous;
@@ -205,7 +208,7 @@ pub(crate) async fn verify_committed_tail<S: AsyncStorage + ?Sized>(
     if checkpoint.sequence != sequence {
         return Err(damaged("document checkpoint sequence"));
     }
-    Ok(())
+    Ok(commands)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

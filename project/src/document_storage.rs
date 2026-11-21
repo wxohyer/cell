@@ -10,6 +10,9 @@ use crate::{ProjectCommandError, ProjectErrorCode};
 
 #[path = "document_storage_control.rs"]
 pub(crate) mod control;
+#[path = "document_storage_directory.rs"]
+mod directory;
+pub(crate) use directory::DIRECTORY_MAX_ASSETS;
 #[path = "document_storage_pages.rs"]
 pub(crate) mod pages;
 #[path = "document_storage_recovery.rs"]
@@ -115,73 +118,6 @@ impl<'a, S: AsyncStorage + ?Sized> DocumentStorageReader<'a, S> {
             .locate(source, asset, budget, None)
             .await?
             .map(|(entries, index)| entries[index]))
-    }
-
-    /// Prove that replacing the selected Saved row yields the authoritative
-    /// author directory. Each other leaf row and unopened subtree retains
-    /// exactly the same immutable address. This reads two index paths.
-    pub(crate) async fn author_change_isolated(
-        &self,
-        author: DocumentStorageRecordRef,
-        saved: DocumentStorageRecordRef,
-        selected: DocumentDirectoryEntry,
-        budget: &mut DocumentStorageReadBudget,
-    ) -> Result<bool> {
-        let mut author_path = Vec::new();
-        let mut saved_path = Vec::new();
-        let Some((author_rows, author_index)) = self
-            .locate(
-                DocumentDirectorySource::Author(author),
-                selected.asset,
-                budget,
-                Some(&mut author_path),
-            )
-            .await?
-        else {
-            return Ok(false);
-        };
-        let Some((saved_rows, saved_index)) = self
-            .locate(
-                DocumentDirectorySource::Saved(saved),
-                selected.asset,
-                budget,
-                Some(&mut saved_path),
-            )
-            .await?
-        else {
-            return Ok(false);
-        };
-        let author_matches = author_rows[author_index] == selected
-            && selected.saved_revision.is_some()
-            && selected.author_revision > saved_rows[saved_index].author_revision;
-        let only_selected_differs = author_index == saved_index
-            && author_rows.len() == saved_rows.len()
-            && author_rows
-                .iter()
-                .zip(&saved_rows)
-                .enumerate()
-                .all(|(index, (author, saved))| index == author_index || author == saved);
-        let unchanged_siblings = author_path.len() == saved_path.len()
-            && author_path.iter().zip(&saved_path).all(
-                |(
-                    (author_height, author_children, author_index),
-                    (saved_height, saved_children, saved_index),
-                )| {
-                    author_height == saved_height
-                        && author_index == saved_index
-                        && author_children.len() == saved_children.len()
-                        && author_children.iter().zip(saved_children).enumerate().all(
-                            |(index, (author, saved))| {
-                                if index == *author_index {
-                                    (author.first, author.last) == (saved.first, saved.last)
-                                } else {
-                                    author == saved
-                                }
-                            },
-                        )
-                },
-            );
-        Ok(author_matches && only_selected_differs && unchanged_siblings)
     }
 
     /// Prepare an immutable replacement path. The session must still authorize the change

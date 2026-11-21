@@ -24,7 +24,7 @@ use cell_storage::{AsyncStorage, OperationContext, StorageScheme, VirtualPath};
 use db::{AssetKind, BlobId, DocumentStorageBootstrap, DocumentStorageRecordRef as Record};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{
         Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
@@ -34,6 +34,9 @@ use std::{
 #[path = "document_session_pages.rs"]
 mod pages;
 use pages::*;
+
+#[path = "document_project_commands.rs"]
+mod project_commands;
 
 const OPEN_BYTES: u64 = 48 << 20;
 const OPEN_RANGES: u32 = 2048;
@@ -60,8 +63,11 @@ pub(super) struct Session<S> {
 struct State {
     author: DocumentStorageHead,
     durable: DocumentStorageHead,
+    author_manifest: Arc<ProjectManifest>,
+    saved_manifest: Arc<ProjectManifest>,
     durable_image: BlobId,
-    opened: Option<Arc<Opened>>,
+    opened: BTreeMap<AssetId, DocumentViews>,
+    next_view: u64,
     saved_preview: Option<Arc<Opened>>,
     pending: Option<Arc<Publication>>,
     settled_commands: BTreeSet<ProjectCommandId>,
@@ -73,15 +79,111 @@ struct Opened {
     source: DocumentDirectoryEntry,
     asset: AssetRecord,
     adapter: Arc<dyn ProjectDomainAdapter>,
-    locations: Vec<GroupLocation>,
-    pages: ProjectDocumentPages,
+    body: Arc<PageBody>,
     working: Arc<dyn ProjectDomainWorkingState>,
     dependencies: Vec<AuthorizationRequirement>,
     dirty: bool,
 }
 
+struct DocumentViews {
+    opened: Arc<Opened>,
+    views: BTreeSet<u64>,
+    default_view: Option<u64>,
+    history: DocumentHistory,
+}
+
+const HISTORY_STEPS: usize = 100;
+const HISTORY_BYTES: usize = 128 << 20;
+
+#[derive(Default)]
+struct DocumentHistory {
+    steps: VecDeque<Arc<HistoryStep>>,
+    cursor: usize,
+    retained: HistoryCharge,
+}
+
+struct HistoryStep {
+    before: Arc<PageBody>,
+    after: Arc<PageBody>,
+    forward: Box<[u8]>,
+    reverse: Box<[u8]>,
+    charge: HistoryCharge,
+}
+
+#[derive(Default, Clone, Copy)]
+struct HistoryCharge {
+    memory: usize,
+    pinned: usize,
+}
+impl HistoryCharge {
+    fn admits(self, more: Self) -> bool {
+        self.memory.saturating_add(more.memory) <= HISTORY_BYTES
+            && self.pinned.saturating_add(more.pinned) <= HISTORY_BYTES
+    }
+    fn release(&mut self, charge: Self) {
+        self.memory -= charge.memory;
+        self.pinned -= charge.pinned;
+    }
+}
+
+enum HistoryChange {
+    Push(Arc<HistoryStep>),
+    Undo,
+    Redo,
+}
+
+impl DocumentHistory {
+    fn state(&self) -> ProjectHistoryState {
+        ProjectHistoryState {
+            can_undo: self.cursor > 0,
+            can_redo: self.cursor < self.steps.len(),
+            undo_len: self.cursor,
+            redo_len: self.steps.len() - self.cursor,
+        }
+    }
+
+    fn select(&self, undo: bool) -> Result<Arc<HistoryStep>> {
+        let index = if undo {
+            self.cursor.checked_sub(1)
+        } else {
+            Some(self.cursor)
+        };
+        index
+            .and_then(|i| self.steps.get(i))
+            .cloned()
+            .ok_or_else(|| {
+                invalid(if undo {
+                    "document has no undo entry"
+                } else {
+                    "document has no redo entry"
+                })
+            })
+    }
+
+    fn apply(&mut self, change: HistoryChange) {
+        match change {
+            HistoryChange::Undo => self.cursor -= 1,
+            HistoryChange::Redo => self.cursor += 1,
+            HistoryChange::Push(step) => {
+                while self.steps.len() > self.cursor {
+                    self.retained.release(self.steps.pop_back().unwrap().charge);
+                }
+                while self.steps.len() == HISTORY_STEPS || !self.retained.admits(step.charge) {
+                    self.retained
+                        .release(self.steps.pop_front().unwrap().charge);
+                }
+                self.retained.memory += step.charge.memory;
+                self.retained.pinned += step.charge.pinned;
+                self.steps.push_back(step);
+                self.cursor = self.steps.len();
+            }
+        }
+    }
+}
+
 struct Publication {
     plan: DocumentPublication,
+    created: Option<Arc<Opened>>,
     saving: bool,
     command: ProjectCommandId,
 }
@@ -95,6 +197,7 @@ enum PreparedChange {
     Edit {
         publication: Arc<Publication>,
         opened: Arc<Opened>,
+        history: HistoryChange,
     },
     Save(Arc<Publication>),
     Noop,
@@ -139,6 +242,8 @@ pub(super) struct SelectedMount {
     head: DocumentStorageHead,
     image: BlobId,
     metadata: ProjectMetadata,
+    saved_manifest: Arc<ProjectManifest>,
+    settled_commands: BTreeSet<ProjectCommandId>,
     principal: PrincipalContext,
 }
 
@@ -157,7 +262,7 @@ pub(super) async fn select_mount<S: AsyncStorage>(
     let (head, image) = read_selected_head(storage, &context).await?;
     let reader = Reader::new(storage, head.project, &context);
     let mut read_budget = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
-    verify_committed_tail(&reader, &head, &mut read_budget).await?;
+    let settled_commands = verify_committed_tail(&reader, &head, &mut read_budget).await?;
     let bytes = reader
         .read_record(head.project_metadata, PAGE_LIMIT, &mut read_budget)
         .await?;
@@ -165,10 +270,70 @@ pub(super) async fn select_mount<S: AsyncStorage>(
     let principal = crate::host::local_principal(head.project, host);
     let scope = requirement(head.project, None, "project.view")?;
     authorize(&metadata.policies, &principal, &scope)?;
+    let saved_manifest = if head.project_metadata == head.saved_project_metadata {
+        Arc::new(metadata.manifest.clone())
+    } else {
+        let bytes = reader
+            .read_record(head.saved_project_metadata, PAGE_LIMIT, &mut read_budget)
+            .await?;
+        let saved = ProjectMetadata::decode(head.project, &bytes)?;
+        if saved.policies != metadata.policies {
+            return Err(damaged(
+                "document project authority differs between Author and Saved",
+            ));
+        }
+        Arc::new(saved.manifest)
+    };
+    for (manifest, source) in [
+        (
+            &metadata.manifest,
+            if head.author_directory == head.saved_directory {
+                DocumentDirectorySource::Saved(head.saved_directory)
+            } else {
+                DocumentDirectorySource::Author(head.author_directory)
+            },
+        ),
+        (
+            saved_manifest.as_ref(),
+            DocumentDirectorySource::Saved(head.saved_directory),
+        ),
+    ]
+    .into_iter()
+    .take(
+        if head.author_directory == head.saved_directory
+            && head.project_metadata == head.saved_project_metadata
+        {
+            1
+        } else {
+            2
+        },
+    ) {
+        if manifest.entrypoints.is_empty() {
+            reader
+                .verify_directory_root(source, &mut read_budget)
+                .await?;
+        }
+        for asset in manifest
+            .entrypoints
+            .values()
+            .copied()
+            .collect::<BTreeSet<_>>()
+        {
+            if reader
+                .lookup(source, asset, &mut read_budget)
+                .await?
+                .is_none()
+            {
+                return Err(damaged("entrypoint is absent from its selected directory"));
+            }
+        }
+    }
     Ok(SelectedMount {
         head,
         image,
         metadata,
+        saved_manifest,
+        settled_commands,
         principal,
     })
 }
@@ -183,7 +348,9 @@ pub(super) async fn open_session<S: AsyncStorage>(
     let SelectedMount {
         head,
         image,
-        metadata,
+        mut metadata,
+        saved_manifest,
+        settled_commands,
         principal,
     } = selected;
     if (mode == ProjectAccessMode::Writable) != writer.is_some() {
@@ -199,6 +366,16 @@ pub(super) async fn open_session<S: AsyncStorage>(
             "project HEAD changed during mount",
         ));
     }
+    let author_manifest = if head.project_metadata == head.saved_project_metadata {
+        Arc::clone(&saved_manifest)
+    } else {
+        Arc::new(metadata.manifest.clone())
+    };
+    metadata.manifest.entrypoints.retain(|_, asset| {
+        requirement(head.project, Some(*asset), "asset.view")
+            .and_then(|scope| authorize(&metadata.policies, &principal, &scope))
+            .is_ok()
+    });
     Ok(Session {
         publisher: ProjectPublisher::new(storage),
         writer,
@@ -210,11 +387,14 @@ pub(super) async fn open_session<S: AsyncStorage>(
         state: Mutex::new(State {
             author: head.clone(),
             durable: head,
+            author_manifest,
+            saved_manifest,
             durable_image: image,
-            opened: None,
+            opened: BTreeMap::new(),
+            next_view: 1,
             saved_preview: None,
             pending: None,
-            settled_commands: BTreeSet::new(),
+            settled_commands,
             publication_uncertain: false,
         }),
         publishing: AtomicBool::new(false),
@@ -491,54 +671,71 @@ impl<S: AsyncStorage> Session<S> {
         Ok(guard)
     }
 
-    fn baseline(
-        &self,
-        project_sequence: u64,
-        asset: AssetId,
-        document_revision: u64,
-        saved: bool,
-    ) -> ProjectDocumentBaseline {
-        ProjectDocumentBaseline {
-            project: self.project(),
-            asset,
-            session: self.session,
-            project_revision: ProjectRevision::new(project_sequence),
-            document_revision,
-            saved,
-        }
-    }
-
     fn check_baseline(&self, baseline: ProjectDocumentBaseline, state: &State) -> PortResult<()> {
-        let opened = if baseline.saved {
-            state.saved_preview.as_ref()
+        let valid = if baseline.saved {
+            baseline.project_revision.value() == state.durable.saved_through
+                && state.saved_preview.as_ref().is_some_and(|doc| {
+                    doc.asset.id == baseline.asset
+                        && doc.source.author_revision == baseline.document_revision
+                })
         } else {
-            state.opened.as_ref()
-        };
-        if baseline.project != self.project()
-            || baseline.session != self.session
-            || baseline.project_revision.value() != state.author.sequence
-            || opened.is_none_or(|opened| {
-                opened.asset.id != baseline.asset
-                    || opened.source.author_revision != baseline.document_revision
+            state.opened.get(&baseline.asset).is_some_and(|doc| {
+                doc.views.contains(&baseline.view)
+                    && doc.opened.source.author_revision == baseline.document_revision
             })
-        {
-            return Err(conflict("the document session or author revision changed"));
+        };
+        if baseline.project != self.project() || baseline.session != self.session || !valid {
+            return Err(conflict("the document view or author revision changed"));
         }
         Ok(())
     }
 
-    fn snapshot(&self, opened: &Opened, sequence: u64, saved: bool) -> ProjectDocumentSnapshot {
+    fn snapshot(&self, opened: &Opened, sequence: u64, view: u64) -> ProjectDocumentSnapshot {
         ProjectDocumentSnapshot {
             asset: opened.asset.clone(),
-            baseline: self.baseline(
-                sequence,
-                opened.asset.id,
-                opened.source.author_revision,
-                saved,
-            ),
+            baseline: ProjectDocumentBaseline {
+                project: self.project(),
+                asset: opened.asset.id,
+                session: self.session,
+                project_revision: ProjectRevision::new(sequence),
+                document_revision: opened.source.author_revision,
+                view,
+                saved: view == 0,
+            },
             working: Arc::clone(&opened.working),
             dirty: opened.dirty,
         }
+    }
+
+    fn attach_view(
+        &self,
+        state: &mut State,
+        opened: Arc<Opened>,
+        additional: bool,
+    ) -> PortResult<ProjectDocumentSnapshot> {
+        let views = state
+            .opened
+            .entry(opened.asset.id)
+            .or_insert_with(|| DocumentViews {
+                opened,
+                views: BTreeSet::new(),
+                default_view: None,
+                history: DocumentHistory::default(),
+            });
+        let view = if let Some(view) = views.default_view.filter(|_| !additional) {
+            view
+        } else {
+            let view = state.next_view;
+            state.next_view = view
+                .checked_add(1)
+                .ok_or_else(|| conflict("document view identity exhausted"))?;
+            views.views.insert(view);
+            if !additional {
+                views.default_view = Some(view);
+            }
+            view
+        };
+        Ok(self.snapshot(&views.opened, state.author.sequence, view))
     }
 
     async fn verify_image(&self, expected: BlobId, context: &OperationContext) -> PortResult<()> {
@@ -555,6 +752,7 @@ impl<S: AsyncStorage> Session<S> {
         &self,
         asset: AssetId,
         saved: bool,
+        additional: bool,
     ) -> PortResult<ProjectDocumentSnapshot> {
         self.authorize_project_view()?;
         self.check_asset(asset, "asset.view")?;
@@ -563,10 +761,16 @@ impl<S: AsyncStorage> Session<S> {
             let state = self.lock()?;
             let cached = state
                 .opened
-                .as_ref()
-                .filter(|doc| !saved && doc.asset.id == asset)
-                .cloned();
-            if cached.is_none() && state.pending.is_some() {
+                .get(&asset)
+                .filter(|_| !saved)
+                .map(|doc| Arc::clone(&doc.opened))
+                .or_else(|| {
+                    (!saved)
+                        .then(|| pending_created(&state, asset))
+                        .flatten()
+                        .cloned()
+                });
+            if !saved && cached.is_none() && state.pending.is_some() {
                 return Err(busy());
             }
             let preview = state
@@ -580,22 +784,25 @@ impl<S: AsyncStorage> Session<S> {
                                     == state.author.saved_project_metadata))
                 })
                 .cloned();
-            (state.author.clone(), state.durable_image, cached, preview)
+            let head = if saved { &state.durable } else { &state.author };
+            (head.clone(), state.durable_image, cached, preview)
         };
         if let Some(cached) = cached {
             for dependency in &cached.dependencies {
                 self.check(dependency)?;
             }
-            let state = self.lock()?;
+            let mut state = self.lock()?;
             if state.author != head
                 || !state
                     .opened
-                    .as_ref()
-                    .is_some_and(|opened| Arc::ptr_eq(opened, &cached))
+                    .get(&asset)
+                    .map(|doc| &doc.opened)
+                    .or_else(|| pending_created(&state, asset))
+                    .is_some_and(|doc| Arc::ptr_eq(doc, &cached))
             {
                 return Err(conflict("document changed during view authorization"));
             }
-            return Ok(self.snapshot(&cached, head.sequence, false));
+            return self.attach_view(&mut state, cached, additional);
         }
         self.verify_image(image, &context).await?;
         let opened = if let Some(preview) = preview {
@@ -615,18 +822,19 @@ impl<S: AsyncStorage> Session<S> {
             )
         };
         self.verify_image(image, &context).await?;
-        let snapshot = self.snapshot(&opened, head.sequence, saved);
         let mut state = self.lock()?;
-        if state.author != head || state.durable_image != image {
+        if (if saved { &state.durable } else { &state.author }) != &head
+            || state.durable_image != image
+        {
             return Err(conflict("document state changed during open"));
         }
         if saved {
+            let snapshot = self.snapshot(&opened, state.durable.saved_through, 0);
             state.saved_preview = Some(opened);
+            Ok(snapshot)
         } else {
-            state.opened = Some(opened);
-            state.saved_preview = None;
+            self.attach_view(&mut state, opened, additional)
         }
-        Ok(snapshot)
     }
 
     async fn read_document(
@@ -682,14 +890,17 @@ impl<S: AsyncStorage> Session<S> {
         domain_budget.resident(supplied)?;
         let working = adapter.open_document_pages(asset, &metadata.kind, &pages)?;
         let dependencies = self
-            .check_dependencies(reader, head, &working, limit)
+            .check_dependencies(reader, head, &working, saved, limit)
             .await?;
         Ok(Opened {
             source: entry,
             asset: metadata,
             adapter,
-            locations,
-            pages,
+            body: Arc::new(PageBody {
+                index: root.first_page,
+                locations,
+                pages,
+            }),
             working,
             dependencies,
             dirty: !saved && saved_entry.is_none_or(|saved| saved.root != entry.root),
@@ -703,18 +914,28 @@ impl<S: AsyncStorage> Session<S> {
         projection: Option<&crate::ProjectDomainProjection>,
     ) -> PortResult<crate::domain_query::DomainQueryResult> {
         self.authorize_document_view(baseline)?;
-        let opened = {
+        let (opened, baseline) = {
             let state = self.lock()?;
             self.check_baseline(baseline, &state)?;
             if baseline.saved {
-                return Err(conflict(
-                    "saved preview has no resident author query source",
-                ));
+                (
+                    Arc::clone(
+                        state
+                            .saved_preview
+                            .as_ref()
+                            .expect("validated Saved preview"),
+                    ),
+                    baseline,
+                )
+            } else {
+                (
+                    Arc::clone(&state.opened[&baseline.asset].opened),
+                    ProjectDocumentBaseline {
+                        project_revision: ProjectRevision::new(state.author.sequence),
+                        ..baseline
+                    },
+                )
             }
-            state
-                .opened
-                .clone()
-                .ok_or_else(|| conflict("query document has no resident author source"))?
         };
         let result = crate::domain_query::query_selected_document(
             opened.adapter.as_ref(),
@@ -736,18 +957,20 @@ impl<S: AsyncStorage> Session<S> {
         reader: &Reader<'_, S>,
         head: &DocumentStorageHead,
         working: &Arc<dyn ProjectDomainWorkingState>,
+        saved: bool,
         limit: &mut DocumentStorageReadBudget,
     ) -> Result<Vec<AuthorizationRequirement>> {
         let mut seen = BTreeSet::new();
         for reference in working.referenced_assets() {
             let scope = requirement(self.project(), Some(reference.asset), "asset.view")?;
             authorize(&self.metadata.policies, &self.principal, &scope)?;
+            let directory = if saved || reference.pinned_revision.is_some() {
+                DocumentDirectorySource::Saved(head.saved_directory)
+            } else {
+                DocumentDirectorySource::Author(head.author_directory)
+            };
             let entry = reader
-                .lookup(
-                    DocumentDirectorySource::Saved(head.saved_directory),
-                    reference.asset,
-                    limit,
-                )
+                .lookup(directory, reference.asset, limit)
                 .await?
                 .ok_or_else(|| {
                     ProjectCommandError::new(
@@ -785,7 +1008,7 @@ impl<S: AsyncStorage> Session<S> {
         command: ProjectCommand,
     ) -> PortResult<ProjectDocumentPreparedCommand> {
         self.authorize_document_edit(baseline)?;
-        let (opened, head, image) = {
+        let (opened, head, image, replay) = {
             let state = self.lock()?;
             self.check_baseline(baseline, &state)?;
             if state.pending.is_some() {
@@ -794,9 +1017,20 @@ impl<S: AsyncStorage> Session<S> {
             check_command(&state, command_id)?;
             let opened = state
                 .opened
-                .clone()
+                .get(&baseline.asset)
+                .map(|doc| Arc::clone(&doc.opened))
                 .ok_or_else(|| conflict("open the document before preparation"))?;
-            (opened, state.author.clone(), state.durable_image)
+            let replay = if matches!(command, ProjectCommand::Undo | ProjectCommand::Redo) {
+                Some(
+                    state.opened[&baseline.asset]
+                        .history
+                        .select(matches!(command, ProjectCommand::Undo))
+                        .map_err(|error| port("prepare document history", error))?,
+                )
+            } else {
+                None
+            };
+            (opened, state.author.clone(), state.durable_image, replay)
         };
         let context = OperationContext::default();
         self.verify_image(image, &context).await?;
@@ -816,6 +1050,7 @@ impl<S: AsyncStorage> Session<S> {
             self.check(&required)?;
             requirements.insert(required);
         }
+        let source_revision = ProjectRevision::new(head.sequence);
         let command = EditPreparation {
             context: &context,
             baseline,
@@ -825,20 +1060,23 @@ impl<S: AsyncStorage> Session<S> {
             head,
             image,
             opened,
+            replay,
         };
         let (change, changes) = self
-            .prepare_change(command)
+            .prepare_change(command, &mut requirements)
             .await
             .map_err(|error| port("prepare document command", error))?;
         Ok(ProjectDocumentPreparedCommand {
             preview: ProjectCommandPreview {
                 command_id,
-                expected_revision: baseline.project_revision,
-                affected_assets: if changes.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![baseline.asset]
-                },
+                expected_revision: source_revision,
+                affected_assets: changes
+                    .iter()
+                    .filter_map(|change| match change {
+                        ProjectChange::WorkingCopyChanged { asset, .. } => Some(*asset),
+                        _ => None,
+                    })
+                    .collect(),
                 changes,
                 semantic_mapping: Vec::new(),
                 imported_assets: Default::default(),
@@ -851,6 +1089,7 @@ impl<S: AsyncStorage> Session<S> {
     async fn prepare_change(
         &self,
         input: EditPreparation<'_>,
+        requirements: &mut BTreeSet<AuthorizationRequirement>,
     ) -> Result<(PreparedChange, Vec<ProjectChange>)> {
         let EditPreparation {
             context,
@@ -861,59 +1100,146 @@ impl<S: AsyncStorage> Session<S> {
             head,
             image,
             opened,
+            replay,
         } = input;
         let mut next = Checkpoint::selected(&head);
         let mut segment = DocumentSegment::new(self.project(), SystemIdGenerator.generate(), 0);
         let (edit, changes) = match command {
-            ProjectCommand::ApplySemanticAction { asset, request } => {
-                if request.dry_run {
-                    return Err(invalid("use command preparation for a document dry run"));
-                }
-                if request
-                    .expected_revision
-                    .is_some_and(|revision| revision != baseline.document_revision)
-                {
-                    return Err(ProjectCommandError::new(
-                        ProjectErrorCode::RevisionConflict,
-                        "semantic request revision differs from the document baseline",
-                    ));
-                }
-                crate::validate_domain_request(
-                    &opened.adapter.document_operation_schema()?,
-                    &request,
-                )?;
-                let change = opened.adapter.prepare_document_page_edit(
-                    asset,
-                    baseline.document_revision,
-                    &opened.working,
-                    &opened.pages,
-                    &request,
-                )?;
-                let Some((index, group)) = change.replacement else {
-                    if !Arc::ptr_eq(&opened.working, &change.candidate)
-                        || !change.result.diff.changes.is_empty()
-                        || !change.result.reverse_diff.changes.is_empty()
-                    {
-                        return Err(invalid("invalid paged no-op proof"));
+            ProjectCommand::ApplySemanticAction { .. }
+            | ProjectCommand::Undo
+            | ProjectCommand::Redo => {
+                let asset = baseline.asset;
+                let (body, working, diff, history) = match command {
+                    ProjectCommand::ApplySemanticAction { request, .. } => {
+                        if request.dry_run {
+                            return Err(invalid("use command preparation for a document dry run"));
+                        }
+                        if request
+                            .expected_revision
+                            .is_some_and(|revision| revision != baseline.document_revision)
+                        {
+                            return Err(ProjectCommandError::new(
+                                ProjectErrorCode::RevisionConflict,
+                                "semantic request revision differs from the document baseline",
+                            ));
+                        }
+                        crate::validate_domain_request(
+                            &opened.adapter.document_operation_schema()?,
+                            &request,
+                        )?;
+                        let domain_context = crate::ProjectDomainPrepareContext::new(
+                            self.project(),
+                            asset,
+                            command_id,
+                            crate::ProjectEditCursor {
+                                session: self.session,
+                                seq: head.sequence,
+                            },
+                        );
+                        let change = opened.adapter.prepare_document_page_changes(
+                            asset,
+                            baseline.document_revision,
+                            &opened.working,
+                            &opened.body.pages,
+                            &request,
+                            &domain_context,
+                        )?;
+                        if change.splices.is_empty() {
+                            if !Arc::ptr_eq(&opened.working, &change.candidate)
+                                || !change.result.diff.changes.is_empty()
+                                || !change.result.reverse_diff.changes.is_empty()
+                            {
+                                return Err(invalid("invalid paged no-op proof"));
+                            }
+                            return Ok((PreparedChange::Noop, Vec::new()));
+                        }
+                        if change.result.diff.changes.is_empty()
+                            || change.result.reverse_diff.changes.is_empty()
+                            || change.candidate.schema() != opened.working.schema()
+                        {
+                            return Err(invalid(
+                                "paged edit requires a compatible candidate and complete changes",
+                            ));
+                        }
+                        let (body, mut charge) = opened.body.splice(
+                            self.project(),
+                            asset,
+                            change.splices,
+                            &mut segment,
+                        )?;
+                        if body.index.digest == opened.body.index.digest {
+                            return Err(invalid(
+                                "semantic change leaves the document page index unchanged",
+                            ));
+                        }
+                        let body = Arc::new(body);
+                        let diff = change.result.diff;
+                        let forward = serde_json::to_vec(&diff)
+                            .map_err(|e| invalid(e.to_string()))?
+                            .into_boxed_slice();
+                        let reverse = serde_json::to_vec(&change.result.reverse_diff)
+                            .map_err(|e| invalid(e.to_string()))?
+                            .into_boxed_slice();
+                        charge.memory = charge
+                            .memory
+                            .saturating_add(forward.len())
+                            .saturating_add(reverse.len())
+                            .saturating_add(std::mem::size_of::<HistoryStep>());
+                        if !HistoryCharge::default().admits(charge) {
+                            return Err(budget(
+                                "document history entry exceeds retained byte budget",
+                            ));
+                        }
+                        let step = HistoryStep {
+                            before: Arc::clone(&opened.body),
+                            after: Arc::clone(&body),
+                            forward,
+                            reverse,
+                            charge,
+                        };
+                        (
+                            body,
+                            change.candidate,
+                            diff,
+                            HistoryChange::Push(Arc::new(step)),
+                        )
                     }
-                    return Ok((PreparedChange::Noop, Vec::new()));
+                    _ => {
+                        let step =
+                            replay.ok_or_else(|| invalid("missing document history entry"))?;
+                        let (expected, target, diff, history) =
+                            if matches!(command, ProjectCommand::Undo) {
+                                (
+                                    &step.after,
+                                    &step.before,
+                                    &step.reverse,
+                                    HistoryChange::Undo,
+                                )
+                            } else {
+                                (
+                                    &step.before,
+                                    &step.after,
+                                    &step.forward,
+                                    HistoryChange::Redo,
+                                )
+                            };
+                        if expected.index != opened.body.index {
+                            return Err(ProjectCommandError::new(
+                                ProjectErrorCode::RevisionConflict,
+                                "history source page changed",
+                            ));
+                        }
+                        let working = opened.adapter.open_document_pages(
+                            asset,
+                            &opened.asset.kind,
+                            &target.pages,
+                        )?;
+                        let diff =
+                            serde_json::from_slice(diff).map_err(|e| invalid(e.to_string()))?;
+                        (Arc::clone(target), working, diff, history)
+                    }
                 };
-                if change.result.diff.changes.is_empty()
-                    || change.result.reverse_diff.changes.is_empty()
-                    || change.candidate.schema() != opened.working.schema()
-                    || change.candidate.referenced_assets() != opened.working.referenced_assets()
-                {
-                    return Err(unsupported(
-                        "paged edit must preserve the dependency set and produce complete changes",
-                    ));
-                }
-                let mut locations = opened.locations.clone();
-                let selected = locations
-                    .get_mut(index)
-                    .filter(|source| source.same_keys(&group))
-                    .ok_or_else(|| invalid("paged replacement changes the group key"))?;
-                *selected = GroupLocation::append(&group, &mut segment)?;
-                let first_page = append_index(self.project(), asset, &locations, &mut segment)?;
+                let first_page = body.index;
                 let author_revision = baseline
                     .document_revision
                     .checked_add(1)
@@ -944,73 +1270,58 @@ impl<S: AsyncStorage> Session<S> {
                         &mut budget,
                     )
                     .await?;
-                let mut groups = opened.pages.groups.clone();
-                groups[index] = group;
+                let dependencies = if working.referenced_assets()
+                    == opened.working.referenced_assets()
+                {
+                    opened.dependencies.clone()
+                } else {
+                    if working
+                        .referenced_assets()
+                        .iter()
+                        .any(|reference| reference.pinned_revision.is_some())
+                    {
+                        return Err(unsupported(
+                            "editing retained exact dependency revisions requires a version index",
+                        ));
+                    }
+                    self.check_dependencies(&reader, &head, &working, false, &mut budget)
+                        .await?
+                };
+                requirements.extend(dependencies.iter().cloned());
                 let projected = Arc::new(Opened {
                     source,
                     asset: opened.asset.clone(),
                     adapter: Arc::clone(&opened.adapter),
-                    locations,
-                    pages: ProjectDocumentPages { groups },
-                    working: change.candidate,
-                    dependencies: opened.dependencies.clone(),
+                    body,
+                    working,
+                    dependencies,
                     dirty: true,
                 });
                 let changes = vec![
                     ProjectChange::Semantic {
                         asset,
-                        diff: change.result.diff,
+                        diff,
                         before_author_revision: Some(baseline.document_revision),
                         after_author_revision: Some(author_revision),
                     },
                     ProjectChange::WorkingCopyChanged { asset, dirty: true },
                 ];
-                (Some(projected), changes)
+                (Some((projected, history)), changes)
             }
             ProjectCommand::SaveAll => {
-                if head.author_directory == head.saved_directory
-                    && head.project_metadata == head.saved_project_metadata
-                {
-                    return Ok((PreparedChange::Noop, Vec::new()));
-                }
-                let reader = Reader::new(self.publisher.storage(), self.project(), context);
-                let mut budget = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
-                if !opened.dirty
-                    || head.project_metadata != head.saved_project_metadata
-                    || !reader
-                        .author_change_isolated(
-                            head.author_directory,
-                            head.saved_directory,
-                            opened.source,
-                            &mut budget,
-                        )
-                        .await?
-                {
-                    return Err(unsupported(
-                        "save requires all unsaved changes to belong to the selected document",
+                if baseline.project_revision.value() != head.sequence {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::RevisionConflict,
+                        "SaveAll requires the current project baseline",
                     ));
                 }
-                next.saved = next.author;
-                next.saved_metadata = next.metadata;
-                next.saved_through = next
-                    .sequence
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("document sequence exhausted"))?;
-                let changes = vec![
-                    ProjectChange::ResourceSavedSelectionChanged {
-                        before: head.saved_directory.digest,
-                        after: next.saved.digest,
-                    },
-                    ProjectChange::AssetRevisionChanged {
-                        asset: baseline.asset,
-                        before: opened.asset.current_revision,
-                        after: opened.source.saved_revision,
-                    },
-                    ProjectChange::WorkingCopyChanged {
-                        asset: baseline.asset,
-                        dirty: false,
-                    },
-                ];
+                let reader = Reader::new(self.publisher.storage(), self.project(), context);
+                let changes = self
+                    .prepare_project_save(&reader, &head, &mut next, requirements)
+                    .await?;
+                if changes.is_empty() {
+                    return Ok((PreparedChange::Noop, changes));
+                }
                 (None, changes)
             }
             _ => return Err(unsupported("operation has no document-addressed producer")),
@@ -1024,11 +1335,13 @@ impl<S: AsyncStorage> Session<S> {
             plan,
             command: command_id,
             saving: edit.is_none(),
+            created: None,
         });
         let prepared = match edit {
-            Some(opened) => PreparedChange::Edit {
+            Some((opened, history)) => PreparedChange::Edit {
                 publication,
                 opened,
+                history,
             },
             None => PreparedChange::Save(publication),
         };
@@ -1051,46 +1364,56 @@ impl<S: AsyncStorage> Session<S> {
         let image = self.lock()?.durable_image;
         self.verify_image(image, &OperationContext::default())
             .await?;
-        let (save, result_baseline) = {
+        let (save, result_baseline, history) = {
             let mut state = self.lock()?;
             self.check_baseline(baseline, &state)?;
             check_command(&state, preview.command_id)?;
-            let result = match change {
-                PreparedChange::Noop if state.pending.is_none() => (false, baseline),
+            if state.author.sequence != preview.expected_revision.value() {
+                return Err(conflict(
+                    "project directory changed since command preparation",
+                ));
+            }
+            let mut result_baseline = ProjectDocumentBaseline {
+                project_revision: preview.expected_revision,
+                ..baseline
+            };
+            let save = match change {
+                PreparedChange::Noop if state.pending.is_none() => false,
                 PreparedChange::Edit {
                     publication,
                     opened,
+                    history,
                 } if state.pending.is_none() => {
                     state.author = publication.plan.target().clone();
-                    let accepted = self.baseline(
-                        state.author.sequence,
-                        baseline.asset,
-                        opened.source.author_revision,
-                        false,
-                    );
-                    state.opened = Some(opened);
+                    result_baseline.project_revision = ProjectRevision::new(state.author.sequence);
+                    result_baseline.document_revision = opened.source.author_revision;
+                    let doc = state
+                        .opened
+                        .get_mut(&baseline.asset)
+                        .expect("validated view");
+                    doc.history.apply(history);
+                    doc.opened = opened;
                     state.pending = Some(publication);
-                    (false, accepted)
+                    false
                 }
                 PreparedChange::Save(publication) if state.pending.is_none() => {
-                    let committed = self.baseline(
-                        publication.plan.target().sequence,
-                        baseline.asset,
-                        baseline.document_revision,
-                        false,
-                    );
+                    result_baseline.project_revision =
+                        ProjectRevision::new(publication.plan.target().sequence);
                     state.pending = Some(publication);
-                    (true, committed)
+                    true
                 }
                 _ => return Err(busy()),
             };
             state.settled_commands.insert(preview.command_id);
-            result
+            (
+                save,
+                result_baseline,
+                state.opened[&baseline.asset].history.state(),
+            )
         };
         if save {
             self.flush().await?;
         }
-        let history = ProjectHistoryState::default();
         let status = if save {
             crate::ProjectCommandStatus::Applied
         } else if preview.changes.is_empty() {
@@ -1105,7 +1428,7 @@ impl<S: AsyncStorage> Session<S> {
                 status,
                 revision: result_baseline.project_revision,
                 diff: ProjectDiff {
-                    from_revision: baseline.project_revision,
+                    from_revision: preview.expected_revision,
                     to_revision: result_baseline.project_revision,
                     changes: preview.changes,
                     history,
@@ -1151,10 +1474,11 @@ impl<S: AsyncStorage> Session<S> {
         state.durable_image = image;
         if pending.saving {
             state.author = state.durable.clone();
+            state.saved_manifest = Arc::clone(&state.author_manifest);
             // HEAD selects the same immutable root; keep the accepted working
             // tree and its page bytes while updating its exact saved identity.
-            if let Some(opened) = state.opened.as_mut() {
-                let opened = Arc::make_mut(opened);
+            for doc in state.opened.values_mut().filter(|doc| doc.opened.dirty) {
+                let opened = Arc::make_mut(&mut doc.opened);
                 opened.asset.current_revision = opened.source.saved_revision;
                 opened.dirty = false;
             }
@@ -1175,6 +1499,7 @@ struct EditPreparation<'a> {
     head: DocumentStorageHead,
     image: BlobId,
     opened: Arc<Opened>,
+    replay: Option<Arc<HistoryStep>>,
 }
 
 fn command_requirements(
@@ -1187,6 +1512,9 @@ fn command_requirements(
         requirement(project, Some(asset), "asset.view")?,
     ];
     match command {
+        ProjectCommand::Undo | ProjectCommand::Redo => {
+            requirements.push(requirement(project, Some(asset), "project.domain.edit")?);
+        }
         ProjectCommand::ApplySemanticAction { asset: target, .. } if *target == asset => {
             requirements.push(requirement(project, Some(asset), "project.domain.edit")?);
         }
@@ -1230,9 +1558,56 @@ fn check_command(state: &State, id: ProjectCommandId) -> PortResult<()> {
     Ok(())
 }
 
+fn pending_created(state: &State, asset: AssetId) -> Option<&Arc<Opened>> {
+    state
+        .pending
+        .as_ref()?
+        .created
+        .as_ref()
+        .filter(|doc| doc.asset.id == asset)
+}
+
 impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
+    fn edit_session_id(&self) -> ProjectEditSessionId {
+        self.session
+    }
+
     fn manifest(&self) -> &ProjectManifest {
         &self.metadata.manifest
+    }
+
+    fn project_manifest(&self, source: ProjectDocumentSource) -> PortResult<ProjectManifest> {
+        self.selected_manifest(source)
+    }
+
+    fn list_project_documents(
+        &self,
+        source: ProjectDocumentSource,
+        after: Option<AssetId>,
+        limit: usize,
+    ) -> ProjectSessionFuture<'_, ProjectDocumentList> {
+        Box::pin(self.list_documents(source, after, limit))
+    }
+
+    fn read_project_document_metadata(
+        &self,
+        source: ProjectDocumentSource,
+        asset: AssetId,
+    ) -> ProjectSessionFuture<'_, AssetRecord> {
+        Box::pin(self.read_document_metadata(source, asset))
+    }
+
+    fn authorize_document_creation(&self, kind: &AssetKind) -> PortResult<()> {
+        self.check_document_creation(kind)
+    }
+
+    fn execute_project_command(
+        &self,
+        expected_revision: ProjectRevision,
+        command_id: ProjectCommandId,
+        command: ProjectCommand,
+    ) -> ProjectSessionFuture<'_, crate::ProjectCommandResult> {
+        Box::pin(self.execute_project(expected_revision, command_id, command))
     }
 
     fn access_mode(&self) -> ProjectAccessMode {
@@ -1271,7 +1646,7 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
         let opened = if baseline.saved {
             state.saved_preview.as_ref()
         } else {
-            state.opened.as_ref()
+            state.opened.get(&baseline.asset).map(|doc| &doc.opened)
         };
         if let Some(opened) = opened {
             for dependency in &opened.dependencies {
@@ -1305,30 +1680,118 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
         })
     }
 
+    fn current_document_view(
+        &self,
+        baseline: ProjectDocumentBaseline,
+    ) -> PortResult<ProjectDocumentSnapshot> {
+        self.authorize_project_view()?;
+        self.check_asset(baseline.asset, "asset.view")?;
+        let state = self.lock()?;
+        let doc = state
+            .opened
+            .get(&baseline.asset)
+            .filter(|doc| {
+                baseline.project == self.project()
+                    && baseline.session == self.session
+                    && !baseline.saved
+                    && doc.views.contains(&baseline.view)
+            })
+            .ok_or_else(|| conflict("document view closed or belongs to another session"))?;
+        for dep in &doc.opened.dependencies {
+            self.check(dep)?;
+        }
+        Ok(self.snapshot(&doc.opened, state.author.sequence, baseline.view))
+    }
+
     fn current_open_document(&self, asset: AssetId) -> PortResult<ProjectDocumentSnapshot> {
         self.authorize_project_view()?;
         self.check_asset(asset, "asset.view")?;
         let state = self.lock()?;
-        let opened = state
+        let doc = state
             .opened
-            .as_ref()
-            .filter(|doc| doc.asset.id == asset)
+            .get(&asset)
             .ok_or_else(|| conflict("document has no resident author projection"))?;
-        for dependency in &opened.dependencies {
+        for dependency in &doc.opened.dependencies {
             self.check(dependency)?;
         }
-        Ok(self.snapshot(opened, state.author.sequence, false))
+        Ok(self.snapshot(
+            &doc.opened,
+            state.author.sequence,
+            doc.default_view
+                .unwrap_or_else(|| *doc.views.first().unwrap()),
+        ))
+    }
+
+    fn document_history(
+        &self,
+        baseline: ProjectDocumentBaseline,
+    ) -> PortResult<ProjectHistoryState> {
+        self.authorize_document_view(baseline)?;
+        let state = self.lock()?;
+        self.check_baseline(baseline, &state)?;
+        if baseline.saved {
+            return Err(conflict("Saved preview has no edit history"));
+        }
+        Ok(state.opened[&baseline.asset].history.state())
     }
 
     fn open_document(&self, asset: AssetId) -> ProjectSessionFuture<'_, ProjectDocumentSnapshot> {
-        Box::pin(self.open_selected(asset, false))
+        Box::pin(self.open_selected(asset, false, false))
+    }
+
+    fn open_document_view(
+        &self,
+        asset: AssetId,
+    ) -> ProjectSessionFuture<'_, ProjectDocumentSnapshot> {
+        Box::pin(self.open_selected(asset, false, true))
+    }
+
+    fn try_close_document_view(&self, baseline: ProjectDocumentBaseline) -> PortResult<()> {
+        let mut state = self.lock()?;
+        if baseline.project != self.project() || baseline.session != self.session || baseline.saved
+        {
+            return Err(conflict("foreign document view"));
+        }
+        let pending = state.pending.is_some();
+        let doc = state
+            .opened
+            .get_mut(&baseline.asset)
+            .filter(|doc| doc.views.contains(&baseline.view))
+            .ok_or_else(|| conflict("document view is already closed"))?;
+        if doc.views.len() > 1 {
+            doc.views.remove(&baseline.view);
+            if doc.default_view == Some(baseline.view) {
+                doc.default_view = None;
+            }
+        } else if pending {
+            return Err(busy());
+        } else {
+            state.opened.remove(&baseline.asset);
+        }
+        Ok(())
+    }
+
+    fn close_document_view(
+        &self,
+        baseline: ProjectDocumentBaseline,
+    ) -> ProjectSessionFuture<'_, ()> {
+        Box::pin(async move {
+            loop {
+                match self.try_close_document_view(baseline) {
+                    Err(e) if e.code() == ProjectSessionErrorCode::Busy => {
+                        self.flush().await?;
+                    }
+                    result => return result,
+                }
+            }
+        })
     }
 
     fn open_saved_document(
         &self,
         asset: AssetId,
     ) -> ProjectSessionFuture<'_, ProjectDocumentSnapshot> {
-        Box::pin(self.open_selected(asset, true))
+        Box::pin(self.open_selected(asset, true, false))
     }
 
     fn query_document(

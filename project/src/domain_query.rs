@@ -1235,6 +1235,7 @@ pub(crate) fn query_selected_document(
                 "selected-document-domain-page",
                 baseline.project(),
                 baseline.session(),
+                baseline.view_id(),
                 baseline.project_revision(),
                 request.asset,
                 baseline.document_revision(),

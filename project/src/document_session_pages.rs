@@ -8,7 +8,7 @@ const PROJECT_METADATA_ROLE: u8 = 6;
 const ASSET_METADATA_ROLE: u8 = 7;
 const GROUP_HEADER_BYTES: usize = 1 + 16 + 16 + 2;
 const REFERENCE_BYTES: usize = 76;
-const MAX_GROUPS: usize = 768;
+const MAX_GROUPS: usize = PROJECT_DOCUMENT_MAX_GROUPS;
 const DIRECTORY_FANOUT: usize = 64;
 
 #[derive(Clone)]
@@ -42,9 +42,144 @@ impl GroupLocation {
             chunks,
         })
     }
+}
 
-    pub(super) fn same_keys(&self, group: &ProjectDocumentPageGroup) -> bool {
-        (self.role, self.first, self.last) == (group.role, group.first, group.last)
+/// Domain bytes and their immutable storage index. A history entry shares
+/// these structures, and replay reuses the index without rewriting its chunks.
+pub(super) struct PageBody {
+    pub index: Record,
+    pub locations: Vec<GroupLocation>,
+    pub pages: ProjectDocumentPages,
+}
+
+impl PageBody {
+    pub fn splice(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        splices: Vec<ProjectDocumentPageSplice>,
+        segment: &mut DocumentSegment,
+    ) -> Result<(Self, HistoryCharge)> {
+        let mut groups = Vec::new();
+        let mut locations = Vec::new();
+        let mut cursor = 0;
+        let mut charge = HistoryCharge::default();
+        let payload_bytes = |group: &ProjectDocumentPageGroup| {
+            group.chunks.iter().fold(0usize, |bytes, chunk| {
+                bytes
+                    .saturating_add(chunk.capacity())
+                    .saturating_add(std::mem::size_of::<Vec<u8>>())
+            })
+        };
+        for splice in splices {
+            if splice
+                .insert
+                .windows(2)
+                .any(|pair| (pair[0].role, pair[0].last) >= (pair[1].role, pair[1].first))
+            {
+                return Err(invalid(
+                    "unordered or overlapping inserted document group ranges",
+                ));
+            }
+            let end = splice
+                .start
+                .checked_add(splice.remove)
+                .filter(|end| *end <= self.locations.len() && splice.start >= cursor)
+                .ok_or_else(|| invalid("overlapping or out-of-range document group splice"))?;
+            if splice.remove == 0 && splice.insert.is_empty() {
+                return Err(invalid("empty document group splice"));
+            }
+            if groups
+                .len()
+                .saturating_add(splice.start - cursor)
+                .saturating_add(splice.insert.len())
+                > MAX_GROUPS
+            {
+                return Err(budget("document group count exceeds index limit"));
+            }
+            for group in &self.pages.groups[splice.start..end] {
+                charge.memory = charge.memory.saturating_add(payload_bytes(group));
+            }
+            groups.extend_from_slice(&self.pages.groups[cursor..splice.start]);
+            locations.extend_from_slice(&self.locations[cursor..splice.start]);
+            let removed = &self.locations[splice.start..end];
+            for location in removed {
+                charge.pinned += location
+                    .chunks
+                    .iter()
+                    .map(|r| r.length as usize)
+                    .sum::<usize>();
+            }
+            for group in splice.insert {
+                charge.memory = charge.memory.saturating_add(payload_bytes(&group));
+                let key = (group.role, group.first, group.last);
+                let prior = removed
+                    .binary_search_by_key(&key, |loc| (loc.role, loc.first, loc.last))
+                    .ok()
+                    .map(|i| (&removed[i], &self.pages.groups[splice.start + i]));
+                let location = if let Some((old, payload)) = prior {
+                    if group.chunks.is_empty() || group.chunks.len() > u16::MAX as usize {
+                        return Err(invalid("invalid group chunk count"));
+                    }
+                    let mut chunks = Vec::with_capacity(group.chunks.len());
+                    for (i, bytes) in group.chunks.iter().enumerate() {
+                        if payload.chunks.get(i) == Some(bytes) {
+                            // This physical record is shared across both index versions.
+                            charge.pinned -= old.chunks[i].length as usize;
+                            chunks.push(old.chunks[i]);
+                        } else {
+                            chunks.push(segment.append_page(bytes)?);
+                        }
+                    }
+                    GroupLocation {
+                        role: group.role,
+                        first: group.first,
+                        last: group.last,
+                        chunks,
+                    }
+                } else {
+                    GroupLocation::append(&group, segment)?
+                };
+                charge.pinned += location
+                    .chunks
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, record)| {
+                        !prior.is_some_and(|(old, _)| old.chunks.get(*i) == Some(*record))
+                    })
+                    .map(|(_, r)| r.length as usize)
+                    .sum::<usize>();
+                groups.push(group);
+                locations.push(location);
+            }
+            cursor = end;
+        }
+        groups.extend_from_slice(&self.pages.groups[cursor..]);
+        locations.extend_from_slice(&self.locations[cursor..]);
+        let index = append_index(project, asset, &locations, segment)?;
+        let index_bytes = self.index.length as usize + index.length as usize;
+        charge.pinned += index_bytes;
+        let descriptor_bytes =
+            |locations: &Vec<GroupLocation>, groups: &Vec<ProjectDocumentPageGroup>| {
+                locations.capacity() * std::mem::size_of::<GroupLocation>()
+                    + groups.capacity() * std::mem::size_of::<ProjectDocumentPageGroup>()
+                    + locations
+                        .iter()
+                        .map(|location| location.chunks.capacity() * std::mem::size_of::<Record>())
+                        .sum::<usize>()
+            };
+        charge.memory = charge
+            .memory
+            .saturating_add(descriptor_bytes(&self.locations, &self.pages.groups))
+            .saturating_add(descriptor_bytes(&locations, &groups));
+        Ok((
+            Self {
+                index,
+                locations,
+                pages: ProjectDocumentPages { groups },
+            },
+            charge,
+        ))
     }
 }
 
@@ -287,4 +422,99 @@ fn decode_metadata<T: serde::de::DeserializeOwned>(
         return Err(damaged("asset metadata page binding"));
     }
     serde_json::from_slice(payload).map_err(|error| damaged(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn group(key: u8, chunks: &[&[u8]]) -> ProjectDocumentPageGroup {
+        ProjectDocumentPageGroup {
+            role: 7,
+            first: [key; 16],
+            last: [key; 16],
+            chunks: chunks
+                .iter()
+                .map(|chunk| chunk.to_vec())
+                .collect::<Vec<_>>()
+                .into(),
+        }
+    }
+
+    #[test]
+    fn sparse_splices_reuse_unchanged_records_and_reject_ambiguous_ranges() {
+        let project = SystemIdGenerator.generate();
+        let asset = SystemIdGenerator.generate();
+        let mut initial = DocumentSegment::new(project, SystemIdGenerator.generate(), 0);
+        let pages = ProjectDocumentPages {
+            groups: vec![
+                group(1, &[b"keep", b"before"]),
+                group(3, &[b"remove"]),
+                group(5, &[b"shared"]),
+            ],
+        };
+        let locations = pages
+            .groups
+            .iter()
+            .map(|group| GroupLocation::append(group, &mut initial))
+            .collect::<Result<Vec<_>>>()
+            .unwrap();
+        let index = append_index(project, asset, &locations, &mut initial).unwrap();
+        let body = PageBody {
+            index,
+            pages,
+            locations,
+        };
+        let after = ProjectDocumentPages {
+            groups: vec![
+                group(1, &[b"keep", b"after"]),
+                group(2, &[b"insert"]),
+                group(5, &[b"shared"]),
+            ],
+        };
+        let splices = ProjectDocumentPageSplice::between(&body.pages, after);
+        assert_eq!(splices.len(), 1);
+        assert_eq!(
+            (splices[0].start, splices[0].remove, splices[0].insert.len()),
+            (0, 2, 2)
+        );
+        let mut edit = DocumentSegment::new(project, SystemIdGenerator.generate(), 0);
+        let (result, charge) = body.splice(project, asset, splices, &mut edit).unwrap();
+        assert_eq!(result.locations[0].chunks[0], body.locations[0].chunks[0]);
+        assert_ne!(result.locations[0].chunks[1], body.locations[0].chunks[1]);
+        assert_eq!(result.locations[2].chunks, body.locations[2].chunks);
+        assert_eq!(
+            charge.pinned,
+            (body.index.length + result.index.length) as usize
+                + b"before".len()
+                + b"after".len()
+                + b"remove".len()
+                + b"insert".len()
+        );
+        let no_changes = ProjectDocumentPageSplice::between(&result.pages, result.pages.clone());
+        assert!(no_changes.is_empty());
+
+        let duplicated = ProjectDocumentPageSplice {
+            start: 0,
+            remove: 1,
+            insert: vec![group(1, &[b"keep"]), group(1, &[b"keep"])],
+        };
+        assert!(
+            body.splice(project, asset, vec![duplicated], &mut edit)
+                .is_err()
+        );
+        assert!(
+            body.splice(
+                project,
+                asset,
+                vec![ProjectDocumentPageSplice {
+                    start: 1,
+                    remove: usize::MAX,
+                    insert: vec![]
+                }],
+                &mut edit
+            )
+            .is_err()
+        );
+    }
 }

@@ -1,0 +1,475 @@
+use super::*;
+use crate::{ProjectEntryRef, ProjectRevision};
+
+fn create_asset(project: ProjectId, name: &str) -> ProjectCommand {
+    ProjectCommand::CreateAsset {
+        parent: ProjectEntryRef::Project { id: project },
+        name: name.into(),
+        kind: AssetKind::Document,
+    }
+}
+
+fn main_asset(asset: Option<AssetId>) -> ProjectCommand {
+    ProjectCommand::SetEntrypoint {
+        role: "main".into(),
+        asset,
+    }
+}
+
+#[test]
+fn empty_project_commands_recover_dirty_and_publish_exact_saved() {
+    pollster::block_on(async {
+        use ProjectDocumentSource::{Author, Saved};
+
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("Empty.cell");
+        let locator = ProjectLocator::DesktopPath(path.clone());
+        let provider =
+            DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("state"));
+        provider
+            .register_domain_adapters(vec![Arc::new(Adapter)])
+            .unwrap();
+        let request = ProjectCreateRequest {
+            locator: Some(locator.clone()),
+            name: "Empty".into(),
+        };
+        let lifecycle = ProjectLifecycleCommands::trusted_local(&provider);
+        let session = lifecycle
+            .create_empty_document_project(request.clone())
+            .await
+            .unwrap();
+        assert!(
+            matches!(lifecycle.create_empty_document_project(request).await,
+            Err(error) if error.code() == ProjectStoreErrorCode::AlreadyExists)
+        );
+        let project = session.manifest().project_id;
+        assert_eq!(session.state().unwrap().author, 0);
+        assert!(
+            session
+                .project_manifest(Author)
+                .unwrap()
+                .entrypoints
+                .is_empty()
+        );
+        assert!(
+            session
+                .project_manifest(Saved)
+                .unwrap()
+                .entrypoints
+                .is_empty()
+        );
+        assert!(
+            session
+                .list_project_documents(Author, None, 1)
+                .await
+                .unwrap()
+                .assets
+                .is_empty()
+        );
+        let create_id = SystemIdGenerator.generate();
+        let create = create_asset(project, "Main.test");
+        let accepted = session
+            .execute_project_command(ProjectRevision::new(0), create_id, create.clone())
+            .await
+            .unwrap();
+        assert_eq!(accepted.status, ProjectCommandStatus::AcceptedInSession);
+        assert_eq!(accepted.revision.value(), 1);
+        let [
+            ProjectChange::EntryCreated { entry },
+            ProjectChange::WorkingCopyChanged {
+                asset: dirty,
+                dirty: true,
+            },
+        ] = accepted.diff.changes.as_slice()
+        else {
+            panic!("create must return the standard EntryCreated diff");
+        };
+        let ProjectEntryRef::Asset { id: asset } = entry.key else {
+            panic!("new asset identity");
+        };
+        assert_eq!(asset, *dirty);
+        assert_eq!(
+            session
+                .list_project_documents(Author, None, 1)
+                .await
+                .unwrap()
+                .assets[0]
+                .id,
+            asset
+        );
+        assert!(
+            session
+                .list_project_documents(Saved, None, 1)
+                .await
+                .unwrap()
+                .assets
+                .is_empty()
+        );
+        let current = session.open_document(asset).await.unwrap();
+        assert!(current.dirty && current.asset.current_revision.is_none());
+        assert_eq!(current.working.encode(), b"initial");
+        assert_eq!(
+            session
+                .read_project_document_metadata(Author, asset)
+                .await
+                .unwrap(),
+            current.asset
+        );
+        assert!(matches!(
+            session.read_project_document_metadata(Saved, asset).await,
+            Err(error) if error.code() == ProjectSessionErrorCode::NotFound
+        ));
+        assert!(matches!(session.open_saved_document(asset).await,
+            Err(error) if error.code() == ProjectSessionErrorCode::NotFound));
+        assert_eq!(
+            session
+                .execute_project_command(ProjectRevision::new(0), create_id, create.clone())
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::RecoveryRequired
+        );
+        assert_eq!(session.flush_document_recovery().await.unwrap(), 1);
+        assert_eq!(
+            session
+                .execute_project_command(
+                    ProjectRevision::new(1),
+                    SystemIdGenerator.generate(),
+                    create.clone()
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::ExternalConflict
+        );
+        let entrypoint_id = SystemIdGenerator.generate();
+        let entrypoint = session
+            .execute_project_command(
+                ProjectRevision::new(1),
+                entrypoint_id,
+                main_asset(Some(asset)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(entrypoint.status, ProjectCommandStatus::AcceptedInSession);
+        assert_eq!(
+            session.project_manifest(Author).unwrap().entrypoints["main"],
+            asset
+        );
+        assert!(
+            session
+                .project_manifest(Saved)
+                .unwrap()
+                .entrypoints
+                .is_empty()
+        );
+        assert!(!session.state().unwrap().publication_uncertain);
+        assert_eq!(session.flush_document_recovery().await.unwrap(), 2);
+        drop(session);
+
+        let session = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let state = session.state().unwrap();
+        assert_eq!(
+            (state.author, state.recovery_synced, state.saved_through),
+            (2, 2, 0)
+        );
+        assert!(state.dirty);
+        assert_eq!(
+            session.project_manifest(Author).unwrap().entrypoints["main"],
+            asset
+        );
+        assert!(
+            session
+                .project_manifest(Saved)
+                .unwrap()
+                .entrypoints
+                .is_empty()
+        );
+        for (id, command) in [(create_id, create), (entrypoint_id, main_asset(None))] {
+            assert_eq!(
+                session
+                    .execute_project_command(ProjectRevision::new(2), id, command)
+                    .await
+                    .unwrap_err()
+                    .code(),
+                ProjectSessionErrorCode::ResultDetailsExpired
+            );
+        }
+
+        let saved = session
+            .execute_project_command(
+                ProjectRevision::new(2),
+                SystemIdGenerator.generate(),
+                ProjectCommand::SaveAll,
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved.status, ProjectCommandStatus::Applied);
+        assert!(
+            saved.diff.changes.iter().any(|change| matches!(
+                change,
+                ProjectChange::SettingsSavedSelectionChanged { .. }
+            ))
+        );
+        assert!(saved.diff.changes.iter().any(|change| matches!(change,
+            ProjectChange::AssetRevisionChanged { asset: id, before: None, after: Some(_) } if *id == asset)));
+        let exact_saved = session
+            .open_saved_document(asset)
+            .await
+            .unwrap()
+            .asset
+            .current_revision
+            .unwrap();
+        assert_eq!(
+            session.project_manifest(Saved).unwrap().entrypoints["main"],
+            asset
+        );
+
+        // Clearing the entrypoint is independently recoverable with the prior Saved intact.
+        let cleared = session
+            .execute_project_command(
+                saved.revision,
+                SystemIdGenerator.generate(),
+                main_asset(None),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            session.flush_document_recovery().await.unwrap(),
+            cleared.revision.value()
+        );
+        drop(session);
+
+        let session = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        assert!(
+            session
+                .project_manifest(Author)
+                .unwrap()
+                .entrypoints
+                .is_empty()
+        );
+        assert_eq!(
+            session.project_manifest(Saved).unwrap().entrypoints["main"],
+            asset
+        );
+        let metadata_only = session
+            .execute_project_command(
+                cleared.revision,
+                SystemIdGenerator.generate(),
+                ProjectCommand::SaveAll,
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            metadata_only.diff.changes.as_slice(),
+            [ProjectChange::SettingsSavedSelectionChanged { .. }]
+        ));
+        drop(session);
+
+        let session = provider
+            .open_document_project(locator, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        assert!(!session.state().unwrap().dirty);
+        assert!(
+            session
+                .project_manifest(Saved)
+                .unwrap()
+                .entrypoints
+                .is_empty()
+        );
+        let reopened = session.open_saved_document(asset).await.unwrap();
+        assert_eq!(reopened.asset.current_revision, Some(exact_saved));
+        assert_eq!(reopened.working.encode(), b"initial");
+        assert_eq!(
+            session
+                .execute_project_command(
+                    metadata_only.revision,
+                    SystemIdGenerator.generate(),
+                    main_asset(Some(asset)),
+                )
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::ReadOnly
+        );
+    });
+}
+
+#[test]
+fn project_command_authorization_filters_directory_and_rejects_writes() {
+    pollster::block_on(async {
+        use cell_permission::{Effect, PolicyRule, SubjectSelector};
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("Restricted.cell");
+        let layout = ProjectLayout::new(path.clone()).unwrap();
+        std::fs::create_dir_all(layout.root()).unwrap();
+        let mut manifest = ProjectManifest::new(SystemIdGenerator.generate(), "Restricted");
+        manifest.format = db::DOCUMENT_STORAGE_FORMAT.into();
+        manifest.format_version = db::DOCUMENT_STORAGE_VERSION;
+        let project = manifest.project_id;
+        let hidden = SystemIdGenerator.generate();
+        manifest.set_entrypoint("main", hidden);
+        let principal = crate::host::local_principal(project, "desktop");
+        let mut policies = PolicySet::new();
+        for capability in ["project.view", "project.resource.set_entrypoint"] {
+            policies
+                .insert(PolicyRule::new(
+                    SystemIdGenerator.generate(),
+                    SubjectSelector::Principal(principal.principal()),
+                    capability.parse().unwrap(),
+                    db::project_scope_for(project).unwrap(),
+                    Effect::Allow,
+                ))
+                .unwrap();
+        }
+        let adapter: Arc<dyn ProjectDomainAdapter> = Arc::new(Adapter);
+        let publisher = ProjectPublisher::new(mount(&path, ProjectAccessMode::Writable).unwrap());
+        runtime::initialize(
+            &publisher,
+            manifest,
+            ProjectDocumentInitialState {
+                main: Some(hidden),
+                assets: vec![AssetImport {
+                    id: hidden,
+                    kind: AssetKind::Document,
+                    path: AssetPath::new("Hidden.test").unwrap(),
+                    display_name: "Hidden".into(),
+                    tags: Default::default(),
+                    message: String::new(),
+                    bytes: b"restricted".to_vec(),
+                }],
+            },
+            &[Arc::clone(&adapter)],
+            policies,
+        )
+        .await
+        .unwrap();
+        drop(publisher);
+        let session = open(path, ProjectAccessMode::Writable, vec![adapter])
+            .await
+            .unwrap();
+        let visible = session
+            .list_project_documents(ProjectDocumentSource::Author, None, 1)
+            .await
+            .unwrap();
+        assert!(visible.assets.is_empty() && visible.next_after.is_none());
+        assert_eq!(
+            session
+                .read_project_document_metadata(ProjectDocumentSource::Author, hidden)
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::PermissionDenied
+        );
+        assert!(
+            session
+                .project_manifest(ProjectDocumentSource::Author)
+                .unwrap()
+                .entrypoints
+                .is_empty()
+        );
+        for command in [
+            create_asset(project, "Denied.test"),
+            main_asset(None),
+            ProjectCommand::SaveAll,
+        ] {
+            let error = session
+                .execute_project_command(
+                    ProjectRevision::new(0),
+                    SystemIdGenerator.generate(),
+                    command,
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(error.code(), ProjectSessionErrorCode::PermissionDenied);
+        }
+        assert_eq!(session.state().unwrap().author, 0);
+    });
+}
+
+#[test]
+fn unpublished_project_create_is_discarded_and_checkpoint_retires_original_request() {
+    pollster::block_on(async {
+        let tmp = tempfile::tempdir().unwrap();
+        let locator = ProjectLocator::DesktopPath(tmp.path().join("Checkpoint.cell"));
+        let provider = DesktopProjectStoreProvider::with_user_state_root(tmp.path().join("state"));
+        provider
+            .register_domain_adapters(vec![Arc::new(Adapter)])
+            .unwrap();
+        let first = ProjectLifecycleCommands::trusted_local(&provider)
+            .create_empty_document_project(ProjectCreateRequest {
+                locator: Some(locator.clone()),
+                name: "Checkpoint".into(),
+            })
+            .await
+            .unwrap();
+        let create = create_asset(first.manifest().project_id, "Main.test");
+        let command_id = SystemIdGenerator.generate();
+        let initial = ProjectRevision::INITIAL;
+        let original = first
+            .execute_project_command(initial, command_id, create.clone())
+            .await
+            .unwrap();
+        drop(first);
+        let session = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        assert_eq!(session.current_revision().unwrap(), initial);
+        let create = session
+            .execute_project_command(initial, command_id, create.clone())
+            .await
+            .unwrap();
+        assert_eq!(create.diff, original.diff);
+        let ProjectChange::EntryCreated { entry } = &create.diff.changes[0] else {
+            panic!("create diff");
+        };
+        let ProjectEntryRef::Asset { id: asset } = entry.key else {
+            panic!("asset identity");
+        };
+        session.flush_document_recovery().await.unwrap();
+        let mut revision = create.revision;
+        for step in 0..65 {
+            let receipt = session
+                .execute_project_command(
+                    revision,
+                    SystemIdGenerator.generate(),
+                    main_asset((step % 2 == 0).then_some(asset)),
+                )
+                .await
+                .unwrap();
+            revision = receipt.revision;
+            session.flush_document_recovery().await.unwrap();
+        }
+        drop(session);
+        let session = provider
+            .open_document_project(locator, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        assert_eq!(session.current_revision().unwrap(), revision);
+        let error = session
+            .execute_project_command(
+                initial,
+                command_id,
+                create_asset(session.manifest().project_id, "Main.test"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.code(), ProjectSessionErrorCode::ResultDetailsExpired);
+        assert!(error.provider_message().contains("checkpoint"));
+        let mut rows = session
+            .list_project_documents(ProjectDocumentSource::Author, None, 1)
+            .await
+            .unwrap()
+            .assets;
+        assert_eq!(rows.pop().unwrap().id, asset);
+        assert!(rows.is_empty());
+    });
+}

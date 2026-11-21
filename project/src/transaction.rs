@@ -1468,7 +1468,7 @@ fn entry_parent(project_id: db::ProjectId, path: &str) -> ProjectEntryRef {
     })
 }
 
-fn validate_name(name: &str) -> Result<(), ProjectCommandError> {
+pub(crate) fn validate_name(name: &str) -> Result<(), ProjectCommandError> {
     if name.is_empty()
         || name.trim() != name
         || name.len() > 255
@@ -1494,7 +1494,10 @@ pub(crate) fn validate_entrypoint_role(role: &str) -> Result<(), ProjectCommandE
     }
 }
 
-fn join_optional(parent: Option<&str>, leaf: &str) -> Result<AssetPath, ProjectCommandError> {
+pub(crate) fn join_optional(
+    parent: Option<&str>,
+    leaf: &str,
+) -> Result<AssetPath, ProjectCommandError> {
     let value = parent.map_or_else(|| leaf.to_owned(), |parent| format!("{parent}/{leaf}"));
     AssetPath::new(value).map_err(operation_error)
 }

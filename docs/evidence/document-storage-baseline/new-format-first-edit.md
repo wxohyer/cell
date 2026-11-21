@@ -80,3 +80,15 @@ RecoverySynced 后的进程终止。后续阶段对文档历史和发布中断�
 三轮从选择至 Accepted 均为 272 次桌面存储读取请求，共 981,749 字节。按物理范围归属为 Main.eui 正文与文档页索引 959,338 字节、元数据 22,411 字节、无关文档正文 0 字节、未归属 0 字节。每轮启动新进程，使用正常系统文件缓存。在相同端点，旧版 release 三轮中位 16.279 秒，新版中位 0.559 秒，旧值为新值的 29.1 倍。该区间桌面进程峰值 RSS 中位数从 327,488 KiB 降至 170,096 KiB。新版每轮 3 个 RSS 采样点，这个值仅描述采样观察到的峰值。
 
 本机原始证据目录为 `/Volumes/App/codex/cell-document-storage-stage2/` 下的 `FinalGate01`、`FinalGate02`、`FinalGate03` 和 `FinalPickerFixture`。每轮可核对 `summary.json`、`events.jsonl`、`rpc.jsonl` 及逐次读取的 `project-reads.jsonl`。第 1、3 轮的系统按钮响应超时，各自仅提交一次选择，随后正确现场首帧和副本租约均已证实该选择成功，时间按第一次按下开始。旧版同档环境与诊断口径见[旧版发布构建](README.md#补测的旧版发布构建)。
+
+## 最终交付版本
+
+项目级保存接通后重新冻结生产提交 `40bdb0101`。签名发布包的主可执行和配套 CLI 的 SHA-256 分别为 `9e2b9e1f6bc55eb1b90e5ec083c29dcf50c3d95ec821fc2dc1012c80ec0b778d` 和 `2c398b43f96ce4713e8d523a03cdc980633cfe5594ba86c63da08187b1846403`。使用同提交从空工程重建的 [Delivery 课件](course-compaction.md#项目级保存审阅接入后的修订)，仅在计时夹具副本内添加一份未打开的 UI 文档。确认 Main.eui 完整正文、文档修订和保存资产修订均与交付件一致。三次启动新桌面进程，经默认系统选择器打开独立副本，通过连接编辑器的正式 CLI 编辑标题并读回。
+
+| 轮次 | 选择至首帧 | 选择至首笔 Accepted | 选择至可靠同步 | Main.eui 所属字节 | 元数据字节 | 无关 / 未归属字节 | 桌面观测峰值 RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| DeliveryGate01 | 0.333 s | 0.640 s | 0.974 s | 961,818 | 22,411 | 0 / 0 | 172,384 KiB |
+| DeliveryGate02 | 0.229 s | 0.512 s | 0.893 s | 961,818 | 20,948 | 0 / 0 | 175,504 KiB |
+| DeliveryGate03 | 0.347 s | 0.623 s | 1.007 s | 961,818 | 20,845 | 0 / 0 | 171,424 KiB |
+
+首编中位数 0.623 秒，同档旧版中位数 16.279 秒，旧值为交付版本的 26.1 倍。选择至首编的桌面 RSS 采样峰值中位数为 172,384 KiB，旧版为 327,488 KiB。每轮分别有 4、3、3 个新版 RSS 样点，数值仅描述本机该区间的观测。逐次回执在本机 `/Volumes/App/codex/cell-document-storage-stage2/DeliveryGate01` 至 `DeliveryGate03`，完整夹具身份在同级 `DeliveryPickerFixture/fixture-receipt.json`。

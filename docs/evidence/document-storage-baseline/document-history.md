@@ -14,3 +14,9 @@
 原生定向结果为 9 项通过。真实进程退出用例从父测试启动单独标记为 ignored 的子进程入口。当前共享核心的 wasm32 编译通过。原始日志位于本机 `/Volumes/App/codex/cell-document-storage-stage2/core-target/stage3-new-process-faults.log` 和 `core-wasm-target/stage3-session-final.log`。在相同源码以较宽的名称筛选时，另有旧测试使用当前内存作者模式不支持的旧构造入口，整组结果为 41 项通过、34 项失败、1 项忽略。详见 `stage3-project-commands-native.log`。
 
 每个文档还分别限制历史条目的内存估算与逻辑页保留量。这两项预算均为 128 MiB，极大的修改会先触及字节预算。工程的实际分配量另用完整重建工程在整理前后测量。
+
+## 最终签名桌面验收
+
+在发布提交 `40bdb0101` 的独立工作台工程中，依次打开入口 UI A、第二份 UI B、场景和蓝图并修改作品。按每次切换前后的已提交 HEAD 及已验证区间核对，四个窗口读取目标正文及文档索引分别为 642、642、1,495、2,131 字节，所有窗口的无关正文及未知归属均为零。实际点击撤销后仅 A 发生改变，关闭 A 的最后一个标签后 B 接管。重新打开 A 可见已接受的修改，撤销和重做已禁用，B 的修改仍在。通过连接桌面进程的 CLI 发起项目保存，一次 Applied 将全部四份文档从项目修订 6 保存至 7。原始文件位于本机 `/Volumes/App/codex/cell-packed-rollout/document-tabs/workbench-final-reviewed-save-01/`。
+
+工作台退出后，用配套 CLI 以只读方式在修订 7 分别冷开四份 Saved 文档，确认两份 UI 标题、场景对象及蓝图新增节点，见上述目录的 `saved-reopen.jsonl`。无打开标签的独立项目也通过连接模式准备和应用保存，核对原命令 ID 及磁盘 Saved，并验证确认后旧回执详情到期。早期探针在读取已到期回执的退出状态时误判，修正量具后以同一生产程序和全新副本完整复跑成功。最终证据为同级 `connected-delivery-reviewed-save/rpc.jsonl`。Core 定向测试与桌面测试同时覆盖无标签、计划过时及冷读。当前资源浏览器对尚未重新打开的文档可能显示 Clean，项目状态和 SaveAll 能识别其已恢复的未保存修改。

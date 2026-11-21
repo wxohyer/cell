@@ -259,7 +259,7 @@ pub fn wait_operation(instance: &Instance, operation: &str, timeout_ms: u64) -> 
         )
     })
 }
-fn wait_operation_with_request(
+pub(super) fn wait_operation_with_request(
     operation: &str,
     timeout_ms: u64,
     read: impl FnMut() -> Reply,

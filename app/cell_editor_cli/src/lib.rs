@@ -498,6 +498,7 @@ pub(crate) fn execute_request(
         ));
     }
     let ack_only = matches!(request.as_request(), Request::OperationAck { .. });
+    let changes_project = matches!(request.as_request(), Request::Project { .. });
     let operation = match request.as_request() {
         Request::Operation { operation } | Request::OperationAck { operation } => {
             Some(operation.clone())
@@ -510,15 +511,9 @@ pub(crate) fn execute_request(
         // This is capability negotiation only. The supplied source baseline is
         // never read again or replaced by a client-side "latest" snapshot.
         let capability = transport
-            .request(
+            .checked_host_capabilities(
                 instance,
-                ReadRequest::try_from(
-                    if args.command.is_agent() || args.command == Command::AgentWorkflowRun {
-                        Request::AgentCapabilities
-                    } else {
-                        Request::Capabilities
-                    },
-                )?,
+                args.command.is_agent() || args.command == Command::AgentWorkflowRun,
             )
             .map_err(|error| retain_operation(error, error_operation))?;
         if capability
@@ -560,7 +555,7 @@ pub(crate) fn execute_request(
     if wait_only {
         *dispatched = true;
         return transport
-            .wait_operation(
+            .wait_operation_across_generations(
                 instance,
                 operation.as_deref().expect("operation wait"),
                 args.timeout_ms,
@@ -617,8 +612,12 @@ pub(crate) fn execute_request(
             "Host returned an invalid operation ID; no request was replayed",
         )
     })?;
-    transport
-        .wait_operation(instance, operation, args.timeout_ms)
+    let receipt = if changes_project {
+        transport.wait_operation_across_generations(instance, operation, args.timeout_ms)
+    } else {
+        transport.wait_operation(instance, operation, args.timeout_ms)
+    };
+    receipt
         .map_err(|error| error.with_operation(operation.into()))
         .and_then(|value| bind_operation(value, operation))
 }

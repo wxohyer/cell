@@ -35,7 +35,7 @@ pub use engine::{
     HostContext, OperationClass,
 };
 #[cfg(all(unix, not(target_arch = "wasm32")))]
-pub use native::{instances, request, select_session, sessions};
+pub use native::{NativeClient, instances, request, select_session, sessions};
 pub use protocol::{
     BridgeError, EditorMode, Envelope, HostKind, Instance, OperationState, PreviewAction, Reply,
     Request, ViewIntent,

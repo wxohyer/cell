@@ -71,9 +71,11 @@ fn main() -> std::process::ExitCode {
                             run_with_transport(args, &mut std::io::stdin().lock(), &mut local)
                         }
                     }
-                    None => {
-                        run_with_transport(args, &mut std::io::stdin().lock(), &mut NativeTransport)
-                    }
+                    None => run_with_transport(
+                        args,
+                        &mut std::io::stdin().lock(),
+                        &mut NativeTransport::default(),
+                    ),
                 }
             };
             (outcome, json_output, compact_output)

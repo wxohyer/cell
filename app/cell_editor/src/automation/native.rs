@@ -535,6 +535,13 @@ pub fn sessions() -> Result<Vec<Instance>, BridgeError> {
         .collect())
 }
 pub fn select_session(id: &str) -> Result<Instance, BridgeError> {
+    select_session_with_attach(id, |instance| request(instance, Request::Attach).map(drop))
+}
+
+fn select_session_with_attach(
+    id: &str,
+    attach: impl FnOnce(&Instance) -> Result<(), BridgeError>,
+) -> Result<Instance, BridgeError> {
     uuid::Uuid::parse_str(id).map_err(|_| {
         BridgeError::new(
             "invalid_request",
@@ -551,7 +558,7 @@ pub fn select_session(id: &str) -> Result<Instance, BridgeError> {
             )
         })?;
     // Registry/PID liveness alone cannot prove the listening host's startup.
-    request(&instance, Request::Attach).map_err(|error| {
+    attach(&instance).map_err(|error| {
         if error.code == "transport" {
             BridgeError::new(
                 "instance_changed",
@@ -563,6 +570,92 @@ pub fn select_session(id: &str) -> Result<Instance, BridgeError> {
     })?;
     Ok(instance)
 }
+
+/// Per-invocation connection to one verified startup. Every request still
+/// opens an authenticated socket and the Host checks the grant on delivery.
+#[derive(Default)]
+pub struct NativeClient {
+    attachment: Option<VerifiedAttachment>,
+}
+
+struct VerifiedAttachment {
+    instance: Instance,
+    grant: String,
+    checked_capabilities: Option<serde_json::Value>,
+}
+
+impl NativeClient {
+    pub fn select_session(&mut self, id: &str) -> Result<Instance, BridgeError> {
+        select_session_with_attach(id, |instance| self.attachment(instance).map(drop))
+    }
+
+    pub fn checked_capabilities(
+        &mut self,
+        instance: &Instance,
+    ) -> Result<Option<serde_json::Value>, BridgeError> {
+        Ok(self.attachment(instance)?.checked_capabilities.clone())
+    }
+
+    pub fn request(&mut self, instance: &Instance, request: Request) -> Reply {
+        if matches!(request, Request::Attach) {
+            return self::request(instance, request);
+        }
+        with_receipt_operation(request, |request| {
+            let grant = self.attachment(instance)?.grant.clone();
+            // A stale grant or unknown write outcome ends this request. The
+            // invocation never obtains a new grant to replay the request.
+            exchange(instance, Some(grant), request)
+        })
+    }
+
+    pub fn wait_operation(
+        &mut self,
+        instance: &Instance,
+        operation: &str,
+        timeout_ms: u64,
+    ) -> Reply {
+        super::mcp::wait_operation_with_request(operation, timeout_ms, || {
+            self.request(
+                instance,
+                Request::Operation {
+                    operation: operation.into(),
+                },
+            )
+        })
+    }
+
+    fn attachment(&mut self, instance: &Instance) -> Result<&VerifiedAttachment, BridgeError> {
+        if self.attachment.is_none() {
+            let reply = exchange(instance, None, Request::Attach)?;
+            validate_attached_instance(instance, &reply)?;
+            let grant = attach_grant(&reply)?;
+            let checked_capabilities = reply
+                .get("capabilities")
+                .filter(|value| value.is_object())
+                .map(|value| {
+                    serde_json::json!({
+                        "strict_author_context": value["strict_author_context"],
+                        "checked_request_method": value["checked_request_method"],
+                        "optional_checked_runtime": value["optional_checked_runtime"],
+                    })
+                });
+            self.attachment = Some(VerifiedAttachment {
+                instance: instance.clone(),
+                grant,
+                checked_capabilities,
+            });
+        }
+        let attached = self.attachment.as_ref().expect("attached");
+        if &attached.instance != instance {
+            return Err(BridgeError::new(
+                "instance_changed",
+                "client invocation is bound to another editor startup",
+            ));
+        }
+        Ok(attached)
+    }
+}
+
 fn exchange(instance: &Instance, grant: Option<String>, request: Request) -> Reply {
     instance.validate()?;
     verify_private_file(Path::new(&instance.socket), true)?;
@@ -626,20 +719,14 @@ fn validate_attached_instance(
     expected: &Instance,
     attached: &serde_json::Value,
 ) -> Result<(), BridgeError> {
-    let actual: Instance = serde_json::from_value(
-        attached.get("instance").cloned().unwrap_or_default(),
-    )
-    .map_err(|_| {
-        BridgeError::new(
-            "instance_changed",
-            "headless attach omitted its host binding",
-        )
-    })?;
+    let actual: Instance =
+        serde_json::from_value(attached.get("instance").cloned().unwrap_or_default())
+            .map_err(|_| BridgeError::new("instance_changed", "attach omitted its host binding"))?;
     actual.validate()?;
     if &actual != expected {
         return Err(BridgeError::new(
             "instance_changed",
-            "headless attach binding differs from selected startup",
+            "attach binding differs from selected startup",
         ));
     }
     Ok(())
@@ -648,6 +735,24 @@ fn request_with_exchange(
     request: Request,
     mut exchange: impl FnMut(Option<String>, Request) -> Reply,
 ) -> Reply {
+    with_receipt_operation(request, |request| {
+        if matches!(request, Request::Attach) {
+            return exchange(None, request);
+        }
+        let attached = exchange(None, Request::Attach)?;
+        exchange(Some(attach_grant(&attached)?), request)
+    })
+}
+
+fn attach_grant(attached: &serde_json::Value) -> Result<String, BridgeError> {
+    attached
+        .get("grant")
+        .and_then(|value| value.as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| BridgeError::new("transport", "attach did not return a grant"))
+}
+
+fn with_receipt_operation(request: Request, send: impl FnOnce(Request) -> Reply) -> Reply {
     // Receipt RPCs have a reader envelope of their own. Its ID must never replace
     // the already known operation whose result the caller is recovering.
     let receipt_operation = match &request {
@@ -656,19 +761,7 @@ fn request_with_exchange(
         }
         _ => None,
     };
-    let result = (|| {
-        if matches!(request, Request::Attach) {
-            return exchange(None, request);
-        }
-        let attached = exchange(None, Request::Attach)?;
-        let grant = attached
-            .get("grant")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| BridgeError::new("transport", "attach did not return a grant"))?
-            .to_owned();
-        exchange(Some(grant), request)
-    })();
-    result.map_err(|error| match receipt_operation {
+    send(request).map_err(|error| match receipt_operation {
         Some(operation) => error.with_operation(operation),
         None => error,
     })
@@ -676,6 +769,109 @@ fn request_with_exchange(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn invocation_attaches_once_and_preserves_original_receipt_on_revocation() {
+        let server = Server::start(Arc::new(|| {})).unwrap();
+        let instance = server.instance.clone();
+        let operation = uuid::Uuid::new_v4().to_string();
+        let expected_operation = operation.clone();
+        let client = thread::spawn(move || {
+            let mut client = NativeClient::default();
+            let capabilities = client.checked_capabilities(&instance).unwrap().unwrap();
+            assert_eq!(
+                capabilities,
+                json!({
+                    "strict_author_context":true,
+                    "checked_request_method":"checked",
+                    "optional_checked_runtime":["run.start"],
+                })
+            );
+            let context = AuthorContext {
+                host_startup: instance.instance.clone(),
+                session_generation: 1,
+                project: project(),
+                published_revision: cell_project::ProjectRevision::INITIAL,
+                author_cursor: None,
+            };
+            let reply = client
+                .request(
+                    &instance,
+                    Request::Checked {
+                        expected_context: context,
+                        request: Box::new(Request::SaveAll {
+                            expected_revision: cell_project::ProjectRevision::INITIAL,
+                        }),
+                    },
+                )
+                .unwrap();
+            assert_eq!(reply["operation"], expected_operation);
+
+            let error = client
+                .wait_operation(&instance, &expected_operation, 1000)
+                .unwrap_err();
+            assert_eq!(error.code, "authentication_required");
+            assert_eq!(
+                error.operation.as_deref(),
+                Some(expected_operation.as_str())
+            );
+
+            let mut foreign = instance.clone();
+            foreign.build = "foreign build".into();
+            assert_eq!(
+                client.request(&foreign, Request::State).unwrap_err().code,
+                "instance_changed",
+            );
+        });
+        let receive = || {
+            server
+                .incoming
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap()
+        };
+        let attached = receive();
+        assert!(matches!(attached.envelope.request, Request::Attach));
+        assert!(attached.envelope.grant.is_none());
+        attached
+            .response
+            .send(Ok(json!({
+                "instance":server.instance,
+                "grant":"original-grant",
+                "capabilities":{
+                    "strict_author_context":true,
+                    "checked_request_method":"checked",
+                    "optional_checked_runtime":["run.start"],
+                    "effective_authoring":{"commands":[]},
+                },
+            })))
+            .unwrap();
+        let submitted = receive();
+        assert_eq!(submitted.envelope.grant.as_deref(), Some("original-grant"));
+        assert!(matches!(
+            submitted.envelope.request,
+            Request::Checked { .. }
+        ));
+        let pending = json!({"operation":operation,"receipt":{"state":"pending"}});
+        submitted.response.send(Ok(pending.clone())).unwrap();
+        for reply in [
+            Ok(pending),
+            Err(BridgeError::new(
+                "authentication_required",
+                "rotation invalidated the original grant",
+            )),
+        ] {
+            let polled = receive();
+            assert_eq!(polled.envelope.grant.as_deref(), Some("original-grant"));
+            assert!(
+                matches!(polled.envelope.request, Request::Operation { operation: id } if id == operation)
+            );
+            polled.response.send(reply).unwrap();
+        }
+        client.join().unwrap();
+        assert!(server.incoming.try_recv().is_err());
+    }
+
     #[test]
     fn ingress_absolute_deadline_rejects_continuing_partial_progress_and_late_newline() {
         use std::cell::Cell;

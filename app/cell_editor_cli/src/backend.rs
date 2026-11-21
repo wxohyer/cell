@@ -4,7 +4,7 @@
 //! request facade with a narrower independent read-only policy. The private
 //! request field admits only reads and context-bound author requests, including
 //! requests decoded from the raw `request` command. Legacy writes cannot cross it.
-use cell_editor::automation::{self, BridgeError, Instance, Reply, Request};
+use cell_editor::automation::{self, BridgeError, Instance, NativeClient, Reply, Request};
 use cell_editor::{publication_delivery::NativeOutput, publication_service::PublicationProfile};
 
 #[derive(Clone, Debug)]
@@ -190,11 +190,36 @@ pub trait Transport {
         }
     }
     fn request(&mut self, instance: &Instance, request: ReadRequest) -> Reply;
+    /// The protocol declaration used before submitting an exact-context request.
+    fn checked_host_capabilities(&mut self, instance: &Instance, agent: bool) -> Reply {
+        self.request(instance, checked_capabilities_request(agent))
+    }
     fn wait_operation(&mut self, instance: &Instance, operation: &str, timeout_ms: u64) -> Reply;
+    /// A standalone receipt read can refer to an earlier project installation,
+    /// which deliberately rotates the Host's grant while the receipt settles.
+    fn wait_operation_across_generations(
+        &mut self,
+        instance: &Instance,
+        operation: &str,
+        timeout_ms: u64,
+    ) -> Reply {
+        self.wait_operation(instance, operation, timeout_ms)
+    }
 }
 
+fn checked_capabilities_request(agent: bool) -> CheckedRequest {
+    CheckedRequest(if agent {
+        Request::AgentCapabilities
+    } else {
+        Request::Capabilities
+    })
+}
+
+/// Construct one transport per CLI invocation.
 #[derive(Default)]
-pub struct NativeTransport;
+pub struct NativeTransport {
+    client: NativeClient,
+}
 
 impl Transport for NativeTransport {
     fn instances(&mut self) -> Result<Vec<Instance>, BridgeError> {
@@ -219,14 +244,37 @@ impl Transport for NativeTransport {
     }
 
     fn select_session(&mut self, selected: &str) -> Result<Instance, BridgeError> {
-        automation::select_session(selected)
+        self.client.select_session(selected)
     }
 
     fn request(&mut self, instance: &Instance, request: ReadRequest) -> Reply {
-        automation::request(instance, request.into_request())
+        self.client.request(instance, request.into_request())
+    }
+
+    fn checked_host_capabilities(&mut self, instance: &Instance, agent: bool) -> Reply {
+        match self.client.checked_capabilities(instance)? {
+            Some(capabilities)
+                if capabilities["strict_author_context"].is_boolean()
+                    && capabilities["checked_request_method"].is_string() =>
+            {
+                Ok(capabilities)
+            }
+            // Old Hosts can still supply this protocol declaration through the
+            // original explicit capability query on the verified connection.
+            _ => self.request(instance, checked_capabilities_request(agent)),
+        }
     }
 
     fn wait_operation(&mut self, instance: &Instance, operation: &str, timeout_ms: u64) -> Reply {
+        self.client.wait_operation(instance, operation, timeout_ms)
+    }
+
+    fn wait_operation_across_generations(
+        &mut self,
+        instance: &Instance,
+        operation: &str,
+        timeout_ms: u64,
+    ) -> Reply {
         automation::mcp::wait_operation(instance, operation, timeout_ms)
     }
 }

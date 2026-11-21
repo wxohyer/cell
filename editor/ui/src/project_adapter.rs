@@ -17,7 +17,7 @@ use crate::NodeId;
 use crate::property_effect::budget;
 
 #[path = "layout_adapter.rs"]
-mod layout_adapter;
+pub(crate) mod layout_adapter;
 #[path = "retained_open_proof.rs"]
 pub(crate) mod retained_open_proof;
 #[path = "retained_open_usage.rs"]

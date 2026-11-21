@@ -6,6 +6,8 @@ mod discovery;
 pub mod layout_delta;
 pub mod layout_document;
 pub mod owning_working;
+#[doc(hidden)]
+pub mod paged_author;
 pub mod plot_authoring;
 mod project_adapter;
 pub mod property_discovery;

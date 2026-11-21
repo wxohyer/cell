@@ -82,7 +82,7 @@ impl<'raw> FullyValidatedOpening<'raw> {
 /// Borrow the prepared author catalog for closed local validation. Only a
 /// complete registry can run opaque factories. Direct callers that have not
 /// prepared a catalog construct the product recipe once for this operation.
-fn with_document_registry<T>(
+pub(crate) fn with_document_registry<T>(
     document: &LayoutDocument,
     visit: impl FnOnce(&WidgetFactoryRegistry, bool) -> T,
 ) -> T {
@@ -106,7 +106,7 @@ fn with_document_registry<T>(
     })
 }
 
-fn validate_current_document(
+pub(crate) fn validate_current_document(
     document: &LayoutDocument,
     registry: &WidgetFactoryRegistry,
     budget: LayoutBudget,

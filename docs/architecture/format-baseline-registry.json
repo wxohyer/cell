@@ -9378,6 +9378,56 @@
       "families": [
         "cell.document-project.head"
       ]
+    },
+    {
+      "owner": "editor/ui/src/paged_author.rs",
+      "function": "encode_paged_author",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Freeze UI shell and optional behavior as separate typed, role-bound CUI2 groups under the UI image limit.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/paged_author.rs",
+      "function": "decode",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Decode a UI shell after checking all CUI2 chunk headers, owner, order and bounded extent.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/paged_author.rs",
+      "function": "decode_paged_author",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Decode the optional typed behavior attachment after chunk checks and validate the reassembled UI.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/paged_author/widgets.rs",
+      "function": "push_json",
+      "serde_call": "serde_json::to_vec",
+      "count": 1,
+      "review": "Length-prefix structured fields within the binary widget row, retaining their schema.",
+      "families": [
+        "cell.ui"
+      ]
+    },
+    {
+      "owner": "editor/ui/src/paged_author/widgets.rs",
+      "function": "read_json",
+      "serde_call": "serde_json::from_slice",
+      "count": 1,
+      "review": "Decode the length-bounded typed field in the widget record.",
+      "families": [
+        "cell.ui"
+      ]
     }
   ]
 }

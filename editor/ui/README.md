@@ -96,6 +96,18 @@ Plot 通过共享注册表进入 Palette 和 Inspector。默认范围、轴平�
 `ui.plot_curve_create`。删除 Plot 会在同一事务中退休其曲线。完整资源复制需要同时映射
 控件、系列与来源命名空间中的行为身份。
 
+## 按文档分页的作者正文
+
+`UiProjectAdapter::encode_paged_author` 将已校验的 UI 分成文档信息、按稳定控件 ID 排序的
+控件页和独立的行为附件。每页绑定 `AssetId` 和页角色，物理页上限为 64 KiB，长记录以有序
+续页表示。控件记录保存完整的子边顺序和原 Slot，资源实例与行为附件沿用现行领域结构。
+文档信息和单个控件页可独立读取，完整物化仍经原布局注册表和作者预算校验。
+
+`prepare_paged_property_change` 以已校验的 `UiOwningWorking` 为来源，沿用原属性命令与
+双向 Diff 规则，产出单控件名称、文本或可见性修改的候选和对应页替换。源根打开当前仍需要
+完整 UI 正文。ProjectSession 的授权、接受、发布及恢复接入按[文档存储设计](../../docs/architecture/document-scoped-project-storage.md)推进。
+当前 Provider 继续使用原作者入口。
+
 ## 资源组合与公开 Slot
 
 `ResourceInstance` 保存稳定 `UiInstanceId`、真实 UI AssetRef 与公开 Property 构造覆盖，

@@ -10,12 +10,13 @@ use crate::{
     ProjectCommandId, ProjectCommandPreview, ProjectCommandResult,
     ProjectDocumentCommandAcknowledgement, ProjectDocumentCommandOutcome,
     ProjectDocumentCommandTicket, ProjectDocumentResultConfirmation, ProjectDomainDeltaResult,
-    ProjectDomainWorkingState, ProjectEditSessionId, ProjectErrorCode, ProjectRevision,
-    ProjectSessionFuture, ProjectSessionPortError,
+    ProjectDomainWorkingState, ProjectEditSessionId, ProjectErrorCode, ProjectPreparedCommand,
+    ProjectRevision, ProjectSessionFuture, ProjectSessionPortError,
 };
 
 #[path = "document_session_runtime.rs"]
 mod runtime;
+pub(crate) use runtime::PreparedProjectDocumentCommand;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "document_session_native.rs"]
@@ -235,6 +236,18 @@ pub trait ProjectDocumentSessionPort {
         asset: AssetId,
     ) -> ProjectSessionFuture<'_, AssetRecord>;
     fn authorize_document_creation(&self, kind: &AssetKind) -> Result<(), ProjectSessionPortError>;
+    /// Review a project-scoped command at its author revision without opening a document.
+    fn prepare_project_command(
+        &self,
+        expected_revision: ProjectRevision,
+        command_id: ProjectCommandId,
+        command: ProjectCommand,
+    ) -> ProjectSessionFuture<'_, ProjectPreparedCommand>;
+    /// Consume a reviewed project-scoped plan on its original session.
+    fn apply_prepared_project_command(
+        &self,
+        plan: ProjectPreparedCommand,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult>;
     fn execute_project_command(
         &self,
         expected_revision: ProjectRevision,

@@ -84,10 +84,20 @@ fn empty_project_commands_recover_dirty_and_publish_exact_saved() {
             session.query_command_result(ticket.clone()).await.unwrap(),
             ProjectDocumentCommandOutcome::NotCommitted
         ));
-        let accepted = session
-            .execute_project_command(ProjectRevision::new(0), create_id, create.clone())
+        let plan = session
+            .prepare_project_command(ProjectRevision::INITIAL, create_id, create.clone())
             .await
             .unwrap();
+        assert_eq!(plan.preview().command_id, create_id);
+        assert_eq!(plan.preview().expected_revision, ProjectRevision::INITIAL);
+        assert_eq!(plan.document_project_result_ticket(), Some(ticket.clone()));
+        assert_eq!(
+            session.current_revision().unwrap(),
+            ProjectRevision::INITIAL
+        );
+        let reviewed = plan.preview().clone();
+        let accepted = session.apply_prepared_project_command(plan).await.unwrap();
+        assert_eq!(accepted.diff.changes, reviewed.changes);
         assert_eq!(accepted.status, ProjectCommandStatus::AcceptedInSession);
         assert_eq!(accepted.revision.value(), 1);
         assert!(matches!(
@@ -108,6 +118,7 @@ fn empty_project_commands_recover_dirty_and_publish_exact_saved() {
             panic!("new asset identity");
         };
         assert_eq!(asset, *dirty);
+        assert_eq!(reviewed.affected_assets, vec![asset]);
         assert_eq!(
             session
                 .list_project_documents(Author, None, 1)
@@ -163,14 +174,25 @@ fn empty_project_commands_recover_dirty_and_publish_exact_saved() {
             ProjectSessionErrorCode::ExternalConflict
         );
         let entrypoint_id = SystemIdGenerator.generate();
-        let entrypoint = session
-            .execute_project_command(
+        let plan = session
+            .prepare_project_command(
                 ProjectRevision::new(1),
                 entrypoint_id,
                 main_asset(Some(asset)),
             )
             .await
             .unwrap();
+        assert_eq!(plan.affected_assets(), &[asset]);
+        assert!(
+            session
+                .project_manifest(Author)
+                .unwrap()
+                .entrypoints
+                .is_empty()
+        );
+        let reviewed = plan.preview().clone();
+        let entrypoint = session.apply_prepared_project_command(plan).await.unwrap();
+        assert_eq!(entrypoint.diff.changes, reviewed.changes);
         assert_eq!(entrypoint.status, ProjectCommandStatus::AcceptedInSession);
         assert_eq!(
             session.project_manifest(Author).unwrap().entrypoints["main"],
@@ -247,15 +269,24 @@ fn empty_project_commands_recover_dirty_and_publish_exact_saved() {
         ));
         assert_eq!(session.state().unwrap(), state);
 
-        let saved = session
-            .execute_project_command(
+        let opened = session.open_document(asset).await.unwrap();
+        let plan = session
+            .prepare_project_command(
                 ProjectRevision::new(2),
                 SystemIdGenerator.generate(),
                 ProjectCommand::SaveAll,
             )
             .await
             .unwrap();
+        assert_eq!(plan.affected_assets(), &[asset]);
+        let reviewed = plan.preview().clone();
+        session.close_document_view(opened.baseline).await.unwrap();
+        assert!(session.current_open_document(asset).is_err());
+        assert_eq!(session.state().unwrap(), state);
+        let saved = session.apply_prepared_project_command(plan).await.unwrap();
         assert_eq!(saved.status, ProjectCommandStatus::Applied);
+        assert_eq!(saved.command_id, reviewed.command_id);
+        assert_eq!(saved.diff.changes, reviewed.changes);
         assert!(
             saved.diff.changes.iter().any(|change| matches!(
                 change,
@@ -347,6 +378,93 @@ fn empty_project_commands_recover_dirty_and_publish_exact_saved() {
                 .code(),
             ProjectSessionErrorCode::ReadOnly
         );
+    });
+}
+
+#[test]
+fn project_review_rejects_a_replaced_head_and_another_session() {
+    pollster::block_on(async {
+        let temporary = tempfile::tempdir().unwrap();
+        let locator = ProjectLocator::DesktopPath(temporary.path().join("Review.cell"));
+        let provider =
+            DesktopProjectStoreProvider::with_user_state_root(temporary.path().join("state"));
+        provider
+            .register_domain_adapters(vec![Arc::new(Adapter)])
+            .unwrap();
+        let first = ProjectLifecycleCommands::trusted_local(&provider)
+            .create_empty_document_project(ProjectCreateRequest {
+                locator: Some(locator.clone()),
+                name: "Review".into(),
+            })
+            .await
+            .unwrap();
+        let plan = first
+            .prepare_project_command(
+                ProjectRevision::INITIAL,
+                SystemIdGenerator.generate(),
+                ProjectCommand::SaveAll,
+            )
+            .await
+            .unwrap();
+        assert!(plan.preview().changes.is_empty());
+        let saved = first.apply_prepared_project_command(plan).await.unwrap();
+        assert_eq!(saved.status, ProjectCommandStatus::Validated);
+        assert_eq!(saved.revision, ProjectRevision::INITIAL);
+
+        let create = first
+            .execute_project_command(
+                ProjectRevision::INITIAL,
+                SystemIdGenerator.generate(),
+                create_asset(first.manifest().project_id, "Main.test"),
+            )
+            .await
+            .unwrap();
+        first.flush_document_recovery().await.unwrap();
+        let plan = first
+            .prepare_project_command(
+                create.revision,
+                SystemIdGenerator.generate(),
+                ProjectCommand::SaveAll,
+            )
+            .await
+            .unwrap();
+        first
+            .acknowledge_observed_command_result(create.clone())
+            .await
+            .unwrap();
+        assert_eq!(first.current_revision().unwrap(), create.revision);
+        assert_eq!(
+            first
+                .apply_prepared_project_command(plan)
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::RevisionConflict
+        );
+        let plan = first
+            .prepare_project_command(
+                create.revision,
+                SystemIdGenerator.generate(),
+                ProjectCommand::SaveAll,
+            )
+            .await
+            .unwrap();
+        drop(first);
+        let reopened = provider
+            .open_document_project(locator, ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened
+                .apply_prepared_project_command(plan)
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::RevisionConflict
+        );
+        assert!(reopened.state().unwrap().dirty);
+        assert_eq!(reopened.current_revision().unwrap(), create.revision);
+        assert_eq!(reopened.state().unwrap().saved_through, 0);
     });
 }
 

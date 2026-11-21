@@ -74,6 +74,7 @@ pub struct ProjectPreparedCommand {
 pub(crate) enum PreparedCommandBody {
     Local(Box<PreparedProjectCommand>),
     Document(Box<crate::ProjectDocumentPreparedCommand>),
+    DocumentProject(Box<crate::document_session::PreparedProjectDocumentCommand>),
     #[cfg(feature = "memory-first-authoring")]
     ReferenceImport(Box<crate::history::reference_import::PreparedReferenceImport>),
     Remote {
@@ -95,6 +96,16 @@ impl ProjectPreparedCommand {
             _ => None,
         }
     }
+    pub fn is_document_project_command(&self) -> bool {
+        matches!(&self.body, PreparedCommandBody::DocumentProject(_))
+    }
+    /// The original result lookup ticket for a project-scoped document command.
+    pub fn document_project_result_ticket(&self) -> Option<crate::ProjectDocumentCommandTicket> {
+        match &self.body {
+            PreparedCommandBody::DocumentProject(plan) => Some(plan.ticket.clone()),
+            _ => None,
+        }
+    }
     /// Keep this opaque ticket and the original session if an apply reply is lost.
     pub fn outcome_ticket(
         &self,
@@ -103,13 +114,13 @@ impl ProjectPreparedCommand {
             PreparedCommandBody::Local(plan) => Ok(plan.outcome_ticket()),
             #[cfg(feature = "memory-first-authoring")]
             PreparedCommandBody::ReferenceImport(plan) => Ok(plan.control.ticket.clone()),
-            PreparedCommandBody::Remote { .. } | PreparedCommandBody::Document(_) => {
-                Err(crate::ProjectSessionPortError::new(
-                    crate::ProjectSessionErrorCode::Unsupported,
-                    "prepared outcome ticket",
-                    "remote provider has no local prepared outcome evidence",
-                ))
-            }
+            PreparedCommandBody::Remote { .. }
+            | PreparedCommandBody::Document(_)
+            | PreparedCommandBody::DocumentProject(_) => Err(crate::ProjectSessionPortError::new(
+                crate::ProjectSessionErrorCode::Unsupported,
+                "prepared outcome ticket",
+                "remote provider has no local prepared outcome evidence",
+            )),
         }
     }
     pub fn preview(&self) -> &ProjectCommandPreview {
@@ -121,6 +132,7 @@ impl ProjectPreparedCommand {
         match &self.body {
             PreparedCommandBody::Local(plan) => Some(plan.is_verified_domain_noop()),
             PreparedCommandBody::Document(plan) => Some(plan.is_verified_domain_noop()),
+            PreparedCommandBody::DocumentProject(_) => Some(false),
             #[cfg(feature = "memory-first-authoring")]
             PreparedCommandBody::ReferenceImport(_) => Some(false),
             PreparedCommandBody::Remote { .. } => None,
@@ -135,6 +147,7 @@ impl ProjectPreparedCommand {
         match &self.body {
             PreparedCommandBody::Local(plan) => Ok(plan.authorization_requirements()),
             PreparedCommandBody::Document(plan) => Ok(plan.authorization_requirements()),
+            PreparedCommandBody::DocumentProject(plan) => Ok(&plan.requirements),
             #[cfg(feature = "memory-first-authoring")]
             PreparedCommandBody::ReferenceImport(plan) => {
                 Ok(plan.plan.authorization_requirements())

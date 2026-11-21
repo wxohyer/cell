@@ -285,7 +285,10 @@ impl<S: AsyncStorage> Session<S> {
         Ok(BlobId::for_bytes(&bytes))
     }
 
-    fn authorize_result_principal(&self, ticket: &ProjectDocumentCommandTicket) -> PortResult<()> {
+    pub(super) fn authorize_result_principal(
+        &self,
+        ticket: &ProjectDocumentCommandTicket,
+    ) -> PortResult<()> {
         if ticket.principal_binding != self.result_principal_binding()? {
             return Err(ProjectSessionPortError::new(
                 ProjectSessionErrorCode::PermissionDenied,

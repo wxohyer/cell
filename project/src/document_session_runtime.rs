@@ -44,6 +44,7 @@ use pages::*;
 
 #[path = "document_project_commands.rs"]
 mod project_commands;
+pub(crate) use project_commands::PreparedProjectDocumentCommand;
 #[path = "document_session_results.rs"]
 mod results;
 
@@ -1770,13 +1771,34 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
         self.check_document_creation(kind)
     }
 
+    fn prepare_project_command(
+        &self,
+        expected_revision: ProjectRevision,
+        command_id: ProjectCommandId,
+        command: ProjectCommand,
+    ) -> ProjectSessionFuture<'_, ProjectPreparedCommand> {
+        Box::pin(self.prepare_project(expected_revision, command_id, command))
+    }
+
+    fn apply_prepared_project_command(
+        &self,
+        plan: ProjectPreparedCommand,
+    ) -> ProjectSessionFuture<'_, ProjectCommandResult> {
+        Box::pin(self.apply_project(plan))
+    }
+
     fn execute_project_command(
         &self,
         expected_revision: ProjectRevision,
         command_id: ProjectCommandId,
         command: ProjectCommand,
     ) -> ProjectSessionFuture<'_, crate::ProjectCommandResult> {
-        Box::pin(self.execute_project(expected_revision, command_id, command))
+        Box::pin(async move {
+            let plan = self
+                .prepare_project(expected_revision, command_id, command)
+                .await?;
+            self.apply_project(plan).await
+        })
     }
 
     fn project_command_result_ticket(

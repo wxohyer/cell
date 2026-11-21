@@ -2,11 +2,22 @@
 //! author roots are shared with ordinary document edits.
 use super::*;
 use crate::document_storage::DIRECTORY_MAX_ASSETS;
+use crate::prepared::PreparedCommandBody;
 use crate::{ProjectCommandResult, ProjectCommandStatus, ProjectEntryRef, ProjectEntryState};
 
 const LIST_LIMIT: usize = 128;
 const PROJECT_DIRECTORY_BYTES: u64 = 64 << 20;
 const PROJECT_DIRECTORY_RANGES: u32 = 8192;
+
+pub(crate) struct PreparedProjectDocumentCommand {
+    session: ProjectEditSessionId,
+    image: BlobId,
+    pub(crate) ticket: ProjectDocumentCommandTicket,
+    pub(crate) requirements: Vec<AuthorizationRequirement>,
+    result: ProjectCommandResult,
+    publication: Option<Arc<Publication>>,
+    manifest_update: Option<Arc<ProjectManifest>>,
+}
 
 impl<S: AsyncStorage> Session<S> {
     pub(super) fn selected_manifest(
@@ -236,16 +247,15 @@ impl<S: AsyncStorage> Session<S> {
         Ok((adapter, upper))
     }
 
-    pub(super) async fn execute_project(
+    pub(super) async fn prepare_project(
         &self,
         expected: ProjectRevision,
         command_id: ProjectCommandId,
         command: ProjectCommand,
-    ) -> PortResult<ProjectCommandResult> {
+    ) -> PortResult<ProjectPreparedCommand> {
         let _generation = self.read_generation()?;
         self.writer()?;
-        self.authorize_project_view()?;
-        let operation = "execute document project command";
+        let operation = "prepare document project command";
         let mut requirements = BTreeSet::new();
         let capability = match command {
             ProjectCommand::CreateAsset { .. } => "project.resource.create",
@@ -258,10 +268,12 @@ impl<S: AsyncStorage> Session<S> {
                 ));
             }
         };
-        let required = requirement(self.project(), None, capability)
-            .map_err(|error| port(operation, error))?;
-        self.check(&required)?;
-        requirements.insert(required);
+        for capability in ["project.view", capability] {
+            let required = requirement(self.project(), None, capability)
+                .map_err(|error| port(operation, error))?;
+            self.check(&required)?;
+            requirements.insert(required);
+        }
         let (head, image, manifest, result_index) = {
             let state = self.lock()?;
             check_project_command(&state, expected, command_id)?;
@@ -375,6 +387,7 @@ impl<S: AsyncStorage> Session<S> {
         for required in &requirements {
             self.check(required)?;
         }
+        let requirements: Vec<_> = requirements.into_iter().collect();
         let status = if changes.is_empty() {
             ProjectCommandStatus::Validated
         } else if saving {
@@ -416,23 +429,94 @@ impl<S: AsyncStorage> Session<S> {
                 frozen
                     .prepare_publication(
                         &result_index,
-                        ticket,
-                        requirements.into_iter().collect(),
+                        ticket.clone(),
+                        requirements.clone(),
                         &result,
                         created,
                     )
                     .map_err(|error| port(operation, error))?,
             )
         };
-        self.writer()?;
-        self.verify_image(image, &context).await?;
         {
-            let mut state = self.lock()?;
+            let state = self.lock()?;
             check_project_command(&state, expected, command_id)?;
             if state.durable_image != image {
                 return Err(conflict(
                     "project HEAD changed while preparing a document command",
                 ));
+            }
+        }
+        let mut affected_assets = BTreeSet::new();
+        for change in &result.diff.changes {
+            match change {
+                ProjectChange::WorkingCopyChanged { asset, .. } => {
+                    affected_assets.insert(*asset);
+                }
+                ProjectChange::EntrypointChanged { before, after, .. } => {
+                    affected_assets.extend(before.iter().chain(after).copied());
+                }
+                _ => {}
+            }
+        }
+        Ok(ProjectPreparedCommand {
+            preview: ProjectCommandPreview {
+                command_id,
+                expected_revision: expected,
+                changes: result.diff.changes.clone(),
+                affected_assets: affected_assets.into_iter().collect(),
+                semantic_mapping: Vec::new(),
+                imported_assets: Default::default(),
+            },
+            body: PreparedCommandBody::DocumentProject(Box::new(PreparedProjectDocumentCommand {
+                session: self.session,
+                image,
+                ticket,
+                requirements,
+                result,
+                publication,
+                manifest_update,
+            })),
+        })
+    }
+
+    pub(super) async fn apply_project(
+        &self,
+        plan: ProjectPreparedCommand,
+    ) -> PortResult<ProjectCommandResult> {
+        let PreparedCommandBody::DocumentProject(plan) = plan.body else {
+            return Err(ProjectSessionPortError::new(
+                ProjectSessionErrorCode::InvalidTarget,
+                "apply document project command",
+                "prepared plan does not contain a project-scoped document command",
+            ));
+        };
+        let PreparedProjectDocumentCommand {
+            session,
+            image,
+            ticket,
+            requirements,
+            result,
+            publication,
+            manifest_update,
+        } = *plan;
+        if session != self.session || ticket.project != self.project() {
+            return Err(conflict(
+                "prepared command belongs to another project session",
+            ));
+        }
+        self.authorize_result_principal(&ticket)?;
+        let _generation = self.read_generation()?;
+        self.writer()?;
+        for required in &requirements {
+            self.check(required)?;
+        }
+        self.verify_image(image, &OperationContext::default())
+            .await?;
+        {
+            let mut state = self.lock()?;
+            check_project_command(&state, ticket.expected_revision, ticket.command_id)?;
+            if state.durable_image != image {
+                return Err(conflict("project HEAD changed since command preparation"));
             }
             if let Some(publication) = publication {
                 if !publication.saving {
@@ -443,10 +527,10 @@ impl<S: AsyncStorage> Session<S> {
                 }
                 state.pending = Some(publication);
             } else {
-                state.settled_commands.insert(command_id);
+                state.settled_commands.insert(ticket.command_id);
             }
         }
-        if status == ProjectCommandStatus::Applied {
+        if result.status == ProjectCommandStatus::Applied {
             self.flush().await?;
         }
         Ok(result)

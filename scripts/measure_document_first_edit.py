@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Measure macOS picker confirmation to the first real title edit in a fresh desktop process.
 
-Use an unlocked macOS desktop with Accessibility permission for System Events.
+Use an unlocked macOS desktop with Accessibility permission for the runner and permission to control System Events.
 Runs the editor against a disposable copy and stops after RecoverySynced.
 The output records observer timing, application markers, RPC receipts, RSS and disk totals.
 """
 
 import argparse
 import codecs
+import ctypes as c
 import hashlib
 import json
 import os
@@ -155,43 +156,412 @@ def sample_rss(pid):
             log.write(json.dumps(dict(t=row[0],rss_KiB=row[1]))+"\n")
             stopped.wait(max(0, .2-(time.monotonic()-tick)))
 
-def osascript(script, *values):
-    result = subprocess.run(["osascript","-e",script,*map(str,values)],capture_output=True,text=True,timeout=20)
-    (out/"ui-control.log").open("a").write(result.stdout+result.stderr)
-    result.check_returncode()
+class PickerSetupError(RuntimeError):
+    pass
 
-def keys(pid, command):
-    osascript('on run argv\n tell application "System Events"\n set proc to first application process whose unix id is (item 1 of argv as integer)\n set frontmost of proc to true\n tell proc\n '+command+'\n end tell\n end tell\n end run',pid)
 
-def picker(pid):
-    keys(pid,'keystroke "o" using {command down}')
-    time.sleep(1.5)
-    osascript(r'''on run argv
- tell application "System Events"
-  set proc to first application process whose unix id is (item 1 of argv as integer)
-  set frontmost of proc to true
-  tell proc
-   keystroke "g" using {command down, shift down}
-   delay 0.8
-   set navField to value of attribute "AXFocusedUIElement"
-   if role of navField is not "AXTextField" and role of navField is not "AXComboBox" then error "Go to Folder field was not focused"
-   keystroke "a" using {command down}
-   set value of navField to (item 2 of argv)
-   delay 1
-   repeat 15 times
-    if (value of navField as text) is (item 2 of argv) then exit repeat
-    delay 0.2
-   end repeat
-   set selectedPath to value of navField as text
-   if selectedPath is not (item 2 of argv) then error ("Go to Folder field value: " & selectedPath)
-   key code 36
-   return selectedPath
-  end tell
- end tell
-end run''', pid, project)
-    time.sleep(1.5)
-    emit("selection_input")
-    keys(pid,'key code 36')
+class NativePicker:
+    COMMAND = 1 << 20
+    KEY_O = 31
+    PANEL_MESSAGE = "打开 Cell 项目目录"
+    OPEN_TITLES = {"Open", "打开"}
+    COLLECTIONS = {"AXBrowser", "AXList", "AXOutline", "AXTable"}
+    FILE_VIEWS = {"ListView", "ColumnView", "IconView"}
+    TRANSIENTS = {"AXSheet", "AXPopover"}
+
+    def __init__(self, process, executable, log):
+        self.process = process
+        self.executable = executable
+        self.log = log
+        self.stage = "authorize Accessibility"
+        self.deadline = None
+        self.detail = None
+        self.cf = c.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+        self.ax = c.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+        self.cg = c.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+        self.proc = c.CDLL("/usr/lib/libproc.dylib")
+        ptr, index, integer = c.c_void_p, c.c_long, c.c_int
+        for library, signatures in (
+            (self.cf, (
+                ("CFRelease", None, ptr),
+                ("CFRetain", ptr, ptr),
+                ("CFEqual", c.c_bool, ptr, ptr),
+                ("CFStringCreateWithCString", ptr, ptr, c.c_char_p, c.c_uint32),
+                ("CFStringGetCString", c.c_bool, ptr, ptr, index, c.c_uint32),
+                ("CFGetTypeID", c.c_ulong, ptr),
+                ("CFStringGetTypeID", c.c_ulong),
+                ("CFArrayGetTypeID", c.c_ulong),
+                ("CFBooleanGetTypeID", c.c_ulong),
+                ("CFArrayGetCount", index, ptr),
+                ("CFArrayGetValueAtIndex", ptr, ptr, index),
+                ("CFBooleanGetValue", c.c_bool, ptr),
+            )),
+            (self.ax, (
+                ("AXIsProcessTrusted", c.c_bool),
+                ("AXUIElementGetTypeID", c.c_ulong),
+                ("AXUIElementCreateApplication", ptr, integer),
+                ("AXUIElementCreateSystemWide", ptr),
+                ("AXUIElementGetPid", integer, ptr, c.POINTER(integer)),
+                ("AXUIElementSetMessagingTimeout", integer, ptr, c.c_float),
+                ("AXUIElementCopyAttributeValue", integer, ptr, ptr, c.POINTER(ptr)),
+                ("AXUIElementIsAttributeSettable", integer, ptr, ptr, c.POINTER(c.c_bool)),
+                ("AXUIElementSetAttributeValue", integer, ptr, ptr, ptr),
+                ("AXUIElementCopyActionNames", integer, ptr, c.POINTER(ptr)),
+                ("AXUIElementPerformAction", integer, ptr, ptr),
+            )),
+            (self.cg, (
+                ("CGEventCreateKeyboardEvent", ptr, ptr, c.c_uint16, c.c_bool),
+                ("CGEventSetFlags", None, ptr, c.c_uint64),
+                ("CGEventPostToPid", None, integer, ptr),
+            )),
+            (self.proc, (("proc_pidpath", integer, integer, ptr, c.c_uint32),)),
+        ):
+            for name, result_type, *arg_types in signatures:
+                fn = getattr(library, name)
+                fn.restype = result_type
+                fn.argtypes = arg_types
+        if not self.ax.AXIsProcessTrusted():
+            raise PickerSetupError("Accessibility permission missing for the measurement runner")
+        self.check_process()
+        self.application = self.Ref(self.cf, self.ax.AXUIElementCreateApplication(process.pid))
+        self.ax.AXUIElementSetMessagingTimeout(self.application.pointer, .3)
+        self.system = self.Ref(self.cf, self.ax.AXUIElementCreateSystemWide())
+        self.ax.AXUIElementSetMessagingTimeout(self.system.pointer, .3)
+
+    class Ref:
+        def __init__(self, cf, pointer):
+            self.cf = cf
+            self.pointer = pointer
+
+        def __del__(self):
+            if self.pointer:
+                self.cf.CFRelease(self.pointer)
+
+    def string(self, value):
+        return self.Ref(self.cf, self.cf.CFStringCreateWithCString(None, value.encode(), 0x08000100))
+
+    def unpack(self, pointer):
+        if not pointer:
+            return None
+        kind = self.cf.CFGetTypeID(pointer)
+        if kind == self.ax.AXUIElementGetTypeID():
+            return self.Ref(self.cf, self.cf.CFRetain(pointer))
+        if kind == self.cf.CFStringGetTypeID():
+            buffer = c.create_string_buffer(4096)
+            if self.cf.CFStringGetCString(pointer, buffer, len(buffer), 0x08000100):
+                return buffer.value.decode()
+        if kind == self.cf.CFArrayGetTypeID():
+            count = self.cf.CFArrayGetCount(pointer)
+            if count <= 256:
+                return [self.unpack(self.cf.CFArrayGetValueAtIndex(pointer, i)) for i in range(count)]
+        if kind == self.cf.CFBooleanGetTypeID():
+            return bool(self.cf.CFBooleanGetValue(pointer))
+        return None
+
+    def attribute(self, item, name):
+        if item is None:
+            return None
+        if self.deadline is not None and time.monotonic() >= self.deadline:
+            raise PickerSetupError(self.setup_error())
+        key = self.string(name)
+        value = c.c_void_p()
+        if self.ax.AXUIElementCopyAttributeValue(item.pointer, key.pointer, c.byref(value)) == 0:
+            result = self.Ref(self.cf, value.value)
+            return self.unpack(result.pointer)
+        return None
+
+    def action_names(self, item):
+        value = c.c_void_p()
+        if self.ax.AXUIElementCopyActionNames(item.pointer, c.byref(value)) == 0:
+            result = self.Ref(self.cf, value.value)
+            return self.unpack(result.pointer) or []
+        return []
+
+    def settable(self, item, name):
+        key = self.string(name)
+        result = c.c_bool()
+        return (self.ax.AXUIElementIsAttributeSettable(item.pointer, key.pointer, c.byref(result)) == 0
+                and result.value)
+
+    def set_value(self, item, name, value):
+        key = self.string(name)
+        result = self.ax.AXUIElementSetAttributeValue(item.pointer, key.pointer, value)
+        if result:
+            raise PickerSetupError(f"{self.stage}: setting {name} failed ({result})")
+
+    def same(self, first, second):
+        return first is not None and second is not None and self.cf.CFEqual(first.pointer, second.pointer)
+
+    def descendants(self, root):
+        todo = [(root, 0)]
+        visited = 0
+        while todo:
+            item, depth = todo.pop()
+            visited += 1
+            if visited > 256 or depth > 12:
+                raise PickerSetupError(f"{self.stage}: Accessibility tree exceeded the picker bounds")
+            role = self.attribute(item, "AXRole")
+            yield item, role
+            if role not in self.COLLECTIONS:
+                todo.extend((child, depth + 1) for child in (self.attribute(item, "AXChildren") or [])
+                            if isinstance(child, self.Ref))
+
+    def check_process(self, frontmost=False):
+        buffer = c.create_string_buffer(4096)
+        pid = self.process.pid
+        if (self.process.poll() is not None
+                or self.proc.proc_pidpath(pid, buffer, len(buffer)) <= 0
+                or Path(os.fsdecode(buffer.value)) != self.executable):
+            raise PickerSetupError(f"{self.stage}: the launched QA executable no longer owns PID {pid}")
+        if frontmost and self.attribute(self.application, "AXFrontmost") is not True:
+            raise PickerSetupError(f"{self.stage}: the launched QA process lost the foreground")
+
+    def wait_for(self, stage, inspect, seconds=6):
+        self.stage = stage
+        self.detail = None
+        self.deadline = time.monotonic() + seconds
+        try:
+            while time.monotonic() < self.deadline:
+                self.check_process()
+                result = inspect()
+                if result is not None:
+                    print(stage, file=self.log, flush=True)
+                    return result
+                time.sleep(.1)
+            raise PickerSetupError(self.setup_error())
+        finally:
+            self.deadline = None
+
+    def setup_error(self):
+        return f"{self.stage}: {self.detail or 'expected picker state was not observed'}"
+
+    def element_pid(self, item):
+        pid = c.c_int()
+        if self.ax.AXUIElementGetPid(item.pointer, c.byref(pid)) != 0 or pid.value <= 0:
+            raise PickerSetupError(f"{self.stage}: the verified picker element has no process")
+        return pid.value
+
+    def open_shortcut(self, main):
+        self.check_process(frontmost=True)
+        if self.element_pid(main) != self.process.pid:
+            raise PickerSetupError(f"{self.stage}: the blank window belongs to another process")
+        events = [self.Ref(self.cf, self.cg.CGEventCreateKeyboardEvent(None, self.KEY_O, down))
+                  for down in (True, False)]
+        if not all(event.pointer for event in events):
+            raise PickerSetupError(f"{self.stage}: couldn't create a QA keyboard event")
+        for event in events:
+            self.cg.CGEventSetFlags(event.pointer, self.COMMAND)
+            self.cg.CGEventPostToPid(self.process.pid, event.pointer)
+
+    def panel_shortcut(self, focused, submit=False):
+        # Targeted keyboard events to the host do not reach the remote file panel.
+        self.check_process(frontmost=True)
+        active = self.attribute(self.system, "AXFocusedApplication")
+        if (active is None or self.element_pid(active) != self.process.pid
+                or not self.same(focused, self.attribute(active, "AXFocusedWindow"))):
+            raise PickerSetupError(f"{self.stage}: the verified picker window no longer has system focus")
+        identifier = self.attribute(focused, "AXIdentifier")
+        if identifier not in {"open-panel", "GoToWindow"}:
+            raise PickerSetupError(f"{self.stage}: unexpected focused picker element {identifier!r}")
+        command = "key code 36" if submit else 'keystroke "g" using {command down, shift down}'
+        reply = subprocess.run(
+            ["/usr/bin/osascript", "-e", f"""on run argv
+tell application "System Events"
+ set proc to first application process whose unix id is (item 1 of argv as integer) and frontmost is true
+ set focusedWindow to value of attribute "AXFocusedWindow" of proc
+ if focusedWindow is missing value then error "Picker lost its focused window"
+ if value of attribute "AXIdentifier" of focusedWindow is not (item 2 of argv) then error "Picker focus changed"
+ tell proc to {command}
+end tell
+end run""", str(self.process.pid), identifier],
+            capture_output=True, text=True, timeout=5)
+        if reply.returncode:
+            raise PickerSetupError(f"{self.stage}: {reply.stderr.strip()}")
+
+    def press(self, button, before=None):
+        self.check_process(frontmost=True)
+        action = self.string("AXPress")
+        if before is not None:
+            before()
+        result = self.ax.AXUIElementPerformAction(button.pointer, action.pointer)
+        if result:
+            raise PickerSetupError(f"{self.stage}: AXPress failed ({result})")
+
+    def main_window(self):
+        windows = self.attribute(self.application, "AXWindows") or []
+        if len(windows) == 1:
+            window = windows[0]
+            if (self.attribute(window, "AXRole") == "AXWindow"
+                    and self.attribute(window, "AXSubrole") == "AXStandardWindow"
+                    and self.attribute(window, "AXTitle") == "Cell Editor"
+                    and not self.attribute(window, "AXSheets")):
+                return window
+        return None
+
+    def native_panel(self, main):
+        windows = self.attribute(self.application, "AXWindows") or []
+        if (len(windows) != 2 or not any(self.same(main, item) for item in windows)
+                or self.attribute(main, "AXSheets")):
+            return None
+        panel = next(item for item in windows if not self.same(main, item))
+        if (self.attribute(panel, "AXRole") != "AXWindow"
+                or self.attribute(panel, "AXSubrole") != "AXDialog"
+                or self.attribute(panel, "AXIdentifier") != "open-panel"
+                or self.attribute(panel, "AXTitle") not in self.OPEN_TITLES | {self.PANEL_MESSAGE}):
+            return None
+        if not any(role == "AXStaticText" and self.attribute(item, "AXIdentifier") == "_messageTextField"
+                   and self.attribute(item, "AXValue") == self.PANEL_MESSAGE
+                   for item, role in self.descendants(panel)):
+            return None
+        return panel
+
+    def go_to(self, panel):
+        if panel is None:
+            return None
+        candidates = [item for item, role in self.descendants(panel) if role in self.TRANSIENTS]
+        if len(candidates) != 1:
+            return None
+        overlay = candidates[0]
+        if self.attribute(overlay, "AXIdentifier") != "GoToWindow":
+            return None
+        fields = [item for item, role in self.descendants(overlay)
+                  if role in {"AXTextField", "AXComboBox"}
+                  and self.attribute(item, "AXIdentifier") == "PathTextField"
+                  and self.settable(item, "AXValue")]
+        if len(fields) == 1:
+            return overlay, fields[0]
+        return None
+
+    def open_controls(self, panel, project):
+        if not self.same(panel, self.attribute(self.application, "AXFocusedWindow")):
+            return None
+        controls = list(self.descendants(panel))
+        if any(role in self.TRANSIENTS | {"AXMenu"} for _, role in controls):
+            return None
+        buttons = [item for item, role in controls
+                   if role == "AXButton" and self.attribute(item, "AXIdentifier") == "OKButton"
+                   and self.attribute(item, "AXTitle") in self.OPEN_TITLES
+                   and self.attribute(item, "AXEnabled") is True and "AXPress" in self.action_names(item)]
+        if len(buttons) != 1:
+            return None
+        default = self.attribute(panel, "AXDefaultButton")
+        if default is not None and not self.same(default, buttons[0]):
+            return None
+        locations = [item for item, role in controls
+                     if role == "AXPopUpButton" and self.attribute(item, "AXIdentifier") == "where popup"]
+        if len(locations) != 1 or self.attribute(locations[0], "AXValue") != project.name:
+            self.detail = f"Open panel did not navigate to {project.name}"
+            return None
+        views = [item for item, role in controls
+                 if role in self.COLLECTIONS and self.attribute(item, "AXIdentifier") in self.FILE_VIEWS]
+        if len(views) != 1:
+            self.detail = "could not identify the Open panel's file view"
+            return None
+        selections = [self.attribute(views[0], name) for name in ("AXSelectedRows", "AXSelectedChildren")]
+        # Open with an empty selection chooses the current folder in this folder-only panel.
+        if [] not in selections or any(selections):
+            self.detail = "could not prove that the current folder is the Open panel's only selection"
+            return None
+        return locations[0], buttons[0]
+
+    def exact_breadcrumb(self, location, expected):
+        menu = next((item for item, role in self.descendants(location) if role == "AXMenu"), None)
+        if menu is None:
+            return None
+        entries = [item for item in (self.attribute(menu, "AXChildren") or [])
+                   if self.attribute(item, "AXRole") == "AXMenuItem"]
+        titles = [self.attribute(item, "AXTitle") for item in entries]
+        # AppKit adds the computer above the mounted volume, then separates the history.
+        boundary = len(expected) + 1
+        if (len(titles) <= boundary or titles[:len(expected)] != expected
+                or not titles[len(expected)] or titles[boundary]):
+            self.detail = f"Open panel did not prove the absolute folder path: {titles[:boundary + 1]}"
+            return None
+        if "AXPress" not in self.action_names(entries[0]):
+            self.detail = "the verified current-folder breadcrumb has no AXPress action"
+            return None
+        return entries[0]
+
+    def select_project(self, project, confirm):
+        window = self.wait_for("verify blank Cell Editor window", self.main_window)
+        if self.attribute(self.application, "AXFrontmost") is not True:
+            self.check_process()
+            enabled = c.c_void_p.in_dll(self.cf, "kCFBooleanTrue")
+            self.set_value(self.application, "AXFrontmost", enabled)
+        self.wait_for("focus blank Cell Editor window",
+                      lambda: window if self.main_window() is not None
+                      and self.same(window, self.attribute(self.application, "AXFocusedWindow"))
+                      and self.attribute(self.application, "AXFrontmost") is True else None)
+        self.open_shortcut(window)
+        panel = self.wait_for("verify native Open panel", lambda: self.native_panel(window))
+
+        def ready_for_navigation():
+            if (self.same(panel, self.native_panel(window))
+                    and self.same(panel, self.attribute(self.application, "AXFocusedWindow"))
+                    and not any(role in self.TRANSIENTS | {"AXMenu"} for _, role in self.descendants(panel))):
+                return panel
+            return None
+
+        self.wait_for("focus native Open panel without extra dialogs", ready_for_navigation)
+        self.panel_shortcut(panel)
+        overlay, field = self.wait_for("locate Go to Folder field",
+                                       lambda: self.go_to(self.native_panel(window)))
+        self.check_process(frontmost=True)
+        path = self.string(str(project))
+        self.set_value(field, "AXValue", path.pointer)
+
+        def verified_go_to():
+            current = self.go_to(self.native_panel(window))
+            if (current is not None and self.same(overlay, current[0]) and self.same(field, current[1])
+                    and self.attribute(field, "AXValue") == str(project)):
+                return current[0]
+            return None
+
+        self.wait_for("verify exact Go to Folder path", verified_go_to)
+        print(f"Go to Folder path: {project}", file=self.log)
+        default = self.attribute(overlay, "AXDefaultButton")
+        if (default is not None and self.attribute(default, "AXRole") == "AXButton"
+                and self.attribute(default, "AXTitle") in {"Go", "前往"}
+                and self.attribute(default, "AXEnabled") is True and "AXPress" in self.action_names(default)):
+            self.press(default)
+        else:
+            focused_window = self.attribute(self.application, "AXFocusedWindow")
+            if not self.same(focused_window, panel) and not self.same(focused_window, overlay):
+                raise PickerSetupError(f"{self.stage}: Go to Folder no longer owns the focused window")
+            self.panel_shortcut(focused_window, submit=True)
+        def current_controls():
+            if self.same(panel, self.native_panel(window)):
+                return self.open_controls(panel, project)
+            return None
+
+        location, button = self.wait_for("verify Open folder and confirmation button", current_controls)
+        mount = next((parent for parent in project.parents if parent.is_mount()), None)
+        if mount is None or mount == Path("/"):
+            raise PickerSetupError("can't prove the Open panel's mounted volume for the QA copy")
+        expected = list(reversed(project.relative_to(mount.parent).parts))
+        if "AXPress" not in self.action_names(location):
+            raise PickerSetupError("the Open panel's Where menu has no AXPress action")
+        self.press(location)
+        crumb = self.wait_for("verify full Open folder breadcrumbs",
+                              lambda: self.exact_breadcrumb(location, expected)
+                              if self.same(panel, self.native_panel(window)) else None)
+        # Choose the already-active path on our own menu, leaving other dialogs alone.
+        self.press(crumb)
+        latest_location, latest_button = self.wait_for("recheck Open folder and button", current_controls)
+        if not self.same(location, latest_location) or not self.same(button, latest_button):
+            raise PickerSetupError("the verified Open folder or button changed")
+        print(f"verified Open selection: {project}", file=self.log)
+        self.press(latest_button, before=confirm)
+
+
+def picker(process):
+    with (out/"ui-control.log").open("w", buffering=1) as log:
+        try:
+            NativePicker(process, app, log).select_project(project, lambda: emit("selection_input"))
+        except (PickerSetupError, OSError, AttributeError, subprocess.TimeoutExpired) as error:
+            print(f"setup failure: {error}", file=log)
+            emit("picker_setup_failure", error=str(error))
+            raise
 
 
 def exchange(method, grant=None):
@@ -287,7 +657,7 @@ try:
                 emit("registered",instance=host)
                 picker_at=time.monotonic()+1
         if picker_at is not None and not selected and time.monotonic()>=picker_at:
-            picker(process.pid)
+            picker(process)
             selected=True
         lines=stderr_path.read_text(errors="replace").splitlines()
         failure=next((line for line in lines if line.startswith("SAVED_PREVIEW_OPEN_FAILED")),None)

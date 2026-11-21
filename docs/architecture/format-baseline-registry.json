@@ -9519,26 +9519,6 @@
     },
     {
       "owner": "editor/scene/src/document_pages.rs",
-      "function": "replace_row",
-      "serde_call": "serde_json::to_vec",
-      "count": 2,
-      "review": "Compare the selected record with its authorized original before replacing its group.",
-      "families": [
-        "cell.scene"
-      ]
-    },
-    {
-      "owner": "editor/scene/src/document_pages.rs",
-      "function": "pretty_row_len",
-      "serde_call": "serde_json::to_vec_pretty",
-      "count": 1,
-      "review": "Measure the canonical scene row size for the materialization bound.",
-      "families": [
-        "cell.scene"
-      ]
-    },
-    {
-      "owner": "editor/scene/src/document_pages.rs",
       "function": "encode_rows",
       "serde_call": "serde_json::to_vec",
       "count": 1,

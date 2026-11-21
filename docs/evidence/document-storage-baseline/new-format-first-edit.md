@@ -65,4 +65,18 @@ I/O 失败，验证退役会话仍保有待发布计划，另一工程继续同�
 另用 Gate02 桌面产生的脏副本核对作者新标题与 Saved 原标题。两份输入的逐文件
 SHA-256 验收前后一致。记录位于本机 `/Volumes/App/codex/cell-document-storage-stage2/course-lifecycle/`，
 含 `summary.json`、九份原始进程日志与验收器源码。这次故障针对已达到
-RecoverySynced 后的进程终止。发布中断、断电、文档历史、完整配方与整理空间仍需各自验收。
+RecoverySynced 后的进程终止。后续阶段对文档历史和发布中断进行了[原生定向验收](document-history.md)，并独立完成[完整配方重建、真实进程终止和实盘整理](course-compaction.md)。上述进程终止实验没有模拟整机断电。
+
+## 最终发布候选与完整课件
+
+最终桌面和 CLI 来自提交 `dbf34f70b`，使用相同 Cargo.lock 和 release 配置。签名桌面包元数据记录 `source_dirty=false`。两份二进制 SHA-256 分别为 `6d816252fbe5b5210fd72c1643f8017a4308b1c74a0b39715b1cb16e126eaa64`、`f1d3c4262fbb3ed1443c63c6c7e38348b6e2fc435396db396a75ac0ba66dfbc8`。计时经默认的系统选择器，每次打开独立的完整课件副本。夹具另建一份从未打开的 UnopenedWitness.eui，保留完整 Main.eui 正文以及文档修订 3,581。量具验证选中副本的写租约归当前进程、项目与资产身份、标题变更的正式 Accepted 回执以及随后读回的标题。
+
+| 轮次 | 选择至首帧 | 选择至可写 | 选择至首笔 Accepted | 选择至可靠同步 | 选择至 Accepted 观测峰值 RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FinalGate01 | 0.301909 s | 0.323598 s | 0.558579 s | 0.958797 s | 172,112 KiB |
+| FinalGate02 | 0.248780 s | 0.263716 s | 0.522817 s | 0.871983 s | 170,096 KiB |
+| FinalGate03 | 0.302142 s | 0.326472 s | 0.569579 s | 0.662470 s | 169,856 KiB |
+
+三轮从选择至 Accepted 均为 272 次桌面存储读取请求，共 981,749 字节。按物理范围归属为 Main.eui 正文与文档页索引 959,338 字节、元数据 22,411 字节、无关文档正文 0 字节、未归属 0 字节。每轮启动新进程，使用正常系统文件缓存。在相同端点，旧版 release 三轮中位 16.279 秒，新版中位 0.559 秒，旧值为新值的 29.1 倍。该区间桌面进程峰值 RSS 中位数从 327,488 KiB 降至 170,096 KiB。新版每轮 3 个 RSS 采样点，这个值仅描述采样观察到的峰值。
+
+本机原始证据目录为 `/Volumes/App/codex/cell-document-storage-stage2/` 下的 `FinalGate01`、`FinalGate02`、`FinalGate03` 和 `FinalPickerFixture`。每轮可核对 `summary.json`、`events.jsonl`、`rpc.jsonl` 及逐次读取的 `project-reads.jsonl`。第 1、3 轮的系统按钮响应超时，各自仅提交一次选择，随后正确现场首帧和副本租约均已证实该选择成功，时间按第一次按下开始。旧版同档环境与诊断口径见[旧版发布构建](README.md#补测的旧版发布构建)。

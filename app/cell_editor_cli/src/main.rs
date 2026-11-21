@@ -33,7 +33,18 @@ fn main() -> std::process::ExitCode {
                     | args::Command::AgentWorkflowRun
                     | args::Command::AgentWorkflowRecover
             );
-            let outcome = if matches!(
+            let outcome = if args.local_document_project() {
+                if std::io::stdin().is_terminal()
+                    && matches!(
+                        args.command,
+                        args::Command::ProjectCreate | args::Command::AssetList
+                    )
+                {
+                    cell_editor_cli::run_local_document(&args, &mut std::io::empty())
+                } else {
+                    cell_editor_cli::run_local_document(&args, &mut std::io::stdin().lock())
+                }
+            } else if matches!(
                 args.command,
                 args::Command::RecipeInspect | args::Command::RecipeRender
             ) {
@@ -47,12 +58,7 @@ fn main() -> std::process::ExitCode {
                 outcome
             } else {
                 match args.project.clone() {
-                    Some(_)
-                        if matches!(
-                            args.command,
-                            args::Command::SessionServe | args::Command::ProjectOpen
-                        ) =>
-                    {
+                    Some(_) if matches!(args.command, args::Command::SessionServe) => {
                         serve::run(&args)
                     }
                     Some(path) => {

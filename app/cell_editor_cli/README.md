@@ -6,6 +6,31 @@ Editor，查询它已有的项目会话，并读取已有 operation 的回执。
 实现、测试与实际运行状态见
 [阶段记录](../../docs/development/cell-editor-cli-progress.md)。
 
+## 原生文档分区工程
+
+本地创建、打开及下列读写命令默认使用文档分区格式。`--document-project` 可显式声明
+这组命令。旧工程的对照验收使用封存版本的 CLI。
+
+```bash
+cell_editor_cli --project /absolute/Empty.cell --name Empty --json project create
+cell_editor_cli --project /absolute/Empty.cell --json project open
+cell_editor_cli --project /absolute/Empty.cell --source saved --json asset list
+cell_editor_cli --project /absolute/Empty.cell --write --json command execute --file command.json
+cell_editor_cli --project /absolute/Empty.cell --write --json project save --file save.json
+```
+
+`project create` 在指定路径创建空工程。`project open` 和 `project info` 返回所选
+来源的工程和入口。`asset list` 接受可选的 `{"after":null,"limit":64}`，
+从回执的 `next_after` 继续并核对各页的 `project_revision`。`document query`
+接受原生 `ProjectDomainQuery`，支持 Author 和 Saved 的单页读取。语义查询续页绑定
+原文档会话，需在同一会话内继续。
+
+`command.json` 含原调用者观测的 `expected_revision`、`command_id` 和标准
+`command`。支持 `create_asset`、`set_entrypoint`、`apply_semantic_action` 和
+`save_all`。`save.json` 只需前两个字段。终端进程在返回前等待原修改达到可恢复边界；
+回执单独报告 `recovery_synced` 与 `saved_through`。Undo/Redo 历史随最后一个文档
+编辑视图释放。需要跨多次操作的历史时，使用持续打开的文档编辑会话。
+
 面向 Agent 的下一轮增强见[接入设计](../../docs/architecture/cell-editor-cli-agent.md)与
 [实施计划](../../docs/development/cell-editor-cli-agent-plan.md)。A0 已接入离线 `agent contract`
 与显式 `--agent` 结果 profile；A1 已接入能力摘要、按需 schema 与共享查询投影，验收见阶段记录。
@@ -652,7 +677,7 @@ project/PR/cursor/asset/pin/role/max_bytes；非Busy立即返回，不重新whol
 FailedBusy仍保留。后续C5b已核Author/Saved各一次完整交付、正常退出与正式cold补后态并
 提交f45a2ad9，不能把单元回归或旧FailedBusy改写为当时实际成功。
 
-独立本地有两个窄例外，均不是原 Checked 写请求的降级路径：
+C5b 封存版 CLI 使用以下独立本地入口。当前创建与打开见[原生文档分区工程](#原生文档分区工程)。
 
 ```bash
 cell_editor_cli --project /Volumes/App/codex/Cell-editor-cli/c5b/qa/New.cell --name New --json project create

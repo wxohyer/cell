@@ -591,10 +591,9 @@ fn c5b_unsupported_local_sources_and_historical_export_body_fail_before_provider
         .0,
         2
     );
-    assert_eq!(
-        run(&["--json", "--project", missing, "project", "open"], b"").0,
-        2
-    );
+    let (exit, value, _) = run(&["--json", "--project", missing, "project", "open"], b"");
+    assert_eq!(exit, 1);
+    assert_eq!(value["error"]["code"], "not_found");
 }
 
 #[test]

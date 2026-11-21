@@ -56,7 +56,7 @@ Commands:
   project folders            Query the selected directory set only (JSON input)
   project create             GUI lifecycle JSON, or --project PATH --name NAME terminal create
   project recover-creation   Original recovery context JSON; connected or closed --project PATH
-  project open               GUI lifecycle JSON, or --project PATH --write foreground open
+  project open               GUI lifecycle JSON, or --project PATH terminal document open
   import3d prepare           Prepare bounded glTF/GLB import (checked JSON input)
   import3d cancel [HANDLE]   Cancel an original unconsumed glTF prepared import
   function-package prepare   Prepare a bounded .cellfn import (checked JSON input)
@@ -91,6 +91,7 @@ Commands:
   operation wait ID          Wait for the original operation receipt
   operation ack ID           Explicitly release a completed receipt payload
   command prepare            Prepare a checked project command (JSON input)
+  command execute            Execute a local document project --write command (JSON input)
   command apply [HANDLE]     Apply an opaque plan with its original context (JSON input)
   project save               Save through the selected session (JSON input)
   project save-settings      Save only project settings through the session (JSON input)
@@ -117,12 +118,12 @@ Options (separate option and value with a space):
   --session ID               Select an exact live headless session startup ID
   --write                    Required explicit access for session serve
   --project PATH             Open a native project read-only, without a GUI
+  --document-project         Explicitly select the default document-project command path
   --source author|saved      Project source (default: author); requires --project
   --profile PROFILE          native.raster (default) or web.raster; publication only
   --output PATH              Absolute UTF-8 output; publish .cellapp or package export .cellpack
   --overwrite                Explicitly allow replacement; publish/package export only
   --name NAME                Standalone project create only
-  --creation-profile ID      Optional registered template; closed project create only
   --recipe-asset ID          Saved Recipe selector; original Options codec
   --out NEW_DIRECTORY        Recipe-only new output directory (no overwrite mode)
   --job-timeout-secs N        Recipe job deadline seconds, 1..3600 (default 900)
@@ -185,11 +186,10 @@ one captured current published baseline, and the same product service/delivery.
 They default to --source saved, reject author/file/JSON/wait controls, and never
 reuse a previous CLI startup context. Old explicit source failures are not refreshed.
 
-C3 --project reads only: attach, project info, capabilities, asset list, domain
-query/discover (query validates the selected document), and entrypoint. It opens a ReadOnly
-Session lazily, after strict input validation. --source author reads current
-author documents; saved reads the saved publication. Local authoring and operation
-commands are unavailable for --project alone. session serve --project PATH --write
+Standalone project create/open, project info, asset list and document query use the
+document format. --source author reads current author documents; saved reads the
+saved publication. command execute and project save require --project PATH --write.
+session serve --project PATH --write
 holds a writable Session until clean shutdown. SIGINT/SIGTERM drain commands and
 refuse shutdown while dirty or unknown; save through --session then signal again.
 Serve stdout is lifecycle JSONL with --json: session_started (session metadata),
@@ -218,8 +218,8 @@ Project settings returns the formal author view, manifest_hash and original cont
 --project --source saved reads logical selected_saved settings; published settings require an explicit typed source query.
 Project folders uses the same explicit project/revision/cursor query; --source saved selects logical selected_saved.
 Published folders require an explicit project_folders_source request; folders_only is not a complete Saved Explorer.
-Standalone create returns closed_terminal with the original command ID; it does
-not advertise a live session. Open --project PATH --write aliases session serve.
+Standalone create returns the empty project's identity and initial revision.
+Standalone open returns the selected read-only project revision.
 GUI create/open uses original locator/access/expected_session_generation JSON;
 selected headless sessions cannot rebind. GUI lifecycle in batch must be last.
 Preview perform, function execution grants and MCP remain unavailable.
@@ -254,6 +254,7 @@ pub struct CliArgs {
     pub instance: Option<String>,
     pub session: Option<String>,
     pub project: Option<PathBuf>,
+    pub document_project: bool,
     pub source: ProjectSource,
     pub command: Command,
     pub input: InputSource,
@@ -265,6 +266,12 @@ pub struct CliArgs {
     pub name: Option<String>,
     pub creation_profile: Option<String>,
     pub recipe: Option<RecipeArgs>,
+}
+
+impl CliArgs {
+    pub fn local_document_project(&self) -> bool {
+        self.project.is_some() && self.command.is_document_project_command()
+    }
 }
 
 /// Raw selectors are forwarded to the original Recipe Options parser. This
@@ -342,6 +349,7 @@ pub enum Command {
     ProjectRecoverCreation,
     ProjectOpen,
     CommandPrepare,
+    DocumentExecute,
     CommandApply { prepared: Option<String> },
     ProjectSave,
     ProjectSaveSettings,
@@ -387,6 +395,19 @@ impl RunCommand {
 }
 
 impl Command {
+    fn is_document_project_command(&self) -> bool {
+        matches!(
+            self,
+            Self::ProjectCreate
+                | Self::ProjectOpen
+                | Self::ProjectInfo
+                | Self::AssetList
+                | Self::DocumentQuery
+                | Self::DocumentExecute
+                | Self::ProjectSave
+        )
+    }
+
     pub fn is_agent(&self) -> bool {
         matches!(
             self,
@@ -455,6 +476,7 @@ impl Command {
                 | Self::Request
                 | Self::Batch
                 | Self::CommandPrepare
+                | Self::DocumentExecute
                 | Self::CommandApply { .. }
                 | Self::ProjectSave
                 | Self::ProjectSaveSettings
@@ -530,6 +552,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     let mut session = None;
     let mut write = false;
     let mut project = None;
+    let mut document_project = false;
     let mut source = None;
     let mut agent = false;
     let mut input = None;
@@ -566,6 +589,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
                 }
                 project = Some(PathBuf::from(option_value(&mut args, "--project", false)?));
             }
+            Some("--document-project") => set_flag(&mut document_project, "--document-project")?,
             Some("--source") => {
                 if source.is_some() {
                     return Err(ParseError::invalid("--source may be specified only once"));
@@ -969,18 +993,55 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
             "discovery commands do not accept a target selector",
         ));
     }
-    if matches!(command, Command::SessionServe)
-        || (matches!(command, Command::ProjectOpen) && project.is_some())
+    if (document_project || (project.is_some() && command.is_document_project_command()))
+        && !matches!(command, Command::Help | Command::Version)
     {
-        if project.is_none() || !write {
+        if project.is_none() {
             return Err(ParseError::invalid(
-                "foreground session serve/project open requires --project PATH --write",
+                "--document-project requires --project PATH",
             ));
         }
-        if source.is_some()
-            || (matches!(command, Command::ProjectOpen)
-                && (input.is_some() || no_wait || timeout_ms.is_some()))
-        {
+        if no_wait || timeout_ms.is_some() || creation_profile.is_some() {
+            return Err(ParseError::invalid(
+                "--document-project uses a terminal result and creates an empty project",
+            ));
+        }
+        match command {
+            Command::DocumentExecute | Command::ProjectSave => {
+                if !write || source == Some(ProjectSource::Saved) {
+                    return Err(ParseError::invalid(
+                        "document project commands require --write and the author source",
+                    ));
+                }
+            }
+            Command::ProjectCreate
+            | Command::ProjectOpen
+            | Command::ProjectInfo
+            | Command::AssetList
+            | Command::DocumentQuery => {
+                if write || (command == Command::ProjectOpen && input.is_some()) {
+                    return Err(ParseError::invalid(
+                        "document project create/open/info/list/query uses a terminal invocation without --write",
+                    ));
+                }
+            }
+            _ => {
+                return Err(ParseError::unavailable(
+                    "command unavailable for document projects",
+                ));
+            }
+        }
+    } else if command == Command::DocumentExecute {
+        return Err(ParseError::invalid(
+            "command execute requires --project PATH --write",
+        ));
+    } else if command == Command::SessionServe {
+        if project.is_none() || !write {
+            return Err(ParseError::invalid(
+                "foreground session serve requires --project PATH --write",
+            ));
+        }
+        if source.is_some() {
             return Err(ParseError::invalid(
                 "foreground open accepts no source/JSON/wait controls; use C3 reads for a reader",
             ));
@@ -1009,7 +1070,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
                 | Command::SessionServe
                 | Command::RecipeInspect
                 | Command::RecipeRender
-        ) || (command == Command::ProjectOpen && project.is_some()))
+        ))
     {
         return Err(ParseError::unavailable(
             "--agent is a single-reply profile; batch, serving and Recipe retain their original result contracts",
@@ -1028,6 +1089,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         instance,
         session,
         project,
+        document_project,
         source: source.unwrap_or_default(),
         command,
         input: input.unwrap_or(InputSource::Stdin),
@@ -1183,6 +1245,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["recipe", "inspect"] => Command::RecipeInspect,
         ["recipe", "render"] => Command::RecipeRender,
         ["command", "prepare"] => Command::CommandPrepare,
+        ["command", "execute"] => Command::DocumentExecute,
         ["command", "apply"] => Command::CommandApply { prepared: None },
         ["command", "apply", prepared] => Command::CommandApply {
             prepared: Some((*prepared).to_owned()),
@@ -1775,23 +1838,20 @@ mod tests {
     }
 
     #[test]
-    fn creation_profile_is_explicit_closed_lifecycle_syntax() {
-        let args = arguments(&[
-            "project",
-            "create",
-            "--project",
-            "/Volumes/App/codex/Profile.cell",
-            "--name",
-            "Pair",
-            "--creation-profile",
-            "cell.blueprint.scalar-pair.v1",
-        ])
-        .unwrap();
-        assert_eq!(
-            args.creation_profile.as_deref(),
-            Some("cell.blueprint.scalar-pair.v1")
+    fn local_document_create_requires_an_empty_project() {
+        assert!(
+            arguments(&[
+                "project",
+                "create",
+                "--project",
+                "/Volumes/App/codex/Profile.cell",
+                "--name",
+                "Pair",
+                "--creation-profile",
+                "cell.blueprint.scalar-pair.v1",
+            ])
+            .is_err()
         );
-        assert_eq!(args.profile, PublicationProfile::default());
         let empty = arguments(&[
             "project",
             "create",
@@ -1802,6 +1862,7 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(empty.creation_profile, None);
+        assert!(empty.local_document_project());
         for words in [
             vec!["project", "info", "--creation-profile", "valid.v1"],
             vec!["project", "create", "--creation-profile", "valid.v1"],
@@ -1843,7 +1904,7 @@ mod tests {
     }
 
     #[test]
-    fn local_create_is_terminal_and_open_is_an_explicit_foreground_writer() {
+    fn local_create_and_open_default_to_terminal_document_projects() {
         let create = arguments(&[
             "project",
             "create",
@@ -1855,15 +1916,16 @@ mod tests {
         .unwrap();
         assert_eq!(create.command, Command::ProjectCreate);
         assert_eq!(create.name.as_deref(), Some("New"));
+        assert!(create.local_document_project());
         let open = arguments(&[
             "project",
             "open",
             "--project",
             "/Volumes/App/codex/Cell-editor-cli/c5b/New.cell",
-            "--write",
         ])
         .unwrap();
         assert_eq!(open.command, Command::ProjectOpen);
+        assert!(open.local_document_project());
         for words in [
             vec!["--project", "P.cell", "project", "create"],
             vec![
@@ -1876,7 +1938,7 @@ mod tests {
                 "--file",
                 "-",
             ],
-            vec!["--project", "P.cell", "project", "open"],
+            vec!["--project", "P.cell", "project", "open", "--write"],
             vec![
                 "--project",
                 "P.cell",

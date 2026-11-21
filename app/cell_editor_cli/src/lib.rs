@@ -6,6 +6,7 @@ pub mod args;
 pub mod backend;
 pub mod batch;
 pub mod local;
+mod local_document;
 pub mod output;
 pub mod recipe;
 pub mod workflow;
@@ -31,6 +32,9 @@ pub fn run_with_transport(
     stdin: &mut dyn Read,
     transport: &mut impl Transport,
 ) -> CliOutcome {
+    if args.document_project && !matches!(args.command, Command::Help | Command::Version) {
+        return run_local_document(&args, stdin);
+    }
     if matches!(args.command, Command::AgentObserve | Command::AgentRunCheck) {
         return agent_runtime::run(args, stdin, transport);
     }
@@ -62,6 +66,13 @@ pub fn run_with_transport(
         };
     }
     match run(args, stdin, transport) {
+        Ok(value) => CliOutcome::value(value),
+        Err(error) => CliOutcome::error(error),
+    }
+}
+
+pub fn run_local_document(args: &CliArgs, stdin: &mut dyn Read) -> CliOutcome {
+    match local_document::run(args, stdin) {
         Ok(value) => CliOutcome::value(value),
         Err(error) => CliOutcome::error(error),
     }
@@ -701,6 +712,14 @@ fn decode_input(
 }
 
 pub(crate) fn read_input(source: &InputSource, stdin: &mut dyn Read) -> Result<Value, BridgeError> {
+    read_input_or_empty(source, stdin, false)
+}
+
+fn read_input_or_empty(
+    source: &InputSource,
+    stdin: &mut dyn Read,
+    allow_empty: bool,
+) -> Result<Value, BridgeError> {
     let mut bytes = Vec::new();
     match source {
         InputSource::Stdin => stdin
@@ -722,6 +741,9 @@ pub(crate) fn read_input(source: &InputSource, stdin: &mut dyn Read) -> Result<V
             "input_too_large",
             "request input exceeds the 4 MiB protocol budget",
         ));
+    }
+    if allow_empty && bytes.iter().all(u8::is_ascii_whitespace) {
+        return Ok(json!({}));
     }
     cell_editor::automation::editor_ui_protocol::transport_json_value(&bytes).map_err(|error| {
         // A local syntax/depth budget is invalid CLI input. Host resource

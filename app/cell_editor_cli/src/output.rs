@@ -16,6 +16,7 @@ pub fn agent_intent(
         | Command::ResourcePackagePrepare => AgentIntent::Prepare,
         Command::AgentEditApply { .. }
         | Command::CommandApply { .. }
+        | Command::DocumentExecute
         | Command::HistoryUndo
         | Command::HistoryRedo
         | Command::SessionDiscard

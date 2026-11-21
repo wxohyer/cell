@@ -646,7 +646,7 @@ fn source_name(source: ProjectSource) -> &'static str {
     }
 }
 
-fn store_error(error: ProjectStoreError) -> BridgeError {
+pub(crate) fn store_error(error: ProjectStoreError) -> BridgeError {
     let code = serde_json::to_value(error.code())
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))

@@ -481,7 +481,14 @@ pub async fn resolve_asset(
     let project = session.manifest().project_id;
     let author_cursor =
         read_with_backoff(&context, || std::future::ready(session.author_cursor())).await?;
-    let catalog = if policy == RunReadPolicy::SavedPublished {
+    // Document sessions resolve metadata by ID. The browser directory is a
+    // window over the catalog, and its revision table cannot describe page roots.
+    let document_session = session
+        .document_session()
+        .filter(|_| policy == RunReadPolicy::ConfirmedAuthor);
+    let catalog = if document_session.is_some() {
+        None
+    } else if policy == RunReadPolicy::SavedPublished {
         let snapshot = read_with_backoff(&context, || {
             session.saved_publication_snapshot(project, expected)
         })
@@ -492,9 +499,9 @@ pub async fn resolve_asset(
                 "保存目录基线已变化",
             ));
         }
-        snapshot.catalog
+        Some(snapshot.catalog)
     } else {
-        read_with_backoff(&context, || std::future::ready(session.current_catalog())).await?
+        Some(read_with_backoff(&context, || std::future::ready(session.current_catalog())).await?)
     };
     check_current_revision(
         session,
@@ -504,7 +511,10 @@ pub async fn resolve_asset(
         "运行读取开始时项目版本已变化",
     )
     .await?;
-    if catalog.project_id != project {
+    if catalog
+        .as_ref()
+        .is_some_and(|catalog| catalog.project_id != project)
+    {
         return Err(error(
             ProjectSessionErrorCode::RevisionConflict,
             "运行目录项目身份不匹配",
@@ -514,7 +524,7 @@ pub async fn resolve_asset(
         asset: root,
         pinned: if policy == RunReadPolicy::SavedPublished {
             Some(
-                saved_metadata(&catalog, root)?
+                saved_metadata(catalog.as_ref().expect("publication catalog"), root)?
                     .saved_revision
                     .ok_or_else(|| {
                         error(ProjectSessionErrorCode::InvalidRequest, "发布入口尚未保存")
@@ -557,12 +567,14 @@ pub async fn resolve_asset(
                 }
                 requested.insert(queued_key.asset);
             }
-            frontier_metadata = if policy == RunReadPolicy::ConfirmedAuthor {
+            frontier_metadata = if let (RunReadPolicy::ConfirmedAuthor, Some(catalog)) =
+                (policy, catalog.as_ref())
+            {
                 read_frontier_metadata(
                     session,
                     project,
                     expected,
-                    &catalog,
+                    catalog,
                     requested.into_iter().collect(),
                     &context,
                 )
@@ -596,10 +608,20 @@ pub async fn resolve_asset(
                 "运行依赖闭包超出预算",
             ));
         }
-        let metadata = if policy == RunReadPolicy::SavedPublished {
-            saved_metadata(&catalog, key.asset)?
+        let metadata = if document_session.is_some() {
+            let metadata = read_with_backoff(&context, || {
+                session.read_asset_metadata(project, key.asset, expected)
+            })
+            .await?;
+            if metadata.asset != key.asset {
+                return Err(error(
+                    ProjectSessionErrorCode::InvalidTarget,
+                    "运行元数据资产身份不一致",
+                ));
+            }
+            metadata
         } else {
-            if !frontier_metadata.contains(&key.asset) {
+            if policy == RunReadPolicy::ConfirmedAuthor && !frontier_metadata.contains(&key.asset) {
                 return Err(error(
                     ProjectSessionErrorCode::InvalidTarget,
                     "当前运行元数据组缺少资产",
@@ -607,7 +629,7 @@ pub async fn resolve_asset(
             }
             // The exact fields were compared to this captured record by the
             // group reader. Retain IDs only, not a second frontier of strings.
-            saved_metadata(&catalog, key.asset)?
+            saved_metadata(catalog.as_ref().expect("catalog source"), key.asset)?
         };
         if required_kind
             .as_ref()
@@ -627,7 +649,43 @@ pub async fn resolve_asset(
             }
         });
         let (bytes, domain, author_revision, dirty, references, saved_revision) =
-            if let Some(revision) = published {
+            if let Some(document_session) = document_session {
+                let request = ProjectAuthorDocumentRequest {
+                    project,
+                    asset: key.asset,
+                    expected_project_revision: expected,
+                    max_bytes: limits.document_bytes,
+                };
+                let document = read_with_backoff(&context, || {
+                    document_session.read_execution_document(
+                        request.clone(),
+                        key.pinned,
+                        context.clone(),
+                    )
+                })
+                .await?;
+                if document.project != project
+                    || document.asset != key.asset
+                    || document.project_revision != expected
+                    || document.saved_revision != metadata.saved_revision
+                    || key.pinned.is_some_and(|pin| {
+                        document.saved_revision != Some(pin) || document.document.dirty
+                    })
+                {
+                    return Err(error(
+                        ProjectSessionErrorCode::RevisionConflict,
+                        "运行文档与冻结修订不一致",
+                    ));
+                }
+                (
+                    (*document.document.bytes).clone(),
+                    document.document.domain,
+                    key.pinned.is_none().then_some(document.document.revision),
+                    document.document.dirty,
+                    document.references,
+                    document.saved_revision,
+                )
+            } else if let Some(revision) = published {
                 let request = ProjectResourceBlobRequest {
                     project,
                     asset: key.asset,
@@ -701,7 +759,7 @@ pub async fn resolve_asset(
             ));
         }
         let mut blobs = BTreeMap::new();
-        if let Some(revision) = saved_revision {
+        if let (Some(catalog), Some(revision)) = (catalog.as_ref(), saved_revision) {
             let record = catalog
                 .revisions
                 .get(&revision)
@@ -769,11 +827,14 @@ pub async fn resolve_asset(
             let pinned =
                 if policy == RunReadPolicy::SavedPublished && reference.pinned_revision.is_none() {
                     Some(
-                        saved_metadata(&catalog, reference.asset)?
-                            .saved_revision
-                            .ok_or_else(|| {
-                                error(ProjectSessionErrorCode::InvalidRequest, "发布依赖尚未保存")
-                            })?,
+                        saved_metadata(
+                            catalog.as_ref().expect("publication catalog"),
+                            reference.asset,
+                        )?
+                        .saved_revision
+                        .ok_or_else(|| {
+                            error(ProjectSessionErrorCode::InvalidRequest, "发布依赖尚未保存")
+                        })?,
                     )
                 } else {
                     reference.pinned_revision

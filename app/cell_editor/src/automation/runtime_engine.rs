@@ -184,7 +184,11 @@ impl Automation {
                             .copied()
                             .collect::<std::collections::BTreeSet<_>>()
                             .into_iter().collect::<Vec<_>>();
-                        if !assets.is_empty() {
+                        if session.document_session().is_some() {
+                            crate::run_input::read_with_backoff(&operation_context, || {
+                                std::future::ready(session.authorize_asset_views(project, &assets, revision))
+                            }).await.map_err(BridgeError::from)?;
+                        } else if !assets.is_empty() {
                         let entries = crate::run_input::read_with_backoff(&operation_context, || {
                             session.read_asset_metadata_batch(project, assets.clone(), revision)
                         }).await.map_err(BridgeError::from)?;

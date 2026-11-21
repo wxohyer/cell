@@ -663,6 +663,9 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         expected_revision: ProjectRevision,
     ) -> Result<(), ProjectSessionPortError> {
         self.exact_project(project, expected_revision)?;
+        for asset in assets {
+            self.session.authorize_asset_view(*asset)?;
+        }
         let records = self.records()?;
         if assets.iter().any(|asset| !records.contains_key(asset)) {
             return Err(error(ProjectSessionErrorCode::NotFound, "目录没有此资源"));

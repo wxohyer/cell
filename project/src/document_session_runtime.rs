@@ -907,7 +907,7 @@ impl<S: AsyncStorage> Session<S> {
             let reader = Reader::new(self.publisher.storage(), self.project(), &context);
             let mut limit = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
             Arc::new(
-                self.read_document(&reader, &head, asset, saved, &mut limit)
+                self.read_document(&reader, &head, asset, saved, None, &mut limit)
                     .await
                     .map_err(|error| port("open selected document", error))?,
             )
@@ -941,6 +941,7 @@ impl<S: AsyncStorage> Session<S> {
         head: &DocumentStorageHead,
         asset: AssetId,
         saved: bool,
+        pin: Option<db::AssetRevisionId>,
         limit: &mut DocumentStorageReadBudget,
     ) -> Result<Opened> {
         let saved_entry = reader
@@ -950,6 +951,12 @@ impl<S: AsyncStorage> Session<S> {
                 limit,
             )
             .await?;
+        if pin.is_some_and(|pin| saved_entry.and_then(|entry| entry.saved_revision) != Some(pin)) {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::TargetNotFound,
+                "requested Saved revision is not retained by this document",
+            ));
+        }
         let entry = if saved || head.author_directory == head.saved_directory {
             saved_entry
         } else {
@@ -1886,6 +1893,101 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
         let required = requirement(self.project(), None, "project.view")
             .map_err(|error| port("authorize project view", error))?;
         self.check(&required)
+    }
+
+    fn authorize_asset_view(&self, asset: AssetId) -> PortResult<()> {
+        self.authorize_project_view()?;
+        self.check_asset(asset, "asset.view")
+    }
+
+    fn read_execution_document(
+        &self,
+        request: crate::ProjectAuthorDocumentRequest,
+        pin: Option<db::AssetRevisionId>,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAuthorDocument> {
+        Box::pin(async move {
+            const OP: &str = "read document execution source";
+            if request.project != self.project() {
+                return Err(conflict("execution source belongs to another project"));
+            }
+            let asset = request.asset;
+            self.authorize_asset_view(asset)?;
+            let _generation = self.read_generation()?;
+            let (head, image, cached) = {
+                let state = self.lock()?;
+                if state.author.sequence != request.expected_project_revision.value() {
+                    return Err(conflict(
+                        "author revision changed before execution source read",
+                    ));
+                }
+                if state.pending.as_ref().is_some_and(|p| p.relocating) {
+                    return Err(busy());
+                }
+                let cached = if pin.is_none() {
+                    state
+                        .opened
+                        .get(&asset)
+                        .map(|doc| &doc.opened)
+                        .or_else(|| pending_created(&state, asset))
+                        .cloned()
+                } else {
+                    None
+                };
+                if pin.is_none() && cached.is_none() && state.pending.is_some() {
+                    return Err(busy());
+                }
+                (state.author.clone(), state.durable_image, cached)
+            };
+            let opened = if let Some(opened) = cached {
+                opened
+            } else {
+                self.verify_view_image(image, &context).await?;
+                let reader = Reader::new(self.publisher.storage(), self.project(), &context);
+                let mut limit = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
+                let opened = self
+                    .read_document(&reader, &head, asset, pin.is_some(), pin, &mut limit)
+                    .await
+                    .map_err(|error| port(OP, error))?;
+                self.verify_view_image(image, &context).await?;
+                Arc::new(opened)
+            };
+            self.authorize_asset_view(asset)?;
+            for dependency in &opened.dependencies {
+                self.check(dependency)?;
+            }
+            let bytes =
+                crate::ProjectDocumentBytes::from_working_state(Arc::clone(&opened.working));
+            let size = bytes.size_upper_bound() as u64;
+            if size > request.max_bytes {
+                return Err(ProjectSessionPortError::new(
+                    ProjectSessionErrorCode::BudgetExceeded,
+                    OP,
+                    "document exceeds execution read budget",
+                ));
+            }
+            context
+                .check(size)
+                .map_err(|error| port(OP, storage_read_error(error)))?;
+            if self.lock()?.author != head {
+                return Err(conflict(
+                    "author source changed during execution source read",
+                ));
+            }
+            Ok(crate::ProjectAuthorDocument {
+                project: request.project,
+                project_revision: request.expected_project_revision,
+                asset,
+                saved_revision: opened.asset.current_revision,
+                references: opened.working.referenced_assets().to_vec(),
+                document: crate::ProjectWorkingCopy {
+                    domain: opened.adapter.domain().to_string(),
+                    revision: opened.source.author_revision,
+                    bytes,
+                    dirty: opened.dirty,
+                },
+            })
+        })
     }
 
     fn authorize_document_view(&self, baseline: ProjectDocumentBaseline) -> PortResult<()> {

@@ -740,7 +740,7 @@ impl<S: AsyncStorage> Session<S> {
                     cached
                 } else {
                     Arc::new(
-                        self.read_document(reader, head, author.asset, false, &mut budget)
+                        self.read_document(reader, head, author.asset, false, None, &mut budget)
                             .await?,
                     )
                 };

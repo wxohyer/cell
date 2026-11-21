@@ -337,6 +337,38 @@ fn selected_document_accept_recover_save_and_reopen() {
             .open_document_project(locator.clone(), ProjectAccessMode::Writable)
             .await
             .unwrap();
+        let execution = crate::ProjectAuthorDocumentRequest {
+            project: reopened.manifest().project_id,
+            asset: main,
+            expected_project_revision: ProjectRevision::new(1),
+            max_bytes: 64,
+        };
+        let author = reopened
+            .read_execution_document(execution.clone(), None, OperationContext::default())
+            .await
+            .unwrap();
+        assert_eq!(author.document.bytes.as_slice(), b"after");
+        assert!(author.document.dirty);
+        let saved = reopened
+            .read_execution_document(
+                execution.clone(),
+                initial_saved_revision,
+                OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(saved.document.bytes.as_slice(), b"before");
+        assert!(!saved.document.dirty);
+        assert_eq!(saved.saved_revision, initial_saved_revision);
+        let missing = reopened
+            .read_execution_document(
+                execution,
+                Some(SystemIdGenerator.generate()),
+                OperationContext::default(),
+            )
+            .await;
+        assert!(matches!(missing, Err(error) if error.code() == ProjectSessionErrorCode::NotFound));
+        assert!(reopened.current_open_document(main).is_err());
         let recovered = reopened.open_document(main).await.unwrap();
         assert_eq!(recovered.working.encode(), b"after");
         assert_eq!(recovered.asset.current_revision, initial_saved_revision);

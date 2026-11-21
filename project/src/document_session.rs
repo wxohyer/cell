@@ -282,6 +282,14 @@ pub trait ProjectDocumentSessionPort {
     fn current_revision(&self) -> Result<ProjectRevision, ProjectSessionPortError>;
     fn state(&self) -> Result<ProjectDocumentSessionState, ProjectSessionPortError>;
     fn authorize_project_view(&self) -> Result<(), ProjectSessionPortError>;
+    fn authorize_asset_view(&self, asset: AssetId) -> Result<(), ProjectSessionPortError>;
+    /// Read an exact author document or its retained Saved revision without attaching an edit view.
+    fn read_execution_document(
+        &self,
+        request: crate::ProjectAuthorDocumentRequest,
+        pin: Option<db::AssetRevisionId>,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectAuthorDocument>;
     fn authorize_document_view(
         &self,
         baseline: ProjectDocumentBaseline,

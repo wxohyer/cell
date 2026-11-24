@@ -6,6 +6,8 @@ mod document_project;
 mod document_recovery;
 mod entrypoints;
 mod file_manager;
+#[cfg(not(target_arch = "wasm32"))]
+mod gltf_imports;
 mod lifecycle_guard;
 mod prefab_author;
 mod recent_projects;
@@ -2115,6 +2117,21 @@ impl ProjectController {
         self.invalidate_scene_snapshot();
         let context = OperationContext::default();
         self.scene_import_cancel = Some(context.cancellation.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        if session.document_session().is_some() {
+            return self.import_document_gltf(
+                session,
+                revision,
+                generation,
+                destination,
+                crate::gltf_source::GltfSource {
+                    bytes,
+                    name: source_name,
+                    dependencies,
+                },
+                context,
+            );
+        }
         #[cfg(feature = "memory-authoring-test")]
         if self.scene.authoring_mode == ProjectAuthoringMode::Session {
             let cursor = match session.edit_cursor() {
@@ -4947,18 +4964,33 @@ impl ProjectController {
                         .as_ref()
                         .is_none_or(|bound| !ProjectSessionHandle::ptr_eq(bound, &session))
                 {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if session.document_session().is_some()
+                        && let Ok(imported) = result
+                    {
+                        self.confirm_consumed_document_result(session, imported.applied);
+                    }
                     return completed_scene_import(outcome("原项目导入已结束，当前项目保持不变"));
                 }
                 self.scene_import_cancel = None;
                 completed_scene_import(match result {
                     Ok(imported) => {
                         // A later author Undo may already have removed this Prefab.
-                        if session.current_catalog().ok().is_some_and(|catalog| {
-                            catalog
-                                .assets
-                                .get(&imported.prefab)
-                                .is_some_and(|asset| asset.kind == db::AssetKind::Prefab)
-                        }) {
+                        let selected =
+                            if session.document_session().is_some() {
+                                imported.applied.diff.changes.iter().any(|change| matches!(change,
+                                cell_project::ProjectChange::EntryCreated { entry }
+                                if entry.key == (ProjectEntryRef::Asset { id: imported.prefab })
+                            ))
+                            } else {
+                                session.current_catalog().ok().is_some_and(|catalog| {
+                                    catalog
+                                        .assets
+                                        .get(&imported.prefab)
+                                        .is_some_and(|asset| asset.kind == db::AssetKind::Prefab)
+                                })
+                            };
+                        if selected {
                             self.scene.browser_selection = Some(imported.prefab);
                             self.scene.selected_prefab = Some(imported.prefab);
                         }

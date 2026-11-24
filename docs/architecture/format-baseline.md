@@ -1,8 +1,27 @@
 # Cell 当前格式基线
 
-## 下一代可编辑工程
+## 原生文档分区工程的资源导入
 
-工程引导与 HEAD 均使用标识 `cell-packed-project`，wire 版本为 1，HEAD 还必须匹配 `packed_v1`。旧标识 `cell-project-refs` 在打开写会话前即被拒绝。控制记录保留规范 JSON，typed CAS 的固定头为 8 字节魔数 `CELLOB\x01\0`、1 字节版本、1 字节角色与 16 字节工程 ID，之后是有界的规范二进制载荷。RawBody 保存其原始字节。对象大小、权限、引用类型、语义校验及崩溃顺序分别验证。见[详细设计](packed-project-format-design.md)。
+桌面与 CLI 使用 `cell-document-project` v2。资源批量导入复用同一 Bootstrap、HEAD、目录、
+文档根、索引页和段，正文与附属角色分别进入同一文档索引。导入事务一次发布新资源的
+Author 和 Saved 根，保留其他文档待保存的状态。设计、配额和读取规则见
+[文档分区工程存储](document-scoped-project-storage.md)。
+
+原资产元数据增加可选的 `raw_revision`，绑定新导入的不可变资源与目录中保留的 Saved
+revision。分页作者文档和既有单组原始正文省略该字段。多角色资源在现有索引的 role `0` 下
+使用 16 字节大端序号标记各组。序号 `0` 是目录清单，固定前缀 `CDRM\x01` 之后为小端
+`u16` 记录数，每条记录携带 `u8` 角色名长度、UTF-8 角色名、32 字节摘要和小端 `u64`
+正文长度。`content` 居首，附属角色按名排序，非空载荷对应后续序号的分块组。读取校验
+清单结构、角色和资源的精确 revision，重开、结果确认和段整理沿用现有 HEAD 选根。
+
+当前 reader 继续读取此前同版工程的单组原始正文。旧程序可识别 v2 控制记录，新资源原始
+元数据和多角色内容需要现行 reader。GLB 的 Model、Material、Texture、Animation、Prefab
+及 ImportRecord 领域 codec 保留各自的格式与校验；`ImportDocumentResources` 是会话
+命令，结果票据绑定正文及各角色摘要。
+
+## 封存对照的 packed 工程
+
+封存对照版本的工程引导与 HEAD 均使用标识 `cell-packed-project`，wire 版本为 1，HEAD 还必须匹配 `packed_v1`。旧标识 `cell-project-refs` 在打开写会话前即被拒绝。控制记录保留规范 JSON，typed CAS 的固定头为 8 字节魔数 `CELLOB\x01\0`、1 字节版本、1 字节角色与 16 字节工程 ID，之后是有界的规范二进制载荷。RawBody 保存其原始字节。对象大小、权限、引用类型、语义校验及崩溃顺序分别验证。见[详细设计](packed-project-format-design.md)。
 
 同一代的 HEAD 同时选择逻辑状态和物理 `pack_index`。小对象共享不可变段，索引页和段都按内容摘要寻址。创建和常规发布计划分别保存在独立位置，以便恢复中断的发布。整理先写完整的新段和索引，取得独占对象租约后核对当前 HEAD、原子换根，再清除已失去引用的旧文件。
 

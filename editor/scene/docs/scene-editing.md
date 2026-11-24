@@ -86,6 +86,14 @@ Material 种类、精确 revision 归属和完整目标关系沿用 Project 的�
 
 ## 自包含 GLB
 
+原生文档工程的桌面文件选择器使用 `prepare_document_gltf_import`，独立 CLI 的自包含 GLB 入口
+使用 `prepare_document_glb_import`。两者共用 `three_d_tools` 转换及 Scene 领域 Adapter，
+构造同一个 `ImportDocumentResources` Project Command。导入保留模型块、纹理块、独立材质、动画、
+Prefab、来源文件和固定版本 provenance。已导入资源在一次事务中进入 Author 与 Saved，现有文档的
+待保存修改保留在 Author。资源批量导入最多 128 MiB，每资源最多 48 MiB，含其正文和附属块。
+命令 ID 固定新资源的身份，回执关联原请求；取消在转换期间生效，命令提交后继续接收原结果。
+终端调用见 [Cell Editor CLI](../../../app/cell_editor_cli/README.md#原生文档分区工程)。
+
 `import_self_contained_glb` 接受最多 64 MiB 的 GLB 2.0，无外部 URI；文件选择宿主必须在
 整块读取/复制之前限制文件大小。转换的 decoded、working、output 分别限制为 128 MiB，
 不把这些独立预算相加后声称为进程峰值内存上限。

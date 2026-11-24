@@ -71,6 +71,20 @@ impl ProjectDomainAdapter for ImportRecordAdapter {
             .and_then(|record| record.validate_blob(role, bytes))
             .map_err(domain_error)
     }
+
+    fn validate_resolved_import_manifest(
+        &self,
+        kind: &AssetKind,
+        document: &[u8],
+        blobs: &[db::BlobReference],
+    ) -> Result<(), ProjectCommandError> {
+        if !self.supports(kind) {
+            return Err(invalid("import record asset kind"));
+        }
+        ImportRecord::decode(document)
+            .and_then(|record| record.validate_blob_manifest(blobs))
+            .map_err(domain_error)
+    }
     fn referenced_assets(
         &self,
         bytes: &[u8],

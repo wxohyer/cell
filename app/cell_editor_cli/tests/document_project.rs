@@ -174,3 +174,165 @@ fn terminal_default_does_not_open_a_packed_bootstrap() {
         "{reply}",
     );
 }
+
+#[test]
+fn terminal_glb_import_reopens_all_resources_without_publishing_other_author_changes() {
+    let root =
+        Workspace(std::env::temp_dir().join(format!("document-glb-{}", uuid::Uuid::new_v4())));
+    std::fs::create_dir(&root.0).unwrap();
+    let path = root.0.join("Import.cell");
+    let created = passed(&path, &["--name", "Import", "project", "create"], None);
+    let index = passed(
+        &path,
+        &["--write", "command", "execute"],
+        Some(json!({
+            "expected_revision": created["project_revision"],
+            "command_id": id(),
+            "command": {
+                "command": "create_asset",
+                "parent": {"entry": "project", "id": created["project"]},
+                "name": "Unpublished.eui",
+                "kind": {"custom": "ui"},
+            }
+        })),
+    );
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../cell_editor/fixtures/four-stroke-engine.glb");
+    let request = json!({
+        "source_path": source,
+        "expected_revision": index["command"]["revision"],
+        "command_id": id(),
+        "destination": "Models",
+    });
+    let bad_source = root.0.join("Invalid.glb");
+    std::fs::write(&bad_source, b"invalid GLB").unwrap();
+    let mut bad_request = request.clone();
+    bad_request["source_path"] = json!(bad_source);
+    let (accepted, invalid) = invoke(&path, &["--write", "import3d", "glb"], Some(bad_request));
+    assert!(!accepted);
+    assert_eq!(invalid["error"]["code"], "invalid_request");
+    let imported = passed(
+        &path,
+        &["--write", "import3d", "glb"],
+        Some(request.clone()),
+    );
+    assert_eq!(imported["command"]["status"], "applied");
+    assert_eq!(imported["dirty"], true);
+    let assets = imported["assets"].as_array().unwrap();
+    assert_eq!(assets.len(), 10);
+    let prefab = assets
+        .iter()
+        .find(|asset| asset["kind"] == "prefab")
+        .unwrap();
+    assert_eq!(prefab["id"], imported["prefab"]);
+    assert!(
+        assets
+            .iter()
+            .any(|asset| asset["kind"] == "animation" && asset["display_name"] == "Cycle_720")
+    );
+    assert!(assets.iter().any(|asset| asset["kind"] == "model"));
+    assert_eq!(
+        assets
+            .iter()
+            .filter(|asset| asset["kind"] == "material")
+            .count(),
+        6
+    );
+    assert_eq!(
+        assets
+            .iter()
+            .filter(|asset| asset["path"].as_str().unwrap().ends_with(".cellimport"))
+            .count(),
+        1
+    );
+    let saved = passed(&path, &["--source", "saved", "asset", "list"], None);
+    let reopened = saved["assets"].as_array().unwrap();
+    assert_eq!(assets.len(), reopened.len());
+    for asset in assets {
+        let current = reopened
+            .iter()
+            .find(|row| row["id"] == asset["id"])
+            .unwrap();
+        assert_eq!(current["current_revision"], asset["revision"]);
+        assert_eq!(current["path"], asset["path"]);
+        assert!(
+            current["path"]
+                .as_str()
+                .unwrap()
+                .starts_with("Models/import-")
+        );
+    }
+    let author = passed(&path, &["asset", "list"], None);
+    assert_eq!(author["assets"].as_array().unwrap().len(), assets.len() + 1);
+    pollster::block_on(async {
+        use cell_project::{
+            DesktopProjectStoreProvider, ProjectAccessMode, ProjectAuthorDocumentRequest,
+            ProjectLocator, ProjectResourceBlobRequest, ProjectStoreProvider,
+        };
+        let provider = DesktopProjectStoreProvider::new();
+        cell_editor::session_api::configure_product_provider(&provider).unwrap();
+        let session = provider
+            .open_document_project(
+                ProjectLocator::DesktopPath(path.clone()),
+                ProjectAccessMode::ReadOnly,
+            )
+            .await
+            .unwrap();
+        let project = session.manifest().project_id;
+        let expected = session.current_revision().unwrap();
+        let model = assets
+            .iter()
+            .find(|asset| asset["kind"] == "model")
+            .unwrap();
+        let asset = model["id"].as_str().unwrap().parse().unwrap();
+        let revision = model["revision"].as_str().unwrap().parse().unwrap();
+        let roles = session
+            .document_blob_manifest(project, asset, revision, expected, Default::default())
+            .await
+            .unwrap();
+        let role = roles.iter().find(|role| role.role != "content").unwrap();
+        let block = session
+            .read_document_blob(
+                ProjectResourceBlobRequest {
+                    project,
+                    asset,
+                    revision,
+                    role: role.role.clone(),
+                    max_bytes: role.len,
+                    expected_project_revision: Some(expected),
+                },
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(block.blob, role.blob);
+        assert_eq!(db::BlobId::for_bytes(&block.bytes), role.blob);
+        let source = assets
+            .iter()
+            .find(|asset| asset["kind"]["custom"] == "cell.import_record")
+            .unwrap();
+        let source = session
+            .read_execution_document(
+                ProjectAuthorDocumentRequest {
+                    project,
+                    asset: source["id"].as_str().unwrap().parse().unwrap(),
+                    expected_project_revision: expected,
+                    max_bytes: 1 << 20,
+                },
+                Some(source["revision"].as_str().unwrap().parse().unwrap()),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+        assert!(source.references.iter().any(|reference| {
+            reference.asset == asset && reference.pinned_revision == Some(revision)
+        }));
+    });
+    let (available, original) = invoke(&path, &["command", "result", "get"], Some(request.clone()));
+    assert!(!available);
+    assert_eq!(original["status"], "result_details_expired");
+    assert_eq!(original["result_ticket"], imported["result_ticket"]);
+    let (applied, conflict) = invoke(&path, &["--write", "import3d", "glb"], Some(request));
+    assert!(!applied);
+    assert_eq!(conflict["error"]["code"], "revision_conflict");
+}

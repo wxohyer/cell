@@ -12,6 +12,84 @@ use cell_project::{
 use db::AssetKind;
 use std::sync::Arc;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use scene_editor::{DocumentGltfImportTarget, GltfImportError, PreparedDocumentGltfImport};
+
+/// Read the selected native source under the same limit as the GUI picker and
+/// convert it into the shared document-project resource command.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn prepare_native_document_glb_import(
+    path: &std::path::Path,
+    target: DocumentGltfImportTarget,
+) -> Result<PreparedDocumentGltfImport, GltfImportError> {
+    let source =
+        crate::gltf_source::GltfSource::read_native(path).map_err(GltfImportError::InvalidInput)?;
+    scene_editor::prepare_document_glb_import(
+        &source.bytes,
+        &source.name,
+        target,
+        Default::default(),
+    )
+    .await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub struct DocumentResourceCommandError {
+    pub error: ProjectSessionPortError,
+    pub ticket: Option<Box<cell_project::ProjectDocumentCommandTicket>>,
+}
+
+/// Execute the original command once. If the call loses the receipt, look up
+/// that same ticket and preserve it for the caller when the outcome is unknown.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn execute_document_resource_command(
+    session: &dyn cell_project::ProjectDocumentSessionPort,
+    revision: cell_project::ProjectRevision,
+    id: cell_project::ProjectCommandId,
+    command: cell_project::ProjectCommand,
+) -> Result<
+    (
+        cell_project::ProjectCommandResult,
+        cell_project::ProjectDocumentCommandTicket,
+    ),
+    DocumentResourceCommandError,
+> {
+    use cell_project::ProjectDocumentCommandOutcome;
+    let ticket = session
+        .project_command_result_ticket(revision, id, &command)
+        .map_err(|error| DocumentResourceCommandError {
+            error,
+            ticket: None,
+        })?;
+    let result = match session.execute_project_command(revision, id, command).await {
+        Ok(result) => result,
+        Err(error) => {
+            let mut outcome = session.query_command_result(ticket.clone()).await;
+            if matches!(outcome, Ok(ProjectDocumentCommandOutcome::AwaitingRecovery))
+                && session.flush_document_recovery().await.is_ok()
+            {
+                outcome = session.query_command_result(ticket.clone()).await;
+            }
+            match outcome {
+                Ok(ProjectDocumentCommandOutcome::Synced { result }) => result,
+                Ok(ProjectDocumentCommandOutcome::NotCommitted) => {
+                    return Err(DocumentResourceCommandError {
+                        error,
+                        ticket: None,
+                    });
+                }
+                _ => {
+                    return Err(DocumentResourceCommandError {
+                        error,
+                        ticket: Some(Box::new(ticket)),
+                    });
+                }
+            }
+        }
+    };
+    Ok((result, ticket))
+}
+
 /// Product policy for the `main` entrypoint, shared with the GUI selection gate.
 pub fn main_entrypoint_policy() -> ProjectEntrypointPolicy {
     ProjectEntrypointPolicy {

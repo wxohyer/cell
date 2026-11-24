@@ -189,6 +189,17 @@ impl ProjectDomainAdapter for ThreeDResourceAdapter {
             .map_err(asset_error)
     }
 
+    fn validate_resolved_import_manifest(
+        &self,
+        kind: &AssetKind,
+        document: &[u8],
+        blobs: &[db::BlobReference],
+    ) -> Result<(), ProjectCommandError> {
+        Self::decode_kind(document, kind)?
+            .validate_blob_manifest(blobs)
+            .map_err(asset_error)
+    }
+
     fn referenced_assets(
         &self,
         bytes: &[u8],

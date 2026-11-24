@@ -16,6 +16,7 @@ cell_editor_cli --project /absolute/Empty.cell --name Empty --json project creat
 cell_editor_cli --project /absolute/Empty.cell --json project open
 cell_editor_cli --project /absolute/Empty.cell --source saved --json asset list
 cell_editor_cli --project /absolute/Empty.cell --write --json command execute --file command.json
+cell_editor_cli --project /absolute/Empty.cell --write --json import3d glb --file import.json
 cell_editor_cli --project /absolute/Empty.cell --write --json project save --file save.json
 ```
 
@@ -37,6 +38,14 @@ cell_editor_cli --project /absolute/Empty.cell --write --json project save --fil
 `project save` 的查询输入应包含原两个字段和 `"command":{"command":"save_all"}`。
 查询返回的 `result_confirmation` 对象可传给 `--write command result ack`。
 已过期的原请求返回明确的过期状态。
+
+`import3d glb` 接受自包含 GLB 2.0。`import.json` 传入绝对本地 `source_path`、
+从 Author `project info` 取得的 `expected_revision`、调用者分配的 `command_id`，以及
+可选的项目相对 `destination` 目录。CLI 与桌面选择器共用领域转换器，原生工程以一个命令发布生成的
+Model、Material、Texture、Animation、Prefab 和来源记录。成功回执的 `assets` 包含每项资源的
+ID、类型、路径、名称和 revision，`prefab` 是这次导入的 Prefab ID。相关资源同时加入 Author 和
+Saved，其他未保存修改仍需 `project save`。查询原导入的结果可提交 `result_ticket`；若标准输出失败，
+保留原 GLB 字节，用相同的 `import.json` 执行 `command result get`。
 
 macOS 和 Linux 的 `--project PATH --write project compact` 运行原项目会话的空间整理，
 报告段数、逻辑字节、读代和读者占用情况。

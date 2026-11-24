@@ -1,7 +1,7 @@
 //! Terminal native document-project commands. The selected provider and
 //! ProjectDocumentSession own validation, author state and persistence.
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cell_editor::automation::protocol::{MAX_RESULT_BYTES, encode_bounded};
 use cell_editor::automation::{BridgeError, Reply};
@@ -13,7 +13,7 @@ use cell_project::{
     ProjectLifecycleCommands, ProjectLocator, ProjectRevision, ProjectStoreError,
     ProjectStoreProvider,
 };
-use db::AssetId;
+use db::{AssetId, AssetPath};
 use serde_json::{Map, Value, json};
 
 use crate::args::{CliArgs, Command, ProjectSource};
@@ -27,9 +27,17 @@ enum Operation {
     },
     Query(ProjectDomainQuery),
     Execute(OriginalCommand),
+    ImportGlb(GlbImportRequest),
     QueryResult(ResultLookup),
     AckResult(ProjectDocumentResultConfirmation),
     Compact,
+}
+
+struct GlbImportRequest {
+    source_path: PathBuf,
+    expected_revision: ProjectRevision,
+    command_id: ProjectCommandId,
+    destination: Option<AssetPath>,
 }
 
 struct OriginalCommand {
@@ -41,6 +49,7 @@ struct OriginalCommand {
 enum ResultLookup {
     Ticket(ProjectDocumentCommandTicket),
     Original(OriginalCommand),
+    Glb(GlbImportRequest),
 }
 
 pub(super) struct Delivery {
@@ -92,12 +101,17 @@ pub(super) fn run(args: &CliArgs, stdin: &mut dyn Read, delivery: &mut Option<De
             crate::read_input(&args.input, stdin)?,
             args.command == Command::ProjectSave,
         )?),
+        Command::Import3dGlb => {
+            Operation::ImportGlb(parse_glb_request(crate::read_input(&args.input, stdin)?)?)
+        }
         Command::DocumentResultGet => {
             let input = crate::read_input(&args.input, stdin)?;
             let lookup = if input.get("request_binding").is_some() {
                 ResultLookup::Ticket(
                     serde_json::from_value(input).map_err(|error| invalid(error.to_string()))?,
                 )
+            } else if input.get("source_path").is_some() {
+                ResultLookup::Glb(parse_glb_request(input)?)
             } else {
                 ResultLookup::Original(parse_command(input, false)?)
             };
@@ -207,25 +221,44 @@ async fn execute(
                     .execute_project_command(revision, id, command)
                     .await?
             };
-            // A terminal writer keeps its lease until the original accepted
-            // command crosses the recovery boundary.
-            if result.status == ProjectCommandStatus::AcceptedInSession {
-                session.flush_document_recovery().await?;
+            command_reply(session, result, ticket, delivery).await
+        }
+        Operation::ImportGlb(request) => {
+            if session.current_revision()? != request.expected_revision {
+                return Err(BridgeError::new(
+                    "revision_conflict",
+                    "document project revision changed",
+                ));
             }
-            let state = session.state()?;
-            let value = json!({
-                "project": session.manifest().project_id,
-                "command": result,
-                "result_ticket": ticket,
-                "recovery_synced": state.recovery_synced,
-                "saved_through": state.saved_through,
-                "dirty": state.dirty,
-            });
-            if matches!(
+            let prepared = prepare_glb(&session, &request).await?;
+            let (result, ticket) =
+                match cell_editor::session_api::execute_document_resource_command(
+                    session.as_ref(),
+                    request.expected_revision,
+                    request.command_id,
+                    prepared.command,
+                )
+                .await
+                {
+                    Ok(pair) => pair,
+                    Err(failure) => {
+                        let error = BridgeError::from(failure.error);
+                        return match failure.ticket {
+                            Some(ticket) => Ok(
+                                json!({"error": error.with_operation(ticket.command_id.to_string()), "result_ticket": ticket}),
+                            ),
+                            None => Err(error),
+                        };
+                    }
+                };
+            let accepted = matches!(
                 result.status,
-                ProjectCommandStatus::AcceptedInSession | ProjectCommandStatus::Applied
-            ) {
-                *delivery = Some(Delivery { session, result });
+                ProjectCommandStatus::Applied | ProjectCommandStatus::AcceptedInSession
+            );
+            let mut value = command_reply(session, result, ticket, delivery).await?;
+            if accepted {
+                value["prefab"] = json!(prepared.prefab);
+                value["assets"] = json!(prepared.assets);
             }
             Ok(value)
         }
@@ -237,6 +270,14 @@ async fn execute(
                     original.id,
                     &original.command,
                 )?,
+                ResultLookup::Glb(request) => {
+                    let prepared = prepare_glb(&session, &request).await?;
+                    session.project_command_result_ticket(
+                        request.expected_revision,
+                        request.command_id,
+                        &prepared.command,
+                    )?
+                }
             };
             let status = match session.query_command_result(ticket.clone()).await? {
                 ProjectDocumentCommandOutcome::Synced { result } => {
@@ -272,6 +313,85 @@ async fn execute(
             }))
         }
     }
+}
+
+async fn prepare_glb(
+    session: &ProjectDocumentProjectHandle,
+    request: &GlbImportRequest,
+) -> Result<cell_editor::session_api::PreparedDocumentGltfImport, BridgeError> {
+    cell_editor::session_api::prepare_native_document_glb_import(
+        &request.source_path,
+        cell_editor::session_api::DocumentGltfImportTarget {
+            project: session.manifest().project_id,
+            command: request.command_id,
+            directory: request.destination.clone(),
+        },
+    )
+    .await
+    .map_err(glb_error)
+}
+
+async fn command_reply(
+    session: ProjectDocumentProjectHandle,
+    result: ProjectCommandResult,
+    ticket: ProjectDocumentCommandTicket,
+    delivery: &mut Option<Delivery>,
+) -> Reply {
+    // A terminal writer keeps its lease until the accepted command is recoverable.
+    if result.status == ProjectCommandStatus::AcceptedInSession {
+        session.flush_document_recovery().await?;
+    }
+    let state = session.state()?;
+    let value = json!({
+        "project": session.manifest().project_id,
+        "command": result,
+        "result_ticket": ticket,
+        "recovery_synced": state.recovery_synced,
+        "saved_through": state.saved_through,
+        "dirty": state.dirty,
+    });
+    if matches!(
+        result.status,
+        ProjectCommandStatus::AcceptedInSession | ProjectCommandStatus::Applied
+    ) {
+        *delivery = Some(Delivery { session, result });
+    }
+    Ok(value)
+}
+
+fn parse_glb_request(input: Value) -> Result<GlbImportRequest, BridgeError> {
+    let mut input = into_object(input)?;
+    let (source_path, expected_revision, command_id, destination) = serde_json::from_value::<(
+        PathBuf,
+        ProjectRevision,
+        ProjectCommandId,
+        Option<AssetPath>,
+    )>(json!([
+        input.remove("source_path"),
+        input.remove("expected_revision"),
+        input.remove("command_id"),
+        input.remove("destination"),
+    ]))
+    .map_err(|error| invalid(error.to_string()))?;
+    require_consumed(input)?;
+    if !source_path.is_absolute() {
+        return Err(invalid("source_path must be an absolute native path"));
+    }
+    Ok(GlbImportRequest {
+        source_path,
+        expected_revision,
+        command_id,
+        destination,
+    })
+}
+
+fn glb_error(error: cell_editor::session_api::GltfImportError) -> BridgeError {
+    cell_project::ProjectSessionPortError::new(
+        error.error_code(),
+        "convert GLB source",
+        error.to_string(),
+    )
+    .into()
 }
 
 fn parse_command(input: Value, save: bool) -> Result<OriginalCommand, BridgeError> {

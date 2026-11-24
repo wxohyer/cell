@@ -76,7 +76,12 @@ pub use fragment::{
     scene_selection_roots,
 };
 
+mod document_gltf_import;
 mod glb_import;
+pub use document_gltf_import::{
+    DocumentGltfImportTarget, ImportedGltfAsset, PreparedDocumentGltfImport,
+    prepare_document_glb_import, prepare_document_gltf_import,
+};
 pub use glb_import::{
     GltfImportCleanup, GltfImportError, GltfImportPreparationFailure, GltfImportProfile,
     ImportedScenePrefab, MAX_GLTF_INPUT_BYTES, MAX_SELF_CONTAINED_GLB_BYTES, PreparedGltfImport,

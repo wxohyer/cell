@@ -59,6 +59,7 @@ Commands:
   project open               GUI lifecycle JSON, or --project PATH terminal document open
   project compact            Compact unreferenced native document project segments
   import3d prepare           Prepare bounded glTF/GLB import (checked JSON input)
+  import3d glb               Import a self-contained GLB in a terminal document project (JSON input)
   import3d cancel [HANDLE]   Cancel an original unconsumed glTF prepared import
   function-package prepare   Prepare a bounded .cellfn import (checked JSON input)
   function-package cancel [HANDLE]  Cancel the original .cellfn prepared import
@@ -342,6 +343,7 @@ pub enum Command {
     ProjectSettings,
     ProjectFolders,
     Import3dPrepare,
+    Import3dGlb,
     Import3dCancel { prepared: Option<String> },
     FunctionPackagePrepare,
     FunctionPackageCancel { prepared: Option<String> },
@@ -412,6 +414,7 @@ impl Command {
                 | Self::AssetList
                 | Self::DocumentQuery
                 | Self::DocumentExecute
+                | Self::Import3dGlb
                 | Self::DocumentResultGet
                 | Self::DocumentResultAck
                 | Self::ProjectSave
@@ -467,6 +470,7 @@ impl Command {
                 | Self::ProjectSettings
                 | Self::ProjectFolders
                 | Self::Import3dPrepare
+                | Self::Import3dGlb
                 | Self::Import3dCancel { .. }
                 | Self::FunctionPackagePrepare
                 | Self::FunctionPackageCancel { .. }
@@ -1020,6 +1024,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
         }
         match command {
             Command::DocumentExecute
+            | Command::Import3dGlb
             | Command::ProjectSave
             | Command::ProjectCompact
             | Command::DocumentResultAck => {
@@ -1050,6 +1055,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<CliArgs, ParseE
     } else if matches!(
         command,
         Command::DocumentExecute
+            | Command::Import3dGlb
             | Command::DocumentResultGet
             | Command::DocumentResultAck
             | Command::ProjectCompact
@@ -1202,6 +1208,7 @@ fn parse_command(words: &[String]) -> Result<Command, ParseError> {
         ["project", "open"] => Command::ProjectOpen,
         ["project", "compact"] => Command::ProjectCompact,
         ["import3d", "prepare"] => Command::Import3dPrepare,
+        ["import3d", "glb"] => Command::Import3dGlb,
         ["import3d", "cancel"] => Command::Import3dCancel { prepared: None },
         ["import3d", "cancel", prepared] => Command::Import3dCancel {
             prepared: Some((*prepared).into()),

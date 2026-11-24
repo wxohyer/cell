@@ -38,6 +38,21 @@ impl GltfImportProfile {
             Self::Extended => 768 * 1024 * 1024,
         }
     }
+
+    pub(crate) fn options(
+        self,
+        namespace: String,
+        source_name: &str,
+        input_budget: u64,
+    ) -> ImportOptions {
+        let mut options = ImportOptions::new(namespace, source_name);
+        options.limits.max_root_bytes = MAX_SELF_CONTAINED_GLB_BYTES;
+        options.limits.max_input_bytes = input_budget;
+        options.limits.max_decoded_bytes = self.cumulative_bytes();
+        options.limits.max_working_bytes = WORKING_BYTES;
+        options.limits.max_output_bytes = self.cumulative_bytes();
+        options
+    }
 }
 const OPERATION: &str = "import glTF source";
 
@@ -185,6 +200,22 @@ impl From<ProjectSessionPortError> for GltfImportError {
 impl From<ImportError> for GltfImportError {
     fn from(error: ImportError) -> Self {
         Self::Import(error)
+    }
+}
+
+impl GltfImportError {
+    pub fn error_code(&self) -> ProjectSessionErrorCode {
+        match self {
+            Self::Session(error) => error.code(),
+            Self::Import(ImportError::Unsupported(_)) => ProjectSessionErrorCode::Unsupported,
+            Self::Import(ImportError::Budget(_)) => ProjectSessionErrorCode::BudgetExceeded,
+            Self::Import(ImportError::Cancelled) => ProjectSessionErrorCode::Cancelled,
+            Self::NotApplied(result) if result.status == ProjectCommandStatus::Conflict => {
+                ProjectSessionErrorCode::RevisionConflict
+            }
+            Self::Cleanup { .. } => ProjectSessionErrorCode::StorageUnavailable,
+            _ => ProjectSessionErrorCode::InvalidRequest,
+        }
     }
 }
 
@@ -379,7 +410,7 @@ pub async fn prepare_gltf_source_auto_into_retained<G: IdGenerator, R: SourceRes
     .await
 }
 
-fn declares_node_animation(bytes: &[u8]) -> bool {
+pub(crate) fn declares_node_animation(bytes: &[u8]) -> bool {
     let json = if bytes.starts_with(b"glTF") {
         if bytes.len() < 20 || bytes.get(16..20) != Some(b"JSON") {
             return false;
@@ -529,12 +560,7 @@ async fn prepare_gltf_inner_retained<G: IdGenerator, R: SourceResolver>(
         port,
         prefix: format!("import-{}", import_id.as_raw().as_uuid().simple()),
     };
-    let mut options = ImportOptions::new(format!("{project}:{import_id}"), source_name);
-    options.limits.max_root_bytes = MAX_SELF_CONTAINED_GLB_BYTES;
-    options.limits.max_input_bytes = input_budget;
-    options.limits.max_decoded_bytes = profile.cumulative_bytes();
-    options.limits.max_working_bytes = WORKING_BYTES;
-    options.limits.max_output_bytes = profile.cumulative_bytes();
+    let options = profile.options(format!("{project}:{import_id}"), source_name, input_budget);
     let job = if animated {
         StaticGltfImport::begin_animated(&prefixed, options, revision, context.clone()).await?
     } else {
@@ -699,7 +725,11 @@ fn check_project(
     Ok(())
 }
 
-fn validate_input(bytes: &[u8], source_name: &str, glb_only: bool) -> Result<(), GltfImportError> {
+pub(crate) fn validate_input(
+    bytes: &[u8],
+    source_name: &str,
+    glb_only: bool,
+) -> Result<(), GltfImportError> {
     if bytes.len() as u64 > MAX_SELF_CONTAINED_GLB_BYTES {
         return Err(GltfImportError::InvalidInput(
             "glTF root exceeds the 64 MiB source budget".into(),
@@ -741,7 +771,7 @@ fn validate_input(bytes: &[u8], source_name: &str, glb_only: bool) -> Result<(),
     Ok(())
 }
 
-fn check_context(context: &OperationContext, bytes: u64) -> Result<(), GltfImportError> {
+pub(crate) fn check_context(context: &OperationContext, bytes: u64) -> Result<(), GltfImportError> {
     context.check(bytes).map_err(|error| {
         let code = match error {
             StorageError::Cancelled => ProjectSessionErrorCode::Cancelled,
@@ -755,7 +785,7 @@ fn session_error(code: ProjectSessionErrorCode, message: impl Into<String>) -> G
     GltfImportError::Session(ProjectSessionPortError::new(code, OPERATION, message))
 }
 
-struct NoExternalDependencies;
+pub(crate) struct NoExternalDependencies;
 impl SourceResolver for NoExternalDependencies {
     fn resolve<'a>(&'a mut self, request: &'a DependencyRequest) -> ImportFuture<'a, Arc<[u8]>> {
         Box::pin(async move {

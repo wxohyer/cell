@@ -7,12 +7,13 @@ use cell_3d::{
     import_record::*,
     provenance::{ImportBudget as ReportBudget, SourceIdentity},
 };
-use cell_3d_tools::{ImportControl, ImportDraft, ImportError, ImportOptions, SourceResolver};
+use cell_3d_tools::{
+    BlobSink, ImportControl, ImportDraft, ImportError, ImportOptions, SourceResolver,
+};
 use cell_id::IdGenerator;
 use cell_project::{
     CandidateAssetKey, ImportAssetTarget, ImportBudget, ImportCandidateAsset, ImportCandidateGraph,
     ImportRun, ProjectEntryRef, ProjectPreparedCommand, ProjectRevision, ProjectSessionCommandPort,
-    StagedBlob,
 };
 use cell_storage::OperationContext;
 use db::{AssetKind, AssetPath, BlobId};
@@ -144,30 +145,16 @@ impl StaticGltfImport {
         destination: ProjectEntryRef,
     ) -> Result<ProjectPreparedCommand, ImportError> {
         let mut sink = ProjectBlobSink::new(port, &self.run, &self.context);
-        let cancelled = || self.context.cancellation.is_cancelled();
-        let control = ImportControl::new(&cancelled);
-        let draft = if self.animated {
-            cell_3d_tools::import_animated_gltf(
-                root,
-                &self.options,
-                resolver,
-                &mut sink,
-                ids,
-                &control,
-            )
-            .await?
-        } else {
-            cell_3d_tools::import_static_gltf(
-                root,
-                &self.options,
-                resolver,
-                &mut sink,
-                ids,
-                &control,
-            )
-            .await?
-        };
-        control.check()?;
+        let draft = convert_gltf(
+            root,
+            &self.options,
+            resolver,
+            &mut sink,
+            ids,
+            &self.context,
+            self.animated,
+        )
+        .await?;
         if draft.statistics.output_bytes != sink.bytes
             || draft.statistics.output_blobs != sink.chunks
             || draft.statistics.output_assets != draft.assets.len() as u64 + 1
@@ -176,7 +163,25 @@ impl StaticGltfImport {
                 "converter output statistics do not match staged results".into(),
             ));
         }
-        let graph = candidate_graph(draft, &self.options, &sink.blobs)?;
+        let assets = gltf_candidates(draft, &self.options)?
+            .into_iter()
+            .map(|candidate| {
+                Ok(ImportCandidateAsset {
+                    key: candidate.key,
+                    kind: candidate.kind,
+                    path: candidate.path,
+                    display_name: candidate.display_name,
+                    tags: BTreeSet::new(),
+                    document: candidate.document,
+                    blobs: staged_blocks(&candidate.blocks, &sink.blobs)?,
+                    bindings: candidate.bindings,
+                })
+            })
+            .collect::<Result<_, ImportError>>()?;
+        let graph = ImportCandidateGraph {
+            assets,
+            ..Default::default()
+        };
         let seal = port
             .seal_import(&self.run, self.context.clone())
             .await
@@ -193,6 +198,26 @@ impl StaticGltfImport {
         .map_err(sink_error)
     }
 }
+pub(crate) async fn convert_gltf(
+    root: &[u8],
+    options: &ImportOptions,
+    resolver: &mut impl SourceResolver,
+    sink: &mut impl BlobSink,
+    ids: &mut impl IdGenerator,
+    context: &OperationContext,
+    animated: bool,
+) -> Result<ImportDraft, ImportError> {
+    let cancelled = || context.cancellation.is_cancelled();
+    let control = ImportControl::new(&cancelled);
+    let draft = if animated {
+        cell_3d_tools::import_animated_gltf(root, options, resolver, sink, ids, &control).await?
+    } else {
+        cell_3d_tools::import_static_gltf(root, options, resolver, sink, ids, &control).await?
+    };
+    control.check()?;
+    Ok(draft)
+}
+
 fn invalid(message: &str) -> ImportError {
     ImportError::Invalid(message.into())
 }
@@ -204,11 +229,20 @@ fn source_label(path: &str) -> &str {
     }
     &name[..end]
 }
-fn candidate_graph(
+pub(crate) struct GltfCandidate {
+    pub(crate) key: CandidateAssetKey,
+    pub(crate) kind: AssetKind,
+    pub(crate) path: AssetPath,
+    pub(crate) display_name: String,
+    pub(crate) document: Vec<u8>,
+    pub(crate) blocks: Vec<DataBlock>,
+    pub(crate) bindings: BTreeMap<String, ImportAssetTarget>,
+}
+
+pub(crate) fn gltf_candidates(
     draft: ImportDraft,
     options: &ImportOptions,
-    staged: &BTreeMap<BlobId, StagedBlob>,
-) -> Result<ImportCandidateGraph, ImportError> {
+) -> Result<Vec<GltfCandidate>, ImportError> {
     let mapped: BTreeMap<_, _> = draft
         .mappings
         .iter()
@@ -261,14 +295,13 @@ fn candidate_graph(
                 ))
             })
             .collect::<Result<_, ImportError>>()?;
-        assets.push(ImportCandidateAsset {
+        assets.push(GltfCandidate {
             key: CandidateAssetKey::new(&asset.key).map_err(sink_error)?,
             kind,
             path: AssetPath::new(format!("resource-{index:04}.{extension}")).map_err(sink_error)?,
             display_name: asset.name.clone(),
-            tags: BTreeSet::new(),
             document: asset.document.encode()?,
-            blobs: staged_blocks(blocks, staged)?,
+            blocks: blocks.to_vec(),
             bindings,
         });
     }
@@ -310,14 +343,13 @@ fn candidate_graph(
             ImportAssetTarget::candidate(CandidateAssetKey::new(key).map_err(sink_error)?),
         );
     }
-    assets.push(ImportCandidateAsset {
+    assets.push(GltfCandidate {
         key: CandidateAssetKey::new(&draft.prefab.key).map_err(sink_error)?,
         kind: AssetKind::Prefab,
         path: AssetPath::new("prefab.prefab").map_err(sink_error)?,
         display_name: draft.prefab.name.clone(),
-        tags: BTreeSet::new(),
         document: draft.prefab.document.encode()?,
-        blobs: Vec::new(),
+        blocks: Vec::new(),
         bindings: prefab_bindings,
     });
     let mut source_blocks = BTreeMap::<BlobId, DataBlock>::new();
@@ -428,18 +460,14 @@ fn candidate_graph(
     if keys.contains("import-record") {
         return Err(invalid("reserved import record key"));
     }
-    assets.push(ImportCandidateAsset {
+    assets.push(GltfCandidate {
         key: CandidateAssetKey::new("import-record").map_err(sink_error)?,
         kind: AssetKind::Custom(IMPORT_RECORD_KIND.into()),
         path: AssetPath::new("source.cellimport").map_err(sink_error)?,
         display_name: format!("{} source", source_label(&options.source_name)),
-        tags: BTreeSet::new(),
         document: record.encode()?,
-        blobs: staged_blocks(&record.blocks, staged)?,
+        blocks: record.blocks,
         bindings,
     });
-    Ok(ImportCandidateGraph {
-        assets,
-        ..Default::default()
-    })
+    Ok(assets)
 }

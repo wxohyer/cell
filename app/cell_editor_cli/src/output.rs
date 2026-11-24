@@ -17,6 +17,7 @@ pub fn agent_intent(
         Command::AgentEditApply { .. }
         | Command::CommandApply { .. }
         | Command::DocumentExecute
+        | Command::Import3dGlb
         | Command::HistoryUndo
         | Command::HistoryRedo
         | Command::SessionDiscard

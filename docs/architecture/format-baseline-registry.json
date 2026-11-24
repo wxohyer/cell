@@ -9571,8 +9571,18 @@
       "owner": "project/src/document_session_results.rs",
       "function": "make_result_ticket",
       "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "Bind the authenticated original project or document request and revision to its result ticket.",
+      "count": 2,
+      "review": "Bind the authenticated original project or document request and revision to its result ticket. Resource imports use the verified digest and lengths of the same command payloads.",
+      "families": [
+        "cell-document-project"
+      ]
+    },
+    {
+      "owner": "project/src/document_session_resource_import.rs",
+      "function": "import_request_binding",
+      "serde_call": "serde_json::to_vec",
+      "count": 2,
+      "review": "Hash each bounded immutable resource descriptor, exact revision and verified payload-role digests, then bind the ordered collection of descriptor digests before staging.",
       "families": [
         "cell-document-project"
       ]
@@ -9594,6 +9604,24 @@
       "count": 2,
       "review": "Parse the exact revision-bound command and its caller-supplied identity at the terminal CLI boundary.",
       "families": []
+    },
+    {
+      "owner": "app/cell_editor_cli/src/local_document.rs",
+      "function": "parse_glb_request",
+      "serde_call": "serde_json::from_value",
+      "count": 1,
+      "review": "Parse explicit GLB source selection, destination and exact command identity for import or original-result lookup. Payload bytes are bounded native file reads.",
+      "families": []
+    },
+    {
+      "owner": "app/cell_editor/src/project_controller/gltf_imports.rs",
+      "function": "import_document_gltf",
+      "serde_call": "serde_json::to_string",
+      "count": 1,
+      "review": "Surface the original document result ticket after the import outcome cannot be reconciled in the mounted session.",
+      "families": [
+        "cell-document-project"
+      ]
     },
     {
       "owner": "project/src/document_storage_results.rs",

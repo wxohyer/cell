@@ -1306,6 +1306,17 @@ pub trait ProjectDomainAdapter: Send + Sync {
             "domain does not support candidate graph import",
         ))
     }
+    /// Validate a resolved v2 asset image and its complete auxiliary role manifest.
+    /// The v2 importer independently verifies all supplied role bytes and references.
+    fn validate_resolved_import_manifest(
+        &self,
+        _kind: &AssetKind,
+        canonical_document: &[u8],
+        _blobs: &[db::BlobReference],
+    ) -> Result<(), ProjectCommandError> {
+        self.validate_document(canonical_document)
+    }
+
     /// Independent allocation contract; default false keeps the original full charge.
     /// The query itself must be allocation-free and stable for this adapter instance.
     /// With empty context.blobs and context.bindings, a successful begin call must

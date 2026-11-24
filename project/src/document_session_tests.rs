@@ -18,6 +18,8 @@ use std::io::{Seek, Write};
 
 #[path = "document_project_commands_tests.rs"]
 mod project_commands;
+#[path = "document_session_resource_tests.rs"]
+mod resource_tests;
 
 struct Adapter;
 struct Working(Vec<u8>);

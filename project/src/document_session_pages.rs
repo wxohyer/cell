@@ -386,6 +386,30 @@ pub(super) fn encode_asset(project: ProjectId, asset: &AssetRecord) -> Result<Ve
     encode_metadata(project, ASSET_METADATA_ROLE, Some(asset.id), asset)
 }
 
+#[derive(Serialize, Deserialize)]
+struct AssetMetadata {
+    #[serde(flatten)]
+    record: AssetRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    raw_revision: Option<db::AssetRevisionId>,
+}
+
+pub(super) fn encode_raw_asset(
+    project: ProjectId,
+    record: AssetRecord,
+    raw_revision: db::AssetRevisionId,
+) -> Result<Vec<u8>> {
+    encode_metadata(
+        project,
+        ASSET_METADATA_ROLE,
+        Some(record.id),
+        &AssetMetadata {
+            record,
+            raw_revision: Some(raw_revision),
+        },
+    )
+}
+
 pub(super) fn decode_asset(
     project: ProjectId,
     asset: AssetId,
@@ -396,6 +420,18 @@ pub(super) fn decode_asset(
         return Err(damaged("document asset metadata identity"));
     }
     Ok(record)
+}
+
+pub(super) fn decode_asset_with_manifest(
+    project: ProjectId,
+    asset: AssetId,
+    bytes: &[u8],
+) -> Result<(AssetRecord, Option<db::AssetRevisionId>)> {
+    let page: AssetMetadata = decode_metadata(project, ASSET_METADATA_ROLE, Some(asset), bytes)?;
+    if page.record.id != asset || page.record.current_revision.is_some() {
+        return Err(damaged("document asset metadata identity"));
+    }
+    Ok((page.record, page.raw_revision))
 }
 
 fn encode_metadata<T: Serialize>(

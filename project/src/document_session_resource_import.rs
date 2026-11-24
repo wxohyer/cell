@@ -1,0 +1,463 @@
+//! Prepare one resolved resource transaction over the current author and Saved selections.
+use super::resources::{
+    CONTENT, MAX_AUXILIARY_ROLES, MAX_REFERENCE_COUNT, RAW_ROLE, encode_manifest, raw_key,
+    valid_role,
+};
+use super::*;
+use db::BlobReference;
+
+fn validate_import_size(resources: &[ProjectDocumentResourceImport]) -> Result<()> {
+    if resources.is_empty() {
+        return Err(invalid("resolved resource import is empty"));
+    }
+    if resources.len() > PROJECT_DOCUMENT_IMPORT_MAX_ASSETS {
+        return Err(budget("resolved resource count"));
+    }
+    let mut total = 0usize;
+    for resource in resources {
+        let asset = &resource.asset;
+        if asset.display_name.trim().is_empty()
+            || asset.display_name.len() > 1024
+            || asset.message.len() > 1024
+            || asset.tags.len() > 32
+            || asset.tags.iter().any(|tag| !valid_role(tag))
+            || matches!(&asset.kind, AssetKind::Custom(kind) if !valid_role(kind))
+            || resource.blobs.len() > MAX_AUXILIARY_ROLES
+        {
+            return Err(invalid("resolved resource metadata or role count"));
+        }
+        let mut size = asset.bytes.len();
+        let mut roles = BTreeSet::new();
+        for blob in &resource.blobs {
+            let role = blob.reference.role.as_str();
+            if role == CONTENT || !valid_role(role) || !roles.insert(role) {
+                return Err(invalid("invalid, duplicate or reserved resource role"));
+            }
+            if blob.reference.len != blob.bytes.len() as u64 {
+                return Err(invalid(
+                    "resolved resource blob length does not match its declaration",
+                ));
+            }
+            size = size
+                .checked_add(blob.bytes.len())
+                .ok_or_else(|| budget("resolved resource bytes"))?;
+        }
+        if size > PROJECT_DOCUMENT_RESOURCE_MAX_BYTES {
+            return Err(budget("resolved resource bytes"));
+        }
+        total += size;
+        if total > PROJECT_DOCUMENT_IMPORT_MAX_BYTES {
+            return Err(budget("resolved import bytes"));
+        }
+    }
+    Ok(())
+}
+
+/// Bind every verified role and the canonical descriptor without expanding byte arrays to JSON.
+pub(super) fn import_request_binding(
+    resources: &[ProjectDocumentResourceImport],
+) -> Result<BlobId> {
+    validate_import_size(resources)?;
+    let mut entries = Vec::with_capacity(resources.len());
+    for resource in resources {
+        let asset = &resource.asset;
+        for blob in &resource.blobs {
+            if BlobId::for_bytes(&blob.bytes) != blob.reference.blob {
+                return Err(invalid(
+                    "resolved resource blob digest does not match its declaration",
+                ));
+            }
+        }
+        let entry = (
+            asset.id,
+            &asset.kind,
+            &asset.path,
+            &asset.display_name,
+            &asset.tags,
+            &asset.message,
+            resource.revision,
+            BlobId::for_bytes(&asset.bytes),
+            asset.bytes.len(),
+            resource
+                .blobs
+                .iter()
+                .map(|blob| &blob.reference)
+                .collect::<Vec<_>>(),
+        );
+        let metadata = serde_json::to_vec(&entry).map_err(|error| invalid(error.to_string()))?;
+        if metadata.len() > MAX_COMMAND_BYTES {
+            return Err(budget("resolved resource request metadata"));
+        }
+        entries.push(BlobId::for_bytes(&metadata));
+    }
+    let binding = serde_json::to_vec(&entries).map_err(|error| invalid(error.to_string()))?;
+    Ok(BlobId::for_bytes(&binding))
+}
+
+struct ResourceSegments {
+    project: ProjectId,
+    namespace: ProjectCommandId,
+    segments: Vec<DocumentSegment>,
+}
+
+impl ResourceSegments {
+    fn append(&mut self, bytes: &[u8]) -> Result<Record> {
+        if self
+            .segments
+            .last()
+            .is_none_or(|segment| segment.available() < bytes.len())
+        {
+            self.segments.push(DocumentSegment::new(
+                self.project,
+                self.namespace,
+                self.segments.len() as u32 + 1,
+            ));
+        }
+        self.segments
+            .last_mut()
+            .expect("resource segment selected")
+            .append_page(bytes)
+    }
+}
+
+impl<S: AsyncStorage> Session<S> {
+    pub(super) async fn prepare_resource_import(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        next: &mut Checkpoint,
+        resources: Vec<ProjectDocumentResourceImport>,
+        segment_namespace: ProjectCommandId,
+        segment: &mut DocumentSegment,
+        read_budget: &mut DocumentStorageReadBudget,
+        requirements: &mut BTreeSet<AuthorizationRequirement>,
+    ) -> Result<(Vec<ProjectChange>, Vec<DocumentSegment>)> {
+        // Request binding already checked lengths, limits and digests before any staging.
+        let max_assets = crate::document_storage::DIRECTORY_MAX_ASSETS;
+        let mut author = reader
+            .directory_entries(
+                DocumentDirectorySource::Author(head.author_directory),
+                None,
+                max_assets,
+                read_budget,
+            )
+            .await?;
+        let clean_directory = head.author_directory == head.saved_directory;
+        let mut saved = if clean_directory {
+            author.clone()
+        } else {
+            reader
+                .directory_entries(
+                    DocumentDirectorySource::Saved(head.saved_directory),
+                    None,
+                    max_assets,
+                    read_budget,
+                )
+                .await?
+        };
+        if author.len() + resources.len() > max_assets || saved.len() + resources.len() > max_assets
+        {
+            return Err(budget("document directory asset limit"));
+        }
+        let mut paths = BTreeSet::new();
+        let mut existing = BTreeMap::new();
+        let mut asset_ids = BTreeSet::new();
+        let mut revision_ids = BTreeSet::new();
+        let mut metadata_by_record = BTreeMap::<_, AssetRecord>::new();
+        for entry in author.iter().chain(&saved) {
+            asset_ids.insert(entry.asset);
+            revision_ids.extend(entry.saved_revision);
+            let key = (
+                entry.asset,
+                entry.metadata.segment,
+                entry.metadata.offset,
+                entry.metadata.length,
+                entry.metadata.digest,
+            );
+            if let std::collections::btree_map::Entry::Vacant(slot) = metadata_by_record.entry(key)
+            {
+                let bytes = reader
+                    .read_record(entry.metadata, PAGE_LIMIT, read_budget)
+                    .await?;
+                let record = decode_asset(self.project(), entry.asset, &bytes)?;
+                paths.insert(record.path.as_str().to_owned());
+                slot.insert(record);
+            }
+        }
+        for entry in &saved {
+            let record = &metadata_by_record[&(
+                entry.asset,
+                entry.metadata.segment,
+                entry.metadata.offset,
+                entry.metadata.length,
+                entry.metadata.digest,
+            )];
+            existing.insert(entry.asset, (record.kind.clone(), entry.saved_revision));
+        }
+        let mut new_paths = BTreeSet::new();
+        for resource in &resources {
+            let asset = &resource.asset;
+            if !asset_ids.insert(asset.id) || !revision_ids.insert(resource.revision) {
+                return Err(invalid(
+                    "resolved resource uses an existing or duplicate identity",
+                ));
+            }
+            if paths.contains(asset.path.as_str())
+                || !new_paths.insert(asset.path.as_str().to_owned())
+            {
+                return Err(path_conflict());
+            }
+            existing.insert(asset.id, (asset.kind.clone(), Some(resource.revision)));
+        }
+        for path in &new_paths {
+            for base in [&paths, &new_paths] {
+                if path
+                    .match_indices('/')
+                    .any(|(offset, _)| base.contains(&path[..offset]))
+                {
+                    return Err(path_conflict());
+                }
+                let prefix = format!("{path}/");
+                if base
+                    .range(prefix.clone()..)
+                    .next()
+                    .is_some_and(|child| child.starts_with(&prefix))
+                {
+                    return Err(path_conflict());
+                }
+            }
+        }
+
+        let project = self.project();
+        let now = chrono::Utc::now();
+        let mut chunks = ResourceSegments {
+            project,
+            namespace: segment_namespace,
+            segments: Vec::new(),
+        };
+        let mut changes = Vec::new();
+        let mut domain_budget = crate::reference_format::Budget::cold();
+        let mut references_left = MAX_REFERENCE_COUNT;
+        for resource in resources {
+            let asset = resource.asset;
+            let view = requirement(project, Some(asset.id), "asset.view")?;
+            authorize(&self.metadata.policies, &self.principal, &view)?;
+            requirements.insert(view);
+            let kind = &asset.kind;
+            let mut adapters = self.domains.iter().filter(|adapter| adapter.supports(kind));
+            let adapter = adapters.next();
+            if adapters.next().is_some() {
+                return Err(unsupported("resolved resource domain adapter is ambiguous"));
+            }
+            let blobs = resource
+                .blobs
+                .iter()
+                .map(|blob| blob.reference.clone())
+                .collect::<Vec<_>>();
+            let mut domain_pages = None;
+            if let Some(adapter) = adapter {
+                crate::domain_preparation::prepare_environment(
+                    adapter.as_ref(),
+                    &mut domain_budget,
+                )?;
+                domain_budget.work(asset.bytes.len() as u64)?;
+                domain_budget.resident(asset.bytes.len() as u64)?;
+                adapter.validate_resolved_import_manifest(kind, &asset.bytes, &blobs)?;
+                let binding = crate::ImportDocumentContext {
+                    destination_project: Some(project),
+                    identity: crate::ImportAssetIdentity {
+                        asset: asset.id,
+                        revision: Some(resource.revision),
+                    },
+                    kind,
+                    blobs: &blobs,
+                    bindings: &BTreeMap::new(),
+                };
+                let mut validation =
+                    adapter.begin_import_blob_validation(kind, &asset.bytes, &binding)?;
+                for blob in &resource.blobs {
+                    domain_budget.work(blob.bytes.len() as u64)?;
+                    if let Some(validation) = &mut validation {
+                        validation.push(&blob.reference, &blob.bytes)?;
+                    } else {
+                        adapter.validate_import_blob(
+                            kind,
+                            &asset.bytes,
+                            &blob.reference.role,
+                            &blob.bytes,
+                        )?;
+                    }
+                }
+                if let Some(validation) = validation {
+                    validation.finish()?;
+                }
+                let references = if adapter.supports_document_project_creation() {
+                    if !blobs.is_empty() {
+                        return Err(unsupported(
+                            "paged author documents do not accept auxiliary roles",
+                        ));
+                    }
+                    let pages = adapter.encode_document_pages(asset.id, kind, &asset.bytes)?;
+                    let working = adapter.open_document_pages(asset.id, kind, &pages)?;
+                    domain_pages = Some(pages);
+                    working.referenced_assets().to_vec()
+                } else {
+                    adapter.referenced_assets(&asset.bytes)?
+                };
+                references_left = references_left
+                    .checked_sub(references.len())
+                    .ok_or_else(|| budget("resolved import dependency count"))?;
+                for reference in references {
+                    let required = requirement(project, Some(reference.asset), "asset.view")?;
+                    authorize(&self.metadata.policies, &self.principal, &required)?;
+                    let Some((kind, saved_revision)) = existing.get(&reference.asset) else {
+                        return Err(ProjectCommandError::new(
+                            ProjectErrorCode::TargetNotFound,
+                            "resolved resource dependency is absent from Saved",
+                        ));
+                    };
+                    if reference
+                        .expected_kind
+                        .as_ref()
+                        .is_some_and(|expected| expected != kind)
+                        || reference
+                            .pinned_revision
+                            .is_some_and(|pin| Some(pin) != *saved_revision)
+                    {
+                        return Err(invalid("resolved resource dependency kind or revision"));
+                    }
+                    requirements.insert(required);
+                }
+            }
+            let record = AssetRecord {
+                id: asset.id,
+                kind: asset.kind,
+                path: asset.path,
+                display_name: asset.display_name,
+                tags: asset.tags,
+                current_revision: None,
+                created_at: now,
+                updated_at: now,
+            };
+            let (groups, metadata) = if let Some(pages) = domain_pages {
+                let groups = pages
+                    .groups
+                    .iter()
+                    .map(|group| {
+                        let chunks = group
+                            .chunks
+                            .iter()
+                            .map(|bytes| chunks.append(bytes))
+                            .collect::<Result<_>>()?;
+                        Ok(GroupLocation {
+                            role: group.role,
+                            first: group.first,
+                            last: group.last,
+                            chunks,
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                (groups, encode_asset(project, &record)?)
+            } else {
+                let content = BlobReference {
+                    role: CONTENT.into(),
+                    blob: BlobId::for_bytes(&asset.bytes),
+                    len: asset.bytes.len() as u64,
+                };
+                let mut blobs = resource.blobs;
+                blobs
+                    .sort_unstable_by(|left, right| left.reference.role.cmp(&right.reference.role));
+                let sources = std::iter::once((content, asset.bytes))
+                    .chain(blobs.into_iter().map(|blob| (blob.reference, blob.bytes)));
+                let mut groups = Vec::new();
+                let mut manifest = Vec::new();
+                for (ordinal, (reference, bytes)) in sources.enumerate() {
+                    if !bytes.is_empty() {
+                        let key = raw_key(ordinal + 1);
+                        let locations = bytes
+                            .chunks(PAGE_LIMIT as usize)
+                            .map(|bytes| chunks.append(bytes))
+                            .collect::<Result<_>>()?;
+                        groups.push(GroupLocation {
+                            role: RAW_ROLE,
+                            first: key,
+                            last: key,
+                            chunks: locations,
+                        });
+                    }
+                    manifest.push(reference);
+                }
+                let index = encode_manifest(&manifest);
+                let locations = index
+                    .chunks(PAGE_LIMIT as usize)
+                    .map(|bytes| chunks.append(bytes))
+                    .collect::<Result<_>>()?;
+                groups.insert(
+                    0,
+                    GroupLocation {
+                        role: RAW_ROLE,
+                        first: raw_key(0),
+                        last: raw_key(0),
+                        chunks: locations,
+                    },
+                );
+                (
+                    groups,
+                    encode_raw_asset(project, record.clone(), resource.revision)?,
+                )
+            };
+            let first_page = append_index(project, asset.id, &groups, segment)?;
+            let author_revision = 1;
+            let root = segment.append_page(
+                &DocumentRootPage {
+                    asset: asset.id,
+                    author_revision,
+                    first_page,
+                }
+                .encode(project)?,
+            )?;
+            let metadata = segment.append_page(&metadata)?;
+            let entry = DocumentDirectoryEntry {
+                asset: asset.id,
+                author_revision,
+                saved_revision: Some(resource.revision),
+                metadata,
+                root,
+            };
+            author.push(entry);
+            saved.push(entry);
+            let mut record = record;
+            record.current_revision = Some(resource.revision);
+            changes.push(ProjectChange::EntryCreated {
+                entry: Box::new(crate::transaction::asset_snapshot(project, &record)),
+            });
+            changes.push(ProjectChange::AssetRevisionChanged {
+                asset: asset.id,
+                before: None,
+                after: Some(resource.revision),
+            });
+        }
+        author.sort_unstable_by_key(|entry| entry.asset);
+        saved.sort_unstable_by_key(|entry| entry.asset);
+        next.author = append_directory(project, author, segment)?;
+        next.saved = if clean_directory {
+            next.author
+        } else {
+            append_directory(project, saved, segment)?
+        };
+        if clean_directory && head.project_metadata == head.saved_project_metadata {
+            next.saved_through = next
+                .sequence
+                .checked_add(1)
+                .ok_or_else(|| invalid("document sequence exhausted"))?;
+        }
+        Ok((changes, chunks.segments))
+    }
+}
+
+fn path_conflict() -> ProjectCommandError {
+    ProjectCommandError::new(
+        ProjectErrorCode::PathConflict,
+        "resolved resource path conflicts with the document directory",
+    )
+}

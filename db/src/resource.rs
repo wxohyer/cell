@@ -27,7 +27,8 @@ pub enum AssetKind {
     Custom(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AssetImport {
     pub id: AssetId,
     pub kind: AssetKind,

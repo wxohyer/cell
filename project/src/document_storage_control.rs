@@ -102,11 +102,26 @@ pub(crate) struct DocumentPublication {
     target_bytes: Vec<u8>,
     target_image: BlobId,
     segment: super::segment::DocumentSegment,
+    additional_segments: Vec<super::segment::DocumentSegment>,
 }
 
 impl DocumentPublication {
     pub(crate) fn inventory_entry(&self) -> (BlobId, u64) {
         self.segment.inventory_entry()
+    }
+
+    pub(crate) fn inventory_entries(&self) -> impl Iterator<Item = (BlobId, u64)> {
+        std::iter::once(&self.segment)
+            .chain(&self.additional_segments)
+            .map(super::segment::DocumentSegment::inventory_entry)
+    }
+
+    pub(crate) fn with_additional_segments(
+        mut self,
+        segments: Vec<super::segment::DocumentSegment>,
+    ) -> Self {
+        self.additional_segments = segments;
+        self
     }
 
     pub(crate) fn target(&self) -> &DocumentStorageHead {
@@ -179,6 +194,7 @@ impl DocumentPublication {
             target_bytes,
             target_image,
             segment,
+            additional_segments: Vec::new(),
         })
     }
 
@@ -223,10 +239,16 @@ impl DocumentPublication {
                 "document publication source changed",
             ));
         }
-        self.segment
-            .stage(publisher, context)
-            .await
-            .map_err(|e| damaged(e.to_string()))?;
+        for segment in self
+            .additional_segments
+            .iter()
+            .chain(std::iter::once(&self.segment))
+        {
+            segment
+                .stage(publisher, context)
+                .await
+                .map_err(|e| damaged(e.to_string()))?;
+        }
         writer.publication_check(project)?;
         if read_selected_head(storage, context).await?.1 != self.source {
             return Err(damaged("document HEAD changed while staging"));

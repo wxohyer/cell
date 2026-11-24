@@ -108,11 +108,31 @@ pub struct ProjectDocumentPageChanges {
 pub const PROJECT_DOCUMENT_PAGE_MAX_BYTES: usize =
     crate::document_storage::DOCUMENT_PAGE_MAX_BYTES as usize;
 pub const PROJECT_DOCUMENT_MAX_GROUPS: usize = 768;
+pub const PROJECT_DOCUMENT_IMPORT_MAX_ASSETS: usize = 256;
+pub const PROJECT_DOCUMENT_IMPORT_MAX_BYTES: usize = 128 << 20;
+pub const PROJECT_DOCUMENT_RESOURCE_MAX_BYTES: usize = 48 << 20;
 
 /// Trusted lifecycle input for a newly created container.
 pub struct ProjectDocumentInitialState {
     pub main: Option<AssetId>,
     pub assets: Vec<db::AssetImport>,
+}
+
+/// A new v2 asset with canonical content and an allocated exact revision.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectDocumentResourceImport {
+    pub asset: db::AssetImport,
+    pub revision: db::AssetRevisionId,
+    pub blobs: Vec<ProjectDocumentBlobImport>,
+}
+
+/// Secondary immutable payload named by a role in its canonical descriptor.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectDocumentBlobImport {
+    pub reference: db::BlobReference,
+    pub bytes: Vec<u8>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -290,6 +310,20 @@ pub trait ProjectDocumentSessionPort {
         pin: Option<db::AssetRevisionId>,
         context: cell_storage::OperationContext,
     ) -> ProjectSessionFuture<'_, crate::ProjectAuthorDocument>;
+    /// Auxiliary roles for the exact retained Saved revision of an asset.
+    fn document_blob_manifest(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: db::AssetRevisionId,
+        expected: ProjectRevision,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, Vec<db::BlobReference>>;
+    fn read_document_blob(
+        &self,
+        request: crate::ProjectResourceBlobRequest,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectResourceBlob>;
     fn authorize_document_view(
         &self,
         baseline: ProjectDocumentBaseline,

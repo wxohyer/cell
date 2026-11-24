@@ -45,12 +45,15 @@ mod document_page_payload;
 mod document_session;
 mod domain;
 pub use document_session::{
-    PROJECT_DOCUMENT_MAX_GROUPS, PROJECT_DOCUMENT_PAGE_MAX_BYTES, ProjectDocumentBaseline,
+    PROJECT_DOCUMENT_IMPORT_MAX_ASSETS, PROJECT_DOCUMENT_IMPORT_MAX_BYTES,
+    PROJECT_DOCUMENT_MAX_GROUPS, PROJECT_DOCUMENT_PAGE_MAX_BYTES,
+    PROJECT_DOCUMENT_RESOURCE_MAX_BYTES, ProjectDocumentBaseline, ProjectDocumentBlobImport,
     ProjectDocumentCommandReceipt, ProjectDocumentInitialState, ProjectDocumentList,
     ProjectDocumentMaintenanceReceipt, ProjectDocumentPageChanges, ProjectDocumentPageEdit,
     ProjectDocumentPageGroup, ProjectDocumentPageSplice, ProjectDocumentPages,
-    ProjectDocumentPreparedCommand, ProjectDocumentProjectHandle, ProjectDocumentSessionPort,
-    ProjectDocumentSessionState, ProjectDocumentSnapshot, ProjectDocumentSource,
+    ProjectDocumentPreparedCommand, ProjectDocumentProjectHandle, ProjectDocumentResourceImport,
+    ProjectDocumentSessionPort, ProjectDocumentSessionState, ProjectDocumentSnapshot,
+    ProjectDocumentSource,
 };
 mod domain_preparation;
 #[cfg(feature = "memory-first-authoring")]

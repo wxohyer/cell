@@ -10,12 +10,31 @@ pub(super) enum ResultObservation {
 
 impl FrozenMutation {
     pub(super) fn prepare_publication(
+        self,
+        index: &ResultIndex,
+        ticket: ProjectDocumentCommandTicket,
+        requirements: Vec<AuthorizationRequirement>,
+        result: &ProjectCommandResult,
+        created: Option<Arc<Opened>>,
+    ) -> Result<Arc<Publication>> {
+        self.prepare_publication_with_segments(
+            index,
+            ticket,
+            requirements,
+            result,
+            created,
+            Vec::new(),
+        )
+    }
+
+    pub(super) fn prepare_publication_with_segments(
         mut self,
         index: &ResultIndex,
         ticket: ProjectDocumentCommandTicket,
         requirements: Vec<AuthorizationRequirement>,
         result: &ProjectCommandResult,
         created: Option<Arc<Opened>>,
+        segments: Vec<DocumentSegment>,
     ) -> Result<Arc<Publication>> {
         let (result_index, root) = index.append(
             self.head.project,
@@ -32,7 +51,8 @@ impl FrozenMutation {
             ticket.command_id,
             ticket.request_binding,
             self.segment,
-        )?;
+        )?
+        .with_additional_segments(segments);
         Ok(Arc::new(Publication {
             relocating: false,
             plan,
@@ -56,15 +76,25 @@ impl<S: AsyncStorage> Session<S> {
         let operation = "bind document command result";
         let project = self.project();
         let principal_binding = self.result_principal_binding()?;
-        let binding = serde_json::to_vec(&(
+        let binding_prefix = (
             "document-command-result/2",
             project,
             expected_revision,
             document,
             command_id,
             principal_binding,
-            command,
-        ))
+        );
+        let binding = match command {
+            ProjectCommand::ImportDocumentResources { resources } => {
+                let command = super::resource_import::import_request_binding(resources)
+                    .map_err(|error| port(operation, error))?;
+                serde_json::to_vec(&("document-command-result/import/2", binding_prefix, command))
+            }
+            _ => {
+                let (schema, project, revision, document, id, principal) = binding_prefix;
+                serde_json::to_vec(&(schema, project, revision, document, id, principal, command))
+            }
+        }
         .map_err(|error| port(operation, invalid(error.to_string())))?;
         if binding.len() > MAX_COMMAND_BYTES {
             return Err(port(operation, budget("document command is too large")));

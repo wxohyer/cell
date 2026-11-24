@@ -173,13 +173,17 @@ impl Maintenance {
         Ok(())
     }
 
-    pub(super) fn published(&self, generation: u64, record: (BlobId, u64)) {
+    pub(super) fn published(&self, generation: u64, records: impl Iterator<Item = (BlobId, u64)>) {
         if let Some(runner) = &self.runner
             && let Ok(mut cache) = runner.inventory.lock()
             && let Some((at, files)) = cache.as_mut()
         {
-            if at.checked_add(1) == Some(generation) && files.len() < INVENTORY_MAX {
-                files.insert(record.0, record.1);
+            if at.checked_add(1) == Some(generation) {
+                files.extend(records);
+                if files.len() > INVENTORY_MAX {
+                    *cache = None;
+                    return;
+                }
                 *at = generation;
             } else {
                 *cache = None;

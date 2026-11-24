@@ -53,6 +53,10 @@ pub enum ProjectCommand {
     ImportResourceGraph {
         destination: ProjectEntryRef,
     },
+    /// Install a resolved resource batch in the v2 author and Saved directories.
+    ImportDocumentResources {
+        resources: Vec<crate::ProjectDocumentResourceImport>,
+    },
     ImportFiles {
         destination: ProjectEntryRef,
         files: Vec<ProjectImportFile>,

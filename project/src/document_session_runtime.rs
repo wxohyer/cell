@@ -45,6 +45,10 @@ use pages::*;
 #[path = "document_project_commands.rs"]
 mod project_commands;
 pub(crate) use project_commands::PreparedProjectDocumentCommand;
+#[path = "document_session_resource_import.rs"]
+mod resource_import;
+#[path = "document_session_resources.rs"]
+mod resources;
 #[path = "document_session_results.rs"]
 mod results;
 
@@ -67,6 +71,7 @@ pub(super) struct Session<S> {
     session: ProjectEditSessionId,
     domains: Vec<Arc<dyn ProjectDomainAdapter>>,
     state: Arc<Mutex<State>>,
+    raw_layout_cache: Mutex<Option<resources::CachedRawLayout>>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     maintenance: Option<gc_native::Maintenance>,
     publishing: Arc<AtomicBool>,
@@ -440,6 +445,7 @@ pub(super) async fn open_session<S: AsyncStorage>(
             result_index,
             publication_uncertain: false,
         })),
+        raw_layout_cache: Mutex::new(None),
         publishing: Arc::new(AtomicBool::new(false)),
     })
 }
@@ -977,7 +983,10 @@ impl<S: AsyncStorage> Session<S> {
         let bytes = reader
             .read_record(entry.metadata, PAGE_LIMIT, limit)
             .await?;
-        let mut metadata = decode_asset(self.project(), asset, &bytes)?;
+        let (mut metadata, raw) = decode_asset_with_manifest(self.project(), asset, &bytes)?;
+        if raw.is_some() {
+            return Err(unsupported("immutable resource has no paged editor"));
+        }
         metadata.current_revision = saved_entry.and_then(|entry| entry.saved_revision);
         let adapter = self
             .domains
@@ -1065,8 +1074,20 @@ impl<S: AsyncStorage> Session<S> {
         saved: bool,
         limit: &mut DocumentStorageReadBudget,
     ) -> Result<Vec<AuthorizationRequirement>> {
+        self.check_asset_references(reader, head, working.referenced_assets(), saved, limit)
+            .await
+    }
+
+    async fn check_asset_references(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        references: &[crate::ProjectDomainAssetReference],
+        saved: bool,
+        limit: &mut DocumentStorageReadBudget,
+    ) -> Result<Vec<AuthorizationRequirement>> {
         let mut seen = BTreeSet::new();
-        for reference in working.referenced_assets() {
+        for reference in references {
             let scope = requirement(self.project(), Some(reference.asset), "asset.view")?;
             authorize(&self.metadata.policies, &self.principal, &scope)?;
             let directory = if saved || reference.pinned_revision.is_some() {
@@ -1589,7 +1610,9 @@ impl<S: AsyncStorage> Session<S> {
         };
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(maintenance) = &self.maintenance {
-            maintenance.wait_for_segment(pending.plan.inventory_entry().0)?;
+            for (segment, _) in pending.plan.inventory_entries() {
+                maintenance.wait_for_segment(segment)?;
+            }
         }
         let context = OperationContext::default();
         let image = pending
@@ -1611,9 +1634,12 @@ impl<S: AsyncStorage> Session<S> {
         state.settled_commands.clear();
         #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(maintenance) = &self.maintenance {
-            maintenance.published(state.durable.generation, pending.plan.inventory_entry());
+            maintenance.published(state.durable.generation, pending.plan.inventory_entries());
         }
-        if pending.saving {
+        if pending.saving
+            && state.durable.author_directory == state.durable.saved_directory
+            && state.durable.project_metadata == state.durable.saved_project_metadata
+        {
             state.saved_manifest = Arc::clone(&state.author_manifest);
             // HEAD selects the same immutable root; keep the accepted working
             // tree and its page bytes while updating its exact saved identity.
@@ -1944,7 +1970,24 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
             } else {
                 self.verify_view_image(image, &context).await?;
                 let reader = Reader::new(self.publisher.storage(), self.project(), &context);
-                let mut limit = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
+                let mut limit = DocumentStorageReadBudget::new(
+                    OPEN_BYTES + u64::from(PAGE_LIMIT) * 16,
+                    OPEN_RANGES,
+                );
+                if let Some(raw) = self
+                    .read_raw_execution_source(&reader, &head, &request, pin, &mut limit)
+                    .await
+                    .map_err(|error| port(OP, error))?
+                {
+                    self.verify_view_image(image, &context).await?;
+                    self.authorize_asset_view(asset)?;
+                    if self.lock()?.author != head {
+                        return Err(conflict(
+                            "author source changed during execution source read",
+                        ));
+                    }
+                    return Ok(raw);
+                }
                 let opened = self
                     .read_document(&reader, &head, asset, pin.is_some(), pin, &mut limit)
                     .await
@@ -1988,6 +2031,25 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
                 },
             })
         })
+    }
+
+    fn document_blob_manifest(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: db::AssetRevisionId,
+        expected: ProjectRevision,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, Vec<db::BlobReference>> {
+        Box::pin(self.exact_blob_manifest(project, asset, revision, expected, context))
+    }
+
+    fn read_document_blob(
+        &self,
+        request: crate::ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, crate::ProjectResourceBlob> {
+        Box::pin(self.exact_blob(request, context))
     }
 
     fn authorize_document_view(&self, baseline: ProjectDocumentBaseline) -> PortResult<()> {

@@ -259,6 +259,7 @@ impl<S: AsyncStorage> Session<S> {
         let mut requirements = BTreeSet::new();
         let capability = match command {
             ProjectCommand::CreateAsset { .. } => "project.resource.create",
+            ProjectCommand::ImportDocumentResources { .. } => "project.resource.import",
             ProjectCommand::SetEntrypoint { .. } => "project.resource.set_entrypoint",
             ProjectCommand::SaveAll => "project.domain.commit",
             _ => {
@@ -291,10 +292,15 @@ impl<S: AsyncStorage> Session<S> {
         let mut budget =
             DocumentStorageReadBudget::new(PROJECT_DIRECTORY_BYTES, PROJECT_DIRECTORY_RANGES);
         let mut next = Checkpoint::selected(&head);
-        let mut segment = DocumentSegment::new(self.project(), SystemIdGenerator.generate(), 0);
+        let segment_namespace = SystemIdGenerator.generate();
+        let mut segment = DocumentSegment::new(self.project(), segment_namespace, 0);
+        let mut resource_segments = Vec::new();
         let mut manifest_update = None;
         let mut created = None;
-        let saving = matches!(command, ProjectCommand::SaveAll);
+        let saving = matches!(
+            command,
+            ProjectCommand::SaveAll | ProjectCommand::ImportDocumentResources { .. }
+        );
         let changes = match command {
             ProjectCommand::CreateAsset { parent, name, kind } => {
                 let (doc, directory) = self
@@ -378,6 +384,23 @@ impl<S: AsyncStorage> Session<S> {
                     after: asset,
                 }]
             }
+            ProjectCommand::ImportDocumentResources { resources } => {
+                let (changes, segments) = self
+                    .prepare_resource_import(
+                        &reader,
+                        &head,
+                        &mut next,
+                        resources,
+                        segment_namespace,
+                        &mut segment,
+                        &mut budget,
+                        &mut requirements,
+                    )
+                    .await
+                    .map_err(|error| port(operation, error))?;
+                resource_segments = segments;
+                changes
+            }
             ProjectCommand::SaveAll => self
                 .prepare_project_save(&reader, &head, &mut next, &mut requirements)
                 .await
@@ -427,12 +450,13 @@ impl<S: AsyncStorage> Session<S> {
             };
             Some(
                 frozen
-                    .prepare_publication(
+                    .prepare_publication_with_segments(
                         &result_index,
                         ticket.clone(),
                         requirements.clone(),
                         &result,
                         created,
+                        resource_segments,
                     )
                     .map_err(|error| port(operation, error))?,
             )
@@ -450,6 +474,9 @@ impl<S: AsyncStorage> Session<S> {
         for change in &result.diff.changes {
             match change {
                 ProjectChange::WorkingCopyChanged { asset, .. } => {
+                    affected_assets.insert(*asset);
+                }
+                ProjectChange::AssetRevisionChanged { asset, .. } => {
                     affected_assets.insert(*asset);
                 }
                 ProjectChange::EntrypointChanged { before, after, .. } => {

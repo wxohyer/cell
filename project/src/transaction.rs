@@ -842,6 +842,12 @@ pub(crate) fn prepare_resource_change_set<G: IdGenerator>(
     let mut affected = BTreeSet::new();
     let blockers = BTreeSet::new();
     let capability = match command {
+        ProjectCommand::ImportDocumentResources { .. } => {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::Unsupported,
+                "resolved document resource import requires a v2 document session",
+            ));
+        }
         ProjectCommand::CreateFolder { parent, name } => {
             let candidate = prepare_create_folder_candidate(state, parent, name)?;
             after = candidate.state;

@@ -53,6 +53,10 @@ impl DocumentSegment {
         (self.id, self.bytes.len() as u64)
     }
 
+    pub(crate) fn available(&self) -> usize {
+        SEGMENT_MAX - self.bytes.len()
+    }
+
     /// Caller holds the project writer's lease. Successful staging alone does not
     /// publish a transaction. Retry a failed attempt with the same frozen bytes.
     pub(crate) async fn stage<S: AsyncStorage>(

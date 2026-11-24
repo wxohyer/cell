@@ -213,6 +213,27 @@ fn resolved_resources_publish_multiple_segments_without_saving_unrelated_author_
             max_bytes: large.len,
             expected_project_revision: Some(result.revision),
         };
+        let short = ProjectResourceBlobRequest {
+            role: manifest[0].role.clone(),
+            max_bytes: 1,
+            ..read.clone()
+        };
+        assert_eq!(
+            reopened
+                .read_document_blob(short.clone(), ctx.clone().with_budget(1))
+                .await
+                .unwrap()
+                .bytes,
+            [0]
+        );
+        assert_eq!(
+            reopened
+                .read_document_blob(short, ctx.clone().with_budget(0))
+                .await
+                .unwrap_err()
+                .code(),
+            ProjectSessionErrorCode::BudgetExceeded
+        );
         let readback = reopened
             .read_document_blob(read.clone(), ctx.clone())
             .await

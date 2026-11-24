@@ -430,10 +430,16 @@ impl<S: AsyncStorage> Session<S> {
         if !valid_role(&request.role) {
             return Err(port(OP, invalid("invalid document resource role")));
         }
-        self.verify_view_image(image, &context).await?;
-        let reader = Reader::new(self.publisher.storage(), request.project, &context);
-        let mut read_budget =
-            DocumentStorageReadBudget::new(OPEN_BYTES + (PAGE_LIMIT as u64 * 16), OPEN_RANGES);
+        // The public read is charged in returned role bytes. Its storage lookup also
+        // reads authenticated HEAD, directory and index pages, even for a one-byte role.
+        let payload_limit = request
+            .max_bytes
+            .min(context.byte_budget.unwrap_or(u64::MAX));
+        let io_limit = OPEN_BYTES + PAGE_LIMIT as u64 * 16;
+        let io_context = context.clone().with_budget(io_limit);
+        self.verify_view_image(image, &io_context).await?;
+        let reader = Reader::new(self.publisher.storage(), request.project, &io_context);
+        let mut read_budget = DocumentStorageReadBudget::new(io_limit, OPEN_RANGES);
         let layout = self
             .exact_raw_layout(
                 &reader,
@@ -453,7 +459,7 @@ impl<S: AsyncStorage> Session<S> {
                 .map_err(|_| port(OP, missing_resource()))?;
             (found + 1, &layout.manifest[found + 1])
         };
-        if reference.len > request.max_bytes {
+        if reference.len > payload_limit {
             return Err(port(OP, budget("raw resource payload exceeds read budget")));
         }
         let key = raw_key(ordinal + 1);
@@ -466,12 +472,12 @@ impl<S: AsyncStorage> Session<S> {
             &reader,
             chunks,
             Some(reference),
-            request.max_bytes,
+            payload_limit,
             &mut read_budget,
         )
         .await
         .map_err(|error| port(OP, error))?;
-        self.verify_view_image(image, &context).await?;
+        self.verify_view_image(image, &io_context).await?;
         if self
             .exact_blob_selection(request.project, request.asset, Some(project_revision))?
             .1

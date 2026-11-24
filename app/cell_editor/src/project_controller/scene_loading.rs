@@ -37,25 +37,55 @@ impl ProjectController {
             };
             self.scene.refresh_requested = false;
             self.scene.pending = Some(key);
-            self.scene.loading_notice = (!source.working.referenced_assets().is_empty())
-                .then(|| "外部资源预览未加载".into());
+            self.scene.loading_notice = None;
+            let cache = self.resource_cache.clone();
             let mut read = ReadTaskControl::default();
             let context = read.begin(cell_storage::OperationPriority::High);
             self.scene.pending_read = Some((key, read));
             let result = self.dispatch_task(
                 move || async move {
-                    let result = (|| {
+                    let result = async {
                         let documents = session.document_session().expect("document project");
                         documents.authorize_document_view(source.baseline)?;
-                        let snapshot = super::document_project::scene_projection(
-                            &source,
-                            demand,
-                            false,
-                            &|| context.check(0).is_err(),
-                        )?;
+                        let snapshot = if source.working.referenced_assets().is_empty() {
+                            Arc::new(super::document_project::scene_projection(
+                                &source,
+                                demand,
+                                false,
+                                &|| context.check(0).is_err(),
+                            )?)
+                        } else {
+                            let input = crate::run_input::resolve_asset(
+                                session.as_ref(),
+                                key.scene,
+                                revision,
+                                crate::run_input::RunReadPolicy::ConfirmedAuthor,
+                                Default::default(),
+                                context.clone(),
+                            )
+                            .await?;
+                            crate::frozen_scene_input::prepare_scene_with_demand(
+                                &input,
+                                session.as_ref(),
+                                input.root,
+                                context,
+                                Some(cache),
+                                demand,
+                            )
+                            .await
+                            .map_err(|message| {
+                                ProjectSessionPortError::new(
+                                    ProjectSessionErrorCode::InvalidTarget,
+                                    "prepare scene resources",
+                                    message,
+                                )
+                            })?
+                            .source
+                        };
                         documents.authorize_document_view(source.baseline)?;
-                        Ok(Arc::new(snapshot))
-                    })();
+                        Ok(snapshot)
+                    }
+                    .await;
                     ProjectTaskEvent::SceneSnapshotLoaded { key, result }
                 },
                 "正在读取场景…".into(),

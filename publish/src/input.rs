@@ -654,7 +654,11 @@ pub async fn resolve_asset(
                     project,
                     asset: key.asset,
                     expected_project_revision: expected,
-                    max_bytes: limits.document_bytes,
+                    max_bytes: if adapter.is_none() {
+                        limits.opaque_bytes
+                    } else {
+                        limits.document_bytes
+                    },
                 };
                 let document = read_with_backoff(&context, || {
                     document_session.read_execution_document(
@@ -759,24 +763,42 @@ pub async fn resolve_asset(
             ));
         }
         let mut blobs = BTreeMap::new();
-        if let (Some(catalog), Some(revision)) = (catalog.as_ref(), saved_revision) {
-            let record = catalog
-                .revisions
-                .get(&revision)
-                .filter(|record| record.asset_id == key.asset)
-                .ok_or_else(|| {
-                    error(
-                        ProjectSessionErrorCode::InvalidTarget,
-                        "冻结保存版本归属不一致",
+        if let Some(revision) = saved_revision {
+            let document_roles;
+            let roles = if let Some(documents) = document_session {
+                document_roles = read_with_backoff(&context, || {
+                    documents.document_blob_manifest(
+                        project,
+                        key.asset,
+                        revision,
+                        expected,
+                        context.clone(),
                     )
-                })?;
-            if record.blobs.len() > 4096 {
+                })
+                .await?;
+                document_roles.as_slice()
+            } else {
+                &catalog
+                    .as_ref()
+                    .expect("catalog source")
+                    .revisions
+                    .get(&revision)
+                    .filter(|record| record.asset_id == key.asset)
+                    .ok_or_else(|| {
+                        error(
+                            ProjectSessionErrorCode::InvalidTarget,
+                            "冻结保存版本归属不一致",
+                        )
+                    })?
+                    .blobs[..]
+            };
+            if roles.len() > 4096 {
                 return Err(error(
                     ProjectSessionErrorCode::BudgetExceeded,
                     "Blob 描述数超出预算",
                 ));
             }
-            for blob in &record.blobs {
+            for blob in roles {
                 blob_count = blob_count.checked_add(1).ok_or_else(|| {
                     error(ProjectSessionErrorCode::BudgetExceeded, "Blob 数量溢出")
                 })?;

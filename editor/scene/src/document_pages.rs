@@ -29,6 +29,7 @@ const TARGET_PAYLOAD: usize = 48 << 10;
 const MAX_BODY: usize = crate::blueprint_incremental::spatial_working::MAX_BODY_BYTES;
 const OPERATIONS: &[&str] = &[
     "scene.entity_create",
+    "scene.prefab_instantiate",
     "scene.entity_delete",
     "scene.entities_delete",
     "scene.entity_clone",
@@ -304,9 +305,12 @@ pub(crate) fn prepare(
         &Default::default(),
     )?;
     let references = crate::discovery::referenced_assets(&scene);
-    if references
-        .iter()
-        .any(|reference| !root.references.contains(reference))
+    // Placement only adds typed asset references. ProjectSession checks each target
+    // against the selected directory and binds its view permission to the transaction.
+    if request.operation.as_str() != "scene.prefab_instantiate"
+        && references
+            .iter()
+            .any(|reference| !root.references.contains(reference))
     {
         return Err(unsupported(
             "adding Scene resource references requires authorized source descriptors",

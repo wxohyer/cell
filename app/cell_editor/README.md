@@ -1060,6 +1060,8 @@ Web 文件菜单提供“导入项目…”：先显示“导入本机项目”�
 单文件 256 MiB；桌面会话锁与心跳在读取前忽略。协议见[项目文件夹导入](../../project/docs/project-folder-import.md)。
 各平台文件菜单均提供“导入 GLB…”，要求已打开可写项目；复用场景工具栏与目录右键的正式导入
 流程，将模型、材质、贴图、动画和 Prefab 导入当前选中目录，不要求预先打开场景。
+在 `cell-document-project` v2 工程中，场景编辑器与“运行项目”均从工程会话读取引用的
+资源描述和二进制数据。复制完整的 `.cell` 目录即可在另一位置重开并播放已导入的动画。
 
 
 参考图驱动的内燃机资源样板另提供 `cell_3d_acceptance effects-reference <output> <animated-glb>`，

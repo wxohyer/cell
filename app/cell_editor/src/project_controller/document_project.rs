@@ -10,7 +10,7 @@ use cell_project::{
     ProjectDomainProjection, ProjectDomainQuery, ProjectDomainView, ProjectEditCursor,
     ProjectEntrypointQuery, ProjectEntrypointView, ProjectHistoryState, ProjectPreparedCommand,
     ProjectRevision, ProjectSessionAdapterPort, ProjectSessionCommandPort,
-    ProjectSessionExternalPort, ProjectSessionFuture, ProjectSessionQueryPort, ProjectWorkingCopy,
+    ProjectSessionExternalPort, ProjectSessionFuture, ProjectSessionQueryPort,
 };
 use db::{AssetPath, AssetRecord, ProjectManifest, ResourceCatalog};
 use std::{
@@ -197,10 +197,6 @@ pub(super) fn scene_projection(
                 .prepared
                 .prepare_generated(&runtime.projection)
                 .map_err(|cause| fail(cause.to_string()))?;
-        }
-        Err(ProjectionError::Resource(_)) if !preview => {
-            // Scene author controls retain the verified hierarchy and components.
-            // Missing external material is surfaced as unavailable in the workbench.
         }
         Err(ProjectionError::Cancelled) => {
             return Err(error(ProjectSessionErrorCode::Cancelled, "场景读取已取消"));
@@ -726,48 +722,15 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         request: ProjectAuthorDocumentRequest,
         context: OperationContext,
     ) -> ProjectSessionFuture<'_, ProjectAuthorDocument> {
-        Box::pin(async move {
-            let selected = self.exact(
-                request.project,
-                request.expected_project_revision,
-                request.asset,
-            )?;
-            let bytes = ProjectDocumentBytes::from_working_state(selected.working.clone());
-            let size = bytes.size_upper_bound() as u64;
-            if size > request.max_bytes {
-                return Err(error(
-                    ProjectSessionErrorCode::BudgetExceeded,
-                    "文档工作集超过读取预算",
-                ));
-            }
-            context.check(size).map_err(|cause| {
-                let code = if matches!(cause, cell_storage::StorageError::Cancelled) {
-                    ProjectSessionErrorCode::Cancelled
-                } else {
-                    ProjectSessionErrorCode::BudgetExceeded
-                };
-                error(code, cause.to_string())
-            })?;
-            Ok(ProjectAuthorDocument {
-                project: request.project,
-                project_revision: request.expected_project_revision,
-                asset: request.asset,
-                saved_revision: selected.asset.current_revision,
-                references: selected.working.referenced_assets().to_vec(),
-                document: ProjectWorkingCopy {
-                    domain: match &selected.asset.kind {
-                        AssetKind::Blueprint => "cell.blueprint",
-                        AssetKind::Scene => "cell.scene",
-                        AssetKind::Custom(kind) if kind == "ui" => "cell.ui",
-                        _ => return Err(unavailable()),
-                    }
-                    .into(),
-                    revision: selected.baseline.document_revision(),
-                    bytes,
-                    dirty: selected.dirty,
-                },
-            })
-        })
+        self.session.read_execution_document(request, None, context)
+    }
+
+    fn read_resource_blob(
+        &self,
+        request: cell_project::ProjectResourceBlobRequest,
+        context: OperationContext,
+    ) -> ProjectSessionFuture<'_, cell_project::ProjectResourceBlob> {
+        self.session.read_document_blob(request, context)
     }
 
     fn query_effective_capabilities(

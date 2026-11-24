@@ -36,6 +36,25 @@ pub async fn prepare_scene_with_cache(
     context: OperationContext,
     cache: Option<Arc<editor_resources::resource_cache::ResourceCache>>,
 ) -> Result<PreparedSceneRuntimeInput, String> {
+    prepare_scene_with_demand(
+        input,
+        session,
+        key,
+        context,
+        cache,
+        cell_3d::display::ResourceDemand::FULL,
+    )
+    .await
+}
+
+pub(crate) async fn prepare_scene_with_demand(
+    input: &FrozenRunInput,
+    session: &dyn ProjectSessionQueryPort,
+    key: FrozenAssetKey,
+    context: OperationContext,
+    cache: Option<Arc<editor_resources::resource_cache::ResourceCache>>,
+    demand: cell_3d::display::ResourceDemand,
+) -> Result<PreparedSceneRuntimeInput, String> {
     let reader = FrozenSceneReader::new(input, session, key)
         .map_err(|e| format!("[catalog] confirmed_payload_bytes=0: {e}"))?;
     let waiting_reader = crate::project_controller::RetryingSceneReadPort::await_busy(&reader);
@@ -48,7 +67,7 @@ pub async fn prepare_scene_with_cache(
             limits: Default::default(),
             context: context.clone(),
         },
-        cell_3d::display::ResourceDemand::FULL,
+        demand,
         cache,
     )
     .await

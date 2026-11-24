@@ -2787,6 +2787,22 @@ mod contract_tests {
         let applied = adapter
             .apply_action(scene_asset, &bytes, 0, &action)
             .unwrap();
+        let pages = adapter
+            .encode_document_pages(scene_asset, &AssetKind::Scene, &bytes)
+            .unwrap();
+        let original = adapter
+            .open_document_pages(scene_asset, &AssetKind::Scene, &pages)
+            .unwrap();
+        let edit =
+            crate::document_pages::prepare(&adapter, scene_asset, 0, &original, &pages, &action)
+                .unwrap();
+        assert_eq!(edit.candidate.encode().as_slice(), applied.bytes.as_slice());
+        assert!(
+            edit.candidate
+                .referenced_assets()
+                .iter()
+                .any(|r| r.asset == prefab && r.expected_kind == Some(AssetKind::Prefab))
+        );
         let placed = adapter.decode(&applied.bytes).unwrap();
         assert_eq!(placed.entities.len(), 1);
         let entity = placed.entities.values().next().unwrap();

@@ -3,12 +3,13 @@
     let x = f32((index << 1u) & 2u); let y = f32(index & 2u);
     return vec4<f32>(x*2.0-1.0, 1.0-y*2.0, 0.0, 1.0);
 }
-@fragment fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    if camera.content_rect.w > 0.0 && (any(position.xy < camera.content_rect.xy)
-        || any(position.xy >= camera.content_rect.xy + camera.content_rect.zw)) {
+fn mapped_pixel(pixel: vec2<i32>) -> vec4<f32> {
+    let position = vec2<f32>(pixel) + 0.5;
+    if camera.content_rect.w > 0.0 && (any(position < camera.content_rect.xy)
+        || any(position >= camera.content_rect.xy + camera.content_rect.zw)) {
         return vec4<f32>(0.008, 0.012, 0.018, 1.0);
     }
-    let color = textureLoad(hdr, vec2<i32>(position.xy), 0);
+    let color = textureLoad(hdr, pixel, 0);
     if color.a <= 0.0 {
         if camera.display_background.w >= 0.0 { return camera.display_background; }
         return vec4<f32>(0.0);
@@ -26,4 +27,81 @@
         return vec4<f32>(mapped, alpha);
     }
     return vec4<f32>(rgb * color.a, color.a);
+}
+
+@fragment fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    return mapped_pixel(vec2<i32>(position.xy));
+}
+
+// Work in perceptual contrast to distinguish an edge from low-contrast surface texture.
+// Checking coverage also preserves the silhouette of a dark transparent-background object.
+fn edge_signal(color: vec4<f32>, alpha_edge: bool) -> f32 {
+    if alpha_edge { return color.a; }
+    return sqrt(max(dot(color.rgb, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0));
+}
+
+fn edge_endpoint(pixel: vec2<i32>, along: vec2<i32>, across: vec2<i32>,
+                 bounds: vec2<i32>, midpoint: f32, threshold: f32, alpha_edge: bool) -> vec2<f32> {
+    for (var distance = 1; distance <= 6; distance++) {
+        let at = pixel + along * distance;
+        let a = edge_signal(mapped_pixel(clamp(at, vec2<i32>(0), bounds)), alpha_edge);
+        let b = edge_signal(mapped_pixel(clamp(at + across, vec2<i32>(0), bounds)), alpha_edge);
+        let delta = 0.5 * (a + b) - midpoint;
+        if abs(delta) >= threshold { return vec2<f32>(f32(distance), delta); }
+    }
+    return vec2<f32>(7.0, 0.0);
+}
+
+@fragment fn fs_antialiased(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let pixel = vec2<i32>(position.xy);
+    let bounds = vec2<i32>(textureDimensions(hdr)) - 1;
+    let center = mapped_pixel(pixel);
+    if camera.content_rect.w > 0.0 && (any(position.xy < camera.content_rect.xy)
+        || any(position.xy >= camera.content_rect.xy + camera.content_rect.zw)) { return center; }
+    let dx = vec2<i32>(1, 0);
+    let dy = vec2<i32>(0, 1);
+    let west = mapped_pixel(max(pixel - dx, vec2<i32>(0)));
+    let east = mapped_pixel(min(pixel + dx, bounds));
+    let north = mapped_pixel(max(pixel - dy, vec2<i32>(0)));
+    let south = mapped_pixel(min(pixel + dy, bounds));
+    let alpha_edge = max(max(abs(west.a - center.a), abs(east.a - center.a)),
+                         max(abs(north.a - center.a), abs(south.a - center.a))) > 0.125;
+    let m = edge_signal(center, alpha_edge);
+    let w = edge_signal(west, alpha_edge);
+    let e = edge_signal(east, alpha_edge);
+    let n = edge_signal(north, alpha_edge);
+    let s = edge_signal(south, alpha_edge);
+    let light = max(m, max(max(w, e), max(n, s)));
+    let contrast = light - min(m, min(min(w, e), min(n, s)));
+    if contrast < max(0.045, light * 0.14) { return center; }
+
+    let nw = edge_signal(mapped_pixel(clamp(pixel - dx - dy, vec2<i32>(0), bounds)), alpha_edge);
+    let ne = edge_signal(mapped_pixel(clamp(pixel + dx - dy, vec2<i32>(0), bounds)), alpha_edge);
+    let sw = edge_signal(mapped_pixel(clamp(pixel - dx + dy, vec2<i32>(0), bounds)), alpha_edge);
+    let se = edge_signal(mapped_pixel(clamp(pixel + dx + dy, vec2<i32>(0), bounds)), alpha_edge);
+    let horizontal = abs(nw - 2.0*w + sw) + 2.0*abs(n - 2.0*m + s) + abs(ne - 2.0*e + se)
+                  >= abs(nw - 2.0*n + ne) + 2.0*abs(w - 2.0*m + e) + abs(sw - 2.0*s + se);
+    let along = select(dy, dx, horizontal);
+    var across = select(dx, dy, horizontal);
+    var neighbor = select(east, south, horizontal);
+    let other = select(west, north, horizontal);
+    if abs(edge_signal(other, alpha_edge) - m) > abs(edge_signal(neighbor, alpha_edge) - m) {
+        across = -across;
+        neighbor = other;
+    }
+    let step = edge_signal(neighbor, alpha_edge) - m;
+    if abs(step) < 0.001 { return center; }
+    let midpoint = m + 0.5*step;
+    let left = edge_endpoint(pixel, -along, across, bounds, midpoint, abs(step)*0.25, alpha_edge);
+    let right = edge_endpoint(pixel, along, across, bounds, midpoint, abs(step)*0.25, alpha_edge);
+    let nearest = select(right, left, left.x <= right.x);
+    var weight = 0.0;
+    if nearest.y * step > 0.0 {
+        weight = 0.5 - nearest.x / (left.x + right.x);
+    }
+    // Narrow diagonal features can end within one pixel on both sides.
+    let mean = (2.0*(w+e+n+s) + nw+ne+sw+se) / 12.0;
+    let local = smoothstep(0.0, 1.0, abs(mean-m)/contrast);
+    weight = max(weight, 0.5*local*local);
+    return mix(center, neighbor, weight);
 }

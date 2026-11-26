@@ -670,6 +670,67 @@ async fn validation(scope: wgpu::ErrorScopeGuard) {
     assert!(error.is_none(), "GPU validation error: {error:?}");
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+async fn edge_antialiasing_softens_diagonals_and_preserves_flat_regions() {
+    let ctx = context().await;
+    let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut fixture = Fixture::new(2);
+    // Both sides of the silhouette are opaque, as in the runtime viewport.
+    let black = fixture.add_material(unlit([0., 0., 0., 1.], AlphaMode::Opaque));
+    let white = fixture.add_material(unlit([1.; 4], AlphaMode::Opaque));
+    fixture.projection.draws[0].material = Some(reference(black));
+    fixture.projection.draws[0].world = world([8., 8., 1.], [0., 0., 0.9]);
+    fixture.projection.draws[1].material = Some(reference(white));
+    let mut renderer = StaticSceneRenderer::new(&ctx, Default::default());
+    renderer
+        .update(&fixture.projection, &fixture.source)
+        .unwrap();
+    let mut view = StaticSceneView::new(&renderer, Default::default());
+    let output = target(&ctx);
+    let hard = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+    view.set_edge_antialiasing(true);
+    let smooth = pixels(&ctx, &renderer, &mut view, &output, camera()).await;
+
+    near(at(&hard, 32, 32), [255; 4]);
+    near(at(&hard, 2, 32), [0, 0, 0, 255]);
+    // These rows intersect the two sloping sides, away from the tip and horizontal base.
+    for columns in [0..32, 32..64] {
+        let partially_covered_rows = |frame: &[u8]| {
+            (14..52)
+                .filter(|&y| {
+                    columns
+                        .clone()
+                        .any(|x| (8..248).contains(&at(frame, x, y)[0]))
+                })
+                .count()
+        };
+        assert_eq!(partially_covered_rows(&hard), 0);
+        let rows = partially_covered_rows(&smooth);
+        assert!(
+            rows >= 20,
+            "only {rows} rows gained intermediate edge colors in {columns:?}"
+        );
+    }
+    for y in 22..48 {
+        for x in [2, 3, 30, 31, 32, 33, 60, 61] {
+            assert_eq!(at(&smooth, x, y), at(&hard, x, y), "flat pixel ({x}, {y})");
+        }
+    }
+    assert!(smooth.chunks_exact(4).all(|pixel| pixel[3] == 255));
+    view.set_edge_antialiasing(false);
+    assert_eq!(
+        pixels(&ctx, &renderer, &mut view, &output, camera()).await,
+        hard
+    );
+    validation(scope).await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn edge_antialiasing_softens_diagonals_and_preserves_flat_regions_native() {
+    pollster::block_on(edge_antialiasing_softens_diagonals_and_preserves_flat_regions());
+}
+
 async fn gpu_skin_palette_blends_joint_streams_and_deforms_geometry_native_async() {
     let ctx = context().await;
     let scope = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);

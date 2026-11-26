@@ -210,6 +210,7 @@ pub struct StaticSceneView {
     shadow: Option<Arc<Charged<super::shadow::ShadowTargets>>>,
     shading: ShadingSettings,
     preview_display: super::PreviewDisplay,
+    edge_antialiasing: bool,
     pub(super) scene_lights_enabled: bool,
     transient_lights: Option<Vec<cell_3d::projection::ProjectedLight>>,
     preview_lights: Option<PreparedPreviewLights>,
@@ -302,6 +303,7 @@ impl StaticSceneView {
             shadow: None,
             shading: ShadingSettings::default(),
             preview_display: Default::default(),
+            edge_antialiasing: false,
             scene_lights_enabled: true,
             transient_lights: None,
             preview_lights: None,
@@ -311,6 +313,11 @@ impl StaticSceneView {
             stats: StaticViewStats::default(),
         })
     }
+    /// Smooth high-contrast edges during display mapping, after linear scene overlays.
+    pub fn set_edge_antialiasing(&mut self, enabled: bool) {
+        self.edge_antialiasing = enabled;
+    }
+
     /// Call after every successful encode, before another encode/release on this view.
     /// Also retains targets retired by resize until the encoder's tracked submission completes.
     pub fn pin_frame(&mut self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
@@ -1122,7 +1129,7 @@ impl StaticSceneRenderer {
             None
         };
         // All fallible input checks precede changes to view resources or encoder contents.
-        let tonemap = self.auxiliary_pipeline(5, 0)?;
+        let tonemap = self.auxiliary_pipeline(5, usize::from(view.edge_antialiasing))?;
         let studio_background = view
             .studio
             .is_some_and(|v| v.background)
@@ -2110,6 +2117,7 @@ pub(super) fn tonemap_pipeline(
     device: &wgpu::Device,
     camera: &wgpu::BindGroupLayout,
     hdr: &wgpu::BindGroupLayout,
+    edge_antialiasing: bool,
 ) -> wgpu::RenderPipeline {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("render.three_d.tonemap.shader"),
@@ -2131,7 +2139,11 @@ pub(super) fn tonemap_pipeline(
         },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
-            entry_point: Some("fs_main"),
+            entry_point: Some(if edge_antialiasing {
+                "fs_antialiased"
+            } else {
+                "fs_main"
+            }),
             compilation_options: Default::default(),
             targets: &[Some(wgpu::ColorTargetState {
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,

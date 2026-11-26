@@ -450,8 +450,9 @@ impl SceneExecutionView {
             renderer.set_streamed_upload_priority(
                 render::core::upload_scheduler::UploadPriority::Critical,
             );
-            let view = StaticSceneView::try_new(&renderer, StaticViewLimits::default())
+            let mut view = StaticSceneView::try_new(&renderer, StaticViewLimits::default())
                 .map_err(|error| error.to_string())?;
+            view.set_edge_antialiasing(true);
             let effects =
                 EffectRenderer::with_consumer(domain.clone(), Default::default(), consumer.clone())
                     .map_err(|e| e.to_string())?;

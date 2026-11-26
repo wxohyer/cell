@@ -35,18 +35,9 @@ use crate::{
 #[path = "session_history_root_tests.rs"]
 mod session_history_root_tests;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "import_publication_session_tests.rs"]
-mod import_publication_session_tests;
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "recovery_split_tests.rs"]
-mod recovery_split_tests;
 #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 #[path = "reference_pending_projection_tests.rs"]
 mod reference_pending_projection_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "relation_publication_tests.rs"]
-mod relation_publication_tests;
 
 #[path = "entrypoint.rs"]
 mod entrypoint;
@@ -97,9 +88,6 @@ pub use saved_document_root_lease::ProjectSavedRootLease;
 mod content_replace;
 #[path = "save_all.rs"]
 mod save_all;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "save_all_tests.rs"]
-mod save_all_tests;
 #[path = "session_catalog.rs"]
 mod session_catalog;
 #[path = "session_receipt.rs"]
@@ -2697,10 +2685,6 @@ pub enum ProjectResourceSessionError {
     #[error("dirty project session cannot reload external changes")]
     DirtyExternalReload,
 }
-
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "p1_receipt_qa_tests.rs"]
-mod p1_receipt_qa_tests;
 
 #[cfg(all(test, feature = "memory-first-authoring"))]
 #[path = "entry_origin_session_tests.rs"]

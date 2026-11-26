@@ -1458,13 +1458,13 @@ self-test 模块；没有用旧私有 lib 覆盖主线后续接缝。
 及 `logs/p3-payload-main-format-selftest-r1.log`。
 
 本包已独立提交 `3f5e3f7105ad86b92368093d70145247e98b8f68`。P3.1 后续首先建立
-[保留原 command binding、可逆 endpoint 与 K owner 保存选择的内核](../../project/docs/normalized-history-memory.md)，
+保留原 command binding、可逆 endpoint 与 K owner 保存选择的内核（原 `project/docs/normalized-history-memory.md`，已随未接线代码清理），
 然后接入引用 WAL、保存迁移及故障门。旧 `CELLRCB1` seed 与 Preserve 全历史 metadata
 rebase 在本次提交后仍存在，P3.2／P3.3／P3.4 不因此改为完成。
 
 ## P3.1b resident replay 与保存选择内核
 
-本项基于 `3f5e3f71`，合同与成本界限见[模块说明](../../project/docs/normalized-history-memory.md)。
+本项基于 `3f5e3f71`（原模块说明 `project/docs/normalized-history-memory.md` 已随未接线代码移除）。
 它是未接线的私有内存纵切面：实际 `ProjectResourceState` 持有正文，唯一
 `OperationHistory` 持有 Arc 不可变操作，保存解释由 Project 私有 owner map 管理。
 原始完整 Edit／Save 请求、CID、权限来源及 source 坐标保留；semantic request ID、

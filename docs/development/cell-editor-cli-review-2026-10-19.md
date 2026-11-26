@@ -60,7 +60,7 @@ V2 将 `.cellapp` 发布与 `.cellpack` 交换分开。CLI 必须复用现有产
 不能把整份内部 Catalog 直接输出到 CLI/MCP，不能使用保存根旧权限，不能从 Content 补洞。
 当前 saved 冻结仍复核 author cursor/ProjectRevision/Head，不允许因读取 saved 而删来源门禁。
 
-复用回归源：[session_catalog_tests.rs](../../project/src/session_catalog_tests.rs) 的
+复用回归源：`project/src/session_catalog_tests.rs`（历史基线 `cce021c8`，当前已删除）的
 674、788 行起分别覆盖未保存 main/改名/移动/创建/删除隔离，以及当前权限撤销/取消。
 本轮只定位这些测试，未执行。
 

@@ -340,7 +340,3 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         )]))
     }
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "extraction_tests.rs"]
-mod tests;

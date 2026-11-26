@@ -441,10 +441,6 @@ P3.1a 的[共享内存历史根](docs/shared-history-roots.md)接入首 epoch、
 Reference 结果继续分页消费元数据，视图退休不丢同 Session 的必要状态；当前项目 capability
 和正式恢复 wire 不因此变化，实际运行门按阶段记录单列。
 
-P3.1b 的[保存选择与可逆历史内存内核](docs/normalized-history-memory.md)已完成限定范围的
-源码审查与 Native／真实 Chrome 同组八项验证，保留原 command binding，区分 owner 保存
-选择与全局发布事实；当前尚未接入生产 Session。
-
 P3.2a 的[Sequence WAL 连续前缀读取](docs/history-sequence-wal.md)已通过独立源审及
 Native／真实 Chrome 同组十四项验证，复用 CELLWAL2 封装；返回的 prefix facts 不表示
 作者恢复、checkpoint 耐久或安装准入，当前未接生产 writer。

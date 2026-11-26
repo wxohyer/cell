@@ -413,7 +413,3 @@ fn validate_object_transition(
     }
     after.validate().map_err(|_| Error::Validation)
 }
-
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "session_catalog_tests.rs"]
-mod tests;

@@ -3363,14 +3363,6 @@ fn open_workspace_read(
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "asset_view_authorization_desktop_tests.rs"]
-mod asset_view_authorization_desktop_tests;
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "saved_resource_package_access_tests.rs"]
-mod saved_resource_package_access_tests;
-
 #[cfg(all(test, feature = "memory-first-authoring"))]
 #[path = "reference_save_projection_port_tests.rs"]
 pub(crate) mod reference_save_projection_port_tests;

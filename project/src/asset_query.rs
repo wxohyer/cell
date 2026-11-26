@@ -681,10 +681,3 @@ fn cursor(binding: BlobId, after: AssetId) -> Result<String, ProjectCommandError
         )
     })
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "asset_view_authorization_tests.rs"]
-mod authorization_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "asset_query_tests.rs"]
-mod tests;

@@ -1026,19 +1026,6 @@
       "constant_source": "input/src/config.rs"
     },
     {
-      "schema_id": "cell.explorer_view_state",
-      "schema_version": 1,
-      "owner": "eui_project/src/harness.rs",
-      "type": "StoredExplorerViewState",
-      "identity_field": "schema_id",
-      "identity_mode": "wire_field",
-      "version_field": "schema_version",
-      "codec_sources": [
-        "eui_project/src/harness.rs"
-      ],
-      "version_literal": 1
-    },
-    {
       "schema_id": "cell.render_job_snapshot",
       "schema_version": 1,
       "owner": "arena/raytrace/src/snapshot.rs",
@@ -3419,11 +3406,6 @@
       "policy": "fixed_role_decode_and_validate"
     },
     {
-      "owner": "eui_project/src/harness.rs",
-      "format": "cell.explorer_view_state",
-      "policy": "fixed_role_decode_and_validate"
-    },
-    {
       "owner": "arena/raytrace/src/snapshot.rs",
       "format": "cell.render_job_snapshot",
       "policy": "strict_budgeted_unique_keys_decode_and_validate; provenance_and_actual_prepared_input_profile_verified_before_replay; exact_renderer_shader_identity_old_profile_rejected; derived_artifact_only_no_project_authority"
@@ -5644,26 +5626,6 @@
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": []
-    },
-    {
-      "owner": "eui_project/src/harness.rs",
-      "function": "restored_tree_state",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.explorer_view_state"
-      ]
-    },
-    {
-      "owner": "eui_project/src/harness.rs",
-      "function": "save_tree_state",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.explorer_view_state"
-      ]
     },
     {
       "owner": "frontend/asset_preview/src/thumbnail_cache.rs",

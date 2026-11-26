@@ -7,7 +7,7 @@
 新建资源和目录元数据先通过“保存项目”发布，之后文档可独立保存；独立保存不会
 暗中发布其它资源的未保存修改。
 
-桌面默认创建与打开 `cell-document-project` v2 工程。领域文档按各自协议版本解码，格式校验、保存、恢复和按文档 Undo/Redo 由 ProjectSession 管理。旧版课件使用冻结命令重建。见[按文档加载与事务设计](../../docs/architecture/document-scoped-project-storage.md)。
+桌面和 Web 默认创建与打开 `cell-document-project` v2 工程。领域文档按各自协议版本解码，格式校验、保存、恢复和按文档 Undo/Redo 由共享的 ProjectSession 管理。浏览器可导入完整的 v2 `.cell` 目录，在当前站点保存并于刷新后重新打开。旧版课件使用冻结命令重建。见[按文档加载与事务设计](../../docs/architecture/document-scoped-project-storage.md)和[项目文件夹导入](../../project/docs/project-folder-import.md)。
 
 大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。
 

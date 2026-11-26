@@ -3,7 +3,7 @@
 Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目标是在桌面端与 Web
 端提供统一的节点编辑、执行、调试、输入和渲染体验。
 
-桌面与 CLI 创建的可编辑工程采用 `cell-document-project` v2。选择项目后按文档读取，
+桌面、Web 与 CLI 创建的可编辑工程采用 `cell-document-project` v2。选择项目后按文档读取，
 每个打开的文档独立保留最多 100 步 Undo/Redo，关闭最后一个视图时释放历史。
 课件通过正式命令从空工程重建。旧程序和旧工程封存用于对照。
 见[文档存储设计](docs/architecture/document-scoped-project-storage.md)、[首编基线](docs/evidence/document-storage-baseline/README.md)和[课件重建与空间验收](docs/evidence/document-storage-baseline/course-compaction.md)。

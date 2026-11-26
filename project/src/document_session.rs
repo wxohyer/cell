@@ -22,6 +22,24 @@ pub(crate) use runtime::PreparedProjectDocumentCommand;
 #[path = "document_session_native.rs"]
 pub(crate) mod native;
 
+#[cfg(target_arch = "wasm32")]
+#[path = "document_session_web.rs"]
+pub(crate) mod web;
+
+fn store_error(operation: &'static str, error: ProjectCommandError) -> crate::ProjectStoreError {
+    use crate::ProjectStoreErrorCode as Code;
+    let code = match error.code {
+        ProjectErrorCode::Unsupported => Code::Unsupported,
+        ProjectErrorCode::InvalidRequest | ProjectErrorCode::InvalidTarget => Code::InvalidRequest,
+        ProjectErrorCode::BudgetExceeded => Code::BudgetExceeded,
+        ProjectErrorCode::PermissionDenied => Code::PermissionDenied,
+        ProjectErrorCode::RevisionConflict | ProjectErrorCode::PathConflict => Code::Conflict,
+        ProjectErrorCode::TargetNotFound => Code::NotFound,
+        _ => Code::StorageUnavailable,
+    };
+    crate::ProjectStoreError::provider_with_code(code, operation, error)
+}
+
 #[derive(Clone)]
 pub struct ProjectDocumentPageGroup {
     pub role: u8,

@@ -23,6 +23,10 @@ pub(crate) const LOCAL_RESOURCE_CAPABILITIES: &[&str] = &[
     "project.checkpoint",
 ];
 
+// The v2 local owner travels with the workspace. Keep the identity namespace
+// used by existing Native projects when opening the same bytes in a browser.
+pub(crate) const DOCUMENT_OWNER_NAMESPACE: &str = "desktop";
+
 pub(crate) fn local_principal(project: ProjectId, host: &str) -> PrincipalContext {
     let generator = NamespacedIdGenerator::new(project.into_raw());
     PrincipalContext::new(generator.derive::<PrincipalId>(format!("{host}-local-owner")))

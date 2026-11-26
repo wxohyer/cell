@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
@@ -29,6 +29,9 @@ const INDEX_DATABASE: &str = "cell-baseline-1-project-index";
 const INDEX_PATH: &str = "projects/index.json";
 const INDEX_SCHEMA_VERSION: u32 = 1;
 const MANIFEST_PATH: &str = "project.json";
+
+#[path = "web_document_registry.rs"]
+mod document_projects;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct WebProjectRecord {
@@ -2386,6 +2389,8 @@ struct StoredWebProjectIndex {
     /// Imported projects are staged in a separate database before index publication.
     #[serde(default)]
     databases: BTreeMap<ProjectId, String>,
+    #[serde(default)]
+    document_projects: BTreeSet<ProjectId>,
 }
 
 pub struct WebProjectIndex {
@@ -2400,19 +2405,18 @@ impl WebProjectIndex {
     }
 
     pub async fn projects(&self) -> Result<Vec<WebProjectRecord>, WebProjectError> {
-        let mut projects = self
-            .read()
-            .await?
-            .projects
-            .into_values()
-            .collect::<Vec<_>>();
+        Ok(Self::sorted_projects(self.read().await?.projects))
+    }
+
+    fn sorted_projects(projects: BTreeMap<ProjectId, WebProjectRecord>) -> Vec<WebProjectRecord> {
+        let mut projects = projects.into_values().collect::<Vec<_>>();
         projects.sort_by(|left, right| {
             right
                 .last_opened_at
                 .cmp(&left.last_opened_at)
                 .then_with(|| left.name.cmp(&right.name))
         });
-        Ok(projects)
+        projects
     }
 
     async fn contains(&self, project: ProjectId) -> Result<bool, WebProjectError> {
@@ -2517,8 +2521,7 @@ impl WebProjectIndex {
             }
             Err(StorageError::NotFound(_)) => Ok(StoredWebProjectIndex {
                 schema_version: INDEX_SCHEMA_VERSION,
-                projects: BTreeMap::new(),
-                databases: BTreeMap::new(),
+                ..Default::default()
             }),
             Err(error) => Err(error.into()),
         }
@@ -3062,6 +3065,7 @@ impl WebProjectSession {
 pub struct WebProjectSessionRegistry {
     index: WebProjectIndex,
     sessions: RefCell<BTreeMap<ProjectId, Weak<WebProjectSession>>>,
+    document_sessions: RefCell<BTreeMap<ProjectId, Weak<dyn crate::ProjectDocumentSessionPort>>>,
 }
 
 impl WebProjectSessionRegistry {
@@ -3069,6 +3073,7 @@ impl WebProjectSessionRegistry {
         Ok(Self {
             index: WebProjectIndex::open().await?,
             sessions: RefCell::new(BTreeMap::new()),
+            document_sessions: RefCell::new(BTreeMap::new()),
         })
     }
 
@@ -3450,6 +3455,9 @@ impl WebProjectSessionRegistry {
 
     /// Refresh navigation metadata after a successful open, including cached sessions.
     pub async fn remember_opened_project(&self, project: ProjectId) -> Result<(), WebProjectError> {
+        if let Some(session) = self.current_document(project) {
+            return self.index.upsert(session.manifest()).await;
+        }
         let session = self
             .current(project)
             .ok_or(WebProjectError::ProjectNotIndexed(project))?;

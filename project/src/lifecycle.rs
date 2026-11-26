@@ -151,16 +151,7 @@ impl<'a> ProjectLifecycleCommands<'a> {
         command: ProjectCommandId,
     ) -> Result<crate::ProjectDocumentProjectHandle, ProjectStoreError> {
         let operation = "create document project";
-        let capability = CREATE.parse().expect("static capability");
-        if !self
-            .policies
-            .authorize(AuthorizationRequest::new(
-                &self.principal,
-                &capability,
-                &self.scope,
-            ))
-            .is_allowed()
-        {
+        if !self.authorizes(CREATE) {
             return Err(ProjectStoreError::provider_with_code(
                 ProjectStoreErrorCode::PermissionDenied,
                 operation,
@@ -180,6 +171,38 @@ impl<'a> ProjectLifecycleCommands<'a> {
         self.provider
             .create_document_project(request, initial, command)
             .await
+    }
+
+    pub async fn import_document_project_for_request(
+        &self,
+        original: ProjectLifecycleRequest,
+    ) -> Result<crate::ProjectDocumentProjectHandle, ProjectStoreError> {
+        let operation = "import document project";
+        let ProjectLifecycleCommand::Import(request) = original.command else {
+            return Err(ProjectStoreError::Unsupported { operation });
+        };
+        if !self.authorizes(IMPORT) {
+            return Err(ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::PermissionDenied,
+                operation,
+                "project import is not authorized",
+            ));
+        }
+        if !self.provider.capabilities().create {
+            return Err(ProjectStoreError::Unsupported { operation });
+        }
+        self.provider.import_document_project(request).await
+    }
+
+    fn authorizes(&self, capability: &str) -> bool {
+        let capability = capability.parse().expect("static capability");
+        self.policies
+            .authorize(AuthorizationRequest::new(
+                &self.principal,
+                &capability,
+                &self.scope,
+            ))
+            .is_allowed()
     }
     /// Construct only at a trusted composition boundary, never from request-supplied identity.
     pub fn new(
@@ -230,18 +253,8 @@ impl<'a> ProjectLifecycleCommands<'a> {
             | ProjectLifecycleCommand::CreateWithProfile { .. } => CREATE,
             ProjectLifecycleCommand::Import(_) => IMPORT,
             ProjectLifecycleCommand::RecoverCreation(_) => RECOVER_CREATION,
-        }
-        .parse()
-        .expect("static capability");
-        let outcome = if !self
-            .policies
-            .authorize(AuthorizationRequest::new(
-                &self.principal,
-                &capability,
-                &self.scope,
-            ))
-            .is_allowed()
-        {
+        };
+        let outcome = if !self.authorizes(capability) {
             reject(
                 ProjectStoreErrorCode::PermissionDenied,
                 "project lifecycle operation is not authorized",

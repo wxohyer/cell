@@ -206,6 +206,25 @@ pub trait ProjectStoreProvider {
             })
         })
     }
+    fn list_document_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "list document projects",
+            })
+        })
+    }
+
+    fn import_document_project(
+        &self,
+        _request: crate::ProjectImportRequest,
+    ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
+        Box::pin(async {
+            Err(ProjectStoreError::Unsupported {
+                operation: "import document project",
+            })
+        })
+    }
+
     /// Reconcile only the original creation candidate. The request is a
     /// locator hint; the provider must reacquire authority and verify it.
     fn recover_project_creation(
@@ -2243,6 +2262,67 @@ mod web {
     }
 
     impl ProjectStoreProvider for WebProjectStoreProvider {
+        fn create_document_project(
+            &self,
+            request: ProjectCreateRequest,
+            initial: crate::ProjectDocumentInitialState,
+            command: crate::ProjectCommandId,
+        ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
+            Box::pin(async move {
+                if let Some(locator) = request.locator {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                }
+                self.registry
+                    .create_document_project(
+                        request.name,
+                        initial,
+                        self.creation.domains()?,
+                        command,
+                    )
+                    .await
+            })
+        }
+
+        fn open_document_project(
+            &self,
+            locator: ProjectLocator,
+            access_mode: ProjectAccessMode,
+        ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
+            Box::pin(async move {
+                let ProjectLocator::BrowserProject(project) = locator else {
+                    return Err(ProjectStoreError::InvalidLocator(locator));
+                };
+                self.registry
+                    .open_document_project(project, access_mode, self.creation.domains()?)
+                    .await
+            })
+        }
+
+        fn list_document_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
+            Box::pin(async move {
+                self.registry
+                    .document_projects()
+                    .await
+                    .map(|projects| projects.into_iter().map(browser_project_record).collect())
+                    .map_err(|error| web_store_error("list document projects", error))
+            })
+        }
+
+        fn list_recent_projects(&self) -> ProjectStoreFuture<'_, Vec<ProjectStoreRecord>> {
+            self.list_document_projects()
+        }
+
+        fn import_document_project(
+            &self,
+            request: crate::ProjectImportRequest,
+        ) -> ProjectStoreFuture<'_, crate::ProjectDocumentProjectHandle> {
+            Box::pin(async move {
+                self.registry
+                    .import_document_project(request, self.creation.domains()?)
+                    .await
+            })
+        }
+
         fn register_domain_adapters(
             &self,
             domains: Vec<std::sync::Arc<dyn crate::ProjectDomainAdapter>>,
@@ -2271,16 +2351,7 @@ mod web {
                 self.registry
                     .projects()
                     .await
-                    .map(|projects| {
-                        projects
-                            .into_iter()
-                            .map(|record| ProjectStoreRecord {
-                                project_id: record.project_id,
-                                name: record.name,
-                                locator: ProjectLocator::BrowserProject(record.project_id),
-                            })
-                            .collect()
-                    })
+                    .map(|projects| projects.into_iter().map(browser_project_record).collect())
                     .map_err(|error| web_store_error("list projects", error))
             })
         }
@@ -2472,7 +2543,18 @@ mod web {
         })
     }
 
-    fn web_store_error(operation: &'static str, error: WebProjectError) -> ProjectStoreError {
+    fn browser_project_record(record: crate::WebProjectRecord) -> ProjectStoreRecord {
+        ProjectStoreRecord {
+            project_id: record.project_id,
+            name: record.name,
+            locator: ProjectLocator::BrowserProject(record.project_id),
+        }
+    }
+
+    pub(crate) fn web_store_error(
+        operation: &'static str,
+        error: WebProjectError,
+    ) -> ProjectStoreError {
         let error = match error {
             WebProjectError::CreationUnknown { context, error } => {
                 return ProjectStoreError::OutcomeUnknown(Box::new(
@@ -2532,6 +2614,8 @@ mod web {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::web_store_error;
 #[cfg(target_arch = "wasm32")]
 pub use web::{WebProjectStoreProvider, into_handle as web_provider_handle};
 

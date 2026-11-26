@@ -26,6 +26,8 @@ pub fn project_import_includes_path(name: &str) -> bool {
         && !name.starts_with(".cell/session.reclaim-")
         && !name.starts_with(".cell/session.owner-")
         && !name.starts_with(".cell/journal/lease-heartbeats/")
+        && name != ".cell/document-storage/reader-epoch"
+        && !name.starts_with(".cell/document-storage/readers/")
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -48,6 +50,12 @@ pub(crate) struct ValidatedProjectImport {
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
+pub(crate) struct ProjectImportFiles {
+    pub storage: MemoryStorage,
+    pub paths: Vec<VirtualPath>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn invalid(message: impl std::fmt::Display) -> ProjectStoreError {
     ProjectStoreError::provider_with_code(
         ProjectStoreErrorCode::InvalidRequest,
@@ -57,9 +65,9 @@ pub(crate) fn invalid(message: impl std::fmt::Display) -> ProjectStoreError {
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
-pub(crate) async fn validate(
+pub(crate) fn stage_files(
     request: ProjectImportRequest,
-) -> Result<ValidatedProjectImport, ProjectStoreError> {
+) -> Result<ProjectImportFiles, ProjectStoreError> {
     if request.files.is_empty() || request.files.len() > PROJECT_IMPORT_MAX_FILES {
         return Err(invalid("项目文件数量为空或超过 20000 个文件的限制"));
     }
@@ -110,6 +118,14 @@ pub(crate) async fn validate(
             }
         }
     }
+    Ok(ProjectImportFiles { storage, paths })
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) async fn validate(
+    request: ProjectImportRequest,
+) -> Result<ValidatedProjectImport, ProjectStoreError> {
+    let ProjectImportFiles { storage, paths } = stage_files(request)?;
     let context = OperationContext::default().with_budget(PROJECT_IMPORT_MAX_FILE_BYTES);
     let manifest_path =
         VirtualPath::new(StorageScheme::Project, "project.json").map_err(invalid)?;

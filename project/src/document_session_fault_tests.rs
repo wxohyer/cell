@@ -162,7 +162,7 @@ fn native_data_head_and_ack_failures_preserve_original_edit_or_save() {
                         release: Mutex::new(release_rx),
                     },
                 };
-                let selected = runtime::select_mount(&storage, "desktop").await.unwrap();
+                let selected = runtime::select_mount(&storage).await.unwrap();
                 let layout = db::ProjectLayout::new(&path).unwrap();
                 let lease = ProjectWriteLease::acquire(&layout, selected.project()).unwrap();
                 let writer = ProjectReferenceWriterGuard::native(Arc::new(Mutex::new(lease)));

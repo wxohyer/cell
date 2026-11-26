@@ -16,23 +16,6 @@ use std::{
     sync::Mutex,
 };
 
-fn store(operation: &'static str, error: ProjectCommandError) -> ProjectStoreError {
-    let code = match error.code {
-        ProjectErrorCode::Unsupported => ProjectStoreErrorCode::Unsupported,
-        ProjectErrorCode::InvalidRequest | ProjectErrorCode::InvalidTarget => {
-            ProjectStoreErrorCode::InvalidRequest
-        }
-        ProjectErrorCode::BudgetExceeded => ProjectStoreErrorCode::BudgetExceeded,
-        ProjectErrorCode::PermissionDenied => ProjectStoreErrorCode::PermissionDenied,
-        ProjectErrorCode::RevisionConflict | ProjectErrorCode::PathConflict => {
-            ProjectStoreErrorCode::Conflict
-        }
-        ProjectErrorCode::TargetNotFound => ProjectStoreErrorCode::NotFound,
-        _ => ProjectStoreErrorCode::StorageUnavailable,
-    };
-    ProjectStoreError::provider_with_code(code, operation, error)
-}
-
 fn mount(root: &Path, mode: ProjectAccessMode) -> Result<DesktopFsStorage> {
     let builder = DesktopFsStorage::builder();
     match mode {
@@ -66,18 +49,18 @@ pub(crate) async fn open(
             error,
         )
     })?;
-    let storage = mount(layout.root(), mode).map_err(|error| store(operation, error))?;
+    let storage = mount(layout.root(), mode).map_err(|error| store_error(operation, error))?;
     // Select and authorize the new format before acquiring a writer.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let generation = storage
         .project_mount_identity()
-        .map_err(|e| store(operation, storage_read_error(e)))?
+        .map_err(|e| store_error(operation, storage_read_error(e)))?
         .map(|identity| runtime::gc_native::pin(&storage).map(|pin| (pin, identity)))
         .transpose()
-        .map_err(|e| store(operation, e))?;
-    let selected = runtime::select_mount(&storage, "desktop")
+        .map_err(|e| store_error(operation, e))?;
+    let selected = runtime::select_mount(&storage)
         .await
-        .map_err(|e| store(operation, e))?;
+        .map_err(|e| store_error(operation, e))?;
     let writer = if mode == ProjectAccessMode::Writable {
         let lease = ProjectWriteLease::acquire(&layout, selected.project()).map_err(|error| {
             ProjectStoreError::provider_with_code(
@@ -94,14 +77,14 @@ pub(crate) async fn open(
     };
     let session = runtime::open_session(storage, mode, selected, writer, domains)
         .await
-        .map_err(|error| store(operation, error))?;
+        .map_err(|error| store_error(operation, error))?;
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let session = {
         let mut session = session;
         if let Some((pin, identity)) = generation {
             session
                 .install_native_maintenance(layout.root(), pin, &identity)
-                .map_err(|e| store(operation, e))?;
+                .map_err(|e| store_error(operation, e))?;
         }
         session
     };
@@ -121,17 +104,18 @@ pub(crate) async fn create(
     if let Some(main) = initial.main {
         manifest.set_entrypoint("main", main);
     }
-    runtime::validate_initial(&initial).map_err(|e| store(operation, e))?;
+    runtime::validate_initial(&initial).map_err(|e| store_error(operation, e))?;
     let staging = ProjectWorkspace::stage(&root, manifest.clone())
         .map_err(|error| crate::store::desktop::desktop_layout_error(operation, error))?;
     manifest.format = db::DOCUMENT_STORAGE_FORMAT.into();
     manifest.format_version = db::DOCUMENT_STORAGE_VERSION;
     let storage = mount(staging.layout().root(), ProjectAccessMode::Writable)
-        .map_err(|e| store(operation, e))?;
+        .map_err(|e| store_error(operation, e))?;
     let publisher = ProjectPublisher::new(storage);
-    let principal = crate::host::local_principal(project, "desktop");
+    let namespace = crate::host::DOCUMENT_OWNER_NAMESPACE;
+    let principal = crate::host::local_principal(project, namespace);
     let mut policies = PolicySet::new();
-    crate::host::bootstrap_local_policy(project, &mut policies, &principal, "desktop").map_err(
+    crate::host::bootstrap_local_policy(project, &mut policies, &principal, namespace).map_err(
         |error| {
             ProjectStoreError::provider_with_code(
                 ProjectStoreErrorCode::PermissionDenied,
@@ -142,7 +126,7 @@ pub(crate) async fn create(
     )?;
     runtime::initialize(&publisher, manifest, initial, &domains, policies, command)
         .await
-        .map_err(|e| store(operation, e))?;
+        .map_err(|e| store_error(operation, e))?;
     drop(publisher);
     match staging.publish() {
         Ok(_) => (),

@@ -283,10 +283,7 @@ impl SelectedMount {
     }
 }
 
-pub(super) async fn select_mount<S: AsyncStorage>(
-    storage: &S,
-    host: &str,
-) -> Result<SelectedMount> {
+pub(super) async fn select_mount<S: AsyncStorage>(storage: &S) -> Result<SelectedMount> {
     let context = OperationContext::default();
     // The bounded decoder rejects unsupported projects before taking a writer lease.
     let (head, image) = read_selected_head(storage, &context).await?;
@@ -297,7 +294,8 @@ pub(super) async fn select_mount<S: AsyncStorage>(
         .read_record(head.project_metadata, PAGE_LIMIT, &mut read_budget)
         .await?;
     let metadata = ProjectMetadata::decode(head.project, &bytes)?;
-    let principal = crate::host::local_principal(head.project, host);
+    let principal =
+        crate::host::local_principal(head.project, crate::host::DOCUMENT_OWNER_NAMESPACE);
     let scope = requirement(head.project, None, "project.view")?;
     authorize(&metadata.policies, &principal, &scope)?;
     let result_index = read_result_index(&reader, head.result_root, &mut read_budget).await?;

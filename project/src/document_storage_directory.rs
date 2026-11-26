@@ -1,6 +1,6 @@
 use super::{pages::DIRECTORY_MAX_ITEMS, *};
 
-pub(crate) const DIRECTORY_MAX_ASSETS: usize = 4096;
+pub(crate) const DIRECTORY_MAX_ASSETS: usize = 65536;
 type Binding = (u8, AssetId, AssetId);
 
 impl<S: AsyncStorage + ?Sized> DocumentStorageReader<'_, S> {

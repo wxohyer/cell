@@ -7,6 +7,7 @@ import json
 import re
 import struct
 from uuid import UUID
+import zlib
 
 
 @dataclass(frozen=True)
@@ -27,9 +28,33 @@ class Record:
         return cls(segment.hex(), start, length, digest.hex())
 
     def path(self):
-        if not re.fullmatch("[0-9a-f]{64}", self.segment) or not 0 < self.length <= 65536:
+        if not re.fullmatch("[0-9a-f]{64}", self.segment) or not 0 < self.length <= 65537:
             raise ValueError("Invalid QA record")
         return f".cell/document-storage/segments/{self.segment}.dat"
+
+    def read_logical(self, root, version):
+        with (root / self.path()).open("rb") as stream:
+            stream.seek(self.offset)
+            framed = stream.read(self.length)
+        if len(framed) != self.length:
+            raise ValueError("Truncated segment extent")
+        if version == 3:
+            tag = framed[0]
+            if tag == 0:
+                data = framed[1:]
+            elif tag == 1:
+                logical_len, = struct.unpack_from("<I", framed, 1)
+                decomp = zlib.decompressobj(-zlib.MAX_WBITS)
+                data = decomp.decompress(framed[5:], logical_len + 1)
+                if not decomp.eof or decomp.unused_data or len(data) != logical_len:
+                    raise ValueError("Invalid v3 deflate frame")
+            else:
+                raise ValueError(f"Unknown v3 frame tag {tag}")
+        else:
+            data = framed
+        if hashlib.sha256(data).hexdigest() != self.digest:
+            raise ValueError("Invalid index digest in diagnostic snapshot")
+        return data
 
 
 class Inventory:
@@ -49,10 +74,12 @@ class Inventory:
     def scan(self, root, project_id):
         bootstrap = json.loads((root / "project.json").read_bytes())
         head = json.loads((root / ".cell/HEAD.json").read_bytes())
-        if bootstrap["format"] != "cell-document-project" or bootstrap["version"] not in (1, 2):
-            raise ValueError("Diagnostic supports the frozen document-project/1 and /2 evidence")
+        version = bootstrap["version"]
+        if bootstrap["format"] != "cell-document-project" or version not in (1, 2, 3):
+            raise ValueError("Diagnostic supports document-project/1, /2, and /3 evidence")
         if bootstrap["project"] != project_id or head["project"] != project_id:
             raise ValueError("Different project in diagnostic snapshot")
+        page_magic = b"CDP3" if version == 3 else b"CDP2"
         project = UUID(project_id.removeprefix("project:")).bytes
         visited = set()
 
@@ -64,12 +91,8 @@ class Inventory:
             visited.add((rec, role, asset))
             if role in (6, 7, "chunk", "result-chunk"):
                 return  # Ownership and exact interval come from the parent.
-            with (root / rec.path()).open("rb") as stream:
-                stream.seek(rec.offset)
-                data = stream.read(rec.length)
-            if hashlib.sha256(data).hexdigest() != rec.digest:
-                raise ValueError("Invalid index digest in diagnostic snapshot")
-            if data[:22] != b"CDP2" + bytes((1, role)) + project:
+            data = rec.read_logical(root, version)
+            if data[:22] != page_magic + bytes((1, role)) + project:
                 raise ValueError("Invalid index header in diagnostic snapshot")
             def ref(offset):
                 return Record.from_page(data, offset)
@@ -132,9 +155,8 @@ class Inventory:
         current = Record.from_head(head["wal_tail"]) if count else checkpoint
         for _ in range(count):
             visit(current, 4)
-            with (root / current.path()).open("rb") as stream:
-                stream.seek(current.offset + 78)
-                current = Record.from_page(stream.read(76), 0)
+            wal_data = current.read_logical(root, version)
+            current = Record.from_page(wal_data, 78)
         if current != checkpoint:
             raise ValueError("Tail failed to reach the selected checkpoint")
 

@@ -2817,7 +2817,7 @@
     },
     {
       "schema_id": "cell-document-project",
-      "schema_version": 2,
+      "schema_version": 3,
       "owner": "db/src/project_layout.rs",
       "type": "ProjectBootstrap",
       "version_field": "version",
@@ -2833,7 +2833,7 @@
     },
     {
       "schema_id": "cell.document-project.head",
-      "schema_version": 2,
+      "schema_version": 3,
       "owner": "project/src/document_storage_control.rs",
       "type": "DocumentStorageHead",
       "version_field": "version",
@@ -9396,7 +9396,7 @@
       "function": "encode_metadata",
       "serde_call": "serde_json::to_vec",
       "count": 1,
-      "review": "Typed manifest/policies and asset metadata in distinct role- and owner-bound CDP2 metadata pages.",
+      "review": "Typed manifest/policies and asset metadata in distinct role- and owner-bound CDP3 metadata pages.",
       "families": [
         "cell-document-project"
       ]

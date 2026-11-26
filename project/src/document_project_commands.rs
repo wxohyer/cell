@@ -101,19 +101,46 @@ impl<S: AsyncStorage> Session<S> {
             scan_after = last;
         }
         let next_after = (visible.len() > limit).then(|| visible[limit - 1].asset);
-        let mut assets = Vec::new();
-        for row in visible.into_iter().take(limit) {
+        let selected_rows: Vec<_> = visible.into_iter().take(limit).collect();
+        let disk_refs: Vec<_> = selected_rows
+            .iter()
+            .filter(|row| !created.as_ref().is_some_and(|c| c.source == **row))
+            .map(|row| row.metadata)
+            .collect();
+        let mut disk_metadata = reader
+            .read_records(&disk_refs, PAGE_LIMIT, &mut budget)
+            .await
+            .map_err(|error| port("read document metadata", error))?
+            .into_iter();
+        let mut assets = Vec::with_capacity(selected_rows.len());
+        for row in selected_rows {
             if let Some(created) = &created
                 && created.source == row
             {
                 assets.push(created.asset.clone());
                 continue;
             }
-            assets.push(
-                self.read_directory_record(&reader, &head, source, row, &mut budget)
+            let bytes = disk_metadata
+                .next()
+                .expect("coalesced metadata record count matches");
+            let mut asset = decode_asset(self.project(), row.asset, &bytes)
+                .map_err(|error| port("read document metadata", error))?;
+            asset.current_revision = if source == ProjectDocumentSource::Saved
+                || head.author_directory == head.saved_directory
+            {
+                row.saved_revision
+            } else {
+                reader
+                    .lookup(
+                        DocumentDirectorySource::Saved(head.saved_directory),
+                        row.asset,
+                        &mut budget,
+                    )
                     .await
-                    .map_err(|error| port("read document metadata", error))?,
-            );
+                    .map_err(|error| port("read document metadata", error))?
+                    .and_then(|row| row.saved_revision)
+            };
+            assets.push(asset);
         }
         self.verify_view_image(image, &context).await?;
         let state = self.lock()?;

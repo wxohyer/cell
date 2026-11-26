@@ -54,7 +54,7 @@ mod results;
 
 const OPEN_BYTES: u64 = 48 << 20;
 const OPEN_RANGES: u32 = 2048;
-const MAX_INITIAL_ASSETS: usize = 4096;
+const MAX_INITIAL_ASSETS: usize = 65536;
 const MAX_INITIAL_BYTES: usize = 128 << 20;
 const MAX_COMMAND_BYTES: usize = 1 << 20;
 

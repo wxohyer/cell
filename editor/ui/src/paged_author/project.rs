@@ -275,6 +275,7 @@ fn update_widget_groups(
             .or_default()
             .push(id);
     }
+    let mut current_end = end;
     for (index, changed) in affected.into_iter().rev() {
         let mut records = BTreeMap::new();
         for node in widget_view(&groups[index])?.widgets(asset)? {
@@ -294,8 +295,32 @@ fn update_widget_groups(
                 records.remove(&id);
             }
         }
+        let mut splice_range = index..=index;
+        if records.len() < 8 && current_end.saturating_sub(start) > 1 {
+            if index + 1 < current_end {
+                let right = widget_view(&groups[index + 1])?.widgets(asset)?;
+                if records.len() + right.len() <= WIDGETS_PER_GROUP {
+                    for node in right {
+                        records.insert(node.id, widgets::encode_widget(&node)?);
+                    }
+                    splice_range = index..=index + 1;
+                }
+            }
+            if *splice_range.end() == index && index > start {
+                let left = widget_view(&groups[index - 1])?.widgets(asset)?;
+                if left.len() + records.len() <= WIDGETS_PER_GROUP {
+                    for node in left {
+                        records.insert(node.id, widgets::encode_widget(&node)?);
+                    }
+                    splice_range = index - 1..=index;
+                }
+            }
+        }
+        let removed = splice_range.end() - splice_range.start() + 1;
         let new_pages = pack_widget_rows(asset, records.into_iter().map(Ok))?;
-        groups.splice(index..=index, new_pages.into_iter().map(widget_group));
+        let added = new_pages.len();
+        groups.splice(splice_range, new_pages.into_iter().map(widget_group));
+        current_end = current_end + added - removed;
     }
     Ok(())
 }

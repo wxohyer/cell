@@ -47,24 +47,29 @@ impl WebHybridStorage {
     }
 
     async fn mirror_write(&self, path: &VirtualPath, bytes: &[u8]) {
-        if is_content_path(path)
-            && let Some(opfs) = &self.opfs
-            && let Ok(stamp_path) = mirror_stamp_path(path)
-        {
-            let stamp = content_stamp(bytes);
-            if opfs.write(path, bytes).await.is_ok() {
-                let _ = opfs.write(&stamp_path, &stamp).await;
+        if let Some(opfs) = &self.opfs {
+            if is_immutable_segment_path(path) {
+                let _ = opfs.write(path, bytes).await;
+            } else if is_content_path(path)
+                && let Ok(stamp_path) = mirror_stamp_path(path)
+            {
+                let stamp = content_stamp(bytes);
+                if opfs.write(path, bytes).await.is_ok() {
+                    let _ = opfs.write(&stamp_path, &stamp).await;
+                }
             }
         }
     }
 
     async fn mirror_remove(&self, path: &VirtualPath) {
-        if is_content_path(path)
-            && let Some(opfs) = &self.opfs
-        {
-            let _ = opfs.remove(path).await;
-            if let Ok(stamp_path) = mirror_stamp_path(path) {
-                let _ = opfs.remove(&stamp_path).await;
+        if let Some(opfs) = &self.opfs {
+            if is_immutable_segment_path(path) {
+                let _ = opfs.remove(path).await;
+            } else if is_content_path(path) {
+                let _ = opfs.remove(path).await;
+                if let Ok(stamp_path) = mirror_stamp_path(path) {
+                    let _ = opfs.remove(&stamp_path).await;
+                }
             }
         }
     }
@@ -92,6 +97,13 @@ impl WebHybridStorage {
         context: &OperationContext,
     ) -> Result<Vec<u8>, StorageError> {
         context.check(0)?;
+        if is_immutable_segment_path(path)
+            && let Some(opfs) = &self.opfs
+            && let Ok(bytes) = opfs.read(path, context).await
+        {
+            context.check(bytes.len() as u64)?;
+            return Ok(bytes);
+        }
         if is_content_path(path)
             && self.mirror_is_current(path).await
             && let Some(opfs) = &self.opfs
@@ -146,6 +158,12 @@ impl AsyncStorage for WebHybridStorage {
     ) -> StorageFuture<'a, Vec<u8>> {
         Box::pin(async move {
             context.check(range.length)?;
+            if is_immutable_segment_path(path)
+                && let Some(opfs) = &self.opfs
+                && let Ok(bytes) = opfs.read_range(path, range, context).await
+            {
+                return Ok(bytes);
+            }
             if is_content_path(path)
                 && self.mirror_is_current(path).await
                 && let Some(opfs) = &self.opfs
@@ -453,6 +471,12 @@ impl OpfsContentMirror {
 fn is_content_path(path: &VirtualPath) -> bool {
     path.scheme() == StorageScheme::Project
         && (path.path() == "Content" || path.path().starts_with("Content/"))
+}
+
+fn is_immutable_segment_path(path: &VirtualPath) -> bool {
+    path.scheme() == StorageScheme::Project
+        && path.path().starts_with(".cell/document-storage/segments/")
+        && path.path().ends_with(".dat")
 }
 
 fn mirror_stamp_path(path: &VirtualPath) -> Result<VirtualPath, StorageError> {

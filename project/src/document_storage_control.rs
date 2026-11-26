@@ -1,6 +1,6 @@
 //! Read-only selection of roots. A decoded HEAD alone does not authorize an editor or
 //! certify the checkpoint, WAL, or data it refers to.
-use super::{DOCUMENT_PAGE_MAX_BYTES, damaged, storage_read_error};
+use super::{MAX_STORED_RECORD_BYTES, damaged, storage_read_error};
 use cell_storage::{AsyncStorage, OperationContext, StorageScheme, VirtualPath};
 use db::{BlobId, DocumentStorageBootstrap, DocumentStorageRecordRef, ProjectId};
 use serde::{Deserialize, Serialize};
@@ -87,7 +87,7 @@ impl DocumentStorageHead {
         .chain(head.result_root)
         .chain(head.wal_tail)
         {
-            root.validate(DOCUMENT_PAGE_MAX_BYTES)
+            root.validate(MAX_STORED_RECORD_BYTES)
                 .map_err(|e| damaged(e.to_string()))?;
         }
         Ok(head)

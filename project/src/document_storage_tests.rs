@@ -28,12 +28,13 @@ impl SegmentFixture {
     }
 
     fn append(&mut self, bytes: &[u8]) -> DocumentStorageRecordRef {
+        let framed = segment::encode_frame(bytes).unwrap();
         let offset = self.bytes.len() as u64;
-        self.bytes.extend_from_slice(bytes);
+        self.bytes.extend_from_slice(&framed);
         DocumentStorageRecordRef {
             segment: self.id,
             offset,
-            length: u32::try_from(bytes.len()).unwrap(),
+            length: u32::try_from(framed.len()).unwrap(),
             digest: BlobId::for_bytes(bytes),
         }
     }
@@ -148,7 +149,7 @@ fn document_storage_empty_directory_golden_page() {
         .unwrap();
     assert_eq!(
         bytes,
-        b"CDP2\x01\x01\0\0\0\0\0\0\x40\0\x80\0\0\0\0\0\0\x01\0\0\0"
+        b"CDP3\x01\x01\0\0\0\0\0\0\x40\0\x80\0\0\0\0\0\0\x01\0\0\0"
     );
     assert_eq!(
         DocumentDirectoryPage::decode(project, &bytes).unwrap(),
@@ -497,7 +498,7 @@ async fn cumulative_admission() {
     assert_eq!(
         budget.usage(),
         DocumentStorageReadUsage {
-            requested_bytes: 3,
+            requested_bytes: 4,
             range_attempts: 1
         }
     );
@@ -638,5 +639,48 @@ fn changing_one_document_preserves_the_old_root_and_unopened_sibling() {
             reader.read_document_root(after, &mut verify).await.unwrap(),
             new_root
         );
+    });
+}
+
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn document_storage_v3_frames_compress_and_coalesce_contiguous_range_reads() {
+    pollster::block_on(async {
+        let storage = MemoryStorage::default();
+        let (project, _, _, _) = ids();
+        let command = SequenceIdGenerator::new(0xCD03).generate();
+        let context = OperationContext::default();
+        let mut seg = segment::DocumentSegment::new(project, command, 1);
+
+        let compressible = b"{\"node\":\"cylinder\",\"stroke\":4,\"active\":true}\n".repeat(120);
+        let tiny_raw = b"short raw record".to_vec();
+        let high_entropy = (0..16u32)
+            .flat_map(|i| *BlobId::for_bytes(&i.to_le_bytes()).as_bytes())
+            .collect::<Vec<_>>();
+
+        let r1 = seg.append_page(&compressible).unwrap();
+        let r2 = seg.append_page(&tiny_raw).unwrap();
+        let r3 = seg.append_page(&high_entropy).unwrap();
+        assert!(
+            (r1.length as usize) < compressible.len() / 4,
+            "structured payload should deflate cleanly"
+        );
+        assert_eq!(r2.length as usize, tiny_raw.len() + 1);
+        assert_eq!(r3.length as usize, high_entropy.len() + 1);
+        assert_eq!(r1.offset + u64::from(r1.length), r2.offset);
+        assert_eq!(r2.offset + u64::from(r2.length), r3.offset);
+
+        let publisher = crate::publication::ProjectPublisher::new(storage);
+        seg.stage(&publisher, &context).await.unwrap();
+        let reader = DocumentStorageReader::new(publisher.storage(), project, &context);
+        let mut budget = DocumentStorageReadBudget::new(64 << 10, 1);
+        let decoded = reader
+            .read_records(&[r1, r2, r3], DOCUMENT_PAGE_MAX_BYTES, &mut budget)
+            .await
+            .unwrap();
+        assert_eq!(budget.usage().range_attempts, 1);
+        assert_eq!(decoded[0], compressible);
+        assert_eq!(decoded[1], tiny_raw);
+        assert_eq!(decoded[2], high_entropy);
     });
 }

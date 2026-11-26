@@ -273,12 +273,11 @@ pub(crate) async fn read_result<S: AsyncStorage + ?Sized>(
     }
 
     let mut body = Vec::with_capacity(stored.bytes as usize);
-    for chunk in stored.chunks {
-        body.extend(
-            reader
-                .read_record(chunk, DOCUMENT_PAGE_MAX_BYTES, budget)
-                .await?,
-        );
+    for chunk in reader
+        .read_records(&stored.chunks, DOCUMENT_PAGE_MAX_BYTES, budget)
+        .await?
+    {
+        body.extend_from_slice(&chunk);
     }
     if body.len() != stored.bytes as usize || BlobId::for_bytes(&body) != stored.digest {
         return Err(damaged("document result body binding"));
@@ -359,7 +358,7 @@ async fn read_descriptor<S: AsyncStorage + ?Sized>(
     for chunk in &value.chunks {
         validate_page_ref(*chunk)?;
         let expected = remaining.min(CHUNK_BYTES);
-        if chunk.length as usize != expected {
+        if chunk.length as usize > expected + (super::segment::MAX_FRAME_OVERHEAD as usize) {
             return Err(damaged("document result chunk extent"));
         }
         remaining -= expected;

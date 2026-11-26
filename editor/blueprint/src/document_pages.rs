@@ -56,7 +56,7 @@ struct Shell {
     graph_order: Vec<GraphId>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NodeRow<Node, Presentation> {
     graph: GraphId,
@@ -236,16 +236,36 @@ pub fn encode_definition_graph_pages(
         groups.push(group(asset, GRAPH, key, key, graph)?);
     }
     rows.sort_unstable_by_key(|row| row.node.id);
-    // Keep each established node range independent on later edits, including
-    // insertions at the beginning of the document's key space.
+    // Keep established node ranges stable while coalescing tiny shards (< 8 nodes)
+    // so long incremental authoring histories never fragment into single-node pages.
+    let mut ranges: Vec<&[OwnedNodeRow]> = Vec::new();
     let mut remaining = rows.as_slice();
     for end in previous_node_ends {
         let count = remaining.partition_point(|row| row.node.id.to_bytes() <= *end);
         let (range, rest) = remaining.split_at(count);
-        groups.extend(encode_nodes(asset, range.iter().map(borrow))?);
+        if !range.is_empty() {
+            ranges.push(range);
+        }
         remaining = rest;
     }
-    groups.extend(encode_nodes(asset, remaining.iter().map(borrow))?);
+    if !remaining.is_empty() {
+        ranges.push(remaining);
+    }
+    const MIN_COALESCE_ROWS: usize = ROWS_PER_GROUP / 4;
+    let mut merged: Vec<Vec<&OwnedNodeRow>> = Vec::with_capacity(ranges.len());
+    for range in ranges {
+        if let Some(prev) = merged.last_mut()
+            && (prev.len() < MIN_COALESCE_ROWS || range.len() < MIN_COALESCE_ROWS)
+            && prev.len() + range.len() <= ROWS_PER_GROUP
+        {
+            prev.extend(range.iter());
+        } else {
+            merged.push(range.iter().collect());
+        }
+    }
+    for range in merged {
+        groups.extend(encode_nodes(asset, range.into_iter().map(borrow))?);
+    }
     Ok(groups)
 }
 
@@ -730,22 +750,42 @@ fn encode_nodes<'a>(
     asset: AssetId,
     rows: impl Iterator<Item = BorrowedNodeRow<'a>>,
 ) -> Result<Vec<ProjectDocumentPageGroup>> {
-    let mut groups = Vec::new();
-    let mut pending = Vec::<BorrowedNodeRow<'_>>::new();
-    let mut bytes = 2;
+    let mut sized = Vec::new();
+    let mut total_bytes = 2usize;
     for row in rows {
         let size = serde_json::to_vec(&row).map_err(invalid)?.len() + 1;
-        if !pending.is_empty() && (pending.len() == ROWS_PER_GROUP || bytes + size > TARGET_PAYLOAD)
-        {
-            groups.push(node_group(asset, &pending)?);
-            pending.clear();
-            bytes = 2;
-        }
-        bytes += size;
-        pending.push(row);
+        total_bytes += size;
+        sized.push((row, size));
     }
-    if !pending.is_empty() {
+    if sized.is_empty() {
+        return Ok(Vec::new());
+    }
+    let target_groups = sized
+        .len()
+        .div_ceil(ROWS_PER_GROUP)
+        .max(total_bytes.div_ceil(TARGET_PAYLOAD))
+        .max(1);
+    let mut groups = Vec::with_capacity(target_groups);
+    let mut cursor = 0;
+    let mut groups_left = target_groups;
+    while cursor < sized.len() {
+        let remaining_rows = sized.len() - cursor;
+        let ideal_count = remaining_rows
+            .div_ceil(groups_left.max(1))
+            .clamp(1, ROWS_PER_GROUP);
+        let mut pending = Vec::with_capacity(ideal_count);
+        let mut bytes = 2usize;
+        while cursor < sized.len() && pending.len() < ideal_count {
+            let next_size = sized[cursor].1;
+            if !pending.is_empty() && bytes + next_size > TARGET_PAYLOAD {
+                break;
+            }
+            bytes += next_size;
+            pending.push(sized[cursor].0);
+            cursor += 1;
+        }
         groups.push(node_group(asset, &pending)?);
+        groups_left = groups_left.saturating_sub(1);
     }
     Ok(groups)
 }

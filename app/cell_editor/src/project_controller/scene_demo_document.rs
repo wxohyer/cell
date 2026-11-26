@@ -208,6 +208,11 @@ mod tests {
                 },
             )
             .await
+            .map_err(|failure| match failure {
+                ProjectTaskFailure::Session(error) => error.to_string(),
+                ProjectTaskFailure::Store(error) => error.to_string(),
+                ProjectTaskFailure::Internal(message) => message,
+            })
             .unwrap();
             let project = demo.manifest().project_id;
             let state = demo.state().unwrap();

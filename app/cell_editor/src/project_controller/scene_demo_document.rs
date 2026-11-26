@@ -3,8 +3,9 @@ use super::*;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
     ProjectCommandResult, ProjectDocumentProjectHandle, ProjectDocumentSessionPort,
-    ProjectSessionQueryPort, ProjectStoreProvider,
+    ProjectStoreProvider,
 };
+use cell_semantics::{SemanticActionRequest, SemanticValue};
 use scene_editor::{DocumentGltfImportTarget, created_scene_entity, prepare_document_glb_import};
 
 pub(super) async fn create_demo(
@@ -82,27 +83,43 @@ pub(super) async fn create_demo(
         Instant::now(),
     )
     .map_err(ProjectTaskFailure::Session)?;
-    for asset in imported.assets {
-        port.read_asset_metadata(project, asset.id, opened.baseline.project_revision())
-            .await
-            .map_err(ProjectTaskFailure::Session)?;
-    }
-
     let mut ids = SystemIdGenerator;
     let mut instances = Vec::with_capacity(2);
     for (name, x) in crate::scene_demo::CUBE_INSTANCES {
-        let result = crate::scene_demo::edit(
-            &port,
-            scene,
-            SceneEditRequest::InstantiatePrefab {
-                parent: None,
-                prefab: imported.prefab,
-                name: name.into(),
-            },
-            &mut ids,
-        )
-        .await
-        .map_err(ProjectTaskFailure::Internal)?;
+        // The included cube is static. Its verified raw Prefab needs no
+        // animation discovery before the Scene command authorizes its reference.
+        let baseline = documents
+            .current_open_document(scene)
+            .map_err(ProjectTaskFailure::Session)?
+            .baseline;
+        let request = SemanticActionRequest {
+            request_id: ids.generate(),
+            target: scene_editor::scene_root_ref(scene),
+            operation: "scene.prefab_instantiate".parse().expect("Scene operation"),
+            arguments: BTreeMap::from([
+                (
+                    "scene.prefab".parse().expect("Prefab argument"),
+                    SemanticValue::Text(imported.prefab.to_string()),
+                ),
+                (
+                    "scene.name".parse().expect("Name argument"),
+                    SemanticValue::Text(name.into()),
+                ),
+            ]),
+            expected_revision: Some(baseline.document_revision()),
+            dry_run: false,
+        };
+        let result = documents
+            .execute_document_command(
+                baseline,
+                ProjectCommand::ApplySemanticAction {
+                    asset: scene,
+                    request,
+                },
+            )
+            .await
+            .map_err(ProjectTaskFailure::Session)?
+            .result;
         observe(documents, &result).await?;
         let entity = created_scene_entity(&result, scene).ok_or_else(|| {
             ProjectTaskFailure::Internal("Demo import did not create one instance".into())

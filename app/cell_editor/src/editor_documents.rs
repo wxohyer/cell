@@ -31,7 +31,6 @@ mod clock_tests;
 type SceneHighlightState = (Option<SceneEntityId>, Option<(Vec2, math::Rect)>);
 
 struct Record {
-    #[cfg(not(target_arch = "wasm32"))]
     document_view: Option<cell_project::ProjectDocumentBaseline>,
     asset: AssetId,
     kind: EditorKind,
@@ -93,7 +92,6 @@ pub struct EditorDocuments {
     /// One disposable image tab. Pinning is owned by the controller's document view session.
     preview_image: Option<String>,
     records: BTreeMap<String, Record>,
-    #[cfg(not(target_arch = "wasm32"))]
     closing: BTreeMap<String, cell_project::ProjectDocumentBaseline>,
     material_images: std::collections::BTreeSet<ExternalImageId>,
     scene_camera_inertia_active: bool,
@@ -181,7 +179,6 @@ impl EditorDocuments {
             active: None,
             preview_image: None,
             records: BTreeMap::new(),
-            #[cfg(not(target_arch = "wasm32"))]
             closing: BTreeMap::new(),
             material_images: Default::default(),
             scene_camera_inertia_active: false,
@@ -283,14 +280,12 @@ impl EditorDocuments {
                     }
                 });
             self.records.clear();
-            #[cfg(not(target_arch = "wasm32"))]
             self.closing.clear();
             self.active = None;
             self.preview_image = None;
             self.scene_camera_inertia_active = false;
             self.project = project;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         for (key, baseline) in std::mem::take(&mut self.closing) {
             if !self.records.contains_key(&key) {
                 continue;
@@ -495,7 +490,6 @@ impl EditorDocuments {
                     self.records.insert(
                         key.clone(),
                         Record {
-                            #[cfg(not(target_arch = "wasm32"))]
                             document_view: controller.document_close_handle(asset).ok().flatten(),
                             asset,
                             kind,
@@ -3288,7 +3282,6 @@ impl EditorDocuments {
         if action.kind != UiActionKind::CloseRequested {
             return Some(controller.open_document(project, asset));
         }
-        #[cfg(not(target_arch = "wasm32"))]
         match self
             .records
             .get(&key)

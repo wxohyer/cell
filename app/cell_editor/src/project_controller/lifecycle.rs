@@ -257,9 +257,9 @@ impl ProjectLifecycleCompletion {
 pub(super) fn project_open_event(event: &ProjectTaskEvent) -> &ProjectTaskEvent {
     match event {
         ProjectTaskEvent::LifecycleCompleted { event, .. } => project_open_event(event),
+        ProjectTaskEvent::DocumentProjectMounted { event, .. } => project_open_event(event),
         #[cfg(not(target_arch = "wasm32"))]
-        ProjectTaskEvent::DocumentProjectMounted { event, .. }
-        | ProjectTaskEvent::NativeOpenFinished { event, .. }
+        ProjectTaskEvent::NativeOpenFinished { event, .. }
         | ProjectTaskEvent::CleanDocumentOpened { event, .. } => project_open_event(event),
         _ => event,
     }
@@ -374,7 +374,7 @@ fn same_original_request(
     }
 }
 #[cfg(any(test, target_arch = "wasm32"))]
-fn project_list_projection(
+pub(super) fn project_list_projection(
     known: Vec<cell_project::ProjectStoreRecord>,
     listed: Result<Vec<cell_project::ProjectStoreRecord>, cell_project::ProjectStoreError>,
     label: String,
@@ -477,7 +477,6 @@ impl ProjectController {
         sequence: u64,
         intent: crate::automation::ProjectIntent,
     ) -> ProjectControllerOutcome {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(outcome) = self.guard_document_recovery_transition() {
             return outcome;
         }
@@ -588,7 +587,7 @@ impl ProjectController {
                                 command_id, ProjectLocator::DesktopPath(path.clone()), &result,
                             ));
                             let source = result.map_err(ProjectTaskFailure::Store)?;
-                            let session = document_project::SelectedDocumentPort::mount(source, None, path.clone(), selected_at)
+                            let session = document_project::SelectedDocumentPort::mount(source, None, Some(path.clone()), selected_at)
                                 .map_err(ProjectTaskFailure::Session)?;
                             return Ok(saved_open::document_opened_event("创建项目", session));
                         }

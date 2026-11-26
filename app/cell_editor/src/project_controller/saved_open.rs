@@ -275,39 +275,31 @@ impl NativeOpen {
         path: &std::path::Path,
         selected_at: std::time::Instant,
     ) -> Result<(SelectedDocumentPort, Option<ProjectDocumentSnapshot>), ProjectTaskFailure> {
-        let main = document_project::main_asset(source.as_ref(), ProjectDocumentSource::Author)
+        let author = document_project::open_author_main(source.as_ref())
+            .await
             .map_err(ProjectTaskFailure::Session)?;
-        let author = match main {
-            Some(main) => Some(
-                source
-                    .open_document(main)
-                    .await
-                    .map_err(ProjectTaskFailure::Session)?,
-            ),
-            None => None,
-        };
-        let session =
-            SelectedDocumentPort::mount(source, author.as_ref(), path.to_owned(), selected_at)
-                .map_err(ProjectTaskFailure::Session)?;
+        let session = SelectedDocumentPort::mount(
+            source,
+            author.as_ref(),
+            Some(path.to_owned()),
+            selected_at,
+        )
+        .map_err(ProjectTaskFailure::Session)?;
         trace_stage(selected_at, "document_author_verified");
         Ok((session, author))
     }
 }
 
 pub(super) fn document_opened_event(label: &str, source: SelectedDocumentPort) -> ProjectTaskEvent {
-    let directory = source.directory.clone();
     let label = format!("{label} · {}", source.manifest().name);
-    ProjectTaskEvent::DocumentProjectMounted {
-        directory,
-        event: Box::new(ProjectTaskEvent::ProjectOpened {
-            label,
-            session: Arc::new(source),
-            projects: Vec::new(),
-            browser_state: None,
-            scene_tool_state: None,
-            scene_tool_warning: None,
-        }),
-    }
+    source.into_open_event(None, |session| ProjectTaskEvent::ProjectOpened {
+        label,
+        session,
+        projects: Vec::new(),
+        browser_state: None,
+        scene_tool_state: None,
+        scene_tool_warning: None,
+    })
 }
 
 fn failed_open(error: ProjectTaskFailure) -> ProjectTaskEvent {
@@ -362,23 +354,6 @@ impl ProjectController {
                 frame.selected_at.elapsed().as_micros(),
             );
         }
-    }
-
-    pub(super) fn open_recovered_main(
-        &mut self,
-        mut result: ProjectControllerOutcome,
-        main: Option<AssetId>,
-    ) -> ProjectControllerOutcome {
-        if result.error_code.is_none()
-            && let (Some(project), Some(asset)) = (self.current_project_id(), main)
-        {
-            let document = self.open_document(project, asset);
-            if document.error_code.is_some() {
-                result.error_code = document.error_code;
-                result.status = document.status;
-            }
-        }
-        result
     }
 
     pub(crate) fn saved_open_preview(&self) -> Option<&SavedOpenPreview> {
@@ -623,7 +598,7 @@ mod document_open_tests {
             let port = SelectedDocumentPort::mount(
                 documents.clone(),
                 None,
-                path,
+                Some(path),
                 std::time::Instant::now(),
             )
             .unwrap();

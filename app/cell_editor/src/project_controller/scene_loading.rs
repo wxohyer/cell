@@ -29,7 +29,6 @@ impl ProjectController {
         revision: cell_project::ProjectRevision,
         demand: cell_3d::display::ResourceDemand,
     ) -> ProjectControllerOutcome {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(documents) = session.document_session() {
             let source = match documents.current_open_document(key.scene) {
                 Ok(source) => source,

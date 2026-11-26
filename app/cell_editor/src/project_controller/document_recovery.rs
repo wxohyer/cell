@@ -159,6 +159,7 @@ impl DocumentRecovery {
             }
             if confirmed(state, entry.through) {
                 self.pending.remove(index);
+                #[cfg(not(target_arch = "wasm32"))]
                 if std::env::var_os("CELL_SAVED_PREVIEW_TRACE").is_some() {
                     eprintln!("DOCUMENT_RECOVERY_SYNCED sequence={synced}");
                 }

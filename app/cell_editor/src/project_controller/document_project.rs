@@ -13,13 +13,27 @@ use cell_project::{
     ProjectSessionExternalPort, ProjectSessionFuture, ProjectSessionQueryPort,
 };
 use db::{AssetPath, AssetRecord, ProjectManifest, ResourceCatalog};
-use std::{
-    path::PathBuf,
-    sync::{Mutex, Weak},
-};
+use std::{path::PathBuf, sync::Mutex};
 use ui_editor::layout_document::LayoutDocument;
 
 impl ProjectController {
+    pub(super) fn open_recovered_main(
+        &mut self,
+        mut result: ProjectControllerOutcome,
+        main: Option<AssetId>,
+    ) -> ProjectControllerOutcome {
+        if result.error_code.is_none()
+            && let (Some(project), Some(asset)) = (self.current_project_id(), main)
+        {
+            let document = self.open_document(project, asset);
+            if document.error_code.is_some() {
+                result.error_code = document.error_code;
+                result.status = document.status;
+            }
+        }
+        result
+    }
+
     pub(crate) fn document_close_handle(
         &self,
         asset: AssetId,
@@ -108,6 +122,15 @@ impl ProjectController {
             },
             pending,
         )
+    }
+}
+
+pub(super) async fn open_author_main(
+    source: &dyn ProjectDocumentSessionPort,
+) -> Result<Option<ProjectDocumentSnapshot>, ProjectSessionPortError> {
+    match main_asset(source, ProjectDocumentSource::Author)? {
+        Some(main) => source.open_document(main).await.map(Some),
+        None => Ok(None),
     }
 }
 
@@ -230,6 +253,11 @@ pub(super) fn scene_projection(
 
 pub(super) type DirectoryCache = Arc<Mutex<BTreeMap<AssetId, AssetRecord>>>;
 
+#[cfg(not(target_arch = "wasm32"))]
+type WeakSession = std::sync::Weak<dyn ProjectSessionPort + Send + Sync>;
+#[cfg(target_arch = "wasm32")]
+type WeakSession = std::rc::Weak<dyn ProjectSessionPort>;
+
 type DirectoryReply = (
     ProjectSessionHandle,
     Result<ProjectDocumentList, ProjectSessionPortError>,
@@ -237,7 +265,7 @@ type DirectoryReply = (
 
 #[derive(Default)]
 pub(super) struct DocumentDirectory {
-    source: Option<Weak<dyn ProjectSessionPort + Send + Sync>>,
+    source: Option<WeakSession>,
     cache: Option<DirectoryCache>,
     read: ProjectTaskHost<DirectoryReply>,
     after: Option<AssetId>,
@@ -247,7 +275,7 @@ pub(super) struct DocumentDirectory {
 
 impl DocumentDirectory {
     fn mount(&mut self, source: &ProjectSessionHandle, cache: DirectoryCache) {
-        self.source = Some(Arc::downgrade(source));
+        self.source = Some(ProjectSessionHandle::downgrade(source));
         self.cache = Some(cache);
         self.after = None;
         self.revision = None;
@@ -284,7 +312,7 @@ impl ProjectController {
                     if self
                         .session
                         .as_ref()
-                        .is_some_and(|current| Arc::ptr_eq(current, &source)) =>
+                        .is_some_and(|current| ProjectSessionHandle::ptr_eq(current, &source)) =>
                 {
                     match result {
                         Ok(page) => {
@@ -340,7 +368,7 @@ impl ProjectController {
         if self
             .session
             .as_ref()
-            .is_none_or(|current| !Arc::ptr_eq(current, &source))
+            .is_none_or(|current| !ProjectSessionHandle::ptr_eq(current, &source))
         {
             state.complete = true;
             return None;
@@ -363,27 +391,30 @@ impl ProjectController {
 
 pub(super) struct SelectedDocumentPort {
     session: ProjectDocumentProjectHandle,
-    pub(super) directory: DirectoryCache,
-    path: PathBuf,
-    selected_at: std::time::Instant,
+    directory: DirectoryCache,
+    path: Option<PathBuf>,
+    #[cfg(not(target_arch = "wasm32"))]
+    selected_at: Instant,
+    #[cfg(not(target_arch = "wasm32"))]
     first_edit_accepted: std::sync::atomic::AtomicBool,
 }
 
 impl SelectedDocumentPort {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(super) fn new(
         session: ProjectDocumentProjectHandle,
         snapshot: &ProjectDocumentSnapshot,
         path: PathBuf,
-        selected_at: std::time::Instant,
+        selected_at: Instant,
     ) -> Result<Self, ProjectSessionPortError> {
-        Self::mount(session, Some(snapshot), path, selected_at)
+        Self::mount(session, Some(snapshot), Some(path), selected_at)
     }
 
     pub(super) fn mount(
         session: ProjectDocumentProjectHandle,
         snapshot: Option<&ProjectDocumentSnapshot>,
-        path: PathBuf,
-        selected_at: std::time::Instant,
+        path: Option<PathBuf>,
+        _selected_at: Instant,
     ) -> Result<Self, ProjectSessionPortError> {
         session.authorize_project_view()?;
         let mut records = BTreeMap::new();
@@ -395,9 +426,28 @@ impl SelectedDocumentPort {
             session,
             directory: Arc::new(Mutex::new(records)),
             path,
-            selected_at,
+            #[cfg(not(target_arch = "wasm32"))]
+            selected_at: _selected_at,
+            #[cfg(not(target_arch = "wasm32"))]
             first_edit_accepted: std::sync::atomic::AtomicBool::new(false),
         })
+    }
+
+    pub(super) fn into_open_event(
+        self,
+        main: Option<AssetId>,
+        opened: impl FnOnce(ProjectSessionHandle) -> ProjectTaskEvent,
+    ) -> ProjectTaskEvent {
+        let directory = self.directory.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        let session = Arc::new(self);
+        #[cfg(target_arch = "wasm32")]
+        let session = std::rc::Rc::new(self);
+        ProjectTaskEvent::DocumentProjectMounted {
+            event: Box::new(opened(session)),
+            directory,
+            main,
+        }
     }
 
     fn current(&self, asset: AssetId) -> Result<ProjectDocumentSnapshot, ProjectSessionPortError> {
@@ -487,7 +537,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
     }
 
     fn supports_local_paths(&self) -> bool {
-        true
+        self.path.is_some()
     }
 
     fn query_local_project_root(
@@ -497,7 +547,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
     ) -> ProjectSessionFuture<'_, PathBuf> {
         Box::pin(async move {
             self.exact_project(project, expected_revision)?;
-            Ok(self.path.clone())
+            self.path.clone().ok_or_else(unavailable)
         })
     }
 
@@ -940,6 +990,7 @@ impl ProjectSessionCommandPort for SelectedDocumentPort {
                 .apply_prepared_document_command(plan)
                 .await?
                 .result;
+            #[cfg(not(target_arch = "wasm32"))]
             if result.status == ProjectCommandStatus::AcceptedInSession
                 && !self.first_edit_accepted.swap(true, Ordering::AcqRel)
             {

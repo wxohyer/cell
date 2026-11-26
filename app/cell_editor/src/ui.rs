@@ -3944,7 +3944,6 @@ impl EuiApplication for CellEditor {
         } else {
             true
         };
-        #[cfg(not(target_arch = "wasm32"))]
         let ready = if ready
             && let Some(outcome) = self.project_controller.guard_document_recovery_transition()
         {

@@ -1,8 +1,6 @@
 mod automation_port;
 mod browser_port;
-#[cfg(not(target_arch = "wasm32"))]
 mod document_project;
-#[cfg(not(target_arch = "wasm32"))]
 mod document_recovery;
 mod entrypoints;
 mod file_manager;
@@ -159,9 +157,7 @@ pub struct ProjectController {
     open_preview_generation: u64,
     #[cfg(not(target_arch = "wasm32"))]
     document_open_frame: Option<saved_open::DocumentOpenFrame>,
-    #[cfg(not(target_arch = "wasm32"))]
     document_directory: document_project::DocumentDirectory,
-    #[cfg(not(target_arch = "wasm32"))]
     document_recovery: document_recovery::DocumentRecovery,
     /// Disposable directory invalidation projection, derived from an already
     /// read Explorer snapshot. It never authorizes or resolves an implementation.
@@ -420,6 +416,13 @@ struct WebProjectRuntime {
     projects: Vec<ProjectStoreRecord>,
 }
 
+#[cfg(target_arch = "wasm32")]
+enum WebDocumentSelection {
+    Create(ProjectCreateRequest),
+    Import(cell_project::ProjectImportRequest),
+    Open(ProjectId),
+}
+
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
     Observed {
@@ -543,12 +546,11 @@ enum ProjectTaskEvent {
         event: Box<ProjectTaskEvent>,
         main: Option<AssetId>,
     },
-    #[cfg(not(target_arch = "wasm32"))]
     DocumentProjectMounted {
         event: Box<ProjectTaskEvent>,
         directory: document_project::DirectoryCache,
+        main: Option<AssetId>,
     },
-    #[cfg(not(target_arch = "wasm32"))]
     DocumentAssetOpened {
         source: ProjectSessionHandle,
         access: ProjectBrowserEntryRef,
@@ -824,6 +826,8 @@ impl ProjectController {
                 session: None,
                 access_presentation: Default::default(),
                 session_binding_generation: 0,
+                document_directory: Default::default(),
+                document_recovery: Default::default(),
                 function_package_stamp: Vec::new(),
                 #[cfg(feature = "memory-authoring-test")]
                 authoring_activation_retry: Default::default(),
@@ -1211,7 +1215,6 @@ impl ProjectController {
         if self.recent_projects.is_pending() {
             return true;
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if self.document_recovery.needs_poll() || self.document_directory.needs_poll() {
             return true;
         }
@@ -1274,7 +1277,6 @@ impl ProjectController {
     }
 
     pub fn can_undo(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(history) = self.active_document_history() {
             return history.can_undo;
         }
@@ -1282,7 +1284,6 @@ impl ProjectController {
     }
 
     pub fn can_redo(&self) -> bool {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(history) = self.active_document_history() {
             return history.can_redo;
         }
@@ -3206,7 +3207,7 @@ impl ProjectController {
                         Ok(source) => match document_project::SelectedDocumentPort::mount(
                             source,
                             None,
-                            root,
+                            Some(root),
                             selected_at,
                         ) {
                             Ok(session) => saved_open::document_opened_event("创建项目", session),
@@ -3225,7 +3226,14 @@ impl ProjectController {
             let ProjectSelection::WebProjectName(name) = selection else {
                 return outcome("Web 项目创建需要逻辑项目名称");
             };
-            self.begin_web_create(name)
+            let pending = format!("正在创建 Web 项目“{}”…", name.trim());
+            self.begin_web_document_selection(
+                WebDocumentSelection::Create(ProjectCreateRequest {
+                    name,
+                    locator: None,
+                }),
+                pending,
+            )
         }
     }
 
@@ -3242,7 +3250,10 @@ impl ProjectController {
             let ProjectSelection::WebProject(project) = selection else {
                 return outcome("Web 项目打开需要逻辑 ProjectId");
             };
-            self.begin_web_open(project)
+            self.begin_web_document_selection(
+                WebDocumentSelection::Open(project),
+                "正在打开 Web 项目…".into(),
+            )
         }
     }
 
@@ -3583,7 +3594,6 @@ impl ProjectController {
             return outcome(format!("{} 不是可打开资源", entry.entry_key));
         };
         let descriptor = self.editor_registry.route_asset(&kind, path.as_str());
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(source) = self.session.clone()
             && let Some(documents) = source.document_session()
         {
@@ -3753,7 +3763,6 @@ impl ProjectController {
         if self.has_pending_operation() {
             return outcome("项目操作正在进行，请稍候");
         }
-        #[cfg(not(target_arch = "wasm32"))]
         if matches!(command, ProjectCommand::Undo | ProjectCommand::Redo)
             && self
                 .session
@@ -4604,8 +4613,11 @@ impl ProjectController {
                 let result = self.apply_task_event(*event);
                 self.open_recovered_main(result, main)
             }
-            #[cfg(not(target_arch = "wasm32"))]
-            ProjectTaskEvent::DocumentProjectMounted { event, directory } => {
+            ProjectTaskEvent::DocumentProjectMounted {
+                event,
+                directory,
+                main,
+            } => {
                 let expected = match lifecycle::project_open_event(&event) {
                     ProjectTaskEvent::ProjectOpened { session, .. } => Some(session.clone()),
                     _ => None,
@@ -4619,10 +4631,10 @@ impl ProjectController {
                     })
                 {
                     self.mount_document_directory(directory);
+                    return self.open_recovered_main(result, main);
                 }
                 result
             }
-            #[cfg(not(target_arch = "wasm32"))]
             ProjectTaskEvent::DocumentAssetOpened {
                 source,
                 access,
@@ -4671,7 +4683,6 @@ impl ProjectController {
                 scene_tool_state,
                 scene_tool_warning,
             } => {
-                #[cfg(not(target_arch = "wasm32"))]
                 if let Some(outcome) = self.guard_document_recovery_transition() {
                     return outcome;
                 }
@@ -4749,14 +4760,12 @@ impl ProjectController {
                 label,
                 effects,
             } => {
-                #[cfg(not(target_arch = "wasm32"))]
                 if !effects.external_result_owner
                     && let Some(source) = self.session.clone()
                     && source.document_session().is_some()
                 {
                     self.confirm_consumed_document_result(source, result.clone());
                 }
-                #[cfg(not(target_arch = "wasm32"))]
                 if result.diff.changes.iter().any(|change| {
                     matches!(
                         change,
@@ -4781,19 +4790,15 @@ impl ProjectController {
                     let cursor = session
                         .as_ref()
                         .and_then(|source| source.author_cursor().ok().flatten());
-                    #[cfg(not(target_arch = "wasm32"))]
                     if let Some(source) = session.as_ref() {
                         self.request_document_recovery(source.clone(), result.revision.value());
                     }
                     if !result.diff.changes.is_empty() {
-                        #[cfg(not(target_arch = "wasm32"))]
                         let preserve_document_ui = session
                             .as_ref()
                             .is_some_and(|source| source.document_session().is_some())
                             && (effects.preserve_ui_snapshot
                                 || self.try_apply_document_ui_result(&result));
-                        #[cfg(target_arch = "wasm32")]
-                        let preserve_document_ui = false;
                         if preserve_document_ui {
                             self.invalidate_scene_snapshot_only();
                         } else {
@@ -4964,7 +4969,6 @@ impl ProjectController {
                         .as_ref()
                         .is_none_or(|bound| !ProjectSessionHandle::ptr_eq(bound, &session))
                 {
-                    #[cfg(not(target_arch = "wasm32"))]
                     if session.document_session().is_some()
                         && let Ok(imported) = result
                     {
@@ -5454,7 +5458,6 @@ impl ProjectController {
     }
 
     fn poll_async_impl(&mut self, allow_publication: bool) -> Option<ProjectControllerOutcome> {
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(outcome) = self.poll_document_recovery() {
             return Some(outcome);
         }
@@ -5667,7 +5670,6 @@ impl ProjectController {
             return Some(result);
         }
         if !self.has_pending_operation() {
-            #[cfg(not(target_arch = "wasm32"))]
             if let Some(outcome) = self.poll_document_directory() {
                 return Some(outcome);
             }
@@ -5764,7 +5766,7 @@ impl ProjectController {
                     {
                         return ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error));
                     }
-                    match provider.list_projects().await {
+                    match provider.list_document_projects().await {
                         Ok(projects) => ProjectTaskEvent::ProviderReady { provider, projects },
                         Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
                     }
@@ -5780,150 +5782,136 @@ impl ProjectController {
         &mut self,
         request: cell_project::ProjectImportRequest,
     ) -> ProjectControllerOutcome {
-        if self.has_pending_operation() {
-            return outcome("项目操作正在进行，请稍后导入");
-        }
-        let Some(provider) = self.provider.clone() else {
-            return outcome("Web 项目服务仍在初始化");
-        };
-        let mut known_projects = self.web.projects.clone();
-        self.dispatch_task(
-            move || async move {
-                match cell_project::ProjectLifecycleCommands::trusted_local(provider.as_ref())
-                    .execute(cell_project::ProjectLifecycleRequest::import(request))
-                    .await
-                    .into_session()
-                {
-                    Ok(session) => {
-                        let manifest = session.manifest();
-                        let label = format!("导入项目 · {}", manifest.name);
-                        let projects = match provider.list_projects().await {
-                            Ok(projects) => projects,
-                            Err(_) => {
-                                known_projects.retain(|p| p.project_id != manifest.project_id);
-                                known_projects.push(ProjectStoreRecord {
-                                    project_id: manifest.project_id,
-                                    name: manifest.name.clone(),
-                                    locator: ProjectLocator::BrowserProject(manifest.project_id),
-                                });
-                                known_projects
-                            }
-                        };
-                        ProjectTaskEvent::ProjectOpened {
-                            session,
-                            projects,
-                            label,
-                            browser_state: None,
-                            scene_tool_state: None,
-                            scene_tool_warning: None,
-                        }
-                    }
-                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
-                }
-            },
+        self.begin_web_document_selection(
+            WebDocumentSelection::Import(request),
             "正在校验并导入项目到浏览器…".into(),
         )
     }
 
     #[cfg(target_arch = "wasm32")]
-    fn begin_web_create(&mut self, name: String) -> ProjectControllerOutcome {
-        let Some(provider) = self.provider.clone() else {
-            return outcome("Web 项目服务仍在初始化");
-        };
-        let pending_status = format!("正在创建 Web 项目“{}”…", name.trim());
-        self.dispatch_task(
-            move || async move {
-                let event = match crate::project_lifecycle_service::execute_create(
-                    provider.as_ref(),
-                    cell_project::ProjectLifecycleRequest::create(ProjectCreateRequest {
-                        name,
-                        locator: None,
-                    }),
-                )
-                .await
-                .into_session()
-                {
-                    Ok(session) => match provider.list_projects().await {
-                        Ok(projects) => {
-                            let label = format!("创建项目 · {}", session.manifest().name);
-                            ProjectTaskEvent::ProjectOpened {
-                                label,
-                                browser_state: None,
-                                scene_tool_state: None,
-                                scene_tool_warning: None,
-                                session,
-                                projects,
-                            }
-                        }
-                        Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
-                    },
-                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
-                };
-                event
-            },
-            pending_status,
-        )
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn begin_web_open(&mut self, project: db::ProjectId) -> ProjectControllerOutcome {
+    fn begin_web_document_selection(
+        &mut self,
+        selection: WebDocumentSelection,
+        pending: String,
+    ) -> ProjectControllerOutcome {
+        if self.has_pending_operation() {
+            return outcome("项目操作正在进行，请稍候");
+        }
+        if let Some(outcome) = self.guard_document_recovery_transition() {
+            return outcome;
+        }
         let Some(provider) = self.provider.clone() else {
             return outcome("Web 项目服务仍在初始化");
         };
         let old_session = self.session.clone();
+        let known = self.web.projects.clone();
         let flush = self.browser_state_writer.flush(Duration::from_secs(2));
         self.dispatch_task(
             move || async move {
-                if !flush.await {
-                    return ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(
-                        "浏览器状态仍在保存，暂未切换项目，请稍后重试".into(),
-                    ));
-                }
-                if let Err(error) = lifecycle_guard::guard_author_state(
-                    old_session
-                        .as_ref()
-                        .map(|s| s.as_ref() as &dyn cell_project::ProjectSessionPort),
-                )
-                .await
-                {
-                    return ProjectTaskEvent::Failed(error);
-                }
-                let event = match provider
-                    .open_project(
-                        ProjectLocator::BrowserProject(project),
-                        ProjectAccessMode::Writable,
+                let result = async {
+                    if !flush.await {
+                        return Err(ProjectTaskFailure::Internal(
+                            "浏览器状态仍在保存，暂未切换项目，请稍后重试".into(),
+                        ));
+                    }
+                    lifecycle_guard::guard_author_state(old_session.as_deref()).await?;
+                    let commands =
+                        cell_project::ProjectLifecycleCommands::trusted_local(provider.as_ref());
+                    let (source, label, restore_preferences) = match selection {
+                        WebDocumentSelection::Create(request) => (
+                            commands.create_empty_document_project(request).await,
+                            "创建项目",
+                            false,
+                        ),
+                        WebDocumentSelection::Import(request) => (
+                            commands
+                                .import_document_project_for_request(
+                                    cell_project::ProjectLifecycleRequest::import(request),
+                                )
+                                .await,
+                            "导入项目",
+                            false,
+                        ),
+                        WebDocumentSelection::Open(project) => (
+                            provider
+                                .open_document_project(
+                                    ProjectLocator::BrowserProject(project),
+                                    ProjectAccessMode::Writable,
+                                )
+                                .await,
+                            "打开项目",
+                            true,
+                        ),
+                    };
+                    finish_web_document_open(
+                        &provider,
+                        source.map_err(ProjectTaskFailure::Store)?,
+                        known,
+                        label,
+                        restore_preferences,
                     )
                     .await
-                {
-                    Ok(session) => match provider.list_projects().await {
-                        Ok(projects) => {
-                            let browser_state = provider
-                                .read_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY)
-                                .await
-                                .ok()
-                                .flatten()
-                                .and_then(|bytes| decode_browser_state(&bytes));
-                            let (scene_tool_state, scene_tool_warning) =
-                                read_scene_tool_state(&provider, project).await;
-                            let label = format!("打开项目 · {}", session.manifest().name);
-                            ProjectTaskEvent::ProjectOpened {
-                                label,
-                                session,
-                                projects,
-                                browser_state,
-                                scene_tool_state,
-                                scene_tool_warning,
-                            }
-                        }
-                        Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
-                    },
-                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Store(error)),
-                };
-                event
+                }
+                .await;
+                result.unwrap_or_else(ProjectTaskEvent::Failed)
             },
-            "正在打开 Web 项目…".into(),
+            pending,
         )
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn finish_web_document_open(
+    provider: &ProjectStoreProviderHandle,
+    source: cell_project::ProjectDocumentProjectHandle,
+    mut known: Vec<ProjectStoreRecord>,
+    label: &str,
+    restore_preferences: bool,
+) -> Result<ProjectTaskEvent, ProjectTaskFailure> {
+    let project = source.manifest().project_id;
+    let name = source.manifest().name.clone();
+    let author = document_project::open_author_main(source.as_ref())
+        .await
+        .map_err(ProjectTaskFailure::Session)?;
+    let main = author.as_ref().map(|snapshot| snapshot.asset.id);
+    let port = document_project::SelectedDocumentPort::mount(
+        source,
+        author.as_ref(),
+        None,
+        Instant::now(),
+    )
+    .map_err(ProjectTaskFailure::Session)?;
+    let (browser_state, scene_tool_state, scene_tool_warning) = if restore_preferences {
+        let browser_state = provider
+            .read_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|bytes| decode_browser_state(&bytes));
+        let (scene_tool_state, scene_tool_warning) = read_scene_tool_state(provider, project).await;
+        (browser_state, scene_tool_state, scene_tool_warning)
+    } else {
+        (None, None, None)
+    };
+    let label = format!("{label} · {name}");
+    known.retain(|record| record.project_id != project);
+    known.push(ProjectStoreRecord {
+        project_id: project,
+        name,
+        locator: ProjectLocator::BrowserProject(project),
+    });
+    let (projects, label) =
+        lifecycle::project_list_projection(known, provider.list_document_projects().await, label);
+    Ok(
+        port.into_open_event(main, |session| ProjectTaskEvent::ProjectOpened {
+            label,
+            session,
+            projects,
+            browser_state,
+            scene_tool_state,
+            scene_tool_warning,
+        }),
+    )
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -6018,7 +6006,6 @@ fn browser_entry(source_id: &str, entry_key: impl Into<String>) -> ProjectBrowse
 }
 
 fn register_session_adapters(session: &dyn ProjectSessionPort) -> Result<(), String> {
-    #[cfg(not(target_arch = "wasm32"))]
     if session.document_session().is_some() {
         // The new provider authorized and decoded the selected domain before handoff.
         return Ok(());
@@ -6106,10 +6093,7 @@ fn model_from_project_snapshot(
         model.can_undo = false;
         model.can_redo = false;
     }
-    #[cfg(not(target_arch = "wasm32"))]
     let document_scope = session.document_session().is_some();
-    #[cfg(target_arch = "wasm32")]
-    let document_scope = false;
     if document_scope {
         model.message = "项目目录".into();
     }

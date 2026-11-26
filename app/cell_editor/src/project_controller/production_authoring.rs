@@ -78,7 +78,6 @@ struct DeferredProjectOpen {
     binding: ProjectSessionHandle,
     generation: u64,
     already_open: bool,
-    #[cfg(not(target_arch = "wasm32"))]
     main: Option<AssetId>,
     lifecycle_sequence: Option<u64>,
 }
@@ -1056,13 +1055,10 @@ impl ProjectController {
         })();
         match result {
             Ok((mode, cursor)) => {
-                #[cfg(not(target_arch = "wasm32"))]
                 let document_authoring = self
                     .session
                     .as_ref()
                     .is_some_and(|source| source.document_session().is_some());
-                #[cfg(target_arch = "wasm32")]
-                let document_authoring = false;
                 if (mode == ProjectAuthoringMode::PublishedOnly || document_authoring)
                     && let Some(session) = self.session.as_ref()
                 {
@@ -1286,6 +1282,10 @@ impl ProjectController {
             )),
             _ => None,
         };
+        let main = match &event {
+            ProjectTaskEvent::DocumentProjectMounted { main, .. } => *main,
+            _ => None,
+        };
         let outcome = self.apply_task_event(event);
         if let Some((binding, already_open, event)) = continuation
             && self.scene.authoring_error.is_some()
@@ -1300,8 +1300,7 @@ impl ProjectController {
                 generation: self.session_binding_generation,
                 already_open,
                 lifecycle_sequence: None,
-                #[cfg(not(target_arch = "wasm32"))]
-                main: None,
+                main,
             });
         }
         outcome
@@ -1400,7 +1399,6 @@ impl ProjectController {
             restore_browser_state: true,
             ..Default::default()
         };
-        #[cfg(not(target_arch = "wasm32"))]
         let result = self.open_recovered_main(result, open.main);
         if let Some(sequence) = open.lifecycle_sequence {
             self.complete_automation_lifecycle(sequence, result.error_code, result.status.clone());

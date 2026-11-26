@@ -3828,7 +3828,6 @@ impl ProjectController {
         true
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn try_apply_document_ui_result(
         &mut self,
         result: &cell_project::ProjectCommandResult,
@@ -3856,7 +3855,7 @@ impl ProjectController {
         self.try_apply_ui_local_result(key, result)
     }
 
-    #[cfg(all(feature = "memory-authoring-test", not(target_arch = "wasm32")))]
+    #[cfg(feature = "memory-authoring-test")]
     fn try_project_document_property(
         &mut self,
         key: UiRequestKey,

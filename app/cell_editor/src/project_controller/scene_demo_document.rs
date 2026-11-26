@@ -63,11 +63,9 @@ pub(super) async fn create_demo(
     )
     .await
     .map_err(|failure| match failure.ticket {
-        Some(ticket) => ProjectTaskFailure::Internal(format!(
-            "{}；原命令票据 {}",
-            failure.error,
-            serde_json::to_string(&ticket).expect("typed document command ticket")
-        )),
+        Some(ticket) => {
+            ProjectTaskFailure::Internal(format!("{}；原命令票据 {ticket:?}", failure.error))
+        }
         None => ProjectTaskFailure::Session(failure.error),
     })?;
     observe(documents, &result).await?;

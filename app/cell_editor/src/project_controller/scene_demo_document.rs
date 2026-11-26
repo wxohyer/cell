@@ -1,0 +1,231 @@
+//! Browser fixture created through the same commands and reader as the Workbench.
+use super::*;
+use cell_id::{IdGeneratorExt, SystemIdGenerator};
+use cell_project::{
+    ProjectCommandResult, ProjectDocumentProjectHandle, ProjectDocumentSessionPort,
+    ProjectSessionQueryPort, ProjectStoreProvider,
+};
+use scene_editor::{DocumentGltfImportTarget, created_scene_entity, prepare_document_glb_import};
+
+pub(super) async fn create_demo(
+    provider: &dyn ProjectStoreProvider,
+    request: ProjectCreateRequest,
+) -> Result<ProjectDocumentProjectHandle, ProjectTaskFailure> {
+    let source = cell_project::ProjectLifecycleCommands::trusted_local(provider)
+        .create_empty_document_project(request)
+        .await
+        .map_err(ProjectTaskFailure::Store)?;
+    let documents = source.as_ref();
+    let project = documents.manifest().project_id;
+    let created = project_command(
+        documents,
+        ProjectCommand::CreateAsset {
+            parent: ProjectEntryRef::Project { id: project },
+            name: "Main.scene".into(),
+            kind: AssetKind::Scene,
+        },
+    )
+    .await?;
+    let scene = created
+        .diff
+        .changes
+        .iter()
+        .find_map(|change| match change {
+            cell_project::ProjectChange::EntryCreated { entry } => match entry.key {
+                ProjectEntryRef::Asset { id } => Some(id),
+                _ => None,
+            },
+            _ => None,
+        })
+        .ok_or_else(|| ProjectTaskFailure::Internal("Demo Scene was not created".into()))?;
+
+    let command = SystemIdGenerator.generate();
+    let imported = prepare_document_glb_import(
+        crate::scene_demo::CUBE_GLB,
+        "two-material-cube.glb",
+        DocumentGltfImportTarget {
+            project,
+            command,
+            directory: None,
+        },
+        OperationContext::default(),
+    )
+    .await
+    .map_err(|error| ProjectTaskFailure::Internal(error.to_string()))?;
+    let (result, _) = crate::session_api::execute_document_resource_command(
+        documents,
+        documents
+            .current_revision()
+            .map_err(ProjectTaskFailure::Session)?,
+        command,
+        imported.command,
+    )
+    .await
+    .map_err(|failure| match failure.ticket {
+        Some(ticket) => ProjectTaskFailure::Internal(format!(
+            "{}；原命令票据 {}",
+            failure.error,
+            serde_json::to_string(&ticket).expect("typed document command ticket")
+        )),
+        None => ProjectTaskFailure::Session(failure.error),
+    })?;
+    observe(documents, &result).await?;
+
+    let opened = documents
+        .open_document(scene)
+        .await
+        .map_err(ProjectTaskFailure::Session)?;
+    let port = document_project::SelectedDocumentPort::mount(
+        source.clone(),
+        Some(&opened),
+        None,
+        Instant::now(),
+    )
+    .map_err(ProjectTaskFailure::Session)?;
+    for asset in imported.assets {
+        port.read_asset_metadata(project, asset.id, opened.baseline.project_revision())
+            .await
+            .map_err(ProjectTaskFailure::Session)?;
+    }
+
+    let mut ids = SystemIdGenerator;
+    let mut instances = Vec::with_capacity(2);
+    for (name, x) in crate::scene_demo::CUBE_INSTANCES {
+        let result = crate::scene_demo::edit(
+            &port,
+            scene,
+            SceneEditRequest::InstantiatePrefab {
+                parent: None,
+                prefab: imported.prefab,
+                name: name.into(),
+            },
+            &mut ids,
+        )
+        .await
+        .map_err(ProjectTaskFailure::Internal)?;
+        observe(documents, &result).await?;
+        let entity = created_scene_entity(&result, scene).ok_or_else(|| {
+            ProjectTaskFailure::Internal("Demo import did not create one instance".into())
+        })?;
+        let result = crate::scene_demo::edit(
+            &port,
+            scene,
+            SceneEditRequest::SetTranslation {
+                entity,
+                translation: [x, 0., 0.],
+            },
+            &mut ids,
+        )
+        .await
+        .map_err(ProjectTaskFailure::Internal)?;
+        observe(documents, &result).await?;
+        instances.push((entity, x));
+    }
+    project_command(
+        documents,
+        ProjectCommand::SetEntrypoint {
+            role: "main".into(),
+            asset: Some(scene),
+        },
+    )
+    .await?;
+    let saved = project_command(documents, ProjectCommand::SaveAll).await?;
+    let context = OperationContext::default();
+    let input = crate::run_input::resolve_asset(
+        &port,
+        scene,
+        saved.revision,
+        crate::run_input::RunReadPolicy::ConfirmedAuthor,
+        Default::default(),
+        context.clone(),
+    )
+    .await
+    .map_err(ProjectTaskFailure::Session)?;
+    let snapshot = crate::frozen_scene_input::prepare_scene(&input, &port, input.root, context)
+        .await
+        .map_err(ProjectTaskFailure::Internal)?;
+    crate::scene_demo::validate_demo_snapshot(&snapshot.source, &instances)
+        .map_err(ProjectTaskFailure::Internal)?;
+    Ok(source)
+}
+
+async fn project_command(
+    source: &dyn ProjectDocumentSessionPort,
+    command: ProjectCommand,
+) -> Result<ProjectCommandResult, ProjectTaskFailure> {
+    let revision = source
+        .current_revision()
+        .map_err(ProjectTaskFailure::Session)?;
+    let result = source
+        .execute_project_command(revision, SystemIdGenerator.generate(), command)
+        .await
+        .map_err(ProjectTaskFailure::Session)?;
+    observe(source, &result).await?;
+    Ok(result)
+}
+
+async fn observe(
+    source: &dyn ProjectDocumentSessionPort,
+    result: &ProjectCommandResult,
+) -> Result<(), ProjectTaskFailure> {
+    if !matches!(
+        result.status,
+        ProjectCommandStatus::AcceptedInSession | ProjectCommandStatus::Applied
+    ) {
+        return Err(ProjectTaskFailure::Internal(format!(
+            "Demo command failed: {:?} · {:?}",
+            result.status, result.diagnostics
+        )));
+    }
+    source
+        .flush_document_recovery()
+        .await
+        .map_err(ProjectTaskFailure::Session)?;
+    source
+        .acknowledge_observed_command_result(result.clone())
+        .await
+        .map_err(ProjectTaskFailure::Session)?;
+    Ok(())
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_demo_saves_and_reopens_selected_scene() {
+        pollster::block_on(async {
+            let dir = tempfile::tempdir().unwrap();
+            let provider =
+                DesktopProjectStoreProvider::with_user_state_root(dir.path().join("user"));
+            crate::session_api::configure_product_provider(&provider).unwrap();
+            let locator = ProjectLocator::DesktopPath(dir.path().join("Demo.cell"));
+            let demo = create_demo(
+                &provider,
+                ProjectCreateRequest {
+                    name: "Cell Scene Demo".into(),
+                    locator: Some(locator.clone()),
+                },
+            )
+            .await
+            .unwrap();
+            let project = demo.manifest().project_id;
+            let state = demo.state().unwrap();
+            assert!(!state.dirty);
+            assert_eq!(state.author, state.saved_through);
+            drop(demo);
+
+            let reopened = provider
+                .open_document_project(locator, ProjectAccessMode::ReadOnly)
+                .await
+                .unwrap();
+            let main = document_project::open_author_main(reopened.as_ref())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(main.baseline.project(), project);
+            assert_eq!(main.asset.kind, AssetKind::Scene);
+            assert!(!main.dirty);
+        });
+    }
+}

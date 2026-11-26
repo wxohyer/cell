@@ -11,6 +11,8 @@ mod prefab_author;
 mod recent_projects;
 #[cfg(not(target_arch = "wasm32"))]
 mod saved_open;
+#[cfg(all(feature = "scene-demo", any(target_arch = "wasm32", test)))]
+mod scene_demo_document;
 #[cfg(all(feature = "audio-demo", not(target_arch = "wasm32")))]
 pub(crate) use entrypoints::main_entrypoint_policy;
 #[cfg(not(target_arch = "wasm32"))]
@@ -527,7 +529,7 @@ enum ProjectTaskEvent {
     },
     Blueprint(BlueprintTaskEvent),
     Ui(UiTaskEvent),
-    #[cfg(feature = "scene-demo")]
+    #[cfg(all(feature = "scene-demo", not(target_arch = "wasm32")))]
     SceneDemoReady {
         demo: crate::scene_demo::DemoScene,
         projects: Vec<ProjectStoreRecord>,
@@ -2385,9 +2387,12 @@ impl ProjectController {
         let Some(provider) = self.provider.clone() else {
             return outcome("项目服务尚未就绪");
         };
+        #[cfg(target_arch = "wasm32")]
+        let known = self.web.projects.clone();
         self.dispatch_task(
             move || async move {
-                match crate::scene_demo::create_demo(provider.as_ref(), request).await {
+                #[cfg(not(target_arch = "wasm32"))]
+                let event = match crate::scene_demo::create_demo(provider.as_ref(), request).await {
                     Ok(demo) => {
                         // The demo has already been saved. A discovery failure must not
                         // discard its session or turn the successful publication into failure.
@@ -2395,7 +2400,22 @@ impl ProjectController {
                         ProjectTaskEvent::SceneDemoReady { demo, projects }
                     }
                     Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Internal(error)),
-                }
+                };
+                #[cfg(target_arch = "wasm32")]
+                let event = match scene_demo_document::create_demo(provider.as_ref(), request).await
+                {
+                    Ok(source) => finish_web_document_open(
+                        &provider,
+                        source,
+                        known,
+                        "已保存独立三维验收工程",
+                        false,
+                    )
+                    .await
+                    .unwrap_or_else(ProjectTaskEvent::Failed),
+                    Err(error) => ProjectTaskEvent::Failed(error),
+                };
+                event
             },
             "正在创建独立三维验收工程…".into(),
         )
@@ -4526,7 +4546,7 @@ impl ProjectController {
             }
             ProjectTaskEvent::Blueprint(event) => self.apply_blueprint_event(event),
             ProjectTaskEvent::Ui(event) => self.apply_ui_event(event),
-            #[cfg(feature = "scene-demo")]
+            #[cfg(all(feature = "scene-demo", not(target_arch = "wasm32")))]
             ProjectTaskEvent::SceneDemoReady { demo, projects } => {
                 let scene = demo.scene;
                 let mut result = self.apply_task_event(ProjectTaskEvent::ProjectOpened {

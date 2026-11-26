@@ -1,26 +1,36 @@
 //! Opt-in acceptance data created through the application's normal project provider.
 //! The caller chooses a new project location/name; existing projects are never opened here.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
 
 use cell_id::SystemIdGenerator;
+#[cfg(not(target_arch = "wasm32"))]
 use cell_project::{
-    ProjectCommand, ProjectCommandResult, ProjectCommandStatus, ProjectCreateRequest,
-    ProjectDomainAdapter, ProjectEntryRef, ProjectRevision, ProjectSessionHandle,
-    ProjectSessionPort, ProjectStoreProvider,
+    ProjectCommand, ProjectDomainAdapter, ProjectEntryRef, ProjectSessionHandle,
+    ProjectStoreProvider,
+};
+use cell_project::{
+    ProjectCommandResult, ProjectCommandStatus, ProjectCreateRequest, ProjectRevision,
+    ProjectSessionPort,
 };
 use cell_storage::OperationContext;
-use db::{AssetId, AssetKind, AssetPath};
+use db::AssetId;
+#[cfg(not(target_arch = "wasm32"))]
+use db::{AssetKind, AssetPath};
+#[cfg(not(target_arch = "wasm32"))]
 use scene_editor::{
-    ImportRecordAdapter, PrefabProjectAdapter, SceneEditRequest, SceneEditTarget,
-    SceneProjectAdapter, SceneResourceSnapshot, SceneSnapshotLimits, ThreeDResourceAdapter,
-    created_scene_entity, import_self_contained_glb, prepare_scene_edit,
+    ImportRecordAdapter, PrefabProjectAdapter, SceneProjectAdapter, SceneSnapshotLimits,
+    ThreeDResourceAdapter, created_scene_entity, import_self_contained_glb,
 };
+use scene_editor::{SceneEditRequest, SceneEditTarget, SceneResourceSnapshot, prepare_scene_edit};
 
 // Locally generated cube: 24 flat-normal vertices, two materials and two index ranges.
 // The 1,944-byte GLB has one embedded BIN chunk and no external dependencies.
-const CUBE_GLB: &[u8] = include_bytes!("../fixtures/two-material-cube.glb");
+pub(crate) const CUBE_GLB: &[u8] = include_bytes!("../fixtures/two-material-cube.glb");
+pub(crate) const CUBE_INSTANCES: [(&str, f64); 2] = [("Cube Left", -1.7), ("Cube Right", 1.7)];
 
+#[cfg(not(target_arch = "wasm32"))]
 pub struct DemoScene {
     pub session: ProjectSessionHandle,
     pub scene: AssetId,
@@ -58,6 +68,7 @@ pub fn startup_request() -> Option<ProjectCreateRequest> {
 /// This never lists, opens, overwrites or deletes an existing project. The provider's create
 /// operation rejects occupied desktop locations. If a later step fails, its newly created
 /// project remains available for inspection; this helper does not perform destructive cleanup.
+#[cfg(not(target_arch = "wasm32"))]
 pub async fn create_demo(
     provider: &dyn ProjectStoreProvider,
     request: ProjectCreateRequest,
@@ -111,7 +122,7 @@ pub async fn create_demo(
     .map_err(|error| error.to_string())?;
 
     let mut instances = Vec::with_capacity(2);
-    for (name, x) in [("Cube Left", -1.7), ("Cube Right", 1.7)] {
+    for (name, x) in CUBE_INSTANCES {
         let result = edit(
             port,
             scene,
@@ -160,6 +171,14 @@ pub async fn create_demo(
     )
     .await
     .map_err(|error| error.to_string())?;
+    validate_demo_snapshot(&snapshot, &instances)?;
+    Ok(DemoScene { session, scene })
+}
+
+pub(crate) fn validate_demo_snapshot(
+    snapshot: &SceneResourceSnapshot,
+    instances: &[(cell_3d::document::SceneEntityId, f64)],
+) -> Result<(), String> {
     if snapshot.author_dirty
         || snapshot.scene.roots.len() != 2
         || snapshot.projection.draws.len() != 4
@@ -169,7 +188,7 @@ pub async fn create_demo(
     {
         return Err("Demo verification failed: expected a saved Scene with two roots, four draws, two shared primitives, one Model and two Materials".into());
     }
-    for (entity, x) in instances {
+    for &(entity, x) in instances {
         if !snapshot.scene.roots.contains(&entity)
             || snapshot
                 .scene
@@ -180,7 +199,7 @@ pub async fn create_demo(
             return Err("Demo verification failed: instance position did not persist".into());
         }
     }
-    Ok(DemoScene { session, scene })
+    Ok(())
 }
 
 fn revision(port: &dyn ProjectSessionPort) -> Result<ProjectRevision, String> {
@@ -189,7 +208,7 @@ fn revision(port: &dyn ProjectSessionPort) -> Result<ProjectRevision, String> {
         .map_err(|error| error.to_string())
 }
 
-async fn edit(
+pub(crate) async fn edit(
     port: &dyn ProjectSessionPort,
     scene: AssetId,
     request: SceneEditRequest,
@@ -210,11 +229,15 @@ async fn edit(
     .await
     .map_err(|error| error.to_string())?
     .ok_or("Demo edit unexpectedly made no change")?;
-    applied(
-        port.apply_prepared(prepared)
-            .await
-            .map_err(|error| error.to_string())?,
-    )
+    let result = port
+        .apply_prepared(prepared)
+        .await
+        .map_err(|error| error.to_string())?;
+    if port.document_session().is_some() && result.status == ProjectCommandStatus::AcceptedInSession
+    {
+        return Ok(result);
+    }
+    applied(result)
 }
 
 fn applied(result: ProjectCommandResult) -> Result<ProjectCommandResult, String> {

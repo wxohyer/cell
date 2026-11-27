@@ -1,6 +1,6 @@
 mod automation_port;
 mod browser_port;
-mod document_project;
+pub(crate) mod document_project;
 mod document_recovery;
 mod entrypoints;
 mod file_manager;

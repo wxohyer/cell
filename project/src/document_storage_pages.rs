@@ -86,7 +86,7 @@ impl DocumentDirectoryPage {
         Ok(bytes)
     }
 
-    pub(super) fn decode(project: ProjectId, bytes: &[u8]) -> Result<Self> {
+    pub(crate) fn decode(project: ProjectId, bytes: &[u8]) -> Result<Self> {
         let mut payload = page_payload(project, DIRECTORY_ROLE, bytes)?;
         let [height] = read_field(&mut payload)?;
         let count = usize::from(u16::from_le_bytes(read_field(&mut payload)?));
@@ -208,7 +208,7 @@ impl DocumentRootPage {
         Ok(bytes)
     }
 
-    pub(super) fn decode(project: ProjectId, bytes: &[u8]) -> Result<Self> {
+    pub(crate) fn decode(project: ProjectId, bytes: &[u8]) -> Result<Self> {
         let mut payload = page_payload(project, DOCUMENT_ROOT_ROLE, bytes)?;
         if payload.len() != DOCUMENT_ROOT_BYTES {
             return Err(damaged("document root page length"));

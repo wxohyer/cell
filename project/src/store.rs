@@ -1206,6 +1206,29 @@ pub(crate) mod desktop {
         }
     }
 
+    impl DesktopProjectStoreProvider {
+        pub async fn upgrade_v2_document_project(
+            &self,
+            source_path: impl Into<PathBuf>,
+            destination_path: impl Into<PathBuf>,
+            mut transform_raw: impl FnMut(
+                crate::RawResourceUpgradeInput,
+            ) -> Result<
+                crate::RawResourceUpgradeOutput,
+                crate::ProjectCommandError,
+            >,
+        ) -> Result<crate::DocumentProjectUpgradeReport, ProjectStoreError> {
+            let destination = canonical_creation_target(&destination_path.into())?;
+            crate::document_session::native::upgrade_v2(
+                source_path.into(),
+                destination,
+                self.creation.domains()?,
+                &mut transform_raw,
+            )
+            .await
+        }
+    }
+
     impl ProjectStoreProvider for DesktopProjectStoreProvider {
         fn create_document_project(
             &self,

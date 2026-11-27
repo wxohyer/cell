@@ -10,11 +10,111 @@ use crate::{
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_permission::PolicySet;
 use cell_storage::{DesktopFsStorage, StorageScheme};
-use db::{ProjectLayout, ProjectWorkspace};
+use db::ProjectLayout;
+#[cfg(test)]
+use db::ProjectWorkspace;
 use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+
+struct CleanDocumentStaging {
+    staging: PathBuf,
+    destination: PathBuf,
+    cleanup: bool,
+}
+
+impl CleanDocumentStaging {
+    fn create(
+        destination: &Path,
+        operation: &'static str,
+    ) -> std::result::Result<Self, ProjectStoreError> {
+        let layout = ProjectLayout::new(destination.to_path_buf())
+            .map_err(|e| crate::store::desktop::desktop_layout_error(operation, e))?;
+        if std::fs::symlink_metadata(layout.root()).is_ok() {
+            return Err(crate::store::desktop::desktop_layout_error(
+                operation,
+                db::ProjectLayoutError::AlreadyExists(layout.root().to_path_buf()),
+            ));
+        }
+        let parent = layout.root().parent().ok_or_else(|| {
+            ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::InvalidLocator,
+                operation,
+                "document project destination has no parent directory",
+            )
+        })?;
+        std::fs::create_dir_all(parent).map_err(|e| {
+            ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::StorageUnavailable,
+                operation,
+                e,
+            )
+        })?;
+        let token: db::ProjectId = SystemIdGenerator.generate();
+        let staging = parent.join(format!(
+            ".cell-doc-stage-{}.cell",
+            token.into_raw().as_uuid().simple()
+        ));
+        std::fs::create_dir(&staging).map_err(|e| {
+            ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::StorageUnavailable,
+                operation,
+                e,
+            )
+        })?;
+        Ok(Self {
+            staging,
+            destination: layout.root().to_path_buf(),
+            cleanup: true,
+        })
+    }
+
+    fn path(&self) -> &Path {
+        &self.staging
+    }
+
+    fn publish(mut self, operation: &'static str) -> std::result::Result<(), ProjectStoreError> {
+        if std::fs::symlink_metadata(&self.destination).is_ok() {
+            return Err(crate::store::desktop::desktop_layout_error(
+                operation,
+                db::ProjectLayoutError::AlreadyExists(self.destination.clone()),
+            ));
+        }
+        if let Ok(dir) = std::fs::File::open(&self.staging) {
+            let _ = dir.sync_all();
+        }
+        std::fs::rename(&self.staging, &self.destination).map_err(|error| {
+            self.cleanup = false;
+            ProjectStoreError::OutcomeUnknown(Box::new(ProjectStoreError::provider_with_code(
+                ProjectStoreErrorCode::StorageUnavailable,
+                operation,
+                error,
+            )))
+        })?;
+        self.cleanup = false;
+        if let Some(parent) = self.destination.parent()
+            && let Ok(dir) = std::fs::File::open(parent)
+        {
+            dir.sync_all().map_err(|error| {
+                ProjectStoreError::OutcomeUnknown(Box::new(ProjectStoreError::provider_with_code(
+                    ProjectStoreErrorCode::StorageUnavailable,
+                    operation,
+                    error,
+                )))
+            })?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for CleanDocumentStaging {
+    fn drop(&mut self) {
+        if self.cleanup {
+            let _ = std::fs::remove_dir_all(&self.staging);
+        }
+    }
+}
 
 fn mount(root: &Path, mode: ProjectAccessMode) -> Result<DesktopFsStorage> {
     let builder = DesktopFsStorage::builder();
@@ -105,11 +205,13 @@ pub(crate) async fn create(
         manifest.set_entrypoint("main", main);
     }
     runtime::validate_initial(&initial).map_err(|e| store_error(operation, e))?;
-    let staging = ProjectWorkspace::stage(&root, manifest.clone())
+    manifest
+        .validate()
         .map_err(|error| crate::store::desktop::desktop_layout_error(operation, error))?;
+    let staging = CleanDocumentStaging::create(&root, operation)?;
     manifest.format = db::DOCUMENT_STORAGE_FORMAT.into();
     manifest.format_version = db::DOCUMENT_STORAGE_VERSION;
-    let storage = mount(staging.layout().root(), ProjectAccessMode::Writable)
+    let storage = mount(staging.path(), ProjectAccessMode::Writable)
         .map_err(|e| store_error(operation, e))?;
     let publisher = ProjectPublisher::new(storage);
     let namespace = crate::host::DOCUMENT_OWNER_NAMESPACE;
@@ -128,19 +230,7 @@ pub(crate) async fn create(
         .await
         .map_err(|e| store_error(operation, e))?;
     drop(publisher);
-    match staging.publish() {
-        Ok(_) => (),
-        Err(error @ db::ProjectLayoutError::PublicationUncertain { .. }) => {
-            return Err(ProjectStoreError::OutcomeUnknown(Box::new(
-                crate::store::desktop::desktop_layout_error(operation, error),
-            )));
-        }
-        Err(error) => {
-            return Err(crate::store::desktop::desktop_layout_error(
-                operation, error,
-            ));
-        }
-    }
+    staging.publish(operation)?;
     open(root.clone(), ProjectAccessMode::Writable, domains)
         .await
         .map_err(|error| ProjectStoreError::PublishedNeedsOpen {
@@ -151,6 +241,61 @@ pub(crate) async fn create(
             },
             error: Box::new(error),
         })
+}
+
+pub(crate) async fn upgrade_v2(
+    source_root: PathBuf,
+    destination_root: PathBuf,
+    domains: Vec<Arc<dyn ProjectDomainAdapter>>,
+    transform_raw: &mut dyn FnMut(
+        runtime::upgrade::RawResourceUpgradeInput,
+    )
+        -> runtime::Result<runtime::upgrade::RawResourceUpgradeOutput>,
+) -> std::result::Result<runtime::upgrade::DocumentProjectUpgradeReport, ProjectStoreError> {
+    let operation = "upgrade v2 document project";
+    let source_canonical = std::fs::canonicalize(&source_root).map_err(|error| {
+        let code = if error.kind() == std::io::ErrorKind::NotFound {
+            ProjectStoreErrorCode::NotFound
+        } else {
+            ProjectStoreErrorCode::InvalidLocator
+        };
+        ProjectStoreError::provider_with_code(code, operation, error)
+    })?;
+    let source_layout = ProjectLayout::new(source_canonical).map_err(|error| {
+        ProjectStoreError::provider_with_code(
+            ProjectStoreErrorCode::InvalidLocator,
+            operation,
+            error,
+        )
+    })?;
+    if source_layout.root() == destination_root {
+        return Err(ProjectStoreError::provider_with_code(
+            ProjectStoreErrorCode::InvalidRequest,
+            operation,
+            "destination path must be distinct from the read-only v2 source path",
+        ));
+    }
+    let source_storage = mount(source_layout.root(), ProjectAccessMode::ReadOnly)
+        .map_err(|e| store_error(operation, e))?;
+    let staging = CleanDocumentStaging::create(&destination_root, operation)?;
+    let dst_storage = mount(staging.path(), ProjectAccessMode::Writable)
+        .map_err(|e| store_error(operation, e))?;
+    let publisher = ProjectPublisher::new(dst_storage);
+    let report =
+        runtime::upgrade::upgrade_v2_storage(&source_storage, &publisher, &domains, transform_raw)
+            .await
+            .map_err(|e| store_error(operation, e))?;
+    drop(publisher);
+    staging.publish(operation)?;
+    let reopened = open(destination_root, ProjectAccessMode::ReadOnly, domains).await?;
+    if reopened.manifest().project_id != report.project {
+        return Err(ProjectStoreError::provider_with_code(
+            ProjectStoreErrorCode::Internal,
+            operation,
+            "upgraded v3 project identity mismatch on verification reopen",
+        ));
+    }
+    Ok(report)
 }
 
 #[cfg(test)]

@@ -388,6 +388,24 @@ impl ProjectMetadata {
             .map_err(|error| damaged(error.to_string()))?;
         Ok(decoded)
     }
+
+    pub(super) fn decode_v2_and_upgrade(project: ProjectId, bytes: &[u8]) -> Result<Self> {
+        let mut decoded: Self = decode_metadata(project, PROJECT_METADATA_ROLE, None, bytes)?;
+        if decoded.manifest.project_id != project
+            || decoded.manifest.format != db::DOCUMENT_STORAGE_FORMAT
+            || decoded.manifest.format_version != 2
+        {
+            return Err(damaged("v2 document project metadata identity"));
+        }
+        decoded.manifest.format_version = db::DOCUMENT_STORAGE_VERSION;
+        let mut standard = decoded.manifest.clone();
+        standard.format = db::PROJECT_FORMAT.into();
+        standard.format_version = db::PROJECT_FORMAT_VERSION;
+        standard
+            .validate()
+            .map_err(|error| damaged(error.to_string()))?;
+        Ok(decoded)
+    }
 }
 
 pub(super) fn encode_asset(project: ProjectId, asset: &AssetRecord) -> Result<Vec<u8>> {

@@ -15,6 +15,15 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 pub use scene_editor::{DocumentGltfImportTarget, GltfImportError, PreparedDocumentGltfImport};
 
+pub async fn mount_document_session_port(
+    session: cell_project::ProjectDocumentProjectHandle,
+    path: Option<std::path::PathBuf>,
+    source: cell_project::ProjectDocumentSource,
+) -> Result<cell_project::ProjectSessionHandle, ProjectSessionPortError> {
+    crate::project_controller::document_project::mount_headless_document_port(session, path, source)
+        .await
+}
+
 /// Read the selected native source under the same limit as the GUI picker and
 /// convert it into the shared document-project resource command.
 #[cfg(not(target_arch = "wasm32"))]

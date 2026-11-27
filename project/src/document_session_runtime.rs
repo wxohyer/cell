@@ -51,6 +51,8 @@ mod resource_import;
 mod resources;
 #[path = "document_session_results.rs"]
 mod results;
+#[path = "document_session_upgrade.rs"]
+pub(crate) mod upgrade;
 
 const OPEN_BYTES: u64 = 48 << 20;
 const OPEN_RANGES: u32 = 2048;

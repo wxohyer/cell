@@ -30,6 +30,7 @@ mod blueprint_navigation_view;
 mod builtin_function_libraries;
 mod command;
 mod debug_breakpoints;
+pub mod document_upgrade_compactor;
 mod editor_documents;
 mod editor_input;
 mod editor_registry;

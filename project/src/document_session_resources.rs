@@ -51,7 +51,7 @@ pub(super) fn encode_manifest(blobs: &[BlobReference]) -> Vec<u8> {
     bytes
 }
 
-fn decode_manifest(mut bytes: &[u8]) -> Result<Vec<BlobReference>> {
+pub(super) fn decode_manifest(mut bytes: &[u8]) -> Result<Vec<BlobReference>> {
     if read_field::<5>(&mut bytes)? != MANIFEST_MAGIC {
         return Err(damaged("raw document manifest format"));
     }

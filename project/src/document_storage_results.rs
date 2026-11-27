@@ -108,6 +108,18 @@ struct StoredResult {
 }
 
 impl ResultIndex {
+    pub(crate) fn retired_at(retired_through: u64) -> Self {
+        Self {
+            retired_through,
+            slots: Vec::new(),
+        }
+    }
+
+    pub(crate) fn encode_index_page(&self, project: ProjectId) -> Result<Vec<u8>> {
+        self.validate()?;
+        encode_page(project, INDEX_ROLE, self)
+    }
+
     pub(crate) fn through(&self) -> u64 {
         self.retired_through + self.slots.len() as u64
     }

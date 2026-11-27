@@ -24,6 +24,16 @@ pub async fn mount_document_session_port(
         .await
 }
 
+pub fn mount_selected_document_session_port(
+    session: cell_project::ProjectDocumentProjectHandle,
+    snapshot: Option<&cell_project::ProjectDocumentSnapshot>,
+    path: Option<std::path::PathBuf>,
+) -> Result<cell_project::ProjectSessionHandle, ProjectSessionPortError> {
+    crate::project_controller::document_project::mount_selected_document_port(
+        session, snapshot, path,
+    )
+}
+
 /// Read the selected native source under the same limit as the GUI picker and
 /// convert it into the shared document-project resource command.
 #[cfg(not(target_arch = "wasm32"))]

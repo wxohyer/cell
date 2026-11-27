@@ -398,7 +398,7 @@ pub(crate) async fn mount_headless_document_port(
     let mut records = BTreeMap::new();
     let mut after = None;
     loop {
-        let page = session.list_project_documents(source, after, 256).await?;
+        let page = session.list_project_documents(source, after, 128).await?;
         for asset in page.assets {
             records.insert(asset.id, asset);
         }
@@ -416,6 +416,18 @@ pub(crate) async fn mount_headless_document_port(
         #[cfg(not(target_arch = "wasm32"))]
         first_edit_accepted: std::sync::atomic::AtomicBool::new(false),
     };
+    #[cfg(not(target_arch = "wasm32"))]
+    return Ok(Arc::new(port));
+    #[cfg(target_arch = "wasm32")]
+    return Ok(std::rc::Rc::new(port));
+}
+
+pub(crate) fn mount_selected_document_port(
+    session: ProjectDocumentProjectHandle,
+    snapshot: Option<&ProjectDocumentSnapshot>,
+    path: Option<PathBuf>,
+) -> Result<ProjectSessionHandle, ProjectSessionPortError> {
+    let port = SelectedDocumentPort::mount(session, snapshot, path, Instant::now())?;
     #[cfg(not(target_arch = "wasm32"))]
     return Ok(Arc::new(port));
     #[cfg(target_arch = "wasm32")]

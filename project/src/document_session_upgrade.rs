@@ -618,6 +618,14 @@ pub(crate) async fn upgrade_v2_storage<Src: AsyncStorage, Dst: AsyncStorage>(
         append_directory_with_packer(project, author_v3_entries.clone(), &mut packer)?
     };
 
+    let result_root = if v2.sequence == 0 {
+        None
+    } else {
+        let page = crate::document_storage::results::ResultIndex::retired_at(v2.sequence)
+            .encode_index_page(project)?;
+        Some(packer.append_fresh(&page)?)
+    };
+
     let checkpoint_state = Checkpoint {
         sequence: v2.sequence,
         saved_through: v2.saved_through,
@@ -625,7 +633,7 @@ pub(crate) async fn upgrade_v2_storage<Src: AsyncStorage, Dst: AsyncStorage>(
         saved: saved_dir_ref,
         metadata: author_meta_ref,
         saved_metadata: saved_meta_ref,
-        result_root: None,
+        result_root,
     };
     let checkpoint_ref = packer.append_fresh(&checkpoint_state.encode(project)?)?;
     let head = DocumentStorageHead::at_checkpoint(
@@ -686,4 +694,135 @@ fn append_directory_with_packer(
 ) -> Result<Record> {
     packer.ensure_contiguous(512 << 10);
     append_directory(project, entries, &mut packer.current)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::{
+        DesktopProjectStoreProvider, ProjectAccessMode, ProjectLocator, ProjectStoreProvider,
+    };
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    #[test]
+    fn upgrade_v2_nonzero_sequence_retires_result_index_and_reopens_dirty_author_state() {
+        pollster::block_on(async {
+            let temp = tempfile::tempdir().unwrap();
+            let v2_root = temp.path().join("LegacyV2.cell");
+            let v3_root = temp.path().join("UpgradedV3.cell");
+            std::fs::create_dir_all(v2_root.join(".cell/document-storage/segments")).unwrap();
+
+            let project: ProjectId = SystemIdGenerator.generate();
+            let seg_id = BlobId::for_bytes(b"v2-upgrade-test-segment");
+            let mut seg_bytes = Vec::new();
+            let mut push_v2 = |mut data: Vec<u8>| -> serde_json::Value {
+                if data.get(..4) == Some(b"CDP3") {
+                    data[..4].copy_from_slice(b"CDP2");
+                }
+                let offset = seg_bytes.len() as u64;
+                let length = data.len() as u32;
+                let digest = BlobId::for_bytes(&data);
+                seg_bytes.extend_from_slice(&data);
+                serde_json::json!({
+                    "segment": seg_id.to_string(),
+                    "offset": offset,
+                    "length": length,
+                    "digest": digest.to_string(),
+                })
+            };
+
+            let mut manifest = ProjectManifest::new(project, "V2 Nonzero Sequence");
+            manifest.format = db::DOCUMENT_STORAGE_FORMAT.into();
+            manifest.format_version = 2;
+            let mut policies = cell_permission::PolicySet::default();
+            let principal =
+                crate::host::local_principal(project, crate::host::DOCUMENT_OWNER_NAMESPACE);
+            crate::host::bootstrap_local_policy(
+                project,
+                &mut policies,
+                &principal,
+                crate::host::DOCUMENT_OWNER_NAMESPACE,
+            )
+            .unwrap();
+            let saved_meta = ProjectMetadata {
+                manifest: manifest.clone(),
+                policies: policies.clone(),
+            };
+            manifest.name = "V2 Nonzero Sequence (Dirty)".into();
+            let author_meta = ProjectMetadata { manifest, policies };
+            let saved_meta_ref = push_v2(saved_meta.encode().unwrap());
+            let author_meta_ref = push_v2(author_meta.encode().unwrap());
+            let dir_ref = push_v2(
+                DocumentDirectoryPage::Leaf(Vec::new())
+                    .encode(project)
+                    .unwrap(),
+            );
+            let dummy_ref = push_v2(b"checkpoint".to_vec());
+
+            std::fs::write(
+                v2_root.join(format!(
+                    ".cell/document-storage/segments/{}.dat",
+                    seg_id.hex()
+                )),
+                &seg_bytes,
+            )
+            .unwrap();
+            std::fs::write(
+                v2_root.join("project.json"),
+                serde_json::to_vec(&serde_json::json!({
+                    "format": db::DOCUMENT_STORAGE_FORMAT,
+                    "version": 2,
+                    "project": project.to_string(),
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+            std::fs::write(
+                v2_root.join(".cell/HEAD.json"),
+                serde_json::to_vec(&serde_json::json!({
+                    "schema": "cell.document-project.head",
+                    "version": 2,
+                    "project": project.to_string(),
+                    "generation": 5,
+                    "sequence": 17,
+                    "saved_through": 12,
+                    "checkpoint_through": 17,
+                    "checkpoint": dummy_ref,
+                    "wal_tail": dummy_ref,
+                    "author_directory": dir_ref,
+                    "saved_directory": dir_ref,
+                    "project_metadata": author_meta_ref,
+                    "saved_project_metadata": saved_meta_ref,
+                    "result_root": null,
+                }))
+                .unwrap(),
+            )
+            .unwrap();
+
+            let provider =
+                DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+            let report = provider
+                .upgrade_v2_document_project(&v2_root, &v3_root, |input| {
+                    Ok(RawResourceUpgradeOutput {
+                        content: input.content,
+                        auxiliary: input.auxiliary,
+                    })
+                })
+                .await
+                .unwrap();
+            assert_eq!((report.sequence, report.saved_through), (17, 12));
+
+            let reopened = provider
+                .open_document_project(
+                    ProjectLocator::DesktopPath(v3_root),
+                    ProjectAccessMode::Writable,
+                )
+                .await
+                .unwrap();
+            let state = reopened.state().unwrap();
+            assert_eq!(state.author, 17);
+            assert_eq!(state.saved_through, 12);
+            assert!(state.dirty);
+        });
+    }
 }

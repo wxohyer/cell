@@ -282,39 +282,6 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     prepared_publication_fault: Option<prepared_outcome::PreparedPublicationFault>,
 }
 
-impl<S> ProjectResourceSession<S, SystemIdGenerator>
-where
-    S: AsyncStorage,
-{
-    pub async fn create_with_system_ids(
-        storage: S,
-        state: ProjectResourceState,
-        access_mode: ProjectAccessMode,
-    ) -> Result<Self, ProjectResourceSessionError> {
-        Self::create(
-            storage,
-            state,
-            access_mode,
-            SystemIdGenerator,
-            HistoryLimits::default(),
-        )
-        .await
-    }
-
-    pub async fn open_with_system_ids(
-        storage: S,
-        access_mode: ProjectAccessMode,
-    ) -> Result<Self, ProjectResourceSessionError> {
-        Self::open(
-            storage,
-            access_mode,
-            SystemIdGenerator,
-            HistoryLimits::default(),
-        )
-        .await
-    }
-}
-
 impl<S, G> ProjectResourceSession<S, G>
 where
     S: AsyncStorage,
@@ -370,34 +337,6 @@ where
             last_publication: None,
             imports: import_staging::ImportRegistry::default(),
         }
-    }
-
-    /// Writable storage requires the actual owning writer capability and the
-    /// domain registry before decoding. Use create_with_domains/open_with_domains.
-    pub async fn create(
-        _storage: S,
-        _state: ProjectResourceState,
-        _access_mode: ProjectAccessMode,
-        _ids: G,
-        _limits: HistoryLimits,
-    ) -> Result<Self, ProjectResourceSessionError> {
-        Err(ProjectCommandError::new(
-            ProjectErrorCode::Unsupported,
-            "explicit owning writer guard and domain registry required; use create_with_domains",
-        )
-        .into())
-    }
-    pub async fn open(
-        _storage: S,
-        _access_mode: ProjectAccessMode,
-        _ids: G,
-        _limits: HistoryLimits,
-    ) -> Result<Self, ProjectResourceSessionError> {
-        Err(ProjectCommandError::new(
-            ProjectErrorCode::Unsupported,
-            "explicit domain registry required; use open_with_domains",
-        )
-        .into())
     }
 
     pub(crate) async fn legacy_authoritative_receipt(
@@ -2685,7 +2624,3 @@ pub enum ProjectResourceSessionError {
     #[error("dirty project session cannot reload external changes")]
     DirtyExternalReload,
 }
-
-#[cfg(all(test, feature = "memory-first-authoring"))]
-#[path = "entry_origin_session_tests.rs"]
-mod entry_origin_session_tests;

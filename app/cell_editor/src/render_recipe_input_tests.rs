@@ -221,20 +221,43 @@ async fn fixture() -> Fixture {
         .unwrap();
     let root = dir.path().join("Input.cell");
     let project = SequenceIdGenerator::new(775013).generate();
-    ProjectWorkspace::create(&root, ProjectManifest::new(project, "Frozen Recipe input")).unwrap();
+    let workspace =
+        ProjectWorkspace::create(&root, ProjectManifest::new(project, "Frozen Recipe input"))
+            .unwrap();
     let storage = DesktopFsStorage::builder()
         .mount(StorageScheme::Project, &root)
         .build()
         .unwrap();
+    let principal = cell_permission::PrincipalContext::new(
+        cell_id::NamespacedIdGenerator::new(project.into_raw())
+            .derive::<cell_permission::PrincipalId>("desktop-local-owner"),
+    );
+    let lease = cell_project::ProjectWriteLease::acquire(workspace.layout(), project).unwrap();
+    let settings = db::ProjectSettings {
+        name: "Input".into(),
+        author: String::new(),
+        description: String::new(),
+        version: String::new(),
+        icon: "cube".into(),
+        raytracing_enabled: false,
+        main: None,
+    };
     drop(
-        ProjectResourceSession::create_with_system_ids(
+        ProjectResourceSession::create_with_domains(
             storage,
             ProjectResourceState::new(
                 db::ResourceCatalog::new(project, "Input"),
                 Default::default(),
             )
             .unwrap(),
-            ProjectAccessMode::Writable,
+            settings,
+            cell_id::SystemIdGenerator,
+            Default::default(),
+            Vec::new(),
+            principal,
+            cell_project::ProjectReferenceWriterGuard::native(std::sync::Arc::new(
+                std::sync::Mutex::new(lease),
+            )),
         )
         .await
         .unwrap(),
@@ -921,14 +944,31 @@ fn actual_project_cache_does_not_bypass_revoked_asset_view_permission() {
         } = f;
         drop(old);
         drop(session); // Release the actual writer lease before trusted fixture policy update.
+        let workspace = ProjectWorkspace::open(&root).unwrap();
+        let lease = cell_project::ProjectWriteLease::acquire(
+            workspace.layout(),
+            workspace.manifest().project_id,
+        )
+        .unwrap();
         let storage = DesktopFsStorage::builder()
             .mount(StorageScheme::Project, &root)
             .build()
             .unwrap();
-        let mut authority =
-            ProjectResourceSession::open_with_system_ids(storage, ProjectAccessMode::Writable)
-                .await
-                .unwrap();
+        let mut authority = ProjectResourceSession::open_with_domains(
+            storage,
+            ProjectAccessMode::Writable,
+            cell_id::SystemIdGenerator,
+            Default::default(),
+            vec![
+                Arc::new(scene_editor::ThreeDResourceAdapter::new()),
+                Arc::new(scene_editor::RenderRecipeProjectAdapter::new()),
+            ],
+            Some(cell_project::ProjectReferenceWriterGuard::native(Arc::new(
+                std::sync::Mutex::new(lease),
+            ))),
+        )
+        .await
+        .unwrap();
         let mut policies = authority.state().catalog.policies.clone();
         policies
             .insert(cell_permission::PolicyRule::new(

@@ -258,20 +258,22 @@ async fn load() -> Result<(Fixture, Rc<ProjectReader>, Vec<(VirtualPath, String)
         NamespacedIdGenerator::new(manifest.project_id.into_raw())
             .derive::<PrincipalId>("desktop-local-owner"),
     );
-    let mut core =
-        ProjectResourceSession::open_with_system_ids(storage, ProjectAccessMode::ReadOnly)
-            .await
-            .map_err(|e| e.to_string())?;
     let adapters: Vec<Arc<dyn ProjectDomainAdapter>> = vec![
         Arc::new(blueprint_editor::BlueprintProjectAdapter::new()),
         Arc::new(blueprint_editor::BlueprintLibraryProjectAdapter::new()),
         Arc::new(blueprint_editor::FunctionPackageProjectAdapter),
         Arc::new(ui_editor::UiProjectAdapter::new()),
     ];
-    for adapter in adapters {
-        core.register_domain_adapter(adapter)
-            .map_err(|e| e.to_string())?;
-    }
+    let core = ProjectResourceSession::open_with_domains(
+        storage,
+        ProjectAccessMode::ReadOnly,
+        cell_id::SystemIdGenerator,
+        Default::default(),
+        adapters,
+        None,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
     Ok((
         fixture,
         Rc::new(ProjectReader {

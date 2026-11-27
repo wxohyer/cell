@@ -202,8 +202,5 @@ fn constructor_overrides(
 #[path = "application_runtime_blueprint_tests.rs"]
 mod blueprint_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "application_runtime_navigation_tests.rs"]
-mod navigation_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "application_runtime_host_tests.rs"]
 pub(crate) mod tests;

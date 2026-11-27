@@ -2379,16 +2379,6 @@ mod web {
             })
         }
 
-        fn import_project(
-            &self,
-            request: crate::ProjectImportRequest,
-        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-            Box::pin(async move {
-                let session: ProjectSessionHandle = self.registry.import_project(request).await?;
-                Ok(session)
-            })
-        }
-
         fn remember_recent_project(
             &self,
             record: ProjectStoreRecord,

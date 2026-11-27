@@ -417,8 +417,8 @@ Shared implementation: [Catalog preparation](../src/session_catalog.rs),
 [read-only reconciliation](../src/session_reconcile.rs).
 
 Regression sources: `project/src/session_catalog_tests.rs`,
-`project/src/session_object_tests.rs` (baseline `cce021c8`, removed),
-[gating-storage saves](../src/session_save_concurrency_tests.rs),
+`project/src/session_object_tests.rs`,
+`project/src/session_save_concurrency_tests.rs`,
 `project/src/session_reconcile_tests.rs` (baseline `cce021c8`, removed).
 Current run evidence is recorded in the task checkpoint, not inferred from this
 API document or from older test totals.

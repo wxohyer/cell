@@ -25,10 +25,6 @@ pub(super) struct PreparedIncrementalEdit {
     pub baseline: Option<(db::AssetId, crate::ProjectDocumentBytes)>,
 }
 
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "session_history_body_tests.rs"]
-mod session_history_body_tests;
-
 cell_id::define_id!(pub struct ProjectEditSessionId("projectedit"));
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1942,7 +1938,3 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         Ok(self.recovery_synced_seq)
     }
 }
-
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "session_publication_state_tests.rs"]
-mod session_publication_state_tests;

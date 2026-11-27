@@ -277,28 +277,51 @@ async fn open(root: &std::path::Path) -> Arc<DesktopProjectSession> {
     session
 }
 async fn fixture(origin: [f64; 3]) -> Fixture {
-    let artifacts = "/Volumes/App/codex/Cell-raytrace-qa/rt8/trace-recipe-input/projects";
-    std::fs::create_dir_all(artifacts).unwrap();
+    let artifacts = std::env::temp_dir();
+    std::fs::create_dir_all(&artifacts).unwrap();
     let dir = tempfile::Builder::new()
         .prefix("trace-recipe-input-")
-        .tempdir_in(artifacts)
+        .tempdir_in(&artifacts)
         .unwrap();
     let root = dir.path().join("Input.cell");
     let project = SequenceIdGenerator::new(775013).generate();
-    ProjectWorkspace::create(&root, ProjectManifest::new(project, "Frozen Recipe input")).unwrap();
+    let workspace =
+        ProjectWorkspace::create(&root, ProjectManifest::new(project, "Frozen Recipe input"))
+            .unwrap();
     let storage = DesktopFsStorage::builder()
         .mount(StorageScheme::Project, &root)
         .build()
         .unwrap();
+    let principal = cell_permission::PrincipalContext::new(
+        cell_id::NamespacedIdGenerator::new(project.into_raw())
+            .derive::<cell_permission::PrincipalId>("desktop-local-owner"),
+    );
+    let lease = cell_project::ProjectWriteLease::acquire(workspace.layout(), project).unwrap();
+    let settings = db::ProjectSettings {
+        name: "Input".into(),
+        author: String::new(),
+        description: String::new(),
+        version: String::new(),
+        icon: "cube".into(),
+        raytracing_enabled: false,
+        main: None,
+    };
     drop(
-        ProjectResourceSession::create_with_system_ids(
+        ProjectResourceSession::create_with_domains(
             storage,
             ProjectResourceState::new(
                 db::ResourceCatalog::new(project, "Input"),
                 Default::default(),
             )
             .unwrap(),
-            ProjectAccessMode::Writable,
+            settings,
+            cell_id::SystemIdGenerator,
+            Default::default(),
+            Vec::new(),
+            principal,
+            cell_project::ProjectReferenceWriterGuard::native(std::sync::Arc::new(
+                std::sync::Mutex::new(lease),
+            )),
         )
         .await
         .unwrap(),

@@ -4277,10 +4277,6 @@ mod library_incremental_tests;
 #[path = "p2_collections_tests.rs"]
 mod p2_collections_tests;
 
-#[cfg(all(test, feature = "memory-first-authoring"))]
-#[path = "p2_member_name_tests.rs"]
-mod p2_member_name_tests;
-
 #[cfg(test)]
 #[path = "p2_declaration_collection_tests.rs"]
 mod p2_declaration_collection_tests;

@@ -160,7 +160,3 @@ fn validate_candidate_dag(
     }
     Ok(())
 }
-
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "session_import_accept_tests.rs"]
-mod session_import_accept_tests;

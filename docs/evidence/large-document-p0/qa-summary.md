@@ -17,7 +17,7 @@
 | 门禁 | 结果与可复核入口 |
 | --- | --- |
 | 默认关闭、bounded/drop/totals、显式 CID、跨线程/替换 capture/旧 Arc 绑定 | [独立 recorder 测试](../../../project/tests/authoring_diagnostics.rs)，1 项通过；`logs/diagnostics-test-handle-final.log` |
-| off/on 作者正文、catalog metadata、历史、encode/open 次数一致；热编辑与 Undo/Redo 不增加全文物化 | [Core 同源 fixture](../../../project/src/session_history_body_diagnostics_tests.rs)，1 项通过；`logs/diagnostics-semantic-test-r3.log` |
+| off/on 作者正文、catalog metadata、历史、encode/open 次数一致；热编辑与 Undo/Redo 不增加全文物化 | `project/src/session_history_body_diagnostics_tests.rs`（历史基线 `cce021c8`，当前已删除），1 项通过；`logs/diagnostics-semantic-test-r3.log` |
 | 迟到 epoch/span/export、立即空 observer、新旧 capture 隔离、固定 8 桶/128 帧 ring/无效时间 | [app 诊断测试](../../../app/cell_editor/src/authoring_diagnostics_tests.rs) |
 | 迟到 revision、完整 project/asset、session generation、cursor 身份拒绝 | [Controller 观测测试](../../../app/cell_editor/src/project_controller/authoring_observation_tests.rs)；与上两项在同一最终二进制默认并行运行，3/3 通过；`logs/app-diagnostics-tests-final-parallel.log` |
 | 既有 Core 定向回归 | desktop_session_edit 1、protocol 1、session_edit 2，共 4 项通过；`logs/core-regression.log` |

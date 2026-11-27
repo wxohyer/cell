@@ -1,15 +1,13 @@
-//! Bounded, platform-neutral validation of a complete saved `.cell` directory.
+//! Bounded, platform-neutral staging of a `.cell` directory import request.
 #[cfg(any(target_arch = "wasm32", test))]
 use std::collections::BTreeSet;
 
 #[cfg(any(target_arch = "wasm32", test))]
-use cell_storage::{AsyncStorage, MemoryStorage, OperationContext, StorageScheme, VirtualPath};
-#[cfg(any(target_arch = "wasm32", test))]
-use db::{BlobId, ProjectManifest};
+use cell_storage::{MemoryStorage, StorageScheme, VirtualPath};
 use serde::{Deserialize, Serialize};
 
 #[cfg(any(target_arch = "wasm32", test))]
-use crate::{ProjectAccessMode, ProjectResourceSession, ProjectStoreError, ProjectStoreErrorCode};
+use crate::{ProjectStoreError, ProjectStoreErrorCode};
 
 pub const PROJECT_IMPORT_MAX_FILES: usize = 20_000;
 pub const PROJECT_IMPORT_MAX_BYTES: u64 = 512 * 1024 * 1024;
@@ -40,13 +38,6 @@ pub struct ProjectImportFileEntry {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProjectImportRequest {
     pub files: Vec<ProjectImportFileEntry>,
-}
-
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) struct ValidatedProjectImport {
-    pub manifest: ProjectManifest,
-    pub storage: MemoryStorage,
-    pub paths: Vec<VirtualPath>,
 }
 
 #[cfg(any(target_arch = "wasm32", test))]
@@ -119,79 +110,4 @@ pub(crate) fn stage_files(
         }
     }
     Ok(ProjectImportFiles { storage, paths })
-}
-
-#[cfg(any(target_arch = "wasm32", test))]
-pub(crate) async fn validate(
-    request: ProjectImportRequest,
-) -> Result<ValidatedProjectImport, ProjectStoreError> {
-    let ProjectImportFiles { storage, paths } = stage_files(request)?;
-    let context = OperationContext::default().with_budget(PROJECT_IMPORT_MAX_FILE_BYTES);
-    let manifest_path =
-        VirtualPath::new(StorageScheme::Project, "project.json").map_err(invalid)?;
-    let bytes = storage.read_async(&manifest_path, &context).await.map_err(|_| invalid("请选择完整的 .cell 项目文件夹，其中必须包含 project.json、Content 和隐藏的 .cell 目录"))?;
-    let manifest: ProjectManifest = serde_json::from_slice(&bytes).map_err(invalid)?;
-    manifest.validate().map_err(invalid)?;
-    let session = ProjectResourceSession::open_with_system_ids(
-        crate::staging::BorrowedStorage(&storage),
-        ProjectAccessMode::ReadOnly,
-    )
-    .await
-    .map_err(|error| {
-        invalid(format!(
-            "项目状态不完整或尚未保存完成，请在桌面端保存后重新导入：{error}"
-        ))
-    })?;
-    let state = session.state();
-    if manifest.project_id != state.catalog.project_id || manifest.entrypoints != state.entrypoints
-    {
-        return Err(invalid("project.json 与项目目录或入口身份不一致"));
-    }
-    for asset in state.catalog.assets.values() {
-        if let Some(reference) = asset
-            .current_revision
-            .and_then(|id| state.catalog.revisions.get(&id))
-            .and_then(|revision| revision.blobs.iter().find(|blob| blob.role == "content"))
-        {
-            let path = VirtualPath::new(
-                StorageScheme::Project,
-                format!("Content/{}", asset.path.as_str()),
-            )
-            .map_err(invalid)?;
-            let bytes = storage.read_async(&path, &context).await.map_err(invalid)?;
-            if bytes.len() as u64 != reference.len || BlobId::for_bytes(&bytes) != reference.blob {
-                return Err(invalid(format!(
-                    "Content 文件与保存版本不一致，请保存项目后重新导入：{path}"
-                )));
-            }
-        }
-    }
-    // Validate every revision, including checkpoints/retired assets, before a browser write.
-    let mut verified = BTreeSet::new();
-    for revision in state.catalog.revisions.values() {
-        for reference in &revision.blobs {
-            let hex = reference.blob.hex();
-            let path = VirtualPath::new(
-                StorageScheme::Project,
-                format!(".cell/objects/{}/{hex}", &hex[..2]),
-            )
-            .map_err(invalid)?;
-            let metadata = storage.metadata_async(&path).await.map_err(invalid)?;
-            if metadata.len != reference.len {
-                return Err(invalid(format!("资源长度不一致：{path}")));
-            }
-            if verified.insert(reference.blob) {
-                let bytes = storage.read_async(&path, &context).await.map_err(invalid)?;
-                if BlobId::for_bytes(&bytes) != reference.blob {
-                    return Err(invalid(format!("资源校验失败：{path}")));
-                }
-            }
-        }
-    }
-    drop(session);
-    Ok(ValidatedProjectImport {
-        manifest,
-        storage,
-        paths,
-    })
 }

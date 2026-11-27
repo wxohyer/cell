@@ -1509,7 +1509,7 @@ owner，未打开／无 revision／混合 legacy／结构／Settings 不准入�
 
 ## P3.2a Sequence WAL 字节前缀读取
 
-本项在 `b26bed07` 后独立交付，源码和界限见[模块说明](../../project/docs/history-sequence-wal.md)。
+本项在 `b26bed07` 后独立交付（原 `project/docs/history-sequence-wal.md`，历史基线 `cce021c8`，当前已随文档存储 v3 收口删除）。
 新 `SequenceWalPayloadV1` 以 direct role／schema／Project／profile 闭合唯一格式，沿用
 CELLWAL2 二十字节封装与 CRC 范围。previous 链绑定原始 payload digest，单帧 exact API
 与 scanner 共用一次 budgeted decode；没有新 magic、旧 decoder fallback 或 role 目录扩展。

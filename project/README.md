@@ -441,9 +441,7 @@ P3.1a 的[共享内存历史根](docs/shared-history-roots.md)接入首 epoch、
 Reference 结果继续分页消费元数据，视图退休不丢同 Session 的必要状态；当前项目 capability
 和正式恢复 wire 不因此变化，实际运行门按阶段记录单列。
 
-P3.2a 的[Sequence WAL 连续前缀读取](docs/history-sequence-wal.md)已通过独立源审及
-Native／真实 Chrome 同组十四项验证，复用 CELLWAL2 封装；返回的 prefix facts 不表示
-作者恢复、checkpoint 耐久或安装准入，当前未接生产 writer。
+P3.2a 曾实现未接线的 `project/src/history_sequence_wal.rs`（历史基线 `cce021c8`，当前已随文档存储 v3 收口删除）。
 
 [恢复记录对象传输](docs/recovery-record-object-transport.md)已通过独立源审和真实 Native
 文件／Chrome IDB 同组十项验证，完成 publication CAS 写入／去重／限额读回；它只保留

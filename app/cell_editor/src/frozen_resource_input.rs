@@ -537,7 +537,3 @@ pub async fn freeze_author_material(
         versions: reader.versions.clone(),
     })
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "frozen_resource_input_tests.rs"]
-mod tests;

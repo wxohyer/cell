@@ -227,7 +227,7 @@ async fn fixture_with_axis(rotation: [f64; 4], position: [f64; 3], up: [f64; 3])
     let root = dir.path().join("Controlled.cell");
     let mut ids = SystemIdGenerator;
     let project = ids.generate();
-    ProjectWorkspace::create(
+    let workspace = ProjectWorkspace::create(
         &root,
         ProjectManifest::new(project, "Controlled Recipe CPU"),
     )
@@ -236,15 +236,36 @@ async fn fixture_with_axis(rotation: [f64; 4], position: [f64; 3], up: [f64; 3])
         .mount(StorageScheme::Project, &root)
         .build()
         .unwrap();
+    let principal = cell_permission::PrincipalContext::new(
+        cell_id::NamespacedIdGenerator::new(project.into_raw())
+            .derive::<cell_permission::PrincipalId>("desktop-local-owner"),
+    );
+    let lease = cell_project::ProjectWriteLease::acquire(workspace.layout(), project).unwrap();
+    let settings = db::ProjectSettings {
+        name: "Controlled Recipe CPU".into(),
+        author: String::new(),
+        description: String::new(),
+        version: String::new(),
+        icon: "cube".into(),
+        raytracing_enabled: false,
+        main: None,
+    };
     drop(
-        ProjectResourceSession::create_with_system_ids(
+        ProjectResourceSession::create_with_domains(
             storage,
             ProjectResourceState::new(
                 db::ResourceCatalog::new(project, "Controlled Recipe CPU"),
                 Default::default(),
             )
             .unwrap(),
-            ProjectAccessMode::Writable,
+            settings,
+            cell_id::SystemIdGenerator,
+            Default::default(),
+            Vec::new(),
+            principal,
+            cell_project::ProjectReferenceWriterGuard::native(std::sync::Arc::new(
+                std::sync::Mutex::new(lease),
+            )),
         )
         .await
         .unwrap(),

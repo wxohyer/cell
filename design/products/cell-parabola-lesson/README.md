@@ -269,7 +269,7 @@ MathFormula只接教案生成的LaTeX展示文本。通用Blueprint函数可以�
 ## 实施入口
 
 完整授课活动、记录单及答案见[两课时教案](teaching-guide.md)。
-可编辑UI/普通蓝图的正式配方在[parabola_lesson](../../../editor/ui/examples/parabola_lesson.rs)，
+早期可编辑UI/普通蓝图历史示例配方曾位于 `editor/ui/examples/parabola_lesson.rs`（历史基线 `cce021c8`，当前已删除），
 运行时通用多项式计算位于math::polynomial与org.cell.polynomial，不进入Plot组件。
 作者配方只通过Project Command写入作品并保存，再用官方Desktop Session重开核对。
 

@@ -449,10 +449,6 @@ fn unchanged_member_form_payload_renames_and_sets_scalar_default_without_graph_c
     );
 }
 
-#[cfg(all(feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "incremental_session_tests.rs"]
-mod session;
-
 #[test]
 fn embedded_shell_preserves_other_host_fields_and_uses_no_warm_host_codecs() {
     struct Host {

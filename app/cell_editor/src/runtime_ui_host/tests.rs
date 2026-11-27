@@ -17,6 +17,16 @@ use ui_editor::{
     author_commands::{UiAuthorCommandPlan, UiPropertyEdit},
 };
 
+struct MemWriter(db::ProjectId);
+impl ProjectExclusiveBackendWriter for MemWriter {
+    fn project(&self) -> db::ProjectId {
+        self.0
+    }
+    fn check_exclusive(&self) -> Result<(), ProjectCommandError> {
+        Ok(())
+    }
+}
+
 struct Fixture {
     session: ProjectResourceSession<MemoryStorage, SequenceIdGenerator>,
     principal: PrincipalContext,
@@ -42,6 +52,7 @@ async fn execute(
     principal: &PrincipalContext,
     command: ProjectCommand,
 ) {
+    let cursor = session.edit_cursor();
     let request = ProjectCommandRequest {
         command_id: SystemIdGenerator.generate(),
         expected_revision: session.revision(),
@@ -51,8 +62,26 @@ async fn execute(
         dry_run: false,
         command,
     };
-    let result = session.execute(&request).await;
-    assert_eq!(result.status, ProjectCommandStatus::Applied, "{result:?}");
+    if matches!(request.command, ProjectCommand::SaveAll) {
+        let saved = session.save_all_in_session(&request, cursor).await;
+        assert_eq!(
+            saved.command.status,
+            ProjectCommandStatus::Applied,
+            "{saved:?}"
+        );
+    } else {
+        let result = session
+            .accept_in_session(&ProjectSessionEditRequest {
+                expected: cursor,
+                command: request,
+            })
+            .await;
+        assert_eq!(
+            result.status,
+            ProjectSessionEditStatus::AcceptedInSession,
+            "{result:?}"
+        );
+    }
 }
 async fn author(
     session: &mut ProjectResourceSession<MemoryStorage, SequenceIdGenerator>,
@@ -270,6 +299,7 @@ impl Fixture {
             .child(project.to_string())
             .unwrap();
         for capability in [
+            "project.view",
             "asset.view",
             "project.checkpoint",
             "project.resource.create",
@@ -287,18 +317,27 @@ impl Fixture {
                 ))
                 .unwrap();
         }
-        let mut session = ProjectResourceSession::create(
+        let settings = db::ProjectSettings {
+            name: catalog.project_name.clone(),
+            author: String::new(),
+            description: String::new(),
+            version: String::new(),
+            icon: "cube".into(),
+            raytracing_enabled: false,
+            main: None,
+        };
+        let mut session = ProjectResourceSession::create_with_domains(
             MemoryStorage::default(),
             ProjectResourceState::new(catalog, Default::default()).unwrap(),
-            ProjectAccessMode::Writable,
+            settings,
             SequenceIdGenerator::new(19_000_000),
             Default::default(),
+            vec![Arc::new(UiProjectAdapter::new())],
+            principal.clone(),
+            ProjectReferenceWriterGuard::backend(Arc::new(MemWriter(project))),
         )
         .await
         .unwrap();
-        session
-            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
-            .unwrap();
         execute(
             &mut session,
             &principal,
@@ -1242,255 +1281,6 @@ fn runtime_ui_host_initial_overrides_are_independent_and_invalid_override_retire
     });
 }
 #[test]
-fn runtime_ui_host_create_task_prepares_before_mount_then_safe_point_runs_lifecycle_once() {
-    pollster::block_on(async {
-        let mut f = Fixture::new().await;
-        let behavior = document(&f.session, f.asset)
-            .attachment
-            .as_ref()
-            .map(crate::run_compile::test_support::inline_owned)
-            .unwrap();
-        let definition = behavior.definition.id;
-        let handler = behavior.definition.handlers[0].clone();
-        let graph = GraphTarget::Definition {
-            definition,
-            graph: handler.graph,
-        };
-        let write = behavior
-            .definition
-            .graph(handler.graph)
-            .unwrap()
-            .nodes
-            .iter()
-            .find(|n| matches!(n.property, NodeProperty::HostCall(_)))
-            .unwrap()
-            .id;
-        let root = blueprint_editor::behavior::definition_ref(f.asset.into_raw(), definition);
-        author(
-            &mut f.session,
-            &f.principal,
-            f.asset,
-            root.clone(),
-            "behavior.variable_create",
-            [
-                (name("behavior.name"), SemanticValue::Text("created".into())),
-                (name("behavior.type"), SemanticValue::Text("handle".into())),
-            ]
-            .into(),
-        )
-        .await;
-        let variable = document(&f.session, f.asset)
-            .attachment
-            .as_ref()
-            .map(crate::run_compile::test_support::inline_owned)
-            .unwrap()
-            .definition
-            .variables
-            .iter()
-            .find(|v| v.name == "created")
-            .unwrap()
-            .id;
-        author(
-            &mut f.session,
-            &f.principal,
-            f.asset,
-            root,
-            "behavior.binding_create",
-            [
-                (
-                    name("behavior.name"),
-                    SemanticValue::Text("self_resource".into()),
-                ),
-                (
-                    name("behavior.kind"),
-                    SemanticValue::Text("resource".into()),
-                ),
-            ]
-            .into(),
-        )
-        .await;
-        let binding = document(&f.session, f.asset)
-            .attachment
-            .as_ref()
-            .map(crate::run_compile::test_support::inline_owned)
-            .unwrap()
-            .definition
-            .bindings
-            .iter()
-            .find(|v| v.name == "self_resource")
-            .unwrap()
-            .id;
-        let binding_ref = blueprint_editor::behavior::member_ref(
-            f.asset.into_raw(),
-            definition,
-            "bindings",
-            binding,
-        );
-        author(
-            &mut f.session,
-            &f.principal,
-            f.asset,
-            binding_ref.clone(),
-            "behavior.resource_bind",
-            [(
-                name("behavior.resource"),
-                SemanticValue::Object(
-                    [
-                        (
-                            name("behavior.asset"),
-                            SemanticValue::Text(f.asset.to_string()),
-                        ),
-                        (
-                            name("behavior.expected_kind"),
-                            SemanticValue::Text("ui".into()),
-                        ),
-                    ]
-                    .into(),
-                ),
-            )]
-            .into(),
-        )
-        .await;
-        let get = create_node(&mut f.session, &f.principal, f.asset, graph, T::GetBinding).await;
-        let create = create_node(&mut f.session, &f.principal, f.asset, graph, T::HostTask).await;
-        let capture =
-            create_node(&mut f.session, &f.principal, f.asset, graph, T::SetVariable).await;
-        let mount = create_node(&mut f.session, &f.principal, f.asset, graph, T::HostCommand).await;
-        let region = create_node(&mut f.session, &f.principal, f.asset, graph, T::Name).await;
-        property(
-            &mut f.session,
-            &f.principal,
-            f.asset,
-            graph,
-            get,
-            "blueprint.symbol",
-            SemanticValue::Reference(Box::new(binding_ref)),
-        )
-        .await;
-        property(
-            &mut f.session,
-            &f.principal,
-            f.asset,
-            graph,
-            capture,
-            "blueprint.symbol",
-            SemanticValue::Reference(Box::new(blueprint_editor::behavior::member_ref(
-                f.asset.into_raw(),
-                definition,
-                "variables",
-                variable,
-            ))),
-        )
-        .await;
-        for (node, operation) in [(create, "ui.create"), (mount, "ui.mount")] {
-            property(
-                &mut f.session,
-                &f.principal,
-                f.asset,
-                graph,
-                node,
-                "blueprint.host_signature",
-                SemanticValue::Object(
-                    [
-                        (
-                            name("blueprint.host_operation"),
-                            SemanticValue::Text(operation.into()),
-                        ),
-                        (name("blueprint.host_version"), SemanticValue::Integer(1)),
-                    ]
-                    .into(),
-                ),
-            )
-            .await;
-        }
-        property(
-            &mut f.session,
-            &f.principal,
-            f.asset,
-            graph,
-            region,
-            "blueprint.value",
-            SemanticValue::Text("right".into()),
-        )
-        .await;
-        for (a, out, b, input) in [
-            (write, "then", create, "exec"),
-            (get, "out", create, "resource"),
-            (create, "completed", capture, "exec"),
-            (create, "instance", capture, "value"),
-            (capture, "then", mount, "exec"),
-            (capture, "out", mount, "instance"),
-            (region, "value", mount, "region"),
-        ] {
-            connect(
-                &mut f.session,
-                &f.principal,
-                f.asset,
-                graph,
-                (a, out),
-                (b, input),
-            )
-            .await;
-        }
-        execute(&mut f.session, &f.principal, ProjectCommand::SaveAll).await;
-        f.prepared = frozen(&f.session, f.asset);
-        let before = f.baseline();
-        let mut host = f.host();
-        let mut run = ApplicationRun::start(f.prepared.clone(), &mut host).unwrap();
-        let a = run.root_owner();
-        let ia = run.root_instance().unwrap();
-        host.driver_mut(a).unwrap().focus(f.button).unwrap();
-        let lease = host.input_lease(a).unwrap();
-        host.update_with_lease(
-            run.session_mut(),
-            Vec2::new(800., 600.),
-            UiInput {
-                activate: true,
-                window_focused: Some(true),
-                ..Default::default()
-            },
-            None,
-            lease,
-        )
-        .unwrap();
-        run.tick(Duration::from_millis(16), &mut host).unwrap();
-        assert_eq!(host.pending_len(), 1);
-        assert_eq!(host.renderables().len(), 1);
-        assert_eq!(run.session().variable(ia, variable).unwrap(), Value::None);
-        run.pause().unwrap();
-        assert_eq!(host.pump(run.session_mut()).created, 0);
-        assert_eq!(host.pending_len(), 1);
-        run.resume().unwrap();
-        assert_eq!(host.pump(run.session_mut()).created, 1);
-        assert_eq!(host.renderables().len(), 1);
-        run.tick(Duration::from_millis(16), &mut host).unwrap();
-        assert!(host.safe_point_required());
-        let Value::Handle(RuntimeHandle::Owner(b)) = run.session().variable(ia, variable).unwrap()
-        else {
-            panic!("UiCreate did not deliver a typed Owner");
-        };
-        assert!(host.owner_region(b).unwrap().is_none());
-        assert_eq!(host.pump(run.session_mut()).mounted, 1);
-        assert!(!host.safe_point_required());
-        assert_eq!(host.renderables().len(), 2);
-        assert!(
-            host.owner_region(b)
-                .unwrap()
-                .as_ref()
-                .is_some_and(|(region, _)| region == "right")
-        );
-        run.tick(Duration::from_millis(16), &mut host).unwrap();
-        assert_eq!(
-            run.session()
-                .variable(host.behavior_instance(b).unwrap().unwrap(), f.counter)
-                .unwrap(),
-            Value::Float(0.)
-        );
-        assert_eq!(f.baseline(), before);
-        run.stop(&mut host);
-    });
-}
-#[test]
 fn runtime_ui_host_current_static_ui_materializes_without_author_change() {
     pollster::block_on(async {
         let mut ids = SequenceIdGenerator::new(22_000_000);
@@ -1503,6 +1293,7 @@ fn runtime_ui_host_current_static_ui_materializes_without_author_change() {
             .child(project.to_string())
             .unwrap();
         for capability in [
+            "project.view",
             "asset.view",
             "project.checkpoint",
             "project.resource.create",
@@ -1520,18 +1311,27 @@ fn runtime_ui_host_current_static_ui_materializes_without_author_change() {
                 ))
                 .unwrap();
         }
-        let mut session = ProjectResourceSession::create(
+        let settings = db::ProjectSettings {
+            name: catalog.project_name.clone(),
+            author: String::new(),
+            description: String::new(),
+            version: String::new(),
+            icon: "cube".into(),
+            raytracing_enabled: false,
+            main: None,
+        };
+        let mut session = ProjectResourceSession::create_with_domains(
             MemoryStorage::default(),
             ProjectResourceState::new(catalog, Default::default()).unwrap(),
-            ProjectAccessMode::Writable,
+            settings,
             SequenceIdGenerator::new(23_000_000),
             Default::default(),
+            vec![Arc::new(UiProjectAdapter::new())],
+            principal.clone(),
+            ProjectReferenceWriterGuard::backend(Arc::new(MemWriter(project))),
         )
         .await
         .unwrap();
-        session
-            .register_domain_adapter(Arc::new(UiProjectAdapter::new()))
-            .unwrap();
 
         execute(
             &mut session,

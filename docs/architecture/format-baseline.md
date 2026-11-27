@@ -241,12 +241,7 @@ free-call；bounded decoder 的关联函数流式预检另作人工边界说明�
 反向遗漏与 nested codec／DTO 绕过。冷路径 verifier 只证明精确 root/head 绑定与 sequence
 结构，未解析 effect/context 强根，不构造完整历史 closure、预算 ledger 或作者准入凭据。
 
-P3.2a 的[Sequence WAL 前缀读取](../../project/docs/history-sequence-wal.md)新增独立
-`cell.project.history.sequence-wal-frame` family。唯一 `SequenceWalPayloadV1` 直接携带
-mandatory `role/schema_version/project/profile`，role 为 `sequence_wal_frame`，schema 为 1，
-profile 为 `sequence_refs_v1`；物理容器仍为 CELLWAL2。该包交付时登记合计 113 family／114
-header type。原 ObjectRole／四类 PayloadRole 与旧 WalFrame 的版本解释不变，新旧 decoder
-相互拒绝。本项复用现有 direct fixed-role 检查，不增加宏、虚构 identity 或扫描器模式。
+P3.2a 曾登记未接线的 `project/docs/history-sequence-wal.md`（历史基线 `cce021c8`，当前已随文档存储 v3 收口删除）。
 
 exact frame 与 prefix scanner 共享一次 budgeted decode。真实 Serde free-call 只有
 `decode_complete/from_slice`；shape 预检的关联 `Deserializer::from_slice` 负责 unique-key／

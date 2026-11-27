@@ -40,7 +40,7 @@ LibraryImport，创建Settings/Samples变量及公开Property，再建立PublicC
 | 正式文件 | 行为与权威入口 |
 | --- | --- |
 | [UI Project Adapter](../../../editor/ui/src/project_adapter.rs) | `bound_ui_query_projections` 对`ui.resource_contract`/`ui.constructor_exports`保留完整操作合同；serialized SemanticValue超过现有`cell_project::DOMAIN_QUERY_MAX_BYTES`显式BudgetExceeded。 |
-| [完整合同回归](../../../editor/ui/tests/constructor_contract_query.rs) | 真实MemoryStorage ProjectSession、正式UiProjectAdapter/内容Command保存child、resource_instance_create建立parent；actual public signature及完整LibraryType来源进入同scope/limit1 Query与constructor setter。 |
+| `editor/ui/tests/constructor_contract_query.rs`（历史基线 `cce021c8`，当前已删除） | 真实MemoryStorage ProjectSession、正式UiProjectAdapter/内容Command保存child、resource_instance_create建立parent；actual public signature及完整LibraryType来源进入同scope/limit1 Query与constructor setter。 |
 | [UI README](../../../editor/ui/README.md) | 说明操作合同预算与展示摘要的边界。 |
 | [App消费者](../../../app/cell_editor/src/ui/ui_resource_author.rs) | `resource_contract`严格读version1三字段schema_version/constructor_exports/public_slots；`consume_ui_resource_read`继续复核project/asset/revision/node/分页身份，成功后才install并标verified。 |
 | [App focused回归](../../../app/cell_editor/src/ui/ui_constructor_contract_tests.rs) | 复用actual UI adapter signature与SlotTypes/SlotInspector，验证复合Draft/取消零请求、确认一个候选请求；另测omitted/缺字段/畸形/超预算不可当空exports。 |

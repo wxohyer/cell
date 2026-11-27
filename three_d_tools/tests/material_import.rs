@@ -1053,7 +1053,7 @@ fn emissive_strength_required_exact_hdr_and_texture_identity_preserve_original_s
             emissive_strength_fixture(json!({"emissiveStrength":strength}), true);
         raw["materials"][0]["emissiveFactor"] = json!(factor);
         let original = serde_json::to_vec(&raw).unwrap();
-        let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+        let (result, _sink) = import(&raw, &mut resolver, ImportLimits::default());
         let draft = result.unwrap();
         assert_eq!(imported_emission(&draft), factor.map(|v| v * strength));
         let asset = imported_material(&draft);
@@ -1081,7 +1081,11 @@ fn emissive_strength_required_exact_hdr_and_texture_identity_preserve_original_s
                 && o.fidelity == cell_3d::provenance::ImportFidelity::Exact
                 && o.losses.is_empty()
         }));
-        assert!(sink.blobs.values().any(|bytes| bytes == &original));
+        assert!(draft.files.iter().any(|f| {
+            f.kind == SourceFileKind::Root
+                && f.digest == BlobId::for_bytes(&original)
+                && f.len == original.len() as u64
+        }));
         assert_eq!(serde_json::to_vec(&raw).unwrap(), original);
     }
 }
@@ -1238,4 +1242,39 @@ fn emissive_strength_never_swallows_transmission_or_volume_losses_or_required_fa
         matches!(result, Err(ImportError::Unsupported(message)) if message.contains("KHR_materials_transmission"))
     );
     assert!(sink.blobs.is_empty());
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn large_png_texture_retains_compact_encoding_and_decodes_exact_rgba8_pixels() {
+    let (raw, mut resolver) = fixture();
+    let expected: Vec<u8> = (0..(32 * 32))
+        .flat_map(|i| [(i & 255) as u8, ((i >> 2) & 255) as u8, 180, 255])
+        .collect();
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(&expected, 32, 32, image::ExtendedColorType::Rgba8)
+        .unwrap();
+    assert!(png.len() < expected.len() / 2);
+    resolver.files.insert("pixel.png".into(), Arc::from(png));
+    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
+    let draft = result.unwrap();
+    let texture = draft
+        .assets
+        .iter()
+        .find_map(|a| match &a.document.data {
+            ResourceDraftData::Texture(t) => Some(t),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(texture.encoding, TextureEncoding::Png);
+    assert!(texture.blocks[0].len < expected.len() as u64 / 2);
+    let verified = texture
+        .decode_verified_mips(expected.len() as u64, |b| {
+            sink.blobs.get(&b.blob).map(Vec::as_slice)
+        })
+        .unwrap();
+    assert_eq!(verified[0].width, 32);
+    assert_eq!(verified[0].height, 32);
+    assert_eq!(verified[0].rgba8_bytes().unwrap(), expected.as_slice());
 }

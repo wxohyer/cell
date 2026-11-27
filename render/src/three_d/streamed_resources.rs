@@ -1098,6 +1098,7 @@ mod tests {
         );
         let pixels = [220u8, 20, 10, 255].repeat(64 * 64);
         let texture = TextureAsset {
+            encoding: cell_3d::asset::TextureEncoding::Raw,
             format: PixelFormat::Rgba8Unorm,
             origin: PixelOrigin::TopLeft,
             blocks: vec![DataBlock {

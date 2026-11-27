@@ -453,6 +453,7 @@ async fn import_texture(s: &DesktopProjectSession, label: &str) -> AssetRef {
         .await
         .unwrap();
     let texture = AssetDocument::new(AssetData::Texture(TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {
@@ -955,6 +956,7 @@ fn exercise_texture_source_permissions(aggregate: bool) {
             let now = chrono::Utc::now();
             let pixel_hash = BlobId::for_bytes(&[255; 16]);
             let valid_texture = AssetDocument::new(AssetData::Texture(TextureAsset {
+                encoding: cell_3d::asset::TextureEncoding::Raw,
                 format: PixelFormat::Rgba8Unorm,
                 origin: PixelOrigin::TopLeft,
                 blocks: vec![DataBlock {

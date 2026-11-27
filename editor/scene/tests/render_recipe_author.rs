@@ -367,6 +367,7 @@ async fn import_texture(s: &DesktopProjectSession, label: &str, format: PixelFor
         .await
         .unwrap();
     let texture = AssetDocument::new(AssetData::Texture(TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

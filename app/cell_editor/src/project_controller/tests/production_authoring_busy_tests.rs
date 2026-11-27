@@ -524,7 +524,7 @@ fn deferred_scene_proof_keeps_the_completed_batch_continuation() {
         minimum_required_payload_bytes: None,
         complete: true,
     };
-    let waiting = controller.apply_scene_load_batch(key, Ok((plan, progress)));
+    let waiting = controller.apply_scene_load_batch(key, None, Ok((plan, progress)));
     assert!(waiting.error_code.is_none(), "{waiting:?}");
     assert!(
         controller

@@ -50,23 +50,97 @@ fn imported(id: AssetId, kind: AssetKind, path: &str, bytes: Vec<u8>) -> AssetIm
 // Damage bytes inside an unopened range in the disposable fixture. Directory
 // and dependency metadata occupy separate verified records in the same segment.
 fn damage_payload(project: &Path, marker: &str) {
-    let segments = project.join(".cell/document-storage/segments");
+    fn read_frame(
+        project: &Path,
+        seg_hex: &str,
+        offset: u64,
+        length: u32,
+    ) -> (std::path::PathBuf, Vec<u8>) {
+        let path = project.join(format!(".cell/document-storage/segments/{seg_hex}.dat"));
+        let file_bytes = std::fs::read(&path).unwrap();
+        let framed = &file_bytes[offset as usize..(offset + u64::from(length)) as usize];
+        let logical = match framed[0] {
+            0 => framed[1..].to_vec(),
+            1 => {
+                let len = u32::from_le_bytes(framed[1..5].try_into().unwrap()) as usize;
+                let mut out = Vec::with_capacity(len);
+                let mut dec = flate2::Decompress::new(false);
+                dec.decompress_vec(&framed[5..], &mut out, flate2::FlushDecompress::Finish)
+                    .unwrap();
+                out
+            }
+            tag => panic!("unexpected frame tag {tag}"),
+        };
+        (path, logical)
+    }
+    fn parse_ref(page: &[u8], at: usize) -> (String, u64, u32) {
+        let mut seg = String::with_capacity(64);
+        for b in &page[at..at + 32] {
+            use std::fmt::Write as _;
+            let _ = write!(seg, "{b:02x}");
+        }
+        let offset = u64::from_le_bytes(page[at + 32..at + 40].try_into().unwrap());
+        let length = u32::from_le_bytes(page[at + 40..at + 44].try_into().unwrap());
+        (seg, offset, length)
+    }
+    let head: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(project.join(".cell/HEAD.json")).unwrap()).unwrap();
+    let dir = &head["author_directory"];
+    let (_, dir_bytes) = read_frame(
+        project,
+        dir["segment"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("blob:")
+            .unwrap(),
+        dir["offset"].as_u64().unwrap(),
+        dir["length"].as_u64().unwrap() as u32,
+    );
+    assert_eq!(dir_bytes[22], 0, "fixture directory fits in one leaf");
+    let count = u16::from_le_bytes(dir_bytes[23..25].try_into().unwrap()) as usize;
     let mut found = None;
-    for entry in std::fs::read_dir(segments).unwrap() {
-        let path = entry.unwrap().path();
-        let bytes = std::fs::read(&path).unwrap();
-        for offset in bytes
-            .windows(marker.len())
-            .enumerate()
-            .filter_map(|(i, bytes)| (bytes == marker.as_bytes()).then_some(i))
-        {
-            assert!(found.replace((path.clone(), offset)).is_none());
+    for i in 0..count {
+        let row_pos = 25 + i * 192;
+        let (r_seg, r_off, r_len) = parse_ref(&dir_bytes, row_pos + 116);
+        let (_, root_bytes) = read_frame(project, &r_seg, r_off, r_len);
+        let (idx_seg, idx_off, idx_len) = parse_ref(&root_bytes, 46);
+        let (_, idx_bytes) = read_frame(project, &idx_seg, idx_off, idx_len);
+        let group_count = u16::from_le_bytes(idx_bytes[38..40].try_into().unwrap()) as usize;
+        let mut pos = 40;
+        for _ in 0..group_count {
+            let chunk_count =
+                u16::from_le_bytes(idx_bytes[pos + 33..pos + 35].try_into().unwrap()) as usize;
+            pos += 35;
+            for _ in 0..chunk_count {
+                let (c_seg, c_off, c_len) = parse_ref(&idx_bytes, pos);
+                pos += 76;
+                let (seg_path, chunk_logical) = read_frame(project, &c_seg, c_off, c_len);
+                if chunk_logical
+                    .windows(marker.len())
+                    .any(|w| w == marker.as_bytes())
+                {
+                    assert!(
+                        found
+                            .replace((seg_path, c_off + u64::from(c_len) - 1))
+                            .is_none()
+                    );
+                }
+            }
         }
     }
-    let (path, offset) = found.expect("unique fixture payload marker");
-    let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-    file.seek(SeekFrom::Start(offset as u64)).unwrap();
-    file.write_all(b"!").unwrap();
+    let (path, corrupt_at) = found.expect("unique fixture payload marker");
+    let mut file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    use std::io::Read as _;
+    file.seek(SeekFrom::Start(corrupt_at)).unwrap();
+    let mut b = [0u8; 1];
+    file.read_exact(&mut b).unwrap();
+    b[0] ^= 0xff;
+    file.seek(SeekFrom::Start(corrupt_at)).unwrap();
+    file.write_all(&b).unwrap();
 }
 
 #[test]

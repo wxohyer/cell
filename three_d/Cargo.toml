@@ -9,6 +9,7 @@ readme = "README.md"
 blueprint_definition = { workspace = true }
 cell_id = { workspace = true }
 db = { path = "../db" }
+image = { workspace = true, features = ["png", "jpeg"] }
 math = { path = "../math" }
 serde = { workspace = true }
 thiserror = { workspace = true }

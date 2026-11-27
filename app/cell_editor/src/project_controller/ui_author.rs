@@ -407,7 +407,6 @@ impl UiControllerState {
     }
 }
 impl ProjectController {
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn install_open_document_ui(
         &mut self,
         baseline: cell_project::ProjectDocumentBaseline,

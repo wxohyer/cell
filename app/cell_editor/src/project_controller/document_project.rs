@@ -438,6 +438,18 @@ impl SelectedDocumentPort {
         main: Option<AssetId>,
         opened: impl FnOnce(ProjectSessionHandle) -> ProjectTaskEvent,
     ) -> ProjectTaskEvent {
+        self.into_open_event_with_ui(main, None, opened)
+    }
+
+    pub(super) fn into_open_event_with_ui(
+        self,
+        main: Option<AssetId>,
+        preloaded_ui: Option<(
+            cell_project::ProjectDocumentBaseline,
+            Box<ui_editor::layout_document::LayoutDocument>,
+        )>,
+        opened: impl FnOnce(ProjectSessionHandle) -> ProjectTaskEvent,
+    ) -> ProjectTaskEvent {
         let directory = self.directory.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let session = Arc::new(self);
@@ -447,6 +459,7 @@ impl SelectedDocumentPort {
             event: Box::new(opened(session)),
             directory,
             main,
+            preloaded_ui,
         }
     }
 

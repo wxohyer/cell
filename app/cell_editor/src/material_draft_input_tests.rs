@@ -342,6 +342,7 @@ fn saved(
 }
 fn texture(pixels: &[u8], w: u32, h: u32) -> TextureAsset {
     TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

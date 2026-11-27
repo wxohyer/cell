@@ -21,6 +21,7 @@ fn hdr_texture_display_peak_is_admitted_before_pixel_io_and_limits_are_not_raise
     };
     let bytes = 8192_u64 * 4096 * 8;
     let texture = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba16Float,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

@@ -158,6 +158,7 @@ impl MaterialDraftTextureReaders for Fixture {
 }
 fn texture(pixels: &[u8], width: u32, height: u32) -> TextureAsset {
     TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

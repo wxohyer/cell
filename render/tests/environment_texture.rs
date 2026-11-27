@@ -16,6 +16,7 @@ fn proof(pixels: &[[u16; 4]], width: u32, height: u32, format: PixelFormat) -> V
         PixelFormat::Rgba8Unorm => vec![127; pixels.len() * 4],
     };
     TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

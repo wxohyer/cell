@@ -346,6 +346,7 @@ mod tests {
         a.clip.tracks[0].translation.as_mut().unwrap().times.clear();
         assert!(snapshot(asset, &serde_json::to_vec(&invalid).unwrap(), 0).is_err());
         let invalid = AssetDocument::new(AssetData::Texture(TextureAsset {
+            encoding: cell_3d::asset::TextureEncoding::Raw,
             format: PixelFormat::Rgba8Unorm,
             origin: PixelOrigin::TopLeft,
             blocks: vec![],

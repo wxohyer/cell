@@ -571,6 +571,7 @@ async fn import_canonical_resources(
             .await?;
         let role = "pixels/0";
         let texture = TextureAsset {
+            encoding: cell_3d::asset::TextureEncoding::Raw,
             format: PixelFormat::Rgba8Unorm,
             origin: PixelOrigin::TopLeft,
             blocks: vec![DataBlock {

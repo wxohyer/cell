@@ -175,6 +175,7 @@ async fn texture(
         session,
         name,
         AssetDocument::new(AssetData::Texture(TextureAsset {
+            encoding: cell_3d::asset::TextureEncoding::Raw,
             format,
             origin: PixelOrigin::TopLeft,
             blocks: vec![DataBlock {

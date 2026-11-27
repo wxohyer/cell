@@ -137,6 +137,7 @@ pub struct ImportOptions {
     /// None selects the declared default, or the sole scene; ambiguous input is rejected.
     pub selected_scene: Option<u32>,
     pub sidecar: Option<SourceSidecar>,
+    pub retain_source_bytes: bool,
     pub limits: ImportLimits,
 }
 impl ImportOptions {
@@ -146,6 +147,7 @@ impl ImportOptions {
             source_name: source_name.into(),
             selected_scene: None,
             sidecar: None,
+            retain_source_bytes: false,
             limits: ImportLimits::default(),
         }
     }

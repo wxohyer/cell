@@ -296,6 +296,7 @@ async fn fixture_with_axis(rotation: [f64; 4], position: [f64; 3], up: [f64; 3])
         &writer,
         "WhiteEnvironment",
         AssetDocument::new(AssetData::Texture(TextureAsset {
+            encoding: cell_3d::asset::TextureEncoding::Raw,
             format: PixelFormat::Rgba16Float,
             origin: PixelOrigin::TopLeft,
             blocks: vec![DataBlock {

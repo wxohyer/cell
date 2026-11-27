@@ -394,6 +394,7 @@ impl Fixture {
         let pixels_new = vec![128u8; 16];
         let make_texture = |pixels: &[u8], width, height| {
             AssetDocument::new(AssetData::Texture(TextureAsset {
+                encoding: cell_3d::asset::TextureEncoding::Raw,
                 format: PixelFormat::Rgba8Unorm,
                 origin: PixelOrigin::TopLeft,
                 blocks: vec![DataBlock {

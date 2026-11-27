@@ -831,6 +831,7 @@ async fn import_fixtures(
                 .await?;
             let key = CandidateAssetKey::new(format!("texture-{}", fixture.key))?;
             let texture = TextureAsset {
+                encoding: cell_3d::asset::TextureEncoding::Raw,
                 format: PixelFormat::Rgba8Unorm,
                 origin: PixelOrigin::TopLeft,
                 blocks: vec![DataBlock {

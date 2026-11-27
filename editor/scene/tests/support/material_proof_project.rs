@@ -215,6 +215,7 @@ impl Port {
             // pixels. Core still validates the Material's resource identities.
             let hash = BlobId::for_bytes(&[255; 4]);
             let descriptor = AssetDocument::new(AssetData::Texture(TextureAsset {
+                encoding: cell_3d::asset::TextureEncoding::Raw,
                 format: PixelFormat::Rgba8Unorm,
                 origin: PixelOrigin::TopLeft,
                 blocks: vec![DataBlock {

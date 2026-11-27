@@ -207,7 +207,7 @@ impl TextureAsset {
             self.validate_blob_contents(&descriptor.role, bytes)?;
             blocks.insert(descriptor.role.as_str(), bytes);
         }
-        decode_texture_mip(self.format, mip, &blocks)
+        decode_texture_mip(self.format, self.encoding, mip, &blocks)
     }
 
     /// Decodes all consecutive mips without changing channel order, origin or alpha convention.
@@ -234,7 +234,12 @@ impl TextureAsset {
         }
         let mut result = output_vec(self.mips.len() as u64)?;
         for mip in &self.mips {
-            result.push(decode_texture_mip(self.format, mip, &blocks)?);
+            result.push(decode_texture_mip(
+                self.format,
+                self.encoding,
+                mip,
+                &blocks,
+            )?);
         }
         Ok(result)
     }
@@ -242,10 +247,69 @@ impl TextureAsset {
 
 fn decode_texture_mip(
     format: PixelFormat,
+    encoding: TextureEncoding,
     mip: &TextureMip,
     blocks: &BTreeMap<&str, &[u8]>,
 ) -> AssetResult<DecodedTextureMip> {
     let count = u64::from(mip.width) * u64::from(mip.height) * format.bytes_per_pixel();
+    if let Some(image_format) = encoding.image_format() {
+        require(
+            format == PixelFormat::Rgba8Unorm,
+            "compressed texture pixel format",
+        )?;
+        let encoded_len = mip
+            .chunks
+            .iter()
+            .try_fold(0u64, |sum, c| sum.checked_add(c.len))
+            .ok_or(AssetError::Budget)?;
+        let single_slice = if let [only] = mip.chunks.as_slice() {
+            Some(chunk_bytes(only, blocks)?)
+        } else {
+            None
+        };
+        let mut scratch;
+        let encoded = if let Some(slice) = single_slice {
+            slice
+        } else {
+            scratch = output_vec(encoded_len)?;
+            for chunk in &mip.chunks {
+                scratch.extend_from_slice(chunk_bytes(chunk, blocks)?);
+            }
+            scratch.as_slice()
+        };
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(mip.width);
+        limits.max_image_height = Some(mip.height);
+        limits.max_alloc = Some(count.saturating_mul(2).saturating_add(1024 * 1024));
+        let mut reader =
+            image::ImageReader::with_format(std::io::Cursor::new(encoded), image_format);
+        reader.limits(limits);
+        let decoder = reader
+            .into_decoder()
+            .map_err(|_| AssetError::Invalid("compressed texture header"))?;
+        use image::ImageDecoder as _;
+        require(
+            decoder.dimensions() == (mip.width, mip.height)
+                && matches!(
+                    decoder.color_type(),
+                    image::ColorType::L8
+                        | image::ColorType::La8
+                        | image::ColorType::Rgb8
+                        | image::ColorType::Rgba8
+                ),
+            "compressed texture dimensions or color type",
+        )?;
+        let pixels = image::DynamicImage::from_decoder(decoder)
+            .map_err(|_| AssetError::Invalid("compressed texture body"))?
+            .into_rgba8()
+            .into_raw();
+        require(pixels.len() as u64 == count, "decoded mip byte count")?;
+        return Ok(DecodedTextureMip {
+            width: mip.width,
+            height: mip.height,
+            pixels: TexturePixels::Rgba8Unorm(pixels),
+        });
+    }
     let mut pixels = output_vec(count)?;
     for chunk in &mip.chunks {
         pixels.extend_from_slice(chunk_bytes(chunk, blocks)?);

@@ -28,6 +28,7 @@ cell_blueprint_function = { workspace = true, default-features = false }
 cell_permission = { workspace = true }
 cell_storage = { workspace = true }
 chrono = { workspace = true }
+flate2 = { workspace = true }
 pollster = { workspace = true }
 tempfile = { workspace = true }
 

@@ -277,8 +277,15 @@ impl ImportRecord {
                 len = len.checked_add(chunk.len).ok_or(AssetError::Budget)?;
                 used.insert(chunk.role.as_str());
             }
-            require(len == source.len, "source length")?;
-            retained_bytes = retained_bytes.checked_add(len).ok_or(AssetError::Budget)?;
+            if source.chunks.is_empty() {
+                require(
+                    selected_scene.is_some() && source.len > 0,
+                    "omitted source bytes require a non-empty glTF snapshot entry",
+                )?;
+            } else {
+                require(len == source.len, "source length")?;
+                retained_bytes = retained_bytes.checked_add(len).ok_or(AssetError::Budget)?;
+            }
             source.source.validate().map_err(provenance)?;
             require(
                 identities.contains(&source.source),
@@ -297,7 +304,9 @@ impl ImportRecord {
                 "retained file identity locator mismatch",
             )?;
             if source.kind.is_input() {
-                source_bytes = source_bytes.checked_add(len).ok_or(AssetError::Budget)?;
+                source_bytes = source_bytes
+                    .checked_add(source.len)
+                    .ok_or(AssetError::Budget)?;
             }
         }
         require(

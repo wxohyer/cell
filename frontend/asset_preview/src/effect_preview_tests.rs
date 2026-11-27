@@ -18,6 +18,7 @@ fn fixture() -> Arc<AssetResourceSnapshot> {
     let bytes: Arc<[u8]> = Arc::from([255_u8; 4]);
     let blob = db::BlobId::for_bytes(&bytes);
     let texture = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

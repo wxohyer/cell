@@ -118,6 +118,7 @@ pub(super) fn hdr(base: &Arc<RecipePreviewData>) -> Arc<RecipePreviewData> {
         len: 16,
     };
     let t = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba16Float,
         origin: PixelOrigin::TopLeft,
         blocks: vec![block.clone()],

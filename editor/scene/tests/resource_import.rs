@@ -110,6 +110,7 @@ fn model(blob: &StagedBlob) -> AssetDocument {
 
 fn texture(blob: &StagedBlob) -> AssetDocument {
     AssetDocument::new(AssetData::Texture(TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![block("pixels/0", blob)],

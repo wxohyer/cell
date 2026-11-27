@@ -316,6 +316,7 @@ pub(crate) fn fixture_with_pattern(
         let pixels = vec![16, 40, 255, 255];
         let hash = BlobId::for_bytes(&pixels);
         let texture = TextureAsset {
+            encoding: cell_3d::asset::TextureEncoding::Raw,
             format: PixelFormat::Rgba8Unorm,
             origin: PixelOrigin::TopLeft,
             blocks: vec![DataBlock {

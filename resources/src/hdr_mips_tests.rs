@@ -16,6 +16,7 @@ fn version(number: u8) -> ResourceVersion {
 
 fn texture(format: PixelFormat, width: u32, bytes: &[u8]) -> Arc<TextureAsset> {
     Arc::new(TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

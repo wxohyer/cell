@@ -305,6 +305,7 @@ fn local(value: &str) -> LocalId {
 }
 fn pixel_texture(pixels: &[u8]) -> AssetDocument {
     AssetDocument::new(AssetData::Texture(TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

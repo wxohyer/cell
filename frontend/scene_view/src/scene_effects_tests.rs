@@ -580,6 +580,7 @@ fn paused_scene_camera_redraw_reuses_evaluation_and_preserves_drafts() {
     let map_version = version();
     let pixels: Arc<[u8]> = Arc::from([0_u8, 255, 0, 255].repeat(64 * 64));
     let map = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

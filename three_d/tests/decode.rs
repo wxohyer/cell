@@ -398,6 +398,7 @@ fn texture() -> (TextureAsset, BTreeMap<String, Vec<u8>>) {
     };
     let blocks = BTreeMap::from([("a".into(), a), ("b".into(), b)]);
     let texture = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: descriptors(&blocks),

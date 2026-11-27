@@ -242,6 +242,7 @@ fn fixture(with_model: bool, model_anchor: bool) -> Fixture {
         len: 4,
     };
     let texture = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![block.clone()],

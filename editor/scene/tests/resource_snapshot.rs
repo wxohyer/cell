@@ -840,6 +840,7 @@ fn texture_binding(texture: AssetRef) -> TextureBinding {
 }
 fn pixel_texture(bytes: &[u8]) -> AssetDocument {
     AssetDocument::new(AssetData::Texture(TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

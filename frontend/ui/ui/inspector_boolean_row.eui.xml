@@ -1,6 +1,4 @@
 <InspectorRow>
   <Label id="ui-row-label" class="ui-inspector-label"/>
-  <Frame class="ui-inspector-field" padding="3 7">
-    <Checkbox id="ui-row-boolean" class="ui-inspector-checkbox" text=""/>
-  </Frame>
+  <Checkbox id="ui-row-boolean" class="ui-inspector-checkbox" text=""/>
 </InspectorRow>

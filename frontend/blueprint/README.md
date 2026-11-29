@@ -56,7 +56,7 @@
   能力核对不改变列表颜色、提示条、展开、搜索或滚动位置；只在目录、搜索、主题或
   实际创建能力变化时刷新。完整来源、几何和能力仍立即退役旧拖放，暂态保留的外观
   不能用于授权。原因及本轮验证见[节点库刷新修复](../../docs/development/blueprint-palette-refresh.md)。
-- 属性窗口由普通 EUI 标题、节点/参数/高级三组和一个滚动区组成。新共享 `InspectorPanel` 保留字段控件，`InspectorController` 先定位可见订阅，再通过选中节点游标读取具体字段；稳定来源的纯移动仅分发实际改变的坐标轴。属性行复用 TextInput、Checkbox、Select。普通值变化保留控件身份、光标和 IME；编辑中的文字不被投影覆盖。
+- 属性窗口由普通 EUI 标题、节点/参数/高级三组和一个滚动区组成。新共享 `InspectorPanel` 保留字段控件，`InspectorController` 先定位可见订阅，再通过选中节点游标读取具体字段；稳定来源的纯移动仅分发实际改变的坐标轴。布尔属性直接显示 EUI Checkbox，其他属性按类型使用 TextInput 或 Select。普通值变化保留控件身份、光标和 IME；编辑中的文字不被投影覆盖。
 - 桌面验收可设置 `CELL_INSPECTOR_TRACE=1`，选中浮点常量，沿水平方向拖动后松开。收起高级组时预期 `reads=0 writes=[]`；展开后再横拖，预期 `reads=1 writes=["position.x"]`，Y 保持原值。两次拖动均应为 `mounted=0 removed=0 layout=0 structure=false`。这些计数针对 Inspector 的字段读取、控件回写和布局，画布本身仍会绘制移动的节点。
 - Host 的 `Qualified`／`BusySuspended`／`Invalid` 展示状态与作者确认资格分离。
   Busy 不携带 context，仅保留同一已显示来源的现有 Inspector／Draft，不生成新 snapshot，

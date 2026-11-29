@@ -1,4 +1,4 @@
 <InspectorRow>
   <Label id="blueprint-row-label" class="bp-inspector-label"/>
-  <Frame class="bp-inspector-boolean-field" padding="4 7"><Checkbox id="blueprint-row-boolean" class="bp-inspector-boolean" text=""/></Frame>
+  <Checkbox id="blueprint-row-boolean" class="bp-inspector-boolean" text=""/>
 </InspectorRow>

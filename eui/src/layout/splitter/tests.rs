@@ -180,6 +180,81 @@ fn splitter_host_before_layout_zero_viewport_and_orientation_keep_ratios() {
 }
 
 #[test]
+fn suspended_collapse_changes_restore_the_saved_allocation_at_the_new_size() {
+    let mut fresh = Splitter::new();
+    fresh
+        .push_panel(
+            SplitterPanel::new(Label::new("collapsed")).with_config(SplitterPanelConfig {
+                default_size: Some(SplitterSize::Pixels(0.)),
+                collapsible: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    fresh
+        .push_panel(SplitterPanel::new(Label::new("open")))
+        .unwrap();
+    assert!(fresh.set_panel_collapsed(0, false).unwrap());
+    fresh.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(300., 200.)));
+    near(fresh.sizes(), &[150., 150.]);
+
+    let mut s = make(3);
+    s.set_sizes(&[120., 280., 200.]).unwrap();
+    s.set_panel_collapsed(0, true).unwrap();
+    s.arrange_in_slot(empty_rect());
+    assert!(s.set_panel_collapsed(0, false).unwrap());
+    assert!(s.set_panel_collapsed(2, true).unwrap());
+    near(s.sizes(), &[0., 0., 0.]);
+    s.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(300., 200.)));
+    near(s.sizes(), &[60., 240., 0.]);
+    assert_eq!(s.collapsed(), [false, false, true]);
+    s.set_panel_collapsed(2, false).unwrap();
+    near(s.sizes(), &[60., 140., 100.]);
+}
+
+#[test]
+fn fixed_separator_routes_edge_clicks_to_content_and_preserves_auto_collapse_buttons() {
+    let mut splitter = Splitter::new();
+    let button = crate::Button::new("content");
+    let button_id = button.id();
+    splitter
+        .push_panel(SplitterPanel::new(button).with_config(SplitterPanelConfig {
+            resizable: false,
+            collapsible: true,
+            ..Default::default()
+        }))
+        .unwrap();
+    splitter
+        .push_panel(SplitterPanel::new(Label::new("other")))
+        .unwrap();
+    let (mut rt, mut input, id) = runtime(splitter);
+    mutate(&mut rt, id, |s| {
+        s.set_collapse_icon_mode(SplitterCollapseIconMode::Auto)
+    });
+    input.pointer_moved(Vec2::new(299., 120.));
+    input.primary_pressed();
+    step(&mut rt, &mut input);
+    input.primary_released();
+    assert!(
+        step(&mut rt, &mut input)
+            .actions
+            .iter()
+            .any(|a| a.source == button_id && a.kind == UiActionKind::Activated)
+    );
+    input.pointer_moved(Vec2::new(300., 96.));
+    step(&mut rt, &mut input);
+    input.primary_pressed();
+    step(&mut rt, &mut input);
+    input.primary_released();
+    assert!(
+        step(&mut rt, &mut input)
+            .actions
+            .iter()
+            .any(|a| a.source == id && a.kind == UiActionKind::Collapsed)
+    );
+}
+
+#[test]
 fn splitter_infeasible_min_and_zero_max_are_explicit_and_never_overflow() {
     for (minimum, maximum) in [(400., None), (0., Some(SplitterSize::Pixels(0.)))] {
         let mut s = make(2);

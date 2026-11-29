@@ -197,6 +197,10 @@ side bar、panel 或 editor splitter 热区，也不会并发启动 resize、选
 所有 Activity、Side Bar 和 Editor View 拖拽预览统一进入 EUI `DragPreview` 全局层，位于
 splitter、Popup、Modal 和 Message 之上，同时保持 `PassThrough` 让目标区域继续计算落点。
 
+Workbench 主区域的分隔条在主键按下时捕获指针，越出热区或经过折叠阈值时继续追踪。
+同一次拖动可以从折叠位置拉回，释放时按最终坐标更新尺寸。取消终止捕获并清除高亮。
+悬停颜色随布局后的热区变化，单纯悬停只触发重绘。
+
 Workbench 固定状态栏的 `set_status_left` 更新只 Paint，同文字不失效；
 ViewNavigation 的固定轴端点 hover 标签局部重新居中，不要求整个工作区重新布局。
 
@@ -347,9 +351,10 @@ Workbench 外层 Primary/Secondary Side Bar 和 Panel 使用 4 px 结构 sash：
 1 px 边框勾勒，sash 保留背景色缝隙，并在中点绘制沿拖动轴排列的三点手柄；悬停或拖动时
 整条 sash 使用 Accent 高亮。Editor View Group 属于内容内部切分，只使用无额外缝隙的
 1 px splitter，避免文档组之间出现粗分栏。
-外层 sash 使用未经过最小尺寸夹紧的原始拖动值判断收起：继续向区域内部拖过
-`splitter-collapse-threshold` 后，Primary、Secondary 或 Panel 会像 VS Code 一样自动隐藏；
-对应的 Activity 与布局显隐状态同时更新，重新打开时保留上次正常尺寸。
+向内拖动已展开的 Primary Side Bar，宽度恰好达到 `primary-min-size` 时保持展开，
+再向内拖即收起。若窄窗口分配的起始宽度已小于该值，则从实际起始宽度向内拖即收起。
+Secondary 和 Panel 仍按原始拖动尺寸与 `splitter-collapse-threshold` 判断收起。
+对应的 Activity 与布局显隐状态同时更新，重新打开时保留拖动前的首选尺寸。
 分隔条热区优先于相邻标题的折叠点击与面板拖放。外层 sash 和侧栏内部视图分隔条均从
 标题命中中排除；外层尺寸拖动期间保持指针捕获并独占事件，移出热区也不会切换为
 标题拖动或停靠。开始尺寸调整时退休旧标题候选，正常标题区域的拖放能力保持不变。

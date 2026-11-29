@@ -2256,6 +2256,16 @@ fn maximizing_panel_reveals_its_host_and_selects_its_activity_item() {
     assert!(activity.sidebar_visible());
 }
 
+fn splitter_event(kind: PointerEventKind, position: Vec2) -> PointerEvent {
+    PointerEvent {
+        kind,
+        position,
+        button: PointerButton::Primary,
+        pressed: matches!(kind, PointerEventKind::Down | PointerEventKind::Move),
+        modifiers: Default::default(),
+    }
+}
+
 #[test]
 fn dragging_primary_splitter_changes_state_and_emits_resize_action() {
     let mut workbench = workbench();
@@ -2267,22 +2277,11 @@ fn dragging_primary_splitter_changes_state_and_emits_resize_action() {
         .unwrap()
         .visual;
     let start = (splitter.min + splitter.max) * 0.5;
-    workbench.update_splitters(EventState {
-        pointer: Some(PointerState {
-            position: start,
-            pressed: true,
-            released: false,
-        }),
-        ..EventState::default()
-    });
-    let output = workbench.update_splitters(EventState {
-        pointer: Some(PointerState {
-            position: start + Vec2::new(80.0, 0.0),
-            pressed: true,
-            released: false,
-        }),
-        ..EventState::default()
-    });
+    workbench.update_splitters(splitter_event(PointerEventKind::Down, start));
+    let output = workbench.update_splitters(splitter_event(
+        PointerEventKind::Move,
+        start + Vec2::new(80.0, 0.0),
+    ));
 
     assert_eq!(workbench.layout_state.primary_side_bar_size, 340.0);
     assert_eq!(output.actions[0].kind, UiActionKind::Resized);
@@ -2300,25 +2299,14 @@ fn dragging_a_splitter_past_the_snap_threshold_hides_its_region() {
         .unwrap()
         .visual;
     let start = (splitter.min + splitter.max) * 0.5;
-    workbench.update_splitters(EventState {
-        pointer: Some(PointerState {
-            position: start,
-            pressed: true,
-            released: false,
-        }),
-        ..EventState::default()
-    });
-    let output = workbench.update_splitters(EventState {
-        pointer: Some(PointerState {
-            position: start - Vec2::new(220.0, 0.0),
-            pressed: true,
-            released: false,
-        }),
-        ..EventState::default()
-    });
+    workbench.update_splitters(splitter_event(PointerEventKind::Down, start));
+    let output = workbench.update_splitters(splitter_event(
+        PointerEventKind::Move,
+        start - Vec2::new(220.0, 0.0),
+    ));
 
     assert!(!workbench.layout_state.primary_side_bar_visible);
-    assert!(workbench.dragging_splitter.is_none());
+    assert!(workbench.dragging_splitter.is_some());
     assert!(output.layout_requested);
     assert!(output.actions.iter().any(|action| {
         action.kind == UiActionKind::Resized
@@ -2343,30 +2331,15 @@ fn collapsed_primary_splitter_can_be_dragged_back_out_from_the_activity_edge() {
         .unwrap();
     assert!(splitter.collapsed);
     let start = (splitter.hit.min + splitter.hit.max) * 0.5;
-    workbench.update_splitters(EventState {
-        pointer: Some(PointerState {
-            position: start,
-            pressed: true,
-            released: false,
-        }),
-        ..EventState::default()
-    });
-    let moved = workbench.update_splitters(EventState {
-        pointer: Some(PointerState {
-            position: start + Vec2::new(120.0, 0.0),
-            pressed: true,
-            released: false,
-        }),
-        ..EventState::default()
-    });
-    workbench.update_splitters(EventState {
-        pointer: Some(PointerState {
-            position: start + Vec2::new(120.0, 0.0),
-            pressed: false,
-            released: true,
-        }),
-        ..EventState::default()
-    });
+    workbench.update_splitters(splitter_event(PointerEventKind::Down, start));
+    let moved = workbench.update_splitters(splitter_event(
+        PointerEventKind::Move,
+        start + Vec2::new(120.0, 0.0),
+    ));
+    workbench.update_splitters(splitter_event(
+        PointerEventKind::Up,
+        start + Vec2::new(120.0, 0.0),
+    ));
 
     assert!(workbench.layout_state.primary_side_bar_visible);
     assert_eq!(
@@ -3650,4 +3623,301 @@ fn activity_initial_and_programmatic_choices_propagate_before_visibility_acknowl
         scene.update(size, move_input);
         assert_eq!(selected(&scene), "first");
     }
+}
+
+#[test]
+fn workbench_splitters_capture_large_moves_and_apply_the_release_point() {
+    let window = Vec2::new(1400.0, 900.0);
+    for (kind, step) in [
+        (SplitterKind::Primary, Vec2::new(70.0, -95.0)),
+        (SplitterKind::Secondary, Vec2::new(-70.0, 95.0)),
+        (SplitterKind::Panel, Vec2::new(110.0, -50.0)),
+    ] {
+        let mut scene = UiScene::new(workbench());
+        scene.update(window, UiInput::default());
+        let root = |scene: &UiScene| {
+            let widget = scene.root().as_any().downcast_ref::<Workbench>().unwrap();
+            (
+                widget.size_for_splitter(kind),
+                widget.hovered_splitter,
+                widget.dragging_splitter,
+            )
+        };
+        let widget = scene.root().as_any().downcast_ref::<Workbench>().unwrap();
+        let start = widget
+            .splitters
+            .iter()
+            .find(|s| s.kind == kind)
+            .unwrap()
+            .visual;
+        let start = (start.min + start.max) * 0.5;
+        let size_before = root(&scene).0;
+        let along = if kind == SplitterKind::Panel {
+            -step.y
+        } else {
+            step.x.abs()
+        };
+        for (point, down, up) in [
+            (start, true, false),
+            (start + step, false, false),
+            (start + step * 2.0, false, true),
+        ] {
+            scene.update(
+                window,
+                UiInput {
+                    pointer: Some(PointerState {
+                        position: point,
+                        pressed: !up,
+                        released: up,
+                    }),
+                    pointer_pressed: down,
+                    ..UiInput::default()
+                },
+            );
+            assert_eq!(
+                root(&scene).0,
+                size_before
+                    + along
+                        * if down {
+                            0.0
+                        } else if up {
+                            2.0
+                        } else {
+                            1.0
+                        }
+            );
+        }
+        assert!(root(&scene).2.is_none());
+        scene.update(
+            window,
+            UiInput {
+                pointer: Some(PointerState {
+                    position: start,
+                    pressed: false,
+                    released: false,
+                }),
+                ..UiInput::default()
+            },
+        );
+        assert_eq!(root(&scene).1, None);
+    }
+}
+
+#[test]
+fn workbench_splitter_can_reverse_a_collapse_and_cancel_capture() {
+    let window = Vec2::new(1400.0, 900.0);
+    let mut workbench = workbench();
+    workbench.set_activity_bar(Some(Box::new(ActivityBar::new())));
+    let mut scene = UiScene::new(workbench);
+    scene.update(window, UiInput::default());
+    let start = {
+        let widget = scene.root().as_any().downcast_ref::<Workbench>().unwrap();
+        let sash = widget
+            .splitters
+            .iter()
+            .find(|s| s.kind == SplitterKind::Primary)
+            .unwrap()
+            .visual;
+        (sash.min + sash.max) * 0.5
+    };
+    let feed = |scene: &mut UiScene, position, pointer_pressed, released: bool| {
+        scene.update(
+            window,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed: !released,
+                    released,
+                }),
+                pointer_pressed,
+                ..UiInput::default()
+            },
+        );
+    };
+    feed(&mut scene, start, true, false);
+    feed(&mut scene, start - Vec2::new(235.0, 0.0), false, false);
+    assert!(
+        !scene
+            .root()
+            .as_any()
+            .downcast_ref::<Workbench>()
+            .unwrap()
+            .layout_state
+            .primary_side_bar_visible
+    );
+    feed(&mut scene, start + Vec2::new(85.0, 0.0), false, false);
+    let widget = scene.root().as_any().downcast_ref::<Workbench>().unwrap();
+    assert!(widget.layout_state.primary_side_bar_visible);
+    assert_eq!(widget.layout_state.primary_side_bar_size, 345.0);
+    scene.retire_display_input();
+    let widget = scene.root().as_any().downcast_ref::<Workbench>().unwrap();
+    assert!(widget.dragging_splitter.is_none());
+    assert!(widget.hovered_splitter.is_none());
+    feed(&mut scene, start, false, true);
+    let widget = scene.root().as_any().downcast_ref::<Workbench>().unwrap();
+    assert_eq!(widget.layout_state.primary_side_bar_size, 345.0);
+}
+
+#[test]
+fn workbench_splitter_release_outside_clamped_handle_clears_highlight() {
+    let window = Vec2::new(1400.0, 900.0);
+    let mut scene = UiScene::new(workbench());
+    scene.update(window, UiInput::default());
+    let start = {
+        let root = scene.root().as_any().downcast_ref::<Workbench>().unwrap();
+        let sash = root
+            .splitters
+            .iter()
+            .find(|s| s.kind == SplitterKind::Primary)
+            .unwrap()
+            .visual;
+        (sash.min + sash.max) * 0.5
+    };
+    scene.update(
+        window,
+        UiInput {
+            pointer_pressed: true,
+            pointer: Some(PointerState {
+                position: start,
+                pressed: true,
+                released: false,
+            }),
+            ..UiInput::default()
+        },
+    );
+    // Simulate a quickly released drag whose last position arrived with Up.
+    let result = scene.update(
+        window,
+        UiInput {
+            pointer: Some(PointerState {
+                position: start + Vec2::new(600.0, -40.0),
+                pressed: false,
+                released: true,
+            }),
+            ..UiInput::default()
+        },
+    );
+    let root = scene.root().as_any().downcast_ref::<Workbench>().unwrap();
+    assert_eq!(
+        root.size_for_splitter(SplitterKind::Primary),
+        root.style.primary_max_size
+    );
+    assert!(root.dragging_splitter.is_none() && root.hovered_splitter.is_none());
+    assert!(result.actions.iter().any(|action| matches!(
+        action.value,
+        UiActionValue::DockSize { size, .. } if size == root.style.primary_max_size
+    )));
+}
+
+#[test]
+fn primary_splitter_tracks_fast_drag_into_tree_and_collapses_one_pixel_below_minimum() {
+    use eui::{TreeNode, TreeView, UiRuntime};
+    use input::UiInputCollector;
+
+    fn root(runtime: &UiRuntime) -> &Workbench {
+        runtime.scene().root().as_any().downcast_ref().unwrap()
+    }
+    fn primary_sash(runtime: &UiRuntime) -> Rect {
+        root(runtime)
+            .splitters
+            .iter()
+            .find(|sash| sash.kind == SplitterKind::Primary)
+            .unwrap()
+            .visual
+    }
+    let mut tree = TreeView::new();
+    let tree_id = tree.id();
+    tree.add_root(TreeNode::new("Engine").with_key("engine"));
+    let mut primary = SideBarHost::new();
+    primary.add_page("scene-hierarchy-view", "Scene Hierarchy", Box::new(tree));
+    let mut shell = Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("editor")),
+        Box::new(SideBarHost::new()),
+        Box::new(SideBarHost::new()),
+    );
+    shell.set_activity_bar(Some(Box::new(ActivityBar::new())));
+    let shell_id = shell.id();
+    let mut runtime = UiRuntime::new(UiScene::new(shell));
+    let mut input = UiInputCollector::default();
+    let frame = |runtime: &mut UiRuntime, input: &mut UiInputCollector| {
+        runtime.update_with_input(
+            Vec2::new(1400., 900.),
+            &input.next_frame_with_delta(None, 0.),
+        )
+    };
+    frame(&mut runtime, &mut input);
+    let row = runtime
+        .scene()
+        .with_widget(tree_id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<TreeView>()
+                .unwrap()
+                .row_bounds_for_key("engine")
+                .unwrap()
+        })
+        .unwrap();
+    let start = Vec2::new(
+        (primary_sash(&runtime).min.x + primary_sash(&runtime).max.x) * 0.5,
+        (row.min.y + row.max.y) * 0.5,
+    );
+    let width = root(&runtime).geometry.primary_side_bar.width();
+    let minimum = root(&runtime).style.primary_min_size;
+    let point_for = |width_requested| start + Vec2::new(width_requested - width, 0.);
+    let inside_tree = point_for(minimum + 15.);
+    assert!(rect_contains(row, inside_tree));
+
+    // Send Down and a large Move before the next application frame.
+    input.pointer_moved(start);
+    input.primary_pressed();
+    input.pointer_moved(inside_tree);
+    let moved = frame(&mut runtime, &mut input);
+    assert!(moved.ui_events.iter().any(|event| event.widget == tree_id && event.phase == UiEventPhase::Target
+        && matches!(event.event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Enter)));
+    assert!(moved.ui_events.iter().any(|event| event.widget == shell_id && event.phase == UiEventPhase::Target
+        && matches!(event.event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Move && pointer.position == inside_tree)));
+    assert_eq!(
+        root(&runtime).geometry.primary_side_bar.width(),
+        minimum + 15.
+    );
+    input.pointer_moved(point_for(minimum));
+    frame(&mut runtime, &mut input);
+    assert_eq!(root(&runtime).geometry.primary_side_bar.width(), minimum);
+    assert!(root(&runtime).layout_state.primary_side_bar_visible);
+
+    input.pointer_moved(point_for(minimum - 1.));
+    frame(&mut runtime, &mut input);
+    assert!(
+        !root(&runtime).layout_state.primary_side_bar_visible,
+        "one more inward pixel should collapse the sidebar while still held"
+    );
+    assert!(root(&runtime).dragging_splitter.is_some());
+    input.primary_released();
+    frame(&mut runtime, &mut input);
+    assert!(!root(&runtime).layout_state.primary_side_bar_visible);
+    assert!(root(&runtime).dragging_splitter.is_none());
+    assert_eq!(root(&runtime).hovered_splitter, None);
+
+    let edge = primary_sash(&runtime);
+    let start = Vec2::new((edge.min.x + edge.max.x) * 0.5, start.y);
+    input.pointer_moved(start);
+    input.primary_pressed();
+    input.pointer_moved(start + Vec2::new(minimum + 20., 0.));
+    frame(&mut runtime, &mut input);
+    input.pointer_moved(start + Vec2::new(minimum - 1., 0.));
+    frame(&mut runtime, &mut input);
+    assert!(!root(&runtime).layout_state.primary_side_bar_visible);
+    input.pointer_moved(start + Vec2::new(minimum + 20., 0.));
+    input.primary_released();
+    frame(&mut runtime, &mut input);
+    assert_eq!(
+        root(&runtime).geometry.primary_side_bar.width(),
+        minimum + 20.
+    );
+    assert!(root(&runtime).dragging_splitter.is_none());
+    assert_eq!(root(&runtime).hovered_splitter, Some(SplitterKind::Primary));
+    input.pointer_moved(inside_tree - Vec2::new(25., 0.));
+    frame(&mut runtime, &mut input);
+    assert_eq!(root(&runtime).hovered_splitter, None);
 }

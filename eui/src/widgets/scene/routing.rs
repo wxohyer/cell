@@ -376,7 +376,7 @@ pub(super) fn dispatch_capture_phase(
     ctx.set_overlay_keyboard_target(frame.overlay_keyboard_target == Some(widget.id()));
     widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output, widget.id());
+    merge_event_output(frame, output, widget.id(), event);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Capture,
@@ -453,7 +453,7 @@ pub(super) fn dispatch_target_phase(
     ctx.set_overlay_keyboard_target(frame.overlay_keyboard_target == Some(widget.id()));
     widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output, widget.id());
+    merge_event_output(frame, output, widget.id(), event);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Target,
@@ -514,7 +514,7 @@ pub(super) fn dispatch_bubble_phase(
     ctx.set_overlay_keyboard_target(frame.overlay_keyboard_target == Some(widget.id()));
     widget.handle_event(&mut ctx, &local_event);
     let (propagation_stopped, output) = ctx.finish();
-    merge_event_output(frame, output, widget.id());
+    merge_event_output(frame, output, widget.id(), event);
     frame.ui_events.push(UiEventRecord {
         widget: widget.id(),
         phase: UiEventPhase::Bubble,
@@ -545,7 +545,7 @@ pub(super) fn event_with_translation(event: &UiEvent, translation: Vec2) -> UiEv
     local
 }
 
-pub(super) fn merge_event_output(frame: &mut UiFrame, output: EventOutput, owner: WidgetId) {
+fn merge_event_output(frame: &mut UiFrame, output: EventOutput, owner: WidgetId, event: &UiEvent) {
     if crate::input_diagnostics::enabled() {
         for action in output.actions.iter().take(64) {
             crate::input_diagnostics::emit(
@@ -563,7 +563,16 @@ pub(super) fn merge_event_output(frame: &mut UiFrame, output: EventOutput, owner
         frame.event_focus_request = Some(requested);
     }
     if let Some(request) = output.pointer_capture {
-        frame.pointer_capture_request = Some(request);
+        // Enter/Leave follow the physical hit path, even during a captured drag.
+        // A hovered widget must not redirect the following Move or Up.
+        let boundary = matches!(&event.kind, UiEventKind::Pointer(pointer)
+            if matches!(pointer.kind, PointerEventKind::Enter | PointerEventKind::Leave));
+        if !boundary
+            || (request == PointerCaptureRequest::Release
+                && frame.boundary_release_owner == Some(owner))
+        {
+            frame.pointer_capture_request = Some(request);
+        }
     }
     match output.invalidation {
         WidgetInvalidation::Clean => {}

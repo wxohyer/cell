@@ -178,6 +178,8 @@ pub struct UiFrame {
     post_interaction_layout: bool,
     event_focus_request: Option<WidgetId>,
     pointer_capture_request: Option<PointerCaptureRequest>,
+    // Only this primary gesture owner may release capture from a hover notification.
+    boundary_release_owner: Option<WidgetId>,
     event_paint_requested: bool,
     event_paint_owners: HashSet<WidgetId>,
     semantic_activation_target: Option<WidgetId>,
@@ -1166,6 +1168,11 @@ impl UiScene {
                 {
                     frame.cursor_icon = Some(CursorIcon::Default);
                 }
+                frame.boundary_release_owner = self
+                    .pointer_capture
+                    .as_ref()
+                    .filter(|_| self.pointer_capture_button == PointerButton::Primary)
+                    .and_then(|path| path.last().copied());
                 dispatch_pointer_boundary_events(
                     self.root_mut(),
                     &previous_hover_path,
@@ -1348,6 +1355,7 @@ impl UiScene {
                         pressed: false,
                         released: false,
                     };
+                    frame.boundary_release_owner = None;
                     dispatch_pointer_boundary_events(
                         self.root_mut(),
                         &previous_hover_path,

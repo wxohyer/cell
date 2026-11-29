@@ -1356,8 +1356,16 @@ fn custom_widget_emits_actions_without_scene_type_registration() {
     );
 }
 
+#[derive(Clone, Copy)]
+enum BoundaryRequest {
+    CaptureOnEnter,
+    ReleaseOnEnter,
+    ReleaseOnLeave,
+}
+
 struct EventOutputProbe {
     leaf: TestLeaf,
+    boundary_request: Option<BoundaryRequest>,
     pointer_events: Rc<RefCell<Vec<PointerEventKind>>>,
     layout_count: Rc<Cell<usize>>,
 }
@@ -1409,7 +1417,19 @@ impl Widget for EventOutputProbe {
         };
         self.pointer_events.borrow_mut().push(pointer.kind);
         match pointer.kind {
-            PointerEventKind::Enter | PointerEventKind::Leave => ctx.request_paint(),
+            PointerEventKind::Enter | PointerEventKind::Leave => {
+                match (pointer.kind, self.boundary_request) {
+                    (PointerEventKind::Enter, Some(BoundaryRequest::CaptureOnEnter)) => {
+                        ctx.capture_pointer()
+                    }
+                    (PointerEventKind::Enter, Some(BoundaryRequest::ReleaseOnEnter))
+                    | (PointerEventKind::Leave, Some(BoundaryRequest::ReleaseOnLeave)) => {
+                        ctx.release_pointer()
+                    }
+                    _ => {}
+                }
+                ctx.request_paint();
+            }
             PointerEventKind::Down => {
                 ctx.emit_action_value(
                     UiActionKind::Custom,
@@ -1436,11 +1456,132 @@ impl Widget for EventOutputProbe {
     }
 }
 
+fn assert_enter_request_preserves_capture(request: BoundaryRequest) {
+    let leaf = TestLeaf::new();
+    let entered_id = leaf.id();
+    let mut root = VBox::new();
+    let owner = root.push(TestLeaf::new());
+    root.push(EventOutputProbe {
+        boundary_request: Some(request),
+        leaf,
+        pointer_events: Default::default(),
+        layout_count: Default::default(),
+    });
+    let mut scene = UiScene::new(root);
+    let size = Vec2::new(180., 180.);
+    scene.update(size, UiInput::default());
+    let center = |id| {
+        let bounds = scene.widget(id).unwrap().bounds();
+        (bounds.min + bounds.max) * 0.5
+    };
+    let start = center(owner);
+    let inside = center(entered_id);
+    let feed = |scene: &mut UiScene, position, pressed, down, up| {
+        scene.update(
+            size,
+            UiInput {
+                pointer: Some(PointerState {
+                    position,
+                    pressed,
+                    released: up,
+                }),
+                pointer_pressed: down,
+                ..Default::default()
+            },
+        )
+    };
+    let delivered = |frame: &UiFrame, target, kind| {
+        frame.ui_events.iter().any(|record|
+        record.phase == UiEventPhase::Target && record.widget == target &&
+        matches!(record.event.kind, UiEventKind::Pointer(pointer) if pointer.kind == kind))
+    };
+    assert!(delivered(
+        &feed(&mut scene, start, true, true, false),
+        owner,
+        PointerEventKind::Down
+    ));
+    let crossing = feed(&mut scene, inside, true, false, false);
+    assert!(delivered(&crossing, entered_id, PointerEventKind::Enter));
+    assert!(delivered(&crossing, owner, PointerEventKind::Move));
+
+    let next = inside + Vec2::new(2., 0.);
+    let moving = feed(&mut scene, next, true, false, false);
+    assert!(
+        delivered(&moving, owner, PointerEventKind::Move),
+        "a descendant's Enter request changed ownership of the next Move"
+    );
+    assert!(delivered(
+        &feed(&mut scene, next, false, false, true),
+        owner,
+        PointerEventKind::Up
+    ));
+    assert!(scene.pointer_capture.is_none());
+    assert!(delivered(
+        &feed(&mut scene, inside, false, false, false),
+        entered_id,
+        PointerEventKind::Move
+    ));
+}
+
+#[test]
+fn pointer_enter_release_does_not_end_another_widgets_drag() {
+    assert_enter_request_preserves_capture(BoundaryRequest::ReleaseOnEnter);
+}
+
+#[test]
+fn pointer_enter_capture_does_not_take_another_widgets_drag() {
+    assert_enter_request_preserves_capture(BoundaryRequest::CaptureOnEnter);
+}
+
+#[test]
+fn pointer_leave_release_by_capture_owner_still_ends_its_drag() {
+    let mut root = VBox::new();
+    let owner = root.push(EventOutputProbe {
+        leaf: TestLeaf::new(),
+        boundary_request: Some(BoundaryRequest::ReleaseOnLeave),
+        pointer_events: Default::default(),
+        layout_count: Default::default(),
+    });
+    let next = root.push(TestLeaf::new());
+    let mut scene = UiScene::new(root);
+    let size = Vec2::new(180., 180.);
+    scene.update(size, UiInput::default());
+    let center = |id| {
+        let bounds = scene.widget(id).unwrap().bounds();
+        (bounds.min + bounds.max) * 0.5
+    };
+    let start = center(owner);
+    let inside = center(next);
+    let pointer = |position, down, up: bool| UiInput {
+        pointer: Some(PointerState {
+            position,
+            pressed: !up,
+            released: up,
+        }),
+        pointer_pressed: down,
+        ..Default::default()
+    };
+    scene.update(size, pointer(start, true, false));
+    assert_eq!(
+        scene.pointer_capture.as_ref().and_then(|path| path.last()),
+        Some(&owner)
+    );
+    scene.update(size, pointer(inside, false, false));
+    assert!(
+        scene.pointer_capture.is_none(),
+        "the owner released capture on Leave"
+    );
+    let up = scene.update(size, pointer(inside, false, true));
+    assert!(up.ui_events.iter().any(|record| record.phase == UiEventPhase::Target && record.widget == next
+        && matches!(record.event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Up)));
+}
+
 #[test]
 fn routed_event_outputs_drive_scene_services_and_pointer_capture() {
     let pointer_events = Rc::new(RefCell::new(Vec::new()));
     let layout_count = Rc::new(Cell::new(0));
     let probe = EventOutputProbe {
+        boundary_request: None,
         leaf: TestLeaf::new(),
         pointer_events: pointer_events.clone(),
         layout_count: layout_count.clone(),
@@ -1518,6 +1659,7 @@ fn routed_event_outputs_drive_scene_services_and_pointer_capture() {
 fn missing_pointer_cancels_capture_before_clearing_the_path() {
     let pointer_events = Rc::new(RefCell::new(Vec::new()));
     let probe = EventOutputProbe {
+        boundary_request: None,
         leaf: TestLeaf::new(),
         pointer_events: pointer_events.clone(),
         layout_count: Rc::new(Cell::new(0)),
@@ -1550,6 +1692,7 @@ fn missing_pointer_cancels_capture_before_clearing_the_path() {
 fn secondary_capture_survives_other_button_release_and_escape_clears_it() {
     let events = Rc::new(RefCell::new(Vec::new()));
     let probe = EventOutputProbe {
+        boundary_request: None,
         leaf: TestLeaf::new(),
         pointer_events: events.clone(),
         layout_count: Rc::new(Cell::new(0)),

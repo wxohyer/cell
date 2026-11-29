@@ -187,6 +187,8 @@ struct SideBarViewSplitterDrag {
     pointer_start: f32,
     leading_start: f32,
     trailing_start: f32,
+    leading_weight: f32,
+    trailing_weight: f32,
 }
 
 impl SideBarViewStack {
@@ -361,18 +363,6 @@ impl SideBarViewStack {
                 && rect_contains(layout.splitter_hit, position))
             .then_some(index)
         })
-    }
-
-    fn sync_weights_from_layout(&mut self) {
-        for (view, layout) in self.views.iter_mut().zip(&self.layouts) {
-            if view.expanded {
-                view.weight = match self.axis {
-                    SideBarViewAxis::Vertical => layout.content.height(),
-                    SideBarViewAxis::Horizontal => layout.content.width(),
-                }
-                .max(0.01);
-            }
-        }
     }
 
     fn splitter_cursor(&self) -> CursorIcon {
@@ -708,10 +698,14 @@ impl Widget for SideBarViewStack {
         if pointer.button != PointerButton::Primary || self.views.len() <= 1 {
             return;
         }
-        let header = self
-            .view_header_at(pointer.position)
-            .map(|(index, _)| index);
-        let splitter = self.splitter_at(pointer.position);
+        let (header, splitter) = match pointer.kind {
+            PointerEventKind::Leave | PointerEventKind::Cancel => (None, None),
+            _ => (
+                self.view_header_at(pointer.position)
+                    .map(|(index, _)| index),
+                self.splitter_at(pointer.position),
+            ),
+        };
         if ctx.phase() == UiEventPhase::Bubble
             && self.dragging_splitter.is_none()
             && self.pressed_header.is_none()
@@ -729,16 +723,57 @@ impl Widget for SideBarViewStack {
         }
         self.hovered_header = header;
         self.hovered_splitter = splitter;
+        if let Some(drag) = self.dragging_splitter
+            && matches!(pointer.kind, PointerEventKind::Move | PointerEventKind::Up)
+        {
+            let total = drag.leading_start + drag.trailing_start;
+            let delta = self.pointer_position(pointer.position) - drag.pointer_start;
+            let weight_sum = drag.leading_weight + drag.trailing_weight;
+            let (leading_weight, trailing_weight) = if delta == 0.0 || total == 0.0 {
+                (drag.leading_weight, drag.trailing_weight)
+            } else {
+                let min = self.min_body_extent.min(total * 0.45);
+                let leading = (drag.leading_start + delta).clamp(min, total - min);
+                let weight = (weight_sum * leading / total).clamp(0.01, weight_sum - 0.01);
+                (weight, weight_sum - weight)
+            };
+            let leading = total * leading_weight / weight_sum;
+            let layout = self.layouts[drag.index];
+            let displacement = leading - self.content_extent(layout);
+            let offset = match self.axis {
+                SideBarViewAxis::Vertical => Vec2::new(0.0, displacement),
+                SideBarViewAxis::Horizontal => Vec2::new(displacement, 0.0),
+            };
+            if rect_contains(layout.splitter_hit, pointer.position - offset) {
+                self.hovered_splitter = Some(drag.index);
+            } else if self.hovered_splitter == Some(drag.index) {
+                self.hovered_splitter = None;
+            }
+            if self.views[drag.index].weight != leading_weight
+                || self.views[drag.index + 1].weight != trailing_weight
+            {
+                self.views[drag.index].weight = leading_weight;
+                self.views[drag.index + 1].weight = trailing_weight;
+                self.layout_dirty = true;
+                self.dirty = true;
+                ctx.request_layout();
+                ctx.emit_action_value(
+                    UiActionKind::Resized,
+                    UiActionValue::Number((leading / total.max(1.0)) as f64),
+                );
+            }
+        }
         match pointer.kind {
             PointerEventKind::Down => {
                 if let Some(index) = splitter {
-                    self.sync_weights_from_layout();
                     let cursor = self.splitter_cursor();
                     self.dragging_splitter = Some(SideBarViewSplitterDrag {
                         index,
                         pointer_start: self.pointer_position(pointer.position),
                         leading_start: self.content_extent(self.layouts[index]),
                         trailing_start: self.content_extent(self.layouts[index + 1]),
+                        leading_weight: self.views[index].weight,
+                        trailing_weight: self.views[index + 1].weight,
                     });
                     ctx.capture_pointer();
                     ctx.set_cursor_icon(cursor);
@@ -749,30 +784,16 @@ impl Widget for SideBarViewStack {
                 }
             }
             PointerEventKind::Move => {
-                if let Some(drag) = self.dragging_splitter {
-                    let total = drag.leading_start + drag.trailing_start;
-                    let min = self.min_body_extent.min(total * 0.45);
-                    let leading = (drag.leading_start + self.pointer_position(pointer.position)
-                        - drag.pointer_start)
-                        .clamp(min, (total - min).max(min));
-                    let trailing = (total - leading).max(min);
-                    self.views[drag.index].weight = leading.max(0.01);
-                    self.views[drag.index + 1].weight = trailing.max(0.01);
-                    self.layout_dirty = true;
-                    self.dirty = true;
-                    ctx.request_layout();
-                    ctx.emit_action_value(
-                        UiActionKind::Resized,
-                        UiActionValue::Number((leading / total.max(1.0)) as f64),
-                    );
-                    ctx.set_cursor_icon(self.splitter_cursor());
-                } else if splitter.is_some() {
+                if self.dragging_splitter.is_some() || splitter.is_some() {
                     ctx.set_cursor_icon(self.splitter_cursor());
                     ctx.request_paint();
                 }
             }
             PointerEventKind::Up => {
                 if self.dragging_splitter.take().is_some() {
+                    if self.hovered_splitter.is_some() {
+                        ctx.set_cursor_icon(self.splitter_cursor());
+                    }
                     ctx.release_pointer();
                     ctx.request_paint();
                 } else if let Some(pressed) = self.pressed_header.take() {
@@ -2137,7 +2158,7 @@ mod tests {
     }
 
     #[test]
-    fn merged_view_splitter_resizes_adjacent_expanded_bodies() {
+    fn merged_view_splitter_applies_release_position_without_a_move() {
         let mut host = SideBarHost::new();
         host.add_page("explorer", "EXPLORER", Box::new(Label::new("files")));
         host.add_page("outline", "OUTLINE", Box::new(Label::new("symbols")));
@@ -2177,17 +2198,6 @@ mod tests {
             UiInput {
                 pointer: Some(PointerState {
                     position: target,
-                    pressed: true,
-                    released: false,
-                }),
-                ..UiInput::default()
-            },
-        );
-        scene.update(
-            size,
-            UiInput {
-                pointer: Some(PointerState {
-                    position: target,
                     pressed: false,
                     released: true,
                 }),
@@ -2210,6 +2220,69 @@ mod tests {
             .unwrap();
         assert!(after_upper > before_upper);
         assert!(after_lower < before_lower);
+    }
+
+    #[test]
+    fn sidebar_splitter_stationary_release_and_return_preserve_all_three_weights() {
+        let views = [("first", 0.2), ("second", 2.0), ("third", 3.0)].map(|(key, weight)| {
+            SideBarView::new(key, key, Box::new(Label::new(key))).with_weight(weight)
+        });
+        let mut scene = UiScene::new(SideBarViewStack::new(
+            Vec::from(views),
+            SideBarViewAxis::Vertical,
+        ));
+        let size = Vec2::new(260., 420.);
+        scene.update(size, UiInput::default());
+        let stack = |scene: &UiScene| {
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<SideBarViewStack>()
+                .unwrap()
+                .views
+                .iter()
+                .map(|view| view.weight)
+                .collect::<Vec<_>>()
+        };
+        let start = {
+            let stack = scene
+                .root()
+                .as_any()
+                .downcast_ref::<SideBarViewStack>()
+                .unwrap();
+            let hit = stack.layouts[0].splitter_hit;
+            (hit.min + hit.max) * 0.5
+        };
+        let pointer = |position, down, pressed, released| UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed,
+                released,
+            }),
+            pointer_pressed: down,
+            ..Default::default()
+        };
+        let original = stack(&scene);
+        scene.update(size, pointer(start, true, true, false));
+        let click = scene.update(size, pointer(start, false, false, true));
+        assert_eq!(stack(&scene), original);
+        assert!(
+            !click
+                .actions
+                .iter()
+                .any(|action| action.kind == UiActionKind::Resized)
+        );
+        scene.update(size, pointer(start, true, true, false));
+        scene.update(
+            size,
+            pointer(start + Vec2::new(0., 44.), false, true, false),
+        );
+        let moved = stack(&scene);
+        assert!(moved[0] > original[0]);
+        assert_eq!(moved[2], original[2]);
+        let end = scene.update(size, pointer(start, false, false, true));
+        assert_eq!(stack(&scene), original);
+        assert_eq!(end.cursor_icon, Some(CursorIcon::NsResize));
     }
 
     #[test]

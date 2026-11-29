@@ -2,8 +2,7 @@ use super::*;
 
 impl Workbench {
     pub(super) fn clear_competing_drag_interactions(&mut self) {
-        self.hovered_splitter = None;
-        self.dragging_splitter = None;
+        self.cancel_splitter();
         self.title_bar.update_controls(&EventState::default());
         self.dirty = true;
         self.layout_dirty = true;

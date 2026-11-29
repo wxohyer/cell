@@ -844,16 +844,21 @@ impl Hierarchy {
     }
     fn cancel(&mut self) {
         self.suppress_pointer |= self.pressed;
-        self.drag = None;
+        // TreeView owns the press before the drag crosses its activation threshold.
+        self.release_pending |= self.drag.take().is_some_and(|drag| drag.active);
         self.target = None;
         self.context_key = None;
         self.context_keys.clear();
         self.context_menu_context = None;
         self.context_menu.set_visible(false);
         self.cancel_rename();
-        self.release_pending = true;
         self.tree_mut().cancel_pointer_interaction();
         self.dirty = true;
+    }
+    fn release_cancelled_drag(&mut self, ctx: &mut EventContext<'_>) {
+        if std::mem::take(&mut self.release_pending) {
+            ctx.release_pointer();
+        }
     }
     fn cancel_requested(&self, event: &UiEvent) -> bool {
         if self.shared.borrow().cancel_requested {
@@ -1116,15 +1121,25 @@ impl Hierarchy {
 
     fn pointer(&mut self, ctx: &mut EventContext<'_>, pointer: editor_input::PointerIntent) {
         let point = pointer.position;
+        use editor_input::PointerPhase;
+        if pointer.button != eui::PointerButton::Primary
+            || matches!(pointer.phase, PointerPhase::Enter | PointerPhase::Leave)
+        {
+            return;
+        }
+        if pointer.phase == PointerPhase::Begin {
+            // A previous release may have been delivered outside this hierarchy.
+            self.suppress_pointer = false;
+            self.release_pending = false;
+        } else if ctx.target() == self.id {
+            self.release_cancelled_drag(ctx);
+        }
         if self.suppress_pointer {
-            if matches!(
-                pointer.phase,
-                editor_input::PointerPhase::End | editor_input::PointerPhase::Cancel
-            ) {
+            if matches!(pointer.phase, PointerPhase::End | PointerPhase::Cancel) || !pointer.pressed
+            {
                 self.suppress_pointer = false;
                 self.pressed = false;
             }
-            ctx.release_pointer();
             ctx.stop_propagation();
             return;
         }
@@ -1177,7 +1192,7 @@ impl Hierarchy {
                 };
                 if self.context != Some(drag.context) {
                     self.cancel();
-                    ctx.release_pointer();
+                    self.release_cancelled_drag(ctx);
                     return;
                 }
                 if !drag.active && (point - drag.start).length_squared() > 16. {
@@ -1200,9 +1215,6 @@ impl Hierarchy {
             }
             editor_input::PointerPhase::End => {
                 let Some(drag) = self.drag.take() else {
-                    if self.release_pending {
-                        ctx.release_pointer();
-                    }
                     return;
                 };
                 if drag.active {
@@ -1258,7 +1270,7 @@ impl Hierarchy {
             }
             editor_input::PointerPhase::Cancel => {
                 self.cancel();
-                ctx.release_pointer();
+                self.release_cancelled_drag(ctx);
             }
             _ => {}
         }
@@ -1405,17 +1417,13 @@ impl Widget for Hierarchy {
             return;
         }
         self.event_context = self.context;
-        if self.release_pending {
-            ctx.release_pointer();
-            self.release_pending = false;
-        }
         if let Some(pointer) = editor_input::pointer(event) {
             self.pointer(ctx, pointer);
         } else if (editor_input::is_key_event(event) && self.cancel_requested(event))
             || (editor_input::is_focus_out(event) && self.drag.as_ref().is_some_and(|d| d.active))
         {
             self.cancel();
-            ctx.release_pointer();
+            self.release_cancelled_drag(ctx);
         }
     }
 }
@@ -2361,6 +2369,78 @@ mod tests {
         assert!(!node_by_key(w.tree().roots(), "a").unwrap().expanded);
         assert_eq!(w.tree().state().selected_key.as_deref(), Some("b"));
     }
+    #[test]
+    fn only_an_active_hierarchy_drag_releases_capture_after_relayout() {
+        let (views, mut scene, _) = fixture(HierarchyKind::Scene);
+        let start = point(&scene, "b", 0.5);
+        let target = point(&scene, "a", 0.5);
+        let id = scene.root().id();
+        let resize = |scene: &mut eui::UiScene| {
+            scene.with_widget_mut_preserving_structure(id, |widget| {
+                let view = widget.as_any_mut().downcast_mut::<Hierarchy>().unwrap();
+                let mut bounds = view.bounds;
+                bounds.max.x -= 1.;
+                view.arrange_in_slot(bounds);
+            });
+        };
+        let pending = |scene: &eui::UiScene| {
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<Hierarchy>()
+                .unwrap()
+                .release_pending
+        };
+        resize(&mut scene);
+        assert!(!pending(&scene));
+        pointer(&views, &mut scene, start, true, false);
+        resize(&mut scene);
+        // Before passing the threshold, TreeView still owns the press.
+        assert!(!pending(&scene));
+        pointer(&views, &mut scene, start, false, true);
+        pointer(&views, &mut scene, start, true, false);
+        pointer(&views, &mut scene, target, false, false);
+        assert!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<Hierarchy>()
+                .unwrap()
+                .drag
+                .as_ref()
+                .is_some_and(|drag| drag.active)
+        );
+        resize(&mut scene);
+        assert!(pending(&scene));
+        scene.with_widget_mut_preserving_structure(id, |widget| {
+            let view = widget.as_any_mut().downcast_mut::<Hierarchy>().unwrap();
+            let tree = view.tree().id();
+            let path = [id, tree];
+            let event = UiEvent {
+                target: tree,
+                kind: eui::UiEventKind::Pointer(eui::PointerEvent {
+                    kind: eui::PointerEventKind::Enter,
+                    button: eui::PointerButton::Primary,
+                    position: target,
+                    pressed: true,
+                    modifiers: Default::default(),
+                }),
+            };
+            let mut ctx = EventContext::new(UiEventPhase::Capture, tree, id, &path);
+            view.handle_event(&mut ctx, &event);
+            assert!(!ctx.is_propagation_stopped());
+        });
+        assert!(pending(&scene));
+        pointer(&views, &mut scene, target, false, true);
+        assert!(!pending(&scene));
+        assert!(
+            views
+                .take_actions()
+                .iter()
+                .all(|action| !matches!(action, HierarchyAction::TreeDrop { .. }))
+        );
+    }
+
     #[test]
     fn tree_drag_emits_exact_placement_with_frozen_context() {
         for (fraction, expected) in [

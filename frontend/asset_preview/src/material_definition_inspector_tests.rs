@@ -1,5 +1,6 @@
 use super::*;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use editor_ui_shared::color_editor::srgb_to_linear;
 type Decision = MaterialDefinitionInspectorDecision;
 
 #[test]
@@ -12,7 +13,6 @@ fn advanced_extensions_share_one_draft_cancel_and_nine_key_apply_candidate() {
         ("ma-author-anisotropy-rotation", 0.123456789012345),
         ("ma-author-sheen-weight", 0.6),
         ("ma-author-sheen-roughness", 0.234567890123456),
-        ("ma-author-sheen-tint-r", 0.25),
         ("ma-author-subsurface-weight", 0.7),
         ("ma-author-subsurface-radius-r", 0.345678901234567),
         ("ma-author-subsurface-scale", 0.456789012345678),
@@ -23,6 +23,7 @@ fn advanced_extensions_share_one_draft_cancel_and_nine_key_apply_candidate() {
         assert_eq!(f.author, author);
         assert!(f.view.submitted.is_none());
     }
+    f.change_color("ma-author-sheen-tint", [128, 255, 255, 255]);
     let combined = f.view.definition_preview_candidate().unwrap().definition;
     assert_eq!(combined.extensions.anisotropy.strength, 0.5);
     assert_eq!(combined.extensions.sheen.weight, 0.6);
@@ -39,6 +40,7 @@ fn advanced_extensions_share_one_draft_cancel_and_nine_key_apply_candidate() {
     for (key, value) in edits {
         f.change(key, value);
     }
+    f.change_color("ma-author-sheen-tint", [128, 255, 255, 255]);
     for key in [
         "ma-author-anisotropy-strength",
         "ma-author-sheen-weight",
@@ -85,6 +87,7 @@ impl Fixture {
             "sheen",
             "transmission",
             "subsurface",
+            "hdr",
             "textures",
         ] {
             fixture.group(group, true);
@@ -257,6 +260,21 @@ impl Fixture {
             Some(Decision::Updated)
         );
     }
+    fn change_color(&mut self, key: &str, rgba: [u8; 4]) {
+        assert_eq!(
+            self.action(key, UiActionKind::EditStarted, UiActionValue::None),
+            Some(Decision::Updated)
+        );
+        assert_eq!(
+            self.action(
+                key,
+                UiActionKind::EditConfirmed,
+                UiActionValue::Color { rgba, source: None }
+            ),
+            Some(Decision::Updated)
+        );
+    }
+
     fn select(&mut self, key: &str, value: &str) {
         assert_eq!(
             self.action(
@@ -1031,14 +1049,9 @@ fn solid_profile_and_volume_drafts_cancel_and_emit_one_complete_command() {
         accepted
     );
     f.select("ma-author-transmission-profile", "solid");
-    for (key, value) in [
-        ("ma-author-volume-r", 0.125),
-        ("ma-author-volume-g", 0.5),
-        ("ma-author-volume-b", 0.75),
-        ("ma-author-volume-distance", 0.123456789012345),
-    ] {
-        f.change(key, value);
-    }
+    let volume_color = [99, 188, 224];
+    f.change_color("ma-author-volume-color", [99, 188, 224, 255]);
+    f.change("ma-author-volume-distance", 0.123456789012345);
     transmission_value(&mut f, 1.);
     let request = transmission_apply(&mut f);
     assert_eq!(
@@ -1048,7 +1061,7 @@ fn solid_profile_and_volume_drafts_cancel_and_emit_one_complete_command() {
     assert_eq!(
         request.definition.extensions.volume,
         PbrVolume {
-            attenuation_color: [0.125, 0.5, 0.75],
+            attenuation_color: volume_color.map(srgb_to_linear),
             attenuation_distance: 0.123456789012345
         }
     );
@@ -1387,19 +1400,18 @@ fn sheen_live_draft_updates_cancel_and_apply_preserve_full_author_candidate() {
     for (key, value) in [
         ("ma-author-sheen-weight", 0.6),
         ("ma-author-sheen-roughness", 0.123456789012345),
-        ("ma-author-sheen-tint-r", 0.2),
-        ("ma-author-sheen-tint-g", 0.4),
-        ("ma-author-sheen-tint-b", 0.8),
     ] {
         f.change(key, value);
     }
+    let tint = [124, 170, 231];
+    f.change_color("ma-author-sheen-tint", [124, 170, 231, 255]);
     let request = transmission_apply(&mut f);
     assert_eq!(
         request.definition.extensions.sheen,
         cell_3d::asset::PbrSheen {
             weight: 0.6,
             roughness: 0.123456789012345,
-            tint: [0.2, 0.4, 0.8]
+            tint: tint.map(srgb_to_linear)
         }
     );
     assert_eq!(request.definition.textures, accepted.textures);
@@ -1673,7 +1685,7 @@ fn read_error_before_author_frame_retires_old_controls_without_author_baseline()
 fn material_projection_reads_only_the_edited_row_and_skips_collapsed_draft_fields() {
     let mut fixture = Fixture::new_collapsed();
     let roughness = fixture.view.control_id("ma-author-roughness").unwrap();
-    assert_eq!(fixture.view.work().reads, 14);
+    assert_eq!(fixture.view.work().reads, 9);
     assert!(fixture.view.control_id("ma-author-ior").is_none());
     assert!(
         fixture
@@ -1703,8 +1715,8 @@ fn material_projection_reads_only_the_edited_row_and_skips_collapsed_draft_field
     let before = fixture.view.work();
     fixture.group("reflection", true);
     let after = fixture.view.work();
-    assert_eq!(after.reads - before.reads, 5);
-    assert_eq!(after.mounted - before.mounted, 5);
+    assert_eq!(after.reads - before.reads, 3);
+    assert_eq!(after.mounted - before.mounted, 3);
     assert_eq!(after.reconciled_groups - before.reconciled_groups, 1);
     let retired = fixture.view.control_id("ma-author-ior").unwrap();
     fixture.change("ma-author-ior", 1.8);
@@ -1713,7 +1725,7 @@ fn material_projection_reads_only_the_edited_row_and_skips_collapsed_draft_field
     let after = fixture.view.work();
     assert_eq!(after.reads, before.reads);
     assert_eq!(after.writes, before.writes);
-    assert_eq!(after.unmounted - before.unmounted, 5);
+    assert_eq!(after.unmounted - before.unmounted, 3);
     assert_eq!(
         fixture.view.control_id("ma-author-roughness"),
         Some(roughness)
@@ -1916,4 +1928,235 @@ fn hiding_the_panel_retires_the_active_edit_and_keeps_the_completed_draft() {
     assert_eq!(candidate.parameters.roughness, 0.6);
     assert_ne!(fixture.view.control_id("ma-author-roughness"), Some(old));
     assert_eq!(fixture.apply().definition.base, candidate.parameters);
+}
+
+#[test]
+fn material_color_rows_use_native_rgb_and_one_preset_row() {
+    let fixture = Fixture::new();
+    for (name, show_alpha) in [
+        ("ma-author-base-color", true),
+        ("ma-author-emissive-color", false),
+        ("ma-author-specular-color", false),
+        ("ma-author-clearcoat-tint", false),
+        ("ma-author-sheen-tint", false),
+        ("ma-author-volume-color", false),
+    ] {
+        let id = fixture.view.control_id(name).unwrap();
+        fixture
+            .ui
+            .runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                let picker = widget.as_any().downcast_ref::<eui::ColorPicker>().unwrap();
+                assert_eq!(picker.format(), eui::ColorFormat::Rgb);
+                assert_eq!(picker.show_alpha(), show_alpha);
+                assert!(!picker.allow_clear());
+                assert_eq!(picker.preset_groups().len(), 1);
+                let presets = &picker.preset_groups()[0];
+                assert_eq!(presets.label, "常用颜色");
+                assert!(presets.default_open);
+                assert_eq!(presets.colors.len(), picker.style().preset_columns);
+            })
+            .unwrap();
+    }
+    let id = fixture
+        .view
+        .control_id("ma-author-subsurface-radius-r")
+        .unwrap();
+    fixture
+        .ui
+        .runtime()
+        .scene()
+        .with_widget(id, |widget| {
+            assert!(widget.as_any().is::<eui::InputNumber>());
+        })
+        .unwrap();
+}
+
+#[test]
+fn material_color_native_preset_preserves_nonopaque_base_alpha_on_confirm() {
+    let mut fixture = Fixture::new_collapsed();
+    let size = math::Vec2::new(640., 700.);
+    let picker = fixture.view.control_id("ma-author-base-color").unwrap();
+    let exact = fixture.view.accepted.as_ref().unwrap().base.base_color;
+    let original = fixture.author.clone();
+
+    fn click(fixture: &mut Fixture, size: math::Vec2, point: math::Vec2) -> Vec<UiAction> {
+        let mut received = Vec::new();
+        for (pressed, released) in [(true, false), (false, true)] {
+            let frame = fixture.ui.runtime_mut().scene_mut().update(
+                size,
+                eui::UiInput {
+                    window_focused: Some(true),
+                    pointer: Some(eui::PointerState {
+                        position: point,
+                        pressed,
+                        released,
+                    }),
+                    pointer_pressed: pressed,
+                    ..Default::default()
+                },
+            );
+            for action in frame.actions {
+                fixture.view.action(&mut fixture.ui, &action);
+                received.push(action);
+            }
+        }
+        received
+    }
+
+    fixture
+        .ui
+        .runtime_mut()
+        .scene_mut()
+        .update(size, eui::UiInput::default());
+    let trigger = fixture
+        .ui
+        .runtime()
+        .scene()
+        .with_widget(picker, |widget| {
+            let rect = widget.widget_state().bounds;
+            (rect.min + rect.max) * 0.5
+        })
+        .unwrap();
+    assert!(
+        click(&mut fixture, size, trigger)
+            .iter()
+            .any(|action| { action.source == picker && action.kind == UiActionKind::Opened })
+    );
+    assert!(
+        fixture.view.draft.is_none(),
+        "opening must preserve exact author bytes"
+    );
+    let preset = fixture
+        .ui
+        .runtime()
+        .scene()
+        .with_widget(picker, |widget| {
+            let picker = widget.as_any().downcast_ref::<eui::ColorPicker>().unwrap();
+            let popup = picker.popup_bounds().expect("native color popup");
+            let style = picker.style();
+            math::Vec2::new(
+                popup.min.x + style.popup_padding.x + style.preset_size * 0.5,
+                // Grouped presets are laid out one section gap beyond the value row.
+                popup.max.y - style.popup_padding.y - style.preset_gap - style.preset_size * 0.5
+                    + style.section_gap,
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        fixture.ui.runtime().scene().hit_test_widget(preset),
+        Some(picker)
+    );
+    for _ in 0..2 {
+        let actions = click(&mut fixture, size, preset);
+        assert!(
+            actions.iter().any(|action| {
+                action.source == picker
+                    && action.kind == UiActionKind::ValueChanged
+                    && matches!(
+                        action.value,
+                        UiActionValue::Color {
+                            source: Some(UiColorSource::Preset(0)),
+                            ..
+                        }
+                    )
+            }),
+            "preset click actions at {preset:?}: {actions:?}"
+        );
+        assert!(actions.iter().any(|action| {
+            action.source == picker
+                && action.kind == UiActionKind::EditConfirmed
+                && matches!(action.value, UiActionValue::Color { source: None, .. })
+        }));
+        let draft = fixture.view.definition_preview_candidate().unwrap();
+        assert_eq!(draft.definition.base.base_color, [1., 1., 1., exact[3]]);
+        assert!(fixture.view.segment.is_none());
+        assert_eq!(fixture.author, original);
+    }
+    let request = fixture.apply();
+    assert_eq!(request.definition.base.base_color, [1., 1., 1., exact[3]]);
+    assert_eq!(fixture.author, original);
+}
+
+#[test]
+fn material_color_preserves_untouched_linear_channels_and_hdr_drag_scale() {
+    let mut fixture = Fixture::new_collapsed();
+    let accepted = fixture.view.accepted.as_ref().unwrap().clone();
+    let base = "ma-author-base-color";
+    let exact_swatch = form::ColorField::Base.swatch(&accepted).to_rgba();
+    fixture.change_color(base, exact_swatch);
+    assert!(fixture.view.draft.is_none());
+
+    let mut alpha = exact_swatch;
+    alpha[3] = 128;
+    let sample = UiActionValue::Color {
+        rgba: alpha,
+        source: Some(UiColorSource::Alpha),
+    };
+    fixture.action(base, UiActionKind::EditStarted, UiActionValue::None);
+    assert_eq!(
+        fixture.action(base, UiActionKind::ValueChanged, sample),
+        Some(Decision::Updated)
+    );
+    assert_eq!(
+        fixture.action(
+            base,
+            UiActionKind::EditConfirmed,
+            UiActionValue::Color {
+                rgba: alpha,
+                source: None
+            }
+        ),
+        Some(Decision::Updated)
+    );
+    let mut expected = accepted.base.base_color;
+    expected[3] = f64::from(alpha[3]) / 255.;
+    assert_eq!(
+        fixture.view.draft.as_ref().unwrap().base.base_color,
+        expected
+    );
+    assert!(fixture.view.cancel_draft(&mut fixture.ui));
+
+    let emissive = "ma-author-emissive-color";
+    assert!(fixture.view.control_id("ma-author-emissive-r").is_none());
+    fixture.action(emissive, UiActionKind::EditStarted, UiActionValue::None);
+    for rgb in [
+        [200, 80, 120],
+        [180, 60, 110],
+        [200, 80, 120],
+        [200, 80, 120],
+    ] {
+        let before = fixture.view.work();
+        let [r, g, b] = rgb;
+        assert_eq!(
+            fixture.action(
+                emissive,
+                UiActionKind::ValueChanged,
+                UiActionValue::Color {
+                    rgba: [r, g, b, 255],
+                    source: Some(UiColorSource::Palette)
+                },
+            ),
+            Some(Decision::Updated)
+        );
+        assert_eq!(fixture.view.work().reads - before.reads, 1);
+        assert_eq!(
+            fixture.view.draft.as_ref().unwrap().base.emissive,
+            rgb.map(|value| 4. * srgb_to_linear(value))
+        );
+    }
+    fixture.group("base", false);
+    assert!(fixture.view.segment.is_none());
+    assert!(
+        fixture.view.draft.is_none(),
+        "collapsing a color returns a pristine author candidate"
+    );
+    fixture.group("base", true);
+    fixture.group("hdr", true);
+    fixture.change("ma-author-emissive-r", 12.123456789012345);
+    assert_eq!(
+        fixture.apply().definition.base.emissive,
+        [12.123456789012345, 0., 1.]
+    );
 }

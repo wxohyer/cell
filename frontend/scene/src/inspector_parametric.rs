@@ -1,5 +1,6 @@
 //! 参数化组件展示与纯候选编辑；作者修改仍通过 Project Command。
 use cell_3d::{document::SceneComponentKind, parametric::*};
+use editor_ui_shared::color_editor::{linear_to_srgb, srgb_to_linear};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, WidgetId, WidgetVisibility,
@@ -633,23 +634,6 @@ fn sync_select(
             select.set_enabled(enabled);
             select.set_value(value);
         });
-}
-fn srgb_to_linear(v: u8) -> f64 {
-    let v = f64::from(v) / 255.;
-    if v <= 0.04045 {
-        v / 12.92
-    } else {
-        ((v + 0.055) / 1.055).powf(2.4)
-    }
-}
-fn linear_to_srgb(v: f64) -> u8 {
-    let v = v.clamp(0., 1.);
-    ((if v <= 0.0031308 {
-        12.92 * v
-    } else {
-        1.055 * v.powf(1. / 2.4) - 0.055
-    }) * 255.)
-        .round() as u8
 }
 pub fn is_parametric(kind: &SceneComponentKind) -> bool {
     ParametricMesh::from_component(kind).is_some()

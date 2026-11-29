@@ -4,6 +4,7 @@ use crate::material_overlay::MaterialPreviewLease;
 use cell_3d::asset::*;
 use cell_project::{ProjectEditCursor, ProjectSessionErrorCode};
 use editor_ui_shared::inspector::InspectorChange;
+use eui::widgets::action::UiColorSource;
 use scene_editor::{
     AuthorMaterialResourceSnapshot, AuthorMaterialSourceKey, MaterialDefinitionEdit,
 };
@@ -196,6 +197,12 @@ fn subject(baseline: &MaterialDefinitionBaseline) -> rows::Subject {
     )
 }
 
+struct EditSegment {
+    field: String,
+    prior: MaterialDefinitionEdit,
+    color_source: Option<UiColorSource>,
+}
+
 /// 完整材质属性面板，保留稳定控件和本地 Draft，交由 Host 执行正式命令。
 pub struct MaterialDefinitionInspector {
     status: WidgetId,
@@ -211,7 +218,7 @@ pub struct MaterialDefinitionInspector {
     draft_source_key: Option<AuthorMaterialSourceKey>,
     draft: Option<MaterialDefinitionEdit>,
     draft_fields: BTreeSet<String>,
-    segment: Option<(String, MaterialDefinitionEdit)>,
+    segment: Option<EditSegment>,
     submitted: Option<MaterialDefinitionApplyRequest>,
     unknown: bool,
     awaiting_author: bool,
@@ -438,7 +445,7 @@ impl MaterialDefinitionInspector {
     fn clear_draft_source(&mut self) {
         self.affected.append(&mut self.draft_fields);
         self.reset_inputs.append(&mut self.invalid_inputs);
-        if let Some((key, _)) = self.segment.take() {
+        if let Some(EditSegment { field: key, .. }) = self.segment.take() {
             if let Some(control) = self.rows.fields.get(&key) {
                 self.reset_inputs.insert(control.id);
             }
@@ -448,12 +455,29 @@ impl MaterialDefinitionInspector {
     }
 
     fn restore_segment(&mut self) {
-        if let Some((field, prior)) = self.segment.take() {
+        if let Some(EditSegment { field, prior, .. }) = self.segment.take() {
+            let color = self
+                .rows
+                .fields
+                .get(&field)
+                .is_some_and(|control| matches!(control.kind, rows::Kind::Color(_)));
             self.draft = Some(prior);
             self.affected.insert(field);
             self.generation = self.generation.wrapping_add(1);
             self.feedback = None;
             self.message = self.draft_message();
+            if color {
+                self.discard_unchanged_color_draft();
+            }
+        }
+    }
+
+    fn discard_unchanged_color_draft(&mut self) {
+        if self.draft.as_ref() == self.accepted.as_ref() {
+            self.draft = None;
+            self.draft_fields.clear();
+            self.draft_source_key = None;
+            self.message = "材质颜色未改变".into();
         }
     }
 
@@ -715,7 +739,7 @@ impl MaterialDefinitionInspector {
                     .unwrap_or(base),
                 textures: &self.textures,
                 enabled,
-                segment: self.segment.as_ref().map(|(field, _)| field.as_str()),
+                segment: self.segment.as_ref().map(|segment| segment.field.as_str()),
             };
             let fields = std::mem::take(&mut self.affected)
                 .into_iter()
@@ -725,11 +749,19 @@ impl MaterialDefinitionInspector {
                 if let Some(field) = self.rows.field_for_widget(id)
                     && scene
                         .with_widget_mut_preserving_structure(id, |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui::InputNumber>()
-                                .unwrap()
-                                .cancel_edit();
+                            if let Some(number) =
+                                widget.as_any_mut().downcast_mut::<eui::InputNumber>()
+                            {
+                                number.cancel_edit();
+                            } else {
+                                let picker = widget
+                                    .as_any_mut()
+                                    .downcast_mut::<eui::ColorPicker>()
+                                    .unwrap();
+                                picker.cancel_edit();
+                                picker.retire_edit_candidate();
+                                picker.set_open(false);
+                            }
                         })
                         .is_some()
                 {
@@ -810,7 +842,7 @@ impl MaterialDefinitionInspector {
             if self
                 .segment
                 .as_ref()
-                .is_some_and(|(key, _)| !self.rows.segment_visible(key))
+                .is_some_and(|segment| !self.rows.segment_visible(&segment.field))
             {
                 self.restore_segment();
             }
@@ -829,6 +861,24 @@ impl MaterialDefinitionInspector {
         let kind = self.rows.fields.get(&key).map(|control| control.kind);
         let numeric = kind == Some(rows::Kind::Number);
         let select = kind == Some(rows::Kind::Select);
+        let color = match kind {
+            Some(rows::Kind::Color(color)) => Some(color),
+            _ => None,
+        };
+        let continuous = numeric || color.is_some();
+        if color.is_some()
+            && !matches!(
+                action.kind,
+                UiActionKind::Opened
+                    | UiActionKind::Closed
+                    | UiActionKind::EditStarted
+                    | UiActionKind::ValueChanged
+                    | UiActionKind::EditConfirmed
+                    | UiActionKind::EditCancelled
+            )
+        {
+            return None;
+        }
         let selection = action.kind == UiActionKind::SelectionChanged
             && matches!(
                 &action.value,
@@ -850,7 +900,7 @@ impl MaterialDefinitionInspector {
             // tied to actual field permissions. Restore only the input that attempted a change.
             let restore = kind
                 .filter(|_| self.visible && self.writable)
-                .map(|_| (key.as_str(), numeric || select));
+                .map(|_| (key.as_str(), continuous || select));
             self.invalid_inputs.remove(&action.source);
             self.sync_widgets(ui, "blocked", restore)
                 .expect("material rows remain mounted");
@@ -858,6 +908,25 @@ impl MaterialDefinitionInspector {
         }
         if select && !selection {
             return None;
+        }
+        if color.is_some() {
+            match action.kind {
+                UiActionKind::Opened => return None,
+                UiActionKind::Closed => {
+                    if self
+                        .segment
+                        .as_ref()
+                        .is_some_and(|segment| segment.field == key)
+                    {
+                        self.restore_segment();
+                        self.sync_widgets(ui, &key, None)
+                            .expect("material rows remain mounted");
+                        return Some(Decision::Updated);
+                    }
+                    return None;
+                }
+                _ => {}
+            }
         }
         if numeric {
             let invalid = ui
@@ -886,7 +955,7 @@ impl MaterialDefinitionInspector {
             Decision::Cancelled
         } else if key == rows::APPLY && action.kind == UiActionKind::Activated {
             if self.segment.is_some() || !self.invalid_inputs.is_empty() {
-                self.message = "请先完成或修正当前数值输入".into();
+                self.message = "请先完成或修正当前输入".into();
                 Decision::Rejected
             } else {
                 let request = MaterialDefinitionApplyRequest {
@@ -915,38 +984,39 @@ impl MaterialDefinitionInspector {
             }
         } else {
             let prior = self.draft.clone().unwrap_or(base);
-            if action.kind == UiActionKind::EditStarted && numeric {
-                if self.segment.is_some() || !form::number_enabled(&prior, &key) {
+            if action.kind == UiActionKind::EditStarted && continuous {
+                if self.segment.is_some() || (numeric && !form::number_enabled(&prior, &key)) {
                     Decision::Rejected
                 } else {
                     if self.draft.is_none() {
                         self.draft_source_key = self.source_key.clone();
                     }
                     self.draft = Some(prior.clone());
-                    self.segment = Some((key.clone(), prior));
+                    self.segment = Some(EditSegment {
+                        field: key.clone(),
+                        prior,
+                        color_source: None,
+                    });
                     Decision::Updated
                 }
-            } else if action.kind == UiActionKind::EditCancelled && numeric {
+            } else if action.kind == UiActionKind::EditCancelled && continuous {
                 if self
                     .segment
                     .as_ref()
-                    .is_some_and(|(field, _)| field == &key)
+                    .is_some_and(|segment| segment.field == key)
                 {
-                    let (_, prior) = self.segment.take().unwrap();
-                    self.draft = Some(prior);
-                    self.affected.insert(key.clone());
-                    self.generation = self.generation.wrapping_add(1);
+                    self.restore_segment();
                     Decision::Updated
                 } else {
                     Decision::Rejected
                 }
             } else {
-                if (!numeric && self.segment.is_some())
-                    || (numeric
+                if (!continuous && self.segment.is_some())
+                    || (continuous
                         && !self
                             .segment
                             .as_ref()
-                            .is_some_and(|(field, _)| field == &key))
+                            .is_some_and(|segment| segment.field == key))
                 {
                     Decision::Rejected
                 } else {
@@ -960,9 +1030,30 @@ impl MaterialDefinitionInspector {
                         })
                     };
                     let was_bound = texture_role.is_some() && binding(&candidate);
-                    match form::edit(&mut candidate, &key, action, &self.textures)
-                        .and_then(|_| form::validate(&candidate))
-                    {
+                    let edited = if let Some(color) = color {
+                        let segment = self.segment.as_mut().expect("active color field lease");
+                        match action.value {
+                            UiActionValue::Color { rgba, source }
+                                if matches!(
+                                    action.kind,
+                                    UiActionKind::ValueChanged | UiActionKind::EditConfirmed
+                                ) =>
+                            {
+                                segment.color_source = source.or(segment.color_source);
+                                color.edit_sample(
+                                    &mut candidate,
+                                    &segment.prior,
+                                    rgba,
+                                    segment.color_source,
+                                );
+                                Ok(())
+                            }
+                            _ => Err(()),
+                        }
+                    } else {
+                        form::edit(&mut candidate, &key, action, &self.textures)
+                    };
+                    match edited.and_then(|_| form::validate(&candidate)) {
                         Ok(()) => {
                             if self.draft.is_none() {
                                 self.draft_source_key = self.source_key.clone();
@@ -979,9 +1070,14 @@ impl MaterialDefinitionInspector {
                             self.draft = Some(candidate);
                             if action.kind == UiActionKind::EditConfirmed {
                                 self.segment = None;
+                                if color.is_some() {
+                                    self.discard_unchanged_color_draft();
+                                }
                             }
                             self.generation = self.generation.wrapping_add(1);
-                            self.message = self.draft_message();
+                            if self.draft.is_some() {
+                                self.message = self.draft_message();
+                            }
                             Decision::Updated
                         }
                         Err(()) => {
@@ -996,7 +1092,7 @@ impl MaterialDefinitionInspector {
             self.feedback = Some(self.message.clone());
         }
         let restore = (decision == Decision::Rejected && kind.is_some() && !numeric)
-            .then_some((key.as_str(), false));
+            .then_some((key.as_str(), color.is_some()));
         self.sync_widgets(ui, &key, restore)
             .expect("material rows remain mounted");
         Some(decision)

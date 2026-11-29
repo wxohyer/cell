@@ -1,5 +1,7 @@
 //! 有界控件投影与类型化 Draft 编辑，不执行 Project 写入。
 use super::*;
+use editor_ui_shared::color_editor::{linear_to_srgb, srgb_to_linear};
+use eui::widgets::action::UiColorSource;
 use scene_editor::MaterialTextureBindingEdit;
 
 pub(super) const ROLES: [(TextureUsage, &str, &str); 7] = [
@@ -27,6 +29,119 @@ pub(super) const ROLES: [(TextureUsage, &str, &str); 7] = [
         "高光颜色 · sRGB / RGB",
     ),
 ];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ColorField {
+    Base,
+    Emissive,
+    Specular,
+    ClearcoatTint,
+    SheenTint,
+    VolumeAttenuation,
+}
+
+impl ColorField {
+    pub fn shows_alpha(self) -> bool {
+        self == Self::Base
+    }
+
+    pub fn exact_channels(self) -> &'static [&'static str] {
+        match self {
+            Self::Emissive => &[
+                "ma-author-emissive-r",
+                "ma-author-emissive-g",
+                "ma-author-emissive-b",
+            ],
+            Self::Specular => &[
+                "ma-author-specular-r",
+                "ma-author-specular-g",
+                "ma-author-specular-b",
+            ],
+            _ => &[],
+        }
+    }
+
+    fn rgba(self, edit: &MaterialDefinitionEdit) -> [f64; 4] {
+        let [r, g, b] = match self {
+            Self::Base => return edit.base.base_color,
+            Self::Emissive => edit.base.emissive,
+            Self::Specular => edit.extensions.specular_color,
+            Self::ClearcoatTint => edit.extensions.clearcoat.tint,
+            Self::SheenTint => edit.extensions.sheen.tint,
+            Self::VolumeAttenuation => edit.extensions.volume.attenuation_color,
+        };
+        [r, g, b, 1.]
+    }
+
+    fn set_rgba(self, edit: &mut MaterialDefinitionEdit, rgba: [f64; 4]) {
+        let [r, g, b, _] = rgba;
+        match self {
+            Self::Base => edit.base.base_color = rgba,
+            Self::Emissive => edit.base.emissive = [r, g, b],
+            Self::Specular => edit.extensions.specular_color = [r, g, b],
+            Self::ClearcoatTint => edit.extensions.clearcoat.tint = [r, g, b],
+            Self::SheenTint => edit.extensions.sheen.tint = [r, g, b],
+            Self::VolumeAttenuation => edit.extensions.volume.attenuation_color = [r, g, b],
+        }
+    }
+
+    fn display_scale(self, [r, g, b, _]: [f64; 4]) -> f64 {
+        if self.exact_channels().is_empty() {
+            1.
+        } else {
+            r.max(g).max(b).max(1.)
+        }
+    }
+
+    pub fn swatch(self, edit: &MaterialDefinitionEdit) -> math::Color32 {
+        let rgba = self.rgba(edit);
+        let [r, g, b, a] = Self::display_bytes(rgba, self.display_scale(rgba));
+        math::Color32::from_rgba_unmultiplied(r, g, b, a)
+    }
+
+    fn display_bytes([r, g, b, a]: [f64; 4], scale: f64) -> [u8; 4] {
+        let [r, g, b] = [r, g, b].map(|channel| linear_to_srgb(channel / scale));
+        [r, g, b, byte(a)]
+    }
+
+    /// Interpret every sample against one exact edit baseline. The byte swatch is a
+    /// view of the author's linear values; it never replaces untouched components.
+    pub fn edit_sample(
+        self,
+        candidate: &mut MaterialDefinitionEdit,
+        baseline: &MaterialDefinitionEdit,
+        rgba: [u8; 4],
+        source: Option<UiColorSource>,
+    ) {
+        let exact = self.rgba(baseline);
+        let scale = self.display_scale(exact);
+        let display = Self::display_bytes(exact, scale);
+        let mut next = exact;
+        for (index, (new, old)) in rgba.into_iter().zip(display).enumerate() {
+            if new == old {
+                continue;
+            }
+            let normalized = f64::from(new) / 255.;
+            if index < 3 {
+                if source != Some(UiColorSource::Alpha) {
+                    next[index] = srgb_to_linear(new) * scale;
+                }
+            } else if self.shows_alpha()
+                && !matches!(
+                    source,
+                    Some(UiColorSource::Palette | UiColorSource::Hue | UiColorSource::Preset(_))
+                )
+            {
+                next[3] = normalized;
+            }
+        }
+        self.set_rgba(candidate, next);
+    }
+}
+
+fn byte(normalized: f64) -> u8 {
+    (normalized.clamp(0., 1.) * 255.).round() as u8
+}
+
 pub(super) fn same_nonbase(a: &MaterialDefinitionEdit, b: &MaterialDefinitionEdit) -> bool {
     a.extensions == b.extensions
         && a.alpha == b.alpha
@@ -80,19 +195,14 @@ pub(super) fn validate(edit: &MaterialDefinitionEdit) -> Result<(), ()> {
     material.validate().map_err(|_| ())
 }
 pub(super) fn field(key: &str) -> Option<(TextureUsage, &str)> {
-    for (usage, role, _) in ROLES {
-        if let Some(field) = key.strip_prefix(&format!("ma-texture-{role}-")) {
-            return Some((usage, field));
-        }
-    }
-    None
+    let key = key.strip_prefix("ma-texture-")?;
+    ROLES.iter().find_map(|(usage, role, _)| {
+        let field = key.strip_prefix(role)?.strip_prefix('-')?;
+        Some((*usage, field))
+    })
 }
 pub(super) fn number(edit: &MaterialDefinitionEdit, key: &str) -> Option<f64> {
     Some(match key {
-        "ma-author-base-r" => edit.base.base_color[0],
-        "ma-author-base-g" => edit.base.base_color[1],
-        "ma-author-base-b" => edit.base.base_color[2],
-        "ma-author-base-a" => edit.base.base_color[3],
         "ma-author-metallic" => edit.base.metallic,
         "ma-author-roughness" => edit.base.roughness,
         "ma-author-emissive-r" => edit.base.emissive[0],
@@ -110,12 +220,7 @@ pub(super) fn number(edit: &MaterialDefinitionEdit, key: &str) -> Option<f64> {
         "ma-author-transmission-factor" => edit.extensions.transmission.factor,
         "ma-author-sheen-weight" => edit.extensions.sheen.weight,
         "ma-author-sheen-roughness" => edit.extensions.sheen.roughness,
-        "ma-author-sheen-tint-r" => edit.extensions.sheen.tint[0],
-        "ma-author-sheen-tint-g" => edit.extensions.sheen.tint[1],
-        "ma-author-sheen-tint-b" => edit.extensions.sheen.tint[2],
-        "ma-author-volume-r" => edit.extensions.volume.attenuation_color[0],
-        "ma-author-volume-g" => edit.extensions.volume.attenuation_color[1],
-        "ma-author-volume-b" => edit.extensions.volume.attenuation_color[2],
+
         "ma-author-volume-distance" => edit.extensions.volume.attenuation_distance,
         "ma-author-subsurface-weight" => edit.extensions.subsurface.weight,
         "ma-author-subsurface-radius-r" => edit.extensions.subsurface.radius[0],
@@ -126,9 +231,7 @@ pub(super) fn number(edit: &MaterialDefinitionEdit, key: &str) -> Option<f64> {
         "ma-author-clearcoat-weight" => edit.extensions.clearcoat.weight,
         "ma-author-clearcoat-roughness" => edit.extensions.clearcoat.roughness,
         "ma-author-clearcoat-ior" => edit.extensions.clearcoat.ior,
-        "ma-author-clearcoat-tint-r" => edit.extensions.clearcoat.tint[0],
-        "ma-author-clearcoat-tint-g" => edit.extensions.clearcoat.tint[1],
-        "ma-author-clearcoat-tint-b" => edit.extensions.clearcoat.tint[2],
+
         "ma-author-cutoff" => match edit.alpha {
             AlphaMode::Mask { cutoff } => cutoff,
             _ => 0.5,
@@ -152,18 +255,16 @@ pub(super) fn number(edit: &MaterialDefinitionEdit, key: &str) -> Option<f64> {
     })
 }
 pub(super) fn number_enabled(edit: &MaterialDefinitionEdit, key: &str) -> bool {
-    number(edit, key).is_some()
-        && (key != "ma-author-cutoff" || matches!(edit.alpha, AlphaMode::Mask { .. }))
+    if key == "ma-author-cutoff" {
+        return matches!(edit.alpha, AlphaMode::Mask { .. });
+    }
+    field(key).is_none_or(|(usage, _)| edit.textures.iter().any(|binding| binding.usage == usage))
 }
 fn set_number(edit: &mut MaterialDefinitionEdit, key: &str, value: f64) -> Result<(), ()> {
     if !value.is_finite() {
         return Err(());
     }
     match key {
-        "ma-author-base-r" => edit.base.base_color[0] = value,
-        "ma-author-base-g" => edit.base.base_color[1] = value,
-        "ma-author-base-b" => edit.base.base_color[2] = value,
-        "ma-author-base-a" => edit.base.base_color[3] = value,
         "ma-author-metallic" => edit.base.metallic = value,
         "ma-author-roughness" => edit.base.roughness = value,
         "ma-author-emissive-r" => edit.base.emissive[0] = value,
@@ -181,12 +282,7 @@ fn set_number(edit: &mut MaterialDefinitionEdit, key: &str, value: f64) -> Resul
         "ma-author-transmission-factor" => edit.extensions.transmission.factor = value,
         "ma-author-sheen-weight" => edit.extensions.sheen.weight = value,
         "ma-author-sheen-roughness" => edit.extensions.sheen.roughness = value,
-        "ma-author-sheen-tint-r" => edit.extensions.sheen.tint[0] = value,
-        "ma-author-sheen-tint-g" => edit.extensions.sheen.tint[1] = value,
-        "ma-author-sheen-tint-b" => edit.extensions.sheen.tint[2] = value,
-        "ma-author-volume-r" => edit.extensions.volume.attenuation_color[0] = value,
-        "ma-author-volume-g" => edit.extensions.volume.attenuation_color[1] = value,
-        "ma-author-volume-b" => edit.extensions.volume.attenuation_color[2] = value,
+
         "ma-author-volume-distance" => edit.extensions.volume.attenuation_distance = value,
         "ma-author-subsurface-weight" => edit.extensions.subsurface.weight = value,
         "ma-author-subsurface-radius-r" => edit.extensions.subsurface.radius[0] = value,
@@ -197,9 +293,7 @@ fn set_number(edit: &mut MaterialDefinitionEdit, key: &str, value: f64) -> Resul
         "ma-author-clearcoat-weight" => edit.extensions.clearcoat.weight = value,
         "ma-author-clearcoat-roughness" => edit.extensions.clearcoat.roughness = value,
         "ma-author-clearcoat-ior" => edit.extensions.clearcoat.ior = value,
-        "ma-author-clearcoat-tint-r" => edit.extensions.clearcoat.tint[0] = value,
-        "ma-author-clearcoat-tint-g" => edit.extensions.clearcoat.tint[1] = value,
-        "ma-author-clearcoat-tint-b" => edit.extensions.clearcoat.tint[2] = value,
+
         "ma-author-cutoff" => match &mut edit.alpha {
             AlphaMode::Mask { cutoff } => *cutoff = value,
             _ => return Err(()),
@@ -538,15 +632,15 @@ mod clearcoat_form_tests {
         for (key, value) in [
             ("ma-author-sheen-weight", 0.),
             ("ma-author-sheen-roughness", 0.123456789012345),
-            ("ma-author-sheen-tint-r", 0.25),
-            ("ma-author-sheen-tint-g", 0.5),
-            ("ma-author-sheen-tint-b", 0.75),
         ] {
             assert!(ids.iter().any(|id| id == key));
             assert!(number(&draft, key).is_some());
             set_number(&mut draft, key, value).unwrap();
             assert_eq!(number(&draft, key), Some(value));
         }
+        assert!(ids.iter().any(|id| id == "ma-author-sheen-tint"));
+        ColorField::SheenTint.set_rgba(&mut draft, [0.25, 0.5, 0.75, 1.]);
+        assert_eq!(ColorField::SheenTint.rgba(&draft), [0.25, 0.5, 0.75, 1.]);
         validate(&draft).unwrap();
         assert_eq!(baseline.extensions.sheen, cell_3d::asset::PbrSheen::NEUTRAL);
         assert_eq!(draft.extensions.sheen.weight, 0.);
@@ -572,15 +666,18 @@ mod clearcoat_form_tests {
             ("ma-author-clearcoat-weight", 0.),
             ("ma-author-clearcoat-roughness", 0.123456789012345),
             ("ma-author-clearcoat-ior", 0.),
-            ("ma-author-clearcoat-tint-r", 0.25),
-            ("ma-author-clearcoat-tint-g", 0.5),
-            ("ma-author-clearcoat-tint-b", 0.75),
         ] {
             assert!(ids.iter().any(|id| id == key));
             assert!(number(&draft, key).is_some());
             set_number(&mut draft, key, value).unwrap();
             assert_eq!(number(&draft, key), Some(value));
         }
+        assert!(ids.iter().any(|id| id == "ma-author-clearcoat-tint"));
+        ColorField::ClearcoatTint.set_rgba(&mut draft, [0.25, 0.5, 0.75, 1.]);
+        assert_eq!(
+            ColorField::ClearcoatTint.rgba(&draft),
+            [0.25, 0.5, 0.75, 1.]
+        );
         validate(&draft).unwrap();
         assert_eq!(
             baseline.extensions.clearcoat,
@@ -611,9 +708,13 @@ mod clearcoat_form_tests {
         let baseline = accepted();
         let mut draft = baseline.clone();
         set_number(&mut draft, "ma-author-clearcoat-weight", 0.6).unwrap();
-        set_number(&mut draft, "ma-author-clearcoat-tint-r", 0.25).unwrap();
+        ColorField::ClearcoatTint.set_rgba(&mut draft, [0.25, 0.5, 0.75, 1.]);
         view.accepted = Some(baseline.clone());
-        view.segment = Some(("ma-author-clearcoat-weight".into(), baseline.clone()));
+        view.segment = Some(EditSegment {
+            field: "ma-author-clearcoat-weight".into(),
+            prior: baseline.clone(),
+            color_source: None,
+        });
         view.draft = Some(draft);
         assert!(view.cancel_draft(&mut ui));
         assert!(view.draft.is_none() && view.segment.is_none() && view.submitted.is_none());

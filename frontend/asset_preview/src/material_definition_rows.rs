@@ -5,10 +5,11 @@ use editor_ui_shared::{
     inspector::{InspectorChange, InspectorController, InspectorDomain, RowKey, RowSpec, RowState},
 };
 use eui::{
-    Button, Checkbox, Collapse, InputNumber, Label, Select, SelectOption, UiScene,
+    Button, Checkbox, Collapse, ColorPicker, InputNumber, Label, Select, SelectOption, UiScene,
     WidgetVisibility, layout::Visibility,
 };
 use eui_components::inspector::{InspectorPanel, InspectorRow, register_row_factory};
+use form::ColorField;
 use std::collections::BTreeSet;
 
 pub(super) type Subject = (ProjectId, AssetId, u64, u64);
@@ -24,6 +25,7 @@ pub(super) enum Kind {
     Number,
     Select,
     Boolean,
+    Color(ColorField),
 }
 
 #[derive(Clone, Copy)]
@@ -49,19 +51,22 @@ const fn select(name: &'static str, label: &'static str) -> Field {
     }
 }
 
-const GROUPS: [(&str, &[Field]); 8] = [
+const fn color(name: &'static str, label: &'static str, field: ColorField) -> Field {
+    Field {
+        name,
+        label,
+        kind: Kind::Color(field),
+    }
+}
+
+const GROUPS: [(&str, &[Field]); 9] = [
     (
         "base",
         &[
-            number("ma-author-base-r", "基色 R"),
-            number("ma-author-base-g", "基色 G"),
-            number("ma-author-base-b", "基色 B"),
-            number("ma-author-base-a", "基色 A"),
+            color("ma-author-base-color", "基础颜色", ColorField::Base),
             number("ma-author-metallic", "金属度"),
             number("ma-author-roughness", "粗糙度"),
-            number("ma-author-emissive-r", "自发光 R"),
-            number("ma-author-emissive-g", "自发光 G"),
-            number("ma-author-emissive-b", "自发光 B"),
+            color("ma-author-emissive-color", "自发光", ColorField::Emissive),
             number("ma-author-normal-scale", "法线强度"),
             number("ma-author-occlusion", "遮蔽强度"),
         ],
@@ -83,9 +88,7 @@ const GROUPS: [(&str, &[Field]); 8] = [
         &[
             number("ma-author-ior", "折射率"),
             number("ma-author-specular-weight", "高光权重"),
-            number("ma-author-specular-r", "高光 R"),
-            number("ma-author-specular-g", "高光 G"),
-            number("ma-author-specular-b", "高光 B"),
+            color("ma-author-specular-color", "高光颜色", ColorField::Specular),
         ],
     ),
     (
@@ -101,9 +104,11 @@ const GROUPS: [(&str, &[Field]); 8] = [
             number("ma-author-clearcoat-weight", "权重"),
             number("ma-author-clearcoat-roughness", "粗糙度"),
             number("ma-author-clearcoat-ior", "折射率"),
-            number("ma-author-clearcoat-tint-r", "染色 R"),
-            number("ma-author-clearcoat-tint-g", "染色 G"),
-            number("ma-author-clearcoat-tint-b", "染色 B"),
+            color(
+                "ma-author-clearcoat-tint",
+                "染色",
+                ColorField::ClearcoatTint,
+            ),
         ],
     ),
     (
@@ -111,9 +116,7 @@ const GROUPS: [(&str, &[Field]); 8] = [
         &[
             number("ma-author-sheen-weight", "权重"),
             number("ma-author-sheen-roughness", "纤维粗糙度"),
-            number("ma-author-sheen-tint-r", "纤维染色 R"),
-            number("ma-author-sheen-tint-g", "纤维染色 G"),
-            number("ma-author-sheen-tint-b", "纤维染色 B"),
+            color("ma-author-sheen-tint", "纤维染色", ColorField::SheenTint),
         ],
     ),
     (
@@ -121,9 +124,11 @@ const GROUPS: [(&str, &[Field]); 8] = [
         &[
             select("ma-author-transmission-profile", "透射模型"),
             number("ma-author-transmission-factor", "透射量"),
-            number("ma-author-volume-r", "透过色 R"),
-            number("ma-author-volume-g", "透过色 G"),
-            number("ma-author-volume-b", "透过色 B"),
+            color(
+                "ma-author-volume-color",
+                "体积透过色",
+                ColorField::VolumeAttenuation,
+            ),
             number("ma-author-volume-distance", "衰减距离"),
         ],
     ),
@@ -136,6 +141,17 @@ const GROUPS: [(&str, &[Field]); 8] = [
             number("ma-author-subsurface-radius-b", "自由程 B"),
             number("ma-author-subsurface-scale", "距离倍率"),
             number("ma-author-subsurface-anisotropy", "方向性"),
+        ],
+    ),
+    (
+        "hdr",
+        &[
+            number("ma-author-emissive-r", "自发光 R"),
+            number("ma-author-emissive-g", "自发光 G"),
+            number("ma-author-emissive-b", "自发光 B"),
+            number("ma-author-specular-r", "高光 R"),
+            number("ma-author-specular-g", "高光 G"),
+            number("ma-author-specular-b", "高光 B"),
         ],
     ),
 ];
@@ -472,6 +488,21 @@ impl Rows {
                         {
                             dependencies.push(format!("ma-texture-{role}-binding"));
                         }
+                        if let Kind::Color(color) = group.field(key).kind {
+                            dependencies
+                                .extend(color.exact_channels().iter().map(|key| (*key).into()));
+                        }
+                        if group.name == "hdr" {
+                            let color = if ColorField::Emissive
+                                .exact_channels()
+                                .contains(&key.field.as_str())
+                            {
+                                "ma-author-emissive-color"
+                            } else {
+                                "ma-author-specular-color"
+                            };
+                            dependencies.push(color.into());
+                        }
                         RowSpec {
                             key: key.clone(),
                             dependencies,
@@ -576,6 +607,11 @@ pub(super) enum Value {
         selected: Option<String>,
         enabled: bool,
     },
+    Color {
+        swatch: math::Color32,
+        enabled: bool,
+        editing: bool,
+    },
     Boolean {
         checked: bool,
         enabled: bool,
@@ -622,6 +658,11 @@ impl Values<'_> {
                     enabled: self.enabled && allowed,
                 }
             }
+            Kind::Color(color) => Value::Color {
+                swatch: color.swatch(self.edit),
+                enabled: self.enabled,
+                editing: self.segment == Some(key),
+            },
             Kind::Boolean => Value::Boolean {
                 checked: self.edit.double_sided,
                 enabled: self.enabled,
@@ -649,6 +690,17 @@ fn write_row(scene: &mut UiScene, id: WidgetId, value: &Value, reset_input: bool
             input.options() != options.as_slice()
                 || input.value() != selected.as_deref()
                 || input.is_enabled() != *enabled
+                || (reset_input && input.is_open())
+        }
+        Value::Color {
+            swatch,
+            enabled,
+            editing,
+        } => {
+            let input = widget.as_any().downcast_ref::<ColorPicker>().unwrap();
+            input.is_enabled() != *enabled
+                || (!editing && input.value() != Some(*swatch))
+                || (reset_input && (input.is_popup_visible() || input.has_unconfirmed_edit()))
         }
         Value::Boolean { checked, enabled } => {
             let input = widget.as_any().downcast_ref::<Checkbox>().unwrap();
@@ -668,6 +720,9 @@ fn write_row(scene: &mut UiScene, id: WidgetId, value: &Value, reset_input: bool
                     if !editing {
                         input.set_value(*value);
                     }
+                    if reset_input {
+                        input.cancel_edit();
+                    }
                 }
                 Value::Choice {
                     options,
@@ -680,6 +735,24 @@ fn write_row(scene: &mut UiScene, id: WidgetId, value: &Value, reset_input: bool
                     }
                     input.set_value(selected.as_deref());
                     input.set_enabled(*enabled);
+                    if reset_input {
+                        input.set_open(false);
+                    }
+                }
+                Value::Color {
+                    swatch,
+                    enabled,
+                    editing,
+                } => {
+                    let input = widget.as_any_mut().downcast_mut::<ColorPicker>().unwrap();
+                    input.set_enabled(*enabled);
+                    if !editing {
+                        input.set_color(*swatch);
+                    }
+                    if reset_input {
+                        input.retire_edit_candidate();
+                        input.set_open(false);
+                    }
                 }
                 Value::Boolean { checked, enabled } => {
                     let input = widget.as_any_mut().downcast_mut::<Checkbox>().unwrap();
@@ -716,6 +789,9 @@ thread_local! {
     static SELECT_ROW: ParsedTemplate = ParsedTemplate::parse(
         "asset-preview", "material-select-row", 1, include_str!("../ui/material_select_row.eui.xml"), ROW_CSS,
     ).expect("valid material select row");
+    static COLOR_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "asset-preview", "material-color-row", 1, include_str!("../ui/material_color_row.eui.xml"), ROW_CSS,
+    ).expect("valid material color row");
     static BOOLEAN_ROW: ParsedTemplate = ParsedTemplate::parse(
         "asset-preview", "material-boolean-row", 1, include_str!("../ui/material_boolean_row.eui.xml"), ROW_CSS,
     ).expect("valid material boolean row");
@@ -735,6 +811,7 @@ fn field_row(
         Kind::Number => &NUMBER_ROW,
         Kind::Select => &SELECT_ROW,
         Kind::Boolean => &BOOLEAN_ROW,
+        Kind::Color(_) => &COLOR_ROW,
     };
     let mut row = template.with(|row| row.instantiate(&factories, theme))?;
     let ids = [
@@ -774,32 +851,30 @@ fn configure(
                 number.set_step(0.1);
                 (Some(0.), None)
             }
-            "ma-author-base-r"
-            | "ma-author-base-g"
-            | "ma-author-base-b"
-            | "ma-author-base-a"
-            | "ma-author-metallic"
+            "ma-author-metallic"
             | "ma-author-roughness"
             | "ma-author-occlusion"
             | "ma-author-anisotropy-strength"
             | "ma-author-transmission-factor"
-            | "ma-author-volume-r"
-            | "ma-author-volume-g"
-            | "ma-author-volume-b"
             | "ma-author-sheen-weight"
             | "ma-author-sheen-roughness"
-            | "ma-author-sheen-tint-r"
-            | "ma-author-sheen-tint-g"
-            | "ma-author-sheen-tint-b"
             | "ma-author-clearcoat-weight"
             | "ma-author-clearcoat-roughness"
-            | "ma-author-clearcoat-tint-r"
-            | "ma-author-clearcoat-tint-g"
-            | "ma-author-clearcoat-tint-b"
             | "ma-author-subsurface-weight" => (Some(0.), Some(1.)),
+            "ma-author-specular-r" | "ma-author-specular-g" | "ma-author-specular-b" => {
+                (Some(0.), None)
+            }
             _ => (None, None),
         };
         number.set_bounds(min, max);
+    } else if widget.id() == editor
+        && let Kind::Color(color) = field.kind
+    {
+        widget
+            .as_any_mut()
+            .downcast_mut::<ColorPicker>()
+            .unwrap()
+            .set_show_alpha(color.shows_alpha());
     } else {
         widget.visit_all_children_mut(&mut |child| configure(child, [label, editor], name, field));
     }

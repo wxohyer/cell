@@ -353,7 +353,7 @@ fn material_overlay_gpu_range_failure_keeps_author_and_cancel_restores_qualified
     let id = app
         .inspector_host
         .material
-        .control_id("ma-author-emissive-r")
+        .control_id("ma-author-normal-scale")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(id, UiActionKind::EditStarted)));
     assert!(app.handle_material_author_action(

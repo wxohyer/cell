@@ -45,6 +45,11 @@
           <VBox id="ma-group-subsurface-rows" padding="0" spacing="0" slot-cross-align="stretch" />
         </CollapseItem>
       </Collapse>
+      <Collapse id="ma-group-hdr-toggle" class="ma-group" bordered="false" size="small" slot-cross-align="stretch">
+        <CollapseItem key="hdr" label="HDR 精确线性值" expanded="false">
+          <VBox id="ma-group-hdr-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
+        </CollapseItem>
+      </Collapse>
       <Collapse id="ma-group-textures-toggle" class="ma-group" bordered="false" size="small" slot-cross-align="stretch">
         <CollapseItem key="textures" label="纹理" expanded="false">
           <VBox padding="12 0" spacing="0">

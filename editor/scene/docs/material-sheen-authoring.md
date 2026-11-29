@@ -13,8 +13,8 @@ Sheen 对象必须恰好包含 weight、roughness、tint；完整 Command 不采
 旧三字段 `material.pbr_extensions_set` 只修改 IOR/specular 并保留完整 Sheen。
 基础参数与纹理操作继续保留所有扩展。
 
-Inspector 追加 `ma-author-sheen-weight/roughness/tint-r/tint-g/tint-b` 五控件，复用既有
-f64 Draft / Apply / Cancel。连续更新不改变 Project 正文或历史，Apply 发送一个完整
+Inspector 在布料光泽组中用两个数字控件编辑权重与纤维粗糙度，用一行 RGB 调色器编辑线性染色。
+三行共用既有 f64 Draft / Apply / Cancel。连续更新不改变 Project 正文或历史，Apply 发送一个完整
 `MaterialDefinitionEdit`，由默认生产会话的 `prepare_session_edit` /
 `apply_prepared_session_edit` 一次接受，显式 Save 才发布；PublishedOnly 继续使用
 `ThreeDResourceAdapter::prepare_material_action` 的发布计划。

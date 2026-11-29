@@ -497,7 +497,7 @@ impl BlueprintNodeInspector {
             let snapshot = views.inspector_snapshot();
             self.sync_error_mode_row(ui, &key, None, snapshot.as_ref());
         }
-        self.sync_color_draft(ui, views);
+        self.sync_color_draft(ui);
         self.sync_library_value_draft(ui, views);
         let can_toggle = self.frame.is_some() && !self.has_unconfirmed_draft(ui.runtime().scene());
         let toggle = (self.show_advanced, can_toggle);

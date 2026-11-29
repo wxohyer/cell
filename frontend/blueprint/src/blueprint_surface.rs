@@ -3177,18 +3177,6 @@ struct FieldLease {
     field: Field,
 }
 
-pub(crate) fn field_choice_options(field: Field) -> Vec<eui::SelectOption> {
-    match field {
-        Field::PrintColor => vec![
-            eui::SelectOption::new("cyan", "青色"),
-            eui::SelectOption::new("yellow", "黄色"),
-            eui::SelectOption::new("red", "红色"),
-            eui::SelectOption::new("white", "白色"),
-        ],
-        _ => Vec::new(),
-    }
-}
-
 fn field_editor_label(kind: FieldEditorKind) -> &'static str {
     match kind {
         FieldEditorKind::Text => "文本",
@@ -4040,11 +4028,21 @@ impl View {
             .unwrap_or("值");
         self.field_input.set_placeholder(format!("输入{label}"));
         if self.field_uses_select(lease) {
-            self.field_select
-                .set_option_items(field_choice_options(lease.field));
-            let normalized = (lease.field == Field::PrintColor).then(|| value.to_ascii_lowercase());
-            self.field_select
-                .set_value(Some(normalized.as_deref().unwrap_or(&value)));
+            let state = self.state.borrow();
+            let options = state
+                .document
+                .as_ref()
+                .and_then(|document| document.node(lease.node))
+                .map(|node| state.inspector_choices(node, lease.field))
+                .unwrap_or_default();
+            self.field_select.set_option_items(
+                options
+                    .into_iter()
+                    .map(|c| eui::SelectOption::new(c.key, c.label))
+                    .collect(),
+            );
+            self.field_select.set_value(Some(&value));
+            drop(state);
             self.field_select.set_enabled(true);
             self.state.borrow_mut().field_select = Some((self.field_select.id(), lease));
         } else if self.field_uses_checkbox(lease) {
@@ -9006,7 +9004,7 @@ mod tests {
     }
 
     #[test]
-    fn finite_choice_fields_use_select_options_instead_of_free_text() {
+    fn inline_print_color_accepts_the_full_rgba_value() {
         let mut graph = BlueprintEditor::new();
         let print = graph.add_node(
             blueprint_editor::NodeTemplate::PrintString,
@@ -9025,20 +9023,18 @@ mod tests {
                 node: print,
                 field: Field::PrintColor,
             },
-            "Cyan".into(),
+            "0.1, 0.2, 0.3, 0.4".into(),
             Some(Rect::from_min_max(
                 Vec2::new(80., 80.),
                 Vec2::new(100., 84.),
             )),
         );
-        assert_eq!(focus, view.field_select.id());
-        assert_eq!(view.field_select.options().len(), 4);
-        assert_eq!(view.field_select.value(), Some("cyan"));
-        assert_eq!(view.field_select.bounds().width(), 184.);
+        assert_eq!(focus, view.field_input.id());
+        assert_eq!(view.field_input.text(), "0.1, 0.2, 0.3, 0.4");
     }
 
     #[test]
-    fn boolean_fields_use_a_checkbox_while_enum_fields_keep_select() {
+    fn print_fields_report_their_native_editor_kinds() {
         let mut graph = BlueprintEditor::new();
         let boolean = graph.add_node(blueprint_editor::NodeTemplate::Boolean, Vec2::ZERO);
         let print = graph.add_node(
@@ -9056,10 +9052,8 @@ mod tests {
         );
         assert_eq!(
             field_editor_kind(print_node, Field::PrintColor),
-            FieldEditorKind::Choice
+            FieldEditorKind::Color
         );
-        assert!(field_choice_options(Field::Value).is_empty());
-        assert_eq!(field_choice_options(Field::PrintColor).len(), 4);
     }
 
     #[test]

@@ -45,10 +45,8 @@ impl BlueprintNodeInspector {
         let Some(key) = self.rows.owner_for_widget(source).cloned() else {
             return false;
         };
-        if !matches!(
-            key.variant.as_str(),
-            "text-v1" | "library-text-v1" | "color-v1"
-        ) || !self.rows.group_for.contains_key(&key)
+        if !matches!(key.variant.as_str(), "text-v1" | "library-text-v1")
+            || !self.rows.group_for.contains_key(&key)
         {
             return false;
         }
@@ -117,10 +115,8 @@ impl BlueprintNodeInspector {
         let Some(key) = self.rows.owner_for_widget(source) else {
             return false;
         };
-        if !matches!(
-            key.variant.as_str(),
-            "text-v1" | "library-text-v1" | "color-v1"
-        ) || !self.rows.group_for.contains_key(key)
+        if !matches!(key.variant.as_str(), "text-v1" | "library-text-v1")
+            || !self.rows.group_for.contains_key(key)
             || self.submitted.as_ref() == Some(key)
         {
             return false;
@@ -153,8 +149,13 @@ impl BlueprintNodeInspector {
         if target.is_some() && owner.is_none() {
             return true;
         }
-        if self.color_draft.is_some() || self.library_value_draft.is_some() {
+        if self.library_value_draft.is_some() {
             return true;
+        }
+        if let Some(draft) = &self.color_draft
+            && draft.editing
+        {
+            return owner != Some(&draft.key);
         }
         if let Some(draft) = &self.error_mode_draft {
             return owner != Some(&draft.key);
@@ -165,10 +166,8 @@ impl BlueprintNodeInspector {
         let Some(key) = self.rows.owner_for_widget(source) else {
             return false;
         };
-        if !matches!(
-            key.variant.as_str(),
-            "text-v1" | "library-text-v1" | "color-v1"
-        ) || !self.rows.group_for.contains_key(key)
+        if !matches!(key.variant.as_str(), "text-v1" | "library-text-v1")
+            || !self.rows.group_for.contains_key(key)
         {
             return false;
         }

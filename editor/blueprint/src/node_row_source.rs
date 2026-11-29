@@ -553,22 +553,21 @@ fn with_node_value<T>(
         NodePropertyRef::Text(v) | NodePropertyRef::Object(v) => visit(V::PropertyText(v)),
         NodePropertyRef::Color(v) => visit(V::List(&v.map(|v| V::Number(f64::from(v))))),
         NodePropertyRef::Vector(v) => visit(V::List(&v.map(V::Number))),
-        NodePropertyRef::PrintString(p) => visit(V::Object(&[
-            ("blueprint.text", V::PropertyText(&p.text)),
-            ("blueprint.print_to_screen", V::Bool(p.print_to_screen)),
-            ("blueprint.print_to_log", V::Bool(p.print_to_log)),
-            ("blueprint.key", V::PropertyText(&p.key)),
-            (
-                "blueprint.text_color",
-                V::PropertyText(match p.color {
-                    crate::PrintStringColor::Cyan => "cyan",
-                    crate::PrintStringColor::Yellow => "yellow",
-                    crate::PrintStringColor::Red => "red",
-                    crate::PrintStringColor::White => "white",
-                }),
-            ),
-            ("blueprint.duration", V::Number(p.duration)),
-        ])),
+        NodePropertyRef::PrintString(p) => {
+            let rgba = p.color.rgba().map(|value| V::Number(f64::from(value)));
+            let color = p
+                .color
+                .legacy_name()
+                .map_or(V::List(&rgba), V::PropertyText);
+            visit(V::Object(&[
+                ("blueprint.text", V::PropertyText(&p.text)),
+                ("blueprint.print_to_screen", V::Bool(p.print_to_screen)),
+                ("blueprint.print_to_log", V::Bool(p.print_to_log)),
+                ("blueprint.key", V::PropertyText(&p.key)),
+                ("blueprint.text_color", color),
+                ("blueprint.duration", V::Number(p.duration)),
+            ]))
+        }
         NodePropertyRef::None => visit(V::Null),
         NodePropertyRef::LibraryCall(_)
         | NodePropertyRef::Collection(_)

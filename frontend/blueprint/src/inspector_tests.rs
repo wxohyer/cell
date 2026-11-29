@@ -717,27 +717,6 @@ fn boolean_pin_value_is_a_checkbox_and_invalid_title_is_not_submitted() {
 }
 
 #[test]
-fn print_color_choice_is_a_declared_control() {
-    let (views, mut ui, mut rows, _, node, _) = fixture_for(NodeTemplate::PrintString);
-    let color = control(&mut rows, "print.color", "blueprint-row-choice");
-    assert!(rows.handle_action(
-        &UiAction::new(color, UiActionKind::SelectionChanged).with_value(
-            UiActionValue::Selection {
-                index: 2,
-                key: Some(UiSelectionKey::Text("red".into())),
-            },
-        ),
-        &views,
-        &mut ui,
-    ));
-    let edits = views.take_edit_actions();
-    assert!(matches!(edits.as_slice(), [edit]
-            if matches!(&edit.kind, blueprint_editor::BlueprintEditKind::SetProperty {
-                node: target, name, value: SemanticValue::Text(value)
-            } if *target == node && name == "blueprint.text_color" && value == "red")));
-}
-
-#[test]
 fn text_draft_keeps_its_original_revision_and_rejects_a_late_submit() {
     let (views, mut ui, mut rows, graph, node, context) = fixture();
     let title = control(&mut rows, "title", "blueprint-row-text");

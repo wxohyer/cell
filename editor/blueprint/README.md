@@ -170,6 +170,8 @@ PinShape1，冻结原语义请求、必填可空 birth 及目标NodeData/present
 producer/reader已删除，不提供旧格式迁移。正式 transition 在同一当前Working根上重执行
 目标作者规则，核精确闭包与存活／退休身份；Undo 恢复同一组Pin和原关系，
 不接受借参数改写其它节点、声明、边或布局。
+Print String 的 `blueprint.text_color` 使用四个 `0–1` 的 RGBA 分量，Alpha 随作者状态保存并传入运行时。
+已有的 `cyan`、`yellow`、`red` 和 `white` 可继续读取和提交，并保留原保存表示。
 普通 Program 的新增 Pin 绑定原 Project CID、source cursor、完整目标、原语义请求、
 作者基线和最终槽位，并检查当前已知的退休身份；存活 Pin 保留身份。FormatText 和
 动态签名共用同一派生规则，缩参仍遵循原连接与 route 规则，Undo 恢复原身份与次序。

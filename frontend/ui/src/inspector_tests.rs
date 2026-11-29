@@ -2289,6 +2289,10 @@ fn inspector_color_native_popup_escapes_scroll_clip_and_drag_sync_preserves_cand
         .scene()
         .with_widget(picker, |widget| {
             let picker = widget.as_any().downcast_ref::<eui::ColorPicker>().unwrap();
+            let group = &picker.preset_groups()[0];
+            assert_eq!(group.label, "常用颜色");
+            assert!(group.default_open);
+            assert_eq!(group.colors.len(), 8);
             assert!(!picker.allow_clear(), "属性颜色弹层不显示顶部清空按钮");
             // 对照同一样式开启清空入口的高度，确认关闭后连同标题留白一起收回。
             let mut with_clear = picker.clone();

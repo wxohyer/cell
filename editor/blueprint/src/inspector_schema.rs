@@ -128,7 +128,7 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
         | Field::CollectionVariant
         | Field::CollectionBody => FieldEditorKind::Reference,
         Field::Enabled | Field::PrintScreen | Field::PrintLog => FieldEditorKind::Boolean,
-        Field::PrintColor => FieldEditorKind::Choice,
+        Field::PrintColor => FieldEditorKind::Color,
         Field::Arguments | Field::CollectionCount => FieldEditorKind::Integer,
         Field::X | Field::Y | Field::PrintDuration => FieldEditorKind::Decimal,
         Field::Value => match node.property {
@@ -402,22 +402,18 @@ fn field_values(
                 p.print_to_screen.to_string()
             );
             row!(Field::PrintLog, "日志输出", p.print_to_log.to_string());
-            row!(Field::PrintColor, "颜色", format!("{:?}", p.color));
+            row!(
+                Field::PrintColor,
+                "颜色",
+                format_components(&p.color.rgba())
+            );
             row!(Field::PrintDuration, "持续秒数", p.duration.to_string());
             row!(Field::PrintKey, "键", p.key.clone());
         }
         value if requested.is_none_or(|field| field == Field::Value) => {
             let value = match value {
-                crate::NodeProperty::Color(v) => v
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                crate::NodeProperty::Vector(v) => v
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join(", "),
+                crate::NodeProperty::Color(v) => format_components(v),
+                crate::NodeProperty::Vector(v) => format_components(v),
                 crate::NodeProperty::Text(v) | crate::NodeProperty::Object(v) => v.clone(),
                 crate::NodeProperty::Boolean(v) => v.to_string(),
                 crate::NodeProperty::Float(v) | crate::NodeProperty::Duration(v) => v.to_string(),
@@ -429,6 +425,14 @@ fn field_values(
         _ => {}
     }
     result
+}
+
+fn format_components(components: &[impl ToString]) -> String {
+    components
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub fn parse_field(
@@ -450,6 +454,13 @@ pub fn parse_field(
         "true" | "1" | "是" => Ok(true),
         "false" | "0" | "否" => Ok(false),
         _ => Err(error()),
+    };
+    let components = |text: &str, count, color: bool| {
+        let parts = text.split(',').map(number).collect::<Result<Vec<_>, _>>()?;
+        if parts.len() != count || color && parts.iter().any(|value| !(0.0..=1.0).contains(value)) {
+            return Err(error());
+        }
+        Ok(V::List(parts.into_iter().map(V::Number).collect()))
     };
     let (name, value) = match field {
         Field::LibraryInput(_)
@@ -520,19 +531,8 @@ pub fn parse_field(
                     }
                     V::Number(v)
                 }
-                P::Vector(_) | P::Color(_) => {
-                    let parts = value
-                        .split(',')
-                        .map(number)
-                        .collect::<Result<Vec<_>, _>>()?;
-                    let color = matches!(node.property, P::Color(_));
-                    if parts.len() != if color { 4 } else { 3 }
-                        || color && parts.iter().any(|v| !(0. ..=1.).contains(v))
-                    {
-                        return Err(error());
-                    }
-                    V::List(parts.into_iter().map(V::Number).collect())
-                }
+                P::Color(_) => components(value, 4, true)?,
+                P::Vector(_) => components(value, 3, false)?,
                 _ => return Err(error()),
             },
         ),
@@ -549,10 +549,12 @@ pub fn parse_field(
         }
         Field::PrintColor => {
             let color = value.trim().to_ascii_lowercase();
-            if !matches!(color.as_str(), "cyan" | "yellow" | "red" | "white") {
-                return Err("颜色使用 Cyan、Yellow、Red 或 White".into());
-            }
-            ("blueprint.text_color", V::Text(color))
+            let value = if crate::PrintStringColor::from_legacy_name(&color).is_some() {
+                V::Text(color)
+            } else {
+                components(value, 4, true)?
+            };
+            ("blueprint.text_color", value)
         }
     };
     Ok(BlueprintEditKind::SetProperty {

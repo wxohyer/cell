@@ -783,14 +783,38 @@ pub struct CollectionProperty {
     pub body: Option<crate::ExportId>,
     pub count: u32,
 }
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PrintStringColor {
     Cyan,
     Yellow,
     Red,
     White,
+    // Named colors keep their original JSON strings. Custom colors use an RGBA array.
+    #[serde(untagged)]
+    Rgba(#[serde(deserialize_with = "deserialize_print_string_rgba")] [f32; 4]),
 }
+
+fn deserialize_print_string_rgba<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<[f32; 4], D::Error> {
+    let rgba = <[f64; 4]>::deserialize(deserializer)?;
+    if rgba.iter().any(|value| !(0.0..=1.0).contains(value)) {
+        return Err(serde::de::Error::custom(
+            "expected RGBA components from 0 to 1",
+        ));
+    }
+    Ok(rgba.map(|value| value as f32))
+}
+
+impl PartialEq for PrintStringColor {
+    fn eq(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+            && self.rgba().map(f32::to_bits) == other.rgba().map(f32::to_bits)
+    }
+}
+
+impl Eq for PrintStringColor {}
 
 impl PrintStringColor {
     pub const fn rgba(self) -> [f32; 4] {
@@ -799,6 +823,33 @@ impl PrintStringColor {
             Self::Yellow => [1.0, 0.82, 0.2, 1.0],
             Self::Red => [1.0, 0.22, 0.25, 1.0],
             Self::White => [1.0, 1.0, 1.0, 1.0],
+            Self::Rgba(value) => value,
+        }
+    }
+
+    pub fn has_valid_rgba(self) -> bool {
+        self.rgba()
+            .into_iter()
+            .all(|value| (0.0..=1.0).contains(&value))
+    }
+
+    pub const fn legacy_name(self) -> Option<&'static str> {
+        match self {
+            Self::Cyan => Some("cyan"),
+            Self::Yellow => Some("yellow"),
+            Self::Red => Some("red"),
+            Self::White => Some("white"),
+            Self::Rgba(_) => None,
+        }
+    }
+
+    pub fn from_legacy_name(value: &str) -> Option<Self> {
+        match value {
+            "cyan" => Some(Self::Cyan),
+            "yellow" => Some(Self::Yellow),
+            "red" => Some(Self::Red),
+            "white" => Some(Self::White),
+            _ => None,
         }
     }
 
@@ -808,6 +859,7 @@ impl PrintStringColor {
             Self::Yellow => "黄色",
             Self::Red => "红色",
             Self::White => "白色",
+            Self::Rgba(_) => "自定义",
         }
     }
 
@@ -816,7 +868,7 @@ impl PrintStringColor {
             Self::Cyan => Self::Yellow,
             Self::Yellow => Self::Red,
             Self::Red => Self::White,
-            Self::White => Self::Cyan,
+            Self::White | Self::Rgba(_) => Self::Cyan,
         }
     }
 }

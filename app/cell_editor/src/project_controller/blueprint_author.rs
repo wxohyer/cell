@@ -4809,12 +4809,21 @@ fn verified_content_patches(
             "blueprint.enabled" => patch.enabled.is_some_and(|(a, b)| {
                 *before == SemanticValue::Bool(a) && *after == SemanticValue::Bool(b)
             }),
-            "blueprint.value" => patch.property.as_ref().is_some_and(|(a, b)| {
-                blueprint_editor::BlueprintSemanticAdapter::property_semantic_value(a) == *before
-                    && blueprint_editor::BlueprintSemanticAdapter::property_semantic_value(b)
-                        == *after
+            _ => patch.property.as_ref().is_some_and(|(a, b)| {
+                let alias = |property| {
+                    let value = blueprint_editor::BlueprintSemanticAdapter::property_semantic_value(
+                        property,
+                    );
+                    match (name, value) {
+                        ("blueprint.value", value) => Some(value),
+                        (name, SemanticValue::Object(fields)) => fields
+                            .into_iter()
+                            .find_map(|(key, value)| (key.as_str() == name).then_some(value)),
+                        _ => None,
+                    }
+                };
+                alias(a).as_ref() == Some(before) && alias(b).as_ref() == Some(after)
             }),
-            _ => false,
         }
     };
     let mut enabled_mirrors = BTreeSet::new();
@@ -5474,6 +5483,12 @@ fn literal_property_keeps_binding_shape(
         (T::String | T::Text | T::Name, P::Text(_), P::Text(_)) => true,
         (T::Color, P::Color(a), P::Color(b)) => a.iter().chain(b).all(|value| value.is_finite()),
         (T::Vector, P::Vector(a), P::Vector(b)) => a.iter().chain(b).all(|value| value.is_finite()),
+        (T::PrintString, P::PrintString(a), P::PrintString(b)) => {
+            [a, b].into_iter().all(|settings| {
+                settings.color.has_valid_rgba()
+                    && ::blueprint::execution::checked_duration(settings.duration).is_ok()
+            })
+        }
         _ => false,
     }
 }

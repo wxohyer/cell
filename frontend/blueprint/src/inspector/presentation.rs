@@ -149,15 +149,11 @@ impl BlueprintNodeInspector {
             FieldEditorKind::Choice | FieldEditorKind::Reference => {
                 let id = row.id("blueprint-row-choice").unwrap();
                 if structure {
-                    let options = if binding.choices.is_empty() {
-                        crate::blueprint_surface::field_choice_options(field)
-                    } else {
-                        binding
-                            .choices
-                            .iter()
-                            .map(|c| eui::SelectOption::new(c.key.clone(), c.label.clone()))
-                            .collect()
-                    };
+                    let options: Vec<_> = binding
+                        .choices
+                        .iter()
+                        .map(|c| eui::SelectOption::new(c.key.clone(), c.label.clone()))
+                        .collect();
                     let differs = ui
                         .runtime()
                         .scene()
@@ -186,6 +182,30 @@ impl BlueprintNodeInspector {
                     |w| {
                         w.set_value(Some(value));
                         w.set_enabled(enabled);
+                    },
+                );
+            }
+            FieldEditorKind::Color => {
+                use editor_ui_shared::color_editor::{
+                    normalized_to_color32, parse_normalized_rgba,
+                };
+                let swatch = parse_normalized_rgba(value).ok().map(normalized_to_color32);
+                let editing = self
+                    .color_draft
+                    .as_ref()
+                    .is_some_and(|d| d.key == key && d.editing);
+                updates.patch::<eui::ColorPicker>(
+                    ui,
+                    row.id("blueprint-row-color").unwrap(),
+                    &key.field,
+                    |picker| {
+                        (!editing && picker.value() != swatch) || picker.is_enabled() != editable
+                    },
+                    |picker| {
+                        if !editing {
+                            picker.set_value(swatch);
+                        }
+                        picker.set_enabled(editable);
                     },
                 );
             }
@@ -236,10 +256,6 @@ impl BlueprintNodeInspector {
                         w.set_read_only(readonly);
                     },
                 );
-                if spec.editor == FieldEditorKind::Color {
-                    let value = value.to_owned();
-                    self.sync_color_row(ui, &key, &value, editable);
-                }
             }
         }
     }

@@ -4,6 +4,8 @@ use blueprint::{DefinitionSourceKey, FrozenResourceRef, ResourceVersion, SourceO
 use cell_id::{IdGenerator, IdGeneratorExt, SequenceIdGenerator};
 use std::collections::BTreeMap;
 
+const PRINT_COLOR: [f32; 4] = [0.25, 0.5, 0.75, 0.375];
+
 fn fixture() -> (BlueprintDefinition, SourceOwner, DefinitionSourceKey) {
     let mut ids = SequenceIdGenerator::new(98_100_000);
     let mut definition = BlueprintDefinition::new(ids.generate());
@@ -13,6 +15,7 @@ fn fixture() -> (BlueprintDefinition, SourceOwner, DefinitionSourceKey) {
     let mut print = NodeData::new(ids.generate(), NodeTemplate::PrintString);
     if let NodeProperty::PrintString(settings) = &mut print.property {
         settings.text = "pure compiler output".into();
+        settings.color = blueprint_definition::PrintStringColor::Rgba(PRINT_COLOR);
     }
     let edge = ConnectionData {
         from_node: begin.id,
@@ -108,6 +111,7 @@ fn pure_compiler_emits_executable_startup_without_author_mutation() {
         FlowStatus::Complete(Value::Str("pure compiler output".into()))
     );
     assert_eq!(context.console_messages, ["pure compiler output"]);
+    assert_eq!(context.screen_messages[0].color, PRINT_COLOR);
 }
 
 #[test]

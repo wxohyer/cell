@@ -23,7 +23,7 @@ thread_local! {
     static COLOR_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-color", 1,
         include_str!("../../ui/inspector_color_row.eui.xml"),
-        &format!("{}\n{}", include_str!("../../ui/inspector_row.eui.css"), editor_ui_shared::color_editor::STYLES),
+        include_str!("../../ui/inspector_row.eui.css"),
     ).expect("valid Blueprint color field");
     static TEXT_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-text", 1,

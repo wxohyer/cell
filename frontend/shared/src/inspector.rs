@@ -100,8 +100,21 @@ impl<D: InspectorDomain> InspectorController<D> {
         &mut self,
         domain: &D,
         change: InspectorChange<'_, D::Dependency>,
-        mut apply: impl FnMut(&D::Key, &RowState<D::Value>),
+        apply: impl FnMut(&D::Key, &RowState<D::Value>),
     ) -> InspectorProjectionWork {
+        self.refresh_from(domain, change, apply)
+    }
+
+    /// Project through a borrowed view with the same row and dependency types.
+    pub fn refresh_from<S>(
+        &mut self,
+        domain: &S,
+        change: InspectorChange<'_, D::Dependency>,
+        mut apply: impl FnMut(&D::Key, &RowState<D::Value>),
+    ) -> InspectorProjectionWork
+    where
+        S: InspectorDomain<Key = D::Key, Dependency = D::Dependency, Value = D::Value>,
+    {
         let mut work = InspectorProjectionWork::default();
         match change {
             InspectorChange::AllVisible => {

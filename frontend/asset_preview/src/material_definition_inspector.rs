@@ -3,17 +3,28 @@ use super::*;
 use crate::material_overlay::MaterialPreviewLease;
 use cell_3d::asset::*;
 use cell_project::{ProjectEditCursor, ProjectSessionErrorCode};
+use editor_ui_shared::inspector::InspectorChange;
 use scene_editor::{
     AuthorMaterialResourceSnapshot, AuthorMaterialSourceKey, MaterialDefinitionEdit,
 };
+use std::collections::BTreeSet;
 use std::sync::{Arc, Weak};
 #[path = "material_definition_form.rs"]
 mod form;
+#[path = "material_definition_rows.rs"]
+mod rows;
 #[cfg(test)]
 #[path = "material_definition_inspector_tests.rs"]
 mod tests;
 
-pub const DEFINITION_INSPECTOR_TEMPLATE: &str = r#"<Tab key="material" title="材质属性"><ScrollView horizontal-scroll="false" padding="0"><VBox padding="12" spacing="8"><Label text="PBR 材质与纹理"/><Label id="ma-author-status" class="ma-author-caption" text="正在读取作者状态…"/><VBox id="ma-author-rows" padding="0" spacing="0" slot-cross-align="stretch"/></VBox></ScrollView></Tab>"#;
+pub const DEFINITION_INSPECTOR_TEMPLATE: &str = eui_components::inspector_panel_xml!(
+    "material",
+    "材质属性",
+    "ma-author",
+    "ma-author",
+    "PBR 材质与纹理",
+    include_str!("../ui/material_inspector_groups.eui.xml"),
+);
 
 /// Host 在同一次作者读取完成时冻结的元数据。
 /// 指纹在那里只计算一次，表单同步不能逐帧重算。
@@ -159,14 +170,39 @@ pub enum MaterialDefinitionInspectorDecision {
     Apply(Box<MaterialDefinitionApplyRequest>),
 }
 
-/// 完整材质属性表单，保留稳定控件和本地 Draft，交由 Host 执行正式命令。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MaterialDefinitionInspectorWork {
+    pub reads: usize,
+    pub writes: usize,
+    pub action_writes: usize,
+    pub mounted: usize,
+    pub unmounted: usize,
+    pub reconciled_groups: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MountScope {
+    subject: Option<rows::Subject>,
+    generation: u64,
+    options: u64,
+}
+
+fn subject(baseline: &MaterialDefinitionBaseline) -> rows::Subject {
+    (
+        baseline.version.project,
+        baseline.version.asset,
+        baseline.lease.session_generation,
+        baseline.lease.view_generation,
+    )
+}
+
+/// 完整材质属性面板，保留稳定控件和本地 Draft，交由 Host 执行正式命令。
 pub struct MaterialDefinitionInspector {
     status: WidgetId,
-    container: WidgetId,
-    rows: KeyedFieldRows<MaterialAuthorVersion>,
-    key: Option<FieldRowKey<MaterialAuthorVersion>>,
-    ids: BTreeMap<String, WidgetId>,
-    retired: VecDeque<WidgetId>,
+    rows: rows::Rows,
+    visible: bool,
+    active_material: Option<rows::Subject>,
+    mounted_scope: Option<MountScope>,
     baseline: Option<MaterialDefinitionBaseline>,
     accepted: Option<MaterialDefinitionEdit>,
     body: Option<cell_project::WeakProjectDocumentBytes>,
@@ -174,25 +210,29 @@ pub struct MaterialDefinitionInspector {
     source_key: Option<AuthorMaterialSourceKey>,
     draft_source_key: Option<AuthorMaterialSourceKey>,
     draft: Option<MaterialDefinitionEdit>,
+    draft_fields: BTreeSet<String>,
     segment: Option<(String, MaterialDefinitionEdit)>,
     submitted: Option<MaterialDefinitionApplyRequest>,
     unknown: bool,
     awaiting_author: bool,
+    acknowledged: Option<MaterialDefinitionEdit>,
     textures: Vec<MaterialTextureOption>,
     options_generation: u64,
-    widget_values: Option<(
-        MaterialDefinitionEdit,
-        Vec<MaterialTextureOption>,
-        bool,
-        bool,
-        Option<String>,
-    )>,
+    texture_menu_generation: u64,
     writable: bool,
     blocked: bool,
     generation: u64,
     row_generation: u64,
+    last_enabled: Option<bool>,
+    invalid_inputs: BTreeSet<WidgetId>,
+    reset_inputs: BTreeSet<WidgetId>,
+    refresh_all: bool,
+    affected: BTreeSet<String>,
     message: String,
+    rendered_message: String,
     feedback: Option<String>,
+    trace: bool,
+    work: MaterialDefinitionInspectorWork,
 }
 impl MaterialDefinitionInspector {
     pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
@@ -202,14 +242,12 @@ impl MaterialDefinitionInspector {
                 message: format!("missing {id}"),
             })
         };
-        let container = required("ma-author-rows")?;
         Ok(Self {
             status: required("ma-author-status")?,
-            container,
-            rows: KeyedFieldRows::new_stretched(container),
-            key: None,
-            ids: BTreeMap::new(),
-            retired: VecDeque::new(),
+            rows: rows::Rows::new(output)?,
+            visible: true,
+            active_material: None,
+            mounted_scope: None,
             baseline: None,
             accepted: None,
             body: None,
@@ -217,19 +255,31 @@ impl MaterialDefinitionInspector {
             source_key: None,
             draft_source_key: None,
             draft: None,
+            draft_fields: BTreeSet::new(),
             segment: None,
             submitted: None,
             unknown: false,
             awaiting_author: false,
+            acknowledged: None,
             textures: vec![],
             options_generation: 0,
-            widget_values: None,
+            texture_menu_generation: 0,
             writable: false,
             blocked: true,
             generation: 0,
             row_generation: 0,
+            last_enabled: None,
+            invalid_inputs: BTreeSet::new(),
+            reset_inputs: BTreeSet::new(),
+            refresh_all: false,
+            affected: BTreeSet::new(),
             message: String::new(),
+            rendered_message: String::new(),
             feedback: None,
+            trace: cfg!(not(target_arch = "wasm32"))
+                && std::env::var_os("CELL_INSPECTOR_TRACE").as_deref()
+                    == Some(std::ffi::OsStr::new("1")),
+            work: MaterialDefinitionInspectorWork::default(),
         })
     }
     pub fn status_text(&self) -> &str {
@@ -246,16 +296,40 @@ impl MaterialDefinitionInspector {
         if self.baseline.is_none() && self.accepted.is_none() && self.message == message {
             return Ok(());
         }
+        self.awaiting_author = false;
         self.sync(ui, None)?;
         self.message = message;
-        self.sync_widgets(ui);
+        self.sync_widgets(ui, "read-error", None)?;
         Ok(())
     }
     pub fn control_id(&self, id: &str) -> Option<WidgetId> {
-        self.ids.get(id).copied()
+        self.rows.control_id(id)
     }
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
         self.rows.outputs_mut()
+    }
+    pub fn work(&self) -> MaterialDefinitionInspectorWork {
+        self.work
+    }
+    /// Hidden tabs keep the authorized preview, but do not mount or project field rows.
+    /// The Host calls sync after updating ownership.
+    pub fn set_visible(&mut self, visible: bool) {
+        self.visible = visible;
+    }
+    /// Retains disabled rows during a short wait for the same accepted material's author frame.
+    /// Switching the active target or lease still retires the previous input sources.
+    pub fn bind_active_material(
+        &mut self,
+        active: Option<(ProjectId, AssetId, MaterialPreviewLease)>,
+    ) {
+        self.active_material = active.map(|(project, asset, lease)| {
+            (
+                project,
+                asset,
+                lease.session_generation,
+                lease.view_generation,
+            )
+        });
     }
     pub fn preview_source_key(&self) -> Option<&AuthorMaterialSourceKey> {
         if self.submitted.is_some() {
@@ -350,37 +424,68 @@ impl MaterialDefinitionInspector {
             return false;
         }
         let changed = self.draft.take().is_some() || self.segment.is_some();
-        self.segment = None;
-        self.draft_source_key = None;
+        self.clear_draft_source();
         if changed {
             self.generation = self.generation.wrapping_add(1);
             self.feedback = None;
-            for (key, id) in &self.ids {
-                if form::is_number(key) {
-                    ui.runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(*id, |w| {
-                            w.as_any_mut()
-                                .downcast_mut::<eui::InputNumber>()
-                                .unwrap()
-                                .cancel_edit();
-                        });
-                }
-            }
             self.message = "已取消材质草稿".into();
-            self.sync_widgets(ui);
+            self.sync_widgets(ui, "cancel", None)
+                .expect("material rows remain mounted");
         }
         changed
     }
+
+    fn clear_draft_source(&mut self) {
+        self.affected.append(&mut self.draft_fields);
+        self.reset_inputs.append(&mut self.invalid_inputs);
+        if let Some((key, _)) = self.segment.take() {
+            if let Some(control) = self.rows.fields.get(&key) {
+                self.reset_inputs.insert(control.id);
+            }
+            self.affected.insert(key);
+        }
+        self.draft_source_key = None;
+    }
+
+    fn restore_segment(&mut self) {
+        if let Some((field, prior)) = self.segment.take() {
+            self.draft = Some(prior);
+            self.affected.insert(field);
+            self.generation = self.generation.wrapping_add(1);
+            self.feedback = None;
+            self.message = self.draft_message();
+        }
+    }
+
     pub fn sync(
         &mut self,
         ui: &mut DeclarativeUi,
         frame: Option<MaterialDefinitionInspectorFrame<'_>>,
     ) -> Result<(), DeclarativeError> {
+        if !self.visible {
+            self.restore_segment();
+        }
+        if self.awaiting_author
+            && self.visible
+            && self.active_material.is_some()
+            && self.baseline.as_ref().map(subject) == self.active_material
+            && frame.as_ref().is_none_or(|frame| {
+                frame.base.error.is_none()
+                    && frame.base.author.is_none()
+                    && Some((frame.base.project, frame.base.asset))
+                        == self
+                            .baseline
+                            .as_ref()
+                            .map(|b| (b.version.project, b.version.asset))
+            })
+        {
+            return self.sync_widgets(ui, "awaiting-author", None);
+        }
         let (mut baseline, mut accepted, mut body, mut source, mut source_key) =
             (None, None, None, None, None);
+        let mut reuse_accepted = false;
         let (mut writable, mut blocked) = (false, true);
-        let mut textures = vec![];
+        let mut textures = &[][..];
         let mut options_generation = 0;
         let mut message = "请选择材质资源".to_owned();
         if let Some(frame) = frame {
@@ -410,34 +515,38 @@ impl MaterialDefinitionInspector {
                     message = "材质作者基线不匹配，请重新读取".into();
                 } else {
                     let weak = a.document.bytes.downgrade();
-                    let cached = self
-                        .accepted
-                        .as_ref()
-                        .filter(|_| {
-                            self.baseline.as_ref() == Some(b)
-                                && self
-                                    .body
-                                    .as_ref()
-                                    .and_then(|old| old.upgrade())
-                                    .is_some_and(|old| old.ptr_eq(&a.document.bytes))
-                        })
-                        .cloned();
-                    let parsed = cached.map(Ok).unwrap_or_else(|| {
-                        let doc =
-                            AssetDocument::decode(&a.document.bytes).map_err(|e| e.to_string())?;
-                        let AssetData::Material(material) = doc.data else {
-                            return Err("目标不是材质".into());
-                        };
-                        MaterialDefinitionEdit::from_material(&material).map_err(|e| e.to_string())
-                    });
+                    reuse_accepted = self.accepted.is_some()
+                        && self
+                            .baseline
+                            .as_ref()
+                            .is_some_and(|old| subject(old) == subject(b))
+                        && self
+                            .body
+                            .as_ref()
+                            .and_then(|old| old.upgrade())
+                            .is_some_and(|old| old.ptr_eq(&a.document.bytes));
+                    let parsed = if reuse_accepted {
+                        Ok(None)
+                    } else {
+                        (|| {
+                            let doc = AssetDocument::decode(&a.document.bytes)
+                                .map_err(|e| e.to_string())?;
+                            let AssetData::Material(material) = doc.data else {
+                                return Err("目标不是材质".into());
+                            };
+                            MaterialDefinitionEdit::from_material(&material)
+                                .map(Some)
+                                .map_err(|e| e.to_string())
+                        })()
+                    };
                     match parsed {
                         Ok(edit) => {
                             baseline = Some(b.clone());
-                            accepted = Some(edit);
+                            accepted = edit;
                             body = Some(weak);
                             writable = frame.base.writable;
                             blocked = frame.base.pending;
-                            textures = frame.textures.to_vec();
+                            textures = frame.textures;
                             if let Some(proof) =
                                 frame.source.filter(|proof| b.matches_source(proof.key()))
                             {
@@ -462,40 +571,41 @@ impl MaterialDefinitionInspector {
                 message = "正在读取材质作者基线…".into();
             }
         }
-        let changed = self.baseline != baseline
-            || self.accepted != accepted
-            || self.writable != writable
-            || self.options_generation != options_generation
-            || self.textures != textures;
+        let same_scope = self.baseline.as_ref().map(subject) == baseline.as_ref().map(subject);
+        let texture_menu_changed = self.textures != textures;
+        let options_changed = self.options_generation != options_generation || texture_menu_changed;
+        let baseline_changed =
+            self.baseline != baseline || (!reuse_accepted && self.accepted != accepted);
         let source_changed = self.source_key != source_key
             || match (&self.source, &source) {
                 (Some(a), Some(b)) => !a.ptr_eq(b),
                 (None, None) => false,
                 _ => true,
             };
-        if changed {
-            self.widget_values = None;
-            self.draft = None;
-            self.segment = None;
-            self.draft_source_key = None;
-            let same_scope = self
-                .baseline
-                .as_ref()
-                .zip(baseline.as_ref())
-                .is_some_and(|(a, b)| {
-                    a.version.project == b.version.project
-                        && a.version.asset == b.version.asset
-                        && a.lease == b.lease
-                });
+        let authority_changed = baseline_changed || self.writable != writable || options_changed;
+        if authority_changed {
+            let had_draft = self.draft.take().is_some() || self.segment.is_some();
+            self.clear_draft_source();
             if !same_scope {
                 self.submitted = None;
                 self.unknown = false;
             }
-            self.awaiting_author = false;
-            if self.submitted.is_none() {
+            if baseline_changed || !same_scope {
+                let previous = self.acknowledged.take();
+                self.awaiting_author = false;
+                if !reuse_accepted
+                    && previous.as_ref().or(self.accepted.as_ref()) != accepted.as_ref()
+                {
+                    self.refresh_all = true;
+                }
+            }
+            if self.submitted.is_none() && !self.awaiting_author {
                 self.feedback = None;
             }
-            self.row_generation = self.row_generation.wrapping_add(1);
+            if had_draft {
+                // Queued actions from the previous draft must not start one against the new baseline.
+                self.row_generation = self.row_generation.wrapping_add(1);
+            }
             self.generation = self.generation.wrapping_add(1);
         } else if (source_changed
             && !(self.draft.is_some()
@@ -504,68 +614,25 @@ impl MaterialDefinitionInspector {
                 && self.draft_source_key.is_none()))
             || (!self.blocked && blocked)
         {
-            // 最初缺少像素的作者 Draft 不会因像素稍后到达而失效，冻结预览键仍为 None；
-            // 不能借此给旧 Draft 补授后来依赖资格。依赖 proof 变化只退役未提交草稿，
-            // Host 仍消费已提交命令的真实结果。
+            // A delayed proof cannot add pixel privileges to an existing draft.
             self.draft = None;
-            self.segment = None;
-            self.draft_source_key = None;
+            self.clear_draft_source();
             self.generation = self.generation.wrapping_add(1);
         }
         self.baseline = baseline;
-        self.accepted = accepted;
+        if !reuse_accepted {
+            self.accepted = accepted;
+        }
         self.body = body;
         self.source = source;
         self.source_key = source_key;
         self.writable = writable;
         self.blocked = blocked || self.awaiting_author;
-        self.textures = textures;
+        if texture_menu_changed {
+            self.textures = textures.to_vec();
+            self.texture_menu_generation = self.texture_menu_generation.wrapping_add(1);
+        }
         self.options_generation = options_generation;
-        let key = self.baseline.as_ref().map(|b| {
-            FieldRowKey::new(
-                self.container,
-                [b.version],
-                "material.definition",
-                format!("full-{}", self.row_generation),
-            )
-        });
-        let theme = ui.theme();
-        if let Err(error) = self.rows.reconcile(
-            ui.runtime_mut().scene_mut(),
-            &key.iter().cloned().collect::<Vec<_>>(),
-            |_| form::instantiate(&theme),
-        ) {
-            self.blocked = true;
-            self.message = "材质表单安装失败，作者输入已禁用".into();
-            for (_, id) in std::mem::take(&mut self.ids) {
-                self.retired.push_back(id);
-                if self.retired.len() > 256 {
-                    self.retired.pop_front();
-                }
-            }
-            self.sync_widgets(ui);
-            return Err(error);
-        }
-        self.key = key;
-        let old = std::mem::take(&mut self.ids);
-        if let Some(key) = &self.key
-            && let Some(row) = self.rows.row(key)
-        {
-            for key in form::control_names() {
-                if let Some(id) = row.id(&key) {
-                    self.ids.insert(key, id);
-                }
-            }
-        }
-        for id in old
-            .values()
-            .filter(|id| !self.ids.values().any(|current| current == *id))
-        {
-            self.retired.push_back(*id);
-            if self.retired.len() > 256 {
-                self.retired.pop_front();
-            }
-        }
         self.message = if self.submitted.is_some() {
             self.feedback
                 .clone()
@@ -577,8 +644,7 @@ impl MaterialDefinitionInspector {
         } else {
             message
         };
-        self.sync_widgets(ui);
-        Ok(())
+        self.sync_widgets(ui, "frame", None)
     }
     fn draft_message(&self) -> String {
         if self
@@ -592,106 +658,234 @@ impl MaterialDefinitionInspector {
             "基础参数草稿即时预览；应用或取消".into()
         }
     }
-    fn sync_widgets(&mut self, ui: &mut DeclarativeUi) {
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.status, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Label>()
-                    .unwrap()
-                    .set_text(self.message.clone())
-            });
-        let Some(base) = &self.accepted else {
-            return;
-        };
-        let current = self
-            .submitted
-            .as_ref()
-            .map(|r| &r.definition)
-            .or(self.draft.as_ref())
-            .unwrap_or(base);
-        let enabled = self.writable && !self.blocked && self.submitted.is_none();
-        let values = (
-            current.clone(),
-            self.textures.clone(),
-            enabled,
-            self.draft.is_some(),
-            self.segment.as_ref().map(|s| s.0.clone()),
-        );
-        if self.widget_values.as_ref() == Some(&values) {
-            return;
+    fn sync_widgets(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        reason: &str,
+        restore: Option<(&str, bool)>,
+    ) -> Result<(), DeclarativeError> {
+        if self.rendered_message != self.message {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(self.status, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<eui::Label>()
+                        .unwrap()
+                        .set_text(self.message.clone());
+                });
+            self.rendered_message.clone_from(&self.message);
         }
-        self.widget_values = Some(values);
-        form::sync_widgets(
-            ui,
-            self.container,
-            &self.ids,
-            current,
-            &self.textures,
-            enabled,
-            self.draft.is_some(),
-            self.segment.as_ref().map(|s| s.0.as_str()),
-        );
+        let scope = MountScope {
+            subject: self.baseline.as_ref().filter(|_| self.visible).map(subject),
+            generation: self.row_generation,
+            options: self.texture_menu_generation,
+        };
+        let changes = if self.mounted_scope != Some(scope) {
+            let changes =
+                self.rows
+                    .reconcile(ui, scope.subject, scope.generation, scope.options)?;
+            self.mounted_scope = Some(scope);
+            changes
+        } else {
+            rows::MountChanges::default()
+        };
+        let mounted = changes.mounted.len();
+        if changes.unmounted != 0 {
+            self.invalid_inputs
+                .retain(|id| self.rows.field_for_widget(*id).is_some());
+        }
+        let mut written = self.trace.then(BTreeSet::new);
+        self.affected.extend(changes.mounted);
+        let mut work = MaterialDefinitionInspectorWork {
+            mounted,
+            unmounted: changes.unmounted,
+            reconciled_groups: changes.groups,
+            ..Default::default()
+        };
+        if let Some(base) = self.accepted.as_ref().filter(|_| scope.subject.is_some()) {
+            let enabled = self.writable;
+            let refresh_all = self.refresh_all || self.last_enabled != Some(enabled);
+            let values = || rows::Values {
+                edit: self
+                    .submitted
+                    .as_ref()
+                    .map(|request| &request.definition)
+                    .or(self.acknowledged.as_ref())
+                    .or(self.draft.as_ref())
+                    .unwrap_or(base),
+                textures: &self.textures,
+                enabled,
+                segment: self.segment.as_ref().map(|(field, _)| field.as_str()),
+            };
+            let fields = std::mem::take(&mut self.affected)
+                .into_iter()
+                .collect::<Vec<_>>();
+            let scene = ui.runtime_mut().scene_mut();
+            for id in std::mem::take(&mut self.reset_inputs) {
+                if let Some(field) = self.rows.field_for_widget(id)
+                    && scene
+                        .with_widget_mut_preserving_structure(id, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::InputNumber>()
+                                .unwrap()
+                                .cancel_edit();
+                        })
+                        .is_some()
+                {
+                    work.writes += 1;
+                    if let Some(written) = &mut written {
+                        written.insert(field.to_owned());
+                    }
+                }
+            }
+            if refresh_all || !fields.is_empty() {
+                let change = if refresh_all {
+                    InspectorChange::AllVisible
+                } else {
+                    InspectorChange::Fields(&fields)
+                };
+                let (reads, writes) = self.rows.project(scene, values(), change, &mut written);
+                work.reads += reads;
+                work.writes += writes;
+            }
+            if let Some((field, reset_input)) = restore {
+                let (reads, writes) = self.rows.restore(scene, values(), field, reset_input);
+                work.reads += reads;
+                work.writes += writes;
+                if writes != 0
+                    && let Some(written) = &mut written
+                {
+                    written.insert(field.into());
+                }
+            }
+            work.action_writes = self.rows.set_actions(
+                scene,
+                enabled && !self.blocked && !self.awaiting_author && self.submitted.is_none(),
+                self.draft.is_some(),
+            );
+            self.last_enabled = Some(enabled);
+        } else {
+            self.affected.clear();
+            self.reset_inputs.clear();
+            self.last_enabled = None;
+        }
+        self.refresh_all = false;
+        self.work.reads += work.reads;
+        self.work.writes += work.writes;
+        self.work.action_writes += work.action_writes;
+        self.work.mounted += work.mounted;
+        self.work.unmounted += work.unmounted;
+        self.work.reconciled_groups += work.reconciled_groups;
+        if self.trace && (work != MaterialDefinitionInspectorWork::default() || reason != "frame") {
+            let written: Vec<_> = written.unwrap_or_default().into_iter().collect();
+            eprintln!(
+                "material_inspector projection cause={reason} visible_rows={} reads={} writes={} action_writes={} mounted={} unmounted={} reconciled_groups={} written={written:?}",
+                self.rows.fields.len(),
+                work.reads,
+                work.writes,
+                work.action_writes,
+                work.mounted,
+                work.unmounted,
+                work.reconciled_groups,
+            );
+        }
+        Ok(())
     }
+
     pub fn action(
         &mut self,
         ui: &mut DeclarativeUi,
         action: &UiAction,
     ) -> Option<MaterialDefinitionInspectorDecision> {
         use MaterialDefinitionInspectorDecision as Decision;
-        let key = self
-            .ids
-            .iter()
-            .find(|(_, id)| **id == action.source)
-            .map(|(key, _)| key.clone());
-        let Some(key) = key else {
+        if let Some(toggled) = self.rows.toggle(
+            ui.runtime_mut().scene_mut(),
+            action,
+            self.visible && self.baseline.is_some(),
+        ) {
+            if !toggled {
+                return Some(Decision::Rejected);
+            }
+            if self
+                .segment
+                .as_ref()
+                .is_some_and(|(key, _)| !self.rows.segment_visible(key))
+            {
+                self.restore_segment();
+            }
+            self.mounted_scope = None;
+            self.sync_widgets(ui, "group", None)
+                .expect("material groups must reconcile");
+            return Some(Decision::Updated);
+        }
+        let Some(key) = self.rows.field_for_widget(action.source).map(str::to_owned) else {
             return self
+                .rows
                 .retired
                 .contains(&action.source)
                 .then_some(Decision::Rejected);
         };
-        if form::is_select(&key)
-            && (action.kind != UiActionKind::SelectionChanged
-                || !matches!(
-                    &action.value,
-                    UiActionValue::Selection {
-                        key: Some(eui::UiSelectionKey::Text(_)),
-                        ..
-                    }
-                ))
+        let kind = self.rows.fields.get(&key).map(|control| control.kind);
+        let numeric = kind == Some(rows::Kind::Number);
+        let select = kind == Some(rows::Kind::Select);
+        let selection = action.kind == UiActionKind::SelectionChanged
+            && matches!(
+                &action.value,
+                UiActionValue::Selection {
+                    key: Some(eui::UiSelectionKey::Text(_)),
+                    ..
+                }
+            );
+        if !self.visible
+            || !self.writable
+            || self.blocked
+            || self.awaiting_author
+            || self.submitted.is_some()
         {
+            if select && !selection && action.kind != UiActionKind::Opened {
+                return None;
+            }
+            // Temporary submission state gates the action, while enabled styling remains
+            // tied to actual field permissions. Restore only the input that attempted a change.
+            let restore = kind
+                .filter(|_| self.visible && self.writable)
+                .map(|_| (key.as_str(), numeric || select));
+            self.invalid_inputs.remove(&action.source);
+            self.sync_widgets(ui, "blocked", restore)
+                .expect("material rows remain mounted");
+            return Some(Decision::Rejected);
+        }
+        if select && !selection {
             return None;
         }
-        // 校验保持 Draft 值不变时，用户输入仍可能改变 Widget 缓冲；
-        // 只有空闲帧同步可以使用值缓存。
-        self.widget_values = None;
-        if !self.writable || self.blocked || self.submitted.is_some() {
-            self.message = "材质只读或等待确认，输入已拒绝".into();
-            self.sync_widgets(ui);
-            return Some(Decision::Rejected);
+        if numeric {
+            let invalid = ui
+                .runtime()
+                .scene()
+                .with_widget(action.source, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::InputNumber>()
+                        .unwrap()
+                        .error()
+                        .is_some()
+                })
+                .unwrap_or(true);
+            if invalid {
+                self.invalid_inputs.insert(action.source);
+            } else {
+                self.invalid_inputs.remove(&action.source);
+            }
         }
         let baseline = self.baseline.as_ref()?.clone();
         let base = self.accepted.as_ref()?.clone();
         self.feedback = None;
-        let decision = if key == "ma-author-cancel" && action.kind == UiActionKind::Activated {
+        let decision = if key == rows::CANCEL && action.kind == UiActionKind::Activated {
             self.cancel_draft(ui);
             Decision::Cancelled
-        } else if key == "ma-author-apply" && action.kind == UiActionKind::Activated {
-            let invalid_input =
-                self.ids
-                    .iter()
-                    .filter(|(key, _)| form::is_number(key))
-                    .any(|(_, id)| {
-                        ui.runtime()
-                            .scene()
-                            .with_widget(*id, |w| {
-                                w.as_any()
-                                    .downcast_ref::<eui::InputNumber>()
-                                    .is_some_and(|n| n.error().is_some())
-                            })
-                            .unwrap_or(true)
-                    });
-            if self.segment.is_some() || invalid_input {
+        } else if key == rows::APPLY && action.kind == UiActionKind::Activated {
+            if self.segment.is_some() || !self.invalid_inputs.is_empty() {
                 self.message = "请先完成或修正当前数值输入".into();
                 Decision::Rejected
             } else {
@@ -721,7 +915,7 @@ impl MaterialDefinitionInspector {
             }
         } else {
             let prior = self.draft.clone().unwrap_or(base);
-            if action.kind == UiActionKind::EditStarted && form::is_number(&key) {
+            if action.kind == UiActionKind::EditStarted && numeric {
                 if self.segment.is_some() || !form::number_enabled(&prior, &key) {
                     Decision::Rejected
                 } else {
@@ -729,10 +923,10 @@ impl MaterialDefinitionInspector {
                         self.draft_source_key = self.source_key.clone();
                     }
                     self.draft = Some(prior.clone());
-                    self.segment = Some((key, prior));
+                    self.segment = Some((key.clone(), prior));
                     Decision::Updated
                 }
-            } else if action.kind == UiActionKind::EditCancelled && form::is_number(&key) {
+            } else if action.kind == UiActionKind::EditCancelled && numeric {
                 if self
                     .segment
                     .as_ref()
@@ -740,13 +934,13 @@ impl MaterialDefinitionInspector {
                 {
                     let (_, prior) = self.segment.take().unwrap();
                     self.draft = Some(prior);
+                    self.affected.insert(key.clone());
                     self.generation = self.generation.wrapping_add(1);
                     Decision::Updated
                 } else {
                     Decision::Rejected
                 }
             } else {
-                let numeric = form::is_number(&key);
                 if (!numeric && self.segment.is_some())
                     || (numeric
                         && !self
@@ -757,6 +951,15 @@ impl MaterialDefinitionInspector {
                     Decision::Rejected
                 } else {
                     let mut candidate = prior;
+                    let texture_role = key
+                        .strip_suffix("-source")
+                        .filter(|_| form::field(&key).is_some_and(|(_, field)| field == "source"));
+                    let binding = |edit: &MaterialDefinitionEdit| {
+                        form::field(&key).is_some_and(|(role, _)| {
+                            edit.textures.iter().any(|binding| binding.usage == role)
+                        })
+                    };
+                    let was_bound = texture_role.is_some() && binding(&candidate);
                     match form::edit(&mut candidate, &key, action, &self.textures)
                         .and_then(|_| form::validate(&candidate))
                     {
@@ -764,6 +967,15 @@ impl MaterialDefinitionInspector {
                             if self.draft.is_none() {
                                 self.draft_source_key = self.source_key.clone();
                             }
+                            if let Some(role) = texture_role
+                                && was_bound != binding(&candidate)
+                            {
+                                let dependency = format!("{role}-binding");
+                                self.affected.insert(dependency.clone());
+                                self.draft_fields.insert(dependency);
+                            }
+                            self.affected.insert(key.clone());
+                            self.draft_fields.insert(key.clone());
                             self.draft = Some(candidate);
                             if action.kind == UiActionKind::EditConfirmed {
                                 self.segment = None;
@@ -783,7 +995,10 @@ impl MaterialDefinitionInspector {
         if decision == Decision::Rejected {
             self.feedback = Some(self.message.clone());
         }
-        self.sync_widgets(ui);
+        let restore = (decision == Decision::Rejected && kind.is_some() && !numeric)
+            .then_some((key.as_str(), false));
+        self.sync_widgets(ui, &key, restore)
+            .expect("material rows remain mounted");
         Some(decision)
     }
     /// 即使当前表单已切换并返回 false，Host 仍须在原 Project 消费迟到 Applied。
@@ -805,6 +1020,7 @@ impl MaterialDefinitionInspector {
         self.unknown = false;
         self.generation = self.generation.wrapping_add(1);
         if self.baseline.as_ref() != Some(baseline) {
+            self.affected.append(&mut self.draft_fields);
             self.feedback = None;
             self.message = "原材质操作已有确定结果；当前作者基线已改变".into();
             return false;
@@ -812,9 +1028,14 @@ impl MaterialDefinitionInspector {
         self.message = match result {
             MaterialSubmissionResult::Applied => {
                 self.awaiting_author = true;
+                self.acknowledged = Some(request.definition);
+                self.draft_fields.clear();
                 "已确认完整材质，等待作者快照更新".into()
             }
-            MaterialSubmissionResult::NoChange => "材质未改变".into(),
+            MaterialSubmissionResult::NoChange => {
+                self.affected.append(&mut self.draft_fields);
+                "材质未改变".into()
+            }
             MaterialSubmissionResult::Rejected(error) => {
                 self.draft = Some(request.definition);
                 self.draft_source_key = request.source_key;

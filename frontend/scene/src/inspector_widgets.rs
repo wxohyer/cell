@@ -9,7 +9,6 @@ pub struct SceneInspectorWidgets {
     transform_inputs: [WidgetId; 9],
     entity_active: WidgetId,
     transform_visible: WidgetId,
-    properties_tabs: WidgetId,
     write_buttons: [WidgetId; 4],
     import_button: WidgetId,
     pub scale_link: WidgetId,
@@ -18,8 +17,6 @@ pub struct SceneInspectorWidgets {
 
 /// 从授权 Scene 状态导出的只读控件投影，说明当前显示值、目标变化及编辑门禁。
 pub struct SceneInspectorWidgetState {
-    pub active: bool,
-    pub inspector_is_editor: bool,
     pub visible: Option<TransformDraft>,
     pub owner_changed: bool,
     pub basis_changed: bool,
@@ -55,7 +52,6 @@ impl SceneInspectorWidgets {
                 id("scene-scale-z")?,
             ],
             entity_active: id("scene-entity-active")?,
-            properties_tabs: id("scene-properties-tabs")?,
             transform_visible: id("scene-transform-visible")?,
             write_buttons: [WidgetId::new_v4(); 4],
             import_button: WidgetId::new_v4(),
@@ -147,19 +143,6 @@ impl SceneInspectorWidgets {
                     .downcast_mut::<eui::Dropdown>()
                     .unwrap()
                     .set_disabled(!state.enabled || !state.ready || state.submitted);
-            });
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.properties_tabs, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::TabView>()
-                    .unwrap()
-                    .set_active_key(if state.active && state.inspector_is_editor {
-                        "scene"
-                    } else {
-                        "other"
-                    });
             });
         for (axis, id) in self.transform_inputs.into_iter().enumerate() {
             let value = state

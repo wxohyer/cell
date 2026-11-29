@@ -55,11 +55,10 @@ fn advanced_extensions_share_one_draft_cancel_and_nine_key_apply_candidate() {
     let semantic = request
         .semantic_request(SequenceIdGenerator::new(187392).generate())
         .unwrap();
-    let SemanticValue::Object(def) = &semantic.arguments[&"material.definition".parse().unwrap()]
-    else {
+    let SemanticValue::Object(def) = &semantic.arguments["material.definition"] else {
         panic!()
     };
-    let SemanticValue::Object(ext) = &def[&"material.extensions".parse().unwrap()] else {
+    let SemanticValue::Object(ext) = &def["material.extensions"] else {
         panic!()
     };
     assert_eq!(ext.len(), 9);
@@ -78,6 +77,34 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        let mut fixture = Self::new_collapsed();
+        for group in [
+            "reflection",
+            "anisotropy",
+            "coat",
+            "sheen",
+            "transmission",
+            "subsurface",
+            "textures",
+        ] {
+            fixture.group(group, true);
+        }
+        for (_, role, _) in form::ROLES {
+            fixture.group(&format!("texture-{role}"), true);
+        }
+        for _ in 0..3 {
+            fixture.ui.runtime_mut().scene_mut().update(
+                math::Vec2::new(480., 900.),
+                eui::UiInput {
+                    delta_seconds: 1.,
+                    ..Default::default()
+                },
+            );
+        }
+        fixture
+    }
+
+    fn new_collapsed() -> Self {
         let mut ids = SequenceIdGenerator::new(1098104);
         let material = MaterialAsset {
             model: MaterialModel::Pbr {
@@ -166,6 +193,26 @@ impl Fixture {
         result.sync();
         result
     }
+    fn group(&mut self, group: &str, opened: bool) {
+        let id = self
+            .view
+            .control_id(&format!("ma-group-{group}-toggle"))
+            .unwrap();
+        let kind = if opened {
+            UiActionKind::Expanded
+        } else {
+            UiActionKind::Collapsed
+        };
+        let action = UiAction::new(id, kind).with_value(UiActionValue::Expansion {
+            key: group.into(),
+            active_keys: if opened { vec![group.into()] } else { vec![] },
+        });
+        assert_eq!(
+            self.view.action(&mut self.ui, &action),
+            Some(Decision::Updated)
+        );
+    }
+
     fn sync(&mut self) {
         self.sync_source(None);
     }
@@ -752,26 +799,21 @@ fn transmission_mounted_100_updates_cancel_and_one_apply_preserve_complete_defin
         .semantic_request(SequenceIdGenerator::new(789456).generate())
         .unwrap();
     assert_eq!(semantic.operation.as_str(), "material.definition_set");
-    let SemanticValue::Object(definition) =
-        &semantic.arguments[&"material.definition".parse().unwrap()]
-    else {
+    let SemanticValue::Object(definition) = &semantic.arguments["material.definition"] else {
         panic!()
     };
-    let SemanticValue::Object(extensions) = &definition[&"material.extensions".parse().unwrap()]
-    else {
+    let SemanticValue::Object(extensions) = &definition["material.extensions"] else {
         panic!()
     };
-    let SemanticValue::Object(transmission) =
-        &extensions[&"material.transmission".parse().unwrap()]
-    else {
+    let SemanticValue::Object(transmission) = &extensions["material.transmission"] else {
         panic!()
     };
     assert_eq!(
-        transmission[&"material.profile".parse().unwrap()],
+        transmission["material.profile"],
         SemanticValue::Text("thin_sheet".into())
     );
     assert_eq!(
-        transmission[&"material.factor".parse().unwrap()],
+        transmission["material.factor"],
         SemanticValue::Number(0.123456789012345)
     );
     assert_eq!(
@@ -1014,20 +1056,18 @@ fn solid_profile_and_volume_drafts_cancel_and_emit_one_complete_command() {
     let semantic = request
         .semantic_request(SequenceIdGenerator::new(789457).generate())
         .unwrap();
-    let SemanticValue::Object(def) = &semantic.arguments[&"material.definition".parse().unwrap()]
-    else {
+    let SemanticValue::Object(def) = &semantic.arguments["material.definition"] else {
         panic!()
     };
-    let SemanticValue::Object(ext) = &def[&"material.extensions".parse().unwrap()] else {
+    let SemanticValue::Object(ext) = &def["material.extensions"] else {
         panic!()
     };
     assert_eq!(ext.len(), 9);
-    let SemanticValue::Object(transmission) = &ext[&"material.transmission".parse().unwrap()]
-    else {
+    let SemanticValue::Object(transmission) = &ext["material.transmission"] else {
         panic!()
     };
     assert_eq!(
-        transmission[&"material.profile".parse().unwrap()],
+        transmission["material.profile"],
         SemanticValue::Text("solid".into())
     );
     assert_eq!(
@@ -1456,10 +1496,11 @@ fn idle_material_frames_do_not_reinvalidate_all_texture_and_pbr_select_layouts()
         .update(math::Vec2::new(800., 900.), eui::UiInput::default());
     let selects: Vec<_> = f
         .view
-        .ids
-        .iter()
-        .filter(|(key, _)| form::is_select(key))
-        .map(|(_, id)| *id)
+        .rows
+        .fields
+        .values()
+        .filter(|control| control.kind == rows::Kind::Select)
+        .map(|control| control.id)
         .collect();
     assert!(!selects.is_empty());
     for _ in 0..32 {
@@ -1515,14 +1556,8 @@ fn viewport_paint_preserves_focused_draft_across_scroll_and_popup_overlay() {
     for enabled in [false, true] {
         f.ui.runtime_mut()
             .scene_mut()
-            .with_widget_mut_preserving_structure(f.view.container, |widget| {
-                let mut configured = false;
-                widget.visit_children_mut(&mut |child| {
-                    if !configured {
-                        configured = cull(child, enabled);
-                    }
-                });
-                assert!(configured);
+            .with_widget_mut_preserving_structure(f.view.rows.view, |widget| {
+                assert!(cull(widget, enabled));
             });
         let frame =
             f.ui.runtime_mut()
@@ -1632,4 +1667,253 @@ fn read_error_before_author_frame_retires_old_controls_without_author_baseline()
             .action(&mut f.ui, &UiAction::new(old, UiActionKind::EditStarted)),
         Some(Decision::Rejected)
     );
+}
+
+#[test]
+fn material_projection_reads_only_the_edited_row_and_skips_collapsed_draft_fields() {
+    let mut fixture = Fixture::new_collapsed();
+    let roughness = fixture.view.control_id("ma-author-roughness").unwrap();
+    assert_eq!(fixture.view.work().reads, 14);
+    assert!(fixture.view.control_id("ma-author-ior").is_none());
+    assert!(
+        fixture
+            .view
+            .control_id("ma-texture-base_color-source")
+            .is_none()
+    );
+
+    let before = fixture.view.work();
+    fixture.change("ma-author-roughness", 0.37);
+    let after = fixture.view.work();
+    assert_eq!(after.reads - before.reads, 1);
+    assert_eq!(after.writes - before.writes, 1);
+    assert_eq!(after.reconciled_groups, before.reconciled_groups);
+    assert_eq!(
+        fixture.view.control_id("ma-author-roughness"),
+        Some(roughness)
+    );
+    fixture.sync();
+    assert_eq!(
+        fixture.view.work(),
+        after,
+        "idle sync does not project fields"
+    );
+    assert!(fixture.view.cancel_draft(&mut fixture.ui));
+
+    let before = fixture.view.work();
+    fixture.group("reflection", true);
+    let after = fixture.view.work();
+    assert_eq!(after.reads - before.reads, 5);
+    assert_eq!(after.mounted - before.mounted, 5);
+    assert_eq!(after.reconciled_groups - before.reconciled_groups, 1);
+    let retired = fixture.view.control_id("ma-author-ior").unwrap();
+    fixture.change("ma-author-ior", 1.8);
+    let before = fixture.view.work();
+    fixture.group("reflection", false);
+    let after = fixture.view.work();
+    assert_eq!(after.reads, before.reads);
+    assert_eq!(after.writes, before.writes);
+    assert_eq!(after.unmounted - before.unmounted, 5);
+    assert_eq!(
+        fixture.view.control_id("ma-author-roughness"),
+        Some(roughness)
+    );
+    assert_eq!(
+        fixture.view.action(
+            &mut fixture.ui,
+            &UiAction::new(retired, UiActionKind::EditStarted)
+        ),
+        Some(Decision::Rejected)
+    );
+    assert!(fixture.view.cancel_draft(&mut fixture.ui));
+    assert_eq!(fixture.view.work().reads, after.reads);
+    assert_eq!(fixture.view.work().writes, after.writes);
+    fixture.group("reflection", true);
+    let reopened = fixture.view.control_id("ma-author-ior").unwrap();
+    assert_ne!(reopened, retired);
+    fixture
+        .ui
+        .runtime()
+        .scene()
+        .with_widget(reopened, |widget| {
+            assert_eq!(
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .value(),
+                fixture.view.accepted.as_ref().unwrap().extensions.ior
+            );
+        })
+        .unwrap();
+}
+
+#[test]
+fn material_acceptance_keeps_rows_through_pending_and_fresh_author_frames() {
+    let mut fixture = Fixture::new_collapsed();
+    fixture.group("textures", true);
+    fixture.group("texture-base_color", true);
+    let texture_source = fixture
+        .view
+        .control_id("ma-texture-base_color-source")
+        .unwrap();
+    let lease = fixture.baseline.lease;
+    fixture
+        .view
+        .bind_active_material(Some((fixture.author.project, fixture.author.asset, lease)));
+    let roughness = fixture.view.control_id("ma-author-roughness").unwrap();
+    let metallic = fixture.view.control_id("ma-author-metallic").unwrap();
+    fixture.change("ma-author-roughness", 0.37);
+    let before = fixture.view.work();
+    let request = fixture.apply();
+    let after = fixture.view.work();
+    assert_eq!(after.reads, before.reads);
+    assert_eq!(after.writes, before.writes);
+    assert_eq!(after.reconciled_groups, before.reconciled_groups);
+    assert_eq!(
+        fixture.action(
+            "ma-author-metallic",
+            UiActionKind::EditStarted,
+            UiActionValue::None
+        ),
+        Some(Decision::Rejected)
+    );
+    assert!(fixture.view.segment.is_none());
+    assert!(
+        fixture
+            .view
+            .complete(&request.baseline, MaterialSubmissionResult::Applied)
+    );
+    let after_blocked = fixture.view.work();
+    fixture.view.sync(&mut fixture.ui, None).unwrap();
+    assert_eq!(fixture.view.work(), after_blocked);
+    assert_eq!(
+        fixture.view.control_id("ma-author-roughness"),
+        Some(roughness)
+    );
+    assert!(fixture.view.preview_candidate().is_none());
+
+    let mut material = before_material(&fixture.author);
+    material
+        .model
+        .apply_base_parameters(request.definition.base)
+        .unwrap();
+    fixture.author.document.bytes = Arc::new(
+        AssetDocument::new(AssetData::Material(material))
+            .encode()
+            .unwrap(),
+    )
+    .into();
+    fixture.author.document.revision += 1;
+    fixture.author.document.dirty = true;
+    fixture.baseline.version.author_revision = fixture.author.document.revision;
+    fixture.baseline.author_fingerprint = db::BlobId::for_bytes(&fixture.author.document.bytes);
+    fixture.baseline.dirty = true;
+    fixture.options_generation += 1;
+    fixture.sync();
+    assert_eq!(fixture.view.work().reads, after_blocked.reads);
+    assert_eq!(fixture.view.work().writes, after_blocked.writes);
+    assert_eq!(
+        fixture.view.work().reconciled_groups,
+        after_blocked.reconciled_groups
+    );
+    assert_eq!(
+        fixture.view.control_id("ma-author-roughness"),
+        Some(roughness)
+    );
+    assert_eq!(
+        fixture.view.control_id("ma-author-metallic"),
+        Some(metallic)
+    );
+    assert_eq!(
+        fixture
+            .view
+            .preview_candidate()
+            .unwrap()
+            .parameters
+            .roughness,
+        0.37
+    );
+
+    assert_eq!(
+        fixture.view.control_id("ma-texture-base_color-source"),
+        Some(texture_source)
+    );
+
+    fixture.options.swap(0, 1);
+    fixture.sync();
+    assert_ne!(
+        fixture.view.control_id("ma-texture-base_color-source"),
+        Some(texture_source)
+    );
+    let late = UiAction::new(texture_source, UiActionKind::SelectionChanged).with_value(
+        UiActionValue::Selection {
+            index: 1,
+            key: Some(eui::UiSelectionKey::Text("texture-0".into())),
+        },
+    );
+    assert_eq!(
+        fixture.view.action(&mut fixture.ui, &late),
+        Some(Decision::Rejected)
+    );
+    assert!(fixture.view.draft.is_none());
+
+    let before_hidden = fixture.view.work();
+    fixture.view.set_visible(false);
+    fixture.sync();
+    assert_eq!(fixture.view.work().reads, before_hidden.reads);
+    assert_eq!(fixture.view.work().writes, before_hidden.writes);
+    assert!(fixture.view.control_id("ma-author-roughness").is_none());
+    assert_eq!(
+        fixture
+            .view
+            .preview_candidate()
+            .unwrap()
+            .parameters
+            .roughness,
+        0.37
+    );
+}
+
+#[test]
+fn hiding_the_panel_retires_the_active_edit_and_keeps_the_completed_draft() {
+    let mut fixture = Fixture::new_collapsed();
+    fixture.change("ma-author-metallic", 0.37);
+    let old = fixture.view.control_id("ma-author-roughness").unwrap();
+    assert_eq!(
+        fixture.action(
+            "ma-author-roughness",
+            UiActionKind::EditStarted,
+            UiActionValue::None
+        ),
+        Some(Decision::Updated)
+    );
+    assert_eq!(
+        fixture.action(
+            "ma-author-roughness",
+            UiActionKind::ValueChanged,
+            UiActionValue::Number(0.77)
+        ),
+        Some(Decision::Updated)
+    );
+    let before = fixture.view.work();
+    fixture.view.set_visible(false);
+    fixture.sync();
+    assert!(fixture.view.segment.is_none());
+    assert_eq!(fixture.view.work().reads, before.reads);
+    assert_eq!(fixture.view.work().writes, before.writes);
+    assert_eq!(
+        fixture.view.action(
+            &mut fixture.ui,
+            &UiAction::new(old, UiActionKind::EditConfirmed)
+        ),
+        Some(Decision::Rejected)
+    );
+    fixture.view.set_visible(true);
+    fixture.sync();
+    let candidate = fixture.view.preview_candidate().unwrap();
+    assert_eq!(candidate.parameters.metallic, 0.37);
+    assert_eq!(candidate.parameters.roughness, 0.6);
+    assert_ne!(fixture.view.control_id("ma-author-roughness"), Some(old));
+    assert_eq!(fixture.apply().definition.base, candidate.parameters);
 }

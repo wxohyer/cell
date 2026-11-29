@@ -310,7 +310,6 @@ pub struct CellEditor {
     automation_editor_ui: automation_editor_ui::EditorUiHost,
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
-    material_inspector: asset_preview::material_inspector::MaterialDefinitionInspector,
     recipe_inspector: asset_preview::render_recipe_inspector::RenderRecipeInspector,
     recipe_author_ui: render_recipe_author::RecipeAuthorUi,
     material_overlay: material_overlay::MaterialOverlayUi,
@@ -426,7 +425,7 @@ impl CellEditor {
         let mut mounted_rows = self.scene_ui.inspector_outputs_mut();
         mounted_rows.extend(self.inspector_host.blueprint.outputs_mut());
         mounted_rows.extend(self.inspector_host.ui.outputs_mut());
-        mounted_rows.extend(self.material_inspector.outputs_mut());
+        mounted_rows.extend(self.inspector_host.material.outputs_mut());
         mounted_rows.extend(self.recipe_inspector.outputs_mut());
         mounted_rows.extend(self.project_settings.template_outputs_mut());
         if let Some(output) = self.debugger_ui.template_output_mut() {
@@ -640,11 +639,6 @@ impl CellEditor {
             .expect("Cell Editor Scene layout must have stable ids");
         let inspector_host = inspector_host::InspectorHost::new(declarative.output())
             .expect("Cell Editor property inspectors");
-        let material_inspector =
-            asset_preview::material_inspector::MaterialDefinitionInspector::new(
-                declarative.output(),
-            )
-            .expect("Cell Editor Material Inspector");
         let recipe_inspector = asset_preview::render_recipe_inspector::RenderRecipeInspector::new(
             declarative.output(),
         )
@@ -685,7 +679,6 @@ impl CellEditor {
             declarative,
             run_output,
             author_views,
-            material_inspector,
             recipe_inspector,
             recipe_author_ui: Default::default(),
             material_overlay: Default::default(),
@@ -1456,27 +1449,6 @@ impl CellEditor {
             "ui.author-status".into(),
             UiValue::Text(self.project_controller.ui_status()),
         );
-        if active {
-            for name in ["scene-properties-tabs"] {
-                if name == "scene-properties-tabs"
-                    && !matches!(self.inspector_owner, InspectorOwner::Editor)
-                {
-                    continue;
-                }
-                if let Some(id) = self.declarative.output().id(name) {
-                    self.declarative
-                        .runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut(id, |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui::TabView>()
-                                .unwrap()
-                                .set_active_key("ui");
-                        });
-                }
-            }
-        }
     }
 
     fn process_author_actions(&mut self) -> bool {
@@ -2141,25 +2113,6 @@ impl CellEditor {
                 .insert("scene.status".into(), UiValue::Text(hint));
         }
         self.refresh_author_ui();
-        if self.author_surface_is_blueprint() {
-            for name in ["scene-properties-tabs"] {
-                if name == "scene-properties-tabs" && self.inspector_owner != InspectorOwner::Editor
-                {
-                    continue;
-                }
-                if let Some(id) = self.declarative.output().id(name) {
-                    self.declarative
-                        .runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut(id, |w| {
-                            w.as_any_mut()
-                                .downcast_mut::<eui::TabView>()
-                                .unwrap()
-                                .set_active_key("blueprint");
-                        });
-                }
-            }
-        }
         if opened_ui_logic {
             self.show_hierarchy(EditorKind::Ui);
             if let Some(canvas) = self
@@ -2176,8 +2129,7 @@ impl CellEditor {
         self.sync_graph_directory();
         self.sync_blueprint_breadcrumb();
         self.sync_blueprint_palette();
-        self.select_material_inspector_tab();
-        self.select_recipe_inspector_tab();
+        self.select_inspector_tab();
         // Document mounting establishes the real view identity after the early binding pass.
         self.sync_recipe_author();
         self.sync_material_author();
@@ -3842,7 +3794,9 @@ impl CellEditor {
         self.retire_unconfirmed_behavior_reuse_drafts();
         self.hierarchy_views
             .cancel(self.declarative.runtime_mut().scene_mut());
-        self.material_inspector.cancel_draft(&mut self.declarative);
+        self.inspector_host
+            .material
+            .cancel_draft(&mut self.declarative);
         self.recipe_inspector.cancel_draft(&mut self.declarative);
         self.sync_material_overlay();
         self.sync_recipe_candidate();
@@ -4477,7 +4431,9 @@ impl EuiApplication for CellEditor {
                 self.project_controller.cancel_hdr_texture_import();
             }
             self.cancel_scene_create();
-            self.material_inspector.cancel_draft(&mut self.declarative);
+            self.inspector_host
+                .material
+                .cancel_draft(&mut self.declarative);
             self.recipe_inspector.cancel_draft(&mut self.declarative);
             self.sync_recipe_candidate();
             self.sync_material_overlay();

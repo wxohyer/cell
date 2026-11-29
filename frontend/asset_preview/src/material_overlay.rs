@@ -418,5 +418,9 @@ pub(crate) fn validate_parameters(model: &PbrBaseParameters) -> Result<(), Strin
 pub(crate) mod tests;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "material_overlay_author_fixture.rs"]
+pub(crate) mod author_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "material_draft_overlay_tests.rs"]
 pub(crate) mod draft_tests;

@@ -25,15 +25,18 @@ mod definition;
 pub use definition::{
     DEFINITION_INSPECTOR_TEMPLATE, MaterialDefinitionApplyRequest, MaterialDefinitionBaseline,
     MaterialDefinitionInspector, MaterialDefinitionInspectorDecision,
-    MaterialDefinitionInspectorFrame, MaterialTextureOption,
+    MaterialDefinitionInspectorFrame, MaterialDefinitionInspectorWork, MaterialTextureOption,
 };
 
 pub const INSPECTOR_TEMPLATE: &str = r#"<Tab key="material" title="材质属性"><ScrollView horizontal-scroll="false" padding="0"><VBox padding="12" spacing="8"><Label text="基础 PBR 参数"/><Label id="ma-author-status" class="ma-author-caption" text="正在读取作者状态…"/><VBox id="ma-author-rows" padding="0" spacing="0" slot-cross-align="stretch"/></VBox></ScrollView></Tab>"#;
-pub const INSPECTOR_STYLES: &str = r#"
+pub const INSPECTOR_STYLES: &str = concat!(
+    r#"
 .ma-author-caption { font-size: 11; color: token(color.muted); }
 .ma-author-field { font-size: 12; }
 .ma-author-number { min-width: 0; height: 28; font-size: 12; spinner-width: 0; }
-"#;
+"#,
+    include_str!("../ui/material_inspector.eui.css")
+);
 const FORM: &str = r##"<VBox padding="0" spacing="7">
 <Label text="基础颜色" class="ma-author-field"/><HBox padding="0" spacing="4"><InputNumber id="ma-author-base-r" class="ma-author-number" format="#.###" prefix="R" value="1" min="0" max="1" step="0.01" slot-grow="1"/><InputNumber id="ma-author-base-g" class="ma-author-number" format="#.###" prefix="G" value="1" min="0" max="1" step="0.01" slot-grow="1"/><InputNumber id="ma-author-base-b" class="ma-author-number" format="#.###" prefix="B" value="1" min="0" max="1" step="0.01" slot-grow="1"/><InputNumber id="ma-author-base-a" class="ma-author-number" format="#.###" prefix="A" value="1" min="0" max="1" step="0.01" slot-grow="1"/></HBox>
 <Label text="金属度" class="ma-author-field"/><InputNumber id="ma-author-metallic" class="ma-author-number" slot-cross-align="stretch" format="#.###" value="0" min="0" max="1" step="0.01"/>

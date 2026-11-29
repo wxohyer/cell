@@ -178,8 +178,6 @@ impl SceneUi {
         self.widgets.sync(
             ui,
             SceneInspectorWidgetState {
-                active,
-                inspector_is_editor: frame.inspector_is_editor,
                 visible: projection.visible,
                 owner_changed: projection.owner_changed,
                 basis_changed: projection.basis_changed,

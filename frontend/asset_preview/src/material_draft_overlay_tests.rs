@@ -1,4 +1,4 @@
-//! 使用真实 Project 支持的候选依赖，不手工伪造 Draft proof。
+//! 通过受限项目查询夹具构造候选依赖，资格由正式工厂验证。
 use super::*;
 use cell_id::NamespacedIdGenerator;
 use cell_project::*;
@@ -10,7 +10,7 @@ use scene_editor::{
     resource_cache::ResourceCache,
 };
 use std::collections::BTreeMap;
-/// 测试中的精确纹理读取器，借用真实项目端口与目录以构造封闭依赖。
+/// 测试中的精确纹理读取器，借用项目查询夹具与目录以构造封闭依赖。
 struct Reader<'a> {
     port: &'a super::author_tests::Port,
     catalog: SceneProjectionCatalog,
@@ -111,7 +111,7 @@ impl MaterialDraftTextureReaders for Readers<'_> {
             .map(|reader| reader as &dyn SceneSnapshotReadPort)
     }
 }
-/// 完整材质草稿测试夹具，持有真实作者根、依赖、候选和预览租约。
+/// 完整材质草稿测试夹具，持有已校验的作者根、依赖、候选和预览租约。
 pub(crate) struct Fixture {
     pub author: Arc<AuthorMaterialResourceSnapshot>,
     pub anchor: Arc<AuthorMaterialAnchor>,

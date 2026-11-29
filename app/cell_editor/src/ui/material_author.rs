@@ -9,7 +9,7 @@ impl CellEditor {
     pub(super) fn sync_material_author(&mut self) {
         if let Some((baseline, result)) = self.project_controller.take_material_definition_receipt()
         {
-            self.material_inspector.complete(&baseline, result);
+            self.inspector_host.material.complete(&baseline, result);
         }
         // Legacy commands still consume their definite Core result in the Host.
         let _ = self.project_controller.take_material_author_receipt();
@@ -21,6 +21,16 @@ impl CellEditor {
             .active_document()
             .filter(|(_, kind)| *kind == EditorKind::Material)
             .map(|(asset, _)| asset);
+        let visible = asset.is_some()
+            && self.inspector_owner == InspectorOwner::Editor
+            && self.tool_view_visible("properties");
+        self.inspector_host.material.set_visible(visible);
+        self.inspector_host.material.bind_active_material(
+            self.project_controller
+                .current_project_id()
+                .zip(asset)
+                .map(|(project, asset)| (project, asset, lease)),
+        );
         self.project_controller.request_material_author(asset);
         if let Some(asset) = asset {
             // Start the sealed preview read before constructing the advanced
@@ -38,7 +48,8 @@ impl CellEditor {
                 .map(str::to_owned)
         {
             self.material_overlay.inspector_pending = false;
-            self.material_inspector
+            self.inspector_host
+                .material
                 .show_read_error(&mut self.declarative, &error)
                 .expect("Material read error must retire prior fields");
             self.sync_material_overlay();
@@ -74,7 +85,8 @@ impl CellEditor {
                     f.baseline = None;
                     f.textures = &[];
                 }
-                self.material_inspector
+                self.inspector_host
+                    .material
                     .sync(&mut self.declarative, frame)
                     .expect("Material loading rows must reconcile");
                 self.sync_material_overlay();
@@ -109,34 +121,16 @@ impl CellEditor {
         {
             self.material_overlay.inspector_pending = false;
         }
-        self.material_inspector
+        self.inspector_host
+            .material
             .sync(&mut self.declarative, frame)
             .expect("Material Inspector rows must reconcile");
         self.sync_material_overlay();
     }
-    pub(super) fn select_material_inspector_tab(&mut self) {
-        if self.inspector_owner == InspectorOwner::Editor
-            && self
-                .project_controller
-                .active_document()
-                .is_some_and(|(_, kind)| kind == EditorKind::Material)
-            && let Some(id) = self.declarative.output().id("scene-properties-tabs")
-        {
-            self.declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::TabView>()
-                        .unwrap()
-                        .set_active_key("material");
-                });
-        }
-    }
     pub(super) fn handle_material_author_action(&mut self, action: &eui::UiAction) -> bool {
         let Some(decision) = self
-            .material_inspector
+            .inspector_host
+            .material
             .action(&mut self.declarative, action)
         else {
             return false;
@@ -145,7 +139,7 @@ impl CellEditor {
             let baseline = request.baseline.clone();
             let outcome = self.project_controller.apply_material_definition(*request);
             if outcome.error_code.is_some() {
-                self.material_inspector.complete(
+                self.inspector_host.material.complete(
                     &baseline,
                     MaterialSubmissionResult::Rejected(outcome.status.clone()),
                 );

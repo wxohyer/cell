@@ -1,5 +1,6 @@
 //! Mount the domain inspectors and supply their active document contexts.
 use crate::project_controller::ProjectController;
+use asset_preview::material_inspector::MaterialDefinitionInspector;
 use blueprint_editor_frontend::{
     blueprint_surface::BlueprintViews, inspector::BlueprintNodeInspector,
 };
@@ -9,6 +10,7 @@ use ui_editor_frontend::{UiAuthorViews, inspector::UiWidgetInspector};
 pub(super) struct InspectorHost {
     pub(super) blueprint: BlueprintNodeInspector,
     pub(super) ui: UiWidgetInspector,
+    pub(super) material: MaterialDefinitionInspector,
     blueprint_owner: Option<(db::ProjectId, db::AssetId)>,
 }
 impl InspectorHost {
@@ -16,6 +18,7 @@ impl InspectorHost {
         Ok(Self {
             blueprint: BlueprintNodeInspector::new(output)?,
             ui: UiWidgetInspector::new(output)?,
+            material: MaterialDefinitionInspector::new(output)?,
             blueprint_owner: None,
         })
     }
@@ -62,5 +65,51 @@ impl InspectorHost {
             self.blueprint_owner = None;
         }
         self.blueprint.sync(ui, views)
+    }
+}
+
+impl super::CellEditor {
+    pub(super) fn select_inspector_tab(&mut self) {
+        use crate::editor_registry::EditorKind;
+        let key = if self.inspector_owner != super::InspectorOwner::Editor {
+            "other"
+        } else if self.author_surface_is_blueprint() {
+            "blueprint"
+        } else {
+            match self
+                .project_controller
+                .active_document()
+                .map(|(_, kind)| kind)
+            {
+                Some(EditorKind::Material) => "material",
+                Some(EditorKind::RenderRecipe) => "render-recipe",
+                Some(EditorKind::Ui) if self.project_controller.ui_editor_active() => "ui",
+                Some(EditorKind::Scene | EditorKind::Prefab)
+                    if self.project_controller.active_scene_asset().is_some() =>
+                {
+                    "scene"
+                }
+                _ => "other",
+            }
+        };
+        let Some(id) = self.declarative.output().id("scene-properties-tabs") else {
+            return;
+        };
+        let scene = self.declarative.runtime_mut().scene_mut();
+        let selected = scene.with_widget(id, |w| {
+            w.as_any()
+                .downcast_ref::<eui::TabView>()
+                .unwrap()
+                .active_key()
+                == Some(key)
+        });
+        if selected == Some(false) {
+            scene.with_widget_mut(id, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<eui::TabView>()
+                    .unwrap()
+                    .set_active_key(key)
+            });
+        }
     }
 }

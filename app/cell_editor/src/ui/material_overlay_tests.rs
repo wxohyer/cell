@@ -33,12 +33,13 @@ fn frames(app: &mut CellEditor, asset: db::AssetId, expected: Kind) {
                     f.pending,
                     f.error.map(str::to_owned)
                 )),
-            app.material_inspector.status_text(),
+            app.inspector_host.material.status_text(),
             app.project_controller
                 .material_author_preview_state_for_test(asset),
             app.project_controller
                 .material_draft_preview_state_for_test(),
-            app.material_inspector
+            app.inspector_host
+                .material
                 .definition_preview_candidate()
                 .map(|v| (
                     v.kind,
@@ -52,7 +53,8 @@ fn frames(app: &mut CellEditor, asset: db::AssetId, expected: Kind) {
 }
 fn edit(app: &mut CellEditor, value: f64) {
     let id = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-roughness")
         .unwrap();
     for (kind, value) in [
@@ -64,7 +66,7 @@ fn edit(app: &mut CellEditor, value: f64) {
     }
 }
 fn candidate_roughness(app: &CellEditor) -> f64 {
-    let candidate = app.material_inspector.preview_candidate().unwrap();
+    let candidate = app.inspector_host.material.preview_candidate().unwrap();
     candidate.parameters.roughness
 }
 
@@ -83,7 +85,8 @@ fn complete_draft_begin_retains_only_original_source_and_none_stays_none() {
         .author_material_preview_input(asset)
         .unwrap();
     let mut candidate = app
-        .material_inspector
+        .inspector_host
+        .material
         .definition_preview_candidate()
         .unwrap();
     candidate.kind = Kind::Draft;
@@ -143,7 +146,8 @@ fn material_overlay_workbench_draft_cancel_confirm_save_and_view_retirement() {
         .unwrap();
     let base = source.source.baseline_metadata().unwrap().clone();
     let id = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-roughness")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(id, UiActionKind::EditStarted)));
@@ -171,7 +175,8 @@ fn material_overlay_workbench_draft_cancel_confirm_save_and_view_retirement() {
         );
     }
     let cancel = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-cancel")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated)));
@@ -185,7 +190,8 @@ fn material_overlay_workbench_draft_cancel_confirm_save_and_view_retirement() {
     assert_eq!(candidate_roughness(&app), original);
     edit(&mut app, 0.43);
     let apply = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-apply")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(apply, UiActionKind::Activated)));
@@ -308,7 +314,7 @@ fn material_overlay_gpu_range_failure_keeps_author_and_cancel_restores_qualified
         app.process_frame(frame, Vec2::new(1440., 900.));
         let status = app.editor_documents.material_preview_source_status(asset);
         let original = app.project_controller.author_material_preview_input(asset);
-        let candidate = app.material_inspector.definition_preview_candidate();
+        let candidate = app.inspector_host.material.definition_preview_candidate();
         let begin_ready =
             candidate
                 .as_ref()
@@ -345,7 +351,8 @@ fn material_overlay_gpu_range_failure_keeps_author_and_cancel_restores_qualified
         .unwrap()
         .clone();
     let id = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-emissive-r")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(id, UiActionKind::EditStarted)));
@@ -392,7 +399,8 @@ fn material_overlay_gpu_range_failure_keeps_author_and_cancel_restores_qualified
     );
     assert_eq!(session.history_state().unwrap(), before);
     let cancel = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-cancel")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated)));
@@ -446,7 +454,8 @@ fn material_overlay_draft_source_label_updates_immediately_and_stays_correct_in_
     frames(&mut app, asset, Kind::Author);
     let initial = candidate_roughness(&app);
     let id = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-roughness")
         .unwrap();
     assert!(visible_source_text(&app, asset).contains("预览：作者参数"));
@@ -466,7 +475,8 @@ fn material_overlay_draft_source_label_updates_immediately_and_stays_correct_in_
         );
     }
     let cancel = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-cancel")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated)));
@@ -498,7 +508,7 @@ fn material_draft_freezes_full_source_and_input_owner_without_late_recapture() {
         session_generation: app.project_controller.application_session_generation(),
         view_generation: 77,
     };
-    let mut candidate = app.material_inspector.preview_candidate().unwrap();
+    let mut candidate = app.inspector_host.material.preview_candidate().unwrap();
     let mut state = MaterialOverlayUi::default();
     assert_eq!(
         state
@@ -607,7 +617,8 @@ fn scalar_mixed_and_cancel_keep_the_original_begin_owner_and_unknown_form_stays_
         Kind::Draft
     );
     let candidate = app
-        .material_inspector
+        .inspector_host
+        .material
         .definition_preview_candidate()
         .unwrap();
     let begin = app
@@ -616,21 +627,27 @@ fn scalar_mixed_and_cancel_keep_the_original_begin_owner_and_unknown_form_stays_
         .unwrap();
     assert!(Arc::ptr_eq(&begin, &original));
     let double = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-double-sided")
         .unwrap();
     assert!(app.handle_material_author_action(
         &UiAction::new(double, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true))
     ));
     assert_eq!(
-        app.material_inspector.preview_candidate().unwrap().kind,
+        app.inspector_host
+            .material
+            .preview_candidate()
+            .unwrap()
+            .kind,
         Kind::Author
     );
     if let Some(ready) = app.project_controller.material_draft_preview_input(asset) {
         // The formal same-reference fast path can already be Ready; timing is
         // not the authority boundary. Prove the exact new candidate and owner.
         let candidate = app
-            .material_inspector
+            .inspector_host
+            .material
             .definition_preview_candidate()
             .unwrap();
         assert_eq!(ready.candidate(), &candidate);
@@ -685,7 +702,8 @@ fn scalar_mixed_and_cancel_keep_the_original_begin_owner_and_unknown_form_stays_
             .is_none()
     );
     let candidate = app
-        .material_inspector
+        .inspector_host
+        .material
         .definition_preview_candidate()
         .unwrap();
     assert!(Arc::ptr_eq(
@@ -695,7 +713,8 @@ fn scalar_mixed_and_cancel_keep_the_original_begin_owner_and_unknown_form_stays_
         &original
     ));
     let cancel = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-cancel")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated)));
@@ -711,28 +730,33 @@ fn scalar_mixed_and_cancel_keep_the_original_begin_owner_and_unknown_form_stays_
     // writes. View routing must neither unlock nor change this frozen request.
     edit(&mut app, 0.37);
     let apply = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-apply")
         .unwrap();
-    let Some(MaterialDefinitionInspectorDecision::Apply(request)) = app.material_inspector.action(
-        &mut app.declarative,
-        &UiAction::new(apply, UiActionKind::Activated),
-    ) else {
+    let Some(MaterialDefinitionInspectorDecision::Apply(request)) =
+        app.inspector_host.material.action(
+            &mut app.declarative,
+            &UiAction::new(apply, UiActionKind::Activated),
+        )
+    else {
         panic!("complete form must produce its exact request");
     };
-    assert!(app.material_inspector.complete(
+    assert!(app.inspector_host.material.complete(
         &request.baseline,
         MaterialSubmissionResult::Unknown("outcome notification unavailable".into())
     ));
     app.sync_material_overlay();
     let submitted = app
-        .material_inspector
+        .inspector_host
+        .material
         .definition_preview_candidate()
         .unwrap();
     assert_eq!(submitted.kind, Kind::Submitted);
     app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated));
     assert_eq!(
-        app.material_inspector
+        app.inspector_host
+            .material
             .definition_preview_candidate()
             .unwrap(),
         submitted

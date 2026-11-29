@@ -1,0 +1,4 @@
+<InspectorRow>
+  <Label id="ma-row-label" class="ma-row-label"/>
+  <HBox padding="0" spacing="0"><Checkbox id="ma-row-editor" class="ma-row-boolean" slot-cross-align="center"/></HBox>
+</InspectorRow>

@@ -793,25 +793,7 @@ impl ProjectController {
                 return Ok(false);
             }
             let editor = Arc::make_mut(&mut snapshot.document);
-            for patch in &receipt.nodes {
-                let node = editor.node_mut(patch.id).expect("prepared existing node");
-                node.position = patch.after_position;
-                node.size = patch.after_size;
-                if let Some(presentation) = &patch.after_presentation {
-                    editor
-                        .presentation
-                        .nodes
-                        .insert(patch.id, presentation.clone());
-                } else {
-                    editor.presentation.nodes.remove(&patch.id);
-                }
-            }
-            for patch in &receipt.groups {
-                editor
-                    .presentation
-                    .groups
-                    .insert(patch.id, patch.after.clone());
-            }
+            apply_geometry_patches(editor, &receipt.nodes, &receipt.groups);
         }
         snapshot.document_revision = lease.author_revision();
         snapshot.project_revision = lease.published_revision();
@@ -1731,6 +1713,268 @@ impl ProjectController {
         self.blueprint_edit_context()
             .filter(|current| *current == receipt.after)
             .map(|_| receipt)
+    }
+    /// Install an exact accepted document edit from its resident author source. A background
+    /// recovery publication and the command ticket are still consumed by CommandCompleted.
+    pub(super) fn try_apply_document_blueprint_result(
+        &mut self,
+        result: &cell_project::ProjectCommandResult,
+    ) -> bool {
+        let Some(source) = self
+            .session
+            .as_ref()
+            .and_then(|source| source.document_session())
+        else {
+            return false;
+        };
+        let Some((project, asset, _, Some(target))) = self.blueprint_key() else {
+            return false;
+        };
+        let Some(snapshot) = self.blueprint_author.snapshot.as_deref() else {
+            return false;
+        };
+        let [
+            cell_project::ProjectChange::Semantic {
+                asset: changed,
+                before_author_revision: Some(before),
+                after_author_revision: Some(after),
+                ..
+            },
+            cell_project::ProjectChange::WorkingCopyChanged {
+                asset: dirty_asset,
+                dirty,
+            },
+        ] = result.diff.changes.as_slice()
+        else {
+            return false;
+        };
+        if result.status != ProjectCommandStatus::AcceptedInSession
+            || result.diff.to_revision != result.revision
+            || result.diff.from_revision != snapshot.project_revision
+            || snapshot.project != project
+            || snapshot.asset != asset
+            || snapshot.graph != target
+            || (*changed, *dirty_asset, *before) != (asset, asset, snapshot.document_revision)
+            || result.diff.from_revision.value().checked_add(1) != Some(result.revision.value())
+        {
+            return false;
+        }
+        let Ok(author) = source.current_open_document(asset) else {
+            return false;
+        };
+        let from = cell_project::ProjectEditCursor {
+            session: author.baseline.session(),
+            seq: result.diff.from_revision.value(),
+        };
+        let to = cell_project::ProjectEditCursor {
+            session: from.session,
+            seq: result.revision.value(),
+        };
+        if author.baseline.project() != project
+            || author.baseline.asset() != asset
+            || author.baseline.project_revision() != result.revision
+            || author.baseline.document_revision() != *after
+            || author.dirty != *dirty
+            || self.blueprint_author.read_lease
+                != Some((self.session_binding_generation, Some(from)))
+        {
+            return false;
+        }
+        let body = cell_project::ProjectDocumentBytes::from_working_state(author.working);
+        let Some(graph) = blueprint_editor::project_working_graph(&body, target) else {
+            return self.reload_accepted_blueprint_owner(result.revision);
+        };
+        if graph.asset() != asset {
+            return false;
+        }
+        let geometry = verified_geometry_patches(snapshot, &graph, &result.diff.changes, *after);
+        let content = if geometry.is_none() {
+            verified_content_patches(snapshot, &graph, &result.diff.changes, *after)
+        } else {
+            None
+        };
+        let before_context = BlueprintEditContext {
+            project,
+            asset,
+            graph: target,
+            project_revision: snapshot.project_revision,
+            document_revision: *before,
+        };
+        // Another consumer may hold an immutable snapshot. Preserve it using COW
+        // after checking the entire affected closure, before writing any fields.
+        let GraphTarget::Definition {
+            graph: graph_id, ..
+        } = target;
+        if source.current_revision().ok() != Some(result.revision) {
+            return false;
+        }
+        if geometry.is_none() && content.is_none()
+            || content.as_ref().is_some_and(|patches| {
+                snapshot
+                    .author_definition
+                    .as_ref()
+                    .is_some_and(|definition| {
+                        definition.graph(graph_id).is_none_or(|data| {
+                            patches
+                                .iter()
+                                .any(|patch| !data.nodes.iter().any(|node| node.id == patch.id))
+                        })
+                    })
+            })
+        {
+            return self.reload_accepted_blueprint_owner(result.revision);
+        }
+        let snapshot = Arc::make_mut(
+            self.blueprint_author
+                .snapshot
+                .as_mut()
+                .expect("checked snapshot"),
+        );
+        if let Some((nodes, groups)) = geometry {
+            apply_geometry_patches(Arc::make_mut(&mut snapshot.document), &nodes, &groups);
+        } else if let Some(nodes) = content {
+            let document = Arc::make_mut(&mut snapshot.document);
+            for patch in &nodes {
+                patch.apply(document.node_mut(patch.id).expect("verified node"));
+            }
+            if let Some(definition) = &mut snapshot.author_definition {
+                let GraphTarget::Definition { graph: id, .. } = target;
+                let data = &mut Arc::make_mut(definition)
+                    .graphs
+                    .iter_mut()
+                    .find(|item| item.id == id)
+                    .expect("installed definition graph")
+                    .data;
+                for patch in &nodes {
+                    let node = data
+                        .nodes
+                        .iter_mut()
+                        .find(|item| item.id == patch.id)
+                        .expect("installed definition node");
+                    if let Some((_, value)) = &patch.title {
+                        node.title.clone_from(value);
+                    }
+                    if let Some((_, value)) = patch.enabled {
+                        node.enabled = value;
+                    }
+                    if let Some((_, value)) = &patch.property {
+                        node.property.clone_from(value);
+                    }
+                }
+            }
+        } else {
+            return false;
+        }
+        snapshot.project_revision = result.revision;
+        snapshot.document_revision = *after;
+        snapshot.dirty = author.dirty;
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            snapshot.edit_cursor = Some(to);
+        }
+        self.blueprint_author.read_lease = Some((self.session_binding_generation, Some(to)));
+        self.blueprint_author.applied_receipt =
+            Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+                before: before_context,
+                after: BlueprintEditContext {
+                    project_revision: result.revision,
+                    document_revision: *after,
+                    ..before_context
+                },
+            });
+        self.blueprint_author.attempted =
+            Some((project, asset, result.revision.value(), Some(target)));
+        self.document_revision = Some(result.revision);
+        self.blueprint_author.error = None;
+        true
+    }
+
+    /// SaveAll advances the project sequence while preserving the author document revision.
+    /// Keep the installed body and selection only when the same authorized view certifies
+    /// that exact edge. The ordinary completion still consumes the publication and ticket.
+    pub(super) fn retain_document_blueprint_after_save(
+        &mut self,
+        result: &cell_project::ProjectCommandResult,
+    ) {
+        use cell_project::ProjectChange;
+        if result.status != ProjectCommandStatus::Applied
+            || result.diff.to_revision != result.revision
+            || result.diff.from_revision.value().checked_add(1) != Some(result.revision.value())
+            || result.diff.changes.is_empty()
+            || !result.diff.changes.iter().all(|change| {
+                matches!(
+                    change,
+                    ProjectChange::SettingsSavedSelectionChanged { .. }
+                        | ProjectChange::ResourceSavedSelectionChanged { .. }
+                        | ProjectChange::AssetRevisionChanged { .. }
+                        | ProjectChange::WorkingCopyChanged { dirty: false, .. }
+                )
+            })
+        {
+            return;
+        }
+        let Some((project, asset, _, Some(graph))) = self.blueprint_key() else {
+            return;
+        };
+        let Some(snapshot) = self.blueprint_author.snapshot.as_mut() else {
+            return;
+        };
+        let Some(source) = self.session.as_ref().and_then(|s| s.document_session()) else {
+            return;
+        };
+        let Ok(author) = source.current_open_document(asset) else {
+            return;
+        };
+        let from = cell_project::ProjectEditCursor {
+            session: author.baseline.session(),
+            seq: result.diff.from_revision.value(),
+        };
+        if (snapshot.project, snapshot.asset, snapshot.graph) != (project, asset, graph)
+            || snapshot.project_revision != result.diff.from_revision
+            || author.baseline.project() != project
+            || author.baseline.asset() != asset
+            || author.baseline.project_revision() != result.revision
+            || author.baseline.document_revision() != snapshot.document_revision
+            || author.dirty
+            || self.blueprint_author.read_lease
+                != Some((self.session_binding_generation, Some(from)))
+            || source.current_revision().ok() != Some(result.revision)
+        {
+            return;
+        }
+        let to = cell_project::ProjectEditCursor {
+            seq: result.revision.value(),
+            ..from
+        };
+        let snapshot = Arc::make_mut(snapshot);
+        snapshot.project_revision = result.revision;
+        snapshot.dirty = false;
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            snapshot.edit_cursor = Some(to);
+        }
+        self.blueprint_author.read_lease = Some((self.session_binding_generation, Some(to)));
+        self.blueprint_author.attempted =
+            Some((project, asset, result.revision.value(), Some(graph)));
+    }
+
+    /// Only reached after matching the resident project, session, graph and exact version
+    /// edge. Retain selection IDs while the new graph is read. Loaded checks each ID
+    /// on that graph; no command or stale view becomes authorized during the read.
+    fn reload_accepted_blueprint_owner(&mut self, revision: ProjectRevision) -> bool {
+        self.document_revision = Some(revision);
+        self.blueprint_author.attempted = None;
+        self.blueprint_author.applied_receipt = None;
+        #[cfg(feature = "memory-authoring-test")]
+        {
+            self.blueprint_author.declaration_projection = None;
+            self.blueprint_author.root_lease = None;
+            self.blueprint_author.geometry_receipt = None;
+            self.blueprint_author.content_receipt = None;
+            self.blueprint_author.accepted_presentation = None;
+            self.blueprint_author.full_declaration_read = true;
+        }
+        true
     }
     pub fn blueprint_selected_node(&self) -> Option<NodeId> {
         self.blueprint_snapshot()
@@ -3932,11 +4176,84 @@ fn project_session_blueprint_fields(
     let Some(graph) = definition.graph(baseline.graph) else {
         return Ok(None);
     };
+    let Some((node_patches, group_patches)) =
+        verified_geometry_patches(baseline, &graph, &accepted.changes, lease.author_revision())
+    else {
+        return Ok(None);
+    };
+    let before = BlueprintEditContext {
+        project: baseline.project,
+        asset: baseline.asset,
+        graph: baseline.graph,
+        project_revision: baseline.project_revision,
+        document_revision: baseline.document_revision,
+    };
+    let after = BlueprintEditContext {
+        project: lease.project(),
+        asset: lease.asset(),
+        graph: baseline.graph,
+        project_revision: lease.published_revision(),
+        document_revision: lease.author_revision(),
+    };
+    Ok(Some((
+        blueprint_editor_frontend::geometry_receipt::BlueprintGeometryReceipt {
+            before,
+            after,
+            nodes: node_patches,
+            groups: group_patches,
+            before_source: Arc::downgrade(&baseline.document),
+            from: accepted.from,
+            to: accepted.to,
+            root: lease.root_identity(),
+        },
+        lease,
+    )))
+}
+
+/// Derive presentation patches only from exact before/after values in the owning working graph.
+type GeometryPatches = (
+    Vec<blueprint_editor_frontend::geometry_receipt::BlueprintGeometryNodePatch>,
+    Vec<blueprint_editor_frontend::geometry_receipt::BlueprintGeometryGroupPatch>,
+);
+
+fn apply_geometry_patches(
+    editor: &mut BlueprintEditor,
+    nodes: &[blueprint_editor_frontend::geometry_receipt::BlueprintGeometryNodePatch],
+    groups: &[blueprint_editor_frontend::geometry_receipt::BlueprintGeometryGroupPatch],
+) {
+    for patch in nodes {
+        let node = editor.node_mut(patch.id).expect("prepared existing node");
+        node.position = patch.after_position;
+        node.size = patch.after_size;
+        if let Some(presentation) = &patch.after_presentation {
+            editor
+                .presentation
+                .nodes
+                .insert(patch.id, presentation.clone());
+        } else {
+            editor.presentation.nodes.remove(&patch.id);
+        }
+    }
+    for patch in groups {
+        editor
+            .presentation
+            .groups
+            .insert(patch.id, patch.after.clone());
+    }
+}
+
+fn verified_geometry_patches(
+    baseline: &BlueprintAuthorSnapshot,
+    graph: &blueprint_editor::BlueprintWorkingGraph,
+    changes: &[cell_project::ProjectChange],
+    after_revision: u64,
+) -> Option<GeometryPatches> {
     let mut nodes = BTreeMap::new();
     let mut groups = BTreeSet::new();
     let mut axes = BTreeSet::new();
+    #[allow(unused_mut)] // Embedded UI aliases are available on memory-authoring builds.
     let mut ui_fields = false;
-    for change in &accepted.changes {
+    for change in changes {
         match change {
             cell_project::ProjectChange::WorkingCopyChanged { asset, .. }
                 if *asset == baseline.asset => {}
@@ -3947,7 +4264,7 @@ fn project_session_blueprint_fields(
                 after_author_revision,
             } if *asset == baseline.asset
                 && *before_author_revision == Some(baseline.document_revision)
-                && *after_author_revision == Some(lease.author_revision()) =>
+                && *after_author_revision == Some(after_revision) =>
             {
                 for change in &diff.changes {
                     if let SemanticChange::PropertyChanged {
@@ -3964,15 +4281,15 @@ fn project_session_blueprint_fields(
                         let Some((owner, target_graph, node)) =
                             blueprint_editor::parse_node_target(target)
                         else {
-                            return Ok(None);
+                            return None;
                         };
                         if owner != baseline.asset.into_raw() || target_graph != baseline.graph {
-                            return Ok(None);
+                            return None;
                         }
                         let (Some(old), Some(new)) =
                             (baseline.document.node(node), graph.node_presentation(node))
                         else {
-                            return Ok(None);
+                            return None;
                         };
                         let axis = if property.as_str() == "blueprint.position_x" {
                             0_u8
@@ -3991,10 +4308,11 @@ fn project_session_blueprint_fields(
                             || f64::from(new_value).to_bits() != after.to_bits()
                             || !axes.insert((node, axis))
                         {
-                            return Ok(None);
+                            return None;
                         }
                         continue;
                     }
+                    #[cfg(feature = "memory-authoring-test")]
                     if let SemanticChange::PropertyChanged {
                         target, property, ..
                     } = change
@@ -4007,6 +4325,7 @@ fn project_session_blueprint_fields(
                         ui_fields = true;
                         continue;
                     }
+                    #[cfg(feature = "memory-authoring-test")]
                     if let SemanticChange::NodeEnabledChanged {
                         target,
                         before,
@@ -4018,6 +4337,7 @@ fn project_session_blueprint_fields(
                         ui_fields = true;
                         continue;
                     }
+                    #[cfg(feature = "memory-authoring-test")]
                     if let SemanticChange::NodeUpdated { before, after } = change
                         && super::ui_author::ordinary_ui_node_update(before, after)
                         && super::ui_author::ordinary_ui_target(baseline.asset, &after.reference)
@@ -4032,34 +4352,34 @@ fn project_session_blueprint_fields(
                         after: Some(SemanticValue::Text(after)),
                     } = change
                     else {
-                        return Ok(None);
+                        return None;
                     };
                     match property.as_str() {
                         "behavior.node_presentation" => {
                             let Some((owner, target_graph, node)) =
                                 blueprint_editor::parse_node_target(target)
                             else {
-                                return Ok(None);
+                                return None;
                             };
                             if owner != baseline.asset.into_raw() || target_graph != baseline.graph
                             {
-                                return Ok(None);
+                                return None;
                             }
                             let Ok(before) = serde_json::from_str::<
                                 Option<blueprint_editor::NodePresentation>,
                             >(before) else {
-                                return Ok(None);
+                                return None;
                             };
                             if baseline.document.presentation.nodes.get(&node) != before.as_ref() {
-                                return Ok(None);
+                                return None;
                             }
                             let Ok(after) = serde_json::from_str::<
                                 Option<blueprint_editor::NodePresentation>,
                             >(after) else {
-                                return Ok(None);
+                                return None;
                             };
                             if graph.node_presentation_override(node) != after.as_ref() {
-                                return Ok(None);
+                                return None;
                             }
                             nodes.insert(node, after.is_some());
                         }
@@ -4075,18 +4395,18 @@ fn project_session_blueprint_fields(
                                     baseline.graph,
                                 )
                             {
-                                return Ok(None);
+                                return None;
                             }
                             let Ok(before) = serde_json::from_str::<Image>(before) else {
-                                return Ok(None);
+                                return None;
                             };
                             if baseline.document.presentation.groups.get(&before.id)
                                 != Some(&before.group)
                             {
-                                return Ok(None);
+                                return None;
                             }
                             let Ok(after) = serde_json::from_str::<Image>(after) else {
-                                return Ok(None);
+                                return None;
                             };
                             let mut geometry_only = before.group.clone();
                             geometry_only.position = after.group.position;
@@ -4094,47 +4414,33 @@ fn project_session_blueprint_fields(
                                 || geometry_only != after.group
                                 || graph.group(after.id) != Some(&after.group)
                             {
-                                return Ok(None);
+                                return None;
                             }
                             groups.insert(before.id);
                         }
-                        _ => return Ok(None),
+                        _ => return None,
                     }
                 }
             }
-            _ => return Ok(None),
+            _ => return None,
         }
     }
     if axes.iter().any(|(node, _)| !nodes.contains_key(node)) {
-        return Ok(None);
+        return None;
     }
     if nodes.is_empty() && groups.is_empty() && !ui_fields {
-        return Ok(None);
+        return None;
     }
     if ui_fields && (!nodes.is_empty() || !groups.is_empty()) {
-        return Ok(None);
+        return None;
     }
-    let before = BlueprintEditContext {
-        project: baseline.project,
-        asset: baseline.asset,
-        graph: baseline.graph,
-        project_revision: baseline.project_revision,
-        document_revision: baseline.document_revision,
-    };
-    let after = BlueprintEditContext {
-        project: lease.project(),
-        asset: lease.asset(),
-        graph: baseline.graph,
-        project_revision: lease.published_revision(),
-        document_revision: lease.author_revision(),
-    };
     let mut node_patches = Vec::with_capacity(nodes.len());
     for (node, _has_presentation) in nodes {
         let Some(old) = baseline.document.node(node) else {
-            return Ok(None);
+            return None;
         };
         let Some(after_layout) = graph.node_presentation(node) else {
-            return Ok(None);
+            return None;
         };
         node_patches.push(
             blueprint_editor_frontend::geometry_receipt::BlueprintGeometryNodePatch {
@@ -4151,10 +4457,10 @@ fn project_session_blueprint_fields(
     let mut group_patches = Vec::with_capacity(groups.len());
     for group in groups {
         let Some(before) = baseline.document.presentation.groups.get(&group) else {
-            return Ok(None);
+            return None;
         };
         let Some(after) = graph.group(group) else {
-            return Ok(None);
+            return None;
         };
         group_patches.push(
             blueprint_editor_frontend::geometry_receipt::BlueprintGeometryGroupPatch {
@@ -4164,19 +4470,7 @@ fn project_session_blueprint_fields(
             },
         );
     }
-    Ok(Some((
-        blueprint_editor_frontend::geometry_receipt::BlueprintGeometryReceipt {
-            before,
-            after,
-            nodes: node_patches,
-            groups: group_patches,
-            before_source: Arc::downgrade(&baseline.document),
-            from: accepted.from,
-            to: accepted.to,
-            root: lease.root_identity(),
-        },
-        lease,
-    )))
+    Some((node_patches, group_patches))
 }
 
 /// This only qualifies a deferred local read, never a write or a completed
@@ -4292,9 +4586,7 @@ fn project_session_blueprint_content(
     )>,
     ProjectSessionPortError,
 > {
-    use blueprint_editor_frontend::content_receipt::{
-        BlueprintContentNodePatch, BlueprintContentReceipt, property_image_matches,
-    };
+    use blueprint_editor_frontend::content_receipt::BlueprintContentReceipt;
     if accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession
         || accepted.from.session != accepted.to.session
         || accepted.from.seq >= accepted.to.seq
@@ -4321,9 +4613,51 @@ fn project_session_blueprint_content(
     let Some(graph) = definition.graph(baseline.graph) else {
         return Ok(None);
     };
+    let Some(patches) =
+        verified_content_patches(baseline, &graph, &accepted.changes, lease.author_revision())
+    else {
+        return Ok(None);
+    };
+    let before = BlueprintEditContext {
+        project: baseline.project,
+        asset: baseline.asset,
+        graph: baseline.graph,
+        project_revision: baseline.project_revision,
+        document_revision: baseline.document_revision,
+    };
+    let after = BlueprintEditContext {
+        project: lease.project(),
+        asset: lease.asset(),
+        graph: baseline.graph,
+        project_revision: lease.published_revision(),
+        document_revision: lease.author_revision(),
+    };
+    Ok(Some((
+        BlueprintContentReceipt {
+            before,
+            after,
+            nodes: patches,
+            before_source: Arc::downgrade(&baseline.document),
+            from: accepted.from,
+            to: accepted.to,
+            root: lease.root_identity(),
+        },
+        lease,
+    )))
+}
+
+fn verified_content_patches(
+    baseline: &BlueprintAuthorSnapshot,
+    graph: &blueprint_editor::BlueprintWorkingGraph,
+    changes: &[cell_project::ProjectChange],
+    after_revision: u64,
+) -> Option<Vec<blueprint_editor_frontend::content_receipt::BlueprintContentNodePatch>> {
+    use blueprint_editor_frontend::content_receipt::{
+        BlueprintContentNodePatch, property_image_matches,
+    };
     let mut patches = BTreeMap::<NodeId, BlueprintContentNodePatch>::new();
     let mut mirrors = Vec::new();
-    for change in &accepted.changes {
+    for change in changes {
         let diff = match change {
             cell_project::ProjectChange::WorkingCopyChanged { asset, .. }
                 if *asset == baseline.asset =>
@@ -4337,11 +4671,11 @@ fn project_session_blueprint_content(
                 after_author_revision,
             } if *asset == baseline.asset
                 && *before_author_revision == Some(baseline.document_revision)
-                && *after_author_revision == Some(lease.author_revision()) =>
+                && *after_author_revision == Some(after_revision) =>
             {
                 diff
             }
-            _ => return Ok(None),
+            _ => return None,
         };
         for change in &diff.changes {
             if let SemanticChange::PropertyChanged {
@@ -4357,16 +4691,16 @@ fn project_session_blueprint_content(
             {
                 let Some((owner, target_graph, id)) = blueprint_editor::parse_node_target(target)
                 else {
-                    return Ok(None);
+                    return None;
                 };
                 if owner != baseline.asset.into_raw() || target_graph != baseline.graph {
-                    return Ok(None);
+                    return None;
                 }
                 let Some(old) = baseline.document.node(id) else {
-                    return Ok(None);
+                    return None;
                 };
                 let Some(new) = graph.node(id) else {
-                    return Ok(None);
+                    return None;
                 };
                 if new.template != old.template
                     || new.pins.len() != old.pin_count()
@@ -4380,7 +4714,7 @@ fn project_session_blueprint_content(
                     || graph.node_presentation_override(id)
                         != baseline.document.presentation.nodes.get(&id)
                 {
-                    return Ok(None);
+                    return None;
                 }
                 let patch = patches.entry(id).or_insert(BlueprintContentNodePatch {
                     id,
@@ -4394,14 +4728,14 @@ fn project_session_blueprint_content(
                             serde_json::from_str::<String>(before),
                             serde_json::from_str::<String>(after),
                         ) else {
-                            return Ok(None);
+                            return None;
                         };
                         if a != old.title
                             || b != new.title
                             || a == b
                             || patch.title.replace((a, b)).is_some()
                         {
-                            return Ok(None);
+                            return None;
                         }
                     }
                     "behavior.node_enabled" => {
@@ -4410,20 +4744,20 @@ fn project_session_blueprint_content(
                             blueprint_editor::NodeTemplate::FunctionEntry
                                 | blueprint_editor::NodeTemplate::Return
                         ) {
-                            return Ok(None);
+                            return None;
                         }
                         let (Ok(a), Ok(b)) = (
                             serde_json::from_str::<bool>(before),
                             serde_json::from_str::<bool>(after),
                         ) else {
-                            return Ok(None);
+                            return None;
                         };
                         if a != old.enabled
                             || b != new.enabled
                             || a == b
                             || patch.enabled.replace((a, b)).is_some()
                         {
-                            return Ok(None);
+                            return None;
                         }
                     }
                     "behavior.node_property" => {
@@ -4431,7 +4765,7 @@ fn project_session_blueprint_content(
                             serde_json::from_str::<blueprint_editor::NodeProperty>(before),
                             serde_json::from_str::<blueprint_editor::NodeProperty>(after),
                         ) else {
-                            return Ok(None);
+                            return None;
                         };
                         if !property_image_matches(&a, &old.property)
                             || !property_image_matches(&b, &new.property)
@@ -4439,7 +4773,7 @@ fn project_session_blueprint_content(
                             || !literal_property_keeps_binding_shape(old.template, &a, &b)
                             || patch.property.replace((a, b)).is_some()
                         {
-                            return Ok(None);
+                            return None;
                         }
                     }
                     _ => unreachable!(),
@@ -4450,7 +4784,7 @@ fn project_session_blueprint_content(
         }
     }
     if patches.is_empty() {
-        return Ok(None);
+        return None;
     }
     for (id, patch) in &patches {
         let old = baseline.document.node(*id).expect("checked node");
@@ -4459,7 +4793,7 @@ fn project_session_blueprint_content(
             || patch.enabled.is_none() && old.enabled != new.enabled
             || patch.property.is_none() && !property_image_matches(&old.property, &new.property)
         {
-            return Ok(None);
+            return None;
         }
     }
     let mirror_value = |patch: &BlueprintContentNodePatch,
@@ -4494,7 +4828,7 @@ fn project_session_blueprint_content(
             } => {
                 let Some((owner, target_graph, id)) = blueprint_editor::parse_node_target(target)
                 else {
-                    return Ok(None);
+                    return None;
                 };
                 if owner != baseline.asset.into_raw()
                     || target_graph != baseline.graph
@@ -4502,7 +4836,7 @@ fn project_session_blueprint_content(
                         .get(&id)
                         .is_some_and(|patch| mirror_value(patch, property.as_str(), before, after))
                 {
-                    return Ok(None);
+                    return None;
                 }
             }
             SemanticChange::NodeEnabledChanged {
@@ -4518,17 +4852,17 @@ fn project_session_blueprint_content(
                     {
                         (owner, graph, id, Some(pin))
                     } else {
-                        return Ok(None);
+                        return None;
                     };
                 if owner != baseline.asset.into_raw()
                     || target_graph != baseline.graph
                     || before == after
                     || !enabled_mirrors.insert(target)
                 {
-                    return Ok(None);
+                    return None;
                 }
                 let Some(patch) = patches.get(&id) else {
-                    return Ok(None);
+                    return None;
                 };
                 let old = baseline.document.node(id).expect("checked node");
                 let new = graph.node(id).expect("checked node");
@@ -4537,7 +4871,7 @@ fn project_session_blueprint_content(
                     || new.enabled != *after
                     || pin.is_some_and(|pin| old.pin_index(pin).is_none())
                 {
-                    return Ok(None);
+                    return None;
                 }
             }
             SemanticChange::NodeUpdated { before, after } => {
@@ -4550,16 +4884,16 @@ fn project_session_blueprint_content(
                 {
                     (owner, target_graph, id, Some(pin))
                 } else {
-                    return Ok(None);
+                    return None;
                 };
                 if owner != baseline.asset.into_raw()
                     || target_graph != baseline.graph
                     || before.reference != after.reference
                 {
-                    return Ok(None);
+                    return None;
                 }
                 let Some(patch) = patches.get(&id) else {
-                    return Ok(None);
+                    return None;
                 };
                 let old = baseline.document.node(id).expect("checked node");
                 let new = graph.node(id).expect("checked node");
@@ -4575,7 +4909,7 @@ fn project_session_blueprint_content(
                     || before.origin != after.origin
                     || before.properties.len() != after.properties.len()
                 {
-                    return Ok(None);
+                    return None;
                 }
                 if let Some(pin) = pin {
                     if old.pin_index(pin).is_none()
@@ -4583,11 +4917,11 @@ fn project_session_blueprint_content(
                         || before.label != after.label
                         || before.properties != after.properties
                     {
-                        return Ok(None);
+                        return None;
                     }
                 } else {
                     if before.label != old.title || after.label != new.title {
-                        return Ok(None);
+                        return None;
                     }
                     if !before.properties.iter().all(|(key, value)| {
                         after.properties.get(key).is_some_and(|next| {
@@ -4597,39 +4931,14 @@ fn project_session_blueprint_content(
                                     || mirror_value(patch, key.as_str(), &value.value, &next.value))
                         })
                     }) {
-                        return Ok(None);
+                        return None;
                     }
                 }
             }
-            _ => return Ok(None),
+            _ => return None,
         }
     }
-    let before = BlueprintEditContext {
-        project: baseline.project,
-        asset: baseline.asset,
-        graph: baseline.graph,
-        project_revision: baseline.project_revision,
-        document_revision: baseline.document_revision,
-    };
-    let after = BlueprintEditContext {
-        project: lease.project(),
-        asset: lease.asset(),
-        graph: baseline.graph,
-        project_revision: lease.published_revision(),
-        document_revision: lease.author_revision(),
-    };
-    Ok(Some((
-        BlueprintContentReceipt {
-            before,
-            after,
-            nodes: patches.into_values().collect(),
-            before_source: Arc::downgrade(&baseline.document),
-            from: accepted.from,
-            to: accepted.to,
-            root: lease.root_identity(),
-        },
-        lease,
-    )))
+    Some(patches.into_values().collect())
 }
 
 #[cfg(feature = "memory-authoring-test")]
@@ -5261,10 +5570,15 @@ fn graph_attachment_receipt(
         let after_def: blueprint_editor::BlueprintDefinition =
             serde_json::from_value(after_value["source"]["definition"].clone()).ok()?;
         let cached = baseline.author_definition.as_ref()?;
-        if serde_json::to_string(&before_def).ok()?
-            != serde_json::to_string(cached.as_ref()).ok()?
-        {
-            return None;
+        let exact_before = serde_json::to_string(&before_def).ok()?;
+        if serde_json::to_string(cached.as_ref()).ok()? != exact_before {
+            // The declaration source can have an older layout after a proved geometry-only
+            // change. Reconstruct the complete current attachment solely for this full
+            // record check; no ordinary position-field update takes this path.
+            let current = project_definition_metadata(baseline, &baseline.document)??;
+            if serde_json::to_string(current.as_ref()).ok()? != exact_before {
+                return None;
+            }
         }
         let GraphTarget::Definition { definition, graph } = baseline.graph;
         if before_def.id != definition || after_def.id != definition {
@@ -5463,7 +5777,7 @@ fn project_moved_blueprint(
         return Some(Arc::new(BlueprintAuthorSnapshot {
             spatial_local_choices: baseline.spatial_local_choices.clone(),
             attachment_slot: baseline.attachment_slot,
-            author_definition: project_definition_metadata(baseline, &document)?,
+            author_definition: baseline.author_definition.clone(),
             document: Arc::new(document),
             project_revision: result.revision,
             document_revision: *after_author,
@@ -5501,7 +5815,7 @@ fn project_moved_blueprint(
         document_revision: *after_author,
         spatial_local_choices: baseline.spatial_local_choices.clone(),
         attachment_slot: baseline.attachment_slot,
-        author_definition: project_definition_metadata(baseline, &document)?,
+        author_definition: baseline.author_definition.clone(),
         library_bindings: baseline.library_bindings.clone(),
         document: Arc::new(document),
         dirty: true,
@@ -6612,7 +6926,12 @@ impl ProjectController {
                     label,
                     submission: submission_request.and_then(|request| {
                         let terminal = match &result {
-                            Ok(result) if result.status == ProjectCommandStatus::Applied => {
+                            Ok(result)
+                                if result.status == ProjectCommandStatus::Applied
+                                    || (result.status
+                                        == ProjectCommandStatus::AcceptedInSession
+                                        && session.document_session().is_some()) =>
+                            {
                                 BlueprintSubmissionResult::Accepted {
                                     before: submission_before,
                                     cursor: None,
@@ -6848,6 +7167,68 @@ impl ProjectController {
 mod tests {
     use super::*;
     use cell_id::IdGeneratorExt;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn blueprint_inspector_keeps_the_selected_resident_graph_through_move_and_save() {
+        fn settle(controller: &mut ProjectController, initial: ProjectControllerOutcome) {
+            assert!(initial.error_code.is_none(), "{initial:?}");
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while controller.has_pending_operation()
+                || controller.has_pending_publication()
+                || controller.author_read_requested()
+                || controller.background_read_in_flight()
+                || controller.document_recovery.needs_poll()
+                || controller.document_directory.needs_poll()
+            {
+                if let Some(result) = controller.poll_async() {
+                    assert!(result.error_code.is_none(), "{result:?}");
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "project operation did not settle"
+                );
+                std::thread::yield_now();
+            }
+        }
+        let (_temp, mut controller) =
+            super::super::tests::controller_fixture("InspectorSelectedNode");
+        let created = controller.create_asset(None, ProjectAssetTemplate::Blueprint);
+        settle(&mut controller, created);
+        let asset = controller
+            .document_catalog()
+            .unwrap()
+            .into_iter()
+            .find(|(_, _, kind)| *kind == EditorKind::Blueprint)
+            .expect("created Blueprint")
+            .0;
+        let opened = controller.open_document(controller.current_project_id().unwrap(), asset);
+        settle(&mut controller, opened);
+        let before = controller.blueprint_edit_context().expect("open graph");
+        let node = controller.blueprint_snapshot().unwrap().document.nodes[0].clone();
+        controller.blueprint_select_node(Some(node.id));
+        let position = node.position + math::Vec2::new(24., 0.);
+        let moved = controller.apply_blueprint_edit(BlueprintEditAction {
+            context: before,
+            kind: BlueprintEditKind::Move {
+                node: node.id,
+                position,
+            },
+        });
+        settle(&mut controller, moved);
+        assert_eq!(controller.blueprint_selected_node(), Some(node.id));
+        let moved = controller.blueprint_snapshot().unwrap().clone();
+        assert_eq!(moved.document.node(node.id).unwrap().position, position);
+        assert_eq!(moved.document_revision, before.document_revision + 1);
+        assert!(moved.dirty);
+        let saved = controller.save_project();
+        settle(&mut controller, saved);
+        assert_eq!(controller.blueprint_selected_node(), Some(node.id));
+        let saved = controller.blueprint_snapshot().unwrap();
+        assert!(Arc::ptr_eq(&saved.document, &moved.document));
+        assert_eq!(saved.document_revision, moved.document_revision);
+        assert!(!saved.dirty);
+    }
     #[test]
     fn binding_shape_proof_accepts_only_matching_fixed_type_literals() {
         use blueprint_editor::{NodeProperty as P, NodeTemplate as T};

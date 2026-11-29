@@ -432,7 +432,8 @@ impl CellEditor {
                     .ok_or_else(|| error("stale_observation", "Inspector 观察已退休"))?;
                 validate_target(&old.snapshot, target, &action)?;
                 if self
-                    .blueprint_inspector_rows
+                    .inspector_host
+                    .blueprint
                     .semantics_target_blocked_by_draft(
                         self.declarative.runtime().scene(),
                         Some(target),
@@ -621,7 +622,8 @@ impl CellEditor {
                 }
                 validate_target(snapshot, *target, action)?;
                 if self
-                    .blueprint_inspector_rows
+                    .inspector_host
+                    .blueprint
                     .semantics_target_blocked_by_draft(
                         self.declarative.runtime().scene(),
                         Some(*target),
@@ -955,7 +957,8 @@ fn validate_select(
             SemanticsLimits::default(),
         )
         || app
-            .blueprint_inspector_rows
+            .inspector_host
+            .blueprint
             .semantics_target_blocked_by_draft(
                 app.declarative.runtime().scene(),
                 None,

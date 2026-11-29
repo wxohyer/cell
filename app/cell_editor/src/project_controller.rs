@@ -4378,6 +4378,9 @@ impl ProjectController {
                 completed
             }
             ProjectTaskEvent::ProjectSaveCompleted(event) => {
+                if let ProjectTaskEvent::CommandCompleted { result, .. } = event.as_ref() {
+                    self.retain_document_blueprint_after_save(result);
+                }
                 let missing_publication = matches!(
                     event.as_ref(),
                     ProjectTaskEvent::CommandCompleted { result, .. }
@@ -4933,10 +4936,12 @@ impl ProjectController {
                         } else {
                             self.invalidate_scene_snapshot();
                         }
-                        #[cfg(feature = "memory-authoring-test")]
-                        self.retire_session_blueprint_projection();
-                        #[cfg(not(feature = "memory-authoring-test"))]
-                        self.retire_blueprint_projection();
+                        if !self.try_apply_document_blueprint_result(&result) {
+                            #[cfg(feature = "memory-authoring-test")]
+                            self.retire_session_blueprint_projection();
+                            #[cfg(not(feature = "memory-authoring-test"))]
+                            self.retire_blueprint_projection();
+                        }
                         self.invalidate_material_author_projection();
                         self.invalidate_render_recipe_author_projection();
                         self.invalidate_effect_author_projection();

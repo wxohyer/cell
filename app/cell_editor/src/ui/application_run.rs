@@ -179,7 +179,7 @@ impl CellEditor {
             || self.ui_resource_author.has_unconfirmed_draft(scene)
             || self.ui_inspector_rows.has_unconfirmed_draft(scene)
             || self.author_views.has_unconfirmed_canvas_draft(scene)
-            || self.blueprint_inspector_rows.has_unconfirmed_draft(scene)
+            || self.inspector_host.blueprint.has_unconfirmed_draft(scene)
             || self.blueprint_views.has_unconfirmed_draft(scene)
             || self.scene_ui.has_unconfirmed_author_draft(scene)
             || self.editor_documents.scene_draft().is_some()

@@ -83,6 +83,8 @@ mod debugger;
 mod debugger_host;
 #[path = "ui/effects.rs"]
 mod effects;
+#[path = "ui/inspector_host.rs"]
+mod inspector_host;
 #[cfg(all(test, feature = "pathtrace", not(target_arch = "wasm32")))]
 #[path = "ui/model_trace_host_tests.rs"]
 mod model_trace_host_tests;
@@ -314,12 +316,11 @@ pub struct CellEditor {
     recipe_author_ui: render_recipe_author::RecipeAuthorUi,
     material_overlay: material_overlay::MaterialOverlayUi,
     blueprint_views: crate::blueprint_surface::BlueprintViews,
-    blueprint_inspector_rows: blueprint_editor_frontend::inspector_rows::BlueprintInspectorRows,
+    inspector_host: inspector_host::InspectorHost,
     hierarchy_views: crate::hierarchy_views::HierarchyViews,
     hierarchy_sources: [Option<(db::ProjectId, db::AssetId)>; 3],
     blueprint_palette: crate::blueprint_palette::BlueprintPalette,
     run_output: crate::run_output::RunOutputPanel,
-    blueprint_view_key: Option<(db::ProjectId, db::AssetId)>,
     blueprint_maximize_project: Option<(db::ProjectId, db::AssetId)>,
     blueprint_navigation: blueprint_navigation::Navigation,
     ids: CellEditorIds,
@@ -424,7 +425,7 @@ impl CellEditor {
     /// Change the Workbench theme together with every mounted frontend template.
     pub fn set_theme(&mut self, theme: eui::Theme) -> Result<(), eui::DeclarativeError> {
         let mut mounted_rows = self.scene_ui.inspector_outputs_mut();
-        mounted_rows.extend(self.blueprint_inspector_rows.outputs_mut());
+        mounted_rows.extend(self.inspector_host.blueprint.outputs_mut());
         mounted_rows.extend(self.ui_inspector_rows.outputs_mut());
         mounted_rows.extend(self.material_inspector.outputs_mut());
         mounted_rows.extend(self.recipe_inspector.outputs_mut());
@@ -638,11 +639,8 @@ impl CellEditor {
             });
         let scene_ui = crate::scene_ui::SceneUi::new(declarative.output())
             .expect("Cell Editor Scene layout must have stable ids");
-        let blueprint_inspector_rows =
-            blueprint_editor_frontend::inspector_rows::BlueprintInspectorRows::new(
-                declarative.output(),
-            )
-            .expect("Cell Editor Blueprint Inspector rows");
+        let inspector_host = inspector_host::InspectorHost::new(declarative.output())
+            .expect("Cell Editor property inspectors");
         let ui_inspector_rows =
             ui_editor_frontend::inspector_rows::UiInspectorRows::new(declarative.output())
                 .expect("Cell Editor UI Inspector rows");
@@ -697,11 +695,10 @@ impl CellEditor {
             recipe_author_ui: Default::default(),
             material_overlay: Default::default(),
             blueprint_views,
-            blueprint_inspector_rows,
+            inspector_host,
             hierarchy_views,
             hierarchy_sources: [None; 3],
             blueprint_palette,
-            blueprint_view_key: None,
             blueprint_maximize_project: None,
             blueprint_navigation: Default::default(),
             ids,
@@ -1136,7 +1133,8 @@ impl CellEditor {
             self.sync_blueprint_palette();
             // 能力是独立的只读完成事件；同时刷新已有属性行的可用状态，
             // 不重新读取作者正文，也不以全量视图刷新覆盖正在输入的 Draft。
-            self.blueprint_inspector_rows
+            self.inspector_host
+                .blueprint
                 .sync(&mut self.declarative, &self.blueprint_views)
                 .expect("Blueprint capability rows must reconcile");
             self.sync_command_states();
@@ -1976,7 +1974,8 @@ impl CellEditor {
                         &mut self.declarative,
                         &self.author_views,
                     );
-                    self.blueprint_inspector_rows
+                    self.inspector_host
+                        .blueprint
                         .cancel_focused_draft(&mut self.declarative, &self.blueprint_views);
                     self.project_controller.select_blueprint_graph_target(graph);
                     self.pending_ui_entry_focus =
@@ -2041,34 +2040,13 @@ impl CellEditor {
             .expect("UI Inspector rows must reconcile");
         #[cfg(feature = "allocation-diagnostics")]
         drop(_ui_inspector_phase);
-        if let Some(views) = self.editor_documents.active_blueprint_views() {
-            views.set_operation_availability(
-                self.project_controller.blueprint_operation_availability(),
-            );
-            let ids: Vec<_> = ["blueprint-hierarchy", "blueprint-inspector"]
-                .into_iter()
-                .filter_map(|name| self.declarative.output().id(name))
-                .collect();
-            views.rebind_sidebars(self.declarative.runtime_mut().scene_mut(), &ids);
-            self.blueprint_views = views;
-            self.blueprint_view_key = self
-                .project_controller
-                .current_project_id()
-                .zip(self.project_controller.active_document().map(|(id, _)| id));
-        }
-        if self.blueprint_view_key.is_some_and(|(project, asset)| {
-            self.project_controller.current_project_id() != Some(project)
-                || self
-                    .project_controller
-                    .document_catalog()
-                    .is_ok_and(|items| !items.iter().any(|(id, _, _)| *id == asset))
-        }) {
-            self.blueprint_views
-                .sync(None, None, "从 Projects 打开 Blueprint 资源".into());
-            self.blueprint_view_key = None;
-        }
-        self.blueprint_inspector_rows
-            .sync(&mut self.declarative, &self.blueprint_views)
+        self.inspector_host
+            .sync_blueprint(
+                &mut self.declarative,
+                &mut self.project_controller,
+                self.editor_documents.active_blueprint_views(),
+                &mut self.blueprint_views,
+            )
             .expect("Blueprint Inspector rows must reconcile");
         drop(inspector_observation);
         self.authoring_observations
@@ -3861,7 +3839,8 @@ impl CellEditor {
             .cancel_focused_draft_for_transition(&mut self.declarative, &self.author_views);
         self.author_views
             .cancel_canvas_drafts(self.declarative.runtime_mut().scene_mut());
-        self.blueprint_inspector_rows
+        self.inspector_host
+            .blueprint
             .cancel_focused_draft_for_transition(&mut self.declarative, &self.blueprint_views);
         self.blueprint_views
             .cancel_input_drafts(self.declarative.runtime_mut().scene_mut());
@@ -4692,7 +4671,8 @@ impl EuiApplication for CellEditor {
         {
             self.ui_inspector_rows
                 .cancel_focused_draft(&mut self.declarative, &self.author_views);
-            self.blueprint_inspector_rows
+            self.inspector_host
+                .blueprint
                 .cancel_focused_draft(&mut self.declarative, &self.blueprint_views);
             let cancelled_rename = self
                 .declarative
@@ -4739,7 +4719,8 @@ impl EuiApplication for CellEditor {
             .update_with_input(size, input);
         self.ui_inspector_rows
             .finish_cancelled_blurs(&mut self.declarative);
-        self.blueprint_inspector_rows
+        self.inspector_host
+            .blueprint
             .finish_cancelled_blurs(&mut self.declarative);
         let cursor_visible = disconnect_cursor == Some(eui::CursorIcon::Hidden);
         if cursor_visible || self.disconnect_cursor_visible {
@@ -5095,7 +5076,7 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
-            if self.blueprint_inspector_rows.handle_action(
+            if self.inspector_host.blueprint.handle_action(
                 action,
                 &self.blueprint_views,
                 &mut self.declarative,

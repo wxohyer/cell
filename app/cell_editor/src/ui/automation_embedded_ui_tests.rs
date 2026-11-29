@@ -474,7 +474,8 @@ fn embedded_ui_inspector_uses_owning_authority_and_confirms_one_command() {
     frame(&mut app);
     finish(&mut app, &operation).unwrap();
     assert!(
-        app.blueprint_inspector_rows
+        app.inspector_host
+            .blueprint
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
     assert_eq!(

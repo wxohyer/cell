@@ -106,7 +106,8 @@ fn text_control(app: &mut CellEditor) -> WidgetId {
         let scene = app.declarative.runtime().scene();
         let mut labels = Vec::new();
         let found = app
-            .blueprint_inspector_rows
+            .inspector_host
+            .blueprint
             .outputs_mut()
             .into_iter()
             .find_map(|output| {
@@ -477,7 +478,8 @@ fn reference_property_v4_bool_twice_without_reselection_recovers_editable_inspec
             app.process_frame(frame, SIZE);
             let scene = app.declarative.runtime().scene();
             let control = app
-                .blueprint_inspector_rows
+                .inspector_host
+                .blueprint
                 .outputs_mut()
                 .into_iter()
                 .find_map(|row| {

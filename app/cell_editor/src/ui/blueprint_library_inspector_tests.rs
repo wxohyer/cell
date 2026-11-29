@@ -9,7 +9,8 @@ const SIZE: Vec2 = Vec2::new(1440.0, 1000.0);
 
 fn field_input(editor: &mut CellEditor, wanted: &str) -> WidgetId {
     let candidates = editor
-        .blueprint_inspector_rows
+        .inspector_host
+        .blueprint
         .outputs_mut()
         .into_iter()
         .filter_map(|row| {
@@ -132,7 +133,8 @@ fn escape_cancels_library_input_without_author_changes_or_delayed_blur_submissio
     type_value(&mut editor, input, "0.75");
     assert!(
         editor
-            .blueprint_inspector_rows
+            .inspector_host
+            .blueprint
             .has_unconfirmed_draft(editor.declarative.runtime().scene())
     );
     assert!(!editor.project_controller.has_pending_operation());
@@ -153,7 +155,8 @@ fn escape_cancels_library_input_without_author_changes_or_delayed_blur_submissio
     assert_eq!(text(&editor, input), "0.5");
     assert!(
         !editor
-            .blueprint_inspector_rows
+            .inspector_host
+            .blueprint
             .has_unconfirmed_draft(editor.declarative.runtime().scene())
     );
 

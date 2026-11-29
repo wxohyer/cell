@@ -62,7 +62,7 @@ fn text_fixture(ui_owner: bool) -> (tempfile::TempDir, CellEditor, WidgetId, Wid
         let outcome = app.project_controller.blueprint_select_node(Some(node));
         settle(&mut app, Some(outcome));
         (
-            app.blueprint_inspector_rows.outputs_mut(),
+            app.inspector_host.blueprint.outputs_mut(),
             "blueprint-row-label",
             "blueprint-row-text",
             "值",

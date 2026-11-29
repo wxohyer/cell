@@ -4,18 +4,18 @@ use editor_ui_shared::color_editor::{ColorEditController, ColorEditorControls, C
 
 /// 绑定原属性目标与作者修订的颜色候选，复用共享颜色控制器并追踪提交状态。
 pub(super) struct ColorDraft {
-    key: FieldRowKey<Target>,
+    key: RowKey<Target>,
     context: BlueprintEditContext,
     node: blueprint_editor::NodeId,
     editor: ColorEditController,
     palette_baseline: Option<ColorEditController>,
     dispatching: bool,
 }
-impl BlueprintInspectorRows {
-    fn color_id(&mut self, key: &FieldRowKey<Target>, name: &str) -> Option<WidgetId> {
+impl BlueprintNodeInspector {
+    fn color_id(&mut self, key: &RowKey<Target>, name: &str) -> Option<WidgetId> {
         self.rows.row(key)?.id(name)
     }
-    fn color_controls(&mut self, key: &FieldRowKey<Target>) -> ColorEditorControls {
+    fn color_controls(&mut self, key: &RowKey<Target>) -> ColorEditorControls {
         ColorEditorControls {
             palette: self.color_id(key, "blueprint-color-palette"),
             source: self.color_id(key, "blueprint-color-source"),
@@ -32,7 +32,7 @@ impl BlueprintInspectorRows {
     pub(super) fn sync_color_row(
         &mut self,
         ui: &mut DeclarativeUi,
-        key: &FieldRowKey<Target>,
+        key: &RowKey<Target>,
         value: &str,
         editable: bool,
     ) {
@@ -123,7 +123,7 @@ impl BlueprintInspectorRows {
     pub(super) fn handle_color_action(
         &mut self,
         action: &UiAction,
-        key: &FieldRowKey<Target>,
+        key: &RowKey<Target>,
         spec: &blueprint_editor::inspector_schema::FieldSpec,
         snapshot: &crate::blueprint_surface::BlueprintInspectorSnapshot,
         views: &BlueprintViews,

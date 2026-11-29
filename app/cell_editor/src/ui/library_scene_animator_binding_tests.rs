@@ -161,7 +161,8 @@ fn assert_selector(app: &mut CellEditor, read: NodeId, selected: BindingId, labe
         selected.key
     );
     let controls = app
-        .blueprint_inspector_rows
+        .inspector_host
+        .blueprint
         .outputs_mut()
         .into_iter()
         .filter_map(|row| {

@@ -19,7 +19,7 @@
 | [`blueprint_surface`](src/blueprint_surface.rs) | `BlueprintViews`、`CanvasGeometry` | 协调作者/只读图投影、选择、视图变换、交互草稿与画布几何 |
 | [`blueprint_actions`](src/blueprint_actions.rs) | `BlueprintEditContext`、`BlueprintEditAction` | 冻结项目、资产、图和版本；将核心 `BlueprintEditKind` 排入正式编辑队列 |
 | [`blueprint_palette`](src/blueprint_palette.rs) | `BlueprintPalette`、`PaletteDrop` | 搜索及拖入注册节点、精确函数库调用；目录变化退休旧拖放 |
-| [`inspector_rows`](src/inspector_rows.rs) | `BlueprintInspectorRows` | 按稳定身份挂载属性行，管理输入草稿、租约和确认反馈 |
+| [`inspector`](src/inspector.rs) | `BlueprintNodeInspector` | 按稳定身份挂载属性行，管理输入草稿、租约和确认反馈 |
 | [`author_members`](src/author_members.rs) | `BlueprintAuthorForm`、`DeclarationContext`、`LibrarySourceView` | 变量、类型、函数/任务、库引用和复用声明表单 |
 | [`slot_inspector`](src/slot_inspector.rs) | `SlotInspector`、`SlotTypes`、`SlotRequest` | 有界嵌套值表单，保留真实字段/变体及库类型身份，整体确认候选 |
 | [`debugger`](src/debugger.rs)、[`debugger_inspection`](src/debugger_inspection.rs) | `DebuggerView`、`DebuggerModel`、`DebugInspectionModel` | 展示运行控制、调用帧、监视、轨迹、故障与保留现场，输出 `DebuggerIntent` |
@@ -56,7 +56,8 @@
   能力核对不改变列表颜色、提示条、展开、搜索或滚动位置；只在目录、搜索、主题或
   实际创建能力变化时刷新。完整来源、几何和能力仍立即退役旧拖放，暂态保留的外观
   不能用于授权。原因及本轮验证见[节点库刷新修复](../../docs/development/blueprint-palette-refresh.md)。
-- 属性行复用真实 TextInput、Checkbox、Select 和共享 `KeyedFieldRows`。普通值变化保留控件身份、光标和 IME；编辑中的文字不被投影覆盖。
+- 属性窗口由普通 EUI 标题、节点/参数/高级三组和一个滚动区组成。新共享 `InspectorPanel` 保留字段控件，`InspectorController` 先定位可见订阅，再通过选中节点游标读取具体字段；稳定来源的纯移动仅分发实际改变的坐标轴。属性行复用 TextInput、Checkbox、Select。普通值变化保留控件身份、光标和 IME；编辑中的文字不被投影覆盖。
+- 桌面验收可设置 `CELL_INSPECTOR_TRACE=1`，选中浮点常量，沿水平方向拖动后松开。收起高级组时预期 `reads=0 writes=[]`；展开后再横拖，预期 `reads=1 writes=["position.x"]`，Y 保持原值。两次拖动均应为 `mounted=0 removed=0 layout=0 structure=false`。这些计数针对 Inspector 的字段读取、控件回写和布局，画布本身仍会绘制移动的节点。
 - Host 的 `Qualified`／`BusySuspended`／`Invalid` 展示状态与作者确认资格分离。
   Busy 不携带 context，仅保留同一已显示来源的现有 Inspector／Draft，不生成新 snapshot，
   不执行空行 reconcile、Blur 或 Cancel；确认仍拒绝且不排队。Invalid 清退本地草稿，

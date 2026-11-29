@@ -68,7 +68,8 @@ impl CellEditor {
         self.ui_inspector_rows
             .cancel_focused_draft_for_transition(&mut self.declarative, &views);
         if let Some(blueprint) = self.editor_documents.active_blueprint_views() {
-            self.blueprint_inspector_rows
+            self.inspector_host
+                .blueprint
                 .cancel_focused_draft(&mut self.declarative, &blueprint);
             blueprint.cancel_input_drafts(self.declarative.runtime_mut().scene_mut());
         }

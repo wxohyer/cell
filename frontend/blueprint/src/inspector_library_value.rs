@@ -6,7 +6,7 @@ use blueprint_editor::{AuthorValue, NodeId};
 
 /// 单库字段的结构化值草稿，持有 Slot 表单和原租约，提交后等待匹配回执。
 pub(super) struct LibraryValueDraft {
-    pub(super) key: FieldRowKey<Target>,
+    pub(super) key: RowKey<Target>,
     pub(super) context: BlueprintEditContext,
     pub(super) node: NodeId,
     pub(super) field: Field,
@@ -18,15 +18,15 @@ pub(super) struct LibraryValueDraft {
     pub(super) error: Option<String>,
 }
 
-impl BlueprintInspectorRows {
-    fn library_value_id(&mut self, key: &FieldRowKey<Target>, name: &str) -> Option<WidgetId> {
+impl BlueprintNodeInspector {
+    fn library_value_id(&mut self, key: &RowKey<Target>, name: &str) -> Option<WidgetId> {
         self.rows.row(key)?.id(name)
     }
 
     fn show_library_value_modal(
         &mut self,
         ui: &mut DeclarativeUi,
-        key: &FieldRowKey<Target>,
+        key: &RowKey<Target>,
         visible: bool,
     ) {
         if let Some(id) = self.library_value_id(key, "blueprint-value-modal") {
@@ -41,7 +41,7 @@ impl BlueprintInspectorRows {
     fn mount_library_value_form(
         &mut self,
         ui: &mut DeclarativeUi,
-        key: &FieldRowKey<Target>,
+        key: &RowKey<Target>,
         root: eui::WidgetRef,
     ) -> Result<(), String> {
         let holder = self
@@ -77,7 +77,7 @@ impl BlueprintInspectorRows {
         &self,
         ui: &DeclarativeUi,
         views: &BlueprintViews,
-        key: &FieldRowKey<Target>,
+        key: &RowKey<Target>,
         spec: &blueprint_editor::inspector_schema::FieldSpec,
         snapshot: &BlueprintInspectorSnapshot,
     ) -> Result<(eui::WidgetRef, LibraryValueDraft), String> {
@@ -348,7 +348,7 @@ impl BlueprintInspectorRows {
     pub(super) fn handle_library_value_row_action(
         &mut self,
         action: &UiAction,
-        key: &FieldRowKey<Target>,
+        key: &RowKey<Target>,
         spec: &blueprint_editor::inspector_schema::FieldSpec,
         snapshot: &BlueprintInspectorSnapshot,
         views: &BlueprintViews,

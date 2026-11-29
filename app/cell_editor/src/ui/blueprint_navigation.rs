@@ -848,7 +848,8 @@ impl CellEditor {
         true
     }
     fn cancel_blueprint_navigation_drafts(&mut self) {
-        self.blueprint_inspector_rows
+        self.inspector_host
+            .blueprint
             .cancel_focused_draft(&mut self.declarative, &self.blueprint_views);
         self.blueprint_views
             .cancel_input_drafts(self.declarative.runtime_mut().scene_mut());

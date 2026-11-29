@@ -1,0 +1,246 @@
+use super::*;
+use eui::Widget;
+
+/// Compare the live control first: even an empty mutable EUI visit requests a frame.
+pub(super) struct Updates {
+    trace: bool,
+    pub(super) layouts: u64,
+    pub(super) widget_writes: u64,
+    pub(super) writes: Vec<String>,
+}
+impl Updates {
+    pub(super) fn new(trace: bool) -> Self {
+        Self {
+            trace,
+            layouts: 0,
+            widget_writes: 0,
+            writes: Vec::new(),
+        }
+    }
+    pub(super) fn changed(&self) -> bool {
+        self.layouts != 0 || self.widget_writes != 0
+    }
+    fn patch<W: Widget + 'static>(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        id: WidgetId,
+        key: &str,
+        needed: impl FnOnce(&W) -> bool,
+        apply: impl FnOnce(&mut W),
+    ) {
+        let scene = ui.runtime_mut().scene_mut();
+        if !scene
+            .with_widget(id, |w| w.as_any().downcast_ref::<W>().is_some_and(needed))
+            .unwrap_or(false)
+        {
+            return;
+        }
+        scene.with_widget_mut_preserving_structure(id, |w| {
+            let widget = w.as_any_mut().downcast_mut::<W>().unwrap();
+            apply(widget);
+            self.widget_writes += 1;
+            self.layouts += u64::from(widget.invalidation().needs_layout());
+            if self.trace {
+                self.writes.push(key.to_owned());
+            }
+        });
+    }
+    pub(super) fn label(&mut self, ui: &mut DeclarativeUi, id: WidgetId, value: &str, key: &str) {
+        self.patch::<eui::Label>(ui, id, key, |w| w.text() != value, |w| w.set_text(value));
+    }
+    pub(super) fn visible(&mut self, ui: &mut DeclarativeUi, id: WidgetId, show: bool) {
+        let state = if show {
+            eui::WidgetVisibility::Visible
+        } else {
+            eui::WidgetVisibility::Collapsed
+        };
+        self.patch::<eui::layout::Visibility>(
+            ui,
+            id,
+            "sections",
+            |w| w.visibility() != state,
+            |w| w.set_visibility(state),
+        );
+    }
+    pub(super) fn toggle(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        id: WidgetId,
+        checked: bool,
+        enabled: bool,
+        key: &str,
+    ) {
+        self.patch::<eui::Checkbox>(
+            ui,
+            id,
+            key,
+            |w| w.is_checked() != checked || w.is_enabled() != enabled,
+            |w| {
+                w.set_checked(checked);
+                w.set_enabled(enabled);
+            },
+        );
+    }
+}
+impl BlueprintNodeInspector {
+    pub(super) fn present(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        views: &BlueprintViews,
+        field: Field,
+        structure: bool,
+        updates: &mut Updates,
+    ) {
+        let Some(binding) = self.bindings.get(&field) else {
+            return;
+        };
+        let key = binding.key.clone();
+        let Some(frame) = &self.frame else { return };
+        let spec = &binding.spec;
+        let pending = frame.pending.as_ref().filter(|(f, _)| *f == field);
+        let value = pending.map_or(spec.value.as_str(), |(_, v)| v);
+        let old_baseline = self.baseline_values.insert(key.clone(), value.to_owned());
+        let own = self.submitted.as_ref() == Some(&key);
+        let confirmed = own
+            && pending.is_none()
+            && self.submitted_generation == views.inspector_draft_generation();
+        if own && pending.is_none() {
+            self.submitted = None;
+        }
+        let row = self.rows.row(&key).expect("mounted field");
+        let label = if self.permission_label {
+            format!("{} · 只读", spec.label)
+        } else {
+            spec.label.to_string()
+        };
+        updates.label(
+            ui,
+            row.id("blueprint-row-label").unwrap(),
+            &label,
+            &key.field,
+        );
+        if field == Field::LibraryErrorMode {
+            let snapshot = self.field_snapshot(views, &key);
+            let spec = snapshot.as_ref().and_then(|s| s.fields.first());
+            self.sync_error_mode_row(ui, &key, spec, snapshot.as_ref());
+            return;
+        }
+        let editable = self.editable;
+        if let Some(id) = row.id("blueprint-row-reset") {
+            let enabled = editable
+                && spec.editor != FieldEditorKind::ReadOnly
+                && views.inspector_field_has_override(frame.context, frame.node, field);
+            updates.patch::<eui::Button>(
+                ui,
+                id,
+                &key.field,
+                |w| w.is_enabled() != enabled,
+                |w| w.set_enabled(enabled),
+            );
+        }
+        match spec.editor {
+            FieldEditorKind::Boolean => updates.toggle(
+                ui,
+                row.id("blueprint-row-boolean").unwrap(),
+                value == "true",
+                editable,
+                &key.field,
+            ),
+            FieldEditorKind::Choice | FieldEditorKind::Reference => {
+                let id = row.id("blueprint-row-choice").unwrap();
+                if structure {
+                    let options = if binding.choices.is_empty() {
+                        crate::blueprint_surface::field_choice_options(field)
+                    } else {
+                        binding
+                            .choices
+                            .iter()
+                            .map(|c| eui::SelectOption::new(c.key.clone(), c.label.clone()))
+                            .collect()
+                    };
+                    let differs = ui
+                        .runtime()
+                        .scene()
+                        .with_widget(id, |w| {
+                            w.as_any().downcast_ref::<eui::Select>().unwrap().options()
+                                != options.as_slice()
+                        })
+                        .unwrap_or(false);
+                    if differs {
+                        updates.patch::<eui::Select>(
+                            ui,
+                            id,
+                            &key.field,
+                            |_| true,
+                            |w| w.set_option_items(options),
+                        );
+                    }
+                }
+                let enabled = editable
+                    && (spec.editor != FieldEditorKind::Reference || !binding.choices.is_empty());
+                updates.patch::<eui::Select>(
+                    ui,
+                    id,
+                    &key.field,
+                    |w| w.value() != Some(value) || w.is_enabled() != enabled,
+                    |w| {
+                        w.set_value(Some(value));
+                        w.set_enabled(enabled);
+                    },
+                );
+            }
+            FieldEditorKind::AuthorValue => {
+                let error = self
+                    .library_value_errors
+                    .get(&key)
+                    .map_or("", String::as_str);
+                updates.label(
+                    ui,
+                    row.id("blueprint-value-error").unwrap(),
+                    error,
+                    &key.field,
+                );
+                updates.patch::<eui::Button>(
+                    ui,
+                    row.id("blueprint-row-value").unwrap(),
+                    &key.field,
+                    |w| w.label() != value || w.is_enabled() != editable,
+                    |w| {
+                        w.set_label(value);
+                        w.set_enabled(editable);
+                    },
+                );
+            }
+            _ => {
+                let id = row.id("blueprint-row-text").unwrap();
+                let focused = ui.runtime().scene().focused_widget() == Some(id);
+                let own_draft = self.draft_leases.contains_key(&key);
+                let accepts_value = |w: &eui::TextInput| {
+                    !own_draft
+                        && !w.has_pending_composition()
+                        && pending.is_none()
+                        && (!focused
+                            || confirmed
+                            || old_baseline.as_deref().is_none_or(|old| old == w.text()))
+                };
+                let readonly = !editable || spec.editor == FieldEditorKind::ReadOnly;
+                updates.patch::<eui::TextInput>(
+                    ui,
+                    id,
+                    &key.field,
+                    |w| w.is_read_only() != readonly || accepts_value(w) && w.text() != value,
+                    |w| {
+                        if accepts_value(w) && w.text() != value {
+                            w.set_text(value);
+                        }
+                        w.set_read_only(readonly);
+                    },
+                );
+                if spec.editor == FieldEditorKind::Color {
+                    let value = value.to_owned();
+                    self.sync_color_row(ui, &key, &value, editable);
+                }
+            }
+        }
+    }
+}

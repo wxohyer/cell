@@ -45,6 +45,13 @@ impl BlueprintNodeInspector {
         let Some(key) = self.rows.owner_for_widget(source).cloned() else {
             return false;
         };
+        if key.variant == "number-v1" {
+            self.cancel_number_draft(&key, views, ui);
+            if move_focus && let Some(canvas) = views.canvas_widget_id(ui.runtime().scene()) {
+                ui.runtime_mut().scene_mut().request_focus(canvas);
+            }
+            return true;
+        }
         if !matches!(key.variant.as_str(), "text-v1" | "library-text-v1")
             || !self.rows.group_for.contains_key(&key)
         {
@@ -115,6 +122,11 @@ impl BlueprintNodeInspector {
         let Some(key) = self.rows.owner_for_widget(source) else {
             return false;
         };
+        if key.variant == "number-v1" {
+            return scene
+                .with_widget(source, Self::number_has_draft)
+                .unwrap_or(false);
+        }
         if !matches!(key.variant.as_str(), "text-v1" | "library-text-v1")
             || !self.rows.group_for.contains_key(key)
             || self.submitted.as_ref() == Some(key)
@@ -166,6 +178,11 @@ impl BlueprintNodeInspector {
         let Some(key) = self.rows.owner_for_widget(source) else {
             return false;
         };
+        if key.variant == "number-v1" {
+            return scene
+                .with_widget_bounded(source, limits, Self::number_has_draft)
+                .unwrap_or(true);
+        }
         if !matches!(key.variant.as_str(), "text-v1" | "library-text-v1")
             || !self.rows.group_for.contains_key(key)
         {
@@ -238,6 +255,9 @@ impl BlueprintNodeInspector {
         let Some(key) = self.rows.owner_for_widget(action.source).cloned() else {
             return false;
         };
+        if key.variant == "number-v1" {
+            return self.edit_number(action, key, views, ui);
+        }
         // 取消本地草稿不要求当前作者上下文可用；实际模式确认仍须通过接入检查。
         if self.handle_error_mode_cancel(action, &key, views, ui) {
             return true;

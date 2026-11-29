@@ -25,6 +25,7 @@ mod interaction;
 mod library_error_mode;
 #[path = "inspector_library_value.rs"]
 mod library_value;
+mod number;
 mod presentation;
 mod templates;
 

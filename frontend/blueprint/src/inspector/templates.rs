@@ -30,6 +30,11 @@ thread_local! {
         include_str!("../../ui/inspector_text_row.eui.xml"),
         include_str!("../../ui/inspector_row.eui.css"),
     ).expect("valid Blueprint text field");
+    static NUMBER_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-number", 1,
+        include_str!("../../ui/inspector_number_row.eui.xml"),
+        include_str!("../../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint number field");
     static BOOLEAN_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-boolean", 1,
         include_str!("../../ui/inspector_boolean_row.eui.xml"),
@@ -56,6 +61,8 @@ fn variant(kind: FieldEditorKind) -> &'static str {
 pub(super) fn field_variant(field: Field, kind: FieldEditorKind) -> &'static str {
     if field == Field::LibraryErrorMode {
         "library-error-mode-v1"
+    } else if field == Field::PrintDuration {
+        "number-v1"
     } else if matches!(field, Field::LibraryInput(_) | Field::LibraryParameter(_)) {
         if kind == FieldEditorKind::AuthorValue {
             "library-value-v1"
@@ -82,6 +89,7 @@ pub(super) fn build(
         "library-boolean-v1" => &LIBRARY_BOOLEAN_ROW,
         "color-v1" => &COLOR_ROW,
         "boolean-v1" => &BOOLEAN_ROW,
+        "number-v1" => &NUMBER_ROW,
         "choice-v1" | "reference-v1" => &CHOICE_ROW,
         _ => &TEXT_ROW,
     };

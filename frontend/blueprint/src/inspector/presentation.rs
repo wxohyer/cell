@@ -138,6 +138,31 @@ impl BlueprintNodeInspector {
                 |w| w.set_enabled(enabled),
             );
         }
+        if let Some(id) = row.id("blueprint-row-number") {
+            if !editable {
+                self.draft_leases.remove(&key);
+            }
+            let value = value.parse::<f64>().ok();
+            let preserve_draft = editable && self.draft_leases.contains_key(&key);
+            let needs_value = |w: &eui::InputNumber| {
+                !preserve_draft
+                    && (!editable || !w.has_unconfirmed_edit())
+                    && value.is_some_and(|value| w.value() != value)
+            };
+            updates.patch::<eui::InputNumber>(
+                ui,
+                id,
+                &key.field,
+                |w| w.is_read_only() == editable || needs_value(w),
+                |w| {
+                    w.set_read_only(!editable);
+                    if let Some(value) = value.filter(|_| needs_value(w)) {
+                        w.set_value(value);
+                    }
+                },
+            );
+            return;
+        }
         match spec.editor {
             FieldEditorKind::Boolean => updates.toggle(
                 ui,

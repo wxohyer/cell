@@ -56,7 +56,7 @@
   能力核对不改变列表颜色、提示条、展开、搜索或滚动位置；只在目录、搜索、主题或
   实际创建能力变化时刷新。完整来源、几何和能力仍立即退役旧拖放，暂态保留的外观
   不能用于授权。原因及本轮验证见[节点库刷新修复](../../docs/development/blueprint-palette-refresh.md)。
-- 属性窗口由普通 EUI 标题、节点/参数/高级三组和一个滚动区组成。新共享 `InspectorPanel` 保留字段控件，`InspectorController` 先定位可见订阅，再通过选中节点游标读取具体字段；稳定来源的纯移动仅分发实际改变的坐标轴。布尔属性直接显示 EUI Checkbox，其他属性按类型使用 TextInput、Select 或 ColorPicker。普通值变化保留控件身份、光标和 IME；编辑中的文字不被投影覆盖。
+- 属性窗口由普通 EUI 标题、节点/参数/高级三组和一个滚动区组成。新共享 `InspectorPanel` 保留字段控件，`InspectorController` 先定位可见订阅，再通过选中节点游标读取具体字段；稳定来源的纯移动仅分发实际改变的坐标轴。布尔属性直接显示 EUI Checkbox，其他属性按类型使用 TextInput、Select、ColorPicker 或 InputNumber。普通值变化保留控件身份、光标和 IME；编辑中的文字不被投影覆盖。
 - Print String 的颜色行显示当前色块与 HEX。点击字段在旁边展开 EUI ColorPicker。八个常用色排成一行，还可编辑 HEX、RGB、HSB 和透明度。点选预设、结束拖动或确认数值时，通过原属性命令应用颜色。旧项目中保存的命名颜色沿用原值。
 - 桌面验收可设置 `CELL_INSPECTOR_TRACE=1`，选中浮点常量，沿水平方向拖动后松开。收起高级组时预期 `reads=0 writes=[]`；展开后再横拖，预期 `reads=1 writes=["position.x"]`，Y 保持原值。两次拖动均应为 `mounted=0 removed=0 layout=0 structure=false`。这些计数针对 Inspector 的字段读取、控件回写和布局，画布本身仍会绘制移动的节点。
 - Host 的 `Qualified`／`BusySuspended`／`Invalid` 展示状态与作者确认资格分离。
@@ -148,6 +148,8 @@ Draft 代次，旧确认不清新草稿；IME preedit 不被规范化值覆盖�
 进入同一个 Project Command；文字输入仅更新本地缓冲，Enter 或字段失焦确认一次，
 Esc 取消。布尔和下拉选择以一次明确选择确认。忙碌、只读、多选、切图或旧修订不接纳
 迟到字段提交；同值不排作者命令，普通 Float 的正负零仍保留实际作者字节区别。
+Print String 的持续秒数使用 InputNumber，按 1 秒步进，保留输入的小数精度。
+键入仅更新草稿，Enter 或字段失焦确认；方向键步进和步进器手势各确认一次变更，Esc 取消。
 第四版的精确支持范围、历史／保存冷开及 Native 验收结果见
 [节点属性编辑第四版](../../docs/development/blueprint-node-properties-v4.md)。
 

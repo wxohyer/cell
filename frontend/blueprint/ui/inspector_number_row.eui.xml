@@ -1,0 +1,6 @@
+<InspectorRow>
+  <Label id="blueprint-row-label" class="bp-inspector-label"/>
+  <InputNumber id="blueprint-row-number" format="roundtrip" step="1"
+    width="180" height="26" spinner-width="22" padding="4 4" font-size="12"
+    background="#232933" border-color="#3c4656" border-width="1" corner-radius="3" color="#ccd3e0"/>
+</InspectorRow>

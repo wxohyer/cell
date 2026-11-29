@@ -1,0 +1,538 @@
+//! Workbench Inspector for the current UI widget selection.
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+    rc::Rc,
+};
+
+use db::{AssetId, ProjectId};
+use editor_ui_shared::{
+    ParsedTemplate, TemplateInstance,
+    inspector::{InspectorChange, InspectorController, InspectorDomain, RowKey, RowSpec, RowState},
+};
+use eui::{
+    BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
+    UiSelectionKey, Widget, WidgetId,
+};
+use eui_components::{
+    AlignmentAxis, AlignmentChoice, AlignmentStripWidget, AnchorPresetPickerWidget,
+};
+use ui_editor::UiNodeId;
+
+use crate::{
+    author_view::{
+        UiAuthorViews, UiBehaviorEvent, UiEventHandlerIntent, UiInspectorChange, UiInspectorCursor,
+        UiInspectorFrame, UiInspectorLease,
+    },
+    inspector_schema::{UiInspectorEditorKind, UiInspectorFieldSpec},
+};
+use groups::InspectorRowGroups;
+use interaction::{alignment_axis, choices, lease, matches_field_value, variant};
+use presentation::Updates;
+
+#[path = "inspector_color.rs"]
+mod color;
+#[path = "inspector_formula.rs"]
+mod formula;
+#[path = "inspector_groups.rs"]
+mod groups;
+mod interaction;
+mod presentation;
+mod templates;
+#[cfg(test)]
+#[path = "inspector_tests.rs"]
+mod tests;
+
+type Document = (ProjectId, AssetId);
+type Target = (ProjectId, AssetId, UiNodeId);
+type Key = RowKey<Target>;
+const MAX_SUBMISSION_FIELDS: usize = 128;
+
+/// Cumulative field projection, changed widget rows, and invalidation work from sync.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct UiInspectorWork {
+    pub reads: usize,
+    pub writes: usize,
+    pub mounted: usize,
+    pub removed: usize,
+    pub layouts: usize,
+}
+
+#[derive(Clone, Debug)]
+pub enum UiInspectorDispatchResult {
+    Pending,
+    /// 分派结束，例如无改动或已被会话接受。
+    Completed,
+    Rejected(String),
+}
+
+struct PendingField {
+    revision: u64,
+    value: String,
+    baseline_error: Option<String>,
+    saw_busy: bool,
+}
+
+#[derive(Default)]
+struct FieldSubmission {
+    pending: Option<PendingField>,
+    rejected: Option<(String, String)>,
+}
+
+#[derive(Clone, PartialEq)]
+enum InspectorValue {
+    Field(UiInspectorFieldSpec),
+    Event(UiBehaviorEvent),
+}
+
+struct Fields {
+    views: UiAuthorViews,
+    events: Rc<BTreeMap<String, UiBehaviorEvent>>,
+    reads: Option<RefCell<Vec<String>>>,
+}
+
+impl InspectorDomain for Fields {
+    type Key = Key;
+    type Dependency = String;
+    type Value = InspectorValue;
+
+    fn read_row(&self, key: &Key) -> Option<RowState<Self::Value>> {
+        if let Some(reads) = &self.reads {
+            reads.borrow_mut().push(key.field.clone());
+        }
+        let value = if key.variant == "event-v1" {
+            InspectorValue::Event(self.events.get(&key.field)?.clone())
+        } else {
+            InspectorValue::Field(self.views.inspector_field(&key.field)?)
+        };
+        Some(RowState { value })
+    }
+}
+
+/// Retained UI bindings and local drafts. Accepted model values and command admission
+/// come from the author session through `UiAuthorViews`.
+pub struct UiWidgetInspector {
+    container: WidgetId,
+    rows: InspectorRowGroups,
+    controller: InspectorController<Fields>,
+    source: Option<UiInspectorCursor>,
+    frame: Option<UiInspectorFrame>,
+    owner: Option<Document>,
+    schema: Vec<UiInspectorFieldSpec>,
+    events: Rc<BTreeMap<String, UiBehaviorEvent>>,
+    event_order: Vec<String>,
+    values: BTreeMap<Key, InspectorValue>,
+    current: Vec<Key>,
+    repaint: BTreeSet<Key>,
+    focused: Option<WidgetId>,
+    theme: Option<eui::Theme>,
+    editable: bool,
+    event_context_available: bool,
+    title: WidgetId,
+    slot_group: WidgetId,
+    padding_group: WidgetId,
+    coordinate_group: WidgetId,
+    slot_visible: WidgetId,
+    padding_visible: WidgetId,
+    attribute_visible: WidgetId,
+    event_visible: WidgetId,
+    coordinate_visible: WidgetId,
+    coordinates_expanded: bool,
+    color_draft: Option<color::ColorDraft>,
+    formula_draft: Option<formula::FormulaDraft>,
+    draft_leases: BTreeMap<Key, UiInspectorLease>,
+    projected_values: BTreeMap<Key, String>,
+    placeholders: BTreeMap<Key, &'static str>,
+    alignment_initialized: BTreeSet<Key>,
+    submitted: BTreeMap<Key, FieldSubmission>,
+    batch_submissions: BTreeMap<WidgetId, String>,
+    batch_lease: Option<UiInspectorLease>,
+    cancelled_blurs: BTreeSet<WidgetId>,
+    author_project_revision: Option<cell_project::ProjectRevision>,
+    event_option_revisions: BTreeMap<Key, u64>,
+    event_leases: BTreeMap<WidgetId, UiEventHandlerIntent>,
+    batch_event_leases: BTreeMap<WidgetId, UiEventHandlerIntent>,
+    trace: bool,
+    work: UiInspectorWork,
+    #[cfg(test)]
+    last_work: Updates,
+}
+
+impl UiWidgetInspector {
+    pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
+        let id = |name: &str| {
+            output.id(name).ok_or_else(|| DeclarativeError::Build {
+                tag: "UiWidgetInspector".into(),
+                message: format!("missing declared UI Inspector element: {name}"),
+            })
+        };
+        Ok(Self {
+            container: id("ui-inspector-basic-rows")?,
+            rows: InspectorRowGroups::new(id)?,
+            controller: InspectorController::default(),
+            source: None,
+            frame: None,
+            owner: None,
+            schema: Vec::new(),
+            events: Rc::default(),
+            event_order: Vec::new(),
+            values: BTreeMap::new(),
+            current: Vec::new(),
+            repaint: BTreeSet::new(),
+            focused: None,
+            theme: None,
+            editable: false,
+            event_context_available: false,
+            title: id("ui-inspector")?,
+            slot_group: id("ui-slot-group")?,
+            padding_group: id("ui-padding-group")?,
+            coordinate_group: id("ui-inspector-coordinate-group")?,
+            slot_visible: id("ui-slot-visible")?,
+            padding_visible: id("ui-padding-visible")?,
+            attribute_visible: id("ui-attribute-visible")?,
+            event_visible: id("ui-event-visible")?,
+            coordinate_visible: id("ui-inspector-coordinate-visible")?,
+            coordinates_expanded: false,
+            color_draft: None,
+            formula_draft: None,
+            draft_leases: BTreeMap::new(),
+            projected_values: BTreeMap::new(),
+            placeholders: BTreeMap::new(),
+            alignment_initialized: BTreeSet::new(),
+            submitted: BTreeMap::new(),
+            batch_submissions: BTreeMap::new(),
+            batch_lease: None,
+            cancelled_blurs: BTreeSet::new(),
+            author_project_revision: None,
+            event_option_revisions: BTreeMap::new(),
+            event_leases: BTreeMap::new(),
+            batch_event_leases: BTreeMap::new(),
+            trace: cfg!(test)
+                || (!cfg!(target_arch = "wasm32")
+                    && std::env::var_os("CELL_INSPECTOR_TRACE").as_deref()
+                        == Some(std::ffi::OsStr::new("1"))),
+            work: UiInspectorWork::default(),
+            #[cfg(test)]
+            last_work: Updates::default(),
+        })
+    }
+
+    pub fn work(&self) -> UiInspectorWork {
+        self.work
+    }
+
+    /// Whether the active author source published a newer Inspector effect.
+    pub fn needs_field_sync(&self, views: &UiAuthorViews) -> bool {
+        self.source
+            .as_ref()
+            .is_some_and(|cursor| views.inspector_has_change_since(cursor))
+    }
+
+    pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
+        self.rows.outputs_mut()
+    }
+
+    pub fn set_author_project_context(&mut self, revision: Option<cell_project::ProjectRevision>) {
+        self.author_project_revision = revision;
+    }
+
+    fn find_rows(&self, frame: Option<&UiInspectorFrame>, owner: Option<Document>) -> Vec<Key> {
+        let Some((frame, (project, asset))) = frame.zip(owner) else {
+            return Vec::new();
+        };
+        let primary = [frame.selected];
+        let targets = if frame.selected_nodes.is_empty() {
+            primary.as_slice()
+        } else {
+            &frame.selected_nodes
+        };
+        self.schema
+            .iter()
+            .filter(|field| {
+                !matches!(field.key.as_str(), "slot.section" | "attribute.section")
+                    && (self.coordinates_expanded || !is_coordinate(&field.key))
+            })
+            .map(|field| {
+                Key::new(
+                    self.container,
+                    targets.iter().map(|node| (project, asset, *node)),
+                    &field.key,
+                    variant(field),
+                )
+            })
+            .chain(self.event_order.iter().map(|field| {
+                Key::new(
+                    self.container,
+                    [(project, asset, frame.selected)],
+                    field,
+                    "event-v1",
+                )
+            }))
+            .collect()
+    }
+
+    fn mount(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        desired: Vec<Key>,
+        updates: &mut Updates,
+    ) -> Result<Vec<String>, DeclarativeError> {
+        if desired == self.current {
+            return Ok(Vec::new());
+        }
+        let old: BTreeSet<_> = self.current.iter().collect();
+        let mounted: Vec<_> = desired
+            .iter()
+            .filter(|key| !old.contains(key))
+            .map(|key| key.field.clone())
+            .collect();
+        let active: BTreeSet<_> = desired.iter().collect();
+        let theme = ui.theme();
+        updates.layouts += self
+            .rows
+            .reconcile(ui.runtime_mut().scene_mut(), &desired, &theme)?;
+        updates.mounted = mounted.len();
+        updates.removed = old.difference(&active).count();
+        self.controller.set_rows(
+            &desired
+                .iter()
+                .map(|key| RowSpec {
+                    key: key.clone(),
+                    dependencies: vec![key.field.clone()],
+                })
+                .collect::<Vec<_>>(),
+        );
+        self.values.retain(|key, _| active.contains(key));
+        self.draft_leases.retain(|key, _| active.contains(key));
+        self.projected_values.retain(|key, _| active.contains(key));
+        self.placeholders.retain(|key, _| active.contains(key));
+        self.alignment_initialized
+            .retain(|key| active.contains(key));
+        self.submitted.retain(|key, _| active.contains(key));
+        self.event_option_revisions
+            .retain(|key, _| active.contains(key));
+        self.event_leases
+            .retain(|id, _| self.rows.owner_for_widget(*id).is_some());
+        self.current = desired;
+        Ok(mounted)
+    }
+
+    pub fn sync(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        views: &UiAuthorViews,
+        owner: Option<Document>,
+    ) -> Result<(), DeclarativeError> {
+        let frame = owner.and_then(|_| views.inspector_frame());
+        let owner = owner.filter(|_| frame.is_some());
+        let target_changed = owner != self.owner
+            || frame
+                .as_ref()
+                .map(|f| (f.root, f.selected, &f.selected_nodes))
+                != self
+                    .frame
+                    .as_ref()
+                    .map(|f| (f.root, f.selected, &f.selected_nodes));
+        let (cursor, change) = if frame.is_some() {
+            views
+                .inspector_change((!target_changed).then_some(self.source.as_ref()).flatten())
+                .map_or((None, UiInspectorChange::Context), |(cursor, change)| {
+                    (Some(cursor), change)
+                })
+        } else {
+            (None, UiInspectorChange::Context)
+        };
+        let refresh_schema = target_changed || matches!(change, UiInspectorChange::Structure);
+        let mut updates = Updates::default();
+        if target_changed {
+            self.cancel_color_draft(ui);
+            self.cancel_formula_draft(ui);
+            if expanded(ui, self.coordinate_group, "coordinates") {
+                updates.patch::<eui::Collapse>(
+                    ui,
+                    self.coordinate_group,
+                    "coordinates",
+                    |_| true,
+                    |collapse| {
+                        collapse.set_expanded("coordinates", false);
+                    },
+                );
+            }
+        }
+        let coordinates_expanded = expanded(ui, self.coordinate_group, "coordinates");
+        if refresh_schema {
+            self.schema = frame
+                .as_ref()
+                .map_or_else(Vec::new, |_| views.inspector_structure());
+            self.event_order.clear();
+            self.events = Rc::new(if frame.is_some() {
+                views
+                    .inspector_events()
+                    .into_iter()
+                    .map(|event| {
+                        let key = format!("behavior.event:{}", event.host_event);
+                        self.event_order.push(key.clone());
+                        (key, event)
+                    })
+                    .collect()
+            } else {
+                BTreeMap::new()
+            });
+            self.present_sections(ui, frame.is_some(), &mut updates);
+        }
+        let structure = refresh_schema || coordinates_expanded != self.coordinates_expanded;
+        self.coordinates_expanded = coordinates_expanded;
+        self.finish_cancelled_blurs(ui);
+        let mut affected = match change {
+            UiInspectorChange::Fields(fields) => fields,
+            _ => Vec::new(),
+        };
+        if structure {
+            affected.extend(self.mount(ui, self.find_rows(frame.as_ref(), owner), &mut updates)?);
+        }
+
+        let mut paint = std::mem::take(&mut self.repaint);
+        if refresh_schema || !affected.is_empty() {
+            let domain = Fields {
+                views: views.clone(),
+                events: self.events.clone(),
+                reads: self.trace.then(RefCell::default),
+            };
+            let projection = self.controller.refresh(
+                &domain,
+                if refresh_schema {
+                    InspectorChange::AllVisible
+                } else {
+                    InspectorChange::Fields(&affected)
+                },
+                |key, state| {
+                    self.values.insert(key.clone(), state.value.clone());
+                    paint.insert(key.clone());
+                },
+            );
+            updates.read_count = projection.reads;
+            updates.reads = domain.reads.map_or_else(Vec::new, RefCell::into_inner);
+        }
+
+        let editable = frame.as_ref().is_some_and(|frame| frame.can_edit);
+        if editable != self.editable {
+            paint.extend(self.current.iter().cloned());
+        }
+        self.editable = editable;
+        let events_available = self.author_project_revision.is_some();
+        if events_available != self.event_context_available {
+            paint.extend(
+                self.current
+                    .iter()
+                    .filter(|key| key.variant == "event-v1")
+                    .cloned(),
+            );
+        }
+        self.event_context_available = events_available;
+        let theme = ui.theme();
+        if self.theme.as_ref().is_none_or(|last| {
+            last.mode != theme.mode
+                || last.density != theme.density
+                || last.palette != theme.palette
+                || last.metrics != theme.metrics
+                || last.typography != theme.typography
+        }) {
+            paint.extend(
+                self.current
+                    .iter()
+                    .filter(|key| key.variant == "color-v1")
+                    .cloned(),
+            );
+            self.theme = Some(theme);
+        }
+
+        let focused = ui.runtime().scene().focused_widget();
+        if self.focused != focused {
+            if let Some(key) = self.focused.and_then(|old| self.rows.owner_for_widget(old)) {
+                paint.insert(key.clone());
+            }
+            self.focused = focused;
+        }
+        let context_changed = match (&frame, &self.frame) {
+            (Some(current), Some(last)) => {
+                current.revision != last.revision
+                    || current.busy != last.busy
+                    || current.error != last.error
+            }
+            _ => frame.is_some() || self.frame.is_some(),
+        };
+        if context_changed {
+            paint.extend(
+                self.submitted
+                    .iter()
+                    .filter_map(|(key, item)| item.pending.is_some().then(|| key.clone())),
+            );
+        }
+        self.frame = frame;
+        self.owner = owner;
+        self.source = cursor;
+        if let Some(frame) = self.frame.clone() {
+            for key in paint {
+                if let Some(value) = self.values.get(&key).cloned() {
+                    match value {
+                        InspectorValue::Field(spec) => {
+                            self.present_field(ui, &key, &spec, &frame, &mut updates)
+                        }
+                        InspectorValue::Event(event) => {
+                            self.present_event(ui, &key, &event, &frame, &mut updates)
+                        }
+                    }
+                }
+            }
+        }
+        if refresh_schema {
+            let title_input = self
+                .current
+                .iter()
+                .find(|key| key.field == "widget.name")
+                .and_then(|key| self.rows.row(key))
+                .and_then(|row| row.id("ui-row-text"));
+            views.set_inspector_title_widget(title_input);
+        }
+        self.sync_color_draft(ui, views);
+        self.sync_formula_draft(ui, views);
+        if self.trace && (structure || context_changed || !affected.is_empty() || updates.changed())
+        {
+            eprintln!(
+                "CELL_INSPECTOR_TRACE domain=ui target={owner:?} revision={:?} coordinates={} affected={affected:?} reads={} read_fields={:?} writes={:?} mounted={} removed={} layout={} structure={structure}",
+                self.frame.as_ref().map(|f| f.revision),
+                self.coordinates_expanded,
+                updates.read_count,
+                updates.reads,
+                updates.writes,
+                updates.mounted,
+                updates.removed,
+                updates.layouts,
+            );
+        }
+        self.work.reads += updates.read_count;
+        self.work.writes += updates.writes.len();
+        self.work.mounted += updates.mounted;
+        self.work.removed += updates.removed;
+        self.work.layouts += updates.layouts;
+        #[cfg(test)]
+        {
+            self.last_work = updates;
+        }
+        Ok(())
+    }
+}
+
+fn expanded(ui: &DeclarativeUi, group: WidgetId, key: &str) -> bool {
+    ui.runtime().scene().with_widget(group, |widget| {
+        widget
+            .as_any()
+            .downcast_ref::<eui::Collapse>()
+            .and_then(|collapse| collapse.item(key))
+            .is_some_and(eui::CollapseItem::is_expanded)
+    }) == Some(true)
+}
+
+fn is_coordinate(key: &str) -> bool {
+    key.starts_with("slot.anchor.")
+}

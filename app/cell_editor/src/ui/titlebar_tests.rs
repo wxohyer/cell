@@ -684,7 +684,8 @@ fn titlebar_ui_defaults_fullscreen_and_history_buttons_use_project_history() {
 
 fn ui_field_input(app: &mut CellEditor, wanted: &str) -> WidgetId {
     let fields = app
-        .ui_inspector_rows
+        .inspector_host
+        .ui
         .outputs_mut()
         .into_iter()
         .filter_map(|row| Some((row.id("ui-row-label")?, row.id("ui-row-text")?)))

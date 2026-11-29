@@ -13,7 +13,7 @@ pub mod author_preview;
 pub mod document;
 pub mod hierarchy;
 pub mod hierarchy_intent;
-pub mod inspector_rows;
+pub mod inspector;
 pub mod inspector_schema;
 pub use author_preview::{LayoutPreview, PreviewGeneration, PreviewGeometry, PreviewNodeGeometry};
 pub mod author_view;
@@ -29,7 +29,14 @@ mod embedded_receipt;
 pub use embedded_receipt::{UiEmbeddedContentNodePatch, UiEmbeddedContentReceipt};
 
 /// UI 属性面板的声明式外壳；动态字段行使用独立模板并按稳定键保留控件。
-pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
+pub const INSPECTOR_TEMPLATE: &str = eui_components::inspector_panel_xml!(
+    "ui",
+    "UI 属性",
+    "ui",
+    "ui",
+    "请选择控件",
+    include_str!("../ui/inspector.eui.xml"),
+);
 pub const INSPECTOR_STYLES: &str = include_str!("../ui/inspector.eui.css");
 pub const HIERARCHY_TEMPLATE: &str = include_str!("../ui/hierarchy.eui.xml");
 pub const LIBRARY_TEMPLATE: &str = include_str!("../ui/palette.eui.xml");

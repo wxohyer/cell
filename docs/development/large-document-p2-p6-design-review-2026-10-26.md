@@ -65,7 +65,7 @@ StateIndex24、WalIndex128。它们是访问计数，不是CPU/毫秒/RSS；同�
 [flush](../../project/src/reference_format/flush.rs)、
 [load](../../project/src/reference_format/load.rs)、
 [保存](../../project/src/reference_save.rs)、
-[UI行](../../frontend/ui/src/inspector_rows.rs)、
+[UI行](https://github.com/wxohyer/cell/blob/b1dbf9daf83c2c3526e00915d18121408f352bf7/frontend/ui/src/inspector_rows.rs)、
 [UI作者视图](../../frontend/ui/src/author_view.rs)、
 [Storage](../../storage/README.md)、
 [Retention](../../project/src/retention.rs)。细行号与私有快照SHA见本次各专项报告。

@@ -1,9 +1,12 @@
 //! UI 作者视图投影；作品事务通过宿主的统一 Project Command 路径执行。
 #[allow(unused_imports)]
 use ui_editor::layout_document::{EuiSlotExt, IntoStoredSlot};
+mod inspector_projection;
 #[cfg(test)]
 mod plot_binding_tests;
 mod plot_bindings;
+use inspector_projection::UiInspectorProjection;
+pub use inspector_projection::{UiInspectorChange, UiInspectorCursor, UiInspectorFrame};
 #[path = "author_view/preview_semantics.rs"]
 pub(super) mod preview_semantics;
 #[path = "ui_widget_palette.rs"]
@@ -293,6 +296,7 @@ pub(super) struct State {
     epoch: u64,
     view_ids: Vec<WidgetId>,
     inspector_title_widget: Option<WidgetId>,
+    inspector: UiInspectorProjection,
     preview_pointer: Option<eui::PointerState>,
     preview_modifiers: eui::UiModifiers,
     preview_focused: bool,
@@ -466,6 +470,7 @@ impl UiAuthorViews {
                 epoch: 1,
                 view_ids: vec![],
                 inspector_title_widget: None,
+                inspector: UiInspectorProjection::default(),
                 preview_pointer: None,
                 preview_modifiers: eui::UiModifiers::default(),
                 preview_focused: false,
@@ -500,6 +505,8 @@ impl UiAuthorViews {
             return false;
         }
         state.surface = surface;
+        state.set_inspector_draft(&[]);
+        state.inspector.structure();
         state.author_target_generation = state.author_target_generation.wrapping_add(1);
         state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
         state.pan_inertia.cancel();
@@ -510,6 +517,7 @@ impl UiAuthorViews {
 
     /// 仅退役画布 Draft 和预览交互，保留已确认的动作队列。
     pub fn cancel_canvas_drafts(&self, scene: &mut eui::UiScene) {
+        self.state.borrow_mut().set_inspector_draft(&[]);
         let ids = self.state.borrow().view_ids.clone();
         for id in ids {
             scene.with_widget_mut_preserving_structure(id, |widget| {
@@ -715,6 +723,7 @@ impl UiAuthorViews {
         {
             return true;
         }
+        state.inspector.structure();
         state.plot_catalog = Some((token, catalog));
         state.plot_catalog_error = None;
         state.plot_draft = None;
@@ -726,6 +735,7 @@ impl UiAuthorViews {
         let catalog = state.plot_catalog.take();
         let error = state.plot_catalog_error.take();
         if catalog.is_some() || error.is_some() {
+            state.inspector.structure();
             state.plot_draft = None;
             state.epoch = state.epoch.wrapping_add(1);
         }
@@ -742,6 +752,7 @@ impl UiAuthorViews {
     pub fn set_plot_catalog_error(&self, error: String) {
         let mut state = self.state.borrow_mut();
         if state.plot_catalog_error.as_ref() != Some(&error) {
+            state.inspector.structure();
             state.plot_catalog = None;
             state.plot_draft = None;
             state.plot_catalog_error = Some(error);
@@ -763,17 +774,14 @@ impl UiAuthorViews {
             || s.mode != UiAuthorMode::Design
             || s.read_only
             || s.busy
-            || s.document.as_ref().is_none_or(|_| {
-                !state_inspector_fields(&s)
-                    .iter()
-                    .any(|field| field.key == field_key)
-            })
+            || s.inspector_field(field_key, false).is_none()
         {
             return Ok(false);
         }
         let action = match field_key {
             key if key.starts_with("plot.") => {
                 let action = plot_bindings::submit(&mut s, key, value)?;
+                s.inspector.structure();
                 if let Some(action) = action {
                     s.actions.push(action);
                 }
@@ -781,6 +789,8 @@ impl UiAuthorViews {
             }
             "anchor.preset_mode" => {
                 s.preset_keep_rect = !s.preset_keep_rect;
+                s.inspector
+                    .record(UiInspectorChange::Fields(vec!["anchor.preset_mode".into()]));
                 s.epoch = s.epoch.wrapping_add(1);
                 return Ok(true);
             }
@@ -1205,7 +1215,6 @@ impl UiAuthorViews {
             ("UiAuthorHierarchy", Kind::Hierarchy),
             ("UiAuthorPalette", Kind::Palette),
             ("UiAuthorCanvas", Kind::Canvas),
-            ("UiAuthorInspector", Kind::Inspector),
         ] {
             let state = self.state.clone();
             registry
@@ -1248,11 +1257,8 @@ impl UiAuthorViews {
         // 不应复制完整 LayoutDocument 及其内联 Blueprint。
         if !receipt.nodes.is_empty() && Arc::get_mut(&mut document).is_none()
             || receipt.nodes.iter().any(|patch| {
-                patch.before.id != patch.after.id
+                !patch.local_structure()
                     || document.nodes.get(&patch.before.id) != Some(&patch.before)
-                    || patch.before.tag != patch.after.tag
-                    || patch.before.children != patch.after.children
-                    || patch.before.resource_instance != patch.after.resource_instance
             })
         {
             state.document = Some(document);
@@ -1272,6 +1278,7 @@ impl UiAuthorViews {
             state.error = Some("已接受，预览等待重新投影".into());
             return false;
         }
+        state.note_inspector_receipt(&document, receipt);
         for patch in &receipt.nodes {
             Arc::get_mut(&mut document)
                 .expect("exclusive presentation cache")
@@ -1342,6 +1349,7 @@ impl UiAuthorViews {
             return false;
         }
         if !after {
+            state.set_inspector_draft(&[]);
             let document = Arc::get_mut(&mut document).expect("exclusive display");
             let ui_editor::blueprint_incremental::BehaviorSource::Inline { definition } =
                 &mut document
@@ -1388,6 +1396,13 @@ impl UiAuthorViews {
             }
             state.revision = receipt.after_revision;
             state.author_cursor = Some(receipt.after_cursor);
+            if state
+                .selected
+                .and_then(|id| document.nodes.get(&id))
+                .is_some_and(|node| node.tag == "Plot")
+            {
+                state.inspector.structure();
+            }
             if let Some((revision, _)) = state.plot_catalog.as_mut() {
                 *revision = receipt.after_revision;
             }
@@ -1434,12 +1449,20 @@ impl UiAuthorViews {
             s.document = Some(document);
             return false;
         }
+        s.set_inspector_draft(&[]);
         let mut document = document;
         receipt
             .patch
             .apply(Arc::make_mut(&mut document))
             .expect("validated font patch");
         s.document = Some(document);
+        if s.selected == Some(receipt.patch.target)
+            || s.selected_nodes.contains(&receipt.patch.target)
+        {
+            s.inspector.record(UiInspectorChange::Fields(vec![
+                "attribute.font-size".into(),
+            ]));
+        }
         s.revision = receipt.after_revision;
         s.author_target_generation = s.author_target_generation.wrapping_add(1);
         s.epoch = s.epoch.wrapping_add(1);
@@ -1457,6 +1480,7 @@ impl UiAuthorViews {
         {
             return;
         }
+        s.note_inspector_document(document.as_deref());
         s.author_target_generation = s.author_target_generation.wrapping_add(1);
         s.author_cursor = None;
         s.plot_draft = None;
@@ -1523,6 +1547,8 @@ impl UiAuthorViews {
         let mut s = self.state.borrow_mut();
         if s.selected != primary || s.selected_nodes != nodes {
             s.author_target_generation = s.author_target_generation.wrapping_add(1);
+            s.set_inspector_draft(&[]);
+            s.inspector.structure();
             s.selected = primary;
             s.selected_nodes = nodes;
             s.inspector_title_widget = None;
@@ -1534,6 +1560,9 @@ impl UiAuthorViews {
         if s.read_only != value {
             s.author_target_generation = s.author_target_generation.wrapping_add(1);
             s.read_only = value;
+            if value {
+                s.set_inspector_draft(&[]);
+            }
             s.epoch = s.epoch.wrapping_add(1);
         }
     }
@@ -1542,6 +1571,9 @@ impl UiAuthorViews {
         if s.busy != value {
             s.author_target_generation = s.author_target_generation.wrapping_add(1);
             s.busy = value;
+            if value && !s.inspector.pending_canvas() {
+                s.set_inspector_draft(&[]);
+            }
             s.epoch = s.epoch.wrapping_add(1);
         }
     }
@@ -1664,7 +1696,6 @@ enum Kind {
     Hierarchy,
     Palette,
     Canvas,
-    Inspector,
 }
 /// 一次画布拖动的基线与候选 Slot；释放前仅用于临时预览，确认后生成一个编辑请求。
 struct Drag {
@@ -1885,7 +1916,6 @@ impl AuthorView {
             Kind::Canvas => Vec::new(),
             Kind::Hierarchy => vec![(builtin::editor::UI_HIERARCHY, 12.)],
             Kind::Palette => vec![(builtin::editor::NODE_ADD, 12.)],
-            Kind::Inspector => vec![(builtin::editor::PROPERTIES, 12.)],
         };
         placements
             .into_iter()
@@ -2206,6 +2236,8 @@ impl AuthorView {
             .or_else(|| nodes.first().copied());
         if s.selected != primary || s.selected_nodes != nodes {
             s.author_target_generation = s.author_target_generation.wrapping_add(1);
+            s.set_inspector_draft(&[]);
+            s.inspector.structure();
         }
         s.selected = primary;
         s.selected_nodes = nodes.clone();
@@ -2286,6 +2318,7 @@ fn set_view_mode(state: &mut State, mode: UiAuthorMode) {
     if state.mode != mode {
         state.pan += canvas_ruler_offset(mode) - canvas_ruler_offset(state.mode);
         state.mode = mode;
+        state.set_inspector_draft(&[]);
         state.canvas_interaction_generation = state.canvas_interaction_generation.wrapping_add(1);
     }
 }
@@ -2496,6 +2529,7 @@ fn state_inspector_fields(s: &State) -> Vec<UiInspectorFieldSpec> {
     fields.extend(plot_bindings::fields(s));
     fields
 }
+#[cfg(test)]
 fn inspector_fields(s: &State) -> Vec<(String, String)> {
     let Some(document) = s.document.as_ref() else {
         return Vec::new();
@@ -2928,11 +2962,6 @@ impl Widget for AuthorView {
                 "UI 组件库",
                 "上下方向键选择组件，Enter 添加到选中容器",
             ),
-            Kind::Inspector => (
-                eui::SemanticsRole::List,
-                "UI 属性",
-                "上下方向键选择字段，Enter 编辑；Enter 提交，Escape 取消",
-            ),
             Kind::Canvas => (eui::SemanticsRole::Group, "UI 画布", "UI 作者画布"),
         };
         eui::WidgetSemantics {
@@ -2985,7 +3014,6 @@ impl Widget for AuthorView {
                     )
                 })
                 .collect(),
-            Kind::Inspector => Vec::new(),
             Kind::Canvas => Vec::new(),
         };
         let node_rows = rows.len();
@@ -3131,7 +3159,8 @@ impl Widget for AuthorView {
             let state = self.state.borrow();
             self.drag.is_none()
                 && self.transient.is_some()
-                && self.transient_revision != Some(state.revision)
+                && (self.transient_revision != Some(state.revision)
+                    || !state.inspector.pending_canvas())
         };
         if stale_transient {
             self.clear_transient();
@@ -3142,6 +3171,7 @@ impl Widget for AuthorView {
             .as_ref()
             .is_some_and(|drag| !Self::valid_drag(&self.state.borrow(), drag))
         {
+            self.state.borrow_mut().set_inspector_draft(&[]);
             self.drag = None;
             self.clear_transient();
             self.local_dirty = true;
@@ -3273,11 +3303,6 @@ impl Widget for AuthorView {
             Kind::Palette => {
                 for (i, tag) in s.palette.iter().enumerate() {
                     draw_row(r, i, tag, self.keyboard_row == i);
-                }
-            }
-            Kind::Inspector => {
-                if inspector_fields(&s).is_empty() {
-                    draw_row(r, 0, "请选择控件", false);
                 }
             }
             Kind::Canvas => {
@@ -3547,14 +3572,18 @@ impl AuthorView {
         }
 
         if self.drag.as_ref().is_some_and(|d| !Self::valid_drag(&s, d)) {
+            s.set_inspector_draft(&[]);
             self.drag = None;
             self.clear_transient();
         }
-        if key_action(&s, event, UiAuthorKeyAction::Cancel)
-            || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out)
-        {
-            self.drag = None;
-            self.clear_transient();
+        let cancel = key_action(&s, event, UiAuthorKeyAction::Cancel);
+        if cancel || matches!(&event.kind,UiEventKind::Focus(f) if f.kind==UiFocusEventKind::Out) {
+            if self.drag.take().is_some() || (cancel && matches!(self.kind, Kind::Canvas)) {
+                s.set_inspector_draft(&[]);
+            }
+            if !s.inspector.pending_canvas() {
+                self.clear_transient();
+            }
             ctx.release_pointer();
 
             return;
@@ -3565,7 +3594,7 @@ impl AuthorView {
                 let count = match self.kind {
                     Kind::Hierarchy => self.rows(&s).len() + 3,
                     Kind::Palette => s.palette.len(),
-                    _ => inspector_fields(&s).len(),
+                    Kind::Canvas => unreachable!(),
                 };
                 let current = if matches!(self.kind, Kind::Hierarchy)
                     && self.keyboard_row < count.saturating_sub(3)
@@ -3642,7 +3671,9 @@ impl AuthorView {
                     // 而归一化滚轮增量描述的是滚动方向。
                     s.pan -= wheel.delta;
                     s.pan_inertia.push(-wheel.delta, 1. / 60.);
-                    self.drag = None;
+                    if self.drag.take().is_some() {
+                        s.set_inspector_draft(&[]);
+                    }
                     self.clear_transient();
                 }
                 _ => {
@@ -3656,7 +3687,9 @@ impl AuthorView {
             return;
         };
         if pointer.phase == editor_input::PointerPhase::Cancel {
-            self.drag = None;
+            if self.drag.take().is_some() {
+                s.set_inspector_draft(&[]);
+            }
             self.clear_transient();
             ctx.release_pointer();
             return;
@@ -3699,7 +3732,6 @@ impl AuthorView {
                         }
                     }
                 }
-                Kind::Inspector => {}
                 Kind::Canvas => {
                     if s.mode == UiAuthorMode::Design {
                         let point = self.point(pointer.position, &s);
@@ -3716,6 +3748,7 @@ impl AuthorView {
                         if let Some((node, bounds, generation)) = hit
                             && !s.read_only
                             && !s.busy
+                            && !s.inspector.pending_canvas()
                             && let Some(slot) = incoming(&s)
                         {
                             let resize =
@@ -3828,6 +3861,7 @@ impl AuthorView {
                         )
                         .is_err()
                     {
+                        s.set_inspector_draft(&[]);
                         self.clear_transient();
                         return;
                     }
@@ -3836,7 +3870,8 @@ impl AuthorView {
                             .apply_layout_slots(&d.group_current, s.viewport)
                             .is_err()
                     {
-                        self.clear_transient();
+                        self.transient = None;
+                        self.transient_revision = None;
                     }
                     if self.transient.is_none() {
                         self.transient = LayoutPreview::build_with_shared_resources_and_theme(
@@ -3854,6 +3889,11 @@ impl AuthorView {
                             self.transient_revision = Some(s.revision);
                         }
                     }
+                    if self.transient.is_some() {
+                        s.set_inspector_draft(&d.group_current);
+                    } else {
+                        s.set_inspector_draft(&[]);
+                    }
                 }
             }
         }
@@ -3865,6 +3905,7 @@ impl AuthorView {
                         .iter()
                         .all(|(_, slot)| slot.to_eui().is_ok())
                 {
+                    s.inspector.hand_off_canvas();
                     if d.selection.len() == 1 {
                         let (node, slot) = d.group_current[0];
                         s.actions.push(UiAuthorAction::SetSlot {
@@ -3880,6 +3921,8 @@ impl AuthorView {
                             generation: Some(d.generation),
                         });
                     }
+                } else {
+                    s.set_inspector_draft(&[]);
                 }
                 ctx.release_pointer();
             } else if matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Preview {
@@ -4443,6 +4486,160 @@ mod tests {
         );
         let scene = eui::UiScene::new(AuthorView::new(Kind::Canvas, views.state.clone()));
         (views, scene, id)
+    }
+
+    #[test]
+    fn selected_horizontal_draft_and_accepted_receipt_publish_only_x() {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        use cell_project::{ProjectEditCursor, ProjectRevision};
+
+        let (views, mut scene, node) = canvas_fixture();
+        views.set_selection(Some(node));
+        let size = Vec2::new(500., 400.);
+        scene.update(size, Default::default());
+        let (start, structure) = views.inspector_change(None).unwrap();
+        assert_eq!(structure, UiInspectorChange::Structure);
+        const X: &str = "slot.anchor.x.point.offset";
+        const Y: &str = "slot.anchor.y.point.offset";
+        let only_x = UiInspectorChange::Fields(vec![X.into()]);
+        for key in [X, Y] {
+            assert_eq!(views.inspector_field(key).unwrap().value, "0");
+            assert!(
+                views
+                    .inspector_structure()
+                    .into_iter()
+                    .find(|field| field.key == key)
+                    .unwrap()
+                    .value
+                    .is_empty()
+            );
+        }
+        let press = Vec2::new(58., 50.);
+        scene.update(size, pointer(press, true, false));
+        views.drain_actions();
+        let moved = press + Vec2::new(19., 0.);
+        scene.update(size, pointer(moved, false, false));
+        assert!(views.inspector_has_change_since(&start));
+        let (draft, change) = views.inspector_change(Some(&start)).unwrap();
+        assert_eq!(change, only_x);
+        assert_eq!(views.inspector_field(X).unwrap().value, "19");
+        assert_eq!(views.inspector_field(Y).unwrap().value, "0");
+        assert_eq!(views.inspector_frame().unwrap().revision, 7);
+        assert!(views.drain_actions().is_empty());
+
+        scene.update(size, pointer(moved, false, true));
+        let [UiAuthorAction::SetSlot { slot, .. }]: [UiAuthorAction; 1] = views
+            .drain_actions()
+            .try_into()
+            .ok()
+            .expect("single confirmed command")
+        else {
+            panic!("expected slot edit");
+        };
+        views.set_busy(true);
+        assert_eq!(views.inspector_field(X).unwrap().value, "19");
+        assert_eq!(views.inspector_frame().unwrap().revision, 7);
+        assert!(!views.inspector_has_change_since(&draft));
+        let mut ids = SequenceIdGenerator::new(183_526_100);
+        let cursor = ProjectEditCursor {
+            session: ids.generate(),
+            seq: 7,
+        };
+        let next = ProjectEditCursor { seq: 8, ..cursor };
+        let (before, prior_widget, preview_generation) = {
+            let state = views.state.borrow();
+            let document = state.document.as_ref().unwrap();
+            let preview = state.preview.as_ref().unwrap().geometry().unwrap();
+            (
+                document.nodes[&document.root].clone(),
+                preview.nodes[&node].widget,
+                preview.generation,
+            )
+        };
+        let mut after = before.clone();
+        after.children[0].slot = slot;
+        views.bind_author_cursor(Some(cursor));
+        let receipt = crate::UiPropertyReceipt {
+            project: ids.generate(),
+            asset: ids.generate(),
+            project_revision: ProjectRevision::new(7),
+            before_revision: 7,
+            after_revision: 8,
+            before_cursor: cursor,
+            after_cursor: next,
+            nodes: vec![crate::UiPropertyNodePatch {
+                before: before.clone(),
+                after: after.clone(),
+            }],
+        };
+        assert!(views.apply_property_receipt(&receipt));
+        let (accepted, change) = views.inspector_change(Some(&draft)).unwrap();
+        assert_eq!(change, UiInspectorChange::Context);
+        assert_eq!(views.inspector_field(X).unwrap().value, "19");
+        assert_eq!(views.inspector_frame().unwrap().selected, node);
+        assert!(!views.state.borrow().inspector.pending_canvas());
+        {
+            let state = views.state.borrow();
+            let preview = state.preview.as_ref().unwrap().geometry().unwrap();
+            assert_eq!(preview.nodes[&node].widget, prior_widget);
+            assert!(preview.generation.same_instance(preview_generation));
+        }
+        let undo = crate::UiPropertyReceipt {
+            before_revision: 8,
+            after_revision: 9,
+            before_cursor: next,
+            after_cursor: ProjectEditCursor { seq: 9, ..cursor },
+            nodes: vec![crate::UiPropertyNodePatch {
+                before: after,
+                after: before,
+            }],
+            ..receipt
+        };
+        assert!(views.apply_property_receipt(&undo));
+        assert_eq!(views.inspector_change(Some(&accepted)).unwrap().1, only_x);
+        assert_eq!(views.inspector_field(X).unwrap().value, "0");
+    }
+
+    #[test]
+    fn cancelled_or_rejected_canvas_display_returns_to_the_accepted_slot() {
+        const X: &str = "slot.anchor.x.point.offset";
+        for release in [false, true] {
+            let (views, mut scene, node) = canvas_fixture();
+            views.set_selection(Some(node));
+            let size = Vec2::new(500., 400.);
+            let press = Vec2::new(58., 50.);
+            let moved = press + Vec2::new(19., 0.);
+            scene.update(size, Default::default());
+            scene.update(size, pointer(press, true, false));
+            views.drain_actions();
+            scene.update(size, pointer(moved, false, false));
+            let (draft, _) = views.inspector_change(None).unwrap();
+            assert_eq!(views.inspector_field(X).unwrap().value, "19");
+
+            if release {
+                scene.update(size, pointer(moved, false, true));
+                assert!(matches!(
+                    views.drain_actions().as_slice(),
+                    [UiAuthorAction::SetSlot { .. }]
+                ));
+                views.set_busy(true);
+                assert_eq!(views.inspector_field(X).unwrap().value, "19");
+                assert!(!views.inspector_has_change_since(&draft));
+                views.set_busy(false);
+                views.discard_pending_canvas_inspector_preview();
+            } else {
+                views.cancel_canvas_drafts(&mut scene);
+                scene.update(size, pointer(moved, false, true));
+            }
+            assert!(views.inspector_has_change_since(&draft));
+            assert_eq!(
+                views.inspector_change(Some(&draft)).unwrap().1,
+                UiInspectorChange::Fields(vec![X.into()]),
+            );
+            assert_eq!(views.inspector_field(X).unwrap().value, "0");
+            assert_eq!(views.inspector_frame().unwrap().revision, 7);
+            assert!(views.drain_actions().is_empty());
+        }
     }
 
     #[test]
@@ -5609,7 +5806,7 @@ mod tests {
     }
     #[test]
     fn rebinding_existing_sidebar_source_keeps_layout_mesh_and_identity_clean() {
-        for kind in [Kind::Hierarchy, Kind::Inspector, Kind::Palette] {
+        for kind in [Kind::Hierarchy, Kind::Palette] {
             let (views, _, _) = canvas_fixture();
             let view = AuthorView::new(kind, views.state.clone());
             let id = view.id;
@@ -5652,10 +5849,10 @@ mod tests {
             hierarchy.semantics_children().len(),
             hierarchy.rows(&views.state.borrow()).len() + 3
         );
-        let mut inspector = AuthorView::new(Kind::Inspector, views.state.clone());
-        let id = inspector.id;
-        inspector.keyboard_revision = Some(views.state.borrow().revision);
-        let mut scene = eui::UiScene::new(inspector);
+        let mut hierarchy = hierarchy;
+        let id = hierarchy.id;
+        hierarchy.keyboard_revision = Some(views.state.borrow().revision);
+        let mut scene = eui::UiScene::new(hierarchy);
         let (next, _, _) = canvas_fixture();
         let old_palette_target = palette.palette_controls.as_ref().unwrap().id();
         let mut next_palette = AuthorView::new(Kind::Palette, next.state.clone());

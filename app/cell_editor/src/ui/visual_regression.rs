@@ -1110,7 +1110,8 @@ fn capture_full_cell_editor_blueprint_gpu() {
         app.refresh_scene_ui();
         capture(&mut app, &ctx, &adapter_info, "/tmp/cell-editor-ui-inspector-m6", "M6 UI editor with one selected Button and its real Slot Inspector, using the current running Workbench as visual baseline.", false).await;
         let summary = app
-            .ui_inspector_rows
+            .inspector_host
+            .ui
             .outputs_mut()
             .into_iter()
             .find_map(|row| {
@@ -1194,7 +1195,8 @@ fn capture_full_cell_editor_blueprint_gpu() {
         )
         .await;
         let picker = app
-            .ui_inspector_rows
+            .inspector_host
+            .ui
             .outputs_mut()
             .into_iter()
             .find_map(|row| row.id("ui-row-anchor"))

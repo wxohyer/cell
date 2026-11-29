@@ -7,10 +7,12 @@
 PreviewDocumentSync 优化已经恢复。沿用[输入、Command 与作品权威](editor-interaction-command-contract.md)
 和[大文档实施记录](../development/large-document-p2-p3-progress.md)。
 
-## 当前源码与实际缺口
+当前实现及坐标行级更新的验证方式见 [UI 前端](../../frontend/ui/README.md) 和[蓝图前端](../../frontend/blueprint/README.md)。
+
+## 2026-10-26 审计基线
 
 本次只读审计以 `6febdfe4` 的十五份未修改运行源码为基线，没有执行 GUI 或声称视觉测量。
-[UiInspectorRows](../../frontend/ui/src/inspector_rows.rs) 已有稳定 FieldRowKey 和 retained
+[UiInspectorRows](https://github.com/wxohyer/cell/blob/b1dbf9daf83c2c3526e00915d18121408f352bf7/frontend/ui/src/inspector_rows.rs) 已有稳定 FieldRowKey 和 retained
 行；相同 order 的 KeyedFieldRows reconcile 会直接返回，普通值修改通常不重新 mount。
 TextInput 同值 set_text 也已有短路，focused Draft 和部分 pending／rejected 反馈已有保护。
 这些既有保护必须保留，不能仅删 revision 比较来制造缓存命中。

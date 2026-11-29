@@ -9,7 +9,7 @@ use ui_editor::layout_document::{
 fn fixture() -> (
     UiAuthorViews,
     DeclarativeUi,
-    UiInspectorRows,
+    UiWidgetInspector,
     Arc<LayoutDocument>,
     UiNodeId,
     (ProjectId, AssetId),
@@ -53,7 +53,7 @@ fn fixture() -> (
         FontAtlas::default(),
     )
     .unwrap();
-    let mut rows = UiInspectorRows::new(ui.output()).unwrap();
+    let mut rows = UiWidgetInspector::new(ui.output()).unwrap();
     let owner = (
         ProjectId::from_bytes([1; 16]).unwrap(),
         AssetId::from_bytes([2; 16]).unwrap(),
@@ -65,7 +65,7 @@ fn fixture() -> (
         .update(Vec2::new(360., 600.), Default::default());
     (views, ui, rows, document, node, owner)
 }
-fn control(rows: &mut UiInspectorRows, name: &str) -> WidgetId {
+fn control(rows: &mut UiWidgetInspector, name: &str) -> WidgetId {
     let key = rows
         .current
         .iter()
@@ -74,12 +74,17 @@ fn control(rows: &mut UiInspectorRows, name: &str) -> WidgetId {
         .clone();
     rows.rows.row(&key).unwrap().id(name).unwrap()
 }
-fn activate(rows: &mut UiInspectorRows, ui: &mut DeclarativeUi, views: &UiAuthorViews, name: &str) {
+fn activate(
+    rows: &mut UiWidgetInspector,
+    ui: &mut DeclarativeUi,
+    views: &UiAuthorViews,
+    name: &str,
+) {
     let id = control(rows, name);
     rows.handle_action(&UiAction::new(id, UiActionKind::Activated), views, ui);
 }
 fn source(
-    rows: &mut UiInspectorRows,
+    rows: &mut UiWidgetInspector,
     ui: &mut DeclarativeUi,
     views: &UiAuthorViews,
     text: &str,

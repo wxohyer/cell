@@ -177,7 +177,7 @@ impl CellEditor {
                 .as_ref()
                 .is_some_and(|form| form.has_draft(scene))
             || self.ui_resource_author.has_unconfirmed_draft(scene)
-            || self.ui_inspector_rows.has_unconfirmed_draft(scene)
+            || self.inspector_host.ui.has_unconfirmed_draft(scene)
             || self.author_views.has_unconfirmed_canvas_draft(scene)
             || self.inspector_host.blueprint.has_unconfirmed_draft(scene)
             || self.blueprint_views.has_unconfirmed_draft(scene)

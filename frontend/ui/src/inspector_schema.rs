@@ -7,7 +7,7 @@ use ui_editor::layout_document::EuiSlotExt;
 use ui_editor::{
     UiNodeId,
     layout_document::{LayoutDocument, StoredAnchorAxis, StoredSlot},
-    slot_inspector::{SlotFieldEditorKind, slot_field_specs},
+    slot_inspector::{SlotFieldEditorKind, slot_field_keys, slot_field_spec},
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -102,142 +102,280 @@ pub fn project_inspector_fields_with_registry(
     preset_keep_rect: bool,
     registry: &eui::WidgetFactoryRegistry,
 ) -> Vec<UiInspectorFieldSpec> {
-    use UiInspectorEditorKind as Editor;
-    let Some(node) = selected.and_then(|id| document.nodes.get(&id)) else {
-        return vec![];
+    let Some(selected) = selected else {
+        return Vec::new();
     };
-    let mut rows = vec![
-        field("widget.name", "名称", node.name.clone(), Editor::Text),
-        field(
-            "widget.text",
-            if node.tag == "MathFormula" {
-                "公式源码"
-            } else {
-                "文本"
-            },
-            node.text.clone(),
-            if node.tag == "MathFormula" {
-                Editor::Formula
-            } else {
-                Editor::Text
-            },
-        ),
-        field(
-            "widget.visible",
-            "可见",
-            node.visible.to_string(),
-            Editor::Boolean,
-        ),
-    ];
-    if selected_nodes.len() > 1 {
-        rows.clear();
-    } else {
-        if let Some(parent) = document
-            .parent_of(node.id)
-            .and_then(|id| document.nodes.get(&id))
-        {
-            rows.push(field(
-                "widget.parent",
-                "父容器",
-                parent.name.clone(),
-                Editor::Text,
-            ));
-            rows.push(field(
-                "widget.reparent_rule",
-                "移入规则",
-                "唯一名称 · 重置布局",
-                Editor::ReadOnly,
-            ));
-        }
-        if matches!(node.tag.as_str(), "GridPanel" | "UniformGridPanel") {
-            rows.push(field(
-                "container.cell_size",
-                "单元尺寸",
-                node.attributes
-                    .get("cell-size")
-                    .cloned()
-                    .unwrap_or("Auto".into()),
-                Editor::Text,
-            ));
-        }
-        if node.tag == "UniformGridPanel" {
-            rows.push(field(
-                "container.columns",
-                "容器列数",
-                node.attributes
-                    .get("columns")
-                    .cloned()
-                    .unwrap_or("1".into()),
-                Editor::Number,
-            ));
+    let stylesheet = eui::StyleSheet::parse(&document.stylesheet).ok();
+    InspectorFields {
+        document,
+        selected,
+        selected_nodes,
+        preset_keep_rect,
+        registry,
+        stylesheet: stylesheet.as_ref(),
+        slot: |id| document.layout(id).copied(),
+    }
+    .all(true)
+}
+
+pub(super) struct InspectorFields<'a, F> {
+    pub document: &'a LayoutDocument,
+    pub selected: UiNodeId,
+    pub selected_nodes: &'a [UiNodeId],
+    pub preset_keep_rect: bool,
+    pub registry: &'a eui::WidgetFactoryRegistry,
+    pub stylesheet: Option<&'a eui::StyleSheet>,
+    pub slot: F,
+}
+
+impl<F: Fn(UiNodeId) -> Option<StoredSlot>> InspectorFields<'_, F> {
+    fn targets(&self) -> &[UiNodeId] {
+        if self.selected_nodes.is_empty() {
+            std::slice::from_ref(&self.selected)
+        } else {
+            self.selected_nodes
         }
     }
-    rows.extend(attribute_fields(
-        document,
-        node.id,
-        selected_nodes,
-        registry,
-    ));
-    let Some(slot) = incoming(document, selected) else {
-        return rows;
-    };
-    let parent_types: BTreeSet<_> = selected_nodes
-        .iter()
-        .filter_map(|id| {
-            let parent = document.parent_of(*id)?;
-            document.nodes.get(&parent).map(|node| node.tag.as_str())
-        })
+
+    pub fn all(&self, values: bool) -> Vec<UiInspectorFieldSpec> {
+        let mut rows: Vec<_> = [
+            "widget.name",
+            "widget.text",
+            "widget.visible",
+            "widget.parent",
+            "widget.reparent_rule",
+            "container.cell_size",
+            "container.columns",
+        ]
+        .into_iter()
+        .filter_map(|key| self.field(key, values))
         .collect();
-    let parent_type = if parent_types.len() == 1 {
-        *parent_types.iter().next().unwrap()
-    } else {
-        "多个父容器"
-    };
-    rows.push(field(
-        "slot.section",
-        format!("Slot（{parent_type}）"),
-        "",
-        Editor::Heading,
-    ));
-    let mut slot_fields = slot_field_specs(slot);
-    if selected_nodes.len() > 1 {
-        slot_fields.retain_mut(|current| {
-            for id in selected_nodes {
-                let Some(other) = document.layout(*id) else {
-                    return false;
-                };
-                let Some(value) = slot_field_specs(*other)
-                    .into_iter()
-                    .find(|candidate| candidate.key == current.key)
-                    .map(|candidate| candidate.value)
-                else {
-                    return false;
-                };
-                if value != current.value {
-                    current.value = "多个值".into();
+        let attrs = attribute_definitions()
+            .iter()
+            .filter_map(|definition| self.attribute(definition, values))
+            .collect::<Vec<_>>();
+        if !attrs.is_empty() {
+            rows.push(field(
+                "attribute.section",
+                "控件配置与外观",
+                "",
+                UiInspectorEditorKind::Heading,
+            ));
+            rows.extend(attrs);
+        }
+        let Some(slot) = (self.slot)(self.selected) else {
+            return rows;
+        };
+        rows.extend(
+            ["slot.section", "anchor.preset", "anchor.preset_mode"]
+                .into_iter()
+                .filter_map(|key| self.field(key, values)),
+        );
+        let mut slot_fields = slot_field_keys(slot)
+            .filter_map(|key| self.slot_field(slot, key, values))
+            .collect::<Vec<_>>();
+        if matches!(slot, StoredSlot::Overlay { .. }) {
+            slot_fields.sort_by_key(|field| match field.key.as_str() {
+                "slot.overlay.horizontal" => 0,
+                "slot.overlay.vertical" => 1,
+                _ => 2,
+            });
+        }
+        rows.extend(slot_fields);
+        rows.extend(
+            ["slot.layout_tool", "slot.width_unit", "slot.height_unit"]
+                .into_iter()
+                .filter_map(|key| self.field(key, values)),
+        );
+        rows
+    }
+
+    pub fn field(&self, key: &str, values: bool) -> Option<UiInspectorFieldSpec> {
+        use UiInspectorEditorKind as Editor;
+        let node = self.document.nodes.get(&self.selected)?;
+        let single = self.targets().len() == 1;
+        if key == "attribute.section" {
+            return Some(field(key, "控件配置与外观", "", Editor::Heading));
+        }
+        if let Some(attribute) = key.strip_prefix("attribute.") {
+            return attribute_definitions()
+                .iter()
+                .filter(|definition| definition.key == attribute)
+                .find_map(|definition| self.attribute(definition, values));
+        }
+        if key.starts_with("slot.") || key.starts_with("anchor.") {
+            let slot = (self.slot)(self.selected)?;
+            let all_anchor = || {
+                self.targets()
+                    .iter()
+                    .all(|&id| matches!((self.slot)(id), Some(StoredSlot::Anchor { .. })))
+            };
+            let all_item = || {
+                self.targets()
+                    .iter()
+                    .all(|&id| (self.slot)(id).and_then(|slot| slot.item()).is_some())
+            };
+            return match key {
+                "slot.section" => {
+                    let mut parent_types = self.targets().iter().filter_map(|&id| {
+                        let parent = self.document.parent_of(id)?;
+                        self.document
+                            .nodes
+                            .get(&parent)
+                            .map(|node| node.tag.as_str())
+                    });
+                    let parent = parent_types.next().unwrap_or("多个父容器");
+                    let parent = if parent_types.all(|tag| tag == parent) {
+                        parent
+                    } else {
+                        "多个父容器"
+                    };
+                    Some(field(key, format!("Slot（{parent}）"), "", Editor::Heading))
+                }
+                "anchor.preset_mode" if all_anchor() => Some(field(
+                    key,
+                    "预设模式",
+                    if self.preset_keep_rect {
+                        "保持矩形 · 点击切换"
+                    } else {
+                        "重置偏移 · 点击切换"
+                    },
+                    Editor::Toggle,
+                )),
+                "anchor.preset" if all_anchor() => Some(field(
+                    key,
+                    "锚点预设",
+                    if !values {
+                        ""
+                    } else if self.targets().iter().all(|&id| {
+                        (self.slot)(id).is_some_and(|other| same_anchor_pattern(other, slot))
+                    }) {
+                        anchor_preset_name(slot)
+                    } else {
+                        "多个值"
+                    },
+                    Editor::AnchorPreset,
+                )),
+                "slot.layout_tool" if !all_anchor() => Some(field(
+                    key,
+                    "布局工具",
+                    match slot {
+                        StoredSlot::Grid { .. } => "网格位置由行列控制；画布支持尺寸调整",
+                        StoredSlot::Dock { .. } => "停靠位置由区域控制；画布支持内容尺寸调整",
+                        StoredSlot::Wrap { .. } => "位置由自动换行决定；画布支持尺寸调整",
+                        _ => "锚点预设仅支持 Anchor 父容器",
+                    },
+                    Editor::ReadOnly,
+                )),
+                "slot.width_unit" | "slot.height_unit" if all_item() => Some(field(
+                    key,
+                    if key == "slot.width_unit" {
+                        "宽度单位"
+                    } else {
+                        "高度单位"
+                    },
+                    "输入 px / % 保持尺寸；Auto 重置",
+                    Editor::Unit,
+                )),
+                key => self.slot_field(slot, key.strip_prefix("slot.")?, values),
+            };
+        }
+        if !single {
+            return None;
+        }
+        let text = |value: &str| {
+            if values {
+                value.to_owned()
+            } else {
+                String::new()
+            }
+        };
+        Some(match key {
+            "widget.name" => field(key, "名称", text(&node.name), Editor::Text),
+            "widget.text" if node.tag == "MathFormula" => {
+                field(key, "公式源码", text(&node.text), Editor::Formula)
+            }
+            "widget.text" => field(key, "文本", text(&node.text), Editor::Text),
+            "widget.visible" => field(
+                key,
+                "可见",
+                if values {
+                    node.visible.to_string()
+                } else {
+                    String::new()
+                },
+                Editor::Boolean,
+            ),
+            "widget.parent" => field(
+                key,
+                "父容器",
+                text(
+                    &self
+                        .document
+                        .nodes
+                        .get(&self.document.parent_of(node.id)?)?
+                        .name,
+                ),
+                Editor::Text,
+            ),
+            "widget.reparent_rule" if self.document.parent_of(node.id).is_some() => {
+                field(key, "移入规则", "唯一名称 · 重置布局", Editor::ReadOnly)
+            }
+            "container.cell_size"
+                if matches!(node.tag.as_str(), "GridPanel" | "UniformGridPanel") =>
+            {
+                field(
+                    key,
+                    "单元尺寸",
+                    text(
+                        node.attributes
+                            .get("cell-size")
+                            .map_or("Auto", String::as_str),
+                    ),
+                    Editor::Text,
+                )
+            }
+            "container.columns" if node.tag == "UniformGridPanel" => field(
+                key,
+                "容器列数",
+                text(node.attributes.get("columns").map_or("1", String::as_str)),
+                Editor::Number,
+            ),
+            _ => return None,
+        })
+    }
+
+    fn slot_field(
+        &self,
+        slot: StoredSlot,
+        key: &str,
+        values: bool,
+    ) -> Option<UiInspectorFieldSpec> {
+        use UiInspectorEditorKind as Editor;
+        let spec = slot_field_spec(slot, key, values)?;
+        let mut mixed = false;
+        if self.targets().len() > 1 {
+            for &id in self.targets() {
+                if id != self.selected {
+                    let other = slot_field_spec((self.slot)(id)?, key, values)?;
+                    mixed |= other.value != spec.value;
                 }
             }
-            true
-        });
-    }
-    if matches!(slot, StoredSlot::Overlay { .. }) {
-        slot_fields.sort_by_key(|field| match field.key.as_str() {
-            "overlay.horizontal" => 0,
-            "overlay.vertical" => 1,
-            _ => 2,
-        });
-    }
-    rows.extend(slot_fields.into_iter().map(|spec| {
-        field(
-            format!("slot.{}", spec.key),
-            match spec.key.as_str() {
+        }
+        let mut row = field(
+            format!("slot.{key}"),
+            match key {
                 "item.margin.left" => "左".into(),
                 "item.margin.top" => "上".into(),
                 "item.margin.right" => "右".into(),
                 "item.margin.bottom" => "下".into(),
                 _ => spec.label,
             },
-            spec.value.clone(),
+            if mixed {
+                "多个值".into()
+            } else {
+                spec.value
+            },
             match spec.editor {
                 SlotFieldEditorKind::ReadOnly => Editor::ReadOnly,
                 SlotFieldEditorKind::Boolean => Editor::Boolean,
@@ -248,87 +386,10 @@ pub fn project_inspector_fields_with_registry(
                 SlotFieldEditorKind::DockSize => Editor::DockSize,
                 SlotFieldEditorKind::Insets => Editor::Text,
             },
-        )
-    }));
-    if selected_nodes
-        .iter()
-        .all(|id| matches!(document.layout(*id), Some(StoredSlot::Anchor { .. })))
-    {
-        rows.extend([
-            field(
-                "anchor.preset_mode",
-                "预设模式",
-                if preset_keep_rect {
-                    "保持矩形 · 点击切换"
-                } else {
-                    "重置偏移 · 点击切换"
-                },
-                Editor::Toggle,
-            ),
-            field(
-                "anchor.preset",
-                "锚点预设",
-                if selected_nodes.iter().all(|id| {
-                    document
-                        .layout(*id)
-                        .is_some_and(|other| same_anchor_pattern(*other, slot))
-                }) {
-                    anchor_preset_name(slot)
-                } else {
-                    "多个值"
-                },
-                Editor::AnchorPreset,
-            ),
-        ]);
-    } else {
-        rows.push(field(
-            "slot.layout_tool",
-            "布局工具",
-            match slot {
-                StoredSlot::Grid { .. } => "网格位置由行列控制；画布支持尺寸调整",
-                StoredSlot::Dock { .. } => "停靠位置由区域控制；画布支持内容尺寸调整",
-                StoredSlot::Wrap { .. } => "位置由自动换行决定；画布支持尺寸调整",
-                _ => "锚点预设仅支持 Anchor 父容器",
-            },
-            Editor::ReadOnly,
-        ));
+        );
+        row.mixed = mixed;
+        Some(row)
     }
-    if selected_nodes
-        .iter()
-        .all(|id| document.layout(*id).and_then(|slot| slot.item()).is_some())
-    {
-        rows.extend([
-            field(
-                "slot.width_unit",
-                "宽度单位",
-                "输入 px / % 保持尺寸；Auto 重置",
-                Editor::Unit,
-            ),
-            field(
-                "slot.height_unit",
-                "高度单位",
-                "输入 px / % 保持尺寸；Auto 重置",
-                Editor::Unit,
-            ),
-        ]);
-    }
-    if let Some(section) = rows.iter().position(|field| field.key == "slot.section") {
-        for (offset, key) in ["anchor.preset", "anchor.preset_mode"]
-            .into_iter()
-            .enumerate()
-        {
-            if let Some(index) = rows.iter().position(|field| field.key == key) {
-                let field = rows.remove(index);
-                rows.insert(section + 1 + offset, field);
-            }
-        }
-    }
-    for row in &mut rows {
-        if row.attribute.is_none() && row.key.starts_with("slot.") && row.value == "多个值" {
-            row.mixed = true;
-        }
-    }
-    rows
 }
 
 /// 仅识别锚点；偏移、尺寸和轴心由各自独立字段表达。
@@ -379,18 +440,6 @@ fn anchor_preset_name(slot: StoredSlot) -> &'static str {
     }
 }
 
-fn incoming(document: &LayoutDocument, selected: Option<UiNodeId>) -> Option<StoredSlot> {
-    let id = selected?;
-    let parent = document.parent_of(id)?;
-    document
-        .nodes
-        .get(&parent)?
-        .children
-        .iter()
-        .find(|child| child.child == id)
-        .map(|child| child.slot)
-}
-
 /// 可开放属性的静态展示白名单，描述适用标签、选项与默认提示；真实校验仍使用控件注册表。
 struct AttributeDefinition {
     key: &'static str,
@@ -401,7 +450,12 @@ struct AttributeDefinition {
     text: bool,
 }
 
-fn attribute_definitions() -> Vec<AttributeDefinition> {
+fn attribute_definitions() -> &'static [AttributeDefinition] {
+    static DEFINITIONS: std::sync::OnceLock<Vec<AttributeDefinition>> = std::sync::OnceLock::new();
+    DEFINITIONS.get_or_init(build_attribute_definitions)
+}
+
+fn build_attribute_definitions() -> Vec<AttributeDefinition> {
     let mut definitions = vec![
         AttributeDefinition {
             key: "x-min",
@@ -818,65 +872,39 @@ fn attribute_definitions() -> Vec<AttributeDefinition> {
     definitions
 }
 
-fn attribute_fields(
-    document: &LayoutDocument,
-    selected: UiNodeId,
-    selected_nodes: &[UiNodeId],
-    registry: &eui::WidgetFactoryRegistry,
-) -> Vec<UiInspectorFieldSpec> {
-    use UiInspectorValueSource as Source;
-    let targets = if selected_nodes.is_empty() {
-        vec![selected]
-    } else {
-        selected_nodes.to_vec()
-    };
-    let styles = eui::StyleSheet::parse(&document.stylesheet).ok();
-    let mut rows = Vec::new();
-    for definition in attribute_definitions() {
+impl<F: Fn(UiNodeId) -> Option<StoredSlot>> InspectorFields<'_, F> {
+    fn attribute(
+        &self,
+        definition: &AttributeDefinition,
+        project_value: bool,
+    ) -> Option<UiInspectorFieldSpec> {
+        use UiInspectorEditorKind as Editor;
+        use UiInspectorValueSource as Source;
         let mut values = Vec::new();
-        for id in &targets {
-            let Some(node) = document.nodes.get(id) else {
-                values.clear();
-                break;
-            };
-            let Some(descriptor) = registry.descriptor(&node.tag) else {
-                values.clear();
-                break;
-            };
-            let supported_styles = registry
+        let mut styles = None;
+        for id in self.targets() {
+            let node = self.document.nodes.get(id)?;
+            if !definition.tags.contains(&node.tag.as_str()) {
+                return None;
+            }
+            let descriptor = self.registry.descriptor(&node.tag)?;
+            let supported_styles = self
+                .registry
                 .supported_style_fields(&node.tag)
                 .unwrap_or_default();
-            if !definition.tags.contains(&node.tag.as_str())
-                || (!descriptor
+            let styled = supported_styles.iter().any(|key| key == definition.key);
+            if !styled
+                && !descriptor
                     .properties
                     .iter()
                     .any(|key| key == definition.key)
-                    && !supported_styles.iter().any(|key| key == definition.key))
             {
-                values.clear();
-                break;
+                return None;
+            }
+            if !project_value {
+                continue;
             }
             let own = node.attributes.get(definition.key);
-            let css = if supported_styles.iter().any(|key| key == definition.key) {
-                styles
-                    .as_ref()
-                    .and_then(|sheet| {
-                        let mut attributes = node.attributes.clone();
-                        attributes.insert("id".into(), node.name.clone());
-                        sheet
-                            .resolve(&eui::UiElement {
-                                source_key: None,
-                                tag: node.tag.clone(),
-                                attributes,
-                                children: Vec::new(),
-                                text: node.text.clone(),
-                            })
-                            .ok()
-                    })
-                    .map(|style| style.source(definition.key))
-            } else {
-                None
-            };
             let (value, source) = if let Some(value) = own {
                 (
                     value.clone(),
@@ -891,6 +919,29 @@ fn attribute_fields(
                     },
                 )
             } else {
+                let css = styled
+                    .then(|| {
+                        let sheet = self.stylesheet.or_else(|| {
+                            styles
+                                .get_or_insert_with(|| {
+                                    eui::StyleSheet::parse(&self.document.stylesheet).ok()
+                                })
+                                .as_ref()
+                        })?;
+                        let mut attributes = node.attributes.clone();
+                        attributes.insert("id".into(), node.name.clone());
+                        sheet
+                            .resolve(&eui::UiElement {
+                                source_key: None,
+                                tag: node.tag.clone(),
+                                attributes,
+                                children: Vec::new(),
+                                text: node.text.clone(),
+                            })
+                            .ok()
+                            .map(|style| style.source(definition.key))
+                    })
+                    .flatten();
                 match css {
                     Some(eui::declarative::StyleSource::Literal(value)) => {
                         (value, Source::CssLiteral)
@@ -903,36 +954,35 @@ fn attribute_fields(
             };
             values.push((value, source, own.is_some()));
         }
-        if values.len() != targets.len() {
-            continue;
-        }
-        let mixed = values.iter().any(|value| value.0 != values[0].0);
-        let sources_mixed = values
-            .iter()
-            .any(|value| value.1 != values[0].1 || value.2 != values[0].2);
-        let value = if mixed {
-            "多个值".into()
-        } else {
-            values[0].0.clone()
-        };
-        let source = if mixed || sources_mixed {
-            Source::Mixed
-        } else {
-            values[0].1.clone()
-        };
         let mut row = field(
             format!("attribute.{}", definition.key),
             definition.label,
-            value,
+            "",
             if is_color_attribute(definition.key) {
-                UiInspectorEditorKind::Color
+                Editor::Color
             } else if definition.choices.is_empty() {
-                UiInspectorEditorKind::Text
+                Editor::Text
             } else {
-                UiInspectorEditorKind::Choice
+                Editor::Choice
             },
         );
-        row.mixed = mixed;
+        let mut source = Source::Default;
+        if let Some(first) = values.first() {
+            row.mixed = values.iter().any(|value| value.0 != first.0);
+            let sources_mixed = values
+                .iter()
+                .any(|value| value.1 != first.1 || value.2 != first.2);
+            row.value = if row.mixed {
+                "多个值".into()
+            } else {
+                first.0.clone()
+            };
+            source = if row.mixed || sources_mixed {
+                Source::Mixed
+            } else {
+                first.1.clone()
+            };
+        }
         row.attribute = Some(UiInspectorAttribute {
             source,
             resettable: values.iter().any(|value| value.2),
@@ -943,20 +993,8 @@ fn attribute_fields(
                 .collect(),
             literal_text: definition.text,
         });
-        rows.push(row);
+        Some(row)
     }
-    if !rows.is_empty() {
-        rows.insert(
-            0,
-            field(
-                "attribute.section",
-                "控件配置与外观",
-                "",
-                UiInspectorEditorKind::Heading,
-            ),
-        );
-    }
-    rows
 }
 
 pub(super) fn is_color_attribute(key: &str) -> bool {

@@ -369,6 +369,8 @@ pub struct ProjectControllerOutcome {
     pub error_code: Option<ProjectControllerErrorCode>,
     /// Terminal author-edit rejection/no-op; unrelated status warnings leave previews alone.
     pub discard_submitted_edit: bool,
+    /// Current UI command finished without an accepted change to the displayed layout.
+    pub(crate) ui_projection_rejected: Option<(ProjectId, AssetId)>,
     /// Command acknowledgement, independent of presentation/read success.
     pub blueprint_submission: Option<Box<BlueprintSubmissionReceipt>>,
     /// Exact result-read completion; only merges progress into its original accepted ACK.

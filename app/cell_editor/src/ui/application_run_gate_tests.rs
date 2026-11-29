@@ -33,7 +33,7 @@ fn text_fixture(ui_owner: bool) -> (tempfile::TempDir, CellEditor, WidgetId, Wid
         // The ordinary UI name field exercises the same gate and retained Run
         // menu without requiring an unrelated behavior-handler producer.
         (
-            app.ui_inspector_rows.outputs_mut(),
+            app.inspector_host.ui.outputs_mut(),
             "ui-row-label",
             "ui-row-text",
             "名称",

@@ -3,7 +3,8 @@ use super::*;
 
 fn field_input(editor: &mut CellEditor, wanted: &str) -> WidgetId {
     let candidates = editor
-        .ui_inspector_rows
+        .inspector_host
+        .ui
         .outputs_mut()
         .into_iter()
         .filter_map(|row| Some((row.id("ui-row-label")?, row.id("ui-row-text")?)))
@@ -342,7 +343,8 @@ fn inspector_cancel_ignores_preview_canvas_focus() {
     );
     assert!(
         !editor
-            .ui_inspector_rows
+            .inspector_host
+            .ui
             .cancel_focused_draft(&mut editor.declarative, &editor.author_views)
     );
     assert_eq!(
@@ -390,7 +392,8 @@ fn cancelling_inspector_preserves_a_real_pending_project_request_and_receipt() {
     assert!(editor.project_controller.has_pending_operation());
     assert!(
         editor
-            .ui_inspector_rows
+            .inspector_host
+            .ui
             .cancel_focused_draft(&mut editor.declarative, &editor.author_views)
     );
     // Advance only Input, keeping the original Project task unconsumed until
@@ -409,7 +412,8 @@ fn cancelling_inspector_preserves_a_real_pending_project_request_and_receipt() {
             .any(|action| action.source == name && action.kind == eui::UiActionKind::Submitted)
     );
     editor
-        .ui_inspector_rows
+        .inspector_host
+        .ui
         .finish_cancelled_blurs(&mut editor.declarative);
     editor.process_frame(frame, SIZE);
     assert!(editor.project_controller.has_pending_operation());
@@ -445,4 +449,156 @@ fn cancelling_inspector_preserves_a_real_pending_project_request_and_receipt() {
             .name,
         "Pending survives cancellation"
     );
+}
+
+/// Exercise the Workbench route with an actual document session and an anchored child. In
+/// particular, losing the local placement receipt used to reinstall every property row.
+#[cfg(all(not(target_arch = "wasm32"), feature = "memory-first-authoring"))]
+#[test]
+fn anchored_widget_moves_refresh_only_subscribed_coordinate_rows() {
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    use cell_project::{
+        DesktopProjectStoreProvider, ProjectCreateRequest, ProjectDocumentInitialState,
+        ProjectLifecycleCommands, ProjectLocator, ProjectStoreProvider,
+    };
+    use db::{AssetImport, AssetKind, AssetPath};
+    use std::sync::Arc;
+    use ui_editor::{
+        UiProjectAdapter,
+        layout_document::{ChildLink, LayoutDocument, StoredAnchorAxis, StoredSlot, UiLayoutNode},
+    };
+
+    for (expanded, x) in [(false, 31.), (true, 47.)] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("Inspector.cell");
+        let state = temp.path().join("state");
+        let provider = DesktopProjectStoreProvider::with_user_state_root(state.clone());
+        let adapter = Arc::new(UiProjectAdapter::new());
+        provider
+            .register_domain_adapters(vec![adapter.clone()])
+            .unwrap();
+        let asset = SystemIdGenerator.generate();
+        let mut layout = LayoutDocument::new("Panel", UiLayoutNode::new("AnchorPanel"));
+        let child = UiLayoutNode::new("Button");
+        let id = child.id;
+        let slot = |x| StoredSlot::Anchor {
+            item: Default::default(),
+            x: StoredAnchorAxis::Point { at: 0., offset: x },
+            y: StoredAnchorAxis::Point {
+                at: 0.,
+                offset: 59.,
+            },
+            pivot: [0., 0.],
+        };
+        layout
+            .nodes
+            .get_mut(&layout.root)
+            .unwrap()
+            .children
+            .push(ChildLink {
+                child: id,
+                slot: slot(20.),
+                public_slot: None,
+            });
+        layout.nodes.insert(id, child);
+        drop(
+            pollster::block_on(
+                ProjectLifecycleCommands::trusted_local(&provider).create_document_project(
+                    ProjectCreateRequest {
+                        name: "Inspector".into(),
+                        locator: Some(ProjectLocator::DesktopPath(path.clone())),
+                    },
+                    ProjectDocumentInitialState {
+                        main: Some(asset),
+                        assets: vec![AssetImport {
+                            id: asset,
+                            kind: AssetKind::Custom("ui".into()),
+                            path: AssetPath::new("Panel.eui").unwrap(),
+                            display_name: "Panel".into(),
+                            tags: Default::default(),
+                            message: "UI Inspector fixture".into(),
+                            bytes: adapter.encode_layout(&layout).unwrap(),
+                        }],
+                    },
+                ),
+            )
+            .unwrap(),
+        );
+
+        let mut editor = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
+            PlatformKind::Windows,
+        ));
+        editor
+            .project_controller
+            .set_product_user_state_provider_for_test(state);
+        let opened = editor
+            .project_controller
+            .open_project(ProjectSelection::NativePath(
+                path.to_string_lossy().into_owned(),
+            ));
+        settle(&mut editor, Some(opened));
+        assert_eq!(editor.project_controller.active_ui_asset(), Some(asset));
+        let selected = editor.project_controller.ui_select_node(id);
+        settle(&mut editor, Some(selected));
+        let name = field_input(&mut editor, "名称");
+        let group = editor
+            .declarative
+            .output()
+            .id("ui-inspector-coordinate-group")
+            .unwrap();
+
+        if expanded {
+            editor
+                .declarative
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut(group, |widget| {
+                    assert!(
+                        widget
+                            .as_any_mut()
+                            .downcast_mut::<eui::Collapse>()
+                            .unwrap()
+                            .set_expanded("coordinates", true)
+                    );
+                });
+            let mut frame = eui::UiFrame::default();
+            frame.actions.push(
+                eui::UiAction::new(group, eui::UiActionKind::Expanded).with_value(
+                    eui::UiActionValue::Expansion {
+                        key: "coordinates".into(),
+                        active_keys: vec!["coordinates".into()],
+                    },
+                ),
+            );
+            editor.process_frame(frame, SIZE);
+            settle(&mut editor, None);
+        }
+        let metrics = editor.inspector_host.ui.work();
+        let moved = editor.project_controller.ui_set_layout(slot(x));
+        assert!(editor.project_controller.has_pending_operation());
+        editor.refresh_author_ui();
+        let pending = editor.author_views.inspector_frame().unwrap();
+        assert!(pending.can_edit && pending.busy && !pending.editable);
+        settle(&mut editor, Some(moved));
+        let next = editor.inspector_host.ui.work();
+        assert_eq!(next.reads - metrics.reads, usize::from(expanded));
+        assert_eq!(next.writes - metrics.writes, usize::from(expanded));
+        assert_eq!(
+            (next.mounted, next.removed, next.layouts),
+            (metrics.mounted, metrics.removed, metrics.layouts)
+        );
+        assert_eq!(editor.project_controller.ui_selected_node(), Some(id));
+        assert_eq!(
+            editor
+                .project_controller
+                .ui_snapshot()
+                .unwrap()
+                .document
+                .as_ref()
+                .unwrap()
+                .layout(id),
+            Some(&slot(x))
+        );
+        assert_eq!(field_input(&mut editor, "名称"), name);
+    }
 }

@@ -34,7 +34,7 @@ E1 当前代码位置：
 E2 相关入口：[组件库](../../frontend/ui/src/ui_widget_palette.rs)、
 [作者视图](../../frontend/ui/src/author_view.rs)和 EUI 场景输入索引。
 E3–E5 相关入口：[Inspector schema](../../frontend/ui/src/inspector_schema.rs)、
-[Inspector rows](../../frontend/ui/src/inspector_rows.rs)。
+[Inspector rows](https://github.com/wxohyer/cell/blob/b1dbf9daf83c2c3526e00915d18121408f352bf7/frontend/ui/src/inspector_rows.rs)。
 
 ## 3. 程序与 AI 模型的交互缺口
 

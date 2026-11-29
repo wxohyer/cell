@@ -703,7 +703,11 @@ mod document_open_tests {
     }
 
     #[test]
-    fn document_open_clean_handoff_installs_author_and_patches_exact_title() {
+    fn document_open_clean_handoff_patches_local_properties_and_slot_history() {
+        use ui_editor::{
+            author_commands::UiAuthorCommandPlan,
+            layout_document::{ChildLink, StoredAnchorAxis, StoredSlot},
+        };
         let temp = std::env::var_os("CELL_DOCUMENT_TEST_ROOT")
             .map_or_else(tempfile::tempdir, tempfile::tempdir_in)
             .unwrap();
@@ -715,8 +719,27 @@ mod document_open_tests {
         provider
             .register_domain_adapters(vec![adapter.clone()])
             .unwrap();
-        let layout = LayoutDocument::new("Main", UiLayoutNode::new("Label"));
-        let label = layout.root;
+        let mut layout = LayoutDocument::new("Main", UiLayoutNode::new("AnchorPanel"));
+        let node = UiLayoutNode::new("Label");
+        let label = node.id;
+        let parent = layout.root;
+        let initial_slot = StoredSlot::Anchor {
+            x: StoredAnchorAxis::default(),
+            y: StoredAnchorAxis::default(),
+            pivot: [0., 0.],
+            item: Default::default(),
+        };
+        layout
+            .nodes
+            .get_mut(&parent)
+            .unwrap()
+            .children
+            .push(ChildLink {
+                public_slot: None,
+                child: label,
+                slot: initial_slot,
+            });
+        layout.nodes.insert(label, node);
         let asset = SystemIdGenerator.generate();
         let initial = pollster::block_on(
             ProjectLifecycleCommands::trusted_local(provider.as_ref()).create_document_project(
@@ -803,6 +826,59 @@ mod document_open_tests {
             controller.ui_snapshot().unwrap().document_revision,
             before + 1
         );
-        pollster::block_on(source.document_session().unwrap().flush_document_recovery()).unwrap();
+        controller.ui_select_node(label);
+        let moved_slot = ui_editor::slot_inspector::parse_slot_field(
+            initial_slot,
+            "anchor.x.point.offset",
+            "17",
+        )
+        .unwrap();
+        let slot_plan =
+            UiAuthorCommandPlan::layout_set(Some(asset), vec![(label, moved_slot)]).unwrap();
+        let command = ProjectCommand::ApplySemanticAction {
+            asset,
+            request: SemanticActionRequest {
+                request_id: SystemIdGenerator.generate(),
+                target: ui_editor::widget_ref(asset, slot_plan.target),
+                operation: slot_plan.operation.parse().unwrap(),
+                arguments: slot_plan.arguments,
+                expected_revision: Some(before + 1),
+                dry_run: false,
+            },
+        };
+        let documents = source.document_session().unwrap();
+        pollster::block_on(documents.flush_document_recovery()).unwrap();
+        let baseline = documents.current_open_document(asset).unwrap().baseline;
+        let moved = pollster::block_on(documents.execute_document_command(baseline, command))
+            .unwrap()
+            .result;
+        assert_eq!(moved.status, ProjectCommandStatus::AcceptedInSession);
+        assert!(controller.try_apply_document_ui_result(&moved));
+        let receipt = controller
+            .ui_property_receipt()
+            .expect("local Slot receipt");
+        let [patch] = receipt.nodes.as_slice() else {
+            panic!("one parent row");
+        };
+        assert_eq!(patch.after.id, parent);
+        assert_eq!(patch.before.children[0].slot, initial_slot);
+        assert_eq!(patch.after.children[0].slot, moved_slot);
+        assert_eq!(controller.ui_selected_node(), Some(label));
+
+        pollster::block_on(documents.flush_document_recovery()).unwrap();
+        let baseline = documents.current_open_document(asset).unwrap().baseline;
+        let undone =
+            pollster::block_on(documents.execute_document_command(baseline, ProjectCommand::Undo))
+                .unwrap()
+                .result;
+        assert_eq!(undone.status, ProjectCommandStatus::AcceptedInSession);
+        assert!(controller.try_apply_document_ui_result(&undone));
+        let receipt = controller
+            .ui_property_receipt()
+            .expect("local Undo Slot receipt");
+        assert_eq!(receipt.nodes[0].before.children[0].slot, moved_slot);
+        assert_eq!(receipt.nodes[0].after.children[0].slot, initial_slot);
+        assert_eq!(controller.ui_selected_node(), Some(label));
+        pollster::block_on(documents.flush_document_recovery()).unwrap();
     }
 }

@@ -2,13 +2,43 @@
 //! 作者修订与后续写入仍以 ProjectSession 为权威。
 use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};
-use ui_editor::layout_document::UiLayoutNode;
+use ui_editor::layout_document::{ChildLink, UiLayoutNode};
 
 #[derive(Clone, Debug)]
 /// 一个节点在已接受修改前后的完整值，供展示层核对并安装局部补丁。
 pub struct UiPropertyNodePatch {
     pub before: UiLayoutNode,
     pub after: UiLayoutNode,
+}
+
+impl UiPropertyNodePatch {
+    pub(crate) fn local_structure(&self) -> bool {
+        self.before.id == self.after.id
+            && self.before.tag == self.after.tag
+            && self.before.resource_instance == self.after.resource_instance
+            && self.before.children.len() == self.after.children.len()
+            && self
+                .before
+                .children
+                .iter()
+                .zip(&self.after.children)
+                .all(|(old, new)| old.child == new.child && old.public_slot == new.public_slot)
+    }
+
+    pub(crate) fn slots_changed(&self) -> impl Iterator<Item = (&ChildLink, &ChildLink)> {
+        self.before
+            .children
+            .iter()
+            .zip(&self.after.children)
+            .filter(|(old, new)| old.slot != new.slot)
+    }
+
+    pub(crate) fn properties_changed(&self) -> bool {
+        self.before.name != self.after.name
+            || self.before.text != self.after.text
+            || self.before.visible != self.after.visible
+            || self.before.attributes != self.after.attributes
+    }
 }
 
 #[derive(Clone, Debug)]

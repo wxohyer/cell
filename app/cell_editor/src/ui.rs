@@ -310,7 +310,6 @@ pub struct CellEditor {
     automation_editor_ui: automation_editor_ui::EditorUiHost,
     declarative: DeclarativeUi,
     author_views: crate::ui_author_view::UiAuthorViews,
-    ui_inspector_rows: ui_editor_frontend::inspector_rows::UiInspectorRows,
     material_inspector: asset_preview::material_inspector::MaterialDefinitionInspector,
     recipe_inspector: asset_preview::render_recipe_inspector::RenderRecipeInspector,
     recipe_author_ui: render_recipe_author::RecipeAuthorUi,
@@ -426,7 +425,7 @@ impl CellEditor {
     pub fn set_theme(&mut self, theme: eui::Theme) -> Result<(), eui::DeclarativeError> {
         let mut mounted_rows = self.scene_ui.inspector_outputs_mut();
         mounted_rows.extend(self.inspector_host.blueprint.outputs_mut());
-        mounted_rows.extend(self.ui_inspector_rows.outputs_mut());
+        mounted_rows.extend(self.inspector_host.ui.outputs_mut());
         mounted_rows.extend(self.material_inspector.outputs_mut());
         mounted_rows.extend(self.recipe_inspector.outputs_mut());
         mounted_rows.extend(self.project_settings.template_outputs_mut());
@@ -641,9 +640,6 @@ impl CellEditor {
             .expect("Cell Editor Scene layout must have stable ids");
         let inspector_host = inspector_host::InspectorHost::new(declarative.output())
             .expect("Cell Editor property inspectors");
-        let ui_inspector_rows =
-            ui_editor_frontend::inspector_rows::UiInspectorRows::new(declarative.output())
-                .expect("Cell Editor UI Inspector rows");
         let material_inspector =
             asset_preview::material_inspector::MaterialDefinitionInspector::new(
                 declarative.output(),
@@ -689,7 +685,6 @@ impl CellEditor {
             declarative,
             run_output,
             author_views,
-            ui_inspector_rows,
             material_inspector,
             recipe_inspector,
             recipe_author_ui: Default::default(),
@@ -1122,6 +1117,15 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, mut outcome: ProjectControllerOutcome) {
+        if let Some(owner) = outcome.ui_projection_rejected
+            && self
+                .project_controller
+                .current_project_id()
+                .zip(self.project_controller.active_ui_asset())
+                == Some(owner)
+        {
+            self.author_views.discard_pending_canvas_inspector_preview();
+        }
         self.observe_project_switch(&mut outcome);
         #[cfg(not(target_arch = "wasm32"))]
         let preview_detached = self.sync_saved_open_preview();
@@ -1435,8 +1439,13 @@ impl CellEditor {
             self.project_controller.ui_selected_node(),
             self.project_controller.ui_selected_nodes().to_vec(),
         );
-        self.author_views
-            .set_read_only(!self.project_controller.can_modify_project());
+        // Keep actual write access independent of the command-in-flight gate below.
+        // A normal geometry submission must not disable and re-enable every field.
+        self.author_views.set_read_only(
+            !self
+                .project_controller
+                .project_write_access_for_presentation(),
+        );
         self.author_views
             .set_busy(self.project_controller.has_pending_operation());
         self.author_views
@@ -1478,15 +1487,25 @@ impl CellEditor {
         &mut self,
     ) -> (
         bool,
-        Option<ui_editor_frontend::inspector_rows::UiInspectorDispatchResult>,
+        Option<ui_editor_frontend::inspector::UiInspectorDispatchResult>,
     ) {
         use crate::ui_author_view::UiAuthorAction;
-        use ui_editor_frontend::inspector_rows::UiInspectorDispatchResult;
+        use ui_editor_frontend::inspector::UiInspectorDispatchResult;
         let actions = self.author_views.drain_actions();
         let changed = !actions.is_empty();
         let mut dispatched = None;
         for action in actions {
             self.inspector_owner = InspectorOwner::Editor;
+            let canvas_placement = matches!(
+                &action,
+                UiAuthorAction::SetSlot {
+                    generation: Some(_),
+                    ..
+                } | UiAuthorAction::SetSlots {
+                    generation: Some(_),
+                    ..
+                }
+            );
             let valid = |node, revision| {
                 self.project_controller.ui_snapshot().is_some_and(|s| {
                     s.document_revision == revision
@@ -1507,7 +1526,7 @@ impl CellEditor {
                                 && snapshot.document_revision == intent.revision
                         })
                     {
-                        self.ui_inspector_rows.cancel_focused_draft_for_transition(
+                        self.inspector_host.ui.cancel_focused_draft_for_transition(
                             &mut self.declarative,
                             &self.author_views,
                         );
@@ -1658,6 +1677,9 @@ impl CellEditor {
                 },
             );
             self.apply_project_outcome(outcome);
+            if canvas_placement && !matches!(dispatched, Some(UiInspectorDispatchResult::Pending)) {
+                self.author_views.discard_pending_canvas_inspector_preview();
+            }
         }
         (changed, dispatched)
     }
@@ -1970,7 +1992,7 @@ impl CellEditor {
                     .project_controller
                     .ui_behavior_entry(&intent.host_event, intent.target)
                 {
-                    self.ui_inspector_rows.cancel_focused_draft_for_transition(
+                    self.inspector_host.ui.cancel_focused_draft_for_transition(
                         &mut self.declarative,
                         &self.author_views,
                     );
@@ -2008,14 +2030,10 @@ impl CellEditor {
             self.scene_ui.set_canvas_ids(ids);
         }
         if let Some(views) = self.editor_documents.active_ui_views() {
-            let ids: Vec<_> = [
-                "ui-author-hierarchy",
-                "ui-author-palette",
-                "ui-author-inspector",
-            ]
-            .into_iter()
-            .filter_map(|name| self.declarative.output().id(name))
-            .collect();
+            let ids: Vec<_> = ["ui-author-hierarchy", "ui-author-palette"]
+                .into_iter()
+                .filter_map(|name| self.declarative.output().id(name))
+                .collect();
             views.rebind_sidebars(self.declarative.runtime_mut().scene_mut(), &ids);
             self.author_views = views;
         }
@@ -2026,17 +2044,12 @@ impl CellEditor {
         #[cfg(feature = "allocation-diagnostics")]
         let _ui_inspector_phase =
             crate::allocation_diagnostics::stage(crate::allocation_diagnostics::INSPECTOR_REFRESH);
-        let ui_owner = self
-            .project_controller
-            .current_project_id()
-            .zip(self.project_controller.active_ui_asset());
-        self.ui_inspector_rows.set_author_project_context(
-            self.project_controller
-                .ui_snapshot()
-                .map(|snapshot| snapshot.project_revision),
-        );
-        self.ui_inspector_rows
-            .sync(&mut self.declarative, &self.author_views, ui_owner)
+        self.inspector_host
+            .sync_ui(
+                &mut self.declarative,
+                &self.project_controller,
+                &self.author_views,
+            )
             .expect("UI Inspector rows must reconcile");
         #[cfg(feature = "allocation-diagnostics")]
         drop(_ui_inspector_phase);
@@ -3835,7 +3848,8 @@ impl CellEditor {
         self.sync_recipe_candidate();
         self.cancel_ui_resource_author_draft();
         self.scene_ui.cancel_author_drafts(&mut self.declarative);
-        self.ui_inspector_rows
+        self.inspector_host
+            .ui
             .cancel_focused_draft_for_transition(&mut self.declarative, &self.author_views);
         self.author_views
             .cancel_canvas_drafts(self.declarative.runtime_mut().scene_mut());
@@ -4669,7 +4683,8 @@ impl EuiApplication for CellEditor {
         }
         if input.cancel_requested() && !self.declarative.runtime().scene().overlay_keyboard_owned()
         {
-            self.ui_inspector_rows
+            self.inspector_host
+                .ui
                 .cancel_focused_draft(&mut self.declarative, &self.author_views);
             self.inspector_host
                 .blueprint
@@ -4717,7 +4732,8 @@ impl EuiApplication for CellEditor {
             .declarative
             .runtime_mut()
             .update_with_input(size, input);
-        self.ui_inspector_rows
+        self.inspector_host
+            .ui
             .finish_cancelled_blurs(&mut self.declarative);
         self.inspector_host
             .blueprint
@@ -4804,7 +4820,8 @@ impl EuiApplication for CellEditor {
             crate::allocation_diagnostics::stage(crate::allocation_diagnostics::PROCESS_FRAME);
         self.retire_scene_create_if_stale();
         self.retire_scene_parameter_if_stale();
-        self.ui_inspector_rows
+        self.inspector_host
+            .ui
             .begin_action_batch(&self.author_views);
         let mut changed = self.declarative.capture_bindings(&frame);
         changed |= self.process_author_actions();
@@ -5059,7 +5076,7 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
-            if self.ui_inspector_rows.handle_action(
+            if self.inspector_host.ui.handle_action(
                 action,
                 &self.author_views,
                 &mut self.declarative,
@@ -5070,7 +5087,8 @@ impl EuiApplication for CellEditor {
                 // Busy/conflict feedback instead of silently disappearing.
                 let (_, result) = self.dispatch_author_actions();
                 if let Some(result) = result {
-                    self.ui_inspector_rows
+                    self.inspector_host
+                        .ui
                         .finish_dispatch(action.source, result);
                 }
                 changed = true;
@@ -5492,17 +5510,12 @@ impl EuiApplication for CellEditor {
             let _ui_inspector_phase = crate::allocation_diagnostics::stage(
                 crate::allocation_diagnostics::INSPECTOR_REFRESH,
             );
-            let ui_owner = self
-                .project_controller
-                .current_project_id()
-                .zip(self.project_controller.active_ui_asset());
-            self.ui_inspector_rows.set_author_project_context(
-                self.project_controller
-                    .ui_snapshot()
-                    .map(|snapshot| snapshot.project_revision),
-            );
-            self.ui_inspector_rows
-                .sync(&mut self.declarative, &self.author_views, ui_owner)
+            self.inspector_host
+                .sync_ui(
+                    &mut self.declarative,
+                    &self.project_controller,
+                    &self.author_views,
+                )
                 .expect("UI Inspector action rows must reconcile");
             #[cfg(feature = "allocation-diagnostics")]
             drop(_ui_inspector_phase);
@@ -5541,6 +5554,18 @@ impl EuiApplication for CellEditor {
         // Actions can reveal a dock or restore it after Stop. Publish its newest
         // accepted presentation before this frame is rendered, without another input.
         changed |= self.sync_run_output();
+        // A canvas drag can move the preview without emitting a Project command or EUI
+        // action. Consume its field changes in this input frame, including hidden axes.
+        if self.inspector_host.ui.needs_field_sync(&self.author_views) {
+            changed |= self
+                .inspector_host
+                .sync_ui(
+                    &mut self.declarative,
+                    &self.project_controller,
+                    &self.author_views,
+                )
+                .expect("UI Inspector canvas projection");
+        }
         let mut mesh_changed = changed || frame.mesh_changed;
         let mut mesh = if changed {
             self.declarative.apply_bindings();

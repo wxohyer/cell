@@ -15,6 +15,8 @@
 - `Plot`：独立点列/标量函数绘图，分段采样、网格/轴、缩放平移、锁轴、等比例与可选受控视图；
   [使用说明](docs/plot.md)，不依赖蓝图或项目服务。
 
+- [`InspectorPanel` 与 `InspectorRow`](src/inspector.rs) 为新属性面板提供按键挂载的字段组和共享双列行。`inspector_panel_xml!` 将领域的分组片段嵌入共用 Tab、原生纵向 ScrollView、标题与内容网格；保持原生滚动和主题合同。声明式 `<InspectorRow>` 接收标签和任意一个字段编辑器，默认高 32 个逻辑像素。保留的行跨结构重排沿用原 Widget 和输入状态；共享控制器按键更新值。
+
 - `AxisTripleField`：声明式 XYZ 组合输入；`labels="inside"` 把彩色轴标识放入
   三个等宽 InputNumber，随父容器拉伸。默认仍在输入外显示标签。
 

@@ -13,6 +13,7 @@ mod edit_toolbar;
 mod editor_workspace;
 mod floating_tool_panel;
 mod image_viewport;
+pub mod inspector;
 mod inspector_alignment;
 mod log_view;
 pub mod plot;

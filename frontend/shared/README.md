@@ -18,6 +18,7 @@
 | [`lib`](src/lib.rs) | `EditorInspectorContribution`、`EditorSidebarContribution` | 提供领域 XML/CSS 和层级/组件库挂载内容；停靠布局由 Workbench 管理 |
 | [`lib`](src/lib.rs) | `ParsedTemplate` | 共享已解析 XML/CSS；模板版本独立于项目或作者修订 |
 | [`lib`](src/lib.rs) | `TemplateInstance` | 以当前主题实例化模板，保留控件 ID、命令和绑定元数据，供 Host 挂载及主题更新 |
+| [`inspector`](src/inspector.rs) | `InspectorDomain`、`InspectorController`、`RowSpec`、`RowState` | 新属性面板的可见行依赖索引和展示值比较。字段变更只读取订阅该字段的已挂载行 |
 | [`field_rows`](src/field_rows.rs) | `FieldRowKey<T>`、`KeyedFieldRows<T>` | 按完整目标/字段/编辑器身份增删与排序动态行，保留未变控件、光标和 IME |
 | [`hierarchy_tree`](src/hierarchy_tree.rs) | `HierarchyViews`、`HierarchyFrame`、`HierarchyAction` | 共用 TreeView 的选择、改名、菜单与拖放展示，只输出身份绑定意图 |
 | [`hierarchy_tree`](src/hierarchy_tree.rs) | `HierarchyContext`、`HierarchyReferenceTarget` | 冻结来源、版本及目标画布几何租约，供跨区控件引用请求核验 |

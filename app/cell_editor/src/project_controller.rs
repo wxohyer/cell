@@ -350,6 +350,8 @@ pub struct ProjectControllerOutcome {
     /// P0 observer identity only; never participates in author state or input policy.
     pub(crate) authoring_trace: Option<crate::authoring_diagnostics::Trace>,
     pub status: String,
+    pub(crate) project_open: Option<ProjectOpenFeedback>,
+    pub(crate) project_save_completed: bool,
     /// Resource-only progress does not invalidate the editor input or toolbar.
     pub scene_residency_only: bool,
     /// 只读能力缓存刷新，不覆盖操作结果文案或触发作者文档重读。
@@ -376,6 +378,13 @@ pub struct ProjectControllerOutcome {
         cell_project::ProjectCommandId,
         cell_project::ProjectEditCursor,
     )>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum ProjectOpenFeedback {
+    NeedsSave(ProjectSelection),
+    WaitingForRecovery(ProjectSelection),
+    Finished,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,6 +437,9 @@ enum WebDocumentSelection {
 
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum ProjectTaskEvent {
+    ProjectOpenNeedsSave(ProjectSelection),
+    InteractiveProjectOpenFinished(Box<ProjectTaskEvent>),
+    ProjectSaveCompleted(Box<ProjectTaskEvent>),
     Observed {
         trace: crate::authoring_diagnostics::Trace,
         busy: cell_project::diagnostics::ProjectPerformanceSpan,
@@ -3259,28 +3271,81 @@ impl ProjectController {
                     locator: None,
                 }),
                 pending,
+                None,
             )
         }
     }
 
     pub fn open_project(&mut self, selection: ProjectSelection) -> ProjectControllerOutcome {
+        self.open_selected_project(selection, true)
+    }
+
+    pub(crate) fn open_selected_project(
+        &mut self,
+        selection: ProjectSelection,
+        allow_recovery_wait: bool,
+    ) -> ProjectControllerOutcome {
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            let ProjectSelection::NativePath(path) = selection else {
+        let mut result = {
+            let ProjectSelection::NativePath(path) = &selection else {
                 return outcome("Desktop 项目打开需要原生 .cell 路径");
             };
-            self.open_project_path(std::path::Path::new(&path), "打开项目")
-        }
+            self.begin_native_project_open(
+                std::path::Path::new(path),
+                "打开项目",
+                ProjectAccessMode::Writable,
+                Some((&selection, allow_recovery_wait)),
+            )
+        };
         #[cfg(target_arch = "wasm32")]
-        {
+        let mut result = {
             let ProjectSelection::WebProject(project) = selection else {
                 return outcome("Web 项目打开需要逻辑 ProjectId");
             };
             self.begin_web_document_selection(
                 WebDocumentSelection::Open(project),
                 "正在打开 Web 项目…".into(),
+                Some((selection, allow_recovery_wait)),
             )
+        };
+        if result.project_open.is_none()
+            && (result.error_code.is_some() || !self.tasks.is_pending())
+        {
+            result.project_open = Some(ProjectOpenFeedback::Finished);
+            result
+                .error_code
+                .get_or_insert(ProjectControllerErrorCode::Session(
+                    ProjectSessionErrorCode::Busy,
+                ));
         }
+        result
+    }
+
+    fn project_open_recovery_gate(
+        &mut self,
+        interactive: Option<(&ProjectSelection, bool)>,
+    ) -> Option<ProjectControllerOutcome> {
+        let mut blocked = self.guard_document_recovery_transition()?;
+        if let Some((selection, allow_wait)) = interactive {
+            blocked.project_open = Some(
+                if allow_wait
+                    && self.document_recovery.needs_poll()
+                    && blocked.error_code
+                        == Some(ProjectControllerErrorCode::Session(
+                            ProjectSessionErrorCode::Busy,
+                        ))
+                {
+                    ProjectOpenFeedback::WaitingForRecovery(selection.clone())
+                } else {
+                    ProjectOpenFeedback::Finished
+                },
+            );
+        }
+        Some(blocked)
+    }
+
+    pub(crate) fn project_open_recovery_pending(&self) -> bool {
+        self.document_recovery.needs_poll()
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -3301,20 +3366,22 @@ impl ProjectController {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    fn open_project_path(
-        &mut self,
-        path: &std::path::Path,
-        label: &str,
-    ) -> ProjectControllerOutcome {
-        self.open_project_path_with_access(path, label, ProjectAccessMode::Writable)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
     pub fn open_project_path_with_access(
         &mut self,
         path: &std::path::Path,
         label: &str,
         access_mode: ProjectAccessMode,
+    ) -> ProjectControllerOutcome {
+        self.begin_native_project_open(path, label, access_mode, None)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_native_project_open(
+        &mut self,
+        path: &std::path::Path,
+        label: &str,
+        access_mode: ProjectAccessMode,
+        interactive: Option<(&ProjectSelection, bool)>,
     ) -> ProjectControllerOutcome {
         let selected_at = std::time::Instant::now();
         if self.external_command_pending {
@@ -3323,7 +3390,7 @@ impl ProjectController {
                 "原项目命令仍在进行，请完成后再切换",
             );
         }
-        if let Some(outcome) = self.guard_document_recovery_transition() {
+        if let Some(outcome) = self.project_open_recovery_gate(interactive) {
             return outcome;
         }
         if !self
@@ -3339,7 +3406,9 @@ impl ProjectController {
             return outcome("项目存储服务未就绪");
         };
         let old_session = self.session.clone();
-        let open = saved_open::NativeOpen::new(provider, path, access_mode, label);
+        let selection = interactive.map(|(selection, _)| selection.clone());
+        let open = saved_open::NativeOpen::new(provider, path, access_mode, label)
+            .with_interactive_feedback(selection.is_some());
         let pending_status = format!("{label}…");
         if self.tasks.is_pending() {
             return outcome("项目操作正在进行，请稍候");
@@ -3348,14 +3417,8 @@ impl ProjectController {
         let generation = self.open_preview_generation;
         self.dispatch_task(
             move || async move {
-                if let Err(error) = lifecycle_guard::guard_author_state(
-                    old_session
-                        .as_ref()
-                        .map(|s| s.as_ref() as &dyn cell_project::ProjectSessionPort),
-                )
-                .await
-                {
-                    return ProjectTaskEvent::Failed(error);
+                if let Some(event) = preflight_project_open(old_session.as_ref(), selection).await {
+                    return event;
                 }
                 open.start(generation, selected_at).await
             },
@@ -3836,17 +3899,23 @@ impl ProjectController {
         let Some(session) = self.session.clone() else {
             return outcome("未打开可写项目");
         };
+        let save_all = matches!(command, ProjectCommand::SaveAll);
         let label = label.to_owned();
         let pending_label = label.clone();
         self.dispatch_task(
             move || async move {
-                match session.execute_command(command, label.clone()).await {
+                let event = match session.execute_command(command, label.clone()).await {
                     Ok(result) => ProjectTaskEvent::CommandCompleted {
                         result,
                         label,
                         effects,
                     },
                     Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error)),
+                };
+                if save_all {
+                    ProjectTaskEvent::ProjectSaveCompleted(Box::new(event))
+                } else {
+                    event
                 }
             },
             format!("{pending_label}…"),
@@ -4296,6 +4365,34 @@ impl ProjectController {
 
     fn apply_task_event(&mut self, event: ProjectTaskEvent) -> ProjectControllerOutcome {
         match event {
+            ProjectTaskEvent::ProjectOpenNeedsSave(selection) => ProjectControllerOutcome {
+                project_open: Some(ProjectOpenFeedback::NeedsSave(selection)),
+                ..outcome("当前项目有未保存的修改")
+            },
+            ProjectTaskEvent::InteractiveProjectOpenFinished(event) => {
+                #[cfg(feature = "memory-authoring-test")]
+                let mut completed = self.apply_authoring_task_event(*event);
+                #[cfg(not(feature = "memory-authoring-test"))]
+                let mut completed = self.apply_task_event(*event);
+                completed.project_open = Some(ProjectOpenFeedback::Finished);
+                completed
+            }
+            ProjectTaskEvent::ProjectSaveCompleted(event) => {
+                let missing_publication = matches!(
+                    event.as_ref(),
+                    ProjectTaskEvent::CommandCompleted { result, .. }
+                        if result.status != ProjectCommandStatus::Applied
+                            && !(result.status == ProjectCommandStatus::Validated
+                                && result.diagnostics.is_empty())
+                );
+                let mut completed = self.apply_task_event(*event);
+                if missing_publication && completed.error_code.is_none() {
+                    completed.error_code = Some(ProjectControllerErrorCode::Internal);
+                    completed.status = "未收到项目发布成功的回执".into();
+                }
+                completed.project_save_completed = true;
+                completed
+            }
             ProjectTaskEvent::Observed { trace, busy, event } => {
                 drop(busy);
                 let _consume = trace
@@ -5819,6 +5916,7 @@ impl ProjectController {
         self.begin_web_document_selection(
             WebDocumentSelection::Import(request),
             "正在校验并导入项目到浏览器…".into(),
+            None,
         )
     }
 
@@ -5827,11 +5925,14 @@ impl ProjectController {
         &mut self,
         selection: WebDocumentSelection,
         pending: String,
+        interactive: Option<(ProjectSelection, bool)>,
     ) -> ProjectControllerOutcome {
         if self.has_pending_operation() {
             return outcome("项目操作正在进行，请稍候");
         }
-        if let Some(outcome) = self.guard_document_recovery_transition() {
+        if let Some(outcome) = self
+            .project_open_recovery_gate(interactive.as_ref().map(|(target, wait)| (target, *wait)))
+        {
             return outcome;
         }
         let Some(provider) = self.provider.clone() else {
@@ -5842,13 +5943,19 @@ impl ProjectController {
         let flush = self.browser_state_writer.flush(Duration::from_secs(2));
         self.dispatch_task(
             move || async move {
+                let selection_feedback = interactive.map(|(selection, _)| selection);
+                let interactive = selection_feedback.is_some();
+                if let Some(event) =
+                    preflight_project_open(old_session.as_ref(), selection_feedback).await
+                {
+                    return event;
+                }
                 let result = async {
                     if !flush.await {
                         return Err(ProjectTaskFailure::Internal(
                             "浏览器状态仍在保存，暂未切换项目，请稍后重试".into(),
                         ));
                     }
-                    lifecycle_guard::guard_author_state(old_session.as_deref()).await?;
                     let commands =
                         cell_project::ProjectLifecycleCommands::trusted_local(provider.as_ref());
                     let (source, label, restore_preferences) = match selection {
@@ -5887,10 +5994,37 @@ impl ProjectController {
                     .await
                 }
                 .await;
-                result.unwrap_or_else(ProjectTaskEvent::Failed)
+                project_open_finished(result.unwrap_or_else(ProjectTaskEvent::Failed), interactive)
             },
             pending,
         )
+    }
+}
+
+async fn preflight_project_open(
+    source: Option<&ProjectSessionHandle>,
+    selection: Option<ProjectSelection>,
+) -> Option<ProjectTaskEvent> {
+    let interactive = selection.is_some();
+    let source = source.map(|session| session.as_ref() as &dyn ProjectSessionPort);
+    match lifecycle_guard::has_unsaved_author_state(source).await {
+        Ok(false) => None,
+        Ok(true) => Some(match selection {
+            Some(selection) => ProjectTaskEvent::ProjectOpenNeedsSave(selection),
+            None => ProjectTaskEvent::Failed(lifecycle_guard::unsaved_author_state_error()),
+        }),
+        Err(error) => Some(project_open_finished(
+            ProjectTaskEvent::Failed(error),
+            interactive,
+        )),
+    }
+}
+
+fn project_open_finished(event: ProjectTaskEvent, interactive: bool) -> ProjectTaskEvent {
+    if interactive {
+        ProjectTaskEvent::InteractiveProjectOpenFinished(Box::new(event))
+    } else {
+        event
     }
 }
 

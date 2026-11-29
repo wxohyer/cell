@@ -87,6 +87,7 @@ pub(super) struct NativeOpen {
     access: ProjectAccessMode,
     label: String,
     document_source: Option<cell_project::ProjectDocumentProjectHandle>,
+    interactive: bool,
 }
 
 impl NativeOpen {
@@ -102,7 +103,13 @@ impl NativeOpen {
             access,
             label: label.to_owned(),
             document_source: None,
+            interactive: false,
         }
+    }
+
+    pub(super) fn with_interactive_feedback(mut self, interactive: bool) -> Self {
+        self.interactive = interactive;
+        self
     }
 
     pub(super) async fn start(
@@ -112,11 +119,13 @@ impl NativeOpen {
     ) -> ProjectTaskEvent {
         let source = match self.open_document_source().await {
             Ok(source) => source,
-            Err(error) => return failed_open(error),
+            Err(error) => return project_open_finished(failed_open(error), self.interactive),
         };
         if source.state().is_ok_and(|state| !state.dirty) {
             self.document_source = Some(source);
-            return self.open_clean_document(generation, selected_at).await;
+            let interactive = self.interactive;
+            let event = self.open_clean_document(generation, selected_at).await;
+            return project_open_finished(event, interactive);
         }
         let preview = Self::document_preview(&source, generation, selected_at).await;
         self.document_source = Some(source);
@@ -222,13 +231,14 @@ impl NativeOpen {
     }
 
     pub(super) async fn restore(mut self, selected_at: std::time::Instant) -> ProjectTaskEvent {
-        match self.restore_document(selected_at).await {
+        let event = match self.restore_document(selected_at).await {
             Ok((session, author)) => ProjectTaskEvent::NativeOpenFinished {
                 main: author.map(|snapshot| snapshot.asset.id),
                 event: Box::new(document_opened_event(&self.label, session)),
             },
             Err(error) => failed_open(error),
-        }
+        };
+        project_open_finished(event, self.interactive)
     }
 
     async fn restore_document(

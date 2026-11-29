@@ -139,6 +139,8 @@ mod material_overlay_tests;
 mod plot_author;
 #[path = "ui/project_settings.rs"]
 mod project_settings;
+#[path = "ui/project_switch.rs"]
+mod project_switch;
 mod recent_projects;
 #[path = "ui/recovery_integration.rs"]
 mod recovery_integration;
@@ -256,6 +258,7 @@ struct CellEditorIds {
     title_menu: WidgetId,
     project_modal: WidgetId,
     project_settings_modal: WidgetId,
+    project_switch_modal: WidgetId,
     debugger_panel: WidgetId,
     behavior_reuse_panel: WidgetId,
     blueprint_variables_panel: WidgetId,
@@ -329,6 +332,7 @@ pub struct CellEditor {
     scene_parameter_blocked: bool,
     application_run_ui: crate::application_run_control::ApplicationRunUi,
     project_settings: project_settings::ProjectSettingsUi,
+    project_switch: Option<project_switch::ProjectSwitch>,
     debugger_ui: debugger::DebuggerUi,
     breakpoint_binding: breakpoint_binding::BindingState,
     breakpoint_canvas: blueprint_breakpoints::BreakpointCanvasUi,
@@ -713,6 +717,7 @@ impl CellEditor {
             scene_parameter_blocked: false,
             application_run_ui: Default::default(),
             project_settings: Default::default(),
+            project_switch: None,
             debugger_ui: Default::default(),
             breakpoint_binding: Default::default(),
             breakpoint_canvas: Default::default(),
@@ -1120,6 +1125,7 @@ impl CellEditor {
     }
 
     fn apply_project_outcome(&mut self, mut outcome: ProjectControllerOutcome) {
+        self.observe_project_switch(&mut outcome);
         #[cfg(not(target_arch = "wasm32"))]
         let preview_detached = self.sync_saved_open_preview();
         if outcome.asset_creation_capabilities_changed {
@@ -2393,11 +2399,21 @@ impl CellEditor {
         kind: eui::MessageKind,
         persistent: bool,
     ) {
+        self.show_project_message("scene-3d-import", content, kind, persistent);
+    }
+
+    fn show_project_message(
+        &mut self,
+        key: &str,
+        content: impl Into<String>,
+        kind: eui::MessageKind,
+        persistent: bool,
+    ) {
         let Some(id) = self.declarative.output().id("project-import-messages") else {
             return;
         };
         let mut config = eui::MessageConfig::new(content, kind)
-            .with_key("scene-3d-import")
+            .with_key(key)
             .closable(true);
         config = if persistent {
             config.persistent()
@@ -3206,6 +3222,17 @@ impl CellEditor {
         context: &CellEditorCommandContext,
         run_gate: &std::cell::OnceCell<bool>,
     ) -> bool {
+        if self.project_switch_pending()
+            && matches!(
+                command,
+                CellEditorCommand::OpenProject
+                    | CellEditorCommand::NewProject
+                    | CellEditorCommand::ImportProject
+                    | CellEditorCommand::SaveProject
+            )
+        {
+            return false;
+        }
         if self.ui_behavior_test_active()
             && !matches!(
                 command,
@@ -5039,6 +5066,10 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
+            if self.handle_project_switch_action(action) {
+                changed = true;
+                continue;
+            }
             if self.handle_project_settings_action(action) {
                 changed = true;
                 continue;
@@ -5515,6 +5546,7 @@ impl EuiApplication for CellEditor {
         // keeping an extra redraw/pending gate alive while content is suspended.
         changed |= self.service_export_files();
         changed |= self.resume_settings_navigation();
+        changed |= self.resume_project_switch();
         changed |= self.editor_documents.reflow(&mut self.declarative);
         if self.refresh_visible_images() {
             changed |= self.sync_project_browser_thumbnails();
@@ -5763,6 +5795,7 @@ impl CellEditorIds {
             title_menu: id("title-menu")?,
             project_modal: id("project-modal")?,
             project_settings_modal: id("project-settings-modal")?,
+            project_switch_modal: id("project-switch-modal")?,
             debugger_panel: id("runtime-debugger-panel")?,
             behavior_reuse_panel: id("behavior-reuse-panel")?,
             blueprint_variables_panel: id("blueprint-variables-panel")?,

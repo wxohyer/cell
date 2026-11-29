@@ -389,7 +389,11 @@ fn author_connect_save_and_reopen_keeps_persistent_pin_identity() {
     let session_source = controller.session.as_ref().unwrap().clone();
     crate::project_controller::tests::retire_controller_for_reopen(controller, session_source);
     let mut reopened = ProjectController::new();
-    let result = reopened.open_project_path(&temp.path().join("Blueprint.cell"), "重开");
+    let result = reopened.open_project_path_with_access(
+        &temp.path().join("Blueprint.cell"),
+        "重开",
+        ProjectAccessMode::Writable,
+    );
     assert!(result.error_code.is_none());
     settle(&mut reopened);
     reopened.open_document(reopened.current_project_id().unwrap(), asset);

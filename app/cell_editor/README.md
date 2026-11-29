@@ -9,6 +9,10 @@
 
 桌面和 Web 默认创建与打开 `cell-document-project` v2 工程。领域文档按各自协议版本解码，格式校验、保存、恢复和按文档 Undo/Redo 由共享的 ProjectSession 管理。浏览器可导入完整的 v2 `.cell` 目录，在当前站点保存并于刷新后重新打开。旧版课件使用冻结命令重建。见[按文档加载与事务设计](../../docs/architecture/document-scoped-project-storage.md)和[项目文件夹导入](../../project/docs/project-folder-import.md)。
 
+从“打开项目”或“打开最近项目”切换时，编辑器会检查当前项目的未保存修改。选择“保存并打开”
+会先保存整个项目，收到保存成功确认后再打开已选目标。取消会回到当前项目，保留编辑。
+若目标无法打开，提示区分原项目的保存结果与目标的打开错误。
+
 大文档 P0 增加默认关闭、有界的作者链路诊断；开启、导出及计时边界见[实施与观测记录](../../docs/development/large-document-authoring-progress.md)。诊断不改变当前格式、容量或保存语义。
 
 默认关闭的 `read-scale-benchmark` 提供纯 Command 与正常 Inspector/UI 刷新的规模对照驱动，

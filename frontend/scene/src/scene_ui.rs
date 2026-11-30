@@ -468,7 +468,7 @@ impl SceneUi {
         self.cancelled = true;
     }
     pub fn cancel_author_drafts(&mut self, ui: &mut DeclarativeUi) {
-        self.section.cancel_draft();
+        self.section.cancel_input_draft(ui);
         let editing_axis = self.transform.editing_axis();
         self.transform.cancel_author_drafts();
         self.material.cancel_for_execution();
@@ -478,7 +478,7 @@ impl SceneUi {
         self.cancelled = true;
     }
     pub fn has_unconfirmed_author_draft(&self, scene: &eui::UiScene) -> bool {
-        self.section.has_draft()
+        self.section.has_unconfirmed_draft(scene)
             || self
                 .transform
                 .draft
@@ -503,6 +503,7 @@ impl SceneUi {
         // TRS 使用控件有序编辑生命周期；聚合 Escape 或指针状态
         // 可能属于后续片段，不能取消此前已确认的修改。
         self.transform.begin_frame();
+        self.section.begin_frame();
     }
 
     pub fn transform_action(&mut self, action: &UiAction) -> bool {

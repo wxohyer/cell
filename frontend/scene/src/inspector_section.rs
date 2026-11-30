@@ -2,7 +2,7 @@
 use crate::inspector_transform::SceneInspectorVersion;
 use cell_3d::document::{SceneEntityId, SceneSectionPlane, SectionKeepSide};
 use eui::{
-    BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
+    BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiScene,
     UiSelectionKey, WidgetId, WidgetVisibility,
 };
 
@@ -35,6 +35,7 @@ pub struct SectionInspector {
     message: Option<String>,
     editing: Option<(WidgetId, SceneInspectorVersion, SceneEntityId)>,
     option_generation: u64,
+    frame_generation: Option<u64>,
     refresh_pending: bool,
     retire_pending: bool,
 }
@@ -68,6 +69,7 @@ impl SectionInspector {
             message: None,
             editing: None,
             option_generation: 0,
+            frame_generation: None,
             refresh_pending: true,
             retire_pending: false,
         })
@@ -79,15 +81,23 @@ impl SectionInspector {
         writable: bool,
         pending: bool,
     ) {
-        if self.baseline != baseline
-            || (!writable && !pending && !self.submitted && self.has_draft())
-        {
+        let revoke_draft =
+            !writable && !pending && !self.submitted && (self.writable || self.has_value_draft());
+        let next_writable = writable && !pending && baseline.is_some();
+        if self.baseline != baseline || revoke_draft {
             self.option_generation = self.option_generation.wrapping_add(1);
             self.baseline = baseline;
             self.cancel_draft();
+        } else if self.writable && !next_writable {
+            // Busy can preserve the staged plane, but retires the control edit before it is disabled.
+            self.option_generation = self.option_generation.wrapping_add(1);
             self.retire_pending = true;
         }
-        let writable = writable && !pending && self.baseline.is_some();
+        if self.writable && self.retire_pending {
+            // Retire the old edit and its paste/blur lease before hiding or rebinding the fields.
+            self.retire_inputs(ui);
+        }
+        let writable = next_writable;
         self.refresh_pending |= self.writable != writable;
         self.writable = writable;
         let visible = if self.baseline.is_some() {
@@ -122,13 +132,13 @@ impl SectionInspector {
         if expanded && self.refresh_pending {
             if self.retire_pending {
                 self.retire_inputs(ui);
-                self.retire_pending = false;
             }
             self.refresh(ui);
             self.refresh_pending = false;
         }
     }
     fn retire_inputs(&mut self, ui: &mut DeclarativeUi) {
+        self.retire_pending = false;
         self.editing = None;
         for id in self.numbers {
             ui.runtime_mut()
@@ -151,12 +161,53 @@ impl SectionInspector {
         self.editing = None;
         self.message = None;
         self.refresh_pending = true;
+        self.retire_pending = true;
     }
-    pub fn has_draft(&self) -> bool {
+    pub(super) fn cancel_input_draft(&mut self, ui: &mut DeclarativeUi) {
+        if !self.submitted {
+            self.cancel_draft();
+            self.retire_inputs(ui);
+        }
+    }
+    pub(super) fn begin_frame(&mut self) {
+        self.frame_generation = Some(self.option_generation);
+    }
+    fn has_value_draft(&self) -> bool {
         self.baseline
             .as_ref()
             .is_some_and(|b| b.plane != self.draft)
             || self.draft.as_ref().is_some_and(|p| p.normal != self.normal)
+    }
+    fn accepts_input_frame(&self) -> bool {
+        self.frame_generation
+            .is_none_or(|generation| generation == self.option_generation)
+    }
+    fn has_unconfirmed_number_edit(&self, scene: &UiScene) -> bool {
+        if !self.writable
+            || self.submitted
+            || self.retire_pending
+            || self.draft.is_none()
+            || !self.accepts_input_frame()
+        {
+            return false;
+        }
+        // Text and IME are still local to InputNumber, and may not have produced a value action.
+        // Read the current focused field even before its EditStarted action is consumed.
+        scene
+            .focused_widget()
+            .filter(|id| self.numbers.contains(id))
+            .and_then(|id| {
+                scene.with_widget(id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::InputNumber>()
+                        .is_some_and(eui::InputNumber::has_unconfirmed_edit)
+                })
+            })
+            .unwrap_or(false)
+    }
+    pub(super) fn has_unconfirmed_draft(&self, scene: &UiScene) -> bool {
+        !self.submitted && (self.has_value_draft() || self.has_unconfirmed_number_edit(scene))
     }
     pub fn reject(&mut self, message: String) {
         self.submitted = false;
@@ -167,28 +218,43 @@ impl SectionInspector {
         if action.source == self.group && action.kind == UiActionKind::Expanded {
             if self.retire_pending {
                 self.retire_inputs(ui);
-                self.retire_pending = false;
             }
             self.refresh(ui);
             self.refresh_pending = false;
             return Some(SectionDecision::Updated);
         }
-        let owned = self.numbers.contains(&action.source)
-            || [self.mode, self.side, self.apply, self.cancel].contains(&action.source);
-        if !owned {
+        let number = self.numbers.contains(&action.source);
+        if !number && ![self.mode, self.side, self.apply, self.cancel].contains(&action.source) {
             return None;
         }
-        if (action.kind == UiActionKind::Activated && action.source == self.cancel)
-            || (action.kind == UiActionKind::EditCancelled && !self.submitted)
+        if self.retire_pending {
+            return Some(SectionDecision::Updated);
+        }
+        if !self.accepts_input_frame() {
+            // The retained field can receive stale input after rebinding but before dispatch.
+            // Discard that local buffer as well as the action, then restore the current projection.
+            if number && action.kind == UiActionKind::EditStarted {
+                self.retire_inputs(ui);
+                self.refresh(ui);
+            }
+            return Some(SectionDecision::Updated);
+        }
+        let edit = self
+            .baseline
+            .as_ref()
+            .map(|b| (action.source, b.version, b.entity));
+        if !self.submitted
+            && ((action.kind == UiActionKind::Activated && action.source == self.cancel)
+                || (number
+                    && action.kind == UiActionKind::EditCancelled
+                    && edit.is_some()
+                    && self.editing == edit))
         {
-            self.cancel_draft();
-            self.retire_inputs(ui);
+            self.cancel_input_draft(ui);
         } else if !self.writable || self.submitted {
             self.message = Some("等待当前作者状态就绪后编辑".into());
-        } else if action.kind == UiActionKind::EditStarted && self.numbers.contains(&action.source)
-        {
-            let b = self.baseline.as_ref()?;
-            self.editing = Some((action.source, b.version, b.entity));
+        } else if number && action.kind == UiActionKind::EditStarted && self.draft.is_some() {
+            self.editing = edit;
         } else if matches!(
             action.kind,
             UiActionKind::ValueChanged
@@ -196,8 +262,7 @@ impl SectionInspector {
                 | UiActionKind::Decremented
                 | UiActionKind::EditConfirmed
         ) {
-            let b = self.baseline.as_ref()?;
-            if self.editing != Some((action.source, b.version, b.entity)) {
+            if edit.is_none() || self.editing != edit {
                 return Some(SectionDecision::Updated);
             }
             if action.kind == UiActionKind::EditConfirmed {
@@ -248,7 +313,7 @@ impl SectionInspector {
                 self.message = None;
             }
         } else if action.kind == UiActionKind::Activated && action.source == self.apply {
-            if self.editing.is_some() {
+            if self.editing.is_some() || self.has_unconfirmed_number_edit(ui.runtime().scene()) {
                 self.message = Some("请先确认当前数值输入".into());
                 self.refresh(ui);
                 return Some(SectionDecision::Updated);
@@ -263,7 +328,7 @@ impl SectionInspector {
                 plane.normal = self.normal.map(|v| v / length);
                 self.normal = plane.normal;
             }
-            if self.has_draft() {
+            if self.has_value_draft() {
                 let mut request = self.baseline.clone()?;
                 request.plane = self.draft;
                 self.submitted = true;
@@ -279,6 +344,8 @@ impl SectionInspector {
     fn refresh(&self, ui: &mut DeclarativeUi) {
         let scene = ui.runtime_mut().scene_mut();
         let enabled = self.writable && !self.submitted;
+        let has_value_draft = self.has_value_draft();
+        let has_unconfirmed_draft = self.has_unconfirmed_draft(scene);
         let mode =
             self.draft.as_ref().map_or(
                 "inherit",
@@ -333,19 +400,19 @@ impl SectionInspector {
             w.as_any_mut()
                 .downcast_mut::<eui::Button>()
                 .unwrap()
-                .set_enabled(enabled && self.has_draft())
+                .set_enabled(enabled && has_value_draft)
         });
         scene.with_widget_mut_preserving_structure(self.cancel, |w| {
             w.as_any_mut()
                 .downcast_mut::<eui::Button>()
                 .unwrap()
-                .set_enabled(!self.submitted && self.has_draft())
+                .set_enabled(has_unconfirmed_draft)
         });
         scene.with_widget_mut_preserving_structure(self.status, |w| {
             w.as_any_mut()
                 .downcast_mut::<eui::Label>()
                 .unwrap()
-                .set_text(self.message.as_deref().unwrap_or(if self.has_draft() {
+                .set_text(self.message.as_deref().unwrap_or(if has_unconfirmed_draft {
                     "草稿尚未应用"
                 } else {
                     "局部坐标 · 影响子树 · 无封盖"
@@ -358,11 +425,22 @@ impl SectionInspector {
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SystemIdGenerator};
-    fn fixture() -> (DeclarativeUi, SectionInspector, SectionApplyRequest) {
+    fn fixture_with_shell(
+        hierarchy: bool,
+    ) -> (DeclarativeUi, SectionInspector, SectionApplyRequest) {
         let mut factories = eui::WidgetFactoryRegistry::new();
         eui_components::register_declarative_factories(&mut factories).unwrap();
+        let panel = format!(
+            "<TabView tab-bar=\"hidden\" selected-key=\"scene\">{}</TabView>",
+            crate::INSPECTOR_TEMPLATE
+        );
+        let shell = if hierarchy {
+            format!("<OverlayPanel><VBox id=\"scene-hierarchy\" />{panel}</OverlayPanel>")
+        } else {
+            panel
+        };
         let ui = DeclarativeUi::new_with_theme(
-            &format!("<TabView tab-bar=\"hidden\" selected-key=\"scene\">{}</TabView>", crate::INSPECTOR_TEMPLATE),
+            &shell,
             &format!("{}\n.ce-side-page {{ padding: 0; }}\n.ce-side-content {{ padding: 10 12; spacing: 8; }}", crate::INSPECTOR_STYLES),
             &factories,
             Default::default(),
@@ -384,9 +462,303 @@ mod tests {
         };
         (ui, view, baseline)
     }
+
+    fn fixture() -> (DeclarativeUi, SectionInspector, SectionApplyRequest) {
+        fixture_with_shell(false)
+    }
+
+    fn expand_section(ui: &mut DeclarativeUi, view: &SectionInspector) {
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(view.group, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<eui::Collapse>()
+                    .unwrap()
+                    .set_expanded("section-plane", true);
+            });
+    }
+
+    const VIEWPORT: math::Vec2 = math::Vec2::new(480., 900.);
+
+    fn settle_section(ui: &mut DeclarativeUi) {
+        // A programmatic expansion starts the normal Collapse transition at zero. Advance
+        // actual layout frames before requesting focus; collapsed content cannot receive it.
+        let scene = ui.runtime_mut().scene_mut();
+        for _ in 0..3 {
+            scene.update(
+                VIEWPORT,
+                eui::UiInput {
+                    delta_seconds: 1.,
+                    ..Default::default()
+                },
+            );
+        }
+    }
+
+    fn text_input(ui: &mut DeclarativeUi, edit: eui::TextEditState) -> Vec<UiAction> {
+        ui.runtime_mut()
+            .scene_mut()
+            .update(
+                VIEWPORT,
+                eui::UiInput {
+                    text_edit: Some(edit),
+                    ..Default::default()
+                },
+            )
+            .actions
+    }
+
+    fn collect_actions(
+        view: &mut crate::scene_ui::SceneUi,
+        ui: &mut DeclarativeUi,
+        actions: &[UiAction],
+    ) -> Vec<SectionApplyRequest> {
+        actions
+            .iter()
+            .filter_map(|action| match view.section_action(ui, action) {
+                Some(SectionDecision::Apply(request)) => Some(request),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn section_run_gate_reads_real_number_before_actions_and_cancel_clears_it() {
+        let (mut ui, _, baseline) = fixture_with_shell(true);
+        let mut view = crate::scene_ui::SceneUi::new(ui.output()).unwrap();
+        expand_section(&mut ui, &view.section);
+        view.section
+            .sync(&mut ui, Some(baseline.clone()), true, false);
+        settle_section(&mut ui);
+        let offset = view.section.numbers[3];
+        ui.runtime_mut().scene_mut().request_focus(offset);
+        let frame = ui.runtime_mut().update(VIEWPORT);
+        assert!(collect_actions(&mut view, &mut ui, &frame.actions).is_empty());
+        assert_eq!(ui.runtime().scene().focused_widget(), Some(offset));
+        assert!(
+            !view.has_unconfirmed_author_draft(ui.runtime().scene()),
+            "focus alone"
+        );
+        let actions = text_input(
+            &mut ui,
+            eui::TextEditState {
+                select_all: true,
+                ..Default::default()
+            },
+        );
+        assert!(collect_actions(&mut view, &mut ui, &actions).is_empty());
+        assert!(
+            !view.has_unconfirmed_author_draft(ui.runtime().scene()),
+            "selection alone"
+        );
+
+        view.begin_input(Default::default());
+        let actions = text_input(
+            &mut ui,
+            eui::TextEditState {
+                preedit: Some("1".into()),
+                ..Default::default()
+            },
+        );
+        assert!(
+            view.has_unconfirmed_author_draft(ui.runtime().scene()),
+            "IME is a draft before handling actions"
+        );
+        assert!(collect_actions(&mut view, &mut ui, &actions).is_empty());
+        let actions = text_input(
+            &mut ui,
+            eui::TextEditState {
+                select_all: true,
+                insert: Some("2.5".into()),
+                ..Default::default()
+            },
+        );
+        assert!(
+            !actions
+                .iter()
+                .any(|a| a.source == offset && a.kind == UiActionKind::ValueChanged)
+        );
+        assert!(collect_actions(&mut view, &mut ui, &actions).is_empty());
+        assert_eq!(
+            view.section.draft, baseline.plane,
+            "keystrokes have not changed the staged scalar"
+        );
+        assert!(view.has_unconfirmed_author_draft(ui.runtime().scene()));
+
+        let escape = ui.runtime_mut().scene_mut().update_with_event(
+            VIEWPORT,
+            Default::default(),
+            eui::UiEventKind::Key(eui::UiKeyEvent {
+                key: eui::UiKey::Escape,
+                repeat_count: 1,
+                modifiers: Default::default(),
+            }),
+        );
+        assert!(
+            escape
+                .actions
+                .iter()
+                .any(|a| a.source == offset && a.kind == UiActionKind::EditCancelled)
+        );
+        assert!(collect_actions(&mut view, &mut ui, &escape.actions).is_empty());
+        assert!(!view.has_unconfirmed_author_draft(ui.runtime().scene()));
+        assert_eq!(ui.runtime().scene().focused_widget(), Some(offset));
+        assert_eq!(view.section.baseline, Some(baseline.clone()));
+
+        view.begin_input(Default::default());
+        let typed = text_input(
+            &mut ui,
+            eui::TextEditState {
+                select_all: true,
+                insert: Some("3.25".into()),
+                ..Default::default()
+            },
+        );
+        assert!(view.has_unconfirmed_author_draft(ui.runtime().scene()));
+        assert!(collect_actions(&mut view, &mut ui, &typed).is_empty());
+        let confirmed = text_input(
+            &mut ui,
+            eui::TextEditState {
+                submit: true,
+                ..Default::default()
+            },
+        );
+        assert!(
+            confirmed
+                .iter()
+                .any(|a| a.source == offset && a.kind == UiActionKind::EditConfirmed)
+        );
+        assert!(collect_actions(&mut view, &mut ui, &confirmed).is_empty());
+        assert!(
+            view.has_unconfirmed_author_draft(ui.runtime().scene()),
+            "confirmed locally is still not Applied"
+        );
+        let apply = [UiAction::new(view.section.apply, UiActionKind::Activated)];
+        assert_eq!(
+            collect_actions(&mut view, &mut ui, &apply),
+            vec![SectionApplyRequest {
+                plane: Some(SceneSectionPlane {
+                    offset: 3.25,
+                    ..baseline.plane.unwrap()
+                }),
+                ..baseline.clone()
+            }]
+        );
+        assert!(collect_actions(&mut view, &mut ui, &apply).is_empty());
+        assert!(
+            !view.has_unconfirmed_author_draft(ui.runtime().scene()),
+            "dispatched request is pending, not a draft"
+        );
+        assert_eq!(view.section.baseline, Some(baseline));
+    }
+
+    #[test]
+    fn section_rejects_old_numeric_batch_and_retires_buffer_on_owner_or_permission_change() {
+        let (mut ui, _, mut baseline) = fixture_with_shell(true);
+        let mut view = crate::scene_ui::SceneUi::new(ui.output()).unwrap();
+        expand_section(&mut ui, &view.section);
+        view.section
+            .sync(&mut ui, Some(baseline.clone()), true, false);
+        settle_section(&mut ui);
+        let offset = view.section.numbers[3];
+        ui.runtime_mut().scene_mut().request_focus(offset);
+        ui.runtime_mut().update(VIEWPORT);
+        view.begin_input(Default::default());
+        let mut delayed = text_input(
+            &mut ui,
+            eui::TextEditState {
+                select_all: true,
+                insert: Some("6".into()),
+                ..Default::default()
+            },
+        );
+        assert!(view.has_unconfirmed_author_draft(ui.runtime().scene()));
+        delayed.extend(text_input(
+            &mut ui,
+            eui::TextEditState {
+                submit: true,
+                ..Default::default()
+            },
+        ));
+        assert!(delayed.iter().any(|a| a.kind == UiActionKind::EditStarted));
+        assert!(
+            delayed
+                .iter()
+                .any(|a| a.kind == UiActionKind::EditConfirmed)
+        );
+        baseline.entity = SystemIdGenerator.generate();
+        view.section
+            .sync(&mut ui, Some(baseline.clone()), true, false);
+        assert!(collect_actions(&mut view, &mut ui, &delayed).is_empty());
+        assert!(!view.has_unconfirmed_author_draft(ui.runtime().scene()));
+        assert_eq!(
+            view.section.draft, baseline.plane,
+            "old batch did not rebind to the new owner"
+        );
+        assert_eq!(
+            ui.runtime().scene().with_widget(offset, |w| w
+                .as_any()
+                .downcast_ref::<eui::InputNumber>()
+                .unwrap()
+                .value()),
+            Some(baseline.plane.unwrap().offset)
+        );
+
+        // The control remains retained and can see input from the old frame even after rebinding.
+        let stale_text = text_input(
+            &mut ui,
+            eui::TextEditState {
+                select_all: true,
+                insert: Some("8".into()),
+                ..Default::default()
+            },
+        );
+        assert!(
+            stale_text
+                .iter()
+                .any(|a| a.kind == UiActionKind::EditStarted)
+        );
+        assert!(!view.has_unconfirmed_author_draft(ui.runtime().scene()));
+        assert!(collect_actions(&mut view, &mut ui, &stale_text).is_empty());
+        view.begin_input(Default::default());
+        assert!(
+            !view.has_unconfirmed_author_draft(ui.runtime().scene()),
+            "stale buffer does not revive in the next frame"
+        );
+        ui.runtime_mut().scene_mut().request_focus(offset);
+        ui.runtime_mut().update(VIEWPORT);
+        let typed = text_input(
+            &mut ui,
+            eui::TextEditState {
+                select_all: true,
+                insert: Some("9".into()),
+                ..Default::default()
+            },
+        );
+        assert!(collect_actions(&mut view, &mut ui, &typed).is_empty());
+        assert!(view.has_unconfirmed_author_draft(ui.runtime().scene()));
+        view.section
+            .sync(&mut ui, Some(baseline.clone()), false, false);
+        assert!(!view.has_unconfirmed_author_draft(ui.runtime().scene()));
+        assert_eq!(
+            ui.runtime().scene().with_widget(offset, |w| w
+                .as_any()
+                .downcast_ref::<eui::InputNumber>()
+                .unwrap()
+                .is_enabled()),
+            Some(false)
+        );
+        view.section
+            .sync(&mut ui, Some(baseline.clone()), true, false);
+        view.begin_input(Default::default());
+        assert!(!view.has_unconfirmed_author_draft(ui.runtime().scene()));
+        assert_eq!(view.section.draft, baseline.plane);
+    }
+
     #[test]
     fn section_draft_normalizes_once_on_apply_and_cancels_without_author_change() {
         let (mut ui, mut view, baseline) = fixture();
+        expand_section(&mut ui, &view);
         view.sync(&mut ui, Some(baseline.clone()), true, false);
         let offset = view.numbers[3];
         view.action(&mut ui, &UiAction::new(offset, UiActionKind::EditStarted));
@@ -402,7 +774,7 @@ mod tests {
             &mut ui,
             &UiAction::new(view.cancel, UiActionKind::Activated),
         );
-        assert!(!view.has_draft());
+        assert!(!view.has_unconfirmed_draft(ui.runtime().scene()));
         let x = view.numbers[0];
         view.action(&mut ui, &UiAction::new(x, UiActionKind::EditStarted));
         view.action(
@@ -430,6 +802,7 @@ mod tests {
     #[test]
     fn zero_normal_is_rejected_and_changed_author_basis_retires_section_draft() {
         let (mut ui, mut view, mut baseline) = fixture();
+        expand_section(&mut ui, &view);
         view.sync(&mut ui, Some(baseline.clone()), true, false);
         let z = view.numbers[2];
         view.action(&mut ui, &UiAction::new(z, UiActionKind::EditStarted));
@@ -449,7 +822,7 @@ mod tests {
         baseline.version.3 += 1;
         view.sync(&mut ui, Some(baseline.clone()), true, false);
         assert_eq!(view.normal, [0., 0., 1.]);
-        assert!(!view.has_draft());
+        assert!(!view.has_unconfirmed_draft(ui.runtime().scene()));
         let offset = view.numbers[3];
         view.action(&mut ui, &UiAction::new(offset, UiActionKind::EditStarted));
         view.action(
@@ -459,7 +832,7 @@ mod tests {
         );
         view.sync(&mut ui, Some(baseline), false, false);
         assert!(
-            !view.has_draft(),
+            !view.has_unconfirmed_draft(ui.runtime().scene()),
             "permission downgrade cancels unconfirmed values"
         );
     }

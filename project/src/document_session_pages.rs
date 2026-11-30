@@ -20,6 +20,7 @@ pub(super) struct GroupLocation {
 }
 
 impl GroupLocation {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn retain_segments(&self, retained: &mut BTreeSet<BlobId>) {
         retained.extend(self.chunks.iter().map(|record| record.segment));
     }
@@ -284,11 +285,19 @@ pub(super) async fn read_groups<S: AsyncStorage>(
 ) -> Result<(Vec<GroupLocation>, ProjectDocumentPages)> {
     let bytes = reader.read_record(index, PAGE_LIMIT, limit).await?;
     let locations = decode_index(project, asset, &bytes)?;
+    let all_records: Vec<Record> = locations
+        .iter()
+        .flat_map(|loc| loc.chunks.iter().copied())
+        .collect();
+    let mut all_chunks = reader
+        .read_records(&all_records, PAGE_LIMIT, limit)
+        .await?
+        .into_iter();
     let mut groups = Vec::with_capacity(locations.len());
     for location in &locations {
         let mut chunks = Vec::with_capacity(location.chunks.len());
-        for chunk in &location.chunks {
-            chunks.push(reader.read_record(*chunk, PAGE_LIMIT, limit).await?);
+        for _ in 0..location.chunks.len() {
+            chunks.push(all_chunks.next().expect("decoded chunk count matches"));
         }
         groups.push(ProjectDocumentPageGroup {
             role: location.role,
@@ -373,6 +382,25 @@ impl ProjectMetadata {
         // Validate its settings and entrypoint contract, after checking the new
         // format and project identity above.
         let mut standard = manifest.clone();
+        standard.format = db::PROJECT_FORMAT.into();
+        standard.format_version = db::PROJECT_FORMAT_VERSION;
+        standard
+            .validate()
+            .map_err(|error| damaged(error.to_string()))?;
+        Ok(decoded)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn decode_v2_and_upgrade(project: ProjectId, bytes: &[u8]) -> Result<Self> {
+        let mut decoded: Self = decode_metadata(project, PROJECT_METADATA_ROLE, None, bytes)?;
+        if decoded.manifest.project_id != project
+            || decoded.manifest.format != db::DOCUMENT_STORAGE_FORMAT
+            || decoded.manifest.format_version != 2
+        {
+            return Err(damaged("v2 document project metadata identity"));
+        }
+        decoded.manifest.format_version = db::DOCUMENT_STORAGE_VERSION;
+        let mut standard = decoded.manifest.clone();
         standard.format = db::PROJECT_FORMAT.into();
         standard.format_version = db::PROJECT_FORMAT_VERSION;
         standard
@@ -529,11 +557,12 @@ mod tests {
         assert_eq!(result.locations[2].chunks, body.locations[2].chunks);
         assert_eq!(
             charge.pinned,
-            (body.index.length + result.index.length) as usize
-                + b"before".len()
-                + b"after".len()
-                + b"remove".len()
-                + b"insert".len()
+            (body.index.length
+                + result.index.length
+                + body.locations[0].chunks[1].length
+                + result.locations[0].chunks[1].length
+                + body.locations[1].chunks[0].length
+                + result.locations[1].chunks[0].length) as usize
         );
         let no_changes = ProjectDocumentPageSplice::between(&result.pages, result.pages.clone());
         assert!(no_changes.is_empty());

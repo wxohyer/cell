@@ -17,6 +17,9 @@ use crate::{
 #[path = "document_session_runtime.rs"]
 mod runtime;
 pub(crate) use runtime::PreparedProjectDocumentCommand;
+pub use runtime::upgrade::{
+    DocumentProjectUpgradeReport, RawResourceUpgradeInput, RawResourceUpgradeOutput,
+};
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "document_session_native.rs"]

@@ -2,7 +2,6 @@
 use crate::publication::ProjectPublisher;
 use crate::staging::BorrowedStorage;
 use crate::{ProjectCommitError, ProjectResourceState, ProjectRevision};
-use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_storage::AsyncStorage;
 
 pub(crate) fn session_matches(
@@ -52,35 +51,6 @@ pub(crate) async fn recover<S: AsyncStorage>(storage: &S) -> Result<(), ProjectC
     ProjectPublisher::new(BorrowedStorage(storage))
         .recover()
         .await
-}
-pub(crate) async fn initialize<S: AsyncStorage>(
-    storage: &S,
-    revision: ProjectRevision,
-    state: &ProjectResourceState,
-) -> Result<(), ProjectCommitError> {
-    state
-        .validate()
-        .map_err(|e| ProjectCommitError::InvalidPlan(e.to_string()))?;
-    let publisher = ProjectPublisher::new(BorrowedStorage(storage));
-    if publisher.head().await?.is_some() {
-        return Err(ProjectCommitError::InvalidPlan(
-            "cannot recreate a published project".into(),
-        ));
-    }
-    let catalog = crate::publication::readable_json_bytes(&state.catalog)?;
-    let session = crate::session_refs::persist_readable(storage, state, revision).await?;
-    let prepared = publisher
-        .prepare(
-            SystemIdGenerator.generate(),
-            None,
-            revision.value(),
-            &catalog,
-            &session,
-            &[],
-        )
-        .await?;
-    publisher.publish(prepared).await?;
-    Ok(())
 }
 
 /// Ordinary opens verify that current Manifest and Head describe the same project.

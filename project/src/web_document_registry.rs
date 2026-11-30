@@ -123,13 +123,35 @@ impl WebProjectSessionRegistry {
             return Err(already_indexed(operation));
         }
         let staging = DocumentStaging::new(project, operation).await?;
-        let context = OperationContext::default().with_budget(crate::PROJECT_IMPORT_MAX_FILE_BYTES);
+        let context = OperationContext::default().with_budget(crate::PROJECT_IMPORT_MAX_BYTES);
         let copy = async {
+            const BATCH_MAX_BYTES: usize = 8 << 20;
+            const BATCH_MAX_FILES: usize = 64;
+            let mut batch = Vec::new();
+            let mut batch_bytes = 0usize;
             for path in &files.paths {
                 let bytes = files.storage.read_async(path, &context).await?;
+                if !batch.is_empty()
+                    && (batch.len() >= BATCH_MAX_FILES
+                        || batch_bytes.saturating_add(bytes.len()) > BATCH_MAX_BYTES)
+                {
+                    staging
+                        .storage
+                        .apply_batch_atomic_async(&batch, &context)
+                        .await?;
+                    batch.clear();
+                    batch_bytes = 0;
+                }
+                batch_bytes = batch_bytes.saturating_add(bytes.len());
+                batch.push(cell_storage::StorageMutation::Write {
+                    path: path.clone(),
+                    bytes,
+                });
+            }
+            if !batch.is_empty() {
                 staging
                     .storage
-                    .write_atomic_async(path, &bytes, &context)
+                    .apply_batch_atomic_async(&batch, &context)
                     .await?;
             }
             Ok::<_, StorageError>(())

@@ -19,6 +19,7 @@ impl ProjectController {
             context.cancellation.cancel();
         }
         self.scene.load_plan = None;
+        self.scene.frozen_load_input = None;
         self.scene.load_batch_bytes = 0;
         self.scene.loading_notice = None;
     }
@@ -34,64 +35,170 @@ impl ProjectController {
                 Ok(source) => source,
                 Err(cause) => return scene_port_outcome(cause),
             };
-            self.scene.refresh_requested = false;
-            self.scene.pending = Some(key);
-            self.scene.loading_notice = None;
-            let cache = self.resource_cache.clone();
-            let mut read = ReadTaskControl::default();
-            let context = read.begin(cell_storage::OperationPriority::High);
-            self.scene.pending_read = Some((key, read));
-            let result = self.dispatch_task(
-                move || async move {
-                    let result = async {
-                        let documents = session.document_session().expect("document project");
-                        documents.authorize_document_view(source.baseline)?;
-                        let snapshot = if source.working.referenced_assets().is_empty() {
-                            Arc::new(super::document_project::scene_projection(
+            if source.working.referenced_assets().is_empty() {
+                self.scene.refresh_requested = false;
+                self.scene.pending = Some(key);
+                self.scene.loading_notice = None;
+                let mut read = ReadTaskControl::default();
+                let context = read.begin(cell_storage::OperationPriority::High);
+                self.scene.pending_read = Some((key, read));
+                let result = self.dispatch_task(
+                    move || async move {
+                        let result = async {
+                            let documents = session.document_session().expect("document project");
+                            documents.authorize_document_view(source.baseline)?;
+                            let snapshot = Arc::new(super::document_project::scene_projection(
                                 &source,
                                 demand,
                                 false,
                                 &|| context.check(0).is_err(),
-                            )?)
-                        } else {
-                            let input = crate::run_input::resolve_asset(
-                                session.as_ref(),
-                                key.scene,
-                                revision,
-                                crate::run_input::RunReadPolicy::ConfirmedAuthor,
-                                Default::default(),
-                                context.clone(),
-                            )
-                            .await?;
-                            crate::frozen_scene_input::prepare_scene_with_demand(
-                                &input,
-                                session.as_ref(),
-                                input.root,
-                                context,
-                                Some(cache),
-                                demand,
-                            )
-                            .await
-                            .map_err(|message| {
-                                ProjectSessionPortError::new(
-                                    ProjectSessionErrorCode::InvalidTarget,
-                                    "prepare scene resources",
-                                    message,
+                            )?);
+                            documents.authorize_document_view(source.baseline)?;
+                            Ok(snapshot)
+                        }
+                        .await;
+                        ProjectTaskEvent::SceneSnapshotLoaded { key, result }
+                    },
+                    "正在读取场景…".into(),
+                );
+                if result.error_code.is_some() {
+                    self.scene.pending_read = None;
+                    self.scene.pending = None;
+                    self.scene.error = Some(result.status.clone());
+                }
+                return result;
+            }
+            let plan = self.scene.load_plan.take();
+            let residency_only = plan.is_some();
+            self.scene.pending_payload = plan.is_some();
+            let previous = self.scene.snapshot.clone();
+            let retained = plan
+                .is_none()
+                .then(|| self.scene.cached_load_plans.get(&key.scene).cloned())
+                .flatten();
+            let cached_input = self
+                .scene
+                .frozen_load_input
+                .as_ref()
+                .filter(|(k, _)| *k == key)
+                .map(|(_, input)| input.clone());
+            let cache = self.resource_cache.clone();
+            let mut read = ReadTaskControl::default();
+            let context = if plan.is_some() && self.scene.load_context.is_some() {
+                read.attach(self.scene.load_context.clone().unwrap())
+            } else {
+                let context = read.begin(cell_storage::OperationPriority::High);
+                self.scene.load_context = Some(context.clone());
+                self.scene.load_batch_bytes = DEFAULT_BATCH_BYTES;
+                context
+            };
+            let budget = SceneLoadStepBudget {
+                max_payload_bytes: self
+                    .scene
+                    .load_batch_bytes
+                    .max(DEFAULT_BATCH_BYTES)
+                    .min(scene_payload_limit()),
+                max_objects: DEFAULT_SCENE_LOAD_OBJECTS,
+            };
+            self.scene.refresh_requested = false;
+            self.scene.pending = Some(key);
+            self.scene.pending_read = Some((key, read));
+            let baseline = source.baseline;
+            let mut result = self.dispatch_task(
+                move || async move {
+                    let outcome = async {
+                        let documents = session.document_session().expect("document project");
+                        documents.authorize_document_view(baseline)?;
+                        let input = match cached_input {
+                            Some(input) => input,
+                            None => Arc::new(
+                                crate::run_input::resolve_asset(
+                                    session.as_ref(),
+                                    key.scene,
+                                    revision,
+                                    crate::run_input::RunReadPolicy::ConfirmedAuthor,
+                                    Default::default(),
+                                    context.clone(),
                                 )
-                            })?
-                            .source
+                                .await?,
+                            ),
                         };
-                        documents.authorize_document_view(source.baseline)?;
-                        Ok(snapshot)
+                        let reader = crate::frozen_resource_input::FrozenResourceReader::new(
+                            &input,
+                            session.as_ref(),
+                            input.root,
+                        )?;
+                        let waiting_reader = RetryingSceneReadPort::await_busy(&reader);
+                        let (plan, progress) = match plan {
+                            Some(mut plan) => {
+                                plan.resume(context)?;
+                                plan.request_demand(demand)?;
+                                let progress = step_scene_plan_while_busy(
+                                    &mut plan,
+                                    &waiting_reader,
+                                    budget,
+                                    previous.as_deref(),
+                                )
+                                .await?;
+                                (plan, progress)
+                            }
+                            None => {
+                                let mut plan = SceneLoadPlan::describe_with_reader(
+                                    &waiting_reader,
+                                    input.root.asset,
+                                    scene_editor::SceneSnapshotRequest {
+                                        project: input.project,
+                                        revision: input.project_revision,
+                                        limits: SceneSnapshotLimits {
+                                            max_resource_bytes: scene_payload_limit(),
+                                            ..Default::default()
+                                        },
+                                        context,
+                                    },
+                                    demand,
+                                    Some(cache),
+                                )
+                                .await?;
+                                if let Some(previous) = &retained {
+                                    plan.request_demand(previous.snapshot().demand)?;
+                                    plan.reuse_residency(previous);
+                                }
+                                let pending = plan
+                                    .snapshot()
+                                    .readiness
+                                    .values()
+                                    .filter(|v| matches!(v, SceneResourceReadiness::Pending))
+                                    .count();
+                                let progress = SceneLoadProgress {
+                                    pending_resources: pending,
+                                    complete: plan.is_complete(),
+                                    ..Default::default()
+                                };
+                                (plan, progress)
+                            }
+                        };
+                        documents.authorize_document_view(baseline)?;
+                        Ok::<_, ProjectSessionPortError>((input, plan, progress))
                     }
                     .await;
-                    ProjectTaskEvent::SceneSnapshotLoaded { key, result }
+                    let (frozen_input, result) = match outcome {
+                        Ok((input, plan, progress)) => (Some(input), Ok((plan, progress))),
+                        Err(err) => (None, Err(err)),
+                    };
+                    ProjectTaskEvent::SceneLoadAdvanced {
+                        key,
+                        frozen_input,
+                        result: Box::new(result),
+                    }
                 },
-                "正在读取场景…".into(),
+                "正在读取场景资源…".into(),
             );
+            result.scene_residency_only = residency_only && result.error_code.is_none();
             if result.error_code.is_some() {
                 self.scene.pending_read = None;
                 self.scene.pending = None;
+                self.scene.pending_payload = false;
+                self.cancel_scene_load();
                 self.scene.error = Some(result.status.clone());
             }
             return result;
@@ -182,6 +289,7 @@ impl ProjectController {
                 };
                 ProjectTaskEvent::SceneLoadAdvanced {
                     key,
+                    frozen_input: None,
                     result: Box::new(result),
                 }
             },
@@ -200,9 +308,15 @@ impl ProjectController {
     pub(super) fn apply_scene_load_batch(
         &mut self,
         key: SceneRequestKey,
+        frozen_input: Option<Arc<crate::run_input::FrozenRunInput>>,
         result: Result<(SceneLoadPlan, SceneLoadProgress), ProjectSessionPortError>,
     ) -> ProjectControllerOutcome {
         let residency_only = self.scene.pending_payload;
+        if self.scene_request_is_current(key)
+            && let Some(input) = frozen_input
+        {
+            self.scene.frozen_load_input = Some((key, input));
+        }
         match result {
             Err(error) => {
                 let current = self.scene_request_is_current(key);
@@ -296,6 +410,7 @@ impl ProjectController {
                 .min(scene_payload_limit());
             self.scene.load_plan = Some(plan);
         } else {
+            self.scene.frozen_load_input = None;
             self.scene.load_context = None;
             self.scene.load_batch_bytes = 0;
         }

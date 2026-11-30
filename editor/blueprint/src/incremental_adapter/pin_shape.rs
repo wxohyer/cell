@@ -4,8 +4,8 @@
 use super::*;
 use crate::property_pin_birth::{PinIdentitySource, PropertyPinBirth, object};
 use serde::{Deserializer, de::Visitor};
-use wire_kernel::{RemovedRun, WireRemoval};
-use wire_state::{EdgeKey, GraphWireState};
+use wire_kernel::WireRemoval;
+use wire_state::EdgeKey;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -842,7 +842,7 @@ impl Working {
         revision: u64,
         request: &SemanticActionRequest,
         birth: Option<&PropertyPinBirth>,
-        mut candidate: Option<&mut Option<Working>>,
+        candidate: Option<&mut Option<Working>>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         if !self.indexed_definition() {
             return Ok(None);
@@ -1364,52 +1364,6 @@ impl Working {
         Ok((forward, backward))
     }
 }
-impl PinShapeDelta {
-    pub(crate) fn graph_target(&self) -> Result<GraphTarget, ProjectCommandError> {
-        self.target()
-    }
-    pub(crate) fn target_node(&self) -> NodeId {
-        self.pin_shape.before.node.id
-    }
-    pub(crate) fn before_node(&self) -> &NodeData {
-        &self.pin_shape.before.node
-    }
-    pub(crate) fn after_node(&self) -> &NodeData {
-        &self.pin_shape.after.node
-    }
-    pub(crate) fn removed_edges(&self) -> impl Iterator<Item = &ConnectionData> {
-        self.pin_shape
-            .removal
-            .runs
-            .iter()
-            .flat_map(|r| r.edges.iter())
-    }
-    pub(crate) fn neighbor_edges(&self) -> impl Iterator<Item = EdgeKey> + '_ {
-        self.pin_shape
-            .removal
-            .runs
-            .iter()
-            .flat_map(|r| r.left.into_iter().chain(r.right))
-    }
-    pub(crate) fn removed_routes(&self) -> &[WireRoute] {
-        &self.pin_shape.removal.routes
-    }
-    pub(crate) fn group_pin_changes(
-        &self,
-    ) -> impl Iterator<
-        Item = (
-            PresentationId,
-            Option<&[blueprint_definition::GroupPin]>,
-            Option<&[blueprint_definition::GroupPin]>,
-        ),
-    > {
-        self.pin_shape
-            .group_pins
-            .iter()
-            .map(|r| (r.group, r.before.as_deref(), r.after.as_deref()))
-    }
-}
-
 #[cfg(test)]
 #[path = "pin_shape_tests.rs"]
 mod tests;

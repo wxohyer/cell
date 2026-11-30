@@ -34,6 +34,6 @@ world 半空间在转换为 f32 前随 camera.origin 重定位，仍保留 WebGP
 回归入口：
 
 - [纯文档、投影与动画](../tests/section_plane.rs)
-- [Project Command、复制、历史和重开](../../editor/scene/tests/session_structural_editing.rs)
+- [文档工程场景分页与跨资源引用](../../editor/scene/tests/document_pages.rs)
 - [真实 GPU 剖切和可采样深度像素](../../render/tests/linear_overlay_gpu.rs)
 - [真实 GPU 剖切阴影](../../render/tests/static_scene/shadow.rs)

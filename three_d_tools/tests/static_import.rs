@@ -414,7 +414,11 @@ fn tiny_glb_converts_to_valid_canonical_triangle_and_retains_exact_source() {
         .iter()
         .find(|file| file.kind == SourceFileKind::Root)
         .unwrap();
-    assert_eq!(source_bytes(source, &sink), root);
+    assert!(source.chunks.is_empty());
+    assert_eq!(
+        (source.len, source.digest),
+        (root.len() as u64, BlobId::for_bytes(&root))
+    );
     assert_eq!(draft.statistics.input_bytes, root.len() as u64);
     assert_eq!(draft.statistics.decoded_bytes, 36 + 12);
     assert_eq!(draft.statistics.output_blobs, sink.writes as u64);
@@ -430,6 +434,7 @@ fn external_source_chunks_and_sidecar_reassemble_without_changing_bytes() {
     let expected_bin = bin.clone();
     let (root, mut resolver) = external(&mut document, bin);
     let mut options = ImportOptions::new("fixture/external", "package/external.gltf");
+    options.retain_source_bytes = true;
     options.limits.block_bytes = 16;
     let mut sink = MemorySink::default();
     let draft = import(&root, &options, &mut resolver, &mut sink).unwrap();
@@ -480,7 +485,7 @@ fn two_nodes_share_one_converted_mesh_and_keep_f64_author_translation() {
     let model = model(&draft);
     assert_eq!(model.nodes.len(), 2);
     assert_eq!(model.meshes.len(), 1);
-    assert_eq!(model.blocks.len(), 2);
+    assert_eq!(model.blocks.len(), 1);
     assert_eq!(model.nodes[0].mesh, model.nodes[1].mesh);
     assert_eq!(model.nodes[0].transform.translation[0], 16_777_217.125);
     assert_eq!(model.nodes[1].transform.scale, [-1., 2., 3.]);
@@ -1051,9 +1056,12 @@ fn selected_scene_emits_one_independent_prefab_with_exact_mapping_and_full_stati
     );
     assert_eq!(draft.statistics.output_bytes, sink.written_bytes);
     assert_eq!(draft.statistics.output_blobs, sink.writes as u64);
-    assert_eq!(
-        draft.retained_source_bytes,
-        draft.files.iter().map(|file| file.len).sum::<u64>()
+    assert_eq!(draft.retained_source_bytes, 0);
+    assert!(
+        draft
+            .files
+            .iter()
+            .all(|file| file.chunks.is_empty() && file.len > 0)
     );
     let source = &draft.sidecar.entries["generated/prefab/scene/0"];
     let mappings: Vec<_> = draft
@@ -1096,9 +1104,14 @@ fn selected_scene_emits_one_independent_prefab_with_exact_mapping_and_full_stati
         .iter()
         .find(|file| file.kind == SourceFileKind::Sidecar)
         .unwrap();
+    let expected_sidecar = serde_json::to_vec(&draft.sidecar).unwrap();
+    assert!(retained_sidecar.chunks.is_empty());
     assert_eq!(
-        source_bytes(retained_sidecar, &sink),
-        serde_json::to_vec(&draft.sidecar).unwrap()
+        (retained_sidecar.len, retained_sidecar.digest),
+        (
+            expected_sidecar.len() as u64,
+            BlobId::for_bytes(&expected_sidecar)
+        )
     );
 }
 

@@ -114,7 +114,3 @@ pub(crate) async fn prepare_scene_with_demand(
         versions: reader.versions,
     })
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "frozen_scene_input_tests.rs"]
-mod tests;

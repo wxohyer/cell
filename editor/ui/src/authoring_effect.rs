@@ -2,9 +2,9 @@
 //! second document image. Project supplies the original confirmed source.
 use super::*;
 use blueprint_editor::behavior::graph_actions::HostPricing;
-use cell_project::{
-    ProjectCommandId, ProjectDomainAdapter, ProjectDomainPrepareContext, ProjectEditCursor,
-};
+#[cfg(test)]
+use cell_project::ProjectDomainAdapter;
+use cell_project::{ProjectCommandId, ProjectDomainPrepareContext, ProjectEditCursor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -12,6 +12,7 @@ pub const UI_AUTHORING_EFFECT_SCHEMA: &str = "cell.ui.authoring_effect";
 const UI_AUTHORING_NOOP_SCHEMA: &str = "cell.ui.authoring_noop";
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
 const MAX_PATCHES: usize = 8192;
+#[cfg(test)]
 const MAX_PATH_DEPTH: usize = 48;
 #[path = "current_behavior.rs"]
 mod current_behavior;
@@ -132,6 +133,7 @@ pub(super) enum Record {
     Present { value: Value },
 }
 impl Record {
+    #[cfg(test)]
     fn value(&self) -> Option<&Value> {
         match self {
             Self::Missing => None,

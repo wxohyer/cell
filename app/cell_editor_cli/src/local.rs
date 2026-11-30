@@ -76,13 +76,36 @@ impl LocalTransport {
                     format!("resolve project path: {error}"),
                 )
             })?;
-            let session = pollster::block_on(self.provider.open_project(
-                cell_project::ProjectLocator::DesktopPath(canonical_path.clone()),
-                ProjectAccessMode::ReadOnly,
-            ))
-            .map_err(store_error)?;
+            let locator = cell_project::ProjectLocator::DesktopPath(canonical_path.clone());
+            let is_document = std::fs::read(canonical_path.join("project.json"))
+                .ok()
+                .is_some_and(|b| db::DocumentStorageBootstrap::decode(&b).is_ok());
+            let session = if is_document {
+                let doc_source = match self.source {
+                    ProjectSource::Author => cell_project::ProjectDocumentSource::Author,
+                    ProjectSource::Saved => cell_project::ProjectDocumentSource::Saved,
+                };
+                let doc_session = pollster::block_on(
+                    self.provider
+                        .open_document_project(locator, ProjectAccessMode::ReadOnly),
+                )
+                .map_err(store_error)?;
+                pollster::block_on(cell_editor::session_api::mount_document_session_port(
+                    doc_session,
+                    Some(canonical_path.clone()),
+                    doc_source,
+                ))?
+            } else {
+                let session = pollster::block_on(
+                    self.provider
+                        .open_project(locator, ProjectAccessMode::ReadOnly),
+                )
+                .map_err(store_error)?;
+                require_read_only(&session)?;
+                cell_editor::session_api::configure_product_session(session.as_ref())?;
+                session
+            };
             require_read_only(&session)?;
-            cell_editor::session_api::configure_product_session(session.as_ref())?;
             self.binding = Some(Binding {
                 session,
                 canonical_path,

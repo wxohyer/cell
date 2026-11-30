@@ -3,7 +3,7 @@
 use super::super::common_mutation_plan::CommonField;
 use super::*;
 use cell_project::ProjectDomainTypedActionUpperBound as Upper;
-use cell_semantics::{SemanticChange, SemanticDiff, SemanticIdentity, SemanticNode, SemanticRef};
+use cell_semantics::{SemanticChange, SemanticDiff, SemanticIdentity, SemanticRef};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RecordProjection {
@@ -31,7 +31,9 @@ pub(super) struct CommonFieldProof {
     pub noop_bytes: u64,
     pub old_row_native: u64,
     pub new_row_native: u64,
+    #[cfg(test)]
     pub old_row_wire: u64,
+    #[cfg(test)]
     pub new_row_wire: u64,
     pub record_native_after: u64,
     pub record_compact_after: u64,
@@ -308,7 +310,9 @@ pub(super) fn title(
         noop_bytes: 0,
         old_row_native: old_native,
         new_row_native: new_native,
+        #[cfg(test)]
         old_row_wire: old_wire,
+        #[cfg(test)]
         new_row_wire: new_wire,
         record_native_after: replace(
             m.record_native,
@@ -420,7 +424,9 @@ pub(super) fn enabled(
         noop_bytes: 0,
         old_row_native: 0,
         new_row_native: 0,
+        #[cfg(test)]
         old_row_wire: 0,
+        #[cfg(test)]
         new_row_wire: 0,
         record_native_after: m.record_native,
         record_compact_after: replace(m.record_compact, old, new)?,

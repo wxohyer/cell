@@ -838,7 +838,7 @@ async fn run_original<S: AsyncStorage>(
     ))
 }
 impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
-    pub(crate) fn validate_born_unsaved_typed(
+    pub(super) fn validate_born_unsaved_typed(
         &self,
         input: &mut ResourcePreparationInput,
         output: &ResourcePreparationOutput,

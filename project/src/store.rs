@@ -509,13 +509,11 @@ impl ProjectStoreProvider for RemoteProjectStoreProvider {
 pub(crate) mod desktop {
     use std::sync::{Arc, OnceLock};
 
-    use cell_id::{CellId, IdGenerator, IdGeneratorExt, SystemIdGenerator};
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
     use cell_storage::{
         DesktopFsStorage, OperationContext, Storage, StorageError, StorageScheme, VirtualPath,
     };
-    use db::{
-        ProjectLayoutError, ProjectManifest, ProjectWorkspace, ResourceError, ResourceRepository,
-    };
+    use db::{ProjectLayoutError, ProjectManifest, ProjectWorkspace};
 
     use super::*;
     use crate::{DesktopProjectOpenError, DesktopProjectSessionRegistry, ProjectLeaseError};
@@ -1206,6 +1204,29 @@ pub(crate) mod desktop {
         }
     }
 
+    impl DesktopProjectStoreProvider {
+        pub async fn upgrade_v2_document_project(
+            &self,
+            source_path: impl Into<PathBuf>,
+            destination_path: impl Into<PathBuf>,
+            mut transform_raw: impl FnMut(
+                crate::RawResourceUpgradeInput,
+            ) -> Result<
+                crate::RawResourceUpgradeOutput,
+                crate::ProjectCommandError,
+            >,
+        ) -> Result<crate::DocumentProjectUpgradeReport, ProjectStoreError> {
+            let destination = canonical_creation_target(&destination_path.into())?;
+            crate::document_session::native::upgrade_v2(
+                source_path.into(),
+                destination,
+                self.creation.domains()?,
+                &mut transform_raw,
+            )
+            .await
+        }
+    }
+
     impl ProjectStoreProvider for DesktopProjectStoreProvider {
         fn create_document_project(
             &self,
@@ -1562,28 +1583,6 @@ pub(crate) mod desktop {
         }
     }
 
-    struct ProjectCreationIds {
-        project: Option<CellId>,
-        system: SystemIdGenerator,
-    }
-
-    impl ProjectCreationIds {
-        fn new(project: CellId) -> Self {
-            Self {
-                project: Some(project),
-                system: SystemIdGenerator,
-            }
-        }
-    }
-
-    impl IdGenerator for ProjectCreationIds {
-        fn next_raw(&mut self) -> CellId {
-            self.project
-                .take()
-                .unwrap_or_else(|| self.system.next_raw())
-        }
-    }
-
     fn build_user_state_storage(
         root: Option<&std::path::Path>,
     ) -> Result<DesktopFsStorage, ProjectStoreError> {
@@ -1624,24 +1623,6 @@ pub(crate) mod desktop {
                 ProjectStoreErrorCode::StorageUnavailable
             }
         }
-    }
-
-    fn resource_store_error(operation: &'static str, error: ResourceError) -> ProjectStoreError {
-        let code = match &error {
-            ResourceError::Storage(_) => ProjectStoreErrorCode::StorageUnavailable,
-            ResourceError::AssetNotFound(_)
-            | ResourceError::RevisionNotFound(_)
-            | ResourceError::BlobRoleNotFound { .. } => ProjectStoreErrorCode::NotFound,
-            ResourceError::DuplicateAssetPath(_) | ResourceError::DuplicateAssetId(_) => {
-                ProjectStoreErrorCode::AlreadyExists
-            }
-            ResourceError::UnsupportedSchema { .. } => ProjectStoreErrorCode::Unsupported,
-            ResourceError::Json(_)
-            | ResourceError::InvalidAssetPath(_)
-            | ResourceError::RevisionAssetMismatch { .. }
-            | ResourceError::InconsistentCatalog(_) => ProjectStoreErrorCode::Internal,
-        };
-        ProjectStoreError::provider_with_code(code, operation, error)
     }
 
     fn desktop_open_error(
@@ -2353,16 +2334,6 @@ mod web {
                     .await
                     .map(|projects| projects.into_iter().map(browser_project_record).collect())
                     .map_err(|error| web_store_error("list projects", error))
-            })
-        }
-
-        fn import_project(
-            &self,
-            request: crate::ProjectImportRequest,
-        ) -> ProjectStoreFuture<'_, ProjectSessionHandle> {
-            Box::pin(async move {
-                let session: ProjectSessionHandle = self.registry.import_project(request).await?;
-                Ok(session)
             })
         }
 

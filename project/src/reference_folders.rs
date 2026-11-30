@@ -160,16 +160,6 @@ pub(crate) fn reserve_state(
     b.resident(upper)
 }
 
-pub(crate) fn pure_folder_trash(state: &ProjectResourceState) -> bool {
-    state.tombstones.iter().all(|t| {
-        matches!(t.target, ProjectEntryRef::Folder { .. })
-            && t.assets.is_empty()
-            && t.dependencies.is_empty()
-            && t.entrypoints.is_empty()
-            && t.working_copies.is_empty()
-    })
-}
-
 pub(crate) fn from_state(
     state: &ProjectResourceState,
     b: &mut refs::Budget,
@@ -209,6 +199,7 @@ pub(crate) fn reserve_state_folder_copy(
     b.stage(upper)?;
     b.resident(upper)
 }
+#[cfg(test)]
 pub(crate) fn from_state_folders(
     paths: &BTreeSet<AssetPath>,
     b: &mut refs::Budget,

@@ -232,6 +232,7 @@ pub async fn import_hdr_texture<S: BlobSink>(
         blocks.push(DataBlock { role, blob, len });
     }
     let texture = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba16Float,
         origin: PixelOrigin::TopLeft,
         blocks,

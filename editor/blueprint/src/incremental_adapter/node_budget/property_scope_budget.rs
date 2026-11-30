@@ -83,22 +83,28 @@ impl ScopeShape {
         Ok(shape)
     }
 }
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default)]
+#[allow(dead_code)] // 测试只断言费用计算的拒绝路径，字段保留完整证明形状
 pub(super) struct ScopeUpper {
     pub(super) work_units: u64,
     pub(super) staged_bytes: u64,
 }
+#[cfg(test)]
 fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
     a.checked_mul(b)
         .ok_or_else(|| invalid("property scope fee overflow"))
 }
+#[cfg(test)]
 fn levels(n: u64) -> u64 {
     u64::from(u64::BITS - n.max(1).leading_zeros())
 }
+#[cfg(test)]
 fn tree_comparisons(n: u64) -> Result<u64, ProjectCommandError> {
     // Rust BTree B=6，每层至多11次键比较；二进制位数是树高的保守界。
     mul(11, levels(n))
 }
+#[cfg(test)]
 fn set_native(n: u64) -> Result<u64, ProjectCommandError> {
     if n == 0 {
         return Ok(0);
@@ -114,6 +120,7 @@ fn set_native(n: u64) -> Result<u64, ProjectCommandError> {
         128,
     ])
 }
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default)]
 struct Counts {
     before_nodes: u64,
@@ -124,6 +131,7 @@ struct Counts {
     routes: u64,
     members: ScopeShape,
 }
+#[cfg(test)]
 fn upper(
     c: Counts,
     clone_native: u64,
@@ -208,11 +216,13 @@ pub(super) fn array(value: Option<&serde_json::Value>) -> &[serde_json::Value] {
         .and_then(serde_json::Value::as_array)
         .map_or(&[], Vec::as_slice)
 }
+#[cfg(test)]
 fn object_len(value: Option<&serde_json::Value>) -> u64 {
     value
         .and_then(serde_json::Value::as_object)
         .map_or(0, |m| m.len()) as u64
 }
+#[cfg(test)]
 fn sum_member_lengths(
     value: Option<&serde_json::Value>,
     name: &str,
@@ -226,6 +236,7 @@ fn sum_member_lengths(
             sum(&[n, array(field(v, name, index)).len() as u64])
         })
 }
+#[cfg(test)]
 fn image_counts(image: &serde_json::Value) -> Result<Counts, ProjectCommandError> {
     let data = image
         .get("data")
@@ -263,6 +274,7 @@ fn image_counts(image: &serde_json::Value) -> Result<Counts, ProjectCommandError
 /// Existing keys/text are counted as text, never as a native BTree capacity.
 /// Struct-sequence field names and omitted current defaults are explicit
 /// grammar allowances. This walk borrows the already prepaid wire Value.
+#[cfg(test)]
 fn canonical_image_upper(value: &serde_json::Value) -> Result<u64, ProjectCommandError> {
     #[derive(Default)]
     struct Syntax {
@@ -347,15 +359,18 @@ fn canonical_image_upper(value: &serde_json::Value) -> Result<u64, ProjectComman
     ])
 }
 /// fee-only 借用入口；不验证身份、不授予执行权限。
+#[cfg(test)]
 pub(super) fn graph_nodes(data: &serde_json::Value) -> &[serde_json::Value] {
     array(field(data, "nodes", 0))
 }
 pub(super) fn graph_connections(data: &serde_json::Value) -> &[serde_json::Value] {
     array(field(data, "connections", 1))
 }
+#[cfg(test)]
 pub(super) fn node_pins(node: &serde_json::Value) -> &[serde_json::Value] {
     array(field(node, "pins", 6))
 }
+#[cfg(test)]
 pub(super) fn node_property(node: &serde_json::Value) -> Option<&serde_json::Value> {
     field(node, "property", 4)
 }

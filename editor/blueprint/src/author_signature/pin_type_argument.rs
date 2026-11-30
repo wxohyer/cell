@@ -158,6 +158,7 @@ impl<'a> InlineFields<'a> {
         self.0[index].expect("validated inline field")
     }
 }
+#[cfg(test)]
 pub(super) fn parse(value: &SemanticValue) -> Result<PinType, ProjectCommandError> {
     parse_argument(SignatureArgument::Typed(value))
 }

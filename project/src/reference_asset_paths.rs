@@ -331,7 +331,6 @@ pub(crate) fn change_with_request(
 pub(super) struct AssetPathsStage {
     pub change: ProjectChangeSet,
     pub folders: refs::ObjectRef,
-    pub folders_value: Arc<refs::Folders>,
     pub catalog: refs::ObjectRef,
     pub catalog_value: Arc<ResourceCatalog>,
 
@@ -375,7 +374,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             )?;
             return Ok(AssetPathsStage {
                 folders: runtime.folders_ref.clone(),
-                folders_value: runtime.folders_value.clone(),
                 change,
                 catalog: runtime.catalog.clone(),
                 catalog_value: runtime.catalog_value.clone(),
@@ -475,7 +473,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         objects.ledger_entry(&stored, &wire, &effect);
         Ok(AssetPathsStage {
             folders: next_folders.clone(),
-            folders_value: next_folders_value.clone(),
             change: change
                 .with_reference_entry(refs::StoredEntry {
                     reference: stored,

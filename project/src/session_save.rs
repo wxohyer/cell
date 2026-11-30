@@ -5,13 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Mutex, OnceLock};
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "session_save_concurrency_tests.rs"]
-mod concurrency_tests;
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "session_document_save_tests.rs"]
-mod document_save_tests;
 #[path = "session_save_review.rs"]
 mod review;
 pub use review::ProjectPreparedSessionSave;

@@ -529,6 +529,7 @@ pub fn normalize_graph_node(node: &mut SemanticNode) {
 
 /// 同一作者定义的完整与局部投影共用此规则。此处只修正语义描述，
 /// 不决定存储算法或费用；函数参数、覆盖值与绑定等作者字段完整保留。
+#[cfg(test)]
 pub(crate) fn normalize_author_node_row(
     definition: &BlueprintDefinition,
     author: &NodeData,
@@ -1056,6 +1057,7 @@ pub fn behavior_operation_schema() -> ProjectDomainSchema {
 pub(crate) fn behavior_operation_schema_ref() -> &'static ProjectDomainSchema {
     crate::schema_environment::schema(crate::action_schema_source::ActionSchemaFlavor::Behavior)
 }
+#[cfg(test)]
 pub(crate) fn behavior_operation_schema_base_ref() -> &'static ProjectDomainSchema {
     crate::schema_environment::schema(crate::action_schema_source::ActionSchemaFlavor::BehaviorBase)
 }

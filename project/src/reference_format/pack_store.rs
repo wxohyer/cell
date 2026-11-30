@@ -19,6 +19,7 @@ const DIGEST_NIBBLES: usize = 64;
 const PAGE_MAGIC: &[u8; 4] = b"CPI1";
 const SEGMENT_ID_DOMAIN: &[u8] = b"cell.project.segment.v1\0";
 const PAGE_CACHE_LIMIT: usize = 64;
+#[cfg(any(test, not(target_arch = "wasm32")))]
 const REPACK_BODY_BYTES: u64 = 32 << 20;
 const KEEP_OPAQUE: u8 = 1;
 const KEEP_RESULT: u8 = 2;
@@ -484,6 +485,7 @@ pub async fn stage_packed_records_for_test<S: AsyncStorage>(
 impl PreparedPack {
     /// Rewrite the selected index from prevalidated live entries. Copy sparse
     /// segments within a fixed byte ceiling and preserve the other locations.
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub(super) async fn for_collection<S: AsyncStorage>(
         storage: &S,
         all: &Inventory,

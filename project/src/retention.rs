@@ -5,7 +5,6 @@ use db::BlobId;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) use crate::reference_format::retention::validate_reference_retention_source;
 pub use crate::reference_format::retention::{
     ReferenceRetentionInventory, ReferenceRetentionObject, ReferenceRetentionReason,
     ReferenceRetentionRole, reference_retention_inventory,

@@ -5689,6 +5689,7 @@ impl ProjectController {
         #[cfg(not(feature = "memory-authoring-test"))]
         P::Invalid
     }
+    #[cfg(test)]
     pub(crate) fn blueprint_presentation_context(&self) -> Option<BlueprintEditContext> {
         self.blueprint_presentation_state().context()
     }

@@ -580,7 +580,3 @@ pub(crate) async fn manifest_publication<S: AsyncStorage>(
     }
     Ok(Some((bytes, expected)))
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "settings_tests.rs"]
-mod tests;

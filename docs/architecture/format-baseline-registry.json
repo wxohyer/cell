@@ -1026,19 +1026,6 @@
       "constant_source": "input/src/config.rs"
     },
     {
-      "schema_id": "cell.explorer_view_state",
-      "schema_version": 1,
-      "owner": "eui_project/src/harness.rs",
-      "type": "StoredExplorerViewState",
-      "identity_field": "schema_id",
-      "identity_mode": "wire_field",
-      "version_field": "schema_version",
-      "codec_sources": [
-        "eui_project/src/harness.rs"
-      ],
-      "version_literal": 1
-    },
-    {
       "schema_id": "cell.render_job_snapshot",
       "schema_version": 1,
       "owner": "arena/raytrace/src/snapshot.rs",
@@ -2010,23 +1997,6 @@
       "decode_policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation."
     },
     {
-      "schema_id": "cell.project.history.sequence-wal-frame",
-      "schema_version": 1,
-      "owner": "project/src/history_sequence_wal.rs",
-      "type": "SequenceWalPayloadV1",
-      "version_field": "schema_version",
-      "identity_field": null,
-      "identity_mode": "fixed_role",
-      "wire_role": "sequence_wal_frame",
-      "version_constant": "SEQUENCE_WAL_SCHEMA_VERSION",
-      "constant_source": "project/src/history_sequence_wal.rs",
-      "codec_sources": [
-        "project/src/history_sequence_wal.rs"
-      ],
-      "status": "codec_only_unwired",
-      "decode_policy": "P3.2a byte-only CELLWAL1 prefix reader. Mandatory direct role/schema_version/project/profile; one-role sequence_wal_frame and sequence_refs_v1. Strict new/old decoder separation; original payload digest/20-byte framing/CRC, bounded lexical and object-only unique-key/reference discovery before typed Vec decoding. Private conditional prefix facts, structural fences only, independent WAL/cursor coordinates; no current authorization, closure, ledger, author installation, durable checkpoint, writer, migration or capability support."
-    },
-    {
       "schema_id": "cell.project.history.recovery_record_manifest",
       "schema_version": 1,
       "owner": "project/src/recovery_record_transport.rs",
@@ -2830,7 +2800,7 @@
     },
     {
       "schema_id": "cell-document-project",
-      "schema_version": 2,
+      "schema_version": 3,
       "owner": "db/src/project_layout.rs",
       "type": "ProjectBootstrap",
       "version_field": "version",
@@ -2846,7 +2816,7 @@
     },
     {
       "schema_id": "cell.document-project.head",
-      "schema_version": 2,
+      "schema_version": 3,
       "owner": "project/src/document_storage_control.rs",
       "type": "DocumentStorageHead",
       "version_field": "version",
@@ -3419,11 +3389,6 @@
       "policy": "fixed_role_decode_and_validate"
     },
     {
-      "owner": "eui_project/src/harness.rs",
-      "format": "cell.explorer_view_state",
-      "policy": "fixed_role_decode_and_validate"
-    },
-    {
       "owner": "arena/raytrace/src/snapshot.rs",
       "format": "cell.render_job_snapshot",
       "policy": "strict_budgeted_unique_keys_decode_and_validate; provenance_and_actual_prepared_input_profile_verified_before_replay; exact_renderer_shader_identity_old_profile_rejected; derived_artifact_only_no_project_authority"
@@ -3778,11 +3743,6 @@
       "owner": "project/src/history_payloads/auth.rs",
       "format": "cell.project.history.authorization_requirements",
       "policy": "P3.0b-1a codec-only/unwired. Explicit cross-file production declarations bind shared header/role and PayloadObjectV1 ROLE/header()/validate_local, not Rust type resolution/data-flow proof. Original-byte hash/length and bounded duplicate/depth/items/work preflight plus local validation; structural verifier is unresolved/cold only. No active writer, capability, history admission, authorization, live baseline deduction, full ledger, lineage, GC or WAL activation. Parent encode_payload/decode_preflighted contain the two actual free Serde calls. bounded::strict_object_preflight uses associated serde_json::Deserializer::from_slice; reviewed streaming preflight, not a free-function inventory entry."
-    },
-    {
-      "owner": "project/src/history_sequence_wal.rs",
-      "format": "cell.project.history.sequence-wal-frame",
-      "policy": "P3.2a pure exact frame decoder and borrowed-byte prefix scanner share one budgeted decode_complete path. Actual free Serde call is decode_complete/from_slice. shape::preflight uses the associated serde_json::Deserializer::from_slice stream with a duplicate-key/object-only/ref-count visitor; this is not an extra free function call. Shared history_payloads lexical bridge preserves its old scanner and limits. CRC/hash/lexical/preflight/typed passes reserve deterministic work before execution; no unchecked proof or author admission from typed DTOs."
     },
     {
       "owner": "project/src/recovery_record_transport.rs",
@@ -5646,26 +5606,6 @@
       "families": []
     },
     {
-      "owner": "eui_project/src/harness.rs",
-      "function": "restored_tree_state",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.explorer_view_state"
-      ]
-    },
-    {
-      "owner": "eui_project/src/harness.rs",
-      "function": "save_tree_state",
-      "serde_call": "serde_json::to_vec",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.explorer_view_state"
-      ]
-    },
-    {
       "owner": "frontend/asset_preview/src/thumbnail_cache.rs",
       "function": "load",
       "serde_call": "serde_json::from_slice",
@@ -5887,14 +5827,6 @@
         "cell.write_lease",
         "cell.write_lease_heartbeat"
       ]
-    },
-    {
-      "owner": "project/src/project_import.rs",
-      "function": "validate",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "nested_dto_or_third_party",
-      "families": []
     },
     {
       "owner": "project/src/publication.rs",
@@ -8134,13 +8066,6 @@
       ]
     },
     {
-      "owner": "project/src/history_sequence_wal.rs",
-      "function": "decode_complete",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "purpose": "Strict SequenceWalPayloadV1 only after frame extent/CRC/shared bounded lexical and unique-key/object-only/aggregate reference preflight. Exact API/scanner share this one typed decode; conditional facts, no author restoration or storage writes."
-    },
-    {
       "owner": "project/src/recovery_record_transport/codec.rs",
       "function": "json",
       "serde_call": "serde_json::to_writer",
@@ -9434,7 +9359,7 @@
       "function": "encode_metadata",
       "serde_call": "serde_json::to_vec",
       "count": 1,
-      "review": "Typed manifest/policies and asset metadata in distinct role- and owner-bound CDP2 metadata pages.",
+      "review": "Typed manifest/policies and asset metadata in distinct role- and owner-bound CDP3 metadata pages.",
       "families": [
         "cell-document-project"
       ]
@@ -9447,6 +9372,17 @@
       "review": "Decode metadata after validating bounded record ranges and project, role and optional asset binding.",
       "families": [
         "cell-document-project"
+      ]
+    },
+    {
+      "owner": "project/src/document_session_upgrade.rs",
+      "function": "parse_v2_roots",
+      "serde_call": "serde_json::from_slice",
+      "count": 2,
+      "review": "Read-only offline upgrade verifies bounded v2 bootstrap and HEAD envelopes before converting pages to v3.",
+      "families": [
+        "cell-document-project",
+        "cell.document-project.head"
       ]
     },
     {

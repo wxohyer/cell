@@ -92,7 +92,7 @@ def registry_version_policy(row):
                 or row.get('version_constant') != 'DOCUMENT_STORAGE_VERSION'
                 or row.get('constant_source') != 'db/src/document_storage.rs'):
             return False
-        expected_version = 2
+        expected_version = 3
     else:
         expected_version = 1
     if type(version) is not int or version != expected_version:

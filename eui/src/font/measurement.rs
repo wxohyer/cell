@@ -116,6 +116,7 @@ impl Drop for PaintProjectionOwner {
 }
 /// 测量期间遇到的具体字体来源错误；保留诊断以阻止暂时失败结果被永久复用。
 #[derive(Clone, Debug)]
+#[allow(dead_code)] // 保留完整来源错误诊断供调试输出与测试检查
 pub(crate) struct MeasuredSourceDiagnostic {
     pub font: FontId,
     pub source: uuid::Uuid,
@@ -162,6 +163,7 @@ impl MeasuredText {
     }
     /// 可访问向量载荷容量，按坐标引用重复计数；
     /// 与原字段一样，不含新增共享坐标拥有者块。
+    #[cfg(test)]
     pub fn heap_bytes(&self) -> usize {
         self.checked_heap_bytes(false).unwrap_or(usize::MAX)
     }

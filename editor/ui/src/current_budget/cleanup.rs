@@ -40,7 +40,7 @@ pub(super) fn prepare(
     }
     let mut slot = zero();
     let mut curves = curves::Changes::default();
-    let mut consumer = |id: UiNodeId| {
+    let consumer = |id: UiNodeId| {
         if let Some(a) = a {
             let q = a.retire_targets_quote([id.into_raw()])?;
             slot.peak = add_upper(

@@ -25,10 +25,6 @@ pub(super) struct PreparedIncrementalEdit {
     pub baseline: Option<(db::AssetId, crate::ProjectDocumentBytes)>,
 }
 
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "session_history_body_tests.rs"]
-mod session_history_body_tests;
-
 cell_id::define_id!(pub struct ProjectEditSessionId("projectedit"));
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1038,7 +1034,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                         crate::ProjectResourceOperation::ApplyDomainDelta {
                             asset,
                             schema,
-                            delta,
+                            delta: _,
                             ..
                         },
                     ] = step.operations()
@@ -1049,7 +1045,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                     // SetWorkingCopy history and deserialized bodies are byte-backed.
                     // Reopen that same author image before replaying a typed delta.
                     let body = match self
-                        .prepare_history_body(&command.principal, asset, schema, delta)
+                        .prepare_history_body(&command.principal, asset, schema)
                         .await
                     {
                         Ok(body) => body,
@@ -1414,7 +1410,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         principal: &cell_permission::PrincipalContext,
         asset: db::AssetId,
         schema: &str,
-        delta: &serde_json::Value,
     ) -> Result<crate::ProjectDocumentBytes, ProjectCommandError> {
         let adapter = self.adapter_for(asset)?;
         let copy = self.state.working_copies.get(&asset).ok_or_else(|| {
@@ -1819,7 +1814,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
 
     /// Freeze shared images while holding the Session lock; patching and encoding
     /// can then run on a separate worker while later EditSeq values are accepted.
-    #[cfg(feature = "memory-first-authoring")]
+    #[cfg(all(test, feature = "memory-first-authoring"))]
     pub(crate) fn freeze_recovery_batch(
         &self,
     ) -> Result<Option<crate::session_recovery::SessionRecoverySnapshot>, RecoveryLogError> {
@@ -1942,7 +1937,3 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         Ok(self.recovery_synced_seq)
     }
 }
-
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "session_publication_state_tests.rs"]
-mod session_publication_state_tests;

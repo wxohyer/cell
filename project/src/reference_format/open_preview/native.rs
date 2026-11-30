@@ -2,8 +2,8 @@ use super::super::*;
 use super::ProjectSavedOpenPreview;
 use crate::{ProjectStoreError, ProjectStoreErrorCode};
 use cell_storage::{
-    AsyncStorage, DesktopFsStorage, DesktopProjectMountIdentity, OperationContext, Storage,
-    StorageScheme, VirtualPath,
+    DesktopFsStorage, DesktopProjectMountIdentity, OperationContext, Storage, StorageScheme,
+    VirtualPath,
 };
 use db::{BlobId, ProjectId};
 use std::path::{Path, PathBuf};

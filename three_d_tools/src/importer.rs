@@ -452,9 +452,21 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
             &mut outcomes,
         )?;
     }
-    let mut files = inventory.retain(&table, sink, &mut meter, control).await?;
+    let mut files = inventory
+        .retain(
+            &table,
+            options.retain_source_bytes,
+            sink,
+            &mut meter,
+            control,
+        )
+        .await?;
     let sidecar_bytes = serde_json::to_vec(&table.sidecar)?;
-    let sidecar_chunks = source::retain_bytes(&sidecar_bytes, sink, &mut meter, control).await?;
+    let sidecar_chunks = if options.retain_source_bytes {
+        source::retain_bytes(&sidecar_bytes, sink, &mut meter, control).await?
+    } else {
+        Vec::new()
+    };
     files.push(SourceFile {
         source: table.source("generated/sidecar")?,
         path: "@generated/sidecar.json".into(),
@@ -521,8 +533,9 @@ async fn import_gltf<R: SourceResolver, S: BlobSink, G: IdGenerator>(
         })?;
     let _ = descriptor_bytes;
     let retained_source_bytes = files.iter().try_fold(0u64, |total, file| {
-        total
-            .checked_add(file.len)
+        file.chunks
+            .iter()
+            .try_fold(total, |acc, chunk| acc.checked_add(chunk.len))
             .ok_or(ImportError::Budget("retained source bytes"))
     })?;
     meter.stats.input_objects = table.sidecar.entries.len() as u64;

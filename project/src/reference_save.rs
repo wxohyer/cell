@@ -4,7 +4,6 @@
 use super::*;
 use crate::reference_format as refs;
 use db::AssetId;
-use serde::Serialize;
 use std::sync::Mutex;
 
 pub(crate) enum ReferenceSavePrepareStep<G> {
@@ -364,10 +363,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             reference.selected_resource_catalog_value.as_ref(),
             physical,
         )?;
-        let history_name = match policy {
-            crate::ProjectSessionSaveHistory::Checkpoint => "checkpoint",
-            crate::ProjectSessionSaveHistory::Preserve => "preserve",
-        };
         let mut budget = refs::Budget::hot();
         let digest = refs::save_binding(request, expected, policy.into(), &mut budget)?;
         let selected_ids: Vec<_> = reference
@@ -743,7 +738,6 @@ struct RuntimeCapture {
     saved: refs::Index,
     images: refs::Index,
     results: refs::Index,
-    result_ledger: refs::QuotaSet,
     result_fact_ledger: refs::QuotaSet,
     history_ledger: refs::HistoryLedger,
     history_baseline: BTreeMap<AssetId, refs::ObjectRef>,
@@ -754,14 +748,12 @@ struct RuntimeCapture {
     catalog_value: Arc<db::ResourceCatalog>,
     settings: refs::ObjectRef,
     selected_settings: refs::ObjectRef,
-    selected_settings_value: Arc<db::ProjectSettings>,
     archive: refs::ObjectRef,
     selected_archive: refs::ObjectRef,
     archive_value: Arc<refs::ResourceArchive>,
     selected_archive_value: Arc<refs::ResourceArchive>,
     folders_value: Arc<refs::Folders>,
     selected_folders_value: Arc<refs::Folders>,
-    selected_resource_catalog: refs::ObjectRef,
     selected_resource_catalog_ref: refs::ObjectRef,
     selected_resource_catalog_value: Arc<db::ResourceCatalog>,
     folders: Option<refs::ObjectRef>,
@@ -774,8 +766,6 @@ struct RuntimeCapture {
     projection_source: Option<refs::ProjectionSource>,
     pending: refs::PendingReservations,
     control: refs::ControlReservation,
-    projection: refs::HistoryProjection,
-    expired: u64,
 }
 impl RuntimeCapture {
     fn from_runtime(value: &refs::Runtime) -> Result<Self, ProjectCommandError> {
@@ -790,7 +780,6 @@ impl RuntimeCapture {
             saved: value.saved.clone(),
             images: value.images.clone(),
             results: value.results.clone(),
-            result_ledger: value.result_ledger.clone(),
             result_fact_ledger: value.result_fact_ledger.clone(),
             history_ledger: value.history_ledger.clone(),
             history_baseline: value.history_baseline.clone(),
@@ -801,14 +790,12 @@ impl RuntimeCapture {
             catalog_value: value.catalog_value.clone(),
             settings: value.settings.clone(),
             selected_settings: value.selected_settings.clone(),
-            selected_settings_value: value.selected_settings_value.clone(),
             archive: value.archive.clone(),
             selected_archive: value.selected_archive.clone(),
             archive_value: value.archive_value.clone(),
             selected_archive_value: value.selected_archive_value.clone(),
             folders_value: value.folders_value.clone(),
             selected_folders_value: value.selected_folders_value.clone(),
-            selected_resource_catalog: value.selected_resource_catalog.clone(),
             selected_resource_catalog_ref: value.selected_resource_catalog.clone(),
             selected_resource_catalog_value: value.selected_resource_catalog_value.clone(),
             folders: value.folders.clone(),
@@ -821,8 +808,6 @@ impl RuntimeCapture {
             projection_source: value.projection_source(),
             pending: value.pending_reservations.clone(),
             control: value.control_reservation.clone(),
-            projection: value.source_history.clone(),
-            expired: value.expired_result_snapshots_through,
         })
     }
 }
@@ -1000,7 +985,6 @@ struct SaveCandidate {
     folders_value: Arc<refs::Folders>,
     selected_folders_value: Arc<refs::Folders>,
     selected_resource_catalog: refs::ObjectRef,
-    selected_resource_catalog_ref: refs::ObjectRef,
     selected_resource_catalog_value: Arc<db::ResourceCatalog>,
     folders: Option<refs::ObjectRef>,
     selected_folders: Option<refs::ObjectRef>,
@@ -2696,7 +2680,6 @@ impl ReferenceSaveFlight {
             folders_value,
             selected_folders_value,
             selected_resource_catalog,
-            selected_resource_catalog_ref,
             selected_resource_catalog_value,
             folders,
             selected_folders,
@@ -2939,7 +2922,7 @@ impl FrozenReferenceSave {
                     .is_some_and(|f| Arc::ptr_eq(f, &self.flight)),
                 "original Save lane changed",
             )?;
-            let mut data = self
+            let data = self
                 .flight
                 .data
                 .lock()
@@ -3579,7 +3562,6 @@ impl ReferenceSaveFlight {
             saved: event.saved.clone(),
             images: event.images.clone(),
             results: event.results.clone(),
-            result_ledger: event.result_ledger.clone(),
             result_fact_ledger: event.result_fact_ledger.clone(),
             history_ledger: event.history_ledger.clone(),
             history_baseline: runtime.history_baseline.clone(),
@@ -3590,14 +3572,12 @@ impl ReferenceSaveFlight {
             catalog_value: event.catalog_value.clone(),
             settings: event.facts.settings.clone(),
             selected_settings: event.facts.selected_settings.clone(),
-            selected_settings_value: event.selected_settings_value.clone(),
             archive: event.facts.archive.clone(),
             selected_archive: event.facts.selected_archive.clone(),
             archive_value: event.archive_value.clone(),
             selected_archive_value: event.selected_archive_value.clone(),
             folders_value: event.folders_value.clone(),
             selected_folders_value: event.selected_folders_value.clone(),
-            selected_resource_catalog: event.facts.selected_resource_catalog.clone(),
             selected_resource_catalog_ref: event.facts.selected_resource_catalog.clone(),
             selected_resource_catalog_value: event.selected_resource_catalog_value.clone(),
             folders: event.facts.folders.clone(),
@@ -3610,8 +3590,6 @@ impl ReferenceSaveFlight {
             projection_source,
             pending,
             control: runtime.control_reservation.clone(),
-            projection: runtime.source_history.clone(),
-            expired: runtime.expired_result_snapshots_through,
         };
         let next = LiveSnapshot {
             runtime: metadata,

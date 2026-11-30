@@ -16,13 +16,11 @@ use std::{fmt, mem::size_of};
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum RowRawRoot {
     Program,
-    Library,
     Definition,
 }
 #[derive(Clone, Copy)]
 enum Place {
     Program,
-    Library,
     Attachment,
     Source,
     Definition,
@@ -36,7 +34,7 @@ impl Place {
     fn field(self, field: &str) -> Self {
         match (self, field) {
             (Self::Program, "attachment") => Self::Attachment,
-            (Self::Library | Self::Source, "definition") => Self::Definition,
+            (Self::Source, "definition") => Self::Definition,
             (Self::Attachment, "source") => Self::Source,
             (Self::Definition, "graphs") => Self::Graphs,
             (Self::Graph, "data") => Self::GraphData,
@@ -46,13 +44,7 @@ impl Place {
     }
     fn position(self, index: usize) -> Self {
         match (self, index) {
-            (Self::Program | Self::Library, 2) => {
-                if matches!(self, Self::Program) {
-                    Self::Attachment
-                } else {
-                    Self::Definition
-                }
-            }
+            (Self::Program, 2) => Self::Attachment,
             (Self::Attachment | Self::Source, 1) => {
                 if matches!(self, Self::Attachment) {
                     Self::Source
@@ -728,7 +720,6 @@ pub(crate) fn scan_node_row_shapes<E>(
     let mut decoder = serde_json::Deserializer::from_slice(bytes);
     let place = match root {
         RowRawRoot::Program => Place::Program,
-        RowRawRoot::Library => Place::Library,
         RowRawRoot::Definition => Place::Definition,
     };
     let result = OuterSeed {

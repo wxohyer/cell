@@ -4,6 +4,7 @@
 //! No library declaration or author value is retained in this projection.
 use super::json_owning::JsonOwning;
 use super::*;
+#[cfg(test)]
 use blueprint::{CatalogPreparationCost, HostOperationSpec, TypeSource, ValueType};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -41,9 +42,6 @@ impl TypeResolutionMetrics {
             work: mul(mul(2, conversions)?, self.work)?,
             ..self
         })
-    }
-    pub(super) fn retained(self) -> u64 {
-        size_of::<Self>() as u64
     }
     /// Raw predecode conservatively measured every library once, before owning
     /// source matching was possible. Account every actual Host source use now;
@@ -99,50 +97,12 @@ pub(super) fn identity_scan(
         ..Default::default()
     })
 }
-/// Full publication/package comparison is a lookup key, never authorization.
-/// The type digest still has to be computed and checked by the normal compiler.
-pub(super) fn complete_source_matches(
-    source: &blueprint::LibraryTypeSource,
-    import: &blueprint_definition::LibraryImport,
-) -> bool {
-    if source.identity().id != import.library.id
-        || source.identity().namespace != import.library.namespace
-        || source.identity().version != import.library.version
-        || source.package_source() != import.package_source
-    {
-        return false;
-    }
-    // Empty callable lists contain no publication candidate; they cannot invent
-    // a type source by matching a library name alone.
-    import.callables.iter().any(
-        |callable| match (source.publication(), &callable.implementation) {
-            (
-                blueprint::LibraryTypePublication::Builtin { release, targets },
-                blueprint_definition::function_library::ImplementationRef::Builtin {
-                    implementation_release,
-                    targets: actual,
-                },
-            ) => {
-                release == implementation_release
-                    && targets.len() == actual.len()
-                    && targets.iter().all(|target| actual.contains(target))
-            }
-            (
-                blueprint::LibraryTypePublication::Wasm { package_digest },
-                blueprint_definition::function_library::ImplementationRef::Wasm {
-                    package_digest: actual,
-                    ..
-                },
-            ) => package_digest == actual,
-            _ => false,
-        },
-    )
-}
 /// `prepaid_shape_work` comes from the already bounded raw/schema source
 /// inspector or an existing native source projection, never a payload claim.
 /// Reserve it and scalar scratch before running the owning-shape serializer.
 /// The caller binds the returned numbers to those same immutable records and
 /// the full catalog identity; public title/enabled/move do not change them.
+#[cfg(test)]
 pub(super) fn build(
     definition: &BlueprintDefinition,
     specs: &[HostOperationSpec],

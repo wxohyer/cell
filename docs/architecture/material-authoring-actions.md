@@ -298,9 +298,8 @@ Inspector/Draft/作者预览 → GUI与无窗口等价及feature-off。高级扩
 | --- | --- |
 | [three_d/tests/asset_contract.rs](../../three_d/tests/asset_contract.rs) | material_usage_and_model_ranges_are_explicit、严格未知字段/基线、纹理mip/Blob校验 |
 | [three_d_tools/tests/material_import.rs](../../three_d_tools/tests/material_import.rs) | PBR五角色/f64精度/UV/sampler、Unlit、optional损失/required拒绝、精度和像素预算 |
-| [editor/scene/tests/resource_import.rs](../../editor/scene/tests/resource_import.rs) | 资源图Undo/Redo/重开、材质文件导入、精确Texture pin和package重绑、只读授权发现 |
-| [editor/scene/tests/material_binding_editing.rs](../../editor/scene/tests/material_binding_editing.rs) | 绑定完整目标、非法请求/伪造引用、三态/noop、Undo/Redo/save/read-only reopen |
-| [editor/scene/tests/asset_resource_snapshot.rs](../../editor/scene/tests/asset_resource_snapshot.rs) | 精确资源版本/授权、纹理需求合并、warm cache权限、只读预览重开不改history |
+| [editor/scene/tests/document_pages.rs](../../editor/scene/tests/document_pages.rs) | 文档工程分页保存重开、跨资源引用校验与局部块损坏隔离 |
+| [editor/scene/tests/asset_resource_snapshot.rs](../../editor/scene/tests/asset_resource_snapshot.rs) | 精确资源版本/授权、纹理需求合并、warm cache权限与缓存复用边界 |
 | [app/cell_editor/src/ui/scene_material_tests.rs](../../app/cell_editor/src/ui/scene_material_tests.rs) | 绑定Inspector旧目标拒绝、真实pointer/keyboard一次发布；可参考其身份/回执模式 |
 | [app/cell_editor/src/ui/material_preview_tests.rs](../../app/cell_editor/src/ui/material_preview_tests.rs) | 当前Material中央页的形状/模型选择仅改视图 |
 | [frontend/asset_preview/src/material_preview/tests.rs](../../frontend/asset_preview/src/material_preview/tests.rs) | 已有材质预览几何、UV、自定义模型、GPU目标复用与错误清图 |

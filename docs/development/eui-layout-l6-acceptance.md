@@ -55,7 +55,7 @@
 | Button/Label/TextInput 实际外框 | 三类叶子 Slot 回归及 Desktop/Web 实际背景、文字、命中与输入检查 |
 | 连续拖动及取消 | [作者视图](../../frontend/ui/src/author_view.rs)两次 Move 保持运行时身份；释放单次提交，失效、Escape、只读取消 |
 | 多选、复制、重排、重设父级、单位和锚点 | [正式控制器](../../app/cell_editor/src/project_controller.rs)真实 Session 与 [作者视图](../../frontend/ui/src/author_view.rs)回归；Desktop 复制到第二格、下移及 Undo；Web 重设父级实际观察 |
-| 多子旧 Canvas | [项目会话回归](../../editor/ui/tests/layout_project_session.rs)三个子项、保存/草稿双镜像迁移、正式构建/排列/绘制/逐项命中、保存重开及稳定包装身份 |
+| 多子旧 Canvas | `editor/ui/tests/layout_project_session.rs`（历史基线 `cce021c8`，当前已删除）与[分页会话回归](../../editor/ui/src/paged_author/project.rs)三个子项、正式构建/排列/绘制/逐项命中、保存重开及稳定包装身份 |
 | 样式与来源身份 | `editor/ui/src/layout_migration.rs`（历史提交 `501b7a09`，当前已删除）、[来源 key](../../eui/src/declarative/builder/source_keys_tests.rs)、作者预览回归保持作者名称与来源身份边界 |
 | 构建与提交一致校验 | [布局 Adapter](../../editor/ui/src/layout_adapter.rs)及纯布局验证拒绝旁路属性、无基准百分比、重复区域和非法批量 |
 | 持久化失败与旧修订 | 作者真实 Session 回归覆盖无效请求、旧修订与只读原子拒绝；落盘故障恢复由 [Project 发布](../../project/src/publication.rs)与`project/src/domain_migration.rs`（历史提交 `501b7a09`，当前已删除）共享事务回归承担 |

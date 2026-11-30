@@ -77,11 +77,13 @@ pub(super) struct Output {
     pub image: Arc<TraceImage>,
     pub report: DenoiseReport,
 }
+#[cfg(any(test, feature = "pathtrace-denoise-oidn"))]
 #[derive(Clone)]
 struct Identity {
     path: PathBuf,
     hash: String,
 }
+#[cfg(any(test, feature = "pathtrace-denoise-oidn"))]
 #[derive(Clone, Copy, Default)]
 struct Statistics {
     auxiliary_passes: u8,
@@ -89,6 +91,7 @@ struct Statistics {
     beauty_seconds: f64,
 }
 /// Construct E inside its owner thread; E deliberately has no Send bound.
+#[cfg(any(test, feature = "pathtrace-denoise-oidn"))]
 trait Engine: 'static {
     fn identity(&self) -> Identity;
     fn retained(&self) -> Result<u64, String>;
@@ -177,10 +180,12 @@ impl Engine for RealEngine {
     }
 }
 
+#[cfg_attr(not(any(test, feature = "pathtrace-denoise-oidn")), allow(dead_code))]
 enum Command {
     Prepare { image: Arc<TraceImage>, tag: RawTag },
     Run(Forecast),
 }
+#[cfg_attr(not(any(test, feature = "pathtrace-denoise-oidn")), allow(dead_code))]
 enum Event {
     Ready(u64),
     Forecast(Forecast),
@@ -222,6 +227,7 @@ pub(super) fn image_arc_bytes(image: &TraceImage, clone: bool) -> Result<u64, St
             .ok_or("OIDN Arc header underflow")?,
     ])
 }
+#[cfg(any(test, feature = "pathtrace-denoise-oidn"))]
 fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::Acquire) {
         Err("OIDN cancelled".into())
@@ -229,6 +235,7 @@ fn check_cancel(cancel: &AtomicBool) -> Result<(), String> {
         Ok(())
     }
 }
+#[cfg(any(test, feature = "pathtrace-denoise-oidn"))]
 fn validate_derived(raw: &TraceImage, output: &TraceImage) -> Result<(), String> {
     if (
         raw.width,
@@ -263,6 +270,7 @@ fn validate_derived(raw: &TraceImage, output: &TraceImage) -> Result<(), String>
     }
     Ok(())
 }
+#[cfg(any(test, feature = "pathtrace-denoise-oidn"))]
 fn execute<E: Engine>(
     mut engine: E,
     mode: RecipeDenoise,
@@ -393,6 +401,7 @@ impl DenoiseWork {
             Err("OIDN requires the pathtrace-denoise-oidn feature".into())
         }
     }
+    #[cfg(any(test, feature = "pathtrace-denoise-oidn"))]
     fn spawn<E: Engine, F>(
         mode: RecipeDenoise,
         admitted_peak_bytes: u64,

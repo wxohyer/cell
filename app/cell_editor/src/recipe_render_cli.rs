@@ -186,6 +186,8 @@ fn project_read_adapter_layout_bytes() -> Result<u64, String> {
 /// Known-only admission: Provider private/catalog/descriptor and public payload
 /// escape remain incomplete. V06a2.1 adds selected raw reads, not full qualification.
 pub(super) struct ManagedCliAdmission {
+    // RAII admission owner kept alive while entry and cache scopes exist.
+    #[allow(dead_code)]
     pub(super) domain: ManagedSourceAdmission,
     pub(super) entry: ManagedSourceReceipt,
     pub(super) cache: Arc<scene_editor::resource_cache::ResourceCache>,
@@ -359,6 +361,7 @@ fn finish_encoded_report(
     checkpoint(cancel, deadline)?;
     Ok(bytes)
 }
+#[cfg(test)]
 fn inspection_budget(
     source: &crate::render_recipe_input::FrozenRecipeInput,
     settled_cache_upper: u64,

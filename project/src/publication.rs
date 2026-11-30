@@ -183,23 +183,6 @@ impl<S: AsyncStorage> ProjectPublisher<S> {
         Ok(self.head_with_image().await?.map(|(head, _)| head))
     }
 
-    /// Finish an already validated immutable-object metadata read without
-    /// reloading its catalog/session. Preserve the journal settlement gate and
-    /// compare the actual Head storage image, including valid pretty encoding.
-    pub(crate) async fn assert_head_storage_image(
-        &self,
-        expected: BlobId,
-    ) -> Result<(), ProjectCommitError> {
-        self.ensure_settled(None).await?;
-        let Some((_, bytes)) = self.head_with_image().await? else {
-            return Err(conflict("managed Head disappeared during metadata read"));
-        };
-        if BlobId::for_bytes(&bytes) != expected {
-            return Err(conflict("managed Head changed during metadata read"));
-        }
-        Ok(())
-    }
-
     async fn head_with_image(&self) -> Result<Option<(ProjectHead, Vec<u8>)>, ProjectCommitError> {
         let head_path = path(PROJECT_HEAD_PATH)?;
         let bytes = if let Some(admission) = &self.head_read_admission {

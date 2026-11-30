@@ -3,8 +3,7 @@
 //! bindings and Slot values are protected by the allowed record families below.
 use super::*;
 use crate::{
-    BlueprintDefinitionRecordKey as K, BlueprintPinId, GraphId, HostOperation, NodeId,
-    NodeProperty, NodeTemplate,
+    BlueprintDefinitionRecordKey as K, BlueprintPinId, GraphId, NodeId, NodeProperty, NodeTemplate,
 };
 use cell_project::ProjectDomainTypedActionUpperBound as U;
 use cell_semantics::{SemanticActionRequest, SemanticRef, SemanticValue as V};

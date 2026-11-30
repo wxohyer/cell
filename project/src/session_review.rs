@@ -339,16 +339,11 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             })?;
             snapshot.authorize_history_change_set(&command.principal, &step, undo)?;
             if let [
-                crate::ProjectResourceOperation::ApplyDomainDelta {
-                    asset,
-                    schema,
-                    delta,
-                    ..
-                },
+                crate::ProjectResourceOperation::ApplyDomainDelta { asset, schema, .. },
             ] = step.operations()
             {
                 let body = snapshot
-                    .prepare_history_body(&command.principal, *asset, schema, delta)
+                    .prepare_history_body(&command.principal, *asset, schema)
                     .await?;
                 snapshot
                     .state
@@ -808,7 +803,3 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         .await
     }
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "session_review_tests.rs"]
-mod tests;

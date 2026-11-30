@@ -349,17 +349,22 @@ async fn load_project_at(
         NamespacedIdGenerator::new(manifest.project_id.into_raw())
             .derive::<PrincipalId>("desktop-local-owner"),
     );
-    let mut core =
-        ProjectResourceSession::open_with_system_ids(storage, ProjectAccessMode::ReadOnly)
-            .await
-            .map_err(|e| format!("original Project Core open error: {e}"))?;
+    let core = ProjectResourceSession::open_with_domains(
+        storage,
+        ProjectAccessMode::ReadOnly,
+        cell_id::SystemIdGenerator,
+        Default::default(),
+        vec![
+            Arc::new(scene_editor::ThreeDResourceAdapter::new()),
+            Arc::new(scene_editor::RenderRecipeProjectAdapter::new()),
+        ],
+        None,
+    )
+    .await
+    .map_err(|e| format!("original Project Core open error: {e}"))?;
     if core.revision().value() != revision {
         return Err("fixture Head differs from original saved revision".into());
     }
-    core.register_domain_adapter(Arc::new(scene_editor::ThreeDResourceAdapter::new()))
-        .map_err(|e| e.to_string())?;
-    core.register_domain_adapter(Arc::new(scene_editor::RenderRecipeProjectAdapter::new()))
-        .map_err(|e| e.to_string())?;
     Ok((
         Rc::new(ProjectReader {
             core,

@@ -17,7 +17,7 @@ use blueprint_definition::{
     BindingId, BlueprintPinId, DefinitionId, EventId, ExportId, GraphId, ImportId, LocalVariableId,
     NodePropertyRef, VariableId,
 };
-use cell_id::{CellId, TypedCellId};
+use cell_id::CellId;
 use cell_semantics::{
     SemanticActionDescriptor, SemanticName, SemanticNode, SemanticOrigin, SemanticPath,
     SemanticProperty, SemanticRef, SemanticRelation, SemanticState, SemanticValue,
@@ -118,7 +118,6 @@ pub(crate) struct NodeRowMetrics {
     pub compact_bytes: u64,
     pub body_native_bytes: u64,
     pub body_compact_bytes: u64,
-    pub geometry_compact_bytes: u64,
     pub label_compact_bytes: u64,
     pub title_value_compact_bytes: u64,
     pub enabled_value_compact_bytes: u64,
@@ -343,9 +342,6 @@ impl RefSource {
     }
     pub(crate) fn path(self) -> RefPath {
         RefPath(self.target)
-    }
-    pub(crate) fn path_len(self) -> Result<u64, &'static str> {
-        path_len(self.target)
     }
     pub(crate) fn kind(self) -> &'static str {
         match self.target {
@@ -1683,6 +1679,7 @@ fn pay_eligibility<
 }
 /// Measures the exact row definition, including real author-source enrichment.
 /// No owning node/reference/schema or property JSON exists during this step.
+#[cfg(test)]
 pub(crate) fn measure_node_row<'s, 'a, E>(
     source: &'s NodeRowSource<'a>,
     layout: &impl SchemaContainerLayout,
@@ -1945,9 +1942,6 @@ fn measure_node_row_inner<'s, 'a, E>(
             body_props_compact,
         )
         .map_err(RowBuildError::Source)?,
-        geometry_compact_bytes: props_compact
-            .checked_sub(body_props_compact)
-            .ok_or(RowBuildError::Source("row geometry width underflow"))?,
         label_compact_bytes: label.compact,
         title_value_compact_bytes: props.title_value,
         enabled_value_compact_bytes: props.enabled_value,
@@ -2872,6 +2866,7 @@ pub(crate) fn prepare_row_schema<'a, E>(
 /// Numeric constructor bound produced from the SAME property visitor as emit.
 /// Large text is read by length only; opaque author JSON is bounded by the
 /// already measured exact record, with no author serializer or owned row.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RowSchemaUpper {
     pub measure_work_units: u64,
@@ -2883,6 +2878,7 @@ pub(crate) struct RowSchemaUpper {
     pub materialize_work_units: u64,
     pub materialize_staged_bytes: u64,
 }
+#[cfg(test)]
 impl RowSchemaUpper {
     pub(crate) fn measure<E>(
         source: &NodeRowSource<'_>,

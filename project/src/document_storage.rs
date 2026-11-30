@@ -32,6 +32,9 @@ mod tests;
 type Result<T> = std::result::Result<T, ProjectCommandError>;
 
 pub(crate) const DOCUMENT_PAGE_MAX_BYTES: u32 = 64 << 10;
+pub(crate) const MAX_STORED_RECORD_BYTES: u32 =
+    DOCUMENT_PAGE_MAX_BYTES + segment::MAX_FRAME_OVERHEAD;
+const MAX_COALESCED_SPAN_BYTES: u64 = 4 << 20;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DocumentDirectorySource {
@@ -246,8 +249,9 @@ impl<'a, S: AsyncStorage + ?Sized> DocumentStorageReader<'a, S> {
         max_length: u32,
         budget: &mut DocumentStorageReadBudget,
     ) -> Result<Vec<u8>> {
+        let physical_limit = max_length.saturating_add(segment::MAX_FRAME_OVERHEAD);
         record
-            .validate(max_length)
+            .validate(physical_limit)
             .map_err(|error| damaged(error.to_string()))?;
         let path = segment_path(record.segment).map_err(storage_read_error)?;
         let length = u64::from(record.length);
@@ -258,10 +262,97 @@ impl<'a, S: AsyncStorage + ?Sized> DocumentStorageReader<'a, S> {
             .await
             .map_err(storage_read_error)?;
         self.context.check(0).map_err(storage_read_error)?;
-        if bytes.len() as u64 != length || BlobId::for_bytes(&bytes) != record.digest {
-            return Err(damaged("document storage range length or digest mismatch"));
+        if bytes.len() as u64 != length {
+            return Err(damaged("document storage range length mismatch"));
         }
-        Ok(bytes)
+        let logical = segment::decode_frame(&bytes, max_length)?;
+        if BlobId::for_bytes(&logical) != record.digest {
+            return Err(damaged("document storage range digest mismatch"));
+        }
+        Ok(logical)
+    }
+
+    /// Reads multiple immutable spans, coalescing contiguous or overlapping ranges
+    /// within the same segment (zero gap, so zero unattributed neighbor bytes are read).
+    pub(crate) async fn read_records(
+        &self,
+        records: &[DocumentStorageRecordRef],
+        max_length: u32,
+        budget: &mut DocumentStorageReadBudget,
+    ) -> Result<Vec<Vec<u8>>> {
+        if records.is_empty() {
+            return Ok(Vec::new());
+        }
+        if records.len() == 1 {
+            return Ok(vec![
+                self.read_record(records[0], max_length, budget).await?,
+            ]);
+        }
+        let physical_limit = max_length.saturating_add(segment::MAX_FRAME_OVERHEAD);
+        for record in records {
+            record
+                .validate(physical_limit)
+                .map_err(|error| damaged(error.to_string()))?;
+        }
+        let mut by_segment: std::collections::BTreeMap<
+            BlobId,
+            Vec<(usize, DocumentStorageRecordRef)>,
+        > = std::collections::BTreeMap::new();
+        for (index, &record) in records.iter().enumerate() {
+            by_segment
+                .entry(record.segment)
+                .or_default()
+                .push((index, record));
+        }
+        let mut results: Vec<Option<Vec<u8>>> = (0..records.len()).map(|_| None).collect();
+        for (segment_id, mut items) in by_segment {
+            items.sort_unstable_by_key(|(_, rec)| (rec.offset, rec.length));
+            let path = segment_path(segment_id).map_err(storage_read_error)?;
+            let mut cursor = 0;
+            while cursor < items.len() {
+                let span_start = items[cursor].1.offset;
+                let mut span_end = span_start + u64::from(items[cursor].1.length);
+                let mut group_end = cursor + 1;
+                while group_end < items.len() {
+                    let next = items[group_end].1;
+                    let next_end = next.offset + u64::from(next.length);
+                    if next.offset <= span_end
+                        && next_end.max(span_end) - span_start <= MAX_COALESCED_SPAN_BYTES
+                    {
+                        span_end = span_end.max(next_end);
+                        group_end += 1;
+                    } else {
+                        break;
+                    }
+                }
+                let span_len = span_end - span_start;
+                budget.reserve(span_len, self.context)?;
+                let buffer = self
+                    .storage
+                    .read_range_async(&path, ByteRange::new(span_start, span_len), self.context)
+                    .await
+                    .map_err(storage_read_error)?;
+                self.context.check(0).map_err(storage_read_error)?;
+                if buffer.len() as u64 != span_len {
+                    return Err(damaged("document storage coalesced range length mismatch"));
+                }
+                for &(original_index, rec) in &items[cursor..group_end] {
+                    let rel_start = (rec.offset - span_start) as usize;
+                    let rel_end = rel_start + rec.length as usize;
+                    let slice = &buffer[rel_start..rel_end];
+                    let logical = segment::decode_frame(slice, max_length)?;
+                    if BlobId::for_bytes(&logical) != rec.digest {
+                        return Err(damaged("document storage range digest mismatch"));
+                    }
+                    results[original_index] = Some(logical);
+                }
+                cursor = group_end;
+            }
+        }
+        Ok(results
+            .into_iter()
+            .map(|item| item.expect("every requested record decoded"))
+            .collect())
     }
 }
 

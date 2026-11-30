@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 
 use cell_id::CellId;
+#[cfg(test)]
+use cell_semantics::SemanticRelation;
 use cell_semantics::{
-    ActionRisk, ActionStatus, SemanticActionDescriptor, SemanticActionRequest,
-    SemanticActionResult, SemanticDiagnostic, SemanticDiff, SemanticName, SemanticNode,
-    SemanticOrigin, SemanticParameter, SemanticProperty, SemanticProvider, SemanticProviderError,
-    SemanticQuery, SemanticRef, SemanticRelation, SemanticSeverity, SemanticSnapshot,
-    SemanticState, SemanticValue, SemanticValueKind, SemanticValueSchema,
+    ActionStatus, SemanticActionDescriptor, SemanticActionRequest, SemanticActionResult,
+    SemanticDiagnostic, SemanticDiff, SemanticName, SemanticNode, SemanticOrigin, SemanticProperty,
+    SemanticProvider, SemanticProviderError, SemanticQuery, SemanticRef, SemanticSeverity,
+    SemanticSnapshot, SemanticState, SemanticValue,
 };
 
 use crate::{
@@ -34,17 +35,6 @@ impl NodeIntent {
             Self::Wait => "等待",
             Self::Communicate => "显示或通知",
         }
-    }
-
-    fn semantic_name(self) -> SemanticName {
-        semantic_name(match self {
-            Self::Trigger => "blueprint.intent.trigger",
-            Self::Decide => "blueprint.intent.decide",
-            Self::Provide => "blueprint.intent.provide",
-            Self::Transform => "blueprint.intent.transform",
-            Self::Wait => "blueprint.intent.wait",
-            Self::Communicate => "blueprint.intent.communicate",
-        })
     }
 }
 
@@ -353,14 +343,6 @@ impl<'a> BlueprintSemanticAdapter<'a> {
             record_compact_upper: 0,
         })
     }
-    pub(crate) fn author_node_row(
-        &self,
-        definition: &BlueprintDefinition,
-        author: &NodeData,
-    ) -> Option<SemanticNode> {
-        let visual = self.editor.node(author.id)?;
-        Some(self.author_row_for_visual(definition, author, visual))
-    }
     pub(crate) fn author_node_family_snapshot(
         &self,
         definition: &BlueprintDefinition,
@@ -382,13 +364,6 @@ impl<'a> BlueprintSemanticAdapter<'a> {
     }
     /// The full graph constructor pairs the already validated author/visual
     /// order once, rather than searching all author nodes for each row.
-    pub(crate) fn complete_author_snapshot(
-        &self,
-        definition: &BlueprintDefinition,
-        authors: &[NodeData],
-    ) -> Option<SemanticSnapshot> {
-        self.complete_author_snapshot_with_order(definition, authors, false)
-    }
     pub(crate) fn complete_author_snapshot_with_order(
         &self,
         definition: &BlueprintDefinition,
@@ -586,6 +561,7 @@ impl<'a> BlueprintSemanticAdapter<'a> {
 /// Canonical complete outgoing Pin relation for the full graph snapshot.
 /// The caller supplies current persistent Pin
 /// identities; this helper does not resolve or authorize an external reference.
+#[cfg(test)]
 pub(crate) fn connected_pin_relation(
     document: CellId,
     graph: crate::GraphTarget,
@@ -759,62 +735,6 @@ fn create_node_action() -> SemanticActionDescriptor {
         .expect("valid Blueprint action")
 }
 
-fn explain_node_action() -> SemanticActionDescriptor {
-    crate::action_schema_source::raw_action_source("blueprint.node_explain")
-        .expect("declared Blueprint action")
-        .emit()
-        .expect("valid Blueprint action")
-}
-
-fn move_node_action() -> SemanticActionDescriptor {
-    crate::action_schema_source::raw_action_source("blueprint.node_move")
-        .expect("declared Blueprint action")
-        .emit()
-        .expect("valid Blueprint action")
-}
-
-fn clone_node_action() -> SemanticActionDescriptor {
-    crate::action_schema_source::raw_action_source("blueprint.node_clone")
-        .expect("declared Blueprint action")
-        .emit()
-        .expect("valid Blueprint action")
-}
-
-fn create_library_call_action() -> SemanticActionDescriptor {
-    crate::action_schema_source::raw_action_source("blueprint.library_call_create")
-        .expect("declared Blueprint action")
-        .emit()
-        .expect("valid Blueprint action")
-}
-
-fn library_error_mode_action() -> SemanticActionDescriptor {
-    crate::action_schema_source::raw_action_source("blueprint.library_error_mode")
-        .expect("declared Blueprint action")
-        .emit()
-        .expect("valid Blueprint action")
-}
-
-fn rebind_library_call_action() -> SemanticActionDescriptor {
-    crate::action_schema_source::raw_action_source("blueprint.library_call_rebind")
-        .expect("declared Blueprint action")
-        .emit()
-        .expect("valid Blueprint action")
-}
-
-fn set_property_action() -> SemanticActionDescriptor {
-    crate::action_schema_source::raw_action_source("blueprint.property_set")
-        .expect("declared Blueprint action")
-        .emit()
-        .expect("valid Blueprint action")
-}
-
-fn delete_node_action() -> SemanticActionDescriptor {
-    crate::action_schema_source::raw_action_source("blueprint.node_delete")
-        .expect("declared Blueprint action")
-        .emit()
-        .expect("valid Blueprint action")
-}
-
 fn move_nodes_action() -> SemanticActionDescriptor {
     crate::action_schema_source::raw_action_source("blueprint.nodes_move")
         .expect("declared Blueprint action")
@@ -838,20 +758,6 @@ fn duplicate_nodes_action() -> SemanticActionDescriptor {
 
 fn paste_fragment_action() -> SemanticActionDescriptor {
     crate::action_schema_source::raw_action_source("blueprint.fragment_paste")
-        .expect("declared Blueprint action")
-        .emit()
-        .expect("valid Blueprint action")
-}
-
-fn disconnect_port_action() -> SemanticActionDescriptor {
-    crate::action_schema_source::raw_action_source("blueprint.pin_disconnect")
-        .expect("declared Blueprint action")
-        .emit()
-        .expect("valid Blueprint action")
-}
-
-fn connect_port_action() -> SemanticActionDescriptor {
-    crate::action_schema_source::raw_action_source("blueprint.pin_connect")
         .expect("declared Blueprint action")
         .emit()
         .expect("valid Blueprint action")
@@ -1041,6 +947,7 @@ impl IntoSemanticValue for &str {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn project_operation_schema() -> cell_project::ProjectDomainSchema {
     crate::schema_environment::schema(crate::action_schema_source::ActionSchemaFlavor::Project)
         .clone()

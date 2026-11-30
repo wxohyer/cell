@@ -1,7 +1,7 @@
 # 抛物线实验室：两课时教案
 
 适用：九年级，2课时，每课时45分钟。前置知识：坐标系、一次函数、二次方程与因式分解。
-配套作品由[普通蓝图与UI配方](../../../editor/ui/examples/parabola_lesson.rs)构建，
+配套作品早期由 `editor/ui/examples/parabola_lesson.rs`（历史基线 `cce021c8`，当前已删除）构建，
 实现/实际验收以[阶段记录](../../../docs/development/plot-implementation-progress.md)为准。
 
 ## 学习目标与材料

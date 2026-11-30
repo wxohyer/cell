@@ -22,32 +22,6 @@ fn relation() -> Result<u64, ProjectCommandError> {
         mul(2, reference)?,
     ])
 }
-pub(super) fn edges(
-    state: &Working,
-    delta: Option<&serde_json::Value>,
-) -> Result<u64, ProjectCommandError> {
-    let current = state.wires.as_ref().map_or(0, |w| w.edge_count()) as u64;
-    let Some(delta) = delta else {
-        return Ok(current);
-    };
-    let patch = &delta["pin_shape"];
-    let payload = patch
-        .get("removal")
-        .and_then(|r| r.get("runs"))
-        .and_then(serde_json::Value::as_array)
-        .map_or(0, |runs| {
-            runs.iter()
-                .map(|r| {
-                    r.get("edges")
-                        .and_then(serde_json::Value::as_array)
-                        .map_or(0, Vec::len)
-                })
-                .sum::<usize>()
-        }) as u64;
-    current
-        .checked_add(payload)
-        .ok_or_else(|| invalid("PinShape relation count overflow"))
-}
 pub(super) fn upper(
     edges: u64,
     passes: u64,

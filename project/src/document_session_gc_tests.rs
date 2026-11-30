@@ -122,7 +122,10 @@ fn reader_epoch_reclaims_with_newer_reader_still_open() {
         // A segment staged before an interrupted HEAD publication was never reachable.
         let publisher = ProjectPublisher::new(mount(&path, ProjectAccessMode::Writable).unwrap());
         let mut stage = DocumentSegment::new(project, SystemIdGenerator.generate(), 0);
-        let unused = stage.append_page(&vec![0xc7; 64 << 10]).unwrap();
+        let orphan_payload = (0..2048u32)
+            .flat_map(|i| *db::BlobId::for_bytes(&i.to_le_bytes()).as_bytes())
+            .collect::<Vec<_>>();
+        let unused = stage.append_page(&orphan_payload).unwrap();
         stage
             .stage(&publisher, &OperationContext::default())
             .await

@@ -1646,6 +1646,7 @@ mod tests {
         };
         let pixels = [19u8; 16];
         let texture = TextureAsset {
+            encoding: cell_3d::asset::TextureEncoding::Raw,
             format: PixelFormat::Rgba8Unorm,
             origin: PixelOrigin::TopLeft,
             blocks: vec![DataBlock {

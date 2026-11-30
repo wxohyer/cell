@@ -108,6 +108,18 @@ struct StoredResult {
 }
 
 impl ResultIndex {
+    pub(crate) fn retired_at(retired_through: u64) -> Self {
+        Self {
+            retired_through,
+            slots: Vec::new(),
+        }
+    }
+
+    pub(crate) fn encode_index_page(&self, project: ProjectId) -> Result<Vec<u8>> {
+        self.validate()?;
+        encode_page(project, INDEX_ROLE, self)
+    }
+
     pub(crate) fn through(&self) -> u64 {
         self.retired_through + self.slots.len() as u64
     }
@@ -273,12 +285,11 @@ pub(crate) async fn read_result<S: AsyncStorage + ?Sized>(
     }
 
     let mut body = Vec::with_capacity(stored.bytes as usize);
-    for chunk in stored.chunks {
-        body.extend(
-            reader
-                .read_record(chunk, DOCUMENT_PAGE_MAX_BYTES, budget)
-                .await?,
-        );
+    for chunk in reader
+        .read_records(&stored.chunks, DOCUMENT_PAGE_MAX_BYTES, budget)
+        .await?
+    {
+        body.extend_from_slice(&chunk);
     }
     if body.len() != stored.bytes as usize || BlobId::for_bytes(&body) != stored.digest {
         return Err(damaged("document result body binding"));
@@ -359,7 +370,7 @@ async fn read_descriptor<S: AsyncStorage + ?Sized>(
     for chunk in &value.chunks {
         validate_page_ref(*chunk)?;
         let expected = remaining.min(CHUNK_BYTES);
-        if chunk.length as usize != expected {
+        if chunk.length as usize > expected + (super::segment::MAX_FRAME_OVERHEAD as usize) {
             return Err(damaged("document result chunk extent"));
         }
         remaining -= expected;

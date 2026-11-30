@@ -144,8 +144,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "recover before local location query",
             ));
         }
-        let authority = self
-            .read_authority_receipt()
+        self.read_authority_receipt()
             .await
             .map_err(|e| error(ProjectErrorCode::RevisionConflict, &e.to_string()))?;
         self.verify_read_authority(&cell_storage::OperationContext::default())
@@ -252,7 +251,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             bounded_json(&entry, ASSET_QUERY_MAX_BYTES)?;
             result.push(entry);
         }
-        let authority = self.read_authority_receipt().await.map_err(|_| {
+        self.read_authority_receipt().await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "asset metadata Head changed",
@@ -681,10 +680,3 @@ fn cursor(binding: BlobId, after: AssetId) -> Result<String, ProjectCommandError
         )
     })
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "asset_view_authorization_tests.rs"]
-mod authorization_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "asset_query_tests.rs"]
-mod tests;

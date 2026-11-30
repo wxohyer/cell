@@ -911,14 +911,6 @@ fn choice_context_valid(ctx: &ChoiceContext<'_>) -> bool {
 fn context_valid(ctx: &InspectorContext) -> bool {
     choice_context_valid(&ctx.into())
 }
-fn port_ref(
-    ctx: &InspectorContext,
-    group: &str,
-    owner: impl std::fmt::Display,
-    port: crate::PortId,
-) -> cell_semantics::SemanticValue {
-    choice_port_ref(&ctx.into(), group, owner, port)
-}
 fn choice_port_ref(
     ctx: &ChoiceContext<'_>,
     group: &str,

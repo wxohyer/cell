@@ -1,4 +1,4 @@
-//! CDP2 pages use fixed-width fields with little-endian integers. The header
+//! CDP3 pages use fixed-width fields with little-endian integers. The header
 //! carries the page version, role and project. References carry the segment
 //! identity, offset, encoded length and digest of the referenced byte range.
 
@@ -6,7 +6,7 @@ use db::{AssetId, AssetRevisionId, BlobId, DocumentStorageRecordRef, ProjectId};
 
 use super::{DOCUMENT_PAGE_MAX_BYTES, Result, damaged};
 
-const PAGE_MAGIC: [u8; 4] = *b"CDP2";
+const PAGE_MAGIC: [u8; 4] = *b"CDP3";
 const PAGE_VERSION: u8 = 1;
 const DIRECTORY_ROLE: u8 = 1;
 const DOCUMENT_ROOT_ROLE: u8 = 2;
@@ -86,7 +86,7 @@ impl DocumentDirectoryPage {
         Ok(bytes)
     }
 
-    pub(super) fn decode(project: ProjectId, bytes: &[u8]) -> Result<Self> {
+    pub(crate) fn decode(project: ProjectId, bytes: &[u8]) -> Result<Self> {
         let mut payload = page_payload(project, DIRECTORY_ROLE, bytes)?;
         let [height] = read_field(&mut payload)?;
         let count = usize::from(u16::from_le_bytes(read_field(&mut payload)?));
@@ -208,7 +208,7 @@ impl DocumentRootPage {
         Ok(bytes)
     }
 
-    pub(super) fn decode(project: ProjectId, bytes: &[u8]) -> Result<Self> {
+    pub(crate) fn decode(project: ProjectId, bytes: &[u8]) -> Result<Self> {
         let mut payload = page_payload(project, DOCUMENT_ROOT_ROLE, bytes)?;
         if payload.len() != DOCUMENT_ROOT_BYTES {
             return Err(damaged("document root page length"));
@@ -250,7 +250,7 @@ pub(crate) fn page_payload(project: ProjectId, role: u8, mut bytes: &[u8]) -> Re
 
 pub(crate) fn validate_page_ref(record: DocumentStorageRecordRef) -> Result<()> {
     record
-        .validate(DOCUMENT_PAGE_MAX_BYTES)
+        .validate(super::MAX_STORED_RECORD_BYTES)
         .map_err(|error| damaged(error.to_string()))
 }
 

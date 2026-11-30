@@ -387,6 +387,7 @@ impl<'de> Visitor<'de> for RawSeed<'_> {
 /// records contribute, including unmatched/unknown publications; the caller
 /// later multiplies by the actual catalog's nominal source uses. No source is
 /// guessed and no owning LibrarySpec/AuthorValue/JSON tree is constructed.
+#[cfg(test)]
 pub(super) fn inspect(
     bytes: &[u8],
     reserve: impl FnMut(blueprint::CatalogPreparationCost) -> Result<(), ProjectCommandError>,

@@ -850,7 +850,7 @@ pub(super) fn try_typed_before_witness(
 }
 
 #[cfg(feature = "memory-first-authoring")]
-pub(crate) async fn prepare_after_witness<S: AsyncStorage>(
+pub(super) async fn prepare_after_witness<S: AsyncStorage>(
     storage: &S,
     input: &mut super::reference_resource_prepare::ResourcePreparationInput,
     witness: &refs::FrozenResourceSource,

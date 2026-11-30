@@ -330,6 +330,7 @@ impl Fixture {
         self.source.textures.insert(
             key,
             TextureAsset {
+                encoding: cell_3d::asset::TextureEncoding::Raw,
                 format: PixelFormat::Rgba8Unorm,
                 origin: PixelOrigin::TopLeft,
                 blocks: vec![DataBlock {

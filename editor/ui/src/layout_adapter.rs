@@ -415,6 +415,7 @@ pub(super) fn validate_build(
 
 /// sealed fresh decode已经完成同Doc/registry/budget的tree检查；只复用该
 /// 完整结果，不略过下面的原Widget/factory/style author build。
+#[cfg(test)]
 pub(super) fn validate_build_with_stage(
     decoded: &crate::layout_document::composition::RetainedDecoded<'_>,
 ) -> Result<Option<u64>, ProjectCommandError> {

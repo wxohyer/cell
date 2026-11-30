@@ -220,6 +220,7 @@ fn skinned_triangle() -> (ModelAsset, Vec<u8>, [[f32; 4]; 4]) {
 }
 fn texture(pixels: [u8; 16]) -> TextureAsset {
     TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

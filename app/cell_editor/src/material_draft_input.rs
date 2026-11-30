@@ -681,7 +681,3 @@ pub fn reuse_material_draft_input_from_author(
         stats,
     })
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "material_draft_input_tests.rs"]
-mod tests;

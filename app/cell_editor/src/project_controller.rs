@@ -1,6 +1,6 @@
 mod automation_port;
 mod browser_port;
-mod document_project;
+pub(crate) mod document_project;
 mod document_recovery;
 mod entrypoints;
 mod file_manager;
@@ -53,6 +53,7 @@ mod debug_breakpoints;
 mod declarations;
 pub(crate) use blueprint_author::{BehaviorSourceContext, BlueprintAuthorSnapshot};
 use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use debug_breakpoints::BreakpointPersistencePhase;
 pub(crate) use declarations::DeclarationLease;
 mod ui_author;
@@ -263,6 +264,7 @@ struct SceneControllerState {
     pending: Option<SceneRequestKey>,
     pending_read: Option<(SceneRequestKey, ReadTaskControl)>,
     load_plan: Option<scene_editor::SceneLoadPlan>,
+    frozen_load_input: Option<(SceneRequestKey, Arc<crate::run_input::FrozenRunInput>)>,
     load_context: Option<OperationContext>,
     load_batch_bytes: u64,
     loading_notice: Option<String>,
@@ -552,6 +554,10 @@ enum ProjectTaskEvent {
         event: Box<ProjectTaskEvent>,
         directory: document_project::DirectoryCache,
         main: Option<AssetId>,
+        preloaded_ui: Option<(
+            cell_project::ProjectDocumentBaseline,
+            Box<ui_editor::layout_document::LayoutDocument>,
+        )>,
     },
     DocumentAssetOpened {
         source: ProjectSessionHandle,
@@ -636,6 +642,7 @@ enum ProjectTaskEvent {
     },
     SceneLoadAdvanced {
         key: SceneRequestKey,
+        frozen_input: Option<Arc<crate::run_input::FrozenRunInput>>,
         result: Box<
             Result<
                 (scene_editor::SceneLoadPlan, scene_editor::SceneLoadProgress),
@@ -4637,6 +4644,7 @@ impl ProjectController {
                 event,
                 directory,
                 main,
+                preloaded_ui,
             } => {
                 let expected = match lifecycle::project_open_event(&event) {
                     ProjectTaskEvent::ProjectOpened { session, .. } => Some(session.clone()),
@@ -4651,6 +4659,11 @@ impl ProjectController {
                     })
                 {
                     self.mount_document_directory(directory);
+                    if let Some((baseline, layout)) = preloaded_ui
+                        && let Err(error) = self.install_open_document_ui(baseline, *layout)
+                    {
+                        return scene_port_outcome(error);
+                    }
                     return self.open_recovered_main(result, main);
                 }
                 result
@@ -5061,9 +5074,11 @@ impl ProjectController {
                     }
                 })
             }
-            ProjectTaskEvent::SceneLoadAdvanced { key, result } => {
-                self.apply_scene_load_batch(key, *result)
-            }
+            ProjectTaskEvent::SceneLoadAdvanced {
+                key,
+                frozen_input,
+                result,
+            } => self.apply_scene_load_batch(key, frozen_input, *result),
             ProjectTaskEvent::SceneSnapshotLoaded { key, result } => {
                 let cancelled = if self
                     .scene
@@ -5894,6 +5909,19 @@ async fn finish_web_document_open(
         .await
         .map_err(ProjectTaskFailure::Session)?;
     let main = author.as_ref().map(|snapshot| snapshot.asset.id);
+    let preloaded_ui = match author.as_ref() {
+        Some(snapshot)
+            if snapshot.asset.kind == AssetKind::Custom("ui".into()) && !snapshot.dirty =>
+        {
+            Some((
+                snapshot.baseline,
+                Box::new(
+                    document_project::ui_layout(snapshot).map_err(ProjectTaskFailure::Session)?,
+                ),
+            ))
+        }
+        _ => None,
+    };
     let port = document_project::SelectedDocumentPort::mount(
         source,
         author.as_ref(),
@@ -5914,24 +5942,28 @@ async fn finish_web_document_open(
         (None, None, None)
     };
     let label = format!("{label} · {name}");
+    let had_known = !known.is_empty();
     known.retain(|record| record.project_id != project);
     known.push(ProjectStoreRecord {
         project_id: project,
         name,
         locator: ProjectLocator::BrowserProject(project),
     });
-    let (projects, label) =
-        lifecycle::project_list_projection(known, provider.list_document_projects().await, label);
-    Ok(
-        port.into_open_event(main, |session| ProjectTaskEvent::ProjectOpened {
+    let (projects, label) = if had_known {
+        (known, label)
+    } else {
+        lifecycle::project_list_projection(known, provider.list_document_projects().await, label)
+    };
+    Ok(port.into_open_event_with_ui(main, preloaded_ui, |session| {
+        ProjectTaskEvent::ProjectOpened {
             label,
             session,
             projects,
             browser_state,
             scene_tool_state,
             scene_tool_warning,
-        }),
-    )
+        }
+    }))
 }
 
 #[cfg(target_arch = "wasm32")]

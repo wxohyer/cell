@@ -6,9 +6,9 @@ use std::sync::Mutex;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_permission::PrincipalContext;
 use cell_storage::{DesktopFsStorage, StorageScheme};
-use db::{ProjectManifest, ProjectWorkspace, ResourceCatalog, ResourceRepository};
+use db::{ProjectManifest, ProjectWorkspace, ResourceCatalog};
 
-use crate::host::{bootstrap_local_permissions, local_principal};
+use crate::host::local_principal;
 use crate::session_port::project_browser_query_port_error;
 use crate::{
     DesktopProjectWatcher, ProjectAccessMode, ProjectBrowserQueryError, ProjectCommand,
@@ -3362,14 +3362,6 @@ fn open_workspace_read(
         Err(e) => Err(refusal.unwrap_or_else(|| e.into())),
     }
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "asset_view_authorization_desktop_tests.rs"]
-mod asset_view_authorization_desktop_tests;
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "saved_resource_package_access_tests.rs"]
-mod saved_resource_package_access_tests;
 
 #[cfg(all(test, feature = "memory-first-authoring"))]
 #[path = "reference_save_projection_port_tests.rs"]

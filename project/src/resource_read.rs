@@ -232,7 +232,7 @@ where
             ));
         }
 
-        let expected_head = self
+        let _ = self
             .last_publication()
             .and_then(|receipt| receipt.paths.get(crate::publication::PROJECT_HEAD_PATH))
             .copied()

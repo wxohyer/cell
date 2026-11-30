@@ -303,17 +303,35 @@ pub(crate) async fn convert_texture<S: BlobSink>(
     meter.reserve(peak)?;
     meter.decoded(rgba_bytes)?;
     control.check()?;
+    let source_bytes = bytes;
     let rgba = image::DynamicImage::from_decoder(decoder)
         .map_err(|e| invalid(e.to_string()))?
         .into_rgba8();
     control.check()?;
-    let bytes = rgba.as_raw();
-    require(bytes.len() as u64 == rgba_bytes, "decoded pixel length")?;
+    let raw_pixels = rgba.as_raw();
+    require(
+        raw_pixels.len() as u64 == rgba_bytes,
+        "decoded pixel length",
+    )?;
+    let (encoding, payload, chunk_step) = if (source_bytes.len() as u64) < rgba_bytes {
+        let enc = match format {
+            ImageFormat::Png => TextureEncoding::Png,
+            ImageFormat::Jpeg => TextureEncoding::Jpeg,
+            _ => unreachable!(),
+        };
+        (enc, source_bytes, meter.limits.block_bytes.max(1))
+    } else {
+        (
+            TextureEncoding::Raw,
+            raw_pixels.as_slice(),
+            (meter.limits.block_bytes / 4).max(1) * 4,
+        )
+    };
     let mut blocks = Vec::new();
     let mut chunks = Vec::new();
-    for bytes in bytes.chunks((meter.limits.block_bytes / 4) * 4) {
-        let blob = meter.emit(sink, bytes, control).await?;
-        let len = bytes.len() as u64;
+    for slice in payload.chunks(chunk_step) {
+        let blob = meter.emit(sink, slice, control).await?;
+        let len = slice.len() as u64;
         let role = format!("pixels/{}", blocks.len());
         chunks.push(BlobSpan {
             role: role.clone(),
@@ -326,6 +344,7 @@ pub(crate) async fn convert_texture<S: BlobSink>(
     let texture = TextureAsset {
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
+        encoding,
         blocks,
         mips: vec![TextureMip {
             width,

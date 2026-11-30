@@ -32,6 +32,7 @@ use backend::{
 pub use cache::{BackendCacheResidency, BackendCacheStats};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use manager::FontSourceRecoveryFixture;
+#[cfg(feature = "math-formula")]
 pub(crate) use manager::MATH_FAMILY;
 pub use manager::{
     FontDatabase, FontFamily, FontFamilyList, FontManager, FontRegistrationReport, FontRequest,

@@ -245,7 +245,7 @@ operation mapper。新入口读取当前 accepted author document，保留调用
 实体供选择，不伪造具有耐久发布含义的 `Applied` 回执。
 
 契约与回归导航：[Memory-first 决策](../../docs/adr/0030-memory-first-editor-authoring.md)、
-[结构会话回归](tests/session_structural_editing.rs)、[领域 inventory/history 回归](tests/project_session.rs)。
+[文档分页与跨资源引用回归](tests/document_pages.rs)、[资源快照与缓存边界回归](tests/asset_resource_snapshot.rs)。
 
 ## 导航与验证
 

@@ -103,6 +103,7 @@ impl crate::behavior::UiBehaviorNodes for DecodedQueryNodes<'_> {
     }
 }
 impl UiProjectAdapter {
+    #[cfg(test)]
     fn current_snapshot_base(
         &self,
         asset: AssetId,
@@ -201,11 +202,6 @@ impl UiProjectAdapter {
         Ok(snapshot)
     }
 
-    pub(crate) fn document_references(
-        document: &crate::layout_document::LayoutDocument,
-    ) -> Vec<cell_project::ProjectDomainAssetReference> {
-        resource_relations::references(document)
-    }
     pub(crate) fn argument_json(
         value: &SemanticValue,
     ) -> Result<serde_json::Value, ProjectCommandError> {

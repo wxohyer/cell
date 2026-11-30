@@ -3,7 +3,7 @@ use crate::{BlobId, ProjectBootstrap, ProjectId, ProjectLayoutError};
 use serde::{Deserialize, Serialize};
 
 pub const DOCUMENT_STORAGE_FORMAT: &str = "cell-document-project";
-pub const DOCUMENT_STORAGE_VERSION: u32 = 2;
+pub const DOCUMENT_STORAGE_VERSION: u32 = 3;
 
 /// Parsed before opening project data or taking a write lease.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -76,14 +76,18 @@ mod tests {
 
     #[test]
     fn bootstrap_identifies_only_document_storage() {
-        let golden = br#"{"format":"cell-document-project","version":2,"project":"project:00000000-0000-4000-8000-000000000001"}"#;
+        let golden = br#"{"format":"cell-document-project","version":3,"project":"project:00000000-0000-4000-8000-000000000001"}"#;
         let value = DocumentStorageBootstrap::decode(golden).unwrap();
         assert_eq!(value.encode().unwrap(), golden);
-        let obsolete = br#"{"format":"cell-document-project","version":1,"project":"project:00000000-0000-4000-8000-000000000001"}"#;
-        assert!(matches!(
-            DocumentStorageBootstrap::decode(obsolete),
-            Err(ProjectLayoutError::UnsupportedFormat(_))
-        ));
+        for obsolete in [
+            br#"{"format":"cell-document-project","version":1,"project":"project:00000000-0000-4000-8000-000000000001"}"#.as_slice(),
+            br#"{"format":"cell-document-project","version":2,"project":"project:00000000-0000-4000-8000-000000000001"}"#.as_slice(),
+        ] {
+            assert!(matches!(
+                DocumentStorageBootstrap::decode(obsolete),
+                Err(ProjectLayoutError::UnsupportedFormat(_))
+            ));
+        }
         let packed = serde_json::to_vec(&ProjectBootstrap::new(value.project)).unwrap();
         assert!(matches!(
             DocumentStorageBootstrap::decode(&packed),

@@ -21,7 +21,7 @@ pub(crate) struct CapturedReferenceImport {
 }
 pub(crate) struct ReferenceImportControl {
     pub seal: Arc<SealedImport>,
-    pub source: super::reference_import_source::ReferenceImportSource,
+    pub(super) source: super::reference_import_source::ReferenceImportSource,
     pub assets: BTreeMap<CandidateAssetKey, ImportAssetIdentity>,
     pub ticket: crate::ProjectPreparedOutcomeTicket,
     pub context: OperationContext,

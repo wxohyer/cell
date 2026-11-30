@@ -337,20 +337,31 @@ fn actual_authority_fixture(
     // Close the producer's authority before opening its real published project.
     // There is no state clone, second active writer, mocked author or policy.
     drop(original);
+    let root = dir.path().join(format!("{name}.cell"));
+    let workspace = db::ProjectWorkspace::open(&root).unwrap();
+    let lease = cell_project::ProjectWriteLease::acquire(
+        workspace.layout(),
+        workspace.manifest().project_id,
+    )
+    .unwrap();
     let storage = DesktopFsStorage::builder()
-        .mount(
-            StorageScheme::Project,
-            dir.path().join(format!("{name}.cell")),
-        )
+        .mount(StorageScheme::Project, &root)
         .build()
         .unwrap();
-    let mut core = pollster::block_on(Core::open_with_system_ids(
+    let mut core = pollster::block_on(Core::open_with_domains(
         storage,
         ProjectAccessMode::Writable,
+        cell_id::SystemIdGenerator,
+        Default::default(),
+        vec![
+            Arc::new(scene_editor::ThreeDResourceAdapter::new()),
+            Arc::new(ModelNameFixtureAdapter),
+        ],
+        Some(cell_project::ProjectReferenceWriterGuard::native(Arc::new(
+            std::sync::Mutex::new(lease),
+        ))),
     ))
     .unwrap();
-    core.register_domain_adapter(Arc::new(ModelNameFixtureAdapter))
-        .unwrap();
     let principal = PrincipalContext::new(cell_id::SystemIdGenerator.generate());
     let mut policies = core.state().catalog.policies.clone();
     for capability in [

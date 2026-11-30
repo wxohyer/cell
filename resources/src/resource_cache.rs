@@ -2341,6 +2341,7 @@ mod tests {
         };
         let pixels = vec![255u8; 84];
         let texture = TextureAsset {
+            encoding: cell_3d::asset::TextureEncoding::Raw,
             format: PixelFormat::Rgba8Unorm,
             origin: PixelOrigin::TopLeft,
             blocks: vec![DataBlock {
@@ -2884,6 +2885,7 @@ mod tests {
         let cache = tiny_cache();
         let pixels = [255, 128, 0, 255];
         let texture = TextureAsset {
+            encoding: cell_3d::asset::TextureEncoding::Raw,
             format: PixelFormat::Rgba8Unorm,
             origin: PixelOrigin::TopLeft,
             blocks: vec![DataBlock {

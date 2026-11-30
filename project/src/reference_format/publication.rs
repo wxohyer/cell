@@ -377,9 +377,6 @@ impl PreparedPublication {
     pub(crate) fn source(&self) -> Option<&[u8]> {
         self.plan.source.as_deref()
     }
-    pub(crate) fn final_bytes(&self) -> &[u8] {
-        &self.plan.final_head
-    }
 }
 fn unknown(error: impl std::fmt::Display) -> crate::ProjectCommandError {
     crate::ProjectCommandError::new(

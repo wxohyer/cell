@@ -115,35 +115,6 @@ impl Curves {
             })
             .map_err(fail)
     }
-    pub fn edit_upper(
-        &self,
-        input: u64,
-    ) -> Result<
-        (
-            blueprint_definition::author_collections::CollectionAllocationUpper,
-            u64,
-        ),
-        ProjectCommandError,
-    > {
-        let fail = |_| budget("Plot edit path bounds overflow");
-        let paths = self
-            .records
-            .mutation_upper(1)
-            .map_err(fail)?
-            .checked_add(self.targets.operations_upper(1, 0, 1).map_err(fail)?)
-            .and_then(|p| p.checked_add(self.functions.operations_upper(1, 0, 1)?))
-            .and_then(|p| p.checked_add(self.variables.operations_upper(32, 0, 32)?))
-            .and_then(|p| {
-                p.checked_add(Map::<PlotSeriesId, ()>::operations_at_upper(
-                    16, 128, 34, 34, 34,
-                )?)
-            })
-            .map_err(fail)?;
-        // The persisted Plot ABI admits 32 parameter mappings and 256 label
-        // bytes per series. A mutation owns at most old/new records plus anchors.
-        let bytes = (32 * (2 * 64 + 128) + 6 * 256 + 1024) * 2 + input;
-        Ok((paths, bytes))
-    }
     pub fn for_target(
         &self,
         id: UiNodeId,

@@ -75,7 +75,7 @@ pub(crate) fn definition_source(template: NodeTemplate) -> NodeDefinitionSource<
     let kind = crate::action_schema_source::blueprint_node_kind(template);
     NodeDefinitionSource {
         template,
-        kind: crate::action_schema_source::blueprint_node_kind(template),
+        kind,
         intent,
         category: template.category(),
         label: template.title(),

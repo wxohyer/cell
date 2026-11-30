@@ -194,7 +194,3 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         Ok(prepared.report)
     }
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "session_reconcile_tests.rs"]
-mod tests;

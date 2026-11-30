@@ -21,6 +21,7 @@ pub(crate) fn fixture() -> (
     let pixels: Arc<[u8]> = Arc::from([255, 128, 64, 255]);
     let blob = db::BlobId::for_bytes(&pixels);
     let texture = Arc::new(TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

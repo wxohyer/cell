@@ -2,7 +2,7 @@
 //! Pin adjacency and exact attachment locators. No candidate/graph is built to
 //! discover fees. The original caller owns the one cumulative budget.
 use super::super::node_indexes::AttachmentRef;
-use super::super::wire_state::{self, EdgeKey};
+use super::super::wire_state;
 use super::*;
 use blueprint_definition::SignatureShape;
 use cell_project::{
@@ -321,7 +321,7 @@ fn upper(
     wire: u64,
     request: u64,
     incoming: u64,
-    mut c: Closure,
+    c: Closure,
     reverse: bool,
     selector: (u64, u64),
     result_owner: ResultOwner,

@@ -1412,6 +1412,7 @@ impl<'a> EntryReuse<'a> {
         }
         Ok(Some(found.record.owner))
     }
+    #[cfg(test)]
     pub(super) fn new(
         before: &'a ValidatedState,
         frame: &WalFrame,

@@ -92,32 +92,4 @@ impl Runtime {
             _ => None,
         }
     }
-    pub(crate) fn current_projected_frame(&self) -> Option<ObjectRef> {
-        self.pending_reservations
-            .last()
-            .and_then(|row| row.projected())
-            .map(|value| value.frame.clone())
-            .or_else(|| {
-                if self.pending_count == 0 {
-                    self.latest_frame.clone()
-                } else {
-                    None
-                }
-            })
-    }
-    pub(crate) fn pending_projected_objects(&self) -> Result<ObjectBatch> {
-        let mut budget = Budget::hot();
-        let mut objects = ObjectBatch::default();
-        for row in self.pending_reservations.ordered(&mut budget)? {
-            let value = row
-                .projected()
-                .ok_or_else(|| invalid("pending projection is not ready"))?;
-            let metadata =
-                retained_reservation::batch_retained_weight(&value.objects)?.metadata_bytes;
-            budget.work(metadata)?;
-            budget.stage(metadata)?;
-            objects.merge(value.objects.as_ref().clone(), &mut budget)?;
-        }
-        Ok(objects)
-    }
 }

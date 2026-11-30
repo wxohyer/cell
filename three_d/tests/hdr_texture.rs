@@ -29,6 +29,7 @@ fn half_bytes(words: &[u16]) -> Vec<u8> {
 
 fn hdr(width: u32, height: u32, bytes: &[u8]) -> TextureAsset {
     TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba16Float,
         origin: PixelOrigin::TopLeft,
         blocks: vec![descriptor("pixels", bytes)],
@@ -218,6 +219,7 @@ fn logical_pixel_total_counts_reused_spans_and_rejects_over_one_gib_before_reads
     // A small descriptor references one bounded block repeatedly; no GiB allocation is needed.
     let gib = 1024 * 1024 * 1024u64;
     let mut texture = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba16Float,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {
@@ -253,6 +255,7 @@ fn logical_pixel_total_counts_reused_spans_and_rejects_over_one_gib_before_reads
 fn per_mip_and_cumulative_output_budgets_precede_reads_and_only_needed_roles_are_read() {
     let blocks = BTreeMap::from([("base", vec![0; 32]), ("last", vec![0; 8])]);
     let texture = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba16Float,
         origin: PixelOrigin::TopLeft,
         blocks: blocks

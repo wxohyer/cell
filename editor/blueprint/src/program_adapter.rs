@@ -23,6 +23,7 @@ fn resolve(
         .map(Some)
     }
 }
+#[cfg(test)]
 pub fn snapshot(
     asset: AssetId,
     revision: u64,
@@ -69,22 +70,6 @@ pub(crate) fn snapshot_with_host(
     );
     snapshot.canonicalize();
     Ok(snapshot)
-}
-pub fn query(
-    project: db::ProjectId,
-    asset: AssetId,
-    bytes: &[u8],
-    revision: u64,
-    descriptors: &ProjectDomainDescriptors,
-) -> Result<SemanticSnapshot, ProjectCommandError> {
-    query_with_host(
-        project,
-        asset,
-        bytes,
-        revision,
-        descriptors,
-        &StandaloneBehaviorHost,
-    )
 }
 pub(crate) fn query_with_host(
     project: db::ProjectId,
@@ -363,12 +348,6 @@ pub(crate) fn create_library_call(
     })
 }
 
-pub fn source_requirements(
-    bytes: &[u8],
-    descriptors: &ProjectDomainDescriptors,
-) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
-    source_requirements_with_host(bytes, descriptors, &StandaloneBehaviorHost)
-}
 pub(crate) fn source_requirements_with_host(
     bytes: &[u8],
     descriptors: &ProjectDomainDescriptors,
@@ -380,12 +359,6 @@ pub(crate) fn source_requirements_with_host(
         descriptors,
         Clone::clone,
     )
-}
-pub fn relations(
-    bytes: &[u8],
-    descriptors: &ProjectDomainDescriptors,
-) -> Result<ProjectDomainRelationCheck, ProjectCommandError> {
-    relations_with_host(bytes, descriptors, &StandaloneBehaviorHost)
 }
 pub(crate) fn relations_with_host(
     bytes: &[u8],
@@ -430,9 +403,6 @@ pub(crate) fn relations_with_host(
             Clone::clone,
         )
     }
-}
-pub fn references(bytes: &[u8]) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
-    references_with_host(bytes, &StandaloneBehaviorHost)
 }
 pub(crate) fn references_with_host(
     bytes: &[u8],
@@ -488,13 +458,6 @@ pub(crate) fn empty_with_host(
         ),
         host,
     )
-}
-pub fn duplicate(
-    destination: AssetId,
-    bytes: &[u8],
-    identities: &ProjectDocumentIdentityMap,
-) -> Result<Vec<u8>, ProjectCommandError> {
-    duplicate_with_host(destination, bytes, identities, &StandaloneBehaviorHost)
 }
 pub(crate) fn duplicate_with_host(
     destination: AssetId,
@@ -553,20 +516,6 @@ pub(crate) fn duplicate_with_host(
     crate::program_document::encode_program_with_host(&document, host)
 }
 
-pub fn duplicate_with_sources(
-    destination: AssetId,
-    bytes: &[u8],
-    identities: &ProjectDocumentIdentityMap,
-    descriptors: &ProjectDomainDescriptors,
-) -> Result<Vec<u8>, ProjectCommandError> {
-    duplicate_with_sources_and_host(
-        destination,
-        bytes,
-        identities,
-        descriptors,
-        &StandaloneBehaviorHost,
-    )
-}
 pub(crate) fn duplicate_with_sources_and_host(
     destination: AssetId,
     bytes: &[u8],

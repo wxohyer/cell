@@ -15,6 +15,25 @@ use std::sync::Arc;
 #[cfg(not(target_arch = "wasm32"))]
 pub use scene_editor::{DocumentGltfImportTarget, GltfImportError, PreparedDocumentGltfImport};
 
+pub async fn mount_document_session_port(
+    session: cell_project::ProjectDocumentProjectHandle,
+    path: Option<std::path::PathBuf>,
+    source: cell_project::ProjectDocumentSource,
+) -> Result<cell_project::ProjectSessionHandle, ProjectSessionPortError> {
+    crate::project_controller::document_project::mount_headless_document_port(session, path, source)
+        .await
+}
+
+pub fn mount_selected_document_session_port(
+    session: cell_project::ProjectDocumentProjectHandle,
+    snapshot: Option<&cell_project::ProjectDocumentSnapshot>,
+    path: Option<std::path::PathBuf>,
+) -> Result<cell_project::ProjectSessionHandle, ProjectSessionPortError> {
+    crate::project_controller::document_project::mount_selected_document_port(
+        session, snapshot, path,
+    )
+}
+
 /// Read the selected native source under the same limit as the GUI picker and
 /// convert it into the shared document-project resource command.
 #[cfg(not(target_arch = "wasm32"))]
@@ -104,7 +123,6 @@ pub fn main_entrypoint_policy() -> ProjectEntrypointPolicy {
 
 struct ProductDomainAssembly {
     adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
-    opaque_kinds: Vec<AssetKind>,
 }
 
 /// The single formal product domain assembly. Session configuration and closed
@@ -124,17 +142,6 @@ fn product_domains() -> ProductDomainAssembly {
             Arc::new(scene_editor::ImportRecordAdapter::new()),
             Arc::new(scene_editor::RenderRecipeProjectAdapter::new()),
             Arc::new(scene_editor::EffectAdapter::new()),
-        ],
-        // Match the formal raw-source contract in project/resource_package.rs
-        // (is_opaque_package_kind), transaction.rs (imported_kind), and
-        // publish/build.rs (publish_raw_source). Authored Texture/Model/etc.
-        // remain under their Adapter; unregistered Custom kinds are not opaque.
-        opaque_kinds: vec![
-            AssetKind::Image,
-            AssetKind::Audio,
-            AssetKind::Font,
-            AssetKind::Binary,
-            AssetKind::Custom("gaussian-splat".into()),
         ],
     }
 }

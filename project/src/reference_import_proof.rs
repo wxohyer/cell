@@ -443,7 +443,7 @@ impl ImportProof {
     }
 
     /// 冷重建返回的是纯输入材料，不是可提交的 live ImportRun 或 seal。
-    pub(crate) async fn reconstruct<S: AsyncStorage>(
+    pub(super) async fn reconstruct<S: AsyncStorage>(
         &self,
         storage: &S,
         pending: &refs::ObjectBatch,

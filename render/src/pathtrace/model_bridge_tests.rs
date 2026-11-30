@@ -177,6 +177,7 @@ fn fixture(origin: f64) -> Source {
     );
     let pixels = [128u8, 200, 64, 128].repeat(4);
     let texture = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {
@@ -836,6 +837,7 @@ fn public_texture_metadata_forecast_counts_chunks_and_checks_cancel_before_gette
     assert!(estimate_texture_descriptor_scratch(&larger, &|| false).unwrap() > small);
     assert!(estimate_texture_descriptor_scratch(&source.texture, &|| true).is_err());
     let empty = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: source.texture.format,
         origin: source.texture.origin,
         blocks: vec![],

@@ -313,6 +313,7 @@ pub(crate) async fn convert<S: BlobSink>(
                 .transpose()?,
         });
     }
+    let mut packer = BlockPacker::new(meter.limits.block_bytes);
     for mesh in parsed
         .document
         .meshes()
@@ -348,7 +349,7 @@ pub(crate) async fn convert<S: BlobSink>(
                     pack(value, bytes);
                     Ok(())
                 },
-                &mut model.blocks,
+                &mut packer,
                 sink,
                 meter,
                 control,
@@ -367,7 +368,7 @@ pub(crate) async fn convert<S: BlobSink>(
                             pack(value, bytes);
                             Ok(())
                         },
-                        &mut model.blocks,
+                        &mut packer,
                         sink,
                         meter,
                         control,
@@ -391,7 +392,7 @@ pub(crate) async fn convert<S: BlobSink>(
                             pack(value, bytes);
                             Ok(())
                         },
-                        &mut model.blocks,
+                        &mut packer,
                         sink,
                         meter,
                         control,
@@ -416,7 +417,7 @@ pub(crate) async fn convert<S: BlobSink>(
                                 pack(value, bytes);
                                 Ok(())
                             },
-                            &mut model.blocks,
+                            &mut packer,
                             sink,
                             meter,
                             control,
@@ -442,7 +443,7 @@ pub(crate) async fn convert<S: BlobSink>(
                             pack(value, bytes);
                             Ok(())
                         },
-                        &mut model.blocks,
+                        &mut packer,
                         sink,
                         meter,
                         control,
@@ -464,7 +465,7 @@ pub(crate) async fn convert<S: BlobSink>(
                             bytes.extend(value.into_iter().flat_map(u16::to_le_bytes));
                             Ok(())
                         },
-                        &mut model.blocks,
+                        &mut packer,
                         sink,
                         meter,
                         control,
@@ -496,7 +497,7 @@ pub(crate) async fn convert<S: BlobSink>(
                             pack(value, bytes);
                             Ok(())
                         },
-                        &mut model.blocks,
+                        &mut packer,
                         sink,
                         meter,
                         control,
@@ -537,7 +538,7 @@ pub(crate) async fn convert<S: BlobSink>(
                     bytes.extend_from_slice(&value.to_le_bytes());
                     Ok(())
                 },
-                &mut model.blocks,
+                &mut packer,
                 sink,
                 meter,
                 control,
@@ -563,6 +564,7 @@ pub(crate) async fn convert<S: BlobSink>(
         }
         model.meshes.push(converted);
     }
+    model.blocks = packer.finish(sink, meter, control).await?;
     let mut bindings = BTreeMap::new();
     for index in &selected.materials {
         let id = table.local(&format!("slot/material/{index}"))?;
@@ -600,11 +602,83 @@ struct StreamDescriptor {
     format: ElementFormat,
 }
 
+struct BlockPacker {
+    buffer: Vec<u8>,
+    blocks: Vec<DataBlock>,
+    limit: usize,
+    reserved: u64,
+}
+impl BlockPacker {
+    fn new(limit: usize) -> Self {
+        Self {
+            buffer: Vec::new(),
+            blocks: Vec::new(),
+            limit: (limit / 4) * 4,
+            reserved: 0,
+        }
+    }
+    fn current_role(&self) -> String {
+        format!("geometry/{}", self.blocks.len())
+    }
+    fn ensure_space(&mut self, additional: usize, meter: &mut Meter<'_>) -> ImportResult<()> {
+        let needed = self.buffer.len() + additional;
+        if needed > self.buffer.capacity() {
+            let target = needed
+                .max(self.buffer.capacity().saturating_mul(2))
+                .max(4096)
+                .min(self.limit);
+            let old_cap = self.buffer.capacity();
+            let ask = target - old_cap;
+            meter.reserve(ask as u64)?;
+            self.reserved += ask as u64;
+            if self
+                .buffer
+                .try_reserve_exact(target - self.buffer.len())
+                .is_err()
+            {
+                return Err(ImportError::Budget("geometry stream allocation"));
+            }
+            if self.buffer.capacity() > target {
+                let extra = (self.buffer.capacity() - target) as u64;
+                meter.reserve(extra)?;
+                self.reserved += extra;
+            }
+        }
+        Ok(())
+    }
+    async fn flush<S: BlobSink>(
+        &mut self,
+        sink: &mut S,
+        meter: &mut Meter<'_>,
+        control: &ImportControl<'_>,
+    ) -> ImportResult<()> {
+        if self.buffer.is_empty() {
+            return Ok(());
+        }
+        let blob = meter.emit(sink, &self.buffer, control).await?;
+        let role = self.current_role();
+        let len = self.buffer.len() as u64;
+        self.blocks.push(DataBlock { role, blob, len });
+        self.buffer.clear();
+        Ok(())
+    }
+    async fn finish<S: BlobSink>(
+        mut self,
+        sink: &mut S,
+        meter: &mut Meter<'_>,
+        control: &ImportControl<'_>,
+    ) -> ImportResult<Vec<DataBlock>> {
+        self.flush(sink, meter, control).await?;
+        meter.release(self.reserved);
+        Ok(self.blocks)
+    }
+}
+
 async fn write_stream<I, F, S>(
     values: I,
     descriptor: StreamDescriptor,
     mut encode: F,
-    blocks: &mut Vec<DataBlock>,
+    packer: &mut BlockPacker,
     sink: &mut S,
     meter: &mut Meter<'_>,
     control: &ImportControl<'_>,
@@ -621,55 +695,46 @@ where
             .checked_mul(size as u64)
             .ok_or(ImportError::Budget("stream size"))?,
     )?;
-    let capacity = (meter.limits.block_bytes / size) * size;
-    meter.reserve(capacity as u64)?;
-    let mut bytes = Vec::with_capacity(capacity);
+    if packer.buffer.len() + size > packer.limit {
+        packer.flush(sink, meter, control).await?;
+    }
     let mut chunks = Vec::new();
+    let mut span_start = packer.buffer.len() as u64;
     let mut actual = 0u64;
     for value in values {
         if actual.is_multiple_of(4096) {
             control.check()?;
         }
         require(actual < count, "accessor iterator longer than declared")?;
-        encode(value, &mut bytes)?;
-        actual += 1;
-        if bytes.len() == capacity {
-            flush(&mut bytes, &mut chunks, blocks, sink, meter, control).await?;
+        if packer.buffer.len() + size > packer.limit {
+            let span_len = packer.buffer.len() as u64 - span_start;
+            if span_len > 0 {
+                chunks.push(BlobSpan {
+                    role: packer.current_role(),
+                    offset: span_start,
+                    len: span_len,
+                });
+            }
+            packer.flush(sink, meter, control).await?;
+            span_start = 0;
         }
+        packer.ensure_space(size, meter)?;
+        encode(value, &mut packer.buffer)?;
+        actual += 1;
     }
     require(actual == count, "accessor iterator shorter than declared")?;
-    if !bytes.is_empty() {
-        flush(&mut bytes, &mut chunks, blocks, sink, meter, control).await?;
+    let tail_len = packer.buffer.len() as u64 - span_start;
+    if tail_len > 0 {
+        chunks.push(BlobSpan {
+            role: packer.current_role(),
+            offset: span_start,
+            len: tail_len,
+        });
     }
-    meter.release(capacity as u64);
     Ok(TypedStream {
         format,
         count,
         stride: size as u32,
         chunks,
     })
-}
-async fn flush<S: BlobSink>(
-    bytes: &mut Vec<u8>,
-    chunks: &mut Vec<BlobSpan>,
-    blocks: &mut Vec<DataBlock>,
-    sink: &mut S,
-    meter: &mut Meter<'_>,
-    control: &ImportControl<'_>,
-) -> ImportResult<()> {
-    let blob = meter.emit(sink, bytes, control).await?;
-    let role = format!("geometry/{}", blocks.len());
-    let len = bytes.len() as u64;
-    blocks.push(DataBlock {
-        role: role.clone(),
-        blob,
-        len,
-    });
-    chunks.push(BlobSpan {
-        role,
-        offset: 0,
-        len,
-    });
-    bytes.clear();
-    Ok(())
 }

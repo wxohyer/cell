@@ -1276,6 +1276,7 @@ mod hdr_material_tests {
         // Logical >32MiB RGBA8 old-budget limit, with no payload/proof. Metadata
         // is valid; the consumer must report format+source rather than budget.
         let texture = TextureAsset {
+            encoding: cell_3d::asset::TextureEncoding::Raw,
             format: PixelFormat::Rgba16Float,
             origin: PixelOrigin::TopLeft,
             blocks: vec![DataBlock {

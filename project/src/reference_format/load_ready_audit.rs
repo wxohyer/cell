@@ -304,6 +304,7 @@ impl ReadyAudit {
         self.counts[kind] = self.counts[kind].saturating_add(1);
         self.mark_used();
     }
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub(super) fn counters(&self) -> [u64; 6] {
         [
             self.counts[0],

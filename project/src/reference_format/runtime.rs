@@ -427,7 +427,7 @@ impl Runtime {
             at: chrono::Utc::now(),
         };
         let published_ref = objects.put(project, Role::PublishedCommit, &published, &mut b)?;
-        let mut source_history = history::HistoryProjection::default();
+        let source_history = history::HistoryProjection::default();
         let history_ref = source_history.project(
             history,
             project,
@@ -884,15 +884,15 @@ impl Runtime {
             objects: Arc::new(objects),
             projected: OnceLock::new(),
         });
-        let (reservation, projection_admission) = match WalReservation::from_facts(facts.clone(), b)
-        {
-            Ok(value) => (Some(value), None),
-            // 上界不足仍保原语义候选，等待原candidate的异步精确预备。
-            Err(error) if error.code == crate::ProjectErrorCode::BudgetExceeded => {
-                (None, Some(error))
-            }
-            Err(error) => return Err(error),
-        };
+        let (reservation, _projection_admission) =
+            match WalReservation::from_facts(facts.clone(), b) {
+                Ok(value) => (Some(value), None),
+                // 上界不足仍保原语义候选，等待原candidate的异步精确预备。
+                Err(error) if error.code == crate::ProjectErrorCode::BudgetExceeded => {
+                    (None, Some(error))
+                }
+                Err(error) => return Err(error),
+            };
         self.pending_payload_after(&facts.objects)?;
         // 原Hot准备结束后的余量随候选move；接受前重核当前pending交叉关系，
         // 包括ACK后的复用，不创建新Hot/Cold，也不在安装后才返回失败。
@@ -927,7 +927,8 @@ impl Runtime {
             owners,
             objects: facts.objects.clone(),
             facts,
-            projection_admission,
+            #[cfg(test)]
+            projection_admission: _projection_admission,
             exact_task: std::sync::Mutex::new(None),
             compatibility_budget: std::sync::Mutex::new(compatibility_budget),
             compatibility_verified: OnceLock::new(),
@@ -1045,6 +1046,7 @@ pub(crate) struct PreparedEvent {
     pub(crate) owners: BTreeMap<AssetId, AuthorOwner>,
     pub(crate) objects: Arc<ObjectBatch>,
     pub(crate) facts: Arc<AcceptedEventFacts>,
+    #[cfg(test)]
     pub(crate) projection_admission: Option<crate::ProjectCommandError>,
     pub(crate) exact_task: std::sync::Mutex<Option<FrozenPrefixProjection>>,
     compatibility_budget: std::sync::Mutex<Budget>,

@@ -51,7 +51,7 @@ pub(super) fn encode_manifest(blobs: &[BlobReference]) -> Vec<u8> {
     bytes
 }
 
-fn decode_manifest(mut bytes: &[u8]) -> Result<Vec<BlobReference>> {
+pub(super) fn decode_manifest(mut bytes: &[u8]) -> Result<Vec<BlobReference>> {
     if read_field::<5>(&mut bytes)? != MANIFEST_MAGIC {
         return Err(damaged("raw document manifest format"));
     }
@@ -112,7 +112,9 @@ fn check_raw_layout(manifest: &[BlobReference], groups: &[GroupLocation]) -> Res
         }
         for chunk in &group.chunks {
             let expected = remaining.min(PAGE_LIMIT as u64);
-            if expected == 0 || u64::from(chunk.length) != expected {
+            let max_framed =
+                expected + u64::from(crate::document_storage::segment::MAX_FRAME_OVERHEAD);
+            if expected == 0 || u64::from(chunk.length) > max_framed {
                 return Err(damaged("raw document chunk length"));
             }
             remaining -= expected;
@@ -138,19 +140,30 @@ async fn collect_payload<S: AsyncStorage>(
     max_bytes: u64,
     read_budget: &mut DocumentStorageReadBudget,
 ) -> Result<Vec<u8>> {
-    let size = chunks
+    let logical_cap = max_bytes.min(PROJECT_DOCUMENT_RESOURCE_MAX_BYTES as u64);
+    if reference.is_some_and(|reference| reference.len > logical_cap) {
+        return Err(budget("raw resource payload exceeds read budget"));
+    }
+    let physical = chunks
         .iter()
         .map(|chunk| u64::from(chunk.length))
         .sum::<u64>();
-    if size > max_bytes || size > PROJECT_DOCUMENT_RESOURCE_MAX_BYTES as u64 {
+    let overhead = (chunks.len() as u64).saturating_mul(u64::from(
+        crate::document_storage::segment::MAX_FRAME_OVERHEAD,
+    ));
+    if physical > logical_cap.saturating_add(overhead) {
         return Err(budget("raw resource payload exceeds read budget"));
     }
-    let mut bytes = Vec::with_capacity(size as usize);
-    for chunk in chunks {
-        bytes.extend(reader.read_record(*chunk, PAGE_LIMIT, read_budget).await?);
+    let cap_hint = reference.map_or(physical as usize, |r| r.len as usize);
+    let mut bytes = Vec::with_capacity(cap_hint);
+    for decoded in reader.read_records(chunks, PAGE_LIMIT, read_budget).await? {
+        if (bytes.len() + decoded.len()) as u64 > logical_cap {
+            return Err(budget("raw resource payload exceeds read budget"));
+        }
+        bytes.extend_from_slice(&decoded);
     }
     if reference.is_some_and(|reference| {
-        reference.len != size || reference.blob != BlobId::for_bytes(&bytes)
+        reference.len != bytes.len() as u64 || reference.blob != BlobId::for_bytes(&bytes)
     }) {
         return Err(damaged("raw resource payload digest"));
     }

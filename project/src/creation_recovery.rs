@@ -103,6 +103,7 @@ impl ProjectCreationRecoveryRequest {
 pub(crate) struct CreationPublicationConfirmed {
     publication: ProjectReferencePublicationRecovery,
     name: String,
+    #[cfg(target_arch = "wasm32")]
     created_at: chrono::DateTime<chrono::Utc>,
     loaded: refs::ReferenceLoaded,
     domains: Vec<Arc<dyn crate::ProjectDomainAdapter>>,
@@ -111,12 +112,14 @@ pub(crate) struct CreationPublicationConfirmed {
     budget: refs::Budget,
 }
 impl CreationPublicationConfirmed {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn publication(&self) -> &ProjectReferencePublicationRecovery {
         &self.publication
     }
     pub(crate) fn name(&self) -> &str {
         &self.name
     }
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn created_at(&self) -> chrono::DateTime<chrono::Utc> {
         self.created_at
     }
@@ -206,12 +209,14 @@ pub(crate) async fn recover_publication<S: cell_storage::AsyncStorage>(
     budget.stage(metadata)?;
     budget.resident(metadata)?;
     let name = loaded.settings.name.clone();
+    #[cfg(target_arch = "wasm32")]
     let created_at = loaded.state.catalog.created_at;
     let confirmed = plan.acknowledge(storage, fence, &mut budget).await?;
     loaded.runtime.head = confirmed;
     Ok(CreationPublicationConfirmed {
         publication: plan.original().clone(),
         name,
+        #[cfg(target_arch = "wasm32")]
         created_at,
         loaded,
         domains: domains.to_vec(),

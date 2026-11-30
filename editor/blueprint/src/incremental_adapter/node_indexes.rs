@@ -29,7 +29,6 @@ pub(super) struct ReverseReferences {
 pub(super) struct LocatorMetrics {
     pub(super) count: u64,
     pub(super) height: usize,
-    pub(super) native: u64,
 }
 impl ReverseReferences {
     fn node(&mut self, key: NodeKey, reference: AttachmentRef) {
@@ -136,9 +135,6 @@ impl ReverseReferences {
                     .max(self.max_pin_height)
                     .max(self.max_group_height),
             )
-    }
-    pub(super) fn max_group_children(&self) -> usize {
-        self.max_group_len
     }
     pub(super) fn max_node_refs(&self) -> usize {
         self.max_node_len
@@ -278,19 +274,6 @@ impl ReverseReferences {
         Ok(LocatorMetrics {
             count: refs.map_or(0, |r| r.len()) as u64,
             height: refs.map_or(0, |r| r.height()),
-            native: node_budget::map::<AttachmentRef, ()>(refs.map_or(0, |r| r.len()))?,
-        })
-    }
-    pub(super) fn group_children_summary(
-        &self,
-        graph: GraphId,
-        group: PresentationId,
-    ) -> Result<LocatorMetrics, ProjectCommandError> {
-        let refs = self.groups.get(&(graph, group));
-        Ok(LocatorMetrics {
-            count: refs.map_or(0, |r| r.len()) as u64,
-            height: refs.map_or(0, |r| r.height()),
-            native: node_budget::map::<PresentationId, ()>(refs.map_or(0, |r| r.len()))?,
         })
     }
     pub(super) fn replace_node_row(

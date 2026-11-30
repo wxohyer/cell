@@ -43,6 +43,7 @@ fn proof(width: u32, height: u32, pixels: &[[u16; 4]], format: PixelFormat) -> V
         })
         .collect();
     TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format,
         origin: PixelOrigin::TopLeft,
         blocks,
@@ -191,6 +192,7 @@ fn parameters_match_existing_environment_rules_and_rgba8_is_unsupported() {
 fn peak_admission_counts_all_proof_mips_capacity_metadata_and_host_residency() {
     let bytes = encoded(&[[0x4000, 0, 0, 0]; 5]);
     let texture = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba16Float,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {
@@ -337,6 +339,7 @@ fn cancellation_during_preflight_or_fill_returns_no_environment() {
 fn sealed_decoder_rejects_malformed_dimensions_bytes_and_nonfinite_components() {
     let decode = |width, height, bytes: Vec<u8>| {
         TextureAsset {
+            encoding: cell_3d::asset::TextureEncoding::Raw,
             format: PixelFormat::Rgba16Float,
             origin: PixelOrigin::TopLeft,
             blocks: vec![DataBlock {

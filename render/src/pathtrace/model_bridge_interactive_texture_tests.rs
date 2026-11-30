@@ -11,6 +11,7 @@ fn large_texture_source() -> Source {
         })
         .collect::<Vec<u8>>();
     source.texture = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

@@ -22,6 +22,7 @@ pub(crate) struct SchemaSourceIdentity<'a> {
     pub rules: u32,
 }
 #[derive(Clone, Copy)]
+#[allow(dead_code)] // Complete JSON/schema value grammar; non-Text variants are also exercised in tests
 pub(crate) enum SchemaValueSource<'a> {
     Null,
     Bool(bool),
@@ -278,9 +279,6 @@ pub(crate) struct MeasuredActionSchema<'s, 'a> {
 impl MeasuredActionSchema<'_, '_> {
     pub(crate) fn metrics(&self) -> ActionSchemaMetrics {
         self.metrics
-    }
-    pub(crate) fn identity(&self) -> SchemaSourceIdentity<'_> {
-        self.source.identity
     }
 }
 struct Meter<'a, E, L, R> {
@@ -3482,10 +3480,6 @@ const ATTACHMENT_EXTRA_OPERATIONS: &[OperationSource<'static>] = &[
     },
 ];
 
-/// 仅纯 utility/协议展示候选使用。正式 Project 环境必须 measure + materialize。
-pub(crate) fn utility_schema(flavor: ActionSchemaFlavor) -> ProjectDomainSchema {
-    emit_schema(&current_source(flavor)).expect("built-in borrowed action schema is valid")
-}
 pub(crate) fn raw_action_source(operation: &str) -> Option<ActionSource<'static>> {
     RAW_ACTIONS
         .iter()

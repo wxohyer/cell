@@ -2683,9 +2683,6 @@ impl WebProjectSession {
         }
         Ok(resource)
     }
-    async fn create(project: ProjectId, name: &str) -> Result<Self, WebProjectError> {
-        Self::create_with_profile(project, name, None, Vec::new()).await
-    }
     async fn create_with_profile(
         project: ProjectId,
         name: &str,
@@ -2784,13 +2781,6 @@ impl WebProjectSession {
             _lease: Some(lease),
         })
     }
-    async fn open(
-        project: ProjectId,
-        access_mode: ProjectAccessMode,
-        database: &str,
-    ) -> Result<Self, WebProjectError> {
-        Self::open_with_domains(project, access_mode, database, Vec::new()).await
-    }
     async fn open_with_domains(
         project: ProjectId,
         access_mode: ProjectAccessMode,
@@ -2825,14 +2815,6 @@ impl WebProjectSession {
             ));
         }
         Self::open_with_lease_and_domains(project, access_mode, database, lease, domains).await
-    }
-    async fn open_with_lease(
-        project: ProjectId,
-        access_mode: ProjectAccessMode,
-        database: &str,
-        lease: Option<WebProjectWriteLease>,
-    ) -> Result<Self, WebProjectError> {
-        Self::open_with_lease_and_domains(project, access_mode, database, lease, Vec::new()).await
     }
     async fn open_with_lease_and_domains(
         project: ProjectId,
@@ -3302,105 +3284,6 @@ impl WebProjectSessionRegistry {
             generation,
             _lease: Some(lease),
         });
-        self.sessions
-            .borrow_mut()
-            .insert(project, Rc::downgrade(&session));
-        Ok(session)
-    }
-
-    /// Import a complete saved workspace. Index publication is the visibility boundary;
-    /// neither partial staging nor duplicate identity can replace a registered project.
-    pub async fn import_project(
-        &self,
-        request: crate::ProjectImportRequest,
-    ) -> Result<Rc<WebProjectSession>, crate::ProjectStoreError> {
-        use crate::{ProjectStoreError, ProjectStoreErrorCode};
-        let store_error = |error: WebProjectError| {
-            let code = match &error {
-                WebProjectError::Lease(WebProjectLeaseError::Busy(_)) => {
-                    ProjectStoreErrorCode::LeaseBusy
-                }
-                _ => ProjectStoreErrorCode::StorageUnavailable,
-            };
-            ProjectStoreError::provider_with_code(code, "import project", error)
-        };
-        let validated = crate::project_import::validate(request).await?;
-        let project = validated.manifest.project_id;
-        if self.index.contains(project).await.map_err(store_error)? {
-            return Err(ProjectStoreError::provider_with_code(
-                ProjectStoreErrorCode::AlreadyExists,
-                "import project",
-                "浏览器中已存在相同身份的项目，请从“打开项目”中打开；导入不会覆盖已有项目",
-            ));
-        }
-        let project_lease = WebProjectWriteLease::acquire(project)
-            .await
-            .map_err(|error| store_error(error.into()))?;
-        let unique: ProjectCommandId = SystemIdGenerator.generate();
-        let database = format!("cell-baseline-1-project-import-{project}-{unique}");
-        let storage = WebHybridStorage::open(&database)
-            .await
-            .map_err(|error| store_error(error.into()))?;
-        let context = OperationContext::default().with_budget(crate::PROJECT_IMPORT_MAX_FILE_BYTES);
-        let staged = async {
-            for path in &validated.paths {
-                let bytes = validated.storage.read_async(path, &context).await?;
-                storage.write_atomic_async(path, &bytes, &context).await?;
-            }
-            WebProjectSession::open_with_lease(
-                project,
-                ProjectAccessMode::Writable,
-                &database,
-                Some(project_lease),
-            )
-            .await
-        }
-        .await;
-        let session = match staged {
-            Ok(session) => Rc::new(session),
-            Err(error) => {
-                // Only this attempt's fresh database is affected. No index entry exists yet.
-                cleanup_import_storage(&storage).await;
-                return Err(store_error(error));
-            }
-        };
-        // Serialize all registry updates across tabs; reread under the lock to avoid
-        // overwriting another project's registration with a stale index snapshot.
-        let _index_lease = match WebProjectWriteLease::acquire_index(project).await {
-            Ok(lease) => lease,
-            Err(error) => {
-                cleanup_import_storage(&storage).await;
-                return Err(store_error(error.into()));
-            }
-        };
-        let mut index = match self.index.read().await {
-            Ok(index) => index,
-            Err(error) => {
-                cleanup_import_storage(&storage).await;
-                return Err(store_error(error));
-            }
-        };
-        if index.projects.contains_key(&project) {
-            cleanup_import_storage(&storage).await;
-            return Err(ProjectStoreError::provider_with_code(
-                ProjectStoreErrorCode::AlreadyExists,
-                "import project",
-                "项目已导入，未覆盖已有项目",
-            ));
-        }
-        let manifest = session.manifest();
-        index.projects.insert(
-            project,
-            WebProjectRecord {
-                project_id: project,
-                name: manifest.name.clone(),
-                created_at: manifest.created_at,
-                last_opened_at: Utc::now(),
-            },
-        );
-        index.databases.insert(project, database);
-        // A write error may have an unknown result: retain staged data, never auto-retry.
-        self.index.write(&index).await.map_err(store_error)?;
         self.sessions
             .borrow_mut()
             .insert(project, Rc::downgrade(&session));

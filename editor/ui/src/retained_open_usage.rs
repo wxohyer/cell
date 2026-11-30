@@ -1,8 +1,12 @@
 //! 同次retained验证的Stage投影；不决定文档合法性、不构造证明对象或缓存。
 //! 只覆盖空CSS/空作者attrs、无资源的原生Label/定位与线性容器。其它合法
 //! 文档返回None，继续原费用。真实验证仍先执行，原opening peak并未降低。
-use crate::layout_document::{ChildLink, LayoutBudget, LayoutDocument, StoredSlot, UiLayoutNode};
-use eui::declarative::{SourceElementKey, StyleSource, UiElement, WidgetFactoryRegistry};
+use crate::layout_document::LayoutBudget;
+#[cfg(test)]
+use crate::layout_document::{ChildLink, LayoutDocument, StoredSlot, UiLayoutNode};
+#[cfg(test)]
+use eui::declarative::SourceElementKey;
+use eui::declarative::{StyleSource, UiElement, WidgetFactoryRegistry};
 use std::mem::size_of;
 
 fn text(len: usize) -> Option<u64> {
@@ -47,6 +51,7 @@ fn growth_capacity(len: usize) -> Option<usize> {
 
 /// 只计已经过原serde/typed校验的Slot实际JSON数字字段；不解析另一套JSON。
 /// 完整named patterns使新增字段/variant必须重新闭合，None/Auto/bool/枚举无数字。
+#[cfg(test)]
 fn slot_number_fields(slot: StoredSlot) -> Option<u64> {
     use crate::layout_document::{
         StoredAnchorAxis, StoredDockSize, StoredItemLayout, StoredLength,
@@ -216,6 +221,7 @@ pub(super) fn ir_stage(root: &UiElement, registry: &WidgetFactoryRegistry) -> Op
 
 /// 所有操作发生在原同步opening escrow内。1tree/source-key/pure-layout、
 /// 2lower、1author-build；decode和两个canonical Vec不共享正文副本。
+#[cfg(test)]
 pub(super) fn stage(
     bytes: &[u8],
     doc: &LayoutDocument,

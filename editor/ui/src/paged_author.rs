@@ -407,23 +407,42 @@ fn pack_widget_rows(
     asset: AssetId,
     rows: impl IntoIterator<Item = Result<(UiNodeId, Vec<u8>)>>,
 ) -> Result<Vec<UiWidgetPage>> {
-    let mut pages = Vec::new();
-    let mut pending = Vec::new();
-    let mut bytes = 2; // Group count.
+    let mut all = Vec::new();
+    let mut total_bytes = 2usize;
     for row in rows {
         let (id, encoded) = row?;
-        if !pending.is_empty()
-            && (pending.len() == WIDGETS_PER_GROUP || bytes + encoded.len() > TARGET_WIDGET_BYTES)
-        {
-            pages.push(write_widgets(asset, &pending)?);
-            pending.clear();
-            bytes = 2;
-        }
-        bytes += encoded.len();
-        pending.push((id, encoded));
+        total_bytes += encoded.len();
+        all.push((id, encoded));
     }
-    if !pending.is_empty() {
-        pages.push(write_widgets(asset, &pending)?);
+    if all.is_empty() {
+        return Ok(Vec::new());
+    }
+    let target_groups = all
+        .len()
+        .div_ceil(WIDGETS_PER_GROUP)
+        .max(total_bytes.div_ceil(TARGET_WIDGET_BYTES))
+        .max(1);
+    let mut pages = Vec::with_capacity(target_groups);
+    let mut cursor = 0;
+    let mut groups_left = target_groups;
+    while cursor < all.len() {
+        let remaining = all.len() - cursor;
+        let ideal_count = remaining
+            .div_ceil(groups_left.max(1))
+            .clamp(1, WIDGETS_PER_GROUP);
+        let mut end = cursor;
+        let mut bytes = 2usize;
+        while end < all.len() && (end - cursor) < ideal_count {
+            let next_len = all[end].1.len();
+            if end > cursor && bytes + next_len > TARGET_WIDGET_BYTES {
+                break;
+            }
+            bytes += next_len;
+            end += 1;
+        }
+        pages.push(write_widgets(asset, &all[cursor..end])?);
+        cursor = end;
+        groups_left = groups_left.saturating_sub(1);
     }
     Ok(pages)
 }

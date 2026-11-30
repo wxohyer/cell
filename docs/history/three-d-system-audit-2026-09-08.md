@@ -45,7 +45,7 @@
 - PrefabDocument::validate 当前返回 ProjectCommandError（prefab.rs 57 行）；抽取时改为纯领域错误，
   scene_editor 再转译项目错误，避免三维核心依赖项目事务层。
 
-已有回归入口 [project_session.rs](../../editor/scene/tests/project_session.rs) 覆盖千实体 roundtrip、
+早期回归入口 `editor/scene/tests/project_session.rs`（历史基线 `cce021c8`，当前已由 [document_pages.rs](../../editor/scene/tests/document_pages.rs) 替代）覆盖千实体 roundtrip、
 复制身份映射、审阅后应用、独立 Prefab 格式、跨资源引用和保存重开；本次只查看测试源码，未重新运行。
 
 ## 3. 大 Blob 与导入事务是首期前置工作

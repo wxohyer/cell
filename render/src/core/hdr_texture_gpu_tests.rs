@@ -65,6 +65,7 @@ fn verified(format: PixelFormat, levels: &[(u32, u32, Vec<u8>)]) -> Arc<Verified
         })
         .collect();
     let asset = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

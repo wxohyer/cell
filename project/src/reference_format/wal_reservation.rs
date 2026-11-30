@@ -177,6 +177,7 @@ impl WalReservation {
                 _ => false,
             }
     }
+    #[cfg(test)]
     pub(crate) fn from_batch(
         project: db::ProjectId,
         sequence: u64,
@@ -188,6 +189,7 @@ impl WalReservation {
     ) -> Result<Self> {
         Self::from_batch_at(project, sequence, objects, state, frame, cursor, None, b)
     }
+    #[cfg(test)]
     pub(crate) fn from_batch_at(
         project: db::ProjectId,
         sequence: u64,

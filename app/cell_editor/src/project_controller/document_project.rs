@@ -389,6 +389,51 @@ impl ProjectController {
     }
 }
 
+pub(crate) async fn mount_headless_document_port(
+    session: ProjectDocumentProjectHandle,
+    path: Option<PathBuf>,
+    source: ProjectDocumentSource,
+) -> Result<ProjectSessionHandle, ProjectSessionPortError> {
+    session.authorize_project_view()?;
+    let mut records = BTreeMap::new();
+    let mut after = None;
+    loop {
+        let page = session.list_project_documents(source, after, 128).await?;
+        for asset in page.assets {
+            records.insert(asset.id, asset);
+        }
+        match page.next_after {
+            Some(next) => after = Some(next),
+            None => break,
+        }
+    }
+    let port = SelectedDocumentPort {
+        session,
+        directory: Arc::new(Mutex::new(records)),
+        path,
+        #[cfg(not(target_arch = "wasm32"))]
+        selected_at: Instant::now(),
+        #[cfg(not(target_arch = "wasm32"))]
+        first_edit_accepted: std::sync::atomic::AtomicBool::new(false),
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    return Ok(Arc::new(port));
+    #[cfg(target_arch = "wasm32")]
+    return Ok(std::rc::Rc::new(port));
+}
+
+pub(crate) fn mount_selected_document_port(
+    session: ProjectDocumentProjectHandle,
+    snapshot: Option<&ProjectDocumentSnapshot>,
+    path: Option<PathBuf>,
+) -> Result<ProjectSessionHandle, ProjectSessionPortError> {
+    let port = SelectedDocumentPort::mount(session, snapshot, path, Instant::now())?;
+    #[cfg(not(target_arch = "wasm32"))]
+    return Ok(Arc::new(port));
+    #[cfg(target_arch = "wasm32")]
+    return Ok(std::rc::Rc::new(port));
+}
+
 pub(super) struct SelectedDocumentPort {
     session: ProjectDocumentProjectHandle,
     directory: DirectoryCache,
@@ -438,6 +483,18 @@ impl SelectedDocumentPort {
         main: Option<AssetId>,
         opened: impl FnOnce(ProjectSessionHandle) -> ProjectTaskEvent,
     ) -> ProjectTaskEvent {
+        self.into_open_event_with_ui(main, None, opened)
+    }
+
+    pub(super) fn into_open_event_with_ui(
+        self,
+        main: Option<AssetId>,
+        preloaded_ui: Option<(
+            cell_project::ProjectDocumentBaseline,
+            Box<ui_editor::layout_document::LayoutDocument>,
+        )>,
+        opened: impl FnOnce(ProjectSessionHandle) -> ProjectTaskEvent,
+    ) -> ProjectTaskEvent {
         let directory = self.directory.clone();
         #[cfg(not(target_arch = "wasm32"))]
         let session = Arc::new(self);
@@ -447,6 +504,7 @@ impl SelectedDocumentPort {
             event: Box::new(opened(session)),
             directory,
             main,
+            preloaded_ui,
         }
     }
 

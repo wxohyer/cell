@@ -572,6 +572,7 @@ impl Inventory<'_> {
     pub async fn retain<S: BlobSink>(
         &self,
         table: &IdentityTable,
+        retain_bytes_flag: bool,
         sink: &mut S,
         meter: &mut Meter<'_>,
         control: &ImportControl<'_>,
@@ -579,7 +580,11 @@ impl Inventory<'_> {
         let mut result = Vec::new();
         for file in &self.files {
             let bytes = self.bytes(file.location);
-            let chunks = retain_bytes(bytes, sink, meter, control).await?;
+            let chunks = if retain_bytes_flag {
+                retain_bytes(bytes, sink, meter, control).await?
+            } else {
+                Vec::new()
+            };
             result.push(SourceFile {
                 source: table.source(&format!("file/{}", file.path))?,
                 path: file.path.clone(),

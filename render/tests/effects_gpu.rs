@@ -929,6 +929,7 @@ impl CanonicalFxFixture {
         );
         let pixels = [[255, 0, 0, 255].repeat(4), vec![0, 255, 0, 255]].concat();
         let texture = TextureAsset {
+            encoding: cell_3d::asset::TextureEncoding::Raw,
             format: PixelFormat::Rgba8Unorm,
             origin: PixelOrigin::TopLeft,
             blocks: vec![DataBlock {
@@ -1464,6 +1465,7 @@ fn large_canonical_fx(size: u32) -> CanonicalFxFixture {
     let mut fixture = CanonicalFxFixture::new();
     let pixels = [255, 0, 0, 255].repeat((size * size) as usize);
     fixture.texture.document = TextureAsset {
+        encoding: cell_3d::asset::TextureEncoding::Raw,
         format: PixelFormat::Rgba8Unorm,
         origin: PixelOrigin::TopLeft,
         blocks: vec![DataBlock {

@@ -112,6 +112,7 @@ impl MutationPlan {
 impl Working {
     /// Shared NodeData fields preserve signature, bindings and every Pin. The
     /// original apply validator still checks complete identity and endpoint rules.
+    #[cfg(test)]
     pub(super) fn prepare_common_field(
         &self,
         asset: AssetId,
@@ -125,7 +126,7 @@ impl Working {
         asset: AssetId,
         revision: u64,
         request: &SemanticActionRequest,
-        mut candidate: Option<&mut Option<Working>>,
+        candidate: Option<&mut Option<Working>>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         let Some(contract) = CommonFieldContract::from_request(request)? else {
             return Ok(None);

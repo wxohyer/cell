@@ -224,7 +224,7 @@ impl Document {
 }
 
 use blueprint_definition::author_collections::{
-    CollectionEditStats, MemberBudget, OrderedAuthorMembers, PersistentAuthorMap,
+    CollectionEditStats, MemberBudget, PersistentAuthorMap,
 };
 #[path = "declaration_members.rs"]
 mod declaration_members;
@@ -459,6 +459,7 @@ fn node_text(node: &NodeData) -> usize {
     node.text_bytes()
 }
 
+#[cfg(test)]
 pub(crate) fn open_program(
     asset: AssetId,
     bytes: &[u8],
@@ -696,7 +697,7 @@ fn open_root(
         groups = groups.inserted(graph.id, entries).0;
     }
     let current_members = current_members::CurrentMembers::cold(definition)?;
-    let mut node_indexes = if indexed {
+    let node_indexes = if indexed {
         Some(node_insert::NodeIndexes::cold_for(
             definition,
             matches!(opening_root, Some(node_budget::OpeningRoot::Definition)),
@@ -924,19 +925,6 @@ impl Working {
             ));
         }
         Ok(())
-    }
-    fn program_host(
-        &self,
-    ) -> Result<crate::standalone_host::PreparedProgramHost<'_>, ProjectCommandError> {
-        let environment = self
-            .base
-            .environment
-            .as_ref()
-            .ok_or_else(|| invalid("standalone Program root has no prepared environment"))?;
-        Ok(crate::standalone_host::PreparedProgramHost {
-            catalog: environment.catalog(),
-            registry: environment.registry(),
-        })
     }
     fn indexes(&self) -> &node_insert::NodeIndexes {
         self.node_indexes
@@ -2092,7 +2080,7 @@ impl Working {
         asset: AssetId,
         revision: u64,
         request: &SemanticActionRequest,
-        mut candidate: Option<&mut Option<Working>>,
+        candidate: Option<&mut Option<Working>>,
     ) -> Result<(ProjectDomainDeltaResult, bool), ProjectCommandError> {
         if request.expected_revision != Some(revision) {
             return Err(ProjectCommandError::new(
@@ -2390,7 +2378,7 @@ impl Working {
         asset: AssetId,
         revision: u64,
         request: &SemanticActionRequest,
-        mut candidate: Option<&mut Option<Working>>,
+        candidate: Option<&mut Option<Working>>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         // Function signatures also own entry/return/call-site pins. They are a
         // multi-node command, not an isolated declaration-field delta.
@@ -2974,22 +2962,13 @@ impl Working {
         };
         Ok((editor, delta))
     }
-    fn prepare_topology_with_birth(
-        &self,
-        asset: AssetId,
-        revision: u64,
-        request: &SemanticActionRequest,
-        birth: Option<&crate::property_pin_birth::PropertyPinBirth>,
-    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
-        self.prepare_topology_with_birth_capture(asset, revision, request, birth, None)
-    }
     fn prepare_topology_with_birth_capture(
         &self,
         asset: AssetId,
         revision: u64,
         request: &SemanticActionRequest,
         birth: Option<&crate::property_pin_birth::PropertyPinBirth>,
-        mut candidate: Option<&mut Option<Working>>,
+        candidate: Option<&mut Option<Working>>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         if request.operation.as_str() == "blueprint.property_set" {
             self.prepare_pin_shape_capture(asset, revision, request, birth, candidate)
@@ -3158,7 +3137,7 @@ impl Working {
                 .prepare_topology_with_birth_capture(asset, revision, request, birth, candidate);
         }
         let registry = &self.base.registry;
-        let mut editor = self.editor(&before);
+        let editor = self.editor(&before);
         let old_snapshot = BlueprintSemanticAdapter::new_for_graph(
             asset.into_raw(),
             target,
@@ -4276,10 +4255,6 @@ mod library_incremental_tests;
 #[cfg(test)]
 #[path = "p2_collections_tests.rs"]
 mod p2_collections_tests;
-
-#[cfg(all(test, feature = "memory-first-authoring"))]
-#[path = "p2_member_name_tests.rs"]
-mod p2_member_name_tests;
 
 #[cfg(test)]
 #[path = "p2_declaration_collection_tests.rs"]

@@ -1,7 +1,7 @@
 //! Confirmed Program property-Pin birth data. This is deterministic input, not
 //! permission to publish an author root or restore an arbitrary identity.
 use crate::*;
-use cell_id::{IdGeneratorExt, NamespacedIdGenerator};
+use cell_id::NamespacedIdGenerator;
 use cell_project::{
     ProjectCommandError, ProjectCommandId, ProjectDomainPrepareContext, ProjectEditCursor,
     ProjectEditSessionId, ProjectErrorCode,

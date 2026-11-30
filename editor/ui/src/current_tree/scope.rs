@@ -2,7 +2,7 @@
 //! subtree total comes from the validated source, even for a deep retirement.
 use super::measure::Weight;
 use super::*;
-use cell_semantics::{SemanticIdentity, SemanticRef, SemanticValue as V};
+use cell_semantics::{SemanticRef, SemanticValue as V};
 #[derive(Default)]
 pub(crate) struct TreeScope {
     pub(crate) nodes: u64,

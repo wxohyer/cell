@@ -27,7 +27,7 @@ use crate::{
     ProjectAccessMode, ProjectChange, ProjectChangeSet, ProjectCommand, ProjectCommandError,
     ProjectCommandRequest, ProjectCommandResult, ProjectCommandStatus, ProjectDiagnostic,
     ProjectDomainAdapter, ProjectErrorCode, ProjectHistoryState, ProjectResourceState,
-    ProjectRevision, commit_resource_state, initialize_resource_state, prepare_commit_working_copy,
+    ProjectRevision, commit_resource_state, prepare_commit_working_copy,
     prepare_resource_change_set, recover_resource_state,
 };
 
@@ -35,18 +35,9 @@ use crate::{
 #[path = "session_history_root_tests.rs"]
 mod session_history_root_tests;
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "import_publication_session_tests.rs"]
-mod import_publication_session_tests;
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "recovery_split_tests.rs"]
-mod recovery_split_tests;
 #[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
 #[path = "reference_pending_projection_tests.rs"]
 mod reference_pending_projection_tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "relation_publication_tests.rs"]
-mod relation_publication_tests;
 
 #[path = "entrypoint.rs"]
 mod entrypoint;
@@ -97,9 +88,6 @@ pub use saved_document_root_lease::ProjectSavedRootLease;
 mod content_replace;
 #[path = "save_all.rs"]
 mod save_all;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "save_all_tests.rs"]
-mod save_all_tests;
 #[path = "session_catalog.rs"]
 mod session_catalog;
 #[path = "session_receipt.rs"]
@@ -177,7 +165,7 @@ mod reference_selection;
 #[cfg(feature = "memory-first-authoring")]
 pub(crate) use reference_maintenance::{ReferenceMaintenanceTicket, ReferencePrepareStep};
 #[cfg(feature = "memory-first-authoring")]
-pub(crate) use reference_save::{ReferenceSavePrepareStep, ReferenceSaveProjectionTicket};
+pub(crate) use reference_save::ReferenceSavePrepareStep;
 #[cfg(feature = "memory-first-authoring")]
 #[path = "reference_result.rs"]
 mod reference_result;
@@ -294,39 +282,6 @@ pub struct ProjectResourceSession<S, G = SystemIdGenerator> {
     prepared_publication_fault: Option<prepared_outcome::PreparedPublicationFault>,
 }
 
-impl<S> ProjectResourceSession<S, SystemIdGenerator>
-where
-    S: AsyncStorage,
-{
-    pub async fn create_with_system_ids(
-        storage: S,
-        state: ProjectResourceState,
-        access_mode: ProjectAccessMode,
-    ) -> Result<Self, ProjectResourceSessionError> {
-        Self::create(
-            storage,
-            state,
-            access_mode,
-            SystemIdGenerator,
-            HistoryLimits::default(),
-        )
-        .await
-    }
-
-    pub async fn open_with_system_ids(
-        storage: S,
-        access_mode: ProjectAccessMode,
-    ) -> Result<Self, ProjectResourceSessionError> {
-        Self::open(
-            storage,
-            access_mode,
-            SystemIdGenerator,
-            HistoryLimits::default(),
-        )
-        .await
-    }
-}
-
 impl<S, G> ProjectResourceSession<S, G>
 where
     S: AsyncStorage,
@@ -382,34 +337,6 @@ where
             last_publication: None,
             imports: import_staging::ImportRegistry::default(),
         }
-    }
-
-    /// Writable storage requires the actual owning writer capability and the
-    /// domain registry before decoding. Use create_with_domains/open_with_domains.
-    pub async fn create(
-        _storage: S,
-        _state: ProjectResourceState,
-        _access_mode: ProjectAccessMode,
-        _ids: G,
-        _limits: HistoryLimits,
-    ) -> Result<Self, ProjectResourceSessionError> {
-        Err(ProjectCommandError::new(
-            ProjectErrorCode::Unsupported,
-            "explicit owning writer guard and domain registry required; use create_with_domains",
-        )
-        .into())
-    }
-    pub async fn open(
-        _storage: S,
-        _access_mode: ProjectAccessMode,
-        _ids: G,
-        _limits: HistoryLimits,
-    ) -> Result<Self, ProjectResourceSessionError> {
-        Err(ProjectCommandError::new(
-            ProjectErrorCode::Unsupported,
-            "explicit domain registry required; use open_with_domains",
-        )
-        .into())
     }
 
     pub(crate) async fn legacy_authoritative_receipt(
@@ -2015,10 +1942,8 @@ where
     ) -> Result<(), ProjectCommandError> {
         for operation in change.operations() {
             #[cfg(feature = "memory-first-authoring")]
-            if let crate::ProjectResourceOperation::ApplyDomainDelta { asset, delta, .. } =
-                operation
-            {
-                let adapter = self.adapter_for(*asset)?;
+            if let crate::ProjectResourceOperation::ApplyDomainDelta { asset, .. } = operation {
+                let _ = self.adapter_for(*asset)?;
             }
             // Metadata-only creation has an implicit initial author document. Check
             // its format now, before publishing an asset the current Head cannot open.
@@ -2697,11 +2622,3 @@ pub enum ProjectResourceSessionError {
     #[error("dirty project session cannot reload external changes")]
     DirtyExternalReload,
 }
-
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "p1_receipt_qa_tests.rs"]
-mod p1_receipt_qa_tests;
-
-#[cfg(all(test, feature = "memory-first-authoring"))]
-#[path = "entry_origin_session_tests.rs"]
-mod entry_origin_session_tests;

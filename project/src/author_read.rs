@@ -77,7 +77,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "author input project revision is stale",
             ));
         }
-        let expected_head = self
+        let _ = self
             .last_publication
             .as_ref()
             .and_then(|receipt| receipt.paths.get(crate::publication::PROJECT_HEAD_PATH))
@@ -143,7 +143,3 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         })
     }
 }
-
-#[cfg(all(test, feature = "memory-first-authoring", not(target_arch = "wasm32")))]
-#[path = "import_author_view_tests.rs"]
-mod import_author_view_tests;

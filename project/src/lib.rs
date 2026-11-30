@@ -45,15 +45,16 @@ mod document_page_payload;
 mod document_session;
 mod domain;
 pub use document_session::{
-    PROJECT_DOCUMENT_IMPORT_MAX_ASSETS, PROJECT_DOCUMENT_IMPORT_MAX_BYTES,
-    PROJECT_DOCUMENT_MAX_GROUPS, PROJECT_DOCUMENT_PAGE_MAX_BYTES,
-    PROJECT_DOCUMENT_RESOURCE_MAX_BYTES, ProjectDocumentBaseline, ProjectDocumentBlobImport,
-    ProjectDocumentCommandReceipt, ProjectDocumentInitialState, ProjectDocumentList,
-    ProjectDocumentMaintenanceReceipt, ProjectDocumentPageChanges, ProjectDocumentPageEdit,
-    ProjectDocumentPageGroup, ProjectDocumentPageSplice, ProjectDocumentPages,
-    ProjectDocumentPreparedCommand, ProjectDocumentProjectHandle, ProjectDocumentResourceImport,
-    ProjectDocumentSessionPort, ProjectDocumentSessionState, ProjectDocumentSnapshot,
-    ProjectDocumentSource,
+    DocumentProjectUpgradeReport, PROJECT_DOCUMENT_IMPORT_MAX_ASSETS,
+    PROJECT_DOCUMENT_IMPORT_MAX_BYTES, PROJECT_DOCUMENT_MAX_GROUPS,
+    PROJECT_DOCUMENT_PAGE_MAX_BYTES, PROJECT_DOCUMENT_RESOURCE_MAX_BYTES, ProjectDocumentBaseline,
+    ProjectDocumentBlobImport, ProjectDocumentCommandReceipt, ProjectDocumentInitialState,
+    ProjectDocumentList, ProjectDocumentMaintenanceReceipt, ProjectDocumentPageChanges,
+    ProjectDocumentPageEdit, ProjectDocumentPageGroup, ProjectDocumentPageSplice,
+    ProjectDocumentPages, ProjectDocumentPreparedCommand, ProjectDocumentProjectHandle,
+    ProjectDocumentResourceImport, ProjectDocumentSessionPort, ProjectDocumentSessionState,
+    ProjectDocumentSnapshot, ProjectDocumentSource, RawResourceUpgradeInput,
+    RawResourceUpgradeOutput,
 };
 mod domain_preparation;
 #[cfg(feature = "memory-first-authoring")]
@@ -123,7 +124,6 @@ pub use history::{ProjectSettingsSource, ProjectSettingsSourceQuery, ProjectSett
 /// Unwired P3.0a immutable history codecs; not a supported persistence path.
 pub mod history_objects;
 pub mod history_payloads;
-pub mod history_sequence_wal;
 #[cfg(feature = "memory-first-authoring")]
 pub use history::ProjectPreparedSessionEdit;
 #[cfg(feature = "memory-first-authoring")]
@@ -167,7 +167,6 @@ pub use read_admission::{
     ProjectReadAdmission, ProjectReadAdmissionError, ProjectReadAdmissionHandle,
     ProjectReadAdmissionPhase,
 };
-mod normalized_history;
 mod object_codec;
 mod package_source_read;
 pub mod publication;
@@ -327,9 +326,7 @@ pub use snapshot::{
     ProjectSessionState, ProjectSnapshot,
 };
 pub use staging::{ProjectCommitError, ProjectCommitId};
-pub(crate) use staging::{
-    commit_resource_state, initialize_resource_state, recover_resource_state,
-};
+pub(crate) use staging::{commit_resource_state, recover_resource_state};
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::DesktopProjectStoreProvider;
 pub use store::{

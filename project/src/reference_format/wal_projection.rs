@@ -67,6 +67,7 @@ struct PrefixState {
 pub(crate) struct PrefixProjectionCarrier {
     target: LiveSource,
     rows: Arc<[WalReservation]>,
+    #[allow(dead_code)] // 保留投影基线来源所有权在载体内存活
     base: ProjectionSource,
     state: Mutex<PrefixState>,
 }

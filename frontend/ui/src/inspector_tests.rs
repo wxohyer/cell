@@ -1,3 +1,5 @@
+#[path = "inspector_cross_axis_tests.rs"]
+mod cross_axis;
 #[path = "inspector_mixed_boolean_tests.rs"]
 mod mixed_boolean;
 

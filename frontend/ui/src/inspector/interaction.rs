@@ -716,7 +716,7 @@ pub(super) fn variant(field: &UiInspectorFieldSpec) -> &'static str {
         UiInspectorEditorKind::Formula => "formula-v1",
         UiInspectorEditorKind::Color => "color-v1",
         UiInspectorEditorKind::Boolean => "boolean-v1",
-        UiInspectorEditorKind::Alignment => "alignment-v1",
+        UiInspectorEditorKind::Alignment(_) => "alignment-v1",
         UiInspectorEditorKind::AnchorPreset => "anchor-v1",
         UiInspectorEditorKind::Choice
         | UiInspectorEditorKind::DockRegion
@@ -724,16 +724,6 @@ pub(super) fn variant(field: &UiInspectorFieldSpec) -> &'static str {
         UiInspectorEditorKind::Toggle => "toggle-v1",
         UiInspectorEditorKind::ReadOnly | UiInspectorEditorKind::Heading => "label-v1",
         _ => "text-v1",
-    }
-}
-
-pub(super) fn alignment_axis(key: &str) -> AlignmentAxis {
-    if key.ends_with("vertical") {
-        AlignmentAxis::Vertical
-    } else if key.ends_with("cross_align") {
-        AlignmentAxis::Cross
-    } else {
-        AlignmentAxis::Horizontal
     }
 }
 

@@ -14,9 +14,7 @@ use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, Widget, WidgetId,
 };
-use eui_components::{
-    AlignmentAxis, AlignmentChoice, AlignmentStripWidget, AnchorPresetPickerWidget,
-};
+use eui_components::{AlignmentChoice, AlignmentStripWidget, AnchorPresetPickerWidget};
 use ui_editor::UiNodeId;
 
 use crate::{
@@ -27,7 +25,7 @@ use crate::{
     inspector_schema::{UiInspectorEditorKind, UiInspectorFieldSpec},
 };
 use groups::InspectorRowGroups;
-use interaction::{alignment_axis, choices, lease, matches_field_value, variant};
+use interaction::{choices, lease, matches_field_value, variant};
 use presentation::Updates;
 
 #[path = "inspector_color.rs"]
@@ -143,7 +141,6 @@ pub struct UiWidgetInspector {
     draft_leases: BTreeMap<Key, UiInspectorLease>,
     projected_values: BTreeMap<Key, String>,
     placeholders: BTreeMap<Key, &'static str>,
-    alignment_initialized: BTreeSet<Key>,
     submitted: BTreeMap<Key, FieldSubmission>,
     batch_submissions: BTreeMap<WidgetId, String>,
     batch_lease: Option<UiInspectorLease>,
@@ -198,7 +195,6 @@ impl UiWidgetInspector {
             draft_leases: BTreeMap::new(),
             projected_values: BTreeMap::new(),
             placeholders: BTreeMap::new(),
-            alignment_initialized: BTreeSet::new(),
             submitted: BTreeMap::new(),
             batch_submissions: BTreeMap::new(),
             batch_lease: None,
@@ -306,8 +302,6 @@ impl UiWidgetInspector {
         self.draft_leases.retain(|key, _| active.contains(key));
         self.projected_values.retain(|key, _| active.contains(key));
         self.placeholders.retain(|key, _| active.contains(key));
-        self.alignment_initialized
-            .retain(|key| active.contains(key));
         self.submitted.retain(|key, _| active.contains(key));
         self.event_option_revisions
             .retain(|key, _| active.contains(key));

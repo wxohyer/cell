@@ -215,7 +215,13 @@ impl State {
 
     fn inspector_fields(
         &self,
-    ) -> Option<InspectorFields<'_, impl Fn(UiNodeId) -> Option<StoredSlot>>> {
+    ) -> Option<
+        InspectorFields<
+            '_,
+            impl Fn(UiNodeId) -> Option<StoredSlot>,
+            impl Fn(UiNodeId) -> Option<UiNodeId>,
+        >,
+    > {
         let (document, selected) = self.inspector_selection()?;
         Some(InspectorFields {
             document,
@@ -225,6 +231,10 @@ impl State {
             registry: &self.registry,
             stylesheet: self.preview.as_ref().map(LayoutPreview::stylesheet),
             slot: |id| self.displayed_slot(id),
+            parent: |id| match &self.preview {
+                Some(preview) => preview.parent_of(id),
+                None => document.parent_of(id),
+            },
         })
     }
 

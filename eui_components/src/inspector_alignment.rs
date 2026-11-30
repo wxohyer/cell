@@ -6,7 +6,7 @@ use eui::{
 };
 use math::{Rect, Vec2};
 
-/// 对齐值所属轴；Cross 使用与水平轴相同的起点/终点图标语言。
+/// 对齐值所属轴；Cross 表示没有共同的物理方向，仅显示相对含义。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AlignmentAxis {
     Horizontal,
@@ -38,17 +38,27 @@ impl AlignmentChoice {
     }
 }
 
-fn icon(axis: AlignmentAxis, choice: AlignmentChoice) -> IconRef {
-    IconRef::from_static(match (axis == AlignmentAxis::Vertical, choice) {
-        (false, AlignmentChoice::Start) => "cell/editor/align-left",
-        (false, AlignmentChoice::Center) => "cell/editor/align-center-x",
-        (false, AlignmentChoice::End) => "cell/editor/align-right",
-        (false, AlignmentChoice::Stretch) => "cell/editor/align-stretch-x",
-        (true, AlignmentChoice::Start) => "cell/editor/align-top",
-        (true, AlignmentChoice::Center) => "cell/editor/align-center-y",
-        (true, AlignmentChoice::End) => "cell/editor/align-bottom",
-        (true, AlignmentChoice::Stretch) => "cell/editor/align-stretch-y",
-    })
+fn choice_label(choice: AlignmentChoice) -> &'static str {
+    match choice {
+        AlignmentChoice::Start => "起点",
+        AlignmentChoice::Center => "居中",
+        AlignmentChoice::End => "终点",
+        AlignmentChoice::Stretch => "拉伸",
+    }
+}
+
+fn icon(axis: AlignmentAxis, choice: AlignmentChoice) -> Option<IconRef> {
+    Some(IconRef::from_static(match (axis, choice) {
+        (AlignmentAxis::Cross, _) => return None,
+        (AlignmentAxis::Horizontal, AlignmentChoice::Start) => "cell/editor/align-left",
+        (AlignmentAxis::Horizontal, AlignmentChoice::Center) => "cell/editor/align-center-x",
+        (AlignmentAxis::Horizontal, AlignmentChoice::End) => "cell/editor/align-right",
+        (AlignmentAxis::Horizontal, AlignmentChoice::Stretch) => "cell/editor/align-stretch-x",
+        (AlignmentAxis::Vertical, AlignmentChoice::Start) => "cell/editor/align-top",
+        (AlignmentAxis::Vertical, AlignmentChoice::Center) => "cell/editor/align-center-y",
+        (AlignmentAxis::Vertical, AlignmentChoice::End) => "cell/editor/align-bottom",
+        (AlignmentAxis::Vertical, AlignmentChoice::Stretch) => "cell/editor/align-stretch-y",
+    }))
 }
 fn axis_label(axis: AlignmentAxis) -> &'static str {
     match axis {
@@ -68,15 +78,16 @@ pub struct AlignmentStripWidget {
 impl AlignmentStripWidget {
     pub fn new(axis: AlignmentAxis) -> Self {
         let mut control = SegmentedControl::from_items(AlignmentChoice::ALL.map(|choice| {
-            SegmentItem::new("")
-                .with_icon_ref(icon(axis, choice))
-                .with_semantics_label(match choice {
-                    AlignmentChoice::Start => "起点",
-                    AlignmentChoice::Center => "居中",
-                    AlignmentChoice::End => "终点",
-                    AlignmentChoice::Stretch => "拉伸",
-                })
-                .with_selection_value(UiActionValue::Text(choice.name().into()))
+            let label = choice_label(choice);
+            let mut item = SegmentItem::new(if axis == AlignmentAxis::Cross {
+                label
+            } else {
+                ""
+            })
+            .with_semantics_label(label)
+            .with_selection_value(UiActionValue::Text(choice.name().into()));
+            item.icon = icon(axis, choice);
+            item
         }));
         control.set_size(SegmentedSize::Small);
         control.set_block(true);
@@ -102,15 +113,36 @@ impl AlignmentStripWidget {
             .selected_index()
             .map(|index| AlignmentChoice::ALL[index])
     }
+    /// 实际正在展示的轴；无共同方向时返回 Cross。
+    pub fn axis(&self) -> AlignmentAxis {
+        self.axis
+    }
     pub fn set_axis(&mut self, axis: AlignmentAxis) {
         if self.axis == axis {
             return;
         }
-        self.axis = axis;
-        for (index, choice) in AlignmentChoice::ALL.into_iter().enumerate() {
-            let id = self.control.segments()[index].id;
-            self.control.set_segment_icon(id, Some(icon(axis, choice)));
+        if self.axis == AlignmentAxis::Cross || axis == AlignmentAxis::Cross {
+            // 文本和图标互换需要重新测量，但不替换选项、选择值或 ID。
+            for (item, choice) in self
+                .control
+                .segments_mut()
+                .iter_mut()
+                .zip(AlignmentChoice::ALL)
+            {
+                item.label = if axis == AlignmentAxis::Cross {
+                    choice_label(choice).into()
+                } else {
+                    String::new()
+                };
+                item.icon = icon(axis, choice);
+            }
+        } else {
+            for (index, choice) in AlignmentChoice::ALL.into_iter().enumerate() {
+                let id = self.control.segments()[index].id;
+                self.control.set_segment_icon(id, icon(axis, choice));
+            }
         }
+        self.axis = axis;
         self.control
             .set_semantics_label(Some(axis_label(axis).into()));
     }

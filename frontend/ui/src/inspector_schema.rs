@@ -20,7 +20,7 @@ pub enum UiInspectorEditorKind {
     Boolean,
     Number,
     Length,
-    Alignment,
+    Alignment(eui_components::AlignmentAxis),
     DockRegion,
     DockSize,
     AnchorPreset,
@@ -114,11 +114,12 @@ pub fn project_inspector_fields_with_registry(
         registry,
         stylesheet: stylesheet.as_ref(),
         slot: |id| document.layout(id).copied(),
+        parent: |id| document.parent_of(id),
     }
     .all(true)
 }
 
-pub(super) struct InspectorFields<'a, F> {
+pub(super) struct InspectorFields<'a, F, P> {
     pub document: &'a LayoutDocument,
     pub selected: UiNodeId,
     pub selected_nodes: &'a [UiNodeId],
@@ -126,9 +127,12 @@ pub(super) struct InspectorFields<'a, F> {
     pub registry: &'a eui::WidgetFactoryRegistry,
     pub stylesheet: Option<&'a eui::StyleSheet>,
     pub slot: F,
+    pub parent: P,
 }
 
-impl<F: Fn(UiNodeId) -> Option<StoredSlot>> InspectorFields<'_, F> {
+impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
+    InspectorFields<'_, F, P>
+{
     fn targets(&self) -> &[UiNodeId] {
         if self.selected_nodes.is_empty() {
             std::slice::from_ref(&self.selected)
@@ -218,7 +222,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>> InspectorFields<'_, F> {
             return match key {
                 "slot.section" => {
                     let mut parent_types = self.targets().iter().filter_map(|&id| {
-                        let parent = self.document.parent_of(id)?;
+                        let parent = (self.parent)(id)?;
                         self.document
                             .nodes
                             .get(&parent)
@@ -309,16 +313,10 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>> InspectorFields<'_, F> {
             "widget.parent" => field(
                 key,
                 "父容器",
-                text(
-                    &self
-                        .document
-                        .nodes
-                        .get(&self.document.parent_of(node.id)?)?
-                        .name,
-                ),
+                text(&self.document.nodes.get(&(self.parent)(node.id)?)?.name),
                 Editor::Text,
             ),
-            "widget.reparent_rule" if self.document.parent_of(node.id).is_some() => {
+            "widget.reparent_rule" if (self.parent)(node.id).is_some() => {
                 field(key, "移入规则", "唯一名称 · 重置布局", Editor::ReadOnly)
             }
             "container.cell_size"
@@ -343,6 +341,30 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>> InspectorFields<'_, F> {
             ),
             _ => return None,
         })
+    }
+
+    fn alignment_axis(&self, key: &str) -> eui_components::AlignmentAxis {
+        use eui::SlotParentKind;
+        use eui_components::AlignmentAxis::{Cross, Horizontal, Vertical};
+        if key != "linear.cross_align" {
+            return if key.ends_with(".vertical") {
+                Vertical
+            } else {
+                Horizontal
+            };
+        }
+        let mut directions = self.targets().iter().map(|&target| {
+            let parent = self.document.node((self.parent)(target)?)?;
+            match self.registry.layout_descriptor(&parent.tag)?.child_slot {
+                SlotParentKind::HorizontalLinear => Some(Vertical),
+                SlotParentKind::VerticalLinear => Some(Horizontal),
+                _ => None,
+            }
+        });
+        match directions.next().flatten() {
+            Some(axis) if directions.all(|other| other == Some(axis)) => axis,
+            _ => Cross,
+        }
     }
 
     fn slot_field(
@@ -381,7 +403,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>> InspectorFields<'_, F> {
                 SlotFieldEditorKind::Boolean => Editor::Boolean,
                 SlotFieldEditorKind::Length => Editor::Length,
                 SlotFieldEditorKind::Float | SlotFieldEditorKind::Integer => Editor::Number,
-                SlotFieldEditorKind::Alignment => Editor::Alignment,
+                SlotFieldEditorKind::Alignment => Editor::Alignment(self.alignment_axis(key)),
                 SlotFieldEditorKind::DockRegion => Editor::DockRegion,
                 SlotFieldEditorKind::DockSize => Editor::DockSize,
                 SlotFieldEditorKind::Insets => Editor::Text,
@@ -872,7 +894,9 @@ fn build_attribute_definitions() -> Vec<AttributeDefinition> {
     definitions
 }
 
-impl<F: Fn(UiNodeId) -> Option<StoredSlot>> InspectorFields<'_, F> {
+impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
+    InspectorFields<'_, F, P>
+{
     fn attribute(
         &self,
         definition: &AttributeDefinition,
@@ -1210,7 +1234,8 @@ mod tests {
                     && row.editor == UiInspectorEditorKind::Boolean)
         );
         assert!(rows.iter().any(|row| row.key == "slot.overlay.horizontal"
-            && row.editor == UiInspectorEditorKind::Alignment));
+            && row.editor
+                == UiInspectorEditorKind::Alignment(eui_components::AlignmentAxis::Horizontal)));
     }
 
     #[test]

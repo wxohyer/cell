@@ -42,7 +42,7 @@ fn adapter_keeps_one_retained_identity_four_options_and_original_text_protocol()
 }
 
 #[test]
-fn axis_theme_and_mixed_projection_preserve_item_identity_and_paint_only() {
+fn axis_projection_uses_physical_icons_or_neutral_labels_and_preserves_item_identity() {
     let mut widget = AlignmentStripWidget::new(AlignmentAxis::Horizontal);
     widget.layout(Vec2::ZERO, SIZE);
     let ids: Vec<_> = widget
@@ -55,14 +55,32 @@ fn axis_theme_and_mixed_projection_preserve_item_identity_and_paint_only() {
     widget.mark_clean();
     widget.set_selected(Some(AlignmentChoice::Center));
     assert_eq!(widget.invalidation(), WidgetInvalidation::Clean);
-    for axis in [
-        AlignmentAxis::Vertical,
-        AlignmentAxis::Cross,
-        AlignmentAxis::Horizontal,
+    for (axis, expected, needs_layout) in [
+        (
+            AlignmentAxis::Vertical,
+            Some([
+                "align-top",
+                "align-center-y",
+                "align-bottom",
+                "align-stretch-y",
+            ]),
+            false,
+        ),
+        (AlignmentAxis::Cross, None, true),
+        (
+            AlignmentAxis::Horizontal,
+            Some([
+                "align-left",
+                "align-center-x",
+                "align-right",
+                "align-stretch-x",
+            ]),
+            true,
+        ),
     ] {
         widget.mark_clean();
         widget.set_axis(axis);
-        assert_ne!(widget.invalidation(), WidgetInvalidation::Layout);
+        assert_eq!(widget.invalidation().needs_layout(), needs_layout);
         assert_eq!(
             widget
                 .control
@@ -72,8 +90,17 @@ fn axis_theme_and_mixed_projection_preserve_item_identity_and_paint_only() {
                 .collect::<Vec<_>>(),
             ids
         );
-        for (item, choice) in widget.control.segments().iter().zip(AlignmentChoice::ALL) {
-            assert_eq!(item.icon, Some(icon(axis, choice)));
+        for (i, item) in widget.control.segments().iter().enumerate() {
+            if let Some(names) = expected {
+                assert_eq!(
+                    item.icon.as_ref().map(|icon| icon.as_str()),
+                    Some(format!("cell/editor/{}", names[i]).as_str())
+                );
+                assert!(item.label.is_empty());
+            } else {
+                assert!(item.icon.is_none());
+                assert_eq!(item.label, ["起点", "居中", "终点", "拉伸"][i]);
+            }
         }
         assert_eq!(widget.selected(), Some(AlignmentChoice::Center));
     }

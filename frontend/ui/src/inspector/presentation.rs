@@ -344,6 +344,9 @@ impl UiWidgetInspector {
                 );
             }
             "alignment-v1" => {
+                let UiInspectorEditorKind::Alignment(axis) = spec.editor else {
+                    unreachable!("alignment row requires a projected axis")
+                };
                 updates.patch::<AlignmentStripWidget>(
                     ui,
                     row.id("ui-row-alignment").unwrap(),
@@ -351,15 +354,14 @@ impl UiWidgetInspector {
                     |widget| {
                         widget.selected() != AlignmentChoice::parse(&spec.value)
                             || widget.is_enabled() != editing
-                            || !self.alignment_initialized.contains(key)
+                            || widget.axis() != axis
                     },
                     |widget| {
-                        widget.set_axis(alignment_axis(&spec.key));
+                        widget.set_axis(axis);
                         widget.set_selected(AlignmentChoice::parse(&spec.value));
                         widget.set_enabled(editing);
                     },
                 );
-                self.alignment_initialized.insert(key.clone());
             }
             "anchor-v1" => {
                 updates.patch::<AnchorPresetPickerWidget>(

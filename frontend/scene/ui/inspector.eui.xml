@@ -26,7 +26,7 @@
       </HeaderExtra>
       <Content>
         <VBox padding="0" spacing="0" slot-cross-align="stretch">
-          <VBox id="scene-transform-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
+          <VBox id="scene-transform-rows" padding="3 0" spacing="9" slot-cross-align="stretch"/>
           <HBox padding="12 4" spacing="6" slot-cross-align="stretch">
             <Label class="ce-transform-caption" text="局部坐标" slot-grow="1" slot-cross-align="center"/>
             <Button id="scene-scale-link" class="ce-transform-link" icon-ref="cell/editor/binding-link" tooltip="等比缩放" slot-cross-align="center"/>

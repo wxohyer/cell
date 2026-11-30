@@ -7,17 +7,20 @@ use editor_ui_shared::{
     inspector::{InspectorChange, InspectorController, InspectorDomain, RowSpec, RowState},
 };
 use eui::{BuildOutput, DeclarativeError, InputNumber, Label, Theme, UiScene, Widget, WidgetId};
-use eui_components::inspector::{InspectorPanel, InspectorRow, register_row_factory};
+use eui_components::{
+    inspector::{InspectorPanel, InspectorRow},
+    register_declarative_factories,
+};
 
 use super::patch_widget;
 use crate::inspector_transform::{TransformDraft, TransformOwner};
 
 thread_local! {
     static TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
-        "scene", "inspector-transform-axis", 1,
+        "scene", "inspector-transform-triplet", 1,
         include_str!("../ui/inspector_transform_row.eui.xml"),
         include_str!("../ui/inspector.eui.css"),
-    ).expect("valid Scene Transform axis");
+    ).expect("valid Scene Transform triplet");
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -67,10 +70,6 @@ impl Axis {
         "scene-scale-y",
         "scene-scale-z",
     ];
-    const LABELS: [&str; 9] = [
-        "位置 X", "位置 Y", "位置 Z", "旋转 X", "旋转 Y", "旋转 Z", "缩放 X", "缩放 Y", "缩放 Z",
-    ];
-
     pub(super) fn index(self) -> usize {
         self as usize
     }
@@ -82,9 +81,28 @@ impl Axis {
     fn field(self) -> &'static str {
         Self::FIELDS[self.index()]
     }
+}
 
-    fn is_rotation(self) -> bool {
-        matches!(self, Self::RotationX | Self::RotationY | Self::RotationZ)
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Triplet {
+    Position,
+    Rotation,
+    Scale,
+}
+
+impl Triplet {
+    const ALL: [Self; 3] = [Self::Position, Self::Rotation, Self::Scale];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Position => "位置",
+            Self::Rotation => "旋转",
+            Self::Scale => "缩放",
+        }
+    }
+
+    fn axes(self) -> [Axis; 3] {
+        std::array::from_fn(|index| Axis::from_index(self as usize * 3 + index))
     }
 }
 
@@ -95,7 +113,7 @@ struct Key {
 }
 
 struct MountedRow {
-    input: WidgetId,
+    inputs: [WidgetId; 3],
     template: TemplateInstance,
 }
 
@@ -150,7 +168,7 @@ pub struct TransformInspectorWork {
 }
 
 pub(super) struct TransformRows {
-    panel: InspectorPanel<Key, MountedRow>,
+    panel: InspectorPanel<(TransformOwner, Triplet), MountedRow>,
     controller: InspectorController<Projection>,
     ids: [Option<WidgetId>; 9],
     owner: Option<TransformOwner>,
@@ -189,7 +207,10 @@ impl TransformRows {
     }
 
     pub(super) fn axis_for(&self, source: WidgetId) -> Option<Axis> {
-        Some(self.panel.owner_for_widget(source)?.axis)
+        self.ids
+            .iter()
+            .position(|id| *id == Some(source))
+            .map(Axis::from_index)
     }
 
     /// Cancel at the live editor alone. Only this axis may need a value restore after input.
@@ -328,39 +349,39 @@ impl TransformRows {
         theme: &Theme,
         owner: Option<TransformOwner>,
     ) -> Result<(), DeclarativeError> {
-        let keys = owner.map_or_else(Vec::new, |owner| {
-            Axis::ALL
+        let groups = owner.map_or_else(Vec::new, |owner| {
+            Triplet::ALL
                 .into_iter()
-                .map(|axis| Key { owner, axis })
+                .map(|triplet| (owner, triplet))
                 .collect()
         });
         self.work.structure = self
             .panel
-            .reconcile(scene, &keys, |key| build(theme, key.axis))?;
+            .reconcile(scene, &groups, |(_, triplet)| build(theme, *triplet))?;
         if self.work.structure {
-            self.work.removed = self.ids.iter().flatten().count();
-            self.work.mounted = keys.len();
+            self.work.removed = self.owner.map_or(0, |_| Triplet::ALL.len());
+            self.work.mounted = groups.len();
             self.work.layout += 1;
         }
-        let specs = keys
-            .iter()
-            .map(|key| RowSpec {
-                key: *key,
-                dependencies: vec![key.axis],
-            })
-            .collect::<Vec<_>>();
+        self.ids = [None; 9];
+        let mut specs = Vec::new();
+        for (owner, triplet) in groups {
+            let row = self
+                .panel
+                .row(&(owner, triplet))
+                .expect("mounted Transform triplet");
+            for (axis, input) in triplet.axes().into_iter().zip(row.inputs) {
+                self.ids[axis.index()] = Some(input);
+                specs.push(RowSpec {
+                    key: Key { owner, axis },
+                    dependencies: vec![axis],
+                });
+            }
+        }
         self.controller.set_rows(&specs);
         self.owner = owner;
         self.last_projected = None;
         self.restore_axes.clear();
-        self.ids = std::array::from_fn(|index| {
-            self.panel
-                .row(&Key {
-                    owner: owner?,
-                    axis: Axis::from_index(index),
-                })
-                .map(|row| row.input)
-        });
         Ok(())
     }
 
@@ -415,37 +436,46 @@ fn present(
     }
 }
 
-fn build(theme: &Theme, axis: Axis) -> Result<InspectorRow<MountedRow>, DeclarativeError> {
+fn build(theme: &Theme, triplet: Triplet) -> Result<InspectorRow<MountedRow>, DeclarativeError> {
     let mut factories = eui::WidgetFactoryRegistry::new();
-    register_row_factory(&mut factories)?;
+    register_declarative_factories(&mut factories)?;
     let mut template = TEMPLATE.with(|template| template.instantiate(&factories, theme))?;
-    let label = template.id("scene-transform-axis-label").unwrap();
-    let input = template.id("scene-transform-axis-editor").unwrap();
+    let label = template.id("scene-transform-label").unwrap();
+    let inputs = [
+        "scene-transform-x",
+        "scene-transform-y",
+        "scene-transform-z",
+    ]
+    .map(|name| template.id(name).unwrap());
     template
-        .with_unmounted_root_mut(|root| configure(root, label, input, axis))
-        .expect("unmounted Transform row");
+        .with_unmounted_root_mut(|root| configure(root, label, inputs, triplet))
+        .expect("unmounted Transform triplet");
     Ok(InspectorRow::new(
         template.take_root(),
-        vec![input],
-        MountedRow { input, template },
+        inputs.to_vec(),
+        MountedRow { inputs, template },
     ))
 }
 
-fn configure(widget: &mut dyn Widget, label: WidgetId, input: WidgetId, axis: Axis) {
+fn configure(widget: &mut dyn Widget, label: WidgetId, inputs: [WidgetId; 3], triplet: Triplet) {
     if widget.id() == label {
         widget
             .as_any_mut()
             .downcast_mut::<Label>()
             .unwrap()
-            .set_text(Axis::LABELS[axis.index()]);
-    } else if widget.id() == input {
+            .set_text(triplet.label());
+    } else if inputs.contains(&widget.id()) {
         let number = widget.as_any_mut().downcast_mut::<InputNumber>().unwrap();
-        if axis.is_rotation() {
-            number.set_step(1.);
-            number.set_suffix("°");
+        match triplet {
+            Triplet::Position => {}
+            Triplet::Rotation => {
+                number.set_step(1.);
+                number.set_suffix("°");
+            }
+            Triplet::Scale => number.set_value(1.),
         }
     } else {
-        widget.visit_all_children_mut(&mut |child| configure(child, label, input, axis));
+        widget.visit_all_children_mut(&mut |child| configure(child, label, inputs, triplet));
     }
 }
 
@@ -491,10 +521,24 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(rows.work.mounted, 9);
+        assert_eq!(rows.work.mounted, 3);
         let x = rows.control_id("scene-position-x").unwrap();
         let y = rows.control_id("scene-position-y").unwrap();
         scene.update(math::Vec2::new(300., 400.), Default::default());
+        let mut previous_row_bottom = 0.;
+        for triplet in Triplet::ALL {
+            let [x_bounds, y_bounds, z_bounds] = triplet.axes().map(|axis| {
+                let input = rows.ids[axis.index()].unwrap();
+                assert_eq!(rows.axis_for(input), Some(axis));
+                scene.with_widget(input, |widget| widget.bounds()).unwrap()
+            });
+            assert!(x_bounds.width() > 0.);
+            assert_eq!(x_bounds.min.y, y_bounds.min.y);
+            assert_eq!(x_bounds.min.y, z_bounds.min.y);
+            assert!(x_bounds.max.x <= y_bounds.min.x && y_bounds.max.x <= z_bounds.min.x);
+            assert!(x_bounds.min.y >= previous_row_bottom);
+            previous_row_bottom = x_bounds.max.y;
+        }
 
         let mut candidate = baseline.transform;
         candidate.translation[0] = 1e-10;
@@ -544,7 +588,7 @@ mod tests {
             false,
         )
         .unwrap();
-        assert_eq!(rows.work.removed, 9);
+        assert_eq!(rows.work.removed, 3);
         assert!(rows.work.reads.is_empty());
         assert!(rows.axis_for(x).is_none());
         assert!(scene.with_widget(x, |_| ()).is_none());

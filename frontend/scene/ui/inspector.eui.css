@@ -26,7 +26,6 @@
   color: token(color.text); icon-color: token(color.muted); arrow-color: token(color.muted);
 }
 .ce-transform-label { font-size: 12; color: token(color.text); }
-.ce-transform-input { min-width: 0; height: 26; font-size: 12; spinner-width: 0; }
 .ce-transform-caption, .ce-transform-hint { color: token(color.muted); font-size: 11; }
 .ce-transform-hint { padding: 3 12; }
 .ce-transform-triplet { spacing: 6; }
@@ -36,6 +35,7 @@
   background-hover: token(color.field); background-focus: token(color.field);
   color: token(color.text); focus-ring-width: 1;
 }
+.ce-transform-axis-input { padding: 3 5; spinner-width: 14; }
 .ce-transform-menu {
   width: 28; height: 28; padding: 4 0; font-size: 18; chevron-size: 0; border-width: 0;
   background: #00000000; hover-background: token(color.field); color: token(color.muted);

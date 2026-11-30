@@ -742,6 +742,7 @@ pub(crate) fn signature_preserving_property(name: &str) -> bool {
             | "blueprint.text"
     )
 }
+#[cfg(test)]
 pub(crate) fn with_wire_signature_projection<T>(
     node: &serde_json::Value,
     name: &str,

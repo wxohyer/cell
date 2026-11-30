@@ -123,7 +123,6 @@ pub fn main_entrypoint_policy() -> ProjectEntrypointPolicy {
 
 struct ProductDomainAssembly {
     adapters: Vec<Arc<dyn ProjectDomainAdapter>>,
-    opaque_kinds: Vec<AssetKind>,
 }
 
 /// The single formal product domain assembly. Session configuration and closed
@@ -143,17 +142,6 @@ fn product_domains() -> ProductDomainAssembly {
             Arc::new(scene_editor::ImportRecordAdapter::new()),
             Arc::new(scene_editor::RenderRecipeProjectAdapter::new()),
             Arc::new(scene_editor::EffectAdapter::new()),
-        ],
-        // Match the formal raw-source contract in project/resource_package.rs
-        // (is_opaque_package_kind), transaction.rs (imported_kind), and
-        // publish/build.rs (publish_raw_source). Authored Texture/Model/etc.
-        // remain under their Adapter; unregistered Custom kinds are not opaque.
-        opaque_kinds: vec![
-            AssetKind::Image,
-            AssetKind::Audio,
-            AssetKind::Font,
-            AssetKind::Binary,
-            AssetKind::Custom("gaussian-splat".into()),
         ],
     }
 }

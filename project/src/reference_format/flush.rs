@@ -3,16 +3,12 @@
 //! any new acceptance and installs only its verified representation metadata.
 use super::*;
 use crate::{
-    ProjectChangeSet, ProjectDocumentBytes, ProjectDomainAdapter, ProjectEditCursor,
-    ProjectResourceState,
+    ProjectChangeSet, ProjectDomainAdapter, ProjectEditCursor, ProjectResourceState,
 };
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_storage::AsyncStorage;
-use db::{AssetId, BlobId, OperationHistory};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::{Arc, Mutex, Weak},
-};
+use db::{BlobId, OperationHistory};
+use std::sync::{Arc, Mutex, Weak};
 
 #[derive(Default)]
 pub(crate) struct Lane {
@@ -96,7 +92,6 @@ struct Snapshot {
     fence: PublicationFence,
     pending: PendingReservations,
     base_wal: QuotaSet,
-    control: ControlReservation,
     through_sequence: u64,
     through_cursor: ProjectEditCursor,
     pending_count: u64,
@@ -401,7 +396,6 @@ impl Runtime {
             pending_count: pending.count,
             pending,
             base_wal: self.wal_ledger.clone(),
-            control: self.control_reservation.clone(),
             through_sequence,
             through_cursor,
             state,

@@ -21,7 +21,7 @@ pub(crate) struct Prepared {
     pub proposal: ProjectChangeSet,
     pub pins: Vec<db::BlobReference>,
     pub output_bound: u64,
-    pub canonical: PreparedCanonical,
+    pub(super) canonical: PreparedCanonical,
 }
 
 /// Capture request from the original owned resource task, not domain input.

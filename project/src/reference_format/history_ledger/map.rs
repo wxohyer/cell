@@ -57,6 +57,7 @@ impl Map {
         }
         None
     }
+    #[cfg(test)]
     pub(super) fn allocation_bound(&self) -> u64 {
         (u64::from(self.height()) + 3) * 3 * std::mem::size_of::<Node>() as u64
     }

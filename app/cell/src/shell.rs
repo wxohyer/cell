@@ -14,7 +14,7 @@ use eui::{FontAtlas, Text, TextStyle, Theme, UiFrame, UiRuntime, UiScene, UiText
 use eui_winit::{EuiApplication, FrameOutput};
 #[cfg(not(target_arch = "wasm32"))]
 use eui_winit::{NativeMenuGroup, NativeMenuItem, WindowSpec};
-use math::{Color32, Rect, Vec2};
+use math::{Rect, Vec2};
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     cell::RefCell,

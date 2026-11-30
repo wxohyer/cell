@@ -14,7 +14,9 @@ mod declared_integrity_tests;
 mod object_batch_integrity_tests;
 pub(crate) use control_reservation::ControlReservation;
 mod creation;
-pub(crate) use creation::{CreationRegistry, RegisteredTemplate, populate as populate_template};
+#[cfg(target_arch = "wasm32")]
+pub(crate) use creation::RegisteredTemplate;
+pub(crate) use creation::{CreationRegistry, populate as populate_template};
 mod flush;
 mod history;
 mod history_ledger;
@@ -85,9 +87,8 @@ mod schema;
 #[cfg(any(test, feature = "packed-object-test-support"))]
 pub use codec::inspect_packed_object_for_test;
 pub(crate) use codec::{
-    Budget, BudgetAllowance, JsonShapeBounds, LockedProjectionBudgets, ObjectBatch,
-    RegularEventProjectionCommitment, RegularWalShape, VisitPhase, decode, encode,
-    measure_payload_for_role, read_packed_resource,
+    Budget, BudgetAllowance, ObjectBatch, RegularEventProjectionCommitment, RegularWalShape,
+    VisitPhase, decode, encode, measure_payload_for_role, read_packed_resource,
 };
 #[cfg(test)]
 pub(crate) use codec::{

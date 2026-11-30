@@ -71,14 +71,12 @@ impl SignatureSource {
 pub(super) struct ResolvedHostSignatures {
     base: SignatureSource,
     pub(super) catalog_namespace: String,
-    pub(super) catalog_generation: u64,
-    pub(super) catalog_schema: u32,
-    pub(super) catalog_rules: u32,
     pub(super) catalog: Arc<[blueprint::HostOperationSpec]>,
     signatures: Vec<HostSignature>,
     operations: BTreeMap<(blueprint_definition::HostOperation, u32), usize>,
 }
 impl ResolvedHostSignatures {
+    #[cfg(test)]
     pub(super) fn from_prepared_catalog(
         base: Arc<Base>,
         identity: blueprint::host_catalog::HostCatalogIdentity<'_>,
@@ -116,23 +114,12 @@ impl ResolvedHostSignatures {
         Ok(Arc::new(Self {
             base,
             catalog_namespace: identity.namespace.to_owned(),
-            catalog_generation: identity.generation,
-            catalog_schema: identity.schema,
-            catalog_rules: identity.rules,
             catalog,
             signatures,
             operations,
         }))
     }
-    pub(super) fn matches_catalog(
-        &self,
-        identity: blueprint::host_catalog::HostCatalogIdentity<'_>,
-    ) -> bool {
-        self.catalog_namespace == identity.namespace
-            && self.catalog_generation == identity.generation
-            && self.catalog_schema == identity.schema
-            && self.catalog_rules == identity.rules
-    }
+    #[cfg(test)]
     pub(super) fn signatures(&self) -> &[HostSignature] {
         &self.signatures
     }
@@ -334,7 +321,6 @@ pub(super) struct SignatureMetrics {
     type_lookup_stage_native: usize,
     max_callable_entries: usize,
     max_callable_profile_bytes: usize,
-    sort_metadata_nodes: u64,
     library_creation: Option<node_budget::LibraryCreationMetrics>,
     library_source_native: u64,
 }
@@ -457,10 +443,17 @@ impl SignatureMetrics {
         })
     }
     /// The caller supplies the actual current/restored entry's EventIds in
-    /// declaration order, after paying their locator and parameter-comparison
-    /// visits. Event declarations and parameters are not edited by NodeDelete;
-    /// selecting their original immutable slices preserves the measured-source
-    /// proof even after cold canonical load has lost the old entry mapping.
+    /// 每次结构访问/索引 append/owner 分配均先调用原 preparation reserve。
+    /// full open 与来源替换重建；公共字段更新保留同一 Base，不能重新扫描来源。
+    #[cfg(test)]
+    pub(super) fn cold_from_base(
+        base: Arc<Base>,
+        hosts: Arc<ResolvedHostSignatures>,
+        reserve: &mut Reserve<'_>,
+    ) -> Result<Arc<Self>, ProjectCommandError> {
+        Self::cold_from_source(SignatureSource::baseline(base), hosts, reserve)
+    }
+    #[cfg(test)]
     pub(super) fn with_current_entry_events(
         &self,
         graph: GraphId,
@@ -491,9 +484,7 @@ impl SignatureMetrics {
             current_membership: false,
         })
     }
-    /// A parameter node selects only its exact PortId from the affected current
-    /// event sources. Unrelated parameters in different handlers may differ;
-    /// only duplicate matches for this actual symbol must agree exactly.
+    #[cfg(test)]
     pub(super) fn with_current_parameter_events(
         &self,
         graph: GraphId,
@@ -526,15 +517,6 @@ impl SignatureMetrics {
             proof,
             current_membership: false,
         })
-    }
-    /// 每次结构访问/索引 append/owner 分配均先调用原 preparation reserve。
-    /// full open 与来源替换重建；公共字段更新保留同一 Base，不能重新扫描来源。
-    pub(super) fn cold_from_base(
-        base: Arc<Base>,
-        hosts: Arc<ResolvedHostSignatures>,
-        reserve: &mut Reserve<'_>,
-    ) -> Result<Arc<Self>, ProjectCommandError> {
-        Self::cold_from_source(SignatureSource::baseline(base), hosts, reserve)
     }
     pub(super) fn cold_from_source(
         base: SignatureSource,
@@ -573,7 +555,6 @@ impl SignatureMetrics {
             type_lookup_stage_native: 0,
             max_callable_entries: 0,
             max_callable_profile_bytes: 0,
-            sort_metadata_nodes: 0,
             library_creation: None,
             library_source_native: 0,
         };
@@ -585,41 +566,6 @@ impl SignatureMetrics {
                 + definition.types.len(),
             ..Default::default()
         })?;
-        let mut metadata = 3usize
-            + definition.graphs.len()
-            + definition.variables.len()
-            + definition.events.len()
-            + definition.interfaces.len()
-            + definition.library_imports.len()
-            + definition.imports.len()
-            + definition.bindings.len()
-            + definition.handlers.len()
-            + definition.types.len();
-        for graph in &definition.graphs {
-            metadata = metadata
-                .checked_add(graph.locals.len())
-                .ok_or_else(|| super::invalid("sort metadata count overflow"))?;
-        }
-        for event in &definition.events {
-            metadata = metadata
-                .checked_add(event.parameters.len())
-                .ok_or_else(|| super::invalid("sort metadata count overflow"))?;
-        }
-        for interface in &definition.interfaces {
-            metadata = metadata
-                .checked_add(interface.inputs.len() + interface.outputs.len())
-                .ok_or_else(|| super::invalid("sort metadata count overflow"))?;
-        }
-        for ty in &definition.types {
-            metadata = metadata
-                .checked_add(match &ty.body {
-                    blueprint_definition::TypeDeclarationKind::Struct { fields } => fields.len(),
-                    blueprint_definition::TypeDeclarationKind::Enum { variants } => variants.len(),
-                    _ => 0,
-                })
-                .ok_or_else(|| super::invalid("sort metadata count overflow"))?;
-        }
-        result.sort_metadata_nodes = metadata as u64;
         result.build(reserve)?;
         let selection = selection_source_upper(result.base.definition(), &result.hosts.catalog);
         result.selection_native = selection.0?;
@@ -689,9 +635,6 @@ impl SignatureMetrics {
             source_work: bound.0,
             source_temporary: bound.1,
         })
-    }
-    pub(super) fn sort_metadata_nodes(&self) -> u64 {
-        self.sort_metadata_nodes
     }
     pub(super) fn host_lease(&self) -> &Arc<ResolvedHostSignatures> {
         &self.hosts

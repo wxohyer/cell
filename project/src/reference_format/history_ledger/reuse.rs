@@ -118,6 +118,7 @@ impl<K: Ord, V> AppendOnlyReuseMap<K, V> {
         }
     }
     /// 原existing-key insert的等价更新，不新增搜索（替换其原搜索）、不分配节点。
+    #[cfg(test)]
     pub(crate) fn replace_existing(&mut self, key: &K, value: V) -> Option<V> {
         self.map
             .get_mut(key)

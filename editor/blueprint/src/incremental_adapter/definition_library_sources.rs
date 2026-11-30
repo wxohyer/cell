@@ -215,31 +215,6 @@ impl BlueprintWorkingDefinition {
         }
     }
 }
-impl Working {
-    pub(super) fn library_epoch_update_upper(
-        &self,
-        incoming: BlueprintDefinitionWitnessShape,
-        functions: u64,
-        callable_ports: u64,
-        types: u64,
-        fields: u64,
-        variants: u64,
-        exact_refs: u64,
-        text: u64,
-    ) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
-        node_budget::library_source_epoch_upper(
-            self,
-            incoming,
-            functions,
-            callable_ports,
-            types,
-            fields,
-            variants,
-            exact_refs,
-            text,
-        )
-    }
-}
 #[derive(Clone, Default)]
 pub(super) struct CanonicalCalls {
     by_content: PersistentAuthorMap<(db::BlobId, usize, db::BlobId, usize), LibraryImportId>,

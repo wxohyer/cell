@@ -3,7 +3,6 @@ use super::*;
 use crate::layout_document::LayoutDocument;
 #[cfg(test)]
 use crate::owning_working::UiOwningWorking;
-use cell_project::ProjectDomainWorkingState;
 use std::io;
 #[path = "current_open.rs"]
 mod current_open;
@@ -274,9 +273,13 @@ pub(super) struct UiRootSourceShape {
     pub nodes: u64,
     /// 与 UiFullMetadata::supported 在合法当前 wire 上严格一致。
     /// false 仅表示本片不证明其 root-open escrow，不改变宽 typed 作者资格。
+    #[cfg(test)]
     pub builtin_profile: bool,
+    #[cfg(test)]
     pub style: StyleProjection,
+    #[cfg(test)]
     pub class_bytes: u64,
+    #[cfg(test)]
     pub class_items: u64,
 }
 pub(super) fn count_source_shape(bytes: &[u8]) -> Result<UiRootSourceShape, ProjectCommandError> {
@@ -600,11 +603,23 @@ fn count_source_shape_prechecked(bytes: &[u8]) -> Result<UiRootSourceShape, Proj
                 }
             }
             let (nodes, scan) = count.ok_or_else(|| de::Error::custom("UI nodes are missing"))?;
+            #[cfg(not(test))]
+            let _ = (
+                builtin,
+                scan.builtin,
+                scan.class_bytes,
+                scan.class_items,
+                style,
+            );
             Ok(UiRootSourceShape {
                 nodes,
+                #[cfg(test)]
                 builtin_profile: builtin && scan.builtin,
+                #[cfg(test)]
                 style,
+                #[cfg(test)]
                 class_bytes: scan.class_bytes,
+                #[cfg(test)]
                 class_items: scan.class_items,
             })
         }

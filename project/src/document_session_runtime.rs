@@ -51,6 +51,7 @@ mod resource_import;
 mod resources;
 #[path = "document_session_results.rs"]
 mod results;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "document_session_upgrade.rs"]
 pub(crate) mod upgrade;
 
@@ -2187,6 +2188,8 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
             {
                 maintenance.schedule();
             }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            let _ = retired;
         }
         Ok(())
     }

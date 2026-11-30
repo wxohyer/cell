@@ -52,32 +52,8 @@ impl EntryProducer {
             original_expected_cursor: cursor,
         })
     }
-    pub(crate) fn project(&self) -> db::ProjectId {
-        self.project
-    }
-    pub(crate) fn command_id(&self) -> ProjectCommandId {
-        self.command_id
-    }
-    pub(crate) fn kind(&self) -> ProducerKind {
-        self.kind
-    }
-    pub(crate) fn principal(&self) -> cell_permission::PrincipalId {
-        self.principal
-    }
-    pub(crate) fn original_expected_revision(&self) -> ProjectRevision {
-        self.original_expected_revision
-    }
-    pub(crate) fn original_expected_cursor(&self) -> Option<AuthorCursor> {
-        self.original_expected_cursor
-    }
 }
 impl EntryOrigin {
-    pub(crate) fn single(&self) -> Option<&EntryProducer> {
-        match self {
-            Self::Single(p) => Some(p),
-            _ => None,
-        }
-    }
     /// Fixed conservative charge for every state; apply/revert/rebase never
     /// changes it, and merged scratch admission remains the existing db rule.
     pub(crate) const fn charge() -> usize {

@@ -463,6 +463,7 @@ pub(super) struct CacheConstructionUpper {
 }
 /// 覆盖目前所有缓存 entry/owner 的通用布局；不是节点/函数专用 profile。
 /// 私有 enum locator 与完整 PinType 都在这个实际 Rust 布局组合内；未来布局改动要重新验真实 charge。
+#[allow(dead_code)] // Fields define the exact size_of::<CacheEntryLayout>() layout bound
 struct CacheEntryLayout(
     SignatureSliceKey,
     SignatureSliceMeasure,

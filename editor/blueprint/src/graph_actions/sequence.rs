@@ -4,7 +4,6 @@
 use super::*;
 use crate::attachment_working::{AttachmentWorking, SlotEffect};
 use cell_project::{ProjectDomainAssetReference as Resource, ProjectDomainPrepareContext};
-use serde::Deserialize;
 use serde_json::Value;
 
 type Result<T> = std::result::Result<T, ProjectCommandError>;

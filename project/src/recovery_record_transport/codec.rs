@@ -1,9 +1,6 @@
 use super::*;
 use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor};
-use serde::ser::{
-    SerializeMap, SerializeSeq, SerializeStruct, SerializeStructVariant, SerializeTuple,
-    SerializeTupleStruct, SerializeTupleVariant,
-};
+use serde::ser::SerializeMap;
 use std::io::Write;
 impl serde::ser::Error for TransportError {
     fn custom<T: std::fmt::Display>(_: T) -> Self {
@@ -511,7 +508,7 @@ impl<'de> Visitor<'de> for Check<'_> {
         }
         Ok(())
     }
-    fn visit_seq<A: SeqAccess<'de>>(mut self, mut seq: A) -> std::result::Result<(), A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> std::result::Result<(), A::Error> {
         if !matches!(
             self.mode,
             Mode::Any

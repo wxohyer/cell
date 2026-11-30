@@ -548,9 +548,6 @@ impl ProjectChangeSet {
         self.reference_entry = Some(Arc::new(entry));
         self
     }
-    pub(crate) fn entry_origin(&self) -> &crate::entry_origin::EntryOrigin {
-        &self.origin
-    }
     pub(crate) fn with_fresh_entry_producer(
         mut self,
         producer: Arc<crate::entry_origin::EntryProducer>,
@@ -801,6 +798,7 @@ impl ProjectChangeSet {
     }
 
     /// O(1) owning capture of the formal recovery projection, not full ChangeSetData.
+    #[cfg(test)]
     pub(crate) fn freeze_recovery_projection(
         &self,
     ) -> crate::recovery_record_transport::FrozenRecoveryProjectionV1 {

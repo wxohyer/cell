@@ -14,7 +14,7 @@ use crate::{
 use cell_id::CellId;
 use cell_semantics::{
     SemanticActionDescriptor, SemanticName, SemanticNode, SemanticOrigin, SemanticProperty,
-    SemanticRef, SemanticRelation, SemanticState, SemanticValue,
+    SemanticRelation, SemanticState, SemanticValue,
 };
 use serde::{
     Serialize, Serializer,
@@ -102,15 +102,7 @@ impl PinDefinitionSchema {
             mul(add(ids, labels)?, 2)?,
         )
     }
-    pub(crate) fn pretty_extra(&self, count: u64, outer_indent: u64) -> Result<u64, &'static str> {
-        mul(
-            count,
-            add(
-                self.fixed_pretty_extra,
-                mul(self.fixed_pretty_lines, outer_indent)?,
-            )?,
-        )
-    }
+    #[cfg(test)]
     pub(crate) fn upper(
         &self,
         count: u64,
@@ -742,30 +734,6 @@ impl PinRowMetrics {
     }
 }
 impl PinRowSchema<'_> {
-    /// Unconnected signature-row range when the concrete selector/declaration
-    /// type and direction are not known yet. Each textual slot takes its maximum
-    /// from the SAME closed type/direction source; the supplied authored byte
-    /// totals remain totals. Existing edge closures are charged by their owner.
-    pub(crate) fn signature_upper(
-        &self,
-        count: u64,
-        total_id_bytes: u64,
-        total_effective_label_bytes: u64,
-        node_ref_per_pin: ReferenceProjection,
-        pin_ref_per_pin: ReferenceProjection,
-        document_json_width: u64,
-    ) -> Result<PinRowMetrics, &'static str> {
-        self.signature_direction_upper(
-            count,
-            0,
-            count,
-            total_id_bytes,
-            total_effective_label_bytes,
-            node_ref_per_pin,
-            pin_ref_per_pin,
-            document_json_width,
-        )
-    }
     pub(crate) fn signature_direction_upper(
         &self,
         count: u64,

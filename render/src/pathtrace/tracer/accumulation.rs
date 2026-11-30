@@ -24,7 +24,9 @@ pub(super) struct AccumulationPages {
 
 pub(super) struct AccumulationSlice<'a> {
     pub buffer: &'a wgpu::Buffer,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub lease: &'a ResourceLease,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
     pub first_pixel: u32,
     pub local_pixel: u32,
     pub pixel_count: u32,
@@ -53,9 +55,15 @@ fn page_count(pixels: u32, per_page: u32) -> Result<usize, String> {
 impl AccumulationPages {
     /// Pure admission of the page shape, before any scene or image GPU allocation.
     pub fn plan(limits: &wgpu::Limits, pixels: u32) -> Result<Self, String> {
-        let pixels_per_page =
-            page_pixels(limits.max_storage_buffer_binding_size, limits.max_buffer_size)?
-                .min(limits.max_compute_workgroups_per_dimension.saturating_mul(64));
+        let pixels_per_page = page_pixels(
+            limits.max_storage_buffer_binding_size,
+            limits.max_buffer_size,
+        )?
+        .min(
+            limits
+                .max_compute_workgroups_per_dimension
+                .saturating_mul(64),
+        );
         page_count(pixels, pixels_per_page)?;
         Ok(Self {
             pages: std::array::from_fn(|_| None),
@@ -119,11 +127,15 @@ impl AccumulationPages {
     }
 
     pub fn page(&self, index: usize) -> &AccumulationPage {
-        self.pages[index].as_ref().expect("admitted accumulation page")
+        self.pages[index]
+            .as_ref()
+            .expect("admitted accumulation page")
     }
 
     pub fn page_mut(&mut self, index: usize) -> &mut AccumulationPage {
-        self.pages[index].as_mut().expect("admitted accumulation page")
+        self.pages[index]
+            .as_mut()
+            .expect("admitted accumulation page")
     }
 
     pub fn active(&self, pixels: u32) -> impl Iterator<Item = &AccumulationPage> {
@@ -152,7 +164,9 @@ impl AccumulationPages {
         let local_pixel = first_pixel - page.first_pixel;
         Ok(AccumulationSlice {
             buffer: &page.storage.buffer,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
             lease: &page.storage.lease,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
             first_pixel,
             local_pixel,
             pixel_count: max_pixels

@@ -509,13 +509,11 @@ impl ProjectStoreProvider for RemoteProjectStoreProvider {
 pub(crate) mod desktop {
     use std::sync::{Arc, OnceLock};
 
-    use cell_id::{CellId, IdGenerator, IdGeneratorExt, SystemIdGenerator};
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
     use cell_storage::{
         DesktopFsStorage, OperationContext, Storage, StorageError, StorageScheme, VirtualPath,
     };
-    use db::{
-        ProjectLayoutError, ProjectManifest, ProjectWorkspace, ResourceError, ResourceRepository,
-    };
+    use db::{ProjectLayoutError, ProjectManifest, ProjectWorkspace};
 
     use super::*;
     use crate::{DesktopProjectOpenError, DesktopProjectSessionRegistry, ProjectLeaseError};
@@ -1585,28 +1583,6 @@ pub(crate) mod desktop {
         }
     }
 
-    struct ProjectCreationIds {
-        project: Option<CellId>,
-        system: SystemIdGenerator,
-    }
-
-    impl ProjectCreationIds {
-        fn new(project: CellId) -> Self {
-            Self {
-                project: Some(project),
-                system: SystemIdGenerator,
-            }
-        }
-    }
-
-    impl IdGenerator for ProjectCreationIds {
-        fn next_raw(&mut self) -> CellId {
-            self.project
-                .take()
-                .unwrap_or_else(|| self.system.next_raw())
-        }
-    }
-
     fn build_user_state_storage(
         root: Option<&std::path::Path>,
     ) -> Result<DesktopFsStorage, ProjectStoreError> {
@@ -1647,24 +1623,6 @@ pub(crate) mod desktop {
                 ProjectStoreErrorCode::StorageUnavailable
             }
         }
-    }
-
-    fn resource_store_error(operation: &'static str, error: ResourceError) -> ProjectStoreError {
-        let code = match &error {
-            ResourceError::Storage(_) => ProjectStoreErrorCode::StorageUnavailable,
-            ResourceError::AssetNotFound(_)
-            | ResourceError::RevisionNotFound(_)
-            | ResourceError::BlobRoleNotFound { .. } => ProjectStoreErrorCode::NotFound,
-            ResourceError::DuplicateAssetPath(_) | ResourceError::DuplicateAssetId(_) => {
-                ProjectStoreErrorCode::AlreadyExists
-            }
-            ResourceError::UnsupportedSchema { .. } => ProjectStoreErrorCode::Unsupported,
-            ResourceError::Json(_)
-            | ResourceError::InvalidAssetPath(_)
-            | ResourceError::RevisionAssetMismatch { .. }
-            | ResourceError::InconsistentCatalog(_) => ProjectStoreErrorCode::Internal,
-        };
-        ProjectStoreError::provider_with_code(code, operation, error)
     }
 
     fn desktop_open_error(

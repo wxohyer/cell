@@ -1,10 +1,9 @@
 //! 候选逐字形后端，不向外暴露图集、Fontdue 对象或借用的字体字节。
 //! 拥有者限制输入及自身缓冲区；第三方内部分配不受硬字节分配器约束，
 //! 候选晋级前须核对 F1 交付要求。
-use super::{
-    FontLoadError,
-    data::{FaceBytes, FaceData},
-};
+#[cfg(not(target_arch = "wasm32"))]
+use super::data::FaceBytes;
+use super::{FontLoadError, data::FaceData};
 use harfrust::{
     BufferClusterLevel, BufferFlags, Direction, ShapeOptions, ShaperData, UnicodeBuffer,
 };
@@ -45,6 +44,7 @@ pub(super) type Result<T> = std::result::Result<T, BackendError>;
 #[derive(Clone, Copy, Debug)]
 pub(super) struct BackendLimits {
     pub source_bytes: usize,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub mapped_source_bytes: usize,
     pub text_bytes: usize,
     pub glyphs: usize,
@@ -284,6 +284,7 @@ pub(super) struct ShapedRun {
     pub glyphs: Vec<ShapedGlyph>,
     pub advance: f32,
     pub metrics: LineMetrics,
+    #[cfg(test)]
     pub script: RunScript,
 }
 /// 当前后端支持的脚本分类，用于确定整形脚本与语言以及兼容诊断。
@@ -294,6 +295,7 @@ pub(super) enum RunScript {
     Compatibility,
 }
 impl RunScript {
+    #[cfg(test)]
     pub fn code(self) -> &'static str {
         match self {
             Self::Latin => "Latn",
@@ -301,6 +303,7 @@ impl RunScript {
             Self::Compatibility => "Zyyy",
         }
     }
+    #[cfg(test)]
     pub fn language_code(self) -> &'static str {
         self.language()
     }
@@ -522,6 +525,7 @@ impl BackendFace {
                 "sha256":sha,"units_per_em":units_per_em}))
         }).map_err(BackendError::Source)
     }
+    #[cfg(test)]
     pub fn trim(&self) {
         let mut state = self
             .0
@@ -776,10 +780,12 @@ impl BackendFace {
                 glyphs,
                 advance: x,
                 metrics: access.metrics(instance)?,
+                #[cfg(test)]
                 script,
             })
         })
     }
+    #[cfg(test)]
     pub fn outline(
         &self,
         glyph: u32,
@@ -835,6 +841,7 @@ impl BackendFace {
         }
         Ok(bounds)
     }
+    #[cfg(test)]
     fn draw_outline(
         &self,
         access: &FaceAccess<'_>,
@@ -986,6 +993,7 @@ impl BackendFace {
                 paint: None,
                 source: self.source_key(),
                 collection_index: self.collection_index(),
+                #[cfg(test)]
                 instance: instance.clone(),
             });
         }
@@ -1014,6 +1022,7 @@ impl BackendFace {
             paint: Some(paint),
             source: self.source_key(),
             collection_index: self.collection_index(),
+            #[cfg(test)]
             instance: instance.clone(),
         })
     }
@@ -1101,6 +1110,7 @@ impl BackendFace {
             }
         }
     }
+    #[cfg(test)]
     pub fn rasterize(
         &self,
         outline: &GlyphOutline,
@@ -1142,6 +1152,7 @@ impl BackendFace {
         let Some(bounds) = outline.paint else {
             return Ok((
                 RasterGlyph {
+                    #[cfg(test)]
                     bounds: None,
                     width: 0,
                     height: 0,
@@ -1178,6 +1189,7 @@ impl BackendFace {
         if pixels == 0 {
             return Ok((
                 RasterGlyph {
+                    #[cfg(test)]
                     bounds: Some(bounds),
                     width,
                     height,
@@ -1218,6 +1230,7 @@ impl BackendFace {
         }
         Ok((
             RasterGlyph {
+                #[cfg(test)]
                 bounds: Some(bounds),
                 width,
                 height,
@@ -1273,12 +1286,14 @@ pub(super) struct GlyphOutline {
     path: BezPath,
     source: uuid::Uuid,
     collection_index: u32,
+    #[cfg(test)]
     pub instance: InstanceKey,
     pub ink: Option<Bounds>,
     pub paint: Option<Bounds>,
 }
 /// 当前字形的灰度像素与尺寸；提交图集后释放，不成为第二份持久位图缓存。
 pub(super) struct RasterGlyph {
+    #[cfg(test)]
     pub bounds: Option<Bounds>,
     pub width: u16,
     pub height: u16,

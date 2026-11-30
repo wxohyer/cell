@@ -23,16 +23,11 @@ const _: () = {
 pub(super) fn pin_position_slot_growth() -> u64 {
     (std::mem::size_of::<PinIdentitySlot>() - std::mem::size_of::<IdentitySlot<NodeKey>>()) as u64
 }
-/// One new cold Pin identity, using the owning slot and persistent map layout.
-pub(super) fn pin_identity_entry_upper() -> Result<u64, ProjectCommandError> {
-    node_budget::map::<BlueprintPinId, PinIdentitySlot>(1)
-}
 type ParameterConsumers = PersistentAuthorMap<NodeId, ()>;
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ParameterConsumerSummary {
     pub(super) count: u64,
     pub(super) height: usize,
-    pub(super) native: u64,
     pub(super) lookup_work: u64,
 }
 /// One current reference-role consumer can own at most one outer port row and
@@ -286,7 +281,6 @@ impl NodeIndexes {
         Ok(ParameterConsumerSummary {
             count: count as u64,
             height,
-            native: node_budget::map::<NodeId, ()>(count)?,
             lookup_work,
         })
     }
@@ -341,6 +335,7 @@ impl NodeIndexes {
         }
         Ok(next)
     }
+    #[cfg(test)]
     pub(super) fn cold(definition: &BlueprintDefinition) -> Result<Self, ProjectCommandError> {
         Self::cold_for(definition, false)
     }
@@ -1553,22 +1548,13 @@ impl Working {
             .checked_add(changed)
             .map_err(|_| invalid("changed allocation sum overflow"))
     }
-    pub(super) fn prepare_node_insert(
-        &self,
-        asset: AssetId,
-        revision: u64,
-        request: &SemanticActionRequest,
-        context: &cell_project::ProjectDomainPrepareContext,
-    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
-        self.prepare_node_insert_capture(asset, revision, request, context, None)
-    }
     pub(super) fn prepare_node_insert_capture(
         &self,
         asset: AssetId,
         revision: u64,
         request: &SemanticActionRequest,
         context: &cell_project::ProjectDomainPrepareContext,
-        mut candidate: Option<&mut Option<Working>>,
+        candidate: Option<&mut Option<Working>>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         if !self.indexed_definition() {
             return Ok(None);

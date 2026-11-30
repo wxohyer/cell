@@ -683,37 +683,6 @@ pub(crate) async fn complete_save_source<S: AsyncStorage>(
     Ok(source)
 }
 
-pub(crate) async fn verify<S: AsyncStorage>(
-    storage: &S,
-    project: db::ProjectId,
-    witness: &FrozenSaveWitness,
-    b: &mut Budget,
-) -> Result<(
-    BTreeMap<db::AssetId, AuthorOwner>,
-    BTreeMap<db::AssetId, SavedOwner>,
-    ObjectRef,
-    ObjectRef,
-)> {
-    let source = complete_save_source(storage, project, witness, b).await?;
-    let (_, folders) = super::load::read_folders(
-        storage,
-        project,
-        witness.header.folders.as_ref(),
-        source.catalog.as_ref(),
-        b,
-    )
-    .await?;
-    let (_, selected_folders) = super::load::read_folders(
-        storage,
-        project,
-        witness.header.selected_folders.as_ref(),
-        source.selected_catalog.as_ref(),
-        b,
-    )
-    .await?;
-    Ok((source.owners, source.saved, folders, selected_folders))
-}
-
 /// Full 原原因的物理发布基线，只读两个已存在 metadata 对象；不递归历史或 parent。
 pub(crate) async fn verify_full_source_publication<S: AsyncStorage>(
     storage: &S,

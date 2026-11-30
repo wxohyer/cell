@@ -335,6 +335,7 @@ impl CatalogCost {
             resident_bytes: signature,
         })
     }
+    #[cfg(test)]
     pub(super) fn full_property(
         self,
         passes: u64,
@@ -381,17 +382,6 @@ impl CatalogCost {
         Ok(cell_project::ProjectDomainWorkingStateOpenUpperBound {
             work_units: sum(&[self.actual.constructor_work, moves, metadata])?,
             staged_bytes: sum(&[owned, moves, mul(operations, 256)?])?,
-            resident_bytes: self.retained()?,
-        })
-    }
-    pub(super) fn cold_upper(
-        self,
-    ) -> Result<cell_project::ProjectDomainWorkingStateOpenUpperBound, ProjectCommandError> {
-        let full = self.full_property(1)?;
-        let constructor = self.constructor_upper()?;
-        Ok(cell_project::ProjectDomainWorkingStateOpenUpperBound {
-            work_units: add(full.work_units, constructor.work_units)?,
-            staged_bytes: add(full.staged_bytes, constructor.staged_bytes)?,
             resident_bytes: self.retained()?,
         })
     }

@@ -53,6 +53,7 @@ mod debug_breakpoints;
 mod declarations;
 pub(crate) use blueprint_author::{BehaviorSourceContext, BlueprintAuthorSnapshot};
 use blueprint_author::{BlueprintControllerState, BlueprintTaskEvent};
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use debug_breakpoints::BreakpointPersistencePhase;
 pub(crate) use declarations::DeclarationLease;
 mod ui_author;

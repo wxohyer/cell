@@ -490,14 +490,6 @@ fn object_path(blob: db::BlobId) -> Result<VirtualPath, StorageError> {
     crate::publication::resource_object_path(blob)
 }
 
-pub(crate) async fn initialize_resource_state<S: AsyncStorage>(
-    storage: &S,
-    revision: ProjectRevision,
-    state: &ProjectResourceState,
-) -> Result<(), ProjectCommitError> {
-    crate::managed::initialize(storage, revision, state).await
-}
-
 pub(crate) async fn recover_resource_state<S: AsyncStorage>(
     storage: &S,
 ) -> Result<(), ProjectCommitError> {

@@ -1,6 +1,6 @@
 //! 普通已接受事件的计数承诺。没有Serialize/对象身份，也不启用deferred队列。
 //! 原history/result事实已编码；这里组合四Index与StateRoot/WalFrame的未来费用。
-use super::super::{ControlReservation, Index, QuotaSet, WalKind, retained_reservation};
+use super::super::{Index, QuotaSet, WalKind, retained_reservation};
 use super::*;
 
 #[derive(Clone, Debug)]
@@ -317,6 +317,7 @@ impl JsonShapeBounds {
     }
 }
 
+#[cfg(test)]
 pub(crate) struct LockedProjectionBudgets {
     pub(crate) projection: Budget,
     pub(crate) publication: Budget,
@@ -325,11 +326,15 @@ pub(crate) struct LockedProjectionBudgets {
 pub(crate) struct RegularEventProjectionCommitment {
     pub(crate) typed_ref_upper: u64,
     pub(crate) logical_upper: u64,
+    #[cfg(test)]
     pub(crate) index_encoded_upper: u64,
+    #[cfg(test)]
     pub(crate) state_shape: JsonShapeBounds,
+    #[cfg(test)]
     pub(crate) frame_shape: JsonShapeBounds,
     pub(crate) codec: BudgetAllowance,
     /// 含codec、原单ref quota slice及原facts元数据merge；不含publication。
+    #[cfg(test)]
     pub(crate) projection: BudgetAllowance,
     /// 本事件新增facts/roots/output缓冲政策；不是完整Session/外部quota根RSS。
     pub(crate) retained_peak_upper: u64,
@@ -502,17 +507,24 @@ impl RegularEventProjectionCommitment {
             resident: retained_peak_upper,
             ..Default::default()
         };
+        #[cfg(not(test))]
+        let _ = metadata;
         Ok(Self {
             typed_ref_upper,
             logical_upper,
+            #[cfg(test)]
             index_encoded_upper,
+            #[cfg(test)]
             state_shape,
+            #[cfg(test)]
             frame_shape,
             codec,
+            #[cfg(test)]
             projection: codec.checked_add(metadata)?,
             retained_peak_upper,
         })
     }
+    #[cfg(test)]
     pub(crate) fn allocate_from(
         &self,
         job: &mut Budget,

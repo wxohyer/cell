@@ -18,9 +18,7 @@ mod resident_trace;
 mod role_encode_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod visit_trace;
-pub(crate) use projection_commitment::{
-    JsonShapeBounds, LockedProjectionBudgets, RegularEventProjectionCommitment, RegularWalShape,
-};
+pub(crate) use projection_commitment::{RegularEventProjectionCommitment, RegularWalShape};
 
 /// 原作业各轴的有限额度。它只是数值承诺，不创建新预算或重置累计费用。
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -58,6 +56,7 @@ pub(crate) enum VisitPhase {
     HistoryLedger,
     FactEncode,
     ResultIndex,
+    #[allow(dead_code)] // Keeps #[repr(usize)] slot alignment with visit_attempts[8] diagnostics.
     StateIndex,
     WalIndex,
 }
@@ -99,7 +98,7 @@ impl Budget {
     pub(crate) const HOT_RESIDENT_BYTES: u64 = 64 << 20;
     pub(crate) const COLD_RESIDENT_BYTES: u64 = 2048 << 20;
 
-    pub(crate) fn set_retention_capture(&mut self, capture: retention::ReadCapture) {
+    pub(super) fn set_retention_capture(&mut self, capture: retention::ReadCapture) {
         self.retention = Some(capture);
     }
     pub(crate) fn bind_pack(&mut self, head: &Head) -> Result<()> {
@@ -488,13 +487,7 @@ impl Budget {
         self.resident += extra.resident;
         Ok(())
     }
-    pub(crate) fn require_remaining(&self, io: u64, work: u64, stage: u64) -> Result<()> {
-        if self.logical_io < io || self.work < work || self.staged < stage {
-            Err(budget("publication control floor unavailable"))
-        } else {
-            Ok(())
-        }
-    }
+    #[cfg(test)]
     pub(crate) fn visit_exhausted(&self) -> bool {
         self.visit_exhausted
     }
@@ -796,18 +789,6 @@ pub(crate) fn encode_object<T: Serialize>(
     binary::write_object(&mut output, envelope, limits).map_err(binary_error)?;
     require(output.bytes.len() == len, "unstable binary serializer")?;
     Ok(output.bytes)
-}
-
-pub(super) fn detect_object_role(bytes: &[u8], project: ProjectId) -> Result<Role> {
-    if !bytes.starts_with(binary::MAGIC) {
-        return Ok(Role::RawBody);
-    }
-    let (role, found_project) = binary::header(bytes).map_err(binary_error)?;
-    require(
-        found_project == project,
-        "CAS envelope identity in retention inventory",
-    )?;
-    Ok(role)
 }
 
 #[cfg(test)]

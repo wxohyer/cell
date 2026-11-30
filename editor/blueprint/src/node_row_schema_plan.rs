@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, mem::size_of};
 pub(crate) const ROW_VARIABLES: usize = 19;
 #[derive(Clone, Copy, Debug)]
 #[repr(usize)]
+#[allow(dead_code)] // Positional indices matching `RawNodeRowShape::variables` layout
 pub(crate) enum RowVariable {
     TitleUtf8,
     PropertyUtf8,

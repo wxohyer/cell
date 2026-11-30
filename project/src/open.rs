@@ -6,9 +6,9 @@ use std::sync::Mutex;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_permission::PrincipalContext;
 use cell_storage::{DesktopFsStorage, StorageScheme};
-use db::{ProjectManifest, ProjectWorkspace, ResourceCatalog, ResourceRepository};
+use db::{ProjectManifest, ProjectWorkspace, ResourceCatalog};
 
-use crate::host::{bootstrap_local_permissions, local_principal};
+use crate::host::local_principal;
 use crate::session_port::project_browser_query_port_error;
 use crate::{
     DesktopProjectWatcher, ProjectAccessMode, ProjectBrowserQueryError, ProjectCommand,

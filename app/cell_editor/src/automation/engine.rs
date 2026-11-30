@@ -247,6 +247,7 @@ struct Receipt {
 struct Tombstone {
     generation: u64,
     acknowledged: bool,
+    #[cfg(test)]
     terminal_at: Instant,
     summary: Value,
 }
@@ -1289,8 +1290,8 @@ impl Automation {
                             let reply = result.wire_value();
                             if reply.is_ok()
                                 && source.session.document_session().is_some()
-                                && let (CompletedProjectOutcome::DocumentEdit { command, .. }
-                                | CompletedProjectOutcome::Command(command)) = &result
+                                && let CompletedProjectOutcome::DocumentEdit { command, .. }
+                                | CompletedProjectOutcome::Command(command) = &result
                                 && matches!(
                                     command.status,
                                     cell_project::ProjectCommandStatus::AcceptedInSession
@@ -2014,6 +2015,7 @@ impl Automation {
             Tombstone {
                 generation,
                 acknowledged: true,
+                #[cfg(test)]
                 terminal_at: receipt.changed,
                 summary,
             },

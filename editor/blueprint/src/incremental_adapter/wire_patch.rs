@@ -5,12 +5,6 @@ use wire_state::{EdgeKey, GraphWireState};
 
 #[cfg(test)]
 std::thread_local! { static PLAN_ENUMERATED_EDGES:std::cell::Cell<usize> = const {std::cell::Cell::new(0)}; }
-fn wire_compact<T: ?Sized + Serialize>(value: &T) -> Result<String, ProjectCommandError> {
-    let text = serde_json::to_string(value).map_err(|e| invalid(e.to_string()))?;
-    #[cfg(test)]
-    node_budget::record_json_output_work(text.len() as u64);
-    Ok(text)
-}
 fn wire_pretty<T: ?Sized + Serialize>(value: &T) -> Result<String, ProjectCommandError> {
     let text = serde_json::to_string_pretty(value).map_err(|e| invalid(e.to_string()))?;
     #[cfg(test)]
@@ -498,7 +492,7 @@ impl Working {
         asset: AssetId,
         revision: u64,
         request: &SemanticActionRequest,
-        mut candidate: Option<&mut Option<Working>>,
+        candidate: Option<&mut Option<Working>>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         let Some(delta) = self.plan_wire(asset, revision, request)? else {
             return Ok(None);
@@ -587,10 +581,13 @@ fn wire_byte_change(delta: &WireDelta) -> Result<i128, ProjectCommandError> {
 pub(super) struct WireUpper {
     pub bound: cell_project::ProjectDomainTypedActionUpperBound,
     pub retained_resident_bytes: u64,
+    #[cfg(test)]
     pub paths: blueprint_definition::author_collections::CollectionAllocationUpper,
     pub removed: usize,
     pub routes: usize,
+    #[cfg(test)]
     pub type_comparison_native: u64,
+    #[cfg(test)]
     pub route_work: u64,
     pub route_wire: u64,
 }
@@ -954,6 +951,7 @@ impl Working {
     /// Replay preflights both the frozen input and the actual current request
     /// closure. Reverse also bounds the candidate's restored adjacency by their
     /// union. No current closure is enumerated in this fee query.
+    #[cfg(test)]
     pub(super) fn wire_transition_upper(
         &self,
         delta: &WireDelta,
@@ -1220,10 +1218,13 @@ impl Working {
                 resident_bytes: resident,
             },
             retained_resident_bytes,
+            #[cfg(test)]
             paths,
             removed,
             routes,
+            #[cfg(test)]
             type_comparison_native: type_native,
+            #[cfg(test)]
             route_work,
             route_wire,
         })

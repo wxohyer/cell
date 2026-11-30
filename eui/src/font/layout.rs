@@ -45,15 +45,20 @@ pub(super) struct MeasuredGlyph {
     pub source: uuid::Uuid,
     pub collection_index: u32,
     pub glyph: u32,
+    #[cfg(test)]
     pub cluster: Range<usize>,
     pub instance: InstanceKey,
     /// 逻辑像素，相对基线原点；偏移已在整形时应用一次。
+    #[cfg(test)]
     pub x: f32,
+    #[cfg(test)]
     pub y: f32,
+    #[cfg(test)]
     pub advance: f32,
     pub ink: Option<Bounds>,
     pub paint: Option<Bounds>,
     pub missing: bool,
+    #[cfg(test)]
     pub script: RunScript,
 }
 /// 本次段落测量拥有的行几何、字形与诊断，后续转换为共享逻辑缓存结果。
@@ -78,6 +83,7 @@ pub(super) struct SourceDiagnostic {
     pub error: BackendError,
 }
 impl MeasuredText {
+    #[cfg(test)]
     pub fn heap_bytes(&self) -> usize {
         self.geometry.heap_bytes()
             + self.glyphs.capacity() * std::mem::size_of::<MeasuredGlyph>()
@@ -748,14 +754,19 @@ fn publish_line(
                 source: faces[face_index].source_key(),
                 collection_index: faces[face_index].collection_index(),
                 glyph: glyph.glyph,
+                #[cfg(test)]
                 cluster: glyph.cluster,
                 instance: instance.clone(),
+                #[cfg(test)]
                 x,
+                #[cfg(test)]
                 y,
+                #[cfg(test)]
                 advance,
                 ink,
                 paint,
                 missing: glyph.missing,
+                #[cfg(test)]
                 script: run.script,
             });
         }

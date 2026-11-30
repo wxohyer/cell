@@ -484,6 +484,7 @@ pub(crate) struct VerifiedCoverage {
     epoch: crate::ProjectEditSessionId,
     ordinal: u64,
     refs: VerifiedRefs,
+    #[cfg(test)]
     declared_logical: u128,
 }
 impl VerifiedCoverage {
@@ -505,12 +506,14 @@ impl VerifiedCoverage {
             epoch,
             ordinal,
             refs: required.observed.clone(),
+            #[cfg(test)]
             declared_logical: 0,
         })
     }
     pub(crate) fn refs(&self) -> &VerifiedRefs {
         &self.refs
     }
+    #[cfg(test)]
     pub(crate) fn declared_logical_bytes(&self) -> u128 {
         self.declared_logical
     }
@@ -606,12 +609,15 @@ impl VerifiedCoverage {
         for values in declared.refs().chunks(1024) {
             account = account.admit(self.refs.project, values.iter().cloned(), b)?;
         }
-        account = account.admit(self.refs.project, [frame_ref.clone()], b)?;
+        let account = account.admit(self.refs.project, [frame_ref.clone()], b)?;
+        #[cfg(not(test))]
+        let _ = account;
         Ok(Self {
             state: frame.state.clone(),
             epoch: self.epoch,
             ordinal: frame.sequence,
             refs,
+            #[cfg(test)]
             declared_logical: account.logical_bytes(),
         })
     }

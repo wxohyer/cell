@@ -102,6 +102,7 @@ fn property(value: &serde_json::Value) -> Result<NodeProperty, ProjectCommandErr
         _ => return Err(invalid()),
     })
 }
+#[cfg(test)]
 pub(super) fn with_projection<T>(
     node: &serde_json::Value,
     name: &str,

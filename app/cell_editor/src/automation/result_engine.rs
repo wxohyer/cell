@@ -44,6 +44,7 @@ impl Automation {
             Tombstone {
                 generation: receipt.generation,
                 acknowledged: false,
+                #[cfg(test)]
                 terminal_at: receipt.changed,
                 summary,
             },

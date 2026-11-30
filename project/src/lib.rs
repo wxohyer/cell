@@ -326,9 +326,7 @@ pub use snapshot::{
     ProjectSessionState, ProjectSnapshot,
 };
 pub use staging::{ProjectCommitError, ProjectCommitId};
-pub(crate) use staging::{
-    commit_resource_state, initialize_resource_state, recover_resource_state,
-};
+pub(crate) use staging::{commit_resource_state, recover_resource_state};
 #[cfg(not(target_arch = "wasm32"))]
 pub use store::DesktopProjectStoreProvider;
 pub use store::{

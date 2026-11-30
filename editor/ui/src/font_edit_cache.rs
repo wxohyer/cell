@@ -174,10 +174,6 @@ impl FontEditCache {
             }
         }
     }
-    pub(super) fn validated(&self, bytes: &[u8]) -> bool {
-        bytes.len() <= LayoutBudget::default().max_bytes
-            && self.get(db::BlobId::for_bytes(bytes)).is_some()
-    }
     pub(super) fn stats(&self) -> FontEditStats {
         self.state.lock().map(|s| s.stats).unwrap_or_default()
     }

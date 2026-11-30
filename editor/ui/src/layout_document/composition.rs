@@ -7,11 +7,13 @@ use db::AssetKind;
 
 /// 仅同次retained验证使用：移动原fresh Doc，不复制正文；registry/budget均绑定
 /// 这次真实decode。私有字段、无Clone/可变访问/mint-from-Doc，不是持久成功标记。
+#[cfg(test)]
 pub(crate) struct RetainedDecoded<'r> {
     document: LayoutDocument,
     registry: &'r WidgetFactoryRegistry,
     budget: LayoutBudget,
 }
+#[cfg(test)]
 impl<'r> RetainedDecoded<'r> {
     pub(crate) fn decode(
         bytes: &[u8],

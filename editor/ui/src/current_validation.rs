@@ -249,14 +249,6 @@ impl UiOwningWorking {
             Ok(cost)
         })
     }
-    pub(crate) fn field_validation_upper(
-        &self,
-        id: UiNodeId,
-        key: &str,
-        bytes: u64,
-    ) -> Result<AuthoringValidationUpper, Error> {
-        self.fields_validation_upper(id, &[(id, key, bytes)])
-    }
     pub(crate) fn fields_validation_upper(
         &self,
         id: UiNodeId,
@@ -403,12 +395,5 @@ impl UiOwningWorking {
             Ok(())
         })?;
         Ok((fee, peak))
-    }
-    pub(super) fn stylesheet_validation_upper(
-        &self,
-        css: &str,
-        sheet: StyleSheetShape,
-    ) -> Result<AuthoringValidationUpper, Error> {
-        self.stylesheet_validation_phases(css, sheet).map(|v| v.0)
     }
 }

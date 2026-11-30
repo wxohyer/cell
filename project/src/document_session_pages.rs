@@ -20,6 +20,7 @@ pub(super) struct GroupLocation {
 }
 
 impl GroupLocation {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn retain_segments(&self, retained: &mut BTreeSet<BlobId>) {
         retained.extend(self.chunks.iter().map(|record| record.segment));
     }
@@ -389,6 +390,7 @@ impl ProjectMetadata {
         Ok(decoded)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn decode_v2_and_upgrade(project: ProjectId, bytes: &[u8]) -> Result<Self> {
         let mut decoded: Self = decode_metadata(project, PROJECT_METADATA_ROLE, None, bytes)?;
         if decoded.manifest.project_id != project

@@ -144,8 +144,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 "recover before local location query",
             ));
         }
-        let authority = self
-            .read_authority_receipt()
+        self.read_authority_receipt()
             .await
             .map_err(|e| error(ProjectErrorCode::RevisionConflict, &e.to_string()))?;
         self.verify_read_authority(&cell_storage::OperationContext::default())
@@ -252,7 +251,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             bounded_json(&entry, ASSET_QUERY_MAX_BYTES)?;
             result.push(entry);
         }
-        let authority = self.read_authority_receipt().await.map_err(|_| {
+        self.read_authority_receipt().await.map_err(|_| {
             error(
                 ProjectErrorCode::RevisionConflict,
                 "asset metadata Head changed",

@@ -335,6 +335,7 @@ impl UiOwningWorking {
             Some(capacity),
         )
     }
+    #[cfg(test)]
     pub(crate) fn open(
         asset: AssetId,
         bytes: &[u8],
@@ -1322,7 +1323,7 @@ impl ProjectDomainWorkingState for UiOwningWorking {
     fn transition_quote_work_upper(
         &self,
         delta: &serde_json::Value,
-        reverse: bool,
+        _reverse: bool,
         input: u64,
     ) -> Result<u64, ProjectCommandError> {
         if let Some(sequence) = delta.field_path("/plan/edit/delta/definition_sequence")

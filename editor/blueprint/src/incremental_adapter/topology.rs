@@ -194,51 +194,6 @@ pub(super) fn validate_persisted(
     Ok(())
 }
 
-pub(super) fn validate_property_request(
-    request: &SemanticActionRequest,
-    asset: AssetId,
-    graph: GraphTarget,
-) -> Result<(), ProjectCommandError> {
-    cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), request)?;
-    let (owner, target, _) = parse_node_target(&request.target)
-        .ok_or_else(|| invalid("property requires complete node Ref"))?;
-    if owner != asset.into_raw()
-        || target != graph
-        || request.operation.as_str() != "blueprint.property_set"
-        || request.dry_run
-        || request.expected_revision.is_none()
-    {
-        return Err(invalid("property request scope/revision differs"));
-    }
-    let property = crate::project_adapter::argument_text(request, "blueprint.property_name")?;
-    if !matches!(
-        property,
-        "blueprint.title"
-            | "blueprint.enabled"
-            | "blueprint.value"
-            | "blueprint.arguments"
-            | "blueprint.print_to_screen"
-            | "blueprint.print_to_log"
-            | "blueprint.duration"
-            | "blueprint.text_color"
-            | "blueprint.key"
-            | "blueprint.text"
-            | "blueprint.comparison"
-            | "blueprint.conversion_type"
-            | "blueprint.collection_type"
-            | "blueprint.collection_count"
-            | "blueprint.collection_field"
-            | "blueprint.collection_variant"
-            | "blueprint.collection_body"
-            | "blueprint.symbol"
-            | "blueprint.receiver_event"
-            | "blueprint.host_signature"
-    ) {
-        return Err(invalid("该字段尚未接入普通蓝图节点参数持久编辑"));
-    }
-    Ok(())
-}
-
 impl Working {
     pub(super) fn topology_image(
         &self,

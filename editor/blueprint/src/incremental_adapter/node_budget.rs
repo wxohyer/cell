@@ -35,11 +35,12 @@ mod pin_shape_budget;
 pub(super) use pin_shape_budget::pin_witness_shape;
 #[path = "node_budget/property_growth.rs"]
 mod property_growth;
+#[cfg(test)]
 #[path = "node_budget/property_relations.rs"]
 mod property_relations;
 #[path = "node_budget/property_scope_budget.rs"]
 mod property_scope_budget;
-use property_scope_budget::{array as fee_array, field as fee_field};
+use property_scope_budget::field as fee_field;
 #[path = "node_budget/catalog_cost.rs"]
 pub(super) mod catalog_cost;
 #[path = "node_budget/domain_environment.rs"]
@@ -1063,6 +1064,7 @@ pub(super) fn opening_upper_for(
     })
     .map(|analysis| analysis.0)
 }
+#[cfg(test)]
 pub(super) fn opening_bound_after_reservation(
     bytes: &[u8],
 ) -> Result<cell_project::ProjectDomainWorkingStateOpenUpperBound, ProjectCommandError> {
@@ -1074,6 +1076,7 @@ pub(super) enum OpeningRoot {
     Program,
     Definition,
 }
+#[cfg(test)]
 pub(super) fn opening_analysis(
     bytes: &[u8],
     environment: &domain_environment::PreparedEnvironment,
@@ -1665,7 +1668,9 @@ fn library_profile_from_metrics(
 pub(super) struct CreateProfiles(Option<Box<ProgramProfiles>>);
 struct ProgramProfiles {
     profiles: Arc<BTreeMap<String, CreateProfile>>,
+    #[allow(dead_code)] // 保留完整内存布局尺寸静态断言
     resolution: type_resolution_cost::TypeResolutionMetrics,
+    #[allow(dead_code)] // 保留完整内存布局尺寸静态断言
     scope: property_scope_budget::ScopeShape,
 }
 impl CreateProfiles {
@@ -1708,9 +1713,6 @@ fn program_profiles_shallow() -> Result<u64, ProjectCommandError> {
         .map(|n| n as u64)
         .ok_or_else(|| invalid("Program profile Box bound overflow"))
 }
-fn signature_bounds_work() -> u64 {
-    2 * DefinitionLimits::default().declarations as u64 * 32
-}
 // Actual creation profile storage, measured from the prepared declaration
 // provider. Construction traversal is prepaid by the projection schema source.
 fn profile_storage_upper(
@@ -1724,7 +1726,7 @@ fn profile_storage_upper(
     })
 }
 pub(super) fn create_profiles(
-    asset: AssetId,
+    _asset: AssetId,
     definition: &BlueprintDefinition,
     environment: &domain_environment::PreparedEnvironment,
     resolution: type_resolution_cost::TypeResolutionMetrics,
@@ -2296,28 +2298,6 @@ pub(super) fn witness_created_node_shape(
     Ok(template
         .and_then(|t| state.base.create_profiles.get(t))
         .map_or_else(Default::default, |p| p.witness))
-}
-pub(super) fn witness_created_node_bytes(
-    state: &Working,
-    request: &SemanticActionRequest,
-) -> Result<u64, ProjectCommandError> {
-    if request.operation.as_str() == "blueprint.library_call_create" {
-        return Ok(library_create_profile(state)?.map_or(0, |(p, _)| p.wire));
-    }
-    let template = request
-        .arguments
-        .iter()
-        .find(|(k, _)| k.as_str() == "blueprint.node_kind")
-        .and_then(|(_, v)| {
-            if let SemanticValue::Text(name) = v {
-                Some(name.as_str())
-            } else {
-                None
-            }
-        });
-    Ok(template
-        .and_then(|t| state.base.create_profiles.get(t))
-        .map_or(0, |profile| profile.wire))
 }
 pub(super) fn prepare_upper(
     state: &Working,
@@ -3086,6 +3066,7 @@ mod tests {
     }
 }
 
+#[cfg(test)]
 pub(super) fn registry_native(
     registry: &BlueprintNodeRegistry,
 ) -> Result<u64, ProjectCommandError> {
@@ -3373,29 +3354,6 @@ mod type_resolution_cost_tests;
 #[path = "node_budget/current_shape_tests.rs"]
 mod current_shape_tests;
 
-pub(super) fn library_source_epoch_upper(
-    state: &Working,
-    incoming: BlueprintDefinitionWitnessShape,
-    functions: u64,
-    ports: u64,
-    types: u64,
-    fields: u64,
-    variants: u64,
-    exact: u64,
-    text: u64,
-) -> Result<cell_project::ProjectDomainTypedActionUpperBound, ProjectCommandError> {
-    state.library_epoch_update_upper_from(
-        state.current_published_metadata_size()?,
-        incoming,
-        functions,
-        ports,
-        types,
-        fields,
-        variants,
-        exact,
-        text,
-    )
-}
 impl Working {
     pub(super) fn current_published_metadata_size(
         &self,

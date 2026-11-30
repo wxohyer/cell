@@ -116,30 +116,6 @@ pub(super) fn eligible(
         })
 }
 
-pub(super) fn work(
-    metrics: cell_project::ProjectDomainPreparationMetrics,
-    input: usize,
-) -> Option<u64> {
-    let original = (input as u64)
-        .checked_mul(8)?
-        .checked_add(metrics.snapshot_bytes.checked_mul(8)?)?
-        .checked_add(metrics.static_schema_bytes.checked_mul(4)?)?
-        .checked_add(metrics.style_work_units.checked_mul(8)?)?;
-    // 旧work完整保留；当前完整输入hash和定长匹配frame另显式支付。
-    original
-        .checked_add(input as u64)?
-        .checked_add(check_frame_bytes())
-}
-pub(super) fn old_stage(
-    metrics: cell_project::ProjectDomainPreparationMetrics,
-    input: usize,
-) -> Option<u64> {
-    (input as u64)
-        .checked_mul(16)?
-        .checked_add(metrics.snapshot_bytes.checked_mul(4)?)?
-        .checked_add(metrics.static_schema_bytes.checked_mul(4)?)?
-        .checked_add(metrics.style_staged_bytes.checked_mul(8)?)
-}
 pub(super) fn check_frame_bytes() -> u64 {
     // 保守计完整定长匹配frame/返回report；没有Doc/IR/registry/String/Vec分配。
     size_of::<(RuleKey, AssetId, db::BlobId, db::BlobId, usize, usize)>() as u64

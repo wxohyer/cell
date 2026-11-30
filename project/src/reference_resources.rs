@@ -1030,7 +1030,6 @@ fn into_resource_topology_endpoint(
 #[cfg(feature = "memory-first-authoring")]
 pub(super) struct ResourceStage {
     pub change: ProjectChangeSet,
-    pub candidate: ProjectResourceState,
     pub catalog: refs::ObjectRef,
     pub catalog_value: Arc<ResourceCatalog>,
     pub settings: refs::ObjectRef,
@@ -1043,7 +1042,6 @@ pub(super) struct ResourceStage {
     pub images: refs::Index,
     pub owners: BTreeMap<AssetId, refs::AuthorOwner>,
     pub objects: refs::ObjectBatch,
-    pub noop: bool,
 }
 
 pub(crate) fn is_topology_command(command: &ProjectCommand) -> bool {
@@ -1240,7 +1238,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             let reused = runtime
                 .owners
                 .get(&owner)
-                .filter(|slot| {
+                .filter(|_slot| {
                     input.source.working_copies.get(&owner).is_some_and(|old| {
                         old.bytes.root_identity() == copy.bytes.root_identity()
                             && old.revision == copy.revision
@@ -1533,7 +1531,7 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
         let folder_value = super::reference_folders::from_state(&candidate, b)?;
         let folders = objects.put(runtime.project, refs::Role::Folders, &folder_value, b)?;
         let folders_value = Arc::new(folder_value);
-        let mut archive_value = archive_from_state(
+        let archive_value = archive_from_state(
             &candidate,
             &runtime.owners,
             &images,
@@ -1681,7 +1679,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             )?;
         Ok(ResourceStage {
             change,
-            candidate,
             catalog,
             catalog_value,
             settings,
@@ -1694,7 +1691,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
             images,
             owners,
             objects,
-            noop: false,
         })
     }
 }

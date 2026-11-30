@@ -27,7 +27,7 @@ use crate::{
     ProjectAccessMode, ProjectChange, ProjectChangeSet, ProjectCommand, ProjectCommandError,
     ProjectCommandRequest, ProjectCommandResult, ProjectCommandStatus, ProjectDiagnostic,
     ProjectDomainAdapter, ProjectErrorCode, ProjectHistoryState, ProjectResourceState,
-    ProjectRevision, commit_resource_state, initialize_resource_state, prepare_commit_working_copy,
+    ProjectRevision, commit_resource_state, prepare_commit_working_copy,
     prepare_resource_change_set, recover_resource_state,
 };
 
@@ -165,7 +165,7 @@ mod reference_selection;
 #[cfg(feature = "memory-first-authoring")]
 pub(crate) use reference_maintenance::{ReferenceMaintenanceTicket, ReferencePrepareStep};
 #[cfg(feature = "memory-first-authoring")]
-pub(crate) use reference_save::{ReferenceSavePrepareStep, ReferenceSaveProjectionTicket};
+pub(crate) use reference_save::ReferenceSavePrepareStep;
 #[cfg(feature = "memory-first-authoring")]
 #[path = "reference_result.rs"]
 mod reference_result;
@@ -1942,10 +1942,8 @@ where
     ) -> Result<(), ProjectCommandError> {
         for operation in change.operations() {
             #[cfg(feature = "memory-first-authoring")]
-            if let crate::ProjectResourceOperation::ApplyDomainDelta { asset, delta, .. } =
-                operation
-            {
-                let adapter = self.adapter_for(*asset)?;
+            if let crate::ProjectResourceOperation::ApplyDomainDelta { asset, .. } = operation {
+                let _ = self.adapter_for(*asset)?;
             }
             // Metadata-only creation has an implicit initial author document. Check
             // its format now, before publishing an asset the current Head cannot open.

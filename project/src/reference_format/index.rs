@@ -37,6 +37,7 @@ pub(crate) struct ReadyIndexCache {
     hits: u64,
 }
 impl ReadyIndexCache {
+    #[cfg(any(test, not(target_arch = "wasm32")))]
     pub(crate) fn hits(&self) -> u64 {
         self.hits
     }
@@ -486,9 +487,6 @@ impl Index {
             .map_or(0, |node| node.retained_bytes)
             .checked_add(std::mem::size_of::<Self>() as u64)
             .expect("root handle overflow checked during node construction")
-    }
-    pub(crate) fn logical_bytes(&self) -> u128 {
-        self.0.as_ref().map_or(0, |node| node.logical_bytes)
     }
     pub(crate) fn shares_root_with(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {

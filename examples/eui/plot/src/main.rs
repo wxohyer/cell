@@ -1,5 +1,5 @@
 use eui::{
-    DeclarativeUi, FontAtlas, SizeBox, UiActionKind, UiFrame, UiRuntime, UiValue, Widget,
+    DeclarativeUi, FontAtlas, SizeBox, UiActionKind, UiFrame, UiRuntime, UiValue,
     WidgetFactoryRegistry,
 };
 use eui_components::plot::{PlotPoint, Sample};

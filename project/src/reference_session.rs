@@ -478,7 +478,6 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 } else {
                     folders_ref = stage.folders;
                     folders = Some(folders_ref.clone());
-                    folders_value = stage.folders_value;
                     catalog = stage.catalog;
                     catalog_value = stage.catalog_value;
                     selected_resource_catalog = stage.selected_resource_catalog;

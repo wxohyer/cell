@@ -853,18 +853,6 @@ pub fn is_context_request(request: &SemanticActionRequest) -> bool {
         && matches!(request.arguments.get(&"blueprint.property_name".parse::<cell_semantics::SemanticName>().unwrap()),
             Some(SemanticValue::Text(name)) if name == "blueprint.library_context")
 }
-pub(crate) fn validate_context_edit_target(
-    definition: &BlueprintDefinition,
-    call: &LibraryCallProperty,
-) -> Result<(), ProjectCommandError> {
-    validate_context_edit_target_with_bindings(definition, call, |id| {
-        definition
-            .bindings
-            .iter()
-            .find(|b| b.id == id)
-            .map(|b| b.kind)
-    })
-}
 pub(crate) fn validate_context_edit_target_with_bindings(
     definition: &BlueprintDefinition,
     call: &LibraryCallProperty,

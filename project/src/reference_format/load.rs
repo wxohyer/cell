@@ -4830,7 +4830,7 @@ pub(crate) async fn open_with_budget<S: AsyncStorage>(
             bytes: Arc::from(original_head),
         }
     };
-    let mut projection = history::HistoryProjection::default();
+    let projection = history::HistoryProjection::default();
     let mut projection_objects = ObjectBatch::default();
     // Explicit cold projection warms exact process-local node keys. Native and
     // Web use this same bounded walk; subsequent edits reuse unchanged paths.

@@ -1,7 +1,7 @@
 //! LocalNodeDelete1: one deletion closure over the accepted persistent roots.
 //! No full graph, attachment, second history or alternate SDK path is materialized.
 use super::*;
-use blueprint_definition::{EventHandlerDeclaration, EventId, GroupPin, HandlerId, SignatureShape};
+use blueprint_definition::{EventHandlerDeclaration, EventId, HandlerId, SignatureShape};
 use node_indexes::AttachmentRef;
 use wire_kernel::WireRemoval;
 use wire_state::EdgeKey;
@@ -279,27 +279,6 @@ impl LocalNodeDelete {
             return Err(invalid("delete graph owner differs"));
         }
         Ok(graph)
-    }
-    pub(crate) fn records(&self) -> &DeletePatch {
-        &self.node_delete
-    }
-    pub(crate) fn removed_connections(&self) -> impl Iterator<Item = &ConnectionData> {
-        self.node_delete
-            .wires
-            .runs
-            .iter()
-            .flat_map(|run| run.edges.iter())
-    }
-    pub(crate) fn removed_routes(&self) -> &[WireRoute] {
-        &self.node_delete.wires.routes
-    }
-    pub(crate) fn group_pin_changes(
-        &self,
-    ) -> impl Iterator<Item = (PresentationId, Option<&[GroupPin]>, Option<&[GroupPin]>)> {
-        self.node_delete
-            .group_pins
-            .iter()
-            .map(|row| (row.group, row.before.as_deref(), row.after.as_deref()))
     }
     fn validate(&self, asset: AssetId) -> Result<(), ProjectCommandError> {
         if asset != self.asset || self.schema_version != 1 {
@@ -1741,20 +1720,12 @@ impl Working {
         Ok(())
     }
 
-    pub(super) fn prepare_node_delete(
-        &self,
-        asset: AssetId,
-        revision: u64,
-        request: &SemanticActionRequest,
-    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
-        self.prepare_node_delete_capture(asset, revision, request, None)
-    }
     pub(super) fn prepare_node_delete_capture(
         &self,
         asset: AssetId,
         revision: u64,
         request: &SemanticActionRequest,
-        mut candidate: Option<&mut Option<Working>>,
+        candidate: Option<&mut Option<Working>>,
     ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
         if !self.indexed_definition() {
             return Ok(None);

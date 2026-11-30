@@ -2683,9 +2683,6 @@ impl WebProjectSession {
         }
         Ok(resource)
     }
-    async fn create(project: ProjectId, name: &str) -> Result<Self, WebProjectError> {
-        Self::create_with_profile(project, name, None, Vec::new()).await
-    }
     async fn create_with_profile(
         project: ProjectId,
         name: &str,
@@ -2784,13 +2781,6 @@ impl WebProjectSession {
             _lease: Some(lease),
         })
     }
-    async fn open(
-        project: ProjectId,
-        access_mode: ProjectAccessMode,
-        database: &str,
-    ) -> Result<Self, WebProjectError> {
-        Self::open_with_domains(project, access_mode, database, Vec::new()).await
-    }
     async fn open_with_domains(
         project: ProjectId,
         access_mode: ProjectAccessMode,
@@ -2825,14 +2815,6 @@ impl WebProjectSession {
             ));
         }
         Self::open_with_lease_and_domains(project, access_mode, database, lease, domains).await
-    }
-    async fn open_with_lease(
-        project: ProjectId,
-        access_mode: ProjectAccessMode,
-        database: &str,
-        lease: Option<WebProjectWriteLease>,
-    ) -> Result<Self, WebProjectError> {
-        Self::open_with_lease_and_domains(project, access_mode, database, lease, Vec::new()).await
     }
     async fn open_with_lease_and_domains(
         project: ProjectId,

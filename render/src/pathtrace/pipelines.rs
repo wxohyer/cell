@@ -141,6 +141,7 @@ impl PipelineCache {
         );
         #[cfg(target_arch = "wasm32")]
         {
+            let _ = device;
             return self.trace.acquire_with_cpu_metadata(
                 consumer,
                 self.trace_keys[index],
@@ -933,7 +934,11 @@ fn validation_shader(device: &wgpu::Device) -> wgpu::ShaderModule {
 }
 pub(super) fn pack_pipeline_parts(
     device: &wgpu::Device,
-) -> (wgpu::BindGroupLayout, wgpu::PipelineLayout, wgpu::ShaderModule) {
+) -> (
+    wgpu::BindGroupLayout,
+    wgpu::PipelineLayout,
+    wgpu::ShaderModule,
+) {
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("raytrace presentation pack layout"),
         entries: &[

@@ -276,6 +276,7 @@ struct CpuLedger {
     managed: Option<scene_editor::resource_cache::ManagedCacheScope>,
 }
 impl CpuLedger {
+    #[cfg(test)]
     fn new(source: u64) -> Result<Self, String> {
         let headers = std::mem::size_of::<RenderJob>()
             + std::mem::size_of::<FramePins>()
@@ -366,6 +367,7 @@ impl CpuLedger {
         Ok(())
     }
 }
+#[cfg(test)]
 fn validate_output(input: &crate::trace_recipe_input::TraceRecipeInput) -> Result<(), String> {
     validate_output_selected(input, None)
 }
@@ -376,6 +378,7 @@ fn validate_output_selected(
     validate_output_profile_selected(input.output(), input.settings(), library)?;
     render::pathtrace::validate_scene_settings(input.prepared().as_ref(), input.settings())
 }
+#[cfg(test)]
 fn validate_output_profile(
     output: &cell_3d::render_recipe::RecipeOutput,
     settings: render::pathtrace::tracer::TraceSettings,

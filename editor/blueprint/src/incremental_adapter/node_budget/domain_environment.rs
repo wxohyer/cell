@@ -1,9 +1,9 @@
 //! Formal adapter preparation owns one immutable derived environment. The Core
 //! supplies the existing preparation budget; no token/session/quota is created.
 use super::*;
-use blueprint::{
-    HostCatalogIdentity, HostCatalogSource, HostCatalogView, HostCatalogVisitor, HostOperationSpec,
-};
+#[cfg(test)]
+use blueprint::HostCatalogView;
+use blueprint::{HostCatalogIdentity, HostCatalogSource, HostCatalogVisitor, HostOperationSpec};
 use cell_project::{ProjectDomainPreparationBudget, ProjectDomainSchema};
 use std::sync::OnceLock;
 
@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 /// by replacing the adapter/root at the owning idle boundary, never in-place.
 pub(crate) enum ImmutableCatalogSource {
     Builtin,
+    #[cfg(test)]
     Frozen {
         namespace: String,
         generation: u64,
@@ -28,6 +29,7 @@ impl HostCatalogSource for ImmutableCatalogSource {
     fn identity(&self) -> HostCatalogIdentity<'_> {
         match self {
             Self::Builtin => blueprint::BuiltinHostCatalog.identity(),
+            #[cfg(test)]
             Self::Frozen {
                 namespace,
                 generation,
@@ -45,6 +47,7 @@ impl HostCatalogSource for ImmutableCatalogSource {
     fn visit(&self, sink: &mut dyn HostCatalogVisitor) -> Result<(), String> {
         match self {
             Self::Builtin => blueprint::BuiltinHostCatalog.visit(sink),
+            #[cfg(test)]
             Self::Frozen { specs, .. } => HostCatalogView {
                 identity: self.identity(),
                 specs,
@@ -76,6 +79,7 @@ pub(crate) struct PreparedEnvironment {
 impl PreparedEnvironment {
     /// 仅供不拥有Project发布权的显式纯候选wrapper。正式Adapter不能调用；
     /// 必须通过EnvironmentSlot::prepare消费原Core预算。
+    #[cfg(test)]
     pub(crate) fn utility_only() -> Result<Arc<Self>, ProjectCommandError> {
         let source = ImmutableCatalogSource::Builtin;
         let cost = catalog_cost::build(&source, &mut |_| Ok(()))?;
@@ -288,6 +292,7 @@ pub(crate) struct EnvironmentSlot {
     environment: OnceLock<Arc<PreparedEnvironment>>,
 }
 impl EnvironmentSlot {
+    #[cfg(test)]
     pub(crate) fn with_source(source: ImmutableCatalogSource) -> Self {
         Self {
             source,

@@ -1,7 +1,6 @@
 //! Additional checked work and temporary ownership of validated Slot/Host
 //! consumers. Uses the same actual reverse maps as validate_affected_host.
 use super::*;
-use cell_project::ProjectDomainTypedActionUpperBound as Upper;
 
 use crate::attachment_working::HostCheckQuote;
 impl BlueprintWorkingDefinition {

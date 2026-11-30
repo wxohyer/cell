@@ -6,7 +6,7 @@ use math::{Color32, Vec2};
 
 /// 一次原生颜色交互的精确来源与版本；候选不写作者，已发送请求由原回执路径消费。
 pub(super) struct ColorDraft {
-    key: FieldRowKey<Target>,
+    key: Key,
     lease: UiInspectorLease,
     picker: WidgetId,
     editor: ColorEditController,
@@ -42,17 +42,12 @@ fn numeric_rgba(values: [&str; 4]) -> Result<[u8; 4], String> {
         .map(|rgba| editor_ui_shared::color_editor::normalized_to_color32(rgba).to_rgba())
 }
 
-impl UiInspectorRows {
-    fn color_id(&mut self, key: &FieldRowKey<Target>, name: &str) -> Option<WidgetId> {
+impl UiWidgetInspector {
+    fn color_id(&mut self, key: &Key, name: &str) -> Option<WidgetId> {
         self.rows.row(key)?.id(name)
     }
 
-    fn color_source_visible(
-        &mut self,
-        ui: &mut DeclarativeUi,
-        key: &FieldRowKey<Target>,
-        visible: bool,
-    ) {
+    fn color_source_visible(&mut self, ui: &mut DeclarativeUi, key: &Key, visible: bool) {
         if let Some(id) = self.color_id(key, "ui-color-source-editor") {
             let state = if visible {
                 eui::WidgetVisibility::Visible
@@ -65,7 +60,6 @@ impl UiInspectorRows {
                 .with_widget(id, |widget| widget.visibility())
                 != Some(state)
             {
-                self.presentation = None;
                 ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
                     widget
                         .as_any_mut()
@@ -78,13 +72,7 @@ impl UiInspectorRows {
     }
 
     /// 只恢复可丢弃的控件候选；不撤销或补发任何项目请求。
-    fn restore_color_picker(
-        &mut self,
-        ui: &mut DeclarativeUi,
-        key: &FieldRowKey<Target>,
-        close: bool,
-    ) {
-        self.presentation = None;
+    fn restore_color_picker(&mut self, ui: &mut DeclarativeUi, key: &Key, close: bool) {
         let value = self
             .projected_values
             .get(key)
@@ -110,9 +98,10 @@ impl UiInspectorRows {
     pub(super) fn sync_color_row(
         &mut self,
         ui: &mut DeclarativeUi,
-        key: &FieldRowKey<Target>,
+        key: &Key,
         spec: &UiInspectorFieldSpec,
         editable: bool,
+        updates: &mut Updates,
     ) {
         let active = self.color_draft.as_ref().filter(|draft| draft.key == *key);
         let pending = active.is_some_and(|draft| draft.dispatching);
@@ -133,42 +122,36 @@ impl UiInspectorRows {
             style.trigger_gap = 5.0;
             style.font_size = 12.0;
             style.popup_width = 288.0;
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    let picker = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::ColorPicker>()
-                        .unwrap();
+            let enabled = editable || pending;
+            updates.patch::<eui::ColorPicker>(
+                ui,
+                id,
+                &key.field,
+                |picker| {
+                    picker.style() != &style
+                        || picker.is_enabled() != enabled
+                        || (!preserve_candidate && picker.value() != value)
+                },
+                |picker| {
                     if picker.style() != &style {
-                        *picker.style_mut() = style;
+                        *picker.style_mut() = style.clone();
                     }
-                    // 活动交互保留原生 HSVA/文本候选；同值投影不会退役拖动。
                     if !preserve_candidate {
                         picker.set_value(value);
                     }
-                    picker.set_enabled(editable || pending);
-                });
+                    picker.set_enabled(enabled);
+                },
+            );
         }
         if let Some(id) = self.color_id(key, "ui-color-source-toggle") {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Button>()
-                        .unwrap()
-                        .set_enabled(editable);
-                });
+            updates.patch::<eui::Button>(
+                ui,
+                id,
+                &key.field,
+                |button| button.is_enabled() != editable,
+                |button| button.set_enabled(editable),
+            );
         }
-    }
-
-    /// 稳定拒绝只保留候选与诊断，可复用现有完整展示键；活动交互和请求仍须逐帧消费。
-    pub(super) fn color_can_reuse_presentation(&self, scene: &eui::UiScene) -> bool {
-        self.color_draft
-            .as_ref()
-            .is_none_or(|draft| !draft.dispatching && draft.editor.error.is_some())
-            && !self.color_has_unconfirmed_native_edit(scene)
     }
 
     pub(super) fn color_has_unconfirmed_draft(&self) -> bool {
@@ -192,7 +175,6 @@ impl UiInspectorRows {
     }
 
     pub(super) fn cancel_color_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
-        self.presentation = None;
         let draft = self.color_draft.take();
         let mut handled = draft.is_some();
         for key in self
@@ -226,7 +208,7 @@ impl UiInspectorRows {
         let Some(draft) = self.color_draft.take() else {
             return;
         };
-        let snapshot = views.inspector_snapshot();
+        let snapshot = views.inspector_frame();
         let current = self.current.contains(&draft.key);
         let invalid = !current
             || snapshot
@@ -274,46 +256,25 @@ impl UiInspectorRows {
     }
 
     /// 拒绝反馈属于字段回执，不依赖弹层或局部 Draft 是否仍在。
-    pub(super) fn sync_color_feedback(&mut self, ui: &mut DeclarativeUi) {
-        for key in self
-            .current
-            .clone()
-            .into_iter()
-            .filter(|key| key.variant == "color-v1")
+    pub(super) fn sync_color_feedback(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        key: &Key,
+        updates: &mut Updates,
+    ) {
+        if self
+            .submitted
+            .get(key)
+            .is_some_and(|field| field.rejected.is_some())
+            && let Some(id) = self.color_id(key, "ui-color-source-editor")
         {
-            let Some((value, error)) = self
-                .submitted
-                .get(&key)
-                .and_then(|field| field.rejected.clone())
-            else {
-                continue;
-            };
-            self.color_source_visible(ui, &key, true);
-            if let Some(id) = self.color_id(&key, "ui-row-text") {
-                let differs = ui
-                    .runtime()
-                    .scene()
-                    .with_widget(id, |widget| {
-                        let input = widget.as_any().downcast_ref::<eui::TextInput>().unwrap();
-                        (!input.is_focused() && input.text() != value)
-                            || input.error() != Some(error.as_str())
-                    })
-                    .unwrap_or(false);
-                if differs {
-                    ui.runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(id, |widget| {
-                            let input = widget
-                                .as_any_mut()
-                                .downcast_mut::<eui::TextInput>()
-                                .unwrap();
-                            if !input.is_focused() {
-                                input.set_text_silent(value);
-                            }
-                            input.set_error(error);
-                        });
-                }
-            }
+            updates.patch::<eui::Visibility>(
+                ui,
+                id,
+                &key.field,
+                |view| view.visibility() != eui::WidgetVisibility::Visible,
+                |view| view.set_visibility(eui::WidgetVisibility::Visible),
+            );
         }
     }
 
@@ -342,9 +303,9 @@ impl UiInspectorRows {
     pub(super) fn handle_color_action(
         &mut self,
         action: &UiAction,
-        key: &FieldRowKey<Target>,
+        key: &Key,
         spec: &UiInspectorFieldSpec,
-        snapshot: &crate::author_view::UiInspectorSnapshot,
+        snapshot: &UiInspectorFrame,
         views: &UiAuthorViews,
         ui: &mut DeclarativeUi,
     ) -> ColorAction {

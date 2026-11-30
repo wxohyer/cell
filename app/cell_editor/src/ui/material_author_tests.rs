@@ -65,7 +65,8 @@ fn material_inspector_host_draft_cancel_and_confirm_use_the_existing_project_ses
     app.inspector_owner = InspectorOwner::Editor;
     app.apply_project_outcome(crate::scene_ui::status("打开材质"));
     assert!(
-        app.material_inspector
+        app.inspector_host
+            .material
             .control_id("ma-author-roughness")
             .is_some()
     );
@@ -89,7 +90,8 @@ fn material_inspector_host_draft_cancel_and_confirm_use_the_existing_project_ses
         Some("material")
     );
     let id = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-roughness")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(id, UiActionKind::EditStarted)));
@@ -107,13 +109,15 @@ fn material_inspector_host_draft_cancel_and_confirm_use_the_existing_project_ses
         &UiAction::new(id, UiActionKind::EditConfirmed).with_value(UiActionValue::Number(0.27))
     ));
     let cancel = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-cancel")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated)));
     assert_eq!(session.history_state().unwrap(), before);
     let id = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-roughness")
         .unwrap();
     for (kind, value) in [
@@ -123,18 +127,26 @@ fn material_inspector_host_draft_cancel_and_confirm_use_the_existing_project_ses
     ] {
         assert!(app.handle_material_author_action(&UiAction::new(id, kind).with_value(value)));
     }
+    let metallic_id = app
+        .inspector_host
+        .material
+        .control_id("ma-author-metallic")
+        .unwrap();
     let apply = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-apply")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(apply, UiActionKind::Activated)));
-    app.material_inspector.cancel_draft(&mut app.declarative);
+    app.inspector_host
+        .material
+        .cancel_draft(&mut app.declarative);
     app.wait_for_project_task_for_test();
     assert_eq!(
         session.history_state().unwrap().undo_len,
         before.undo_len + 1,
         "{}; pending={}",
-        app.material_inspector.status_text(),
+        app.inspector_host.material.status_text(),
         app.project_controller.has_pending_operation(),
     );
     assert_eq!(
@@ -142,9 +154,15 @@ fn material_inspector_host_draft_cancel_and_confirm_use_the_existing_project_ses
         Some((asset, EditorKind::Material))
     );
     assert!(
-        app.material_inspector
+        app.inspector_host
+            .material
             .control_id("ma-author-roughness")
             .is_some()
+    );
+    assert_eq!(
+        app.inspector_host.material.control_id("ma-author-metallic"),
+        Some(metallic_id),
+        "accepting roughness must preserve the neighboring editor"
     );
     app.set_theme(eui::Theme::default()).unwrap();
 }
@@ -165,7 +183,8 @@ fn material_workbench_frames_resume_author_preview_after_apply_save_and_history(
                 && !app.project_controller.has_pending_author_operation()
                 && !app.material_overlay.inspector_pending
                 && app
-                    .material_inspector
+                    .inspector_host
+                    .material
                     .preview_candidate()
                     .is_some_and(|c| c.version.asset == asset)
                 && app
@@ -179,14 +198,15 @@ fn material_workbench_frames_resume_author_preview_after_apply_save_and_history(
             assert!(
                 std::time::Instant::now() < deadline,
                 "Workbench did not install the author preview; inspector={}",
-                app.material_inspector.status_text()
+                app.inspector_host.material.status_text()
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
     }
     frames(&mut app, asset);
     let id = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-roughness")
         .unwrap();
     for (kind, value) in [
@@ -197,7 +217,8 @@ fn material_workbench_frames_resume_author_preview_after_apply_save_and_history(
         assert!(app.handle_material_author_action(&UiAction::new(id, kind).with_value(value)));
     }
     let apply = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-apply")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(apply, UiActionKind::Activated)));
@@ -213,8 +234,8 @@ fn material_workbench_frames_resume_author_preview_after_apply_save_and_history(
         matches!(data.source.baseline_metadata().unwrap().model, cell_3d::asset::MaterialModel::Pbr { roughness, .. } if roughness == 0.45),
         "model={:?}, Inspector={}, candidate={:?}",
         data.source.baseline_metadata().unwrap().model,
-        app.material_inspector.status_text(),
-        app.material_inspector.preview_candidate()
+        app.inspector_host.material.status_text(),
+        app.inspector_host.material.preview_candidate()
     );
 }
 
@@ -245,7 +266,7 @@ fn full_material_workbench_alpha_draft_uses_sealed_input_and_cancel_restores_aut
             assert!(
                 std::time::Instant::now() < deadline,
                 "{}; draft_error={:?}; source={:?}",
-                app.material_inspector.status_text(),
+                app.inspector_host.material.status_text(),
                 app.project_controller.material_draft_preview_error(asset),
                 app.editor_documents.material_preview_source_status(asset)
             );
@@ -253,33 +274,20 @@ fn full_material_workbench_alpha_draft_uses_sealed_input_and_cancel_restores_aut
         }
     }
     settle(&mut app, asset, Kind::Author);
-    let mut captions = Vec::new();
-    let rows = app.declarative.output().id("ma-author-rows").unwrap();
-    fn collect(widget: &dyn eui::Widget, captions: &mut Vec<String>) {
-        if let Some(label) = widget.as_any().downcast_ref::<eui::Label>() {
-            captions.push(label.text().to_owned());
-        }
-        widget.visit_all_children(&mut |child| collect(child, captions));
-    }
-    app.declarative
-        .runtime()
-        .scene()
-        .with_widget(rows, |widget| {
-            collect(widget, &mut captions);
-        });
     assert!(
-        captions
-            .iter()
-            .any(|s| s.contains("应用确认修改，取消丢弃草稿"))
+        app.inspector_host
+            .material
+            .control_id("ma-author-apply")
+            .is_some()
     );
-    assert!(!captions.iter().any(|s| s.contains("在应用后更新画面")));
     let author = app
         .project_controller
         .author_material_preview_input(asset)
         .unwrap();
     assert!(matches!(author.source, MaterialPreviewSource::Author(_)));
     let alpha = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-alpha")
         .unwrap();
     assert!(app.handle_material_author_action(
@@ -291,7 +299,8 @@ fn full_material_workbench_alpha_draft_uses_sealed_input_and_cancel_restores_aut
         )
     ));
     let double = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-double-sided")
         .unwrap();
     assert!(app.handle_material_author_action(
@@ -303,7 +312,8 @@ fn full_material_workbench_alpha_draft_uses_sealed_input_and_cancel_restores_aut
         .material_draft_preview_input(asset)
         .unwrap();
     let candidate = app
-        .material_inspector
+        .inspector_host
+        .material
         .definition_preview_candidate()
         .unwrap();
     assert_eq!(ready.candidate(), &candidate);
@@ -317,7 +327,8 @@ fn full_material_workbench_alpha_draft_uses_sealed_input_and_cancel_restores_aut
     let dependencies = ready.frozen().dependencies().clone();
     assert_eq!(session.history_state().unwrap(), original);
     let roughness = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-roughness")
         .unwrap();
     assert!(
@@ -339,7 +350,8 @@ fn full_material_workbench_alpha_draft_uses_sealed_input_and_cancel_restores_aut
         assert_eq!(session.history_state().unwrap(), original);
     }
     let cancel = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-cancel")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated)));
@@ -366,7 +378,11 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
     app.inspector_owner = InspectorOwner::Editor;
     app.apply_project_outcome(crate::scene_ui::status("打开材质"));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while app.material_inspector.control_id("ma-author-ior").is_none()
+    while app
+        .inspector_host
+        .material
+        .control_id("ma-author-roughness")
+        .is_none()
         || app
             .project_controller
             .material_definition_frame(asset)
@@ -376,12 +392,23 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
         assert!(
             std::time::Instant::now() < deadline,
             "{}",
-            app.material_inspector.status_text()
+            app.inspector_host.material.status_text()
         );
         std::thread::yield_now();
     }
+    let reflection = app
+        .inspector_host
+        .material
+        .control_id("ma-group-reflection-toggle")
+        .unwrap();
+    assert!(app.handle_material_author_action(
+        &UiAction::new(reflection, UiActionKind::Expanded).with_value(UiActionValue::Expansion {
+            key: "reflection".into(),
+            active_keys: vec!["reflection".into()]
+        })
+    ));
     fn number(app: &mut CellEditor, key: &str, value: f64) {
-        let id = app.material_inspector.control_id(key).unwrap();
+        let id = app.inspector_host.material.control_id(key).unwrap();
         for (kind, value) in [
             (UiActionKind::EditStarted, UiActionValue::None),
             (UiActionKind::ValueChanged, UiActionValue::Number(value)),
@@ -393,7 +420,8 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
     number(&mut app, "ma-author-ior", 2.5);
     number(&mut app, "ma-author-specular-weight", 0.3);
     let alpha = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-alpha")
         .unwrap();
     assert!(app.handle_material_author_action(
@@ -406,7 +434,8 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
     ));
     number(&mut app, "ma-author-cutoff", 0.25);
     let double = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-double-sided")
         .unwrap();
     assert!(app.handle_material_author_action(
@@ -418,7 +447,8 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
         "all fields are only Draft"
     );
     let cancel = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-cancel")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(cancel, UiActionKind::Activated)));
@@ -426,7 +456,8 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
     number(&mut app, "ma-author-ior", 2.5);
     number(&mut app, "ma-author-specular-weight", 0.3);
     let alpha = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-alpha")
         .unwrap();
     assert!(app.handle_material_author_action(
@@ -439,14 +470,16 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
     ));
     number(&mut app, "ma-author-cutoff", 0.25);
     let double = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-double-sided")
         .unwrap();
     assert!(app.handle_material_author_action(
         &UiAction::new(double, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true))
     ));
     let apply = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-apply")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(apply, UiActionKind::Activated)));
@@ -455,8 +488,8 @@ fn full_material_workbench_optics_alpha_and_double_sided_confirm_once_and_reopen
         session.history_state().unwrap().undo_len,
         original.undo_len + 1,
         "{}; candidate={:?}; baseline={:?}",
-        app.material_inspector.status_text(),
-        app.material_inspector.preview_candidate(),
+        app.inspector_host.material.status_text(),
+        app.inspector_host.material.preview_candidate(),
         app.project_controller.material_definition_baseline(asset),
     );
     let project = session.manifest().project_id;
@@ -606,7 +639,7 @@ fn material_click_first_preview_readiness_on_imported_project() {
             assert!(
                 started.elapsed() < std::time::Duration::from_secs(10),
                 "material {name} stuck: {}",
-                app.material_inspector.status_text()
+                app.inspector_host.material.status_text()
             );
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -616,7 +649,7 @@ fn material_click_first_preview_readiness_on_imported_project() {
                 "ready source must precede the deferred advanced Inspector"
             );
             assert!(
-                app.material_inspector.preview_candidate().is_none(),
+                app.inspector_host.material.preview_candidate().is_none(),
                 "old Inspector must retire while the current material is previewed"
             );
             preview_first += 1;
@@ -632,7 +665,8 @@ fn material_click_first_preview_readiness_on_imported_project() {
         // The following frames must also finish the advanced Inspector without
         // requiring a mouse movement to wake it or retaining the prior asset.
         while !app
-            .material_inspector
+            .inspector_host
+            .material
             .preview_candidate()
             .is_some_and(|c| c.version.asset == *asset)
         {
@@ -647,7 +681,7 @@ fn material_click_first_preview_readiness_on_imported_project() {
                 app.material_overlay.inspector_pending,
                 app.material_overlay.preview_ready_frame,
                 app.material_overlay.frame_index,
-                app.material_inspector.status_text()
+                app.inspector_host.material.status_text()
             );
         }
         eprintln!(

@@ -314,7 +314,8 @@ fn settings_and_explicit_run_targets_reject_real_unconfirmed_text_draft() {
     app.refresh_inspector_binding();
     pump(&mut app);
     let row = app
-        .ui_inspector_rows
+        .inspector_host
+        .ui
         .outputs_mut()
         .into_iter()
         .filter_map(|row| Some((row.id("ui-row-label")?, row.id("ui-row-text")?)))

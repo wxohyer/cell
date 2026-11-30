@@ -1538,15 +1538,14 @@ fn apply_scoped_reducer(
                             settings.duration = duration;
                         }
                         "blueprint.text_color" => {
-                            settings.color = match text_value(value)? {
-                                "cyan" => crate::PrintStringColor::Cyan,
-                                "yellow" => crate::PrintStringColor::Yellow,
-                                "red" => crate::PrintStringColor::Red,
-                                "white" => crate::PrintStringColor::White,
-                                _ => {
-                                    return Err(invalid_request(
-                                        "color must be cyan, yellow, red, or white",
-                                    ));
+                            if let SemanticValue::Text(name) = value {
+                                settings.color = crate::PrintStringColor::from_legacy_name(name)
+                                    .ok_or_else(|| invalid_request("unknown named color"))?;
+                            } else {
+                                let rgba = rgba_value(value)?;
+                                if settings.color.rgba().map(f32::to_bits) != rgba.map(f32::to_bits)
+                                {
+                                    settings.color = crate::PrintStringColor::Rgba(rgba);
                                 }
                             }
                         }
@@ -1684,6 +1683,28 @@ fn bool_value(value: &SemanticValue) -> Result<bool, ProjectCommandError> {
     }
 }
 
+fn rgba_value(value: &SemanticValue) -> Result<[f32; 4], ProjectCommandError> {
+    let SemanticValue::List(values) = value else {
+        return Err(invalid_request("color must be an RGBA list"));
+    };
+    let [red, green, blue, alpha] = values.as_slice() else {
+        return Err(invalid_request("color requires four RGBA components"));
+    };
+    let mut rgba = [0.; 4];
+    for (component, value) in rgba.iter_mut().zip([red, green, blue, alpha]) {
+        let SemanticValue::Number(value) = value else {
+            return Err(invalid_request("color components must be numbers"));
+        };
+        if !(0. ..=1.).contains(value) {
+            return Err(invalid_request(
+                "RGBA components must be finite numbers from 0 to 1",
+            ));
+        }
+        *component = *value as f32;
+    }
+    Ok(rgba)
+}
+
 fn set_node_value(
     property: &mut NodeProperty,
     value: &SemanticValue,
@@ -1702,24 +1723,7 @@ fn set_node_value(
             NodeProperty::Object(value.clone())
         }
         (NodeProperty::Boolean(_), SemanticValue::Bool(value)) => NodeProperty::Boolean(*value),
-        (NodeProperty::Color(_), SemanticValue::List(values)) => {
-            if values.len() != 4 {
-                return Err(invalid_request("color requires four RGBA components"));
-            }
-            let mut rgba = [0.; 4];
-            for (index, value) in values.iter().enumerate() {
-                let SemanticValue::Number(value) = value else {
-                    return Err(invalid_request("color components must be numbers"));
-                };
-                if !value.is_finite() || !(0. ..=1.).contains(value) {
-                    return Err(invalid_request(
-                        "RGBA components must be finite numbers from 0 to 1",
-                    ));
-                }
-                rgba[index] = *value as f32;
-            }
-            NodeProperty::Color(rgba)
-        }
+        (NodeProperty::Color(_), SemanticValue::List(_)) => NodeProperty::Color(rgba_value(value)?),
         (NodeProperty::Vector(_), SemanticValue::List(values)) => {
             if values.len() != 3 {
                 return Err(invalid_request("vector requires three components"));

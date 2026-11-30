@@ -7,3 +7,4 @@
   color: token(color.text);
 }
 .ui-inspector-subgroup { header-height: 28; header-padding: 6 18; header-background: token(color.surface); }
+.ui-inspector-title { padding: 10 12; font-size: 12; color: token(color.muted); }

@@ -157,7 +157,7 @@ Entity 可以有子 Entity 和多个组件，但本版不新建 ECS，也不开�
 
 同步处理 T1：对 UI Logic、Scene Logic 与独立 Blueprint 使用同一画布、网格、裁剪、缩放和平移接入。首先验证 `editor_documents::encode_gpu` 的 UI Logic 网格分支，再核对选中、连线、快捷键、上下文菜单与 Inspector 同步，不建立第二套蓝图界面。
 
-主要落点：[UI 属性事件](../../frontend/ui/src/inspector_rows.rs)、[声明表单](../../frontend/blueprint/src/author_members.rs)、[节点属性规则](../../editor/blueprint/src/inspector_schema.rs)、[局部目标入口](../../app/cell_editor/src/spatial_author_document.rs)、[引用命令](../../app/cell_editor/src/project_controller/blueprint_author.rs)、[场景 Host](../../app/cell_editor/src/runtime_scene_host.rs)、[画布宿主](../../app/cell_editor/src/editor_documents.rs)。
+主要落点：[UI 属性事件](https://github.com/wxohyer/cell/blob/b1dbf9daf83c2c3526e00915d18121408f352bf7/frontend/ui/src/inspector_rows.rs)、[声明表单](../../frontend/blueprint/src/author_members.rs)、[节点属性规则](../../editor/blueprint/src/inspector_schema.rs)、[局部目标入口](../../app/cell_editor/src/spatial_author_document.rs)、[引用命令](../../app/cell_editor/src/project_controller/blueprint_author.rs)、[场景 Host](../../app/cell_editor/src/runtime_scene_host.rs)、[画布宿主](../../app/cell_editor/src/editor_documents.rs)。
 
 验收包含三层，而非要求 GUI 暴露全部 Command：
 

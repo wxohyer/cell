@@ -502,6 +502,96 @@ fn print_settings_use_sparse_delta_and_exact_history() {
 }
 
 #[test]
+fn print_color_preserves_named_author_bytes_and_replays_rgba_with_alpha() {
+    let (asset, document, graph, node) = fixture(NodeTemplate::PrintString);
+    let bytes = encode_program(&document).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains(r#""color": "cyan""#));
+    let state = open_program(asset, &bytes).unwrap().unwrap();
+    let rgba = |values: [f64; 4]| {
+        SemanticValue::List(values.into_iter().map(SemanticValue::Number).collect())
+    };
+    let unchanged = request(
+        asset,
+        graph,
+        node,
+        "blueprint.text_color",
+        rgba([0., 0.66, 1., 1.]),
+    );
+    let proof = state.prepare_action(asset, 0, &unchanged).unwrap().unwrap();
+    assert!(state.is_noop_action(asset, 0, &unchanged, &proof).unwrap());
+
+    let value = rgba([0.25, 0.5, 0.75, 0.375]);
+    let action = request(asset, graph, node, "blueprint.text_color", value.clone());
+    let prepared = state.prepare_action(asset, 0, &action).unwrap().unwrap();
+    let color_change = |before, after| SemanticChange::PropertyChanged {
+        target: action.target.clone(),
+        property: name("blueprint.text_color"),
+        before: Some(before),
+        after: Some(after),
+    };
+    let cyan = SemanticValue::Text("cyan".into());
+    assert!(
+        prepared
+            .diff
+            .changes
+            .contains(&color_change(cyan.clone(), value.clone()))
+    );
+    assert!(
+        prepared
+            .reverse_diff
+            .changes
+            .contains(&color_change(value, cyan))
+    );
+    validate_persisted_blueprint_delta(asset, &prepared.delta).unwrap();
+
+    let next = state.transition(&prepared.delta, false).unwrap();
+    let persisted = next.encode();
+    let cold = open_program(asset, &persisted).unwrap().unwrap();
+    let definition = decode_program(&persisted)
+        .unwrap()
+        .attachment
+        .inline_definition()
+        .unwrap()
+        .clone();
+    let settings = definition
+        .graph(document.main_graph)
+        .unwrap()
+        .nodes
+        .iter()
+        .find(|current| current.id == node)
+        .unwrap();
+    let NodeProperty::PrintString(settings) = &settings.property else {
+        panic!("must retain Print String settings")
+    };
+    assert_eq!(settings.color.rgba(), [0.25, 0.5, 0.75, 0.375]);
+    assert_eq!(
+        serde_json::to_value(settings.color).unwrap(),
+        serde_json::json!([0.25, 0.5, 0.75, 0.375])
+    );
+    let undone = cold.transition(&prepared.delta, true).unwrap();
+    assert_eq!(undone.encode(), bytes);
+    assert_eq!(
+        undone.transition(&prepared.delta, false).unwrap().encode(),
+        persisted
+    );
+
+    for input in [
+        SemanticValue::List(vec![SemanticValue::Number(0.); 3]),
+        rgba([0., 0., 0., 1.01]),
+        rgba([0., 0., 0., f64::NAN]),
+        SemanticValue::Text("purple".into()),
+    ] {
+        let invalid = request(asset, graph, node, "blueprint.text_color", input);
+        assert!(state.prepare_action(asset, 0, &invalid).is_err());
+    }
+    let mut forged = prepared.delta;
+    forged["edit"]["after"]["value"]["color"][3] = serde_json::json!(1.01);
+    assert!(validate_persisted_blueprint_delta(asset, &forged).is_err());
+    assert!(state.transition(&forged, false).is_err());
+    assert_eq!(state.encode(), bytes);
+}
+
+#[test]
 fn unchanged_properties_validate_then_return_only_ephemeral_proof() {
     for (template, field, value) in [
         (

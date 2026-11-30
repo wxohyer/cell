@@ -5,7 +5,7 @@ use cell_semantics::SemanticValue;
 
 fn text(
     ui: &mut DeclarativeUi,
-    rows: &mut BlueprintInspectorRows,
+    rows: &mut BlueprintNodeInspector,
     views: &BlueprintViews,
     id: WidgetId,
     value: &str,
@@ -31,7 +31,7 @@ fn text(
     }
 }
 
-fn enter(ui: &mut DeclarativeUi, rows: &mut BlueprintInspectorRows, views: &BlueprintViews) {
+fn enter(ui: &mut DeclarativeUi, rows: &mut BlueprintNodeInspector, views: &BlueprintViews) {
     let frame = ui.runtime_mut().scene_mut().update_with_event(
         math::Vec2::new(400., 600.),
         Default::default(),

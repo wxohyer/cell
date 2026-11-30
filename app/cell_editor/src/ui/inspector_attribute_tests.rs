@@ -49,7 +49,8 @@ fn attributes_open(editor: &mut CellEditor) {
 
 fn control(editor: &mut CellEditor, label: &str, kind: &str) -> WidgetId {
     let rows = editor
-        .ui_inspector_rows
+        .inspector_host
+        .ui
         .outputs_mut()
         .into_iter()
         .filter_map(|row| Some((row.id("ui-row-label")?, row.id(kind)?)))

@@ -401,11 +401,7 @@ impl Splitter {
         }
         self.retire();
         if self.panels[index].collapsed && !config.collapsible {
-            if self.total() > 0. {
-                self.collapse(index, false);
-            } else {
-                self.panels[index].collapsed = false;
-            }
+            self.collapse(index, false);
         }
         self.panels[index].config = config;
         self.reconcile();
@@ -471,29 +467,6 @@ impl Splitter {
             return Ok(false);
         }
         self.retire();
-        if self.total() == 0. {
-            if collapsed
-                && self
-                    .panels
-                    .iter()
-                    .enumerate()
-                    .all(|(i, p)| i == index || p.collapsed)
-            {
-                return Ok(false);
-            }
-            if collapsed {
-                self.panels[index].restore_size = self
-                    .suspended_sizes
-                    .as_ref()
-                    .and_then(|s| s.get(index))
-                    .copied()
-                    .unwrap_or(0.);
-            }
-            self.panels[index].collapsed = collapsed;
-            self.layout_dirty = true;
-            self.dirty = true;
-            return Ok(true);
-        }
         Ok(self.collapse(index, collapsed))
     }
     /// 查询当前面板分配是否满足各自尺寸限制。
@@ -569,10 +542,14 @@ impl Splitter {
                 .panels
                 .iter()
                 .map(|p| {
-                    p.config
-                        .default_size
-                        .map(|s| s.resolve(total))
-                        .unwrap_or(0.)
+                    if p.collapsed {
+                        return 0.;
+                    }
+                    match p.config.default_size.map(|size| size.resolve(total)) {
+                        // 首次布局之前展开零初值面板时，沿用常规展开的半宽回退。
+                        Some(0.) if p.config.collapsible => total * 0.5,
+                        size => size.unwrap_or(0.),
+                    }
                 })
                 .collect();
             let fixed: f32 = wanted.iter().sum();
@@ -868,43 +845,54 @@ impl Splitter {
         }
     }
     fn collapse(&mut self, index: usize, collapsed: bool) -> bool {
-        if self.sizes.len() != self.panels.len() || index >= self.panels.len() {
-            return false;
-        }
-        let Some(other) = (index + 1..self.panels.len())
-            .chain((0..index).rev())
-            .find(|i| !self.panels[*i].collapsed && self.sizes[*i] > 0.)
-        else {
-            return false;
-        };
-        if collapsed {
-            if self
+        let total = self.total();
+        if collapsed
+            && self
                 .panels
                 .iter()
                 .enumerate()
                 .all(|(i, p)| i == index || p.collapsed)
-            {
+        {
+            return false;
+        }
+        let sizes = if total == 0. {
+            self.suspended_sizes.as_mut()
+        } else {
+            Some(&mut self.sizes)
+        };
+        if let Some(sizes) = sizes {
+            if sizes.len() != self.panels.len() {
                 return false;
             }
-            self.panels[index].restore_size = self.sizes[index];
-            self.sizes[other] += self.sizes[index];
-            self.sizes[index] = 0.;
-        } else {
-            let previous = if self.panels[index].restore_size > 0. {
-                self.panels[index].restore_size
-            } else {
-                self.panels[index]
-                    .config
-                    .default_size
-                    .map(|v| v.resolve(self.total()))
-                    .filter(|v| *v > 0.)
-                    .unwrap_or(self.total() * 0.5)
+            let Some(other) = (index + 1..self.panels.len())
+                .chain((0..index).rev())
+                .find(|i| !self.panels[*i].collapsed && sizes[*i] > 0.)
+            else {
+                return false;
             };
-            let restore = previous
-                .max(self.panels[index].config.min.resolve(self.total()))
-                .min(self.sizes[other]);
-            self.sizes[index] = restore;
-            self.sizes[other] -= restore;
+            let panel = &mut self.panels[index];
+            if collapsed {
+                panel.restore_size = sizes[index];
+                sizes[other] += sizes[index];
+                sizes[index] = 0.;
+            } else {
+                let reference_total = sizes.iter().sum();
+                let previous = if panel.restore_size > 0. {
+                    panel.restore_size
+                } else {
+                    panel
+                        .config
+                        .default_size
+                        .map(|v| v.resolve(reference_total))
+                        .filter(|v| *v > 0.)
+                        .unwrap_or(reference_total * 0.5)
+                };
+                let restore = previous
+                    .max(panel.config.min.resolve(reference_total))
+                    .min(sizes[other]);
+                sizes[index] = restore;
+                sizes[other] -= restore;
+            }
         }
         self.panels[index].collapsed = collapsed;
         self.layout_dirty = true;
@@ -1026,7 +1014,11 @@ impl Widget for Splitter {
             })
     }
     fn captures_pointer_before_children(&self, p: Vec2) -> bool {
-        self.hit(p).is_some()
+        match self.hit(p) {
+            Some(Hit::Bar(i)) => self.can_resize(i),
+            Some(Hit::Collapse(..)) => true,
+            None => false,
+        }
     }
     fn hit_test_children_clip(&self) -> Option<Rect> {
         Some(self.bounds)
@@ -1327,6 +1319,19 @@ impl Widget for Splitter {
         self
     }
     fn handle_event(&mut self, c: &mut EventContext<'_>, e: &UiEvent) {
+        if c.phase() == UiEventPhase::Capture
+            && self.icons == SplitterCollapseIconMode::Auto
+            && let UiEventKind::Pointer(p) = &e.kind
+            && p.kind == PointerEventKind::Move
+            && p.button == crate::PointerButton::Primary
+        {
+            let hit = self.hit(p.position);
+            if self.hovered != hit {
+                self.hovered = hit;
+                self.dirty = true;
+                c.request_paint();
+            }
+        }
         if c.phase() != UiEventPhase::Target {
             return;
         }

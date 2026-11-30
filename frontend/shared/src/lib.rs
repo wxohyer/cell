@@ -8,6 +8,7 @@ pub mod field_rows;
 pub mod hierarchy_intent;
 pub mod hierarchy_tree;
 pub mod input_intent;
+pub mod inspector;
 pub mod scene_create_kind;
 
 use std::collections::BTreeMap;

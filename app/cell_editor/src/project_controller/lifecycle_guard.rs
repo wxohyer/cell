@@ -4,8 +4,25 @@ use super::*;
 pub(super) async fn guard_author_state(
     session: Option<&dyn cell_project::ProjectSessionPort>,
 ) -> Result<(), ProjectTaskFailure> {
+    if has_unsaved_author_state(session).await? {
+        return Err(unsaved_author_state_error());
+    }
+    Ok(())
+}
+
+pub(super) fn unsaved_author_state_error() -> ProjectTaskFailure {
+    ProjectTaskFailure::Session(ProjectSessionPortError::new(
+        ProjectSessionErrorCode::InvalidRequest,
+        "project lifecycle",
+        "项目存在未保存作者状态，请明确保存或处理后再切换",
+    ))
+}
+
+pub(super) async fn has_unsaved_author_state(
+    session: Option<&dyn cell_project::ProjectSessionPort>,
+) -> Result<bool, ProjectTaskFailure> {
     let Some(session) = session else {
-        return Ok(());
+        return Ok(false);
     };
     let project = session.manifest().project_id;
     let context = cell_storage::OperationContext::default();
@@ -15,16 +32,12 @@ pub(super) async fn guard_author_state(
     .await
     .map_err(ProjectTaskFailure::Session)?
     {
-        return Err(ProjectTaskFailure::Session(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::InvalidRequest,
-            "project lifecycle",
-            "项目存在未保存作者状态，请明确保存或处理后再切换",
-        )));
+        return Ok(true);
     }
     if session.document_session().is_some() {
         // The Core's root state covers all documents. A scoped Workbench view
         // must not traverse the directory or substitute its one visible asset.
-        return Ok(());
+        return Ok(false);
     }
 
     let before =
@@ -76,11 +89,7 @@ pub(super) async fn guard_author_state(
         .await;
         match read {
             Ok(doc) if doc.document.dirty => {
-                return Err(ProjectTaskFailure::Session(ProjectSessionPortError::new(
-                    ProjectSessionErrorCode::InvalidRequest,
-                    "project lifecycle",
-                    "项目存在未保存作者状态，请明确保存或处理后再切换",
-                )));
+                return Ok(true);
             }
             Ok(doc) => has_initial_documents |= doc.saved_revision.is_none(),
             Err(error)
@@ -129,12 +138,8 @@ pub(super) async fn guard_author_state(
         #[cfg(not(feature = "memory-first-authoring"))]
         let initial_documents_are_published = false;
         if !initial_documents_are_published {
-            return Err(ProjectTaskFailure::Session(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::InvalidRequest,
-                "project lifecycle",
-                "项目存在未保存作者状态，请明确保存或处理后再切换",
-            )));
+            return Ok(true);
         }
     }
-    Ok(())
+    Ok(false)
 }

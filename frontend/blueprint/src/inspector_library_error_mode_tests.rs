@@ -15,7 +15,7 @@ use std::sync::Arc;
 struct Fixture {
     views: BlueprintViews,
     ui: DeclarativeUi,
-    rows: BlueprintInspectorRows,
+    rows: BlueprintNodeInspector,
     definition: BlueprintDefinition,
     node: NodeId,
     context: BlueprintEditContext,

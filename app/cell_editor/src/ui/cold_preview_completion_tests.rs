@@ -353,7 +353,8 @@ fn exercise_cold_completion(thumbnail: bool, draft: bool, cancel: bool, external
             .label;
         let fields = fixture
             .app
-            .ui_inspector_rows
+            .inspector_host
+            .ui
             .outputs_mut()
             .into_iter()
             .filter_map(|output| Some((output.id("ui-row-label")?, output.id("ui-row-text")?)))
@@ -405,7 +406,7 @@ fn exercise_cold_completion(thumbnail: bool, draft: bool, cancel: bool, external
                     .set_text_silent("Unconfirmed local name")
             });
         assert!(
-            fixture.app.ui_inspector_rows.handle_action(
+            fixture.app.inspector_host.ui.handle_action(
                 &UiAction::new(field, UiActionKind::ValueChanged)
                     .with_value(UiActionValue::Text("Unconfirmed local name".into())),
                 &views,
@@ -421,7 +422,8 @@ fn exercise_cold_completion(thumbnail: bool, draft: bool, cancel: bool, external
         assert!(
             fixture
                 .app
-                .ui_inspector_rows
+                .inspector_host
+                .ui
                 .has_unconfirmed_draft(fixture.app.declarative.runtime().scene())
         );
         // Focus and the new local Draft can legitimately change Host tool
@@ -514,7 +516,8 @@ fn exercise_cold_completion(thumbnail: bool, draft: bool, cancel: bool, external
         assert!(
             fixture
                 .app
-                .ui_inspector_rows
+                .inspector_host
+                .ui
                 .has_unconfirmed_draft(fixture.app.declarative.runtime().scene())
         );
     }

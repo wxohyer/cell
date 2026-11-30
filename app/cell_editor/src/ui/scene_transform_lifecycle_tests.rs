@@ -112,7 +112,11 @@ fn enter_then_escape_in_one_batch_keeps_the_confirmed_transform() {
 #[test]
 fn pointer_up_then_down_in_one_batch_cannot_replace_the_pending_confirmation() {
     let mut f = Fixture::new("TransformUpDown");
-    let id = f.app.declarative.output().id("scene-position-x").unwrap();
+    let id = f
+        .app
+        .scene_ui
+        .transform_control_id("scene-position-x")
+        .unwrap();
     let origin = drag_origin(&f.app, id);
     let before = revision(&f.app);
     let history = f.app.project_controller.history_state_for_test().undo_len;
@@ -221,7 +225,11 @@ fn same_batch_text_segments_keep_the_first_write_and_allow_a_noop_before_a_write
 fn escape_or_window_blur_cancels_only_the_live_drag_and_held_move_cannot_restart_it() {
     for window_blur in [false, true] {
         let mut f = Fixture::new("TransformCancelLifecycle");
-        let id = f.app.declarative.output().id("scene-position-x").unwrap();
+        let id = f
+            .app
+            .scene_ui
+            .transform_control_id("scene-position-x")
+            .unwrap();
         let origin = drag_origin(&f.app, id);
         let before = revision(&f.app);
         let mut input = UiInputCollector::default();

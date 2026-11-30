@@ -178,6 +178,20 @@
         </Frame>
       </SizeBox>
     </Modal>
+    <Modal id="project-switch-modal" open="false" dismiss-on-background="false" dismiss-on-escape="true">
+      <SizeBox width="460" padding="0">
+        <Frame role="window">
+          <VBox padding="20" spacing="16">
+            <Label class="ce-project-dialog-title" text="当前项目有未保存的修改"/>
+            <Typography variant="paragraph" text="保存当前项目后，将自动打开你刚才选择的项目。"/>
+            <HBox class="ce-project-dialog-actions">
+              <Button id="project-switch-cancel" class="ce-project-dialog-button" text="取消"/>
+              <Button id="project-switch-save" class="ce-project-dialog-button primary" text="保存并打开"/>
+            </HBox>
+          </VBox>
+        </Frame>
+      </SizeBox>
+    </Modal>
     <Modal id="project-settings-modal" open="false" dismiss-on-background="true" dismiss-on-escape="true"><Label text="项目设置"/></Modal>
     <Modal id="effect-binding-modal" open="false" dismiss-on-background="false" dismiss-on-escape="true"><Label text="特效绑定"/></Modal>
     <UiTestLayer id="ui-test-layer"/>

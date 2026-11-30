@@ -1,5 +1,5 @@
 use eui::{
-    CursorIcon, EventContext, EventState, PointerButton, PointerEventKind, Renderer, StrokeStyle,
+    CursorIcon, EventContext, PointerButton, PointerEvent, PointerEventKind, Renderer, StrokeStyle,
     Theme, UiAction, UiActionKind, UiActionValue, UiDockRegion, UiEvent, UiEventKind, UiEventPhase,
     Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetUpdate, WidgetVisibility,
 };
@@ -130,6 +130,12 @@ impl EditorWorkspaceShellStyle {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SidebarDrag {
+    grab_offset: f32,
+    original_width: Option<f32>,
+}
+
 pub struct EditorWorkspaceShell {
     id: WidgetId,
     bounds: Rect,
@@ -140,8 +146,7 @@ pub struct EditorWorkspaceShell {
     left_width_override: Option<f32>,
     side_splitter_bounds: Rect,
     side_splitter_hovered: bool,
-    side_splitter_dragging: bool,
-    side_splitter_grab_offset: f32,
+    sidebar_drag: Option<SidebarDrag>,
     center: WorkspacePane,
     right: WorkspacePane,
     header_action: Option<WidgetRef>,
@@ -165,8 +170,7 @@ impl EditorWorkspaceShell {
             left_width_override: None,
             side_splitter_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             side_splitter_hovered: false,
-            side_splitter_dragging: false,
-            side_splitter_grab_offset: 0.0,
+            sidebar_drag: None,
             center,
             right,
             header_action: None,
@@ -267,56 +271,76 @@ impl EditorWorkspaceShell {
         )
     }
 
-    fn update_side_splitter(&mut self, interaction: EventState) -> WidgetUpdate {
-        let Some(pointer) = interaction.pointer else {
-            if self.side_splitter_hovered {
-                self.side_splitter_hovered = false;
-                self.dirty = true;
-            }
+    fn set_sidebar_width(&mut self, width: Option<f32>) -> WidgetUpdate {
+        let previous = self.pane_widths(self.bounds.width()).0;
+        self.left_width_override = width;
+        let size = self.pane_widths(self.bounds.width()).0;
+        if (size - previous).abs() <= f32::EPSILON {
             return WidgetUpdate::default();
-        };
-        let hit = rect_contains(self.side_splitter_hit_bounds(), pointer.position);
+        }
+        self.dirty = true;
+        self.layout_dirty = true;
+        WidgetUpdate {
+            layout_requested: true,
+            ..WidgetUpdate::default().with_action(
+                UiAction::new(self.id, UiActionKind::Resized).with_value(UiActionValue::DockSize {
+                    region: UiDockRegion::Left,
+                    size,
+                }),
+            )
+        }
+    }
+
+    fn update_side_splitter(&mut self, pointer: &PointerEvent) -> WidgetUpdate {
+        let hit = !matches!(
+            pointer.kind,
+            PointerEventKind::Cancel | PointerEventKind::Leave
+        ) && self.captures_pointer_before_children(pointer.position);
         if self.side_splitter_hovered != hit {
             self.side_splitter_hovered = hit;
             self.dirty = true;
         }
-        if pointer.pressed && hit && !self.side_splitter_dragging {
-            self.side_splitter_dragging = true;
-            self.side_splitter_grab_offset = pointer.position.x - self.side_splitter_bounds.min.x;
-            self.dirty = true;
-        }
         let mut output = WidgetUpdate::default();
-        if self.side_splitter_dragging && pointer.pressed {
-            let activity_width = self
-                .activity_bar
-                .as_ref()
-                .map(|_| self.style.activity_bar_width)
-                .unwrap_or(0.0);
-            let next = (pointer.position.x
-                - self.bounds.min.x
-                - activity_width
-                - self.side_splitter_grab_offset)
-                .clamp(self.style.left_min_width, self.style.left_max_width);
-            if (self.pane_widths(self.bounds.width()).0 - next).abs() > f32::EPSILON {
-                self.left_width_override = Some(next);
+        match pointer.kind {
+            PointerEventKind::Down if hit && self.sidebar_drag.is_none() => {
+                self.sidebar_drag = Some(SidebarDrag {
+                    grab_offset: pointer.position.x - self.side_splitter_bounds.min.x,
+                    original_width: self.left_width_override,
+                });
                 self.dirty = true;
-                self.layout_dirty = true;
-                output.layout_requested = true;
-                output
-                    .actions
-                    .push(UiAction::new(self.id, UiActionKind::Resized).with_value(
-                        UiActionValue::DockSize {
-                            region: UiDockRegion::Left,
-                            size: next,
-                        },
-                    ));
             }
+            PointerEventKind::Move | PointerEventKind::Up => {
+                if let Some(drag) = self.sidebar_drag
+                    && (pointer.pressed || pointer.kind == PointerEventKind::Up)
+                    && pointer.position.x.is_finite()
+                {
+                    let activity_width = self
+                        .activity_bar
+                        .as_ref()
+                        .map(|_| self.style.activity_bar_width)
+                        .unwrap_or(0.);
+                    let width = (pointer.position.x
+                        - self.bounds.min.x
+                        - activity_width
+                        - drag.grab_offset)
+                        .clamp(self.style.left_min_width, self.style.left_max_width);
+                    if (self.pane_widths(self.bounds.width()).0 - width).abs() > f32::EPSILON {
+                        output = self.set_sidebar_width(Some(width));
+                    }
+                }
+                if pointer.kind == PointerEventKind::Up && self.sidebar_drag.take().is_some() {
+                    self.dirty = true;
+                }
+            }
+            PointerEventKind::Cancel => {
+                if let Some(drag) = self.sidebar_drag.take() {
+                    output = self.set_sidebar_width(drag.original_width);
+                    self.dirty = true;
+                }
+            }
+            _ => {}
         }
-        if pointer.released && self.side_splitter_dragging {
-            self.side_splitter_dragging = false;
-            self.dirty = true;
-        }
-        if hit || self.side_splitter_dragging {
+        if hit || self.sidebar_drag.is_some() {
             output.cursor_icon = Some(CursorIcon::EwResize);
         }
         output
@@ -543,7 +567,7 @@ impl Widget for EditorWorkspaceShell {
             None,
         );
         if splitter_size > 0.0 {
-            let splitter_color = if self.side_splitter_dragging {
+            let splitter_color = if self.sidebar_drag.is_some() {
                 self.style.splitter_active_color
             } else if self.side_splitter_hovered {
                 self.style.splitter_hover_color
@@ -552,7 +576,7 @@ impl Widget for EditorWorkspaceShell {
             };
             renderer.draw_rect(self.side_splitter_bounds, Some(splitter_color), None);
             let center = (self.side_splitter_bounds.min + self.side_splitter_bounds.max) * 0.5;
-            let handle_color = if self.side_splitter_dragging || self.side_splitter_hovered {
+            let handle_color = if self.sidebar_drag.is_some() || self.side_splitter_hovered {
                 Color32::from_rgba_unmultiplied(220, 235, 248, 210)
             } else {
                 Color32::from_rgba_unmultiplied(140, 150, 172, 170)
@@ -724,15 +748,12 @@ impl Widget for EditorWorkspaceShell {
             && let UiEventKind::Pointer(pointer) = &_event.kind
             && pointer.button == PointerButton::Primary
         {
-            match pointer.kind {
-                PointerEventKind::Down => ctx.capture_pointer(),
-                PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
-                PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
-            }
-            if let Some(interaction) =
-                EventState::from_event(_event, ctx.is_focused(), ctx.is_focus_visible())
-            {
-                ctx.apply_widget_update(self.update_side_splitter(interaction));
+            let was_dragging = self.sidebar_drag.is_some();
+            ctx.apply_widget_update(self.update_side_splitter(pointer));
+            if !was_dragging && self.sidebar_drag.is_some() {
+                ctx.capture_pointer();
+            } else if was_dragging && self.sidebar_drag.is_none() {
+                ctx.release_pointer();
             }
         } else if ctx.phase() == UiEventPhase::Bubble && self.sync_activity_navigation() {
             ctx.request_layout();
@@ -804,6 +825,16 @@ mod tests {
 
     use super::*;
 
+    fn pointer(kind: PointerEventKind, position: Vec2, pressed: bool) -> PointerEvent {
+        PointerEvent {
+            kind,
+            position,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Default::default(),
+        }
+    }
+
     #[test]
     fn refresh_audit_status_and_splitter_hover_paint_but_resize_relayouts_panes() {
         let center = Label::new("center");
@@ -843,33 +874,19 @@ mod tests {
                 .as_any_mut()
                 .downcast_mut::<EditorWorkspaceShell>()
                 .unwrap()
-                .update_side_splitter(EventState {
-                    pointer: Some(eui::PointerState {
-                        position: start,
-                        pressed: false,
-                        released: false,
-                    }),
-                    ..Default::default()
-                });
+                .update_side_splitter(&pointer(PointerEventKind::Move, start, false));
         });
         let hover = scene.update(size, eui::UiInput::default());
         assert_eq!(hover.timings.layout_passes, 0);
         assert!(hover.mesh_changed);
         assert_eq!(scene.with_widget(center_id, Widget::bounds), Some(before));
-        for delta in [0., 80.] {
+        for (kind, delta) in [(PointerEventKind::Down, 0.), (PointerEventKind::Move, 80.)] {
             scene.with_widget_mut_preserving_structure(id, |widget| {
                 widget
                     .as_any_mut()
                     .downcast_mut::<EditorWorkspaceShell>()
                     .unwrap()
-                    .update_side_splitter(EventState {
-                        pointer: Some(eui::PointerState {
-                            position: start + Vec2::new(delta, 0.),
-                            pressed: true,
-                            released: false,
-                        }),
-                        ..Default::default()
-                    });
+                    .update_side_splitter(&pointer(kind, start + Vec2::new(delta, 0.), true));
             });
             let resized = scene.update(size, eui::UiInput::default());
             if delta > 0. {
@@ -951,25 +968,31 @@ mod tests {
         );
         shell.layout(Vec2::ZERO, Vec2::new(1000.0, 700.0));
         let start = (shell.side_splitter_bounds.min + shell.side_splitter_bounds.max) * 0.5;
-        shell.update_side_splitter(EventState {
-            pointer: Some(eui::PointerState {
-                position: start,
-                pressed: true,
-                released: false,
-            }),
-            ..EventState::default()
-        });
-        let output = shell.update_side_splitter(EventState {
-            pointer: Some(eui::PointerState {
-                position: start + Vec2::new(80.0, 0.0),
-                pressed: true,
-                released: false,
-            }),
-            ..EventState::default()
-        });
-
+        let end = start + Vec2::new(80., 0.);
+        // Crossing the bar with an already pressed button must leave the sidebar alone.
+        shell.update_side_splitter(&pointer(PointerEventKind::Move, start, true));
+        assert!(shell.sidebar_drag.is_none());
+        shell.update_side_splitter(&pointer(PointerEventKind::Down, start, true));
+        let moved = shell.update_side_splitter(&pointer(PointerEventKind::Move, end, true));
+        assert_eq!(moved.cursor_icon, Some(CursorIcon::EwResize));
+        let cancelled = shell.update_side_splitter(&pointer(PointerEventKind::Cancel, end, false));
+        assert!(shell.sidebar_drag.is_none());
+        assert!(shell.left_width_override.is_none());
+        assert!(cancelled.layout_requested);
+        assert!(
+            shell
+                .update_side_splitter(&pointer(PointerEventKind::Up, end, false))
+                .actions
+                .is_empty()
+        );
+        shell.update_side_splitter(&pointer(PointerEventKind::Down, start, true));
+        let output = shell.update_side_splitter(&pointer(PointerEventKind::Up, end, false));
+        assert!(shell.sidebar_drag.is_none());
         assert!(shell.left_width_override.is_some_and(|width| width > 232.0));
         assert_eq!(output.actions[0].kind, UiActionKind::Resized);
-        assert_eq!(output.cursor_icon, Some(CursorIcon::EwResize));
+        assert_eq!(
+            shell.left_width_override,
+            Some(shell.style.compact_left_width + 80.)
+        );
     }
 }

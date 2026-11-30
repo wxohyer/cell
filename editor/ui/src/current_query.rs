@@ -516,7 +516,24 @@ mod receipt {
                         };
                     }
                     [Segment::Key(root), Segment::Child(child)] if root == "nodes" => {
-                        properties = false;
+                        let old: Option<EdgePlacement> = b
+                            .as_ref()
+                            .map(EdgePlacement::deserialize)
+                            .transpose()
+                            .ok()?;
+                        let new: Option<EdgePlacement> = a
+                            .as_ref()
+                            .map(EdgePlacement::deserialize)
+                            .transpose()
+                            .ok()?;
+                        properties &= old.as_ref().zip(new.as_ref()).is_some_and(|(old, new)| {
+                            old.parent == new.parent
+                                && old.previous == new.previous
+                                && old.next == new.next
+                                && old.link.child == *child
+                                && new.link.child == *child
+                                && old.link.public_slot == new.link.public_slot
+                        });
                         // A new incoming edge exists only for a newly born
                         // widget. Omitting the old parent of a live widget
                         // would otherwise leave a duplicate child in the view.
@@ -525,8 +542,7 @@ mod receipt {
                         {
                             return None;
                         }
-                        if let Some(b) = b {
-                            let old: EdgePlacement = serde_json::from_value(b).ok()?;
+                        if let Some(old) = old {
                             let links = &mut row(&mut rows, previous, old.parent)?.children;
                             let i = links.iter().position(|l| l.child == *child)?;
                             if !exact(&links[i], &old.link)
@@ -537,8 +553,7 @@ mod receipt {
                             }
                             links.remove(i);
                         }
-                        if let Some(a) = a {
-                            let new: EdgePlacement = serde_json::from_value(a).ok()?;
+                        if let Some(new) = new {
                             if new.link.child != *child {
                                 return None;
                             }

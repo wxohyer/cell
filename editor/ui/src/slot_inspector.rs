@@ -69,175 +69,233 @@ fn dock_region_name(region: StoredDockRegion) -> &'static str {
     }
 }
 
-pub fn slot_field_specs(slot: StoredSlot) -> Vec<SlotFieldSpec> {
-    use SlotFieldEditorKind as Editor;
-    let Some(item) = slot.item() else {
-        return vec![row("layout.content", "布局", "单一内容", Editor::ReadOnly)];
-    };
-    let mut out = vec![
-        row("item.width", "宽度", length(item.width), Editor::Length),
-        row("item.height", "高度", length(item.height), Editor::Length),
-        row(
-            "item.margin",
-            "边距",
-            format_margin(item.margin),
-            Editor::Insets,
-        ),
-    ];
-    for (index, (key, label)) in [
-        ("left", "左边距"),
-        ("top", "上边距"),
-        ("right", "右边距"),
-        ("bottom", "下边距"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        out.push(row(
-            format!("item.margin.{key}"),
-            label,
-            item.margin[index].to_string(),
-            Editor::Float,
-        ));
-    }
-    for (index, (key, label)) in [("width", "最小宽度"), ("height", "最小高度")]
-        .into_iter()
-        .enumerate()
-    {
-        out.push(row(
-            format!("item.min.{key}"),
-            label,
-            item.min[index].to_string(),
-            Editor::Float,
-        ));
-    }
-    for (index, (key, label)) in [("width", "最大宽度"), ("height", "最大高度")]
-        .into_iter()
-        .enumerate()
-    {
-        out.push(row(
-            format!("item.max.{key}"),
-            label,
-            item.max[index]
-                .map(|value| value.to_string())
-                .unwrap_or("Auto".into()),
-            Editor::Length,
-        ));
-    }
+const ITEM_FIELDS: &[&str] = &[
+    "item.width",
+    "item.height",
+    "item.margin",
+    "item.margin.left",
+    "item.margin.top",
+    "item.margin.right",
+    "item.margin.bottom",
+    "item.min.width",
+    "item.min.height",
+    "item.max.width",
+    "item.max.height",
+];
+const X_POINT: &[&str] = &["anchor.x.point.at", "anchor.x.point.offset"];
+const Y_POINT: &[&str] = &["anchor.y.point.at", "anchor.y.point.offset"];
+const X_STRETCH: &[&str] = &[
+    "anchor.x.stretch.min",
+    "anchor.x.stretch.max",
+    "anchor.x.stretch.start_inset",
+    "anchor.x.stretch.end_inset",
+];
+const Y_STRETCH: &[&str] = &[
+    "anchor.y.stretch.min",
+    "anchor.y.stretch.max",
+    "anchor.y.stretch.start_inset",
+    "anchor.y.stretch.end_inset",
+];
+
+fn slot_field_key_groups(slot: StoredSlot) -> [&'static [&'static str]; 4] {
     match slot {
-        StoredSlot::Anchor { x, y, pivot, .. } => {
-            for (axis_key, axis_label, axis) in [("x", "横", x), ("y", "纵", y)] {
-                match axis {
-                    StoredAnchorAxis::Point { at, offset } => {
-                        out.push(row(
-                            format!("anchor.{axis_key}.point.at"),
-                            format!("{axis_label}锚点"),
-                            at.to_string(),
-                            Editor::Float,
-                        ));
-                        out.push(row(
-                            format!("anchor.{axis_key}.point.offset"),
-                            format!("{axis_label}偏移"),
-                            offset.to_string(),
-                            Editor::Float,
-                        ));
-                    }
-                    StoredAnchorAxis::Stretch {
-                        min,
-                        max,
-                        start_inset,
-                        end_inset,
-                    } => {
-                        for (key, label, value) in [
-                            ("min", "起锚点", min),
-                            ("max", "止锚点", max),
-                            ("start_inset", "起缩进", start_inset),
-                            ("end_inset", "止缩进", end_inset),
-                        ] {
-                            out.push(row(
-                                format!("anchor.{axis_key}.stretch.{key}"),
-                                format!("{axis_label}{label}"),
-                                value.to_string(),
-                                Editor::Float,
-                            ));
-                        }
-                    }
-                }
-            }
-            out.push(row(
-                "anchor.pivot.x",
-                "轴心X",
-                pivot[0].to_string(),
-                Editor::Float,
-            ));
-            out.push(row(
-                "anchor.pivot.y",
-                "轴心Y",
-                pivot[1].to_string(),
-                Editor::Float,
-            ));
+        StoredSlot::Content {} => [&["layout.content"], &[], &[], &[]],
+        StoredSlot::Anchor { x, y, .. } => [
+            ITEM_FIELDS,
+            if matches!(x, StoredAnchorAxis::Point { .. }) {
+                X_POINT
+            } else {
+                X_STRETCH
+            },
+            if matches!(y, StoredAnchorAxis::Point { .. }) {
+                Y_POINT
+            } else {
+                Y_STRETCH
+            },
+            &["anchor.pivot.x", "anchor.pivot.y"],
+        ],
+        StoredSlot::Linear { .. } => [
+            ITEM_FIELDS,
+            &["linear.grow", "linear.cross_align"],
+            &[],
+            &[],
+        ],
+        StoredSlot::Overlay { .. } => [
+            ITEM_FIELDS,
+            &["overlay.horizontal", "overlay.vertical"],
+            &[],
+            &[],
+        ],
+        StoredSlot::Grid { .. } => [
+            ITEM_FIELDS,
+            &[
+                "grid.row",
+                "grid.column",
+                "grid.horizontal",
+                "grid.vertical",
+            ],
+            &[],
+            &[],
+        ],
+        StoredSlot::Dock { region, .. } => [
+            ITEM_FIELDS,
+            &["dock.region"],
+            if region == StoredDockRegion::Center {
+                &[]
+            } else {
+                &[
+                    "dock.size",
+                    "dock.min_size",
+                    "dock.max_size",
+                    "dock.resizable",
+                ]
+            },
+            &["dock.horizontal", "dock.vertical"],
+        ],
+        StoredSlot::Wrap { .. } => [ITEM_FIELDS, &[], &[], &[]],
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum SlotValue {
+    Text(&'static str),
+    Length(StoredLength),
+    OptionalPixels(Option<f32>),
+    Float(f32),
+    Integer(u16),
+    Margin([f32; 4]),
+    Alignment(StoredAlign),
+    Region(StoredDockRegion),
+    Size(StoredDockSize),
+    Boolean(bool),
+}
+
+impl SlotValue {
+    fn display(self) -> String {
+        match self {
+            Self::Text(value) => value.into(),
+            Self::Length(value) => length(value),
+            Self::OptionalPixels(value) => value.map_or_else(|| "Auto".into(), |v| v.to_string()),
+            Self::Float(value) => value.to_string(),
+            Self::Integer(value) => value.to_string(),
+            Self::Margin(value) => format_margin(value),
+            Self::Alignment(value) => align_name(value).into(),
+            Self::Region(value) => dock_region_name(value).into(),
+            Self::Size(StoredDockSize::Pixels(value)) => format!("{value}px"),
+            Self::Size(StoredDockSize::Fraction(value)) => format!("{value}fr"),
+            Self::Boolean(value) => value.to_string(),
         }
+    }
+
+    fn editor(self) -> SlotFieldEditorKind {
+        use SlotFieldEditorKind as Editor;
+        match self {
+            Self::Text(_) => Editor::ReadOnly,
+            Self::Length(_) | Self::OptionalPixels(_) => Editor::Length,
+            Self::Float(_) => Editor::Float,
+            Self::Integer(_) => Editor::Integer,
+            Self::Margin(_) => Editor::Insets,
+            Self::Alignment(_) => Editor::Alignment,
+            Self::Region(_) => Editor::DockRegion,
+            Self::Size(_) => Editor::DockSize,
+            Self::Boolean(_) => Editor::Boolean,
+        }
+    }
+}
+
+fn slot_field(slot: StoredSlot, key: &str) -> Option<(&'static str, SlotValue)> {
+    use SlotValue as V;
+    if matches!(slot, StoredSlot::Content {}) {
+        return (key == "layout.content").then_some(("布局", V::Text("单一内容")));
+    }
+    if key.starts_with("item.") {
+        let item = slot.item()?;
+        return Some(match key {
+            "item.width" => ("宽度", V::Length(item.width)),
+            "item.height" => ("高度", V::Length(item.height)),
+            "item.margin" => ("边距", V::Margin(item.margin)),
+            "item.margin.left" => ("左边距", V::Float(item.margin[0])),
+            "item.margin.top" => ("上边距", V::Float(item.margin[1])),
+            "item.margin.right" => ("右边距", V::Float(item.margin[2])),
+            "item.margin.bottom" => ("下边距", V::Float(item.margin[3])),
+            "item.min.width" => ("最小宽度", V::Float(item.min[0])),
+            "item.min.height" => ("最小高度", V::Float(item.min[1])),
+            "item.max.width" => ("最大宽度", V::OptionalPixels(item.max[0])),
+            "item.max.height" => ("最大高度", V::OptionalPixels(item.max[1])),
+            _ => return None,
+        });
+    }
+    Some(match slot {
+        StoredSlot::Anchor { x, y, pivot, .. } => match (key, x, y) {
+            ("anchor.x.point.at", StoredAnchorAxis::Point { at, .. }, _) => {
+                ("横锚点", V::Float(at))
+            }
+            ("anchor.x.point.offset", StoredAnchorAxis::Point { offset, .. }, _) => {
+                ("横偏移", V::Float(offset))
+            }
+            ("anchor.y.point.at", _, StoredAnchorAxis::Point { at, .. }) => {
+                ("纵锚点", V::Float(at))
+            }
+            ("anchor.y.point.offset", _, StoredAnchorAxis::Point { offset, .. }) => {
+                ("纵偏移", V::Float(offset))
+            }
+            ("anchor.x.stretch.min", StoredAnchorAxis::Stretch { min, .. }, _) => {
+                ("横起锚点", V::Float(min))
+            }
+            ("anchor.x.stretch.max", StoredAnchorAxis::Stretch { max, .. }, _) => {
+                ("横止锚点", V::Float(max))
+            }
+            ("anchor.x.stretch.start_inset", StoredAnchorAxis::Stretch { start_inset, .. }, _) => {
+                ("横起缩进", V::Float(start_inset))
+            }
+            ("anchor.x.stretch.end_inset", StoredAnchorAxis::Stretch { end_inset, .. }, _) => {
+                ("横止缩进", V::Float(end_inset))
+            }
+            ("anchor.y.stretch.min", _, StoredAnchorAxis::Stretch { min, .. }) => {
+                ("纵起锚点", V::Float(min))
+            }
+            ("anchor.y.stretch.max", _, StoredAnchorAxis::Stretch { max, .. }) => {
+                ("纵止锚点", V::Float(max))
+            }
+            ("anchor.y.stretch.start_inset", _, StoredAnchorAxis::Stretch { start_inset, .. }) => {
+                ("纵起缩进", V::Float(start_inset))
+            }
+            ("anchor.y.stretch.end_inset", _, StoredAnchorAxis::Stretch { end_inset, .. }) => {
+                ("纵止缩进", V::Float(end_inset))
+            }
+            ("anchor.pivot.x", ..) => ("轴心X", V::Float(pivot[0])),
+            ("anchor.pivot.y", ..) => ("轴心Y", V::Float(pivot[1])),
+            _ => return None,
+        },
         StoredSlot::Linear {
             grow, cross_align, ..
-        } => {
-            out.push(row(
-                "linear.grow",
-                "扩展权重",
-                grow.to_string(),
-                Editor::Float,
-            ));
-            out.push(row(
-                "linear.cross_align",
-                "交叉对齐",
-                align_name(cross_align),
-                Editor::Alignment,
-            ));
-        }
+        } => match key {
+            "linear.grow" => ("扩展权重", V::Float(grow)),
+            "linear.cross_align" => ("交叉对齐", V::Alignment(cross_align)),
+            _ => return None,
+        },
         StoredSlot::Overlay {
             horizontal,
             vertical,
             ..
-        } => {
-            out.push(row(
-                "overlay.horizontal",
-                "水平对齐",
-                align_name(horizontal),
-                Editor::Alignment,
-            ));
-            out.push(row(
-                "overlay.vertical",
-                "垂直对齐",
-                align_name(vertical),
-                Editor::Alignment,
-            ));
-        }
+        } => match key {
+            "overlay.horizontal" => ("水平对齐", V::Alignment(horizontal)),
+            "overlay.vertical" => ("垂直对齐", V::Alignment(vertical)),
+            _ => return None,
+        },
         StoredSlot::Grid {
-            row: grid_row,
+            row,
             column,
             horizontal,
             vertical,
             ..
-        } => {
-            out.push(row("grid.row", "行", grid_row.to_string(), Editor::Integer));
-            out.push(row(
-                "grid.column",
-                "列",
-                column.to_string(),
-                Editor::Integer,
-            ));
-            out.push(row(
-                "grid.horizontal",
-                "水平对齐",
-                align_name(horizontal),
-                Editor::Alignment,
-            ));
-            out.push(row(
-                "grid.vertical",
-                "垂直对齐",
-                align_name(vertical),
-                Editor::Alignment,
-            ));
-        }
+        } => match key {
+            "grid.row" => ("行", V::Integer(row)),
+            "grid.column" => ("列", V::Integer(column)),
+            "grid.horizontal" => ("水平对齐", V::Alignment(horizontal)),
+            "grid.vertical" => ("垂直对齐", V::Alignment(vertical)),
+            _ => return None,
+        },
         StoredSlot::Dock {
             region,
             size,
@@ -247,60 +305,81 @@ pub fn slot_field_specs(slot: StoredSlot) -> Vec<SlotFieldSpec> {
             horizontal,
             vertical,
             ..
-        } => {
-            out.push(row(
-                "dock.region",
-                "停靠区域",
-                dock_region_name(region),
-                Editor::DockRegion,
-            ));
-            if region != StoredDockRegion::Center {
-                out.push(row(
-                    "dock.size",
-                    "区域尺寸",
-                    match size {
-                        StoredDockSize::Pixels(value) => format!("{value}px"),
-                        StoredDockSize::Fraction(value) => format!("{value}fr"),
-                    },
-                    Editor::DockSize,
-                ));
-                out.push(row(
-                    "dock.min_size",
-                    "区域最小尺寸",
-                    min_size.to_string(),
-                    Editor::Float,
-                ));
-                out.push(row(
-                    "dock.max_size",
-                    "区域最大尺寸",
-                    max_size
-                        .map(|value| value.to_string())
-                        .unwrap_or("Auto".into()),
-                    Editor::Length,
-                ));
-                out.push(row(
-                    "dock.resizable",
-                    "区域可调整",
-                    resizable.to_string(),
-                    Editor::Boolean,
-                ));
+        } => match key {
+            "dock.region" => ("停靠区域", V::Region(region)),
+            "dock.size" if region != StoredDockRegion::Center => ("区域尺寸", V::Size(size)),
+            "dock.min_size" if region != StoredDockRegion::Center => {
+                ("区域最小尺寸", V::Float(min_size))
             }
-            out.push(row(
-                "dock.horizontal",
-                "水平对齐",
-                align_name(horizontal),
-                Editor::Alignment,
-            ));
-            out.push(row(
-                "dock.vertical",
-                "垂直对齐",
-                align_name(vertical),
-                Editor::Alignment,
-            ));
-        }
-        _ => {}
+            "dock.max_size" if region != StoredDockRegion::Center => {
+                ("区域最大尺寸", V::OptionalPixels(max_size))
+            }
+            "dock.resizable" if region != StoredDockRegion::Center => {
+                ("区域可调整", V::Boolean(resizable))
+            }
+            "dock.horizontal" => ("水平对齐", V::Alignment(horizontal)),
+            "dock.vertical" => ("垂直对齐", V::Alignment(vertical)),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+pub fn slot_field_keys(slot: StoredSlot) -> impl Iterator<Item = &'static str> {
+    slot_field_key_groups(slot).into_iter().flatten().copied()
+}
+
+pub fn slot_field_spec(slot: StoredSlot, key: &str, value: bool) -> Option<SlotFieldSpec> {
+    let (label, field) = slot_field(slot, key)?;
+    Some(row(
+        key,
+        label,
+        if value {
+            field.display()
+        } else {
+            String::new()
+        },
+        field.editor(),
+    ))
+}
+
+pub fn slot_field_specs(slot: StoredSlot) -> Vec<SlotFieldSpec> {
+    slot_field_keys(slot)
+        .filter_map(|key| slot_field_spec(slot, key, true))
+        .collect()
+}
+
+/// Returns the changed field keys. A change in which fields exist requires new row structure.
+pub fn slot_field_effects(before: StoredSlot, after: StoredSlot) -> Option<Vec<&'static str>> {
+    if before == after {
+        return Some(Vec::new());
     }
-    out
+    let old_groups = slot_field_key_groups(before);
+    if old_groups != slot_field_key_groups(after) {
+        return None;
+    }
+    let groups = match (before, after) {
+        (
+            StoredSlot::Anchor {
+                x: old_x,
+                y: old_y,
+                pivot: old_pivot,
+                item: old_item,
+            },
+            StoredSlot::Anchor { x, y, pivot, item },
+        ) => [old_item != item, old_x != x, old_y != y, old_pivot != pivot],
+        _ => [true; 4],
+    };
+    Some(
+        old_groups
+            .into_iter()
+            .zip(groups)
+            .filter(|(_, changed)| *changed)
+            .flat_map(|(keys, _)| keys)
+            .copied()
+            .filter(|key| slot_field(before, key) != slot_field(after, key))
+            .collect(),
+    )
 }
 
 /// Aggregate Slot margin uses the same left, top, right, bottom order as its
@@ -363,10 +442,7 @@ fn item_mut(slot: &mut StoredSlot) -> Option<&mut StoredItemLayout> {
 /// Parse one existing field against its current Slot variant. The caller's
 /// frozen author revision and batch validation remain with ProjectSession.
 pub fn parse_slot_field(mut slot: StoredSlot, key: &str, value: &str) -> Option<StoredSlot> {
-    if !slot_field_specs(slot)
-        .iter()
-        .any(|field| field.key == key && field.editor != SlotFieldEditorKind::ReadOnly)
-    {
+    if slot_field(slot, key)?.1.editor() == SlotFieldEditorKind::ReadOnly {
         return None;
     }
     let number = || value.trim().parse::<f32>().ok();

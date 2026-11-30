@@ -1,0 +1,4 @@
+<HBox padding="12 8" spacing="6">
+  <Button id="ma-author-apply" height="28" text="应用材质" on-click="material-apply" slot-grow="1"/>
+  <Button id="ma-author-cancel" height="28" text="取消草稿" on-click="material-cancel" slot-grow="1"/>
+</HBox>

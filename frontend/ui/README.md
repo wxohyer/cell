@@ -24,7 +24,7 @@
 | 作者预览 | [`LayoutPreview`](src/author_preview.rs)、`PreviewGeometry`、`PreviewGeneration` | 持有真实 EUI 控件、来源和几何投影，校验预览租约 |
 | 组件库 | [`UiWidgetPalette`](src/ui_widget_palette.rs)（内部类型） | 展示注册控件、筛选卡片并管理输入资格 |
 | 层级 | [`hierarchy::roots`](src/hierarchy.rs)、[`UiHierarchyMove`](src/hierarchy_intent.rs) | 投影有序控件树，规划重排和重新设父级 |
-| 属性面板 | [`UiInspectorRows`](src/inspector_rows.rs)、`UiInspectorLease` | 保留属性行，管理焦点、冻结基线、确认/取消与 Pending/Rejected 反馈 |
+| 属性面板 | [`UiWidgetInspector`](src/inspector.rs)、`UiInspectorLease` | 保留属性行，管理焦点、冻结基线、确认/取消与 Pending/Rejected 反馈 |
 | 字段投影 | [`UiInspectorFieldSpec`](src/inspector_schema.rs)、`UiInspectorEditorKind` | 描述字段、来源、混合值和编辑器种类 |
 | 局部同步 | [`UiPropertyReceipt`](src/property_receipt.rs)、[`UiFontReceipt`](src/font_receipt.rs)、[`UiEmbeddedContentReceipt`](src/embedded_receipt.rs) | 安装已接受修改的有限切片，避免无关预览重建 |
 | 运行适配 | [`PreparedUiDocument`](src/prepared_scene.rs)、[`RuntimeUiInstance`](src/runtime_instance.rs) | 前者包装作者准备结果，后者是 Player 运行实例的类型别名 |
@@ -33,12 +33,13 @@
 
 - [`ui/document.eui.xml`](ui/document.eui.xml)：作者画布；模式、保存/历史、缩放和画布尺寸位于 Host 标题栏。
 - [`ui/hierarchy.eui.xml`](ui/hierarchy.eui.xml)、[`ui/palette.eui.xml`](ui/palette.eui.xml)：层级与组件库挂载点。
-- [`ui/inspector.eui.xml`](ui/inspector.eui.xml)：属性滚动区、Slot、边距、外观和事件分组。
+- [`ui/inspector.eui.xml`](ui/inspector.eui.xml)：坐标、Slot、边距、外观和事件分组。
 - `ui/inspector_*_row.eui.xml` 与相邻 CSS：字段布局和样式。
 
-当前属性面板由 `UiInspectorRows` 组合，未整体使用通用 `eui::Inspector`。
-基础控件复用 EUI，稳定行身份复用 `editor_ui_shared::KeyedFieldRows`；
-对齐与 Anchor 选择复用 `eui_components`，未重新实现基础输入控件。
+`UiWidgetInspector` 使用共享 [InspectorPanel](../../eui_components/src/inspector.rs) 保留属性行和 EUI 输入控件，
+通过 [InspectorController](../shared/src/inspector.rs) 把作者变化分发给订阅该字段的行。
+Anchor 控件的「坐标」默认收起。水平拖动控件时，收起状态下坐标没有订阅者；展开后读取并更新横偏移，纵偏移保留原控件。
+使用拉伸锚点时以各边距的实际变化为准。名称、文本、颜色、公式和多选提交沿用 UI 领域的编辑规则。
 
 ## 关键行为
 
@@ -53,7 +54,7 @@
   `none` 是显式无色，不能与重置互换。完整字体浏览和复杂 CJK 多字重回退尚不在当前能力内。
 - **确认与取消**：Enter/失焦同帧去重；拒绝保留候选及原租约，明确重新确认才建立新请求。
   取消只丢弃本地草稿，已发出的 Pending/Unknown 请求继续消费结果。
-- **颜色**：右列复用 EUI `ColorPicker` 的色块/RGB 组合触发器，点击在字段旁展开原生弹层。
+- **颜色**：右列复用 EUI `ColorPicker` 的色块/RGB 组合触发器，点击在字段旁展开原生弹层，含八个常用色块。
   单色弹层直接显示色板，不额外放置顶部清空按钮或为它预留标题行。
   拖动与输入先形成 Draft，原生确认或明确清空动作才提交一次；Escape/关闭取消当前未确认候选。
   “源”和“重置”放在下方来源行，不挤占主颜色值；源码支持精确 HEX/token/none，重置删除控件覆盖，拾色结果沿用既有 8 位 HEX。

@@ -468,7 +468,7 @@ fn single_page_reference_returns_its_completed_progress_with_the_original_ack() 
 struct ReferenceInspector {
     ui: eui::DeclarativeUi,
     documents: crate::editor_documents::EditorDocuments,
-    rows: blueprint_editor_frontend::inspector_rows::BlueprintInspectorRows,
+    rows: blueprint_editor_frontend::inspector::BlueprintNodeInspector,
     views: blueprint_editor_frontend::blueprint_surface::BlueprintViews,
 }
 impl ReferenceInspector {
@@ -494,8 +494,7 @@ impl ReferenceInspector {
         let documents =
             crate::editor_documents::EditorDocuments::new(ui.output().id("documents").unwrap());
         let rows =
-            blueprint_editor_frontend::inspector_rows::BlueprintInspectorRows::new(ui.output())
-                .unwrap();
+            blueprint_editor_frontend::inspector::BlueprintNodeInspector::new(ui.output()).unwrap();
         assert!(
             controller
                 .blueprint_select_node(Some(node))

@@ -1,0 +1,104 @@
+use super::*;
+thread_local! {
+    static LIBRARY_ERROR_MODE_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-library-error-mode", 1,
+        include_str!("../../ui/inspector_library_error_mode_row.eui.xml"),
+        include_str!("../../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint library error mode field");
+    static LIBRARY_VALUE_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-library-value", 1,
+        include_str!("../../ui/inspector_library_value_row.eui.xml"),
+        include_str!("../../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint library value field");
+    static LIBRARY_TEXT_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-library-text", 1,
+        include_str!("../../ui/inspector_library_text_row.eui.xml"),
+        include_str!("../../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint library text field");
+    static LIBRARY_BOOLEAN_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-library-boolean", 1,
+        include_str!("../../ui/inspector_library_boolean_row.eui.xml"),
+        include_str!("../../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint library boolean field");
+    static COLOR_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-color", 1,
+        include_str!("../../ui/inspector_color_row.eui.xml"),
+        include_str!("../../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint color field");
+    static TEXT_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-text", 1,
+        include_str!("../../ui/inspector_text_row.eui.xml"),
+        include_str!("../../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint text field");
+    static NUMBER_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-number", 1,
+        include_str!("../../ui/inspector_number_row.eui.xml"),
+        include_str!("../../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint number field");
+    static BOOLEAN_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-boolean", 1,
+        include_str!("../../ui/inspector_boolean_row.eui.xml"),
+        include_str!("../../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint boolean field");
+    static CHOICE_ROW: ParsedTemplate = ParsedTemplate::parse(
+        "blueprint", "inspector-choice", 1,
+        include_str!("../../ui/inspector_choice_row.eui.xml"),
+        include_str!("../../ui/inspector_row.eui.css"),
+    ).expect("valid Blueprint choice field");
+}
+
+fn variant(kind: FieldEditorKind) -> &'static str {
+    match kind {
+        FieldEditorKind::Color => "color-v1",
+        FieldEditorKind::Boolean => "boolean-v1",
+        FieldEditorKind::Choice => "choice-v1",
+        FieldEditorKind::Reference => "reference-v1",
+        FieldEditorKind::ReadOnly => "readonly-v1",
+        _ => "text-v1",
+    }
+}
+
+pub(super) fn field_variant(field: Field, kind: FieldEditorKind) -> &'static str {
+    if field == Field::LibraryErrorMode {
+        "library-error-mode-v1"
+    } else if field == Field::PrintDuration {
+        "number-v1"
+    } else if matches!(field, Field::LibraryInput(_) | Field::LibraryParameter(_)) {
+        if kind == FieldEditorKind::AuthorValue {
+            "library-value-v1"
+        } else if kind == FieldEditorKind::Boolean {
+            "library-boolean-v1"
+        } else {
+            "library-text-v1"
+        }
+    } else {
+        variant(kind)
+    }
+}
+
+pub(super) fn build(
+    key: &Key,
+    theme: &eui::Theme,
+) -> Result<InspectorRow<TemplateInstance>, DeclarativeError> {
+    let mut factories = eui::WidgetFactoryRegistry::new();
+    eui_components::inspector::register_row_factory(&mut factories)?;
+    let template = match key.variant.as_str() {
+        "library-error-mode-v1" => &LIBRARY_ERROR_MODE_ROW,
+        "library-value-v1" => &LIBRARY_VALUE_ROW,
+        "library-text-v1" => &LIBRARY_TEXT_ROW,
+        "library-boolean-v1" => &LIBRARY_BOOLEAN_ROW,
+        "color-v1" => &COLOR_ROW,
+        "boolean-v1" => &BOOLEAN_ROW,
+        "number-v1" => &NUMBER_ROW,
+        "choice-v1" | "reference-v1" => &CHOICE_ROW,
+        _ => &TEXT_ROW,
+    };
+    let mut instance = template.with(|row| row.instantiate(&factories, theme))?;
+    let ids = instance
+        .output()
+        .source_widgets()
+        .values()
+        .copied()
+        .collect::<Vec<_>>();
+    Ok(InspectorRow::new(instance.take_root(), ids, instance))
+}

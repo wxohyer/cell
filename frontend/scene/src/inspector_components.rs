@@ -5,11 +5,9 @@ use crate::inspector_parameters::{ParameterControls, ParameterIntent};
 use crate::inspector_parametric::ParametricControls;
 use cell_3d::document::{SceneComponentId, SceneComponentKind, SceneEntityId};
 use db::{AssetId, ProjectId};
-use editor_ui_shared::{
-    ParsedTemplate,
-    field_rows::{FieldRowKey, KeyedFieldRows},
-};
+use editor_ui_shared::{ParsedTemplate, TemplateInstance, inspector::RowKey};
 use eui::{BuildOutput, DeclarativeError, DeclarativeUi, IconRef, UiAction, WidgetId};
+use eui_components::inspector::{InspectorPanel, InspectorRow, register_row_factory};
 use scene_editor::SceneResourceSnapshot;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -19,7 +17,14 @@ thread_local! {
         .expect("valid component Inspector template");
 }
 type Target = (ProjectId, AssetId, SceneEntityId, SceneComponentId);
-type Key = FieldRowKey<Target>;
+type Key = RowKey<Target>;
+
+pub(crate) fn component_inspector_factories() -> Result<eui::WidgetFactoryRegistry, DeclarativeError>
+{
+    let mut factories = eui::WidgetFactoryRegistry::new();
+    register_row_factory(&mut factories)?;
+    Ok(factories)
+}
 /// 一个实际组件的保留展示，持有折叠组、能力、专用控件与概况缓存。
 struct ComponentView {
     collapse: WidgetId,
@@ -41,6 +46,23 @@ struct ComponentView {
     parameter_version: Option<(cell_project::ProjectRevision, u64)>,
     parameter_kind: SceneComponentKind,
     parameter_frame: Option<(cell_project::ProjectRevision, u64, SceneComponentKind)>,
+    controls: Option<ComponentControlsState>,
+    controls_deferred: bool,
+    material_text: Option<(bool, MaterialTextSummary)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ComponentControlsState {
+    writable: bool,
+    controller_editable: bool,
+    controller_replaceable: bool,
+    audio_editable: bool,
+    audio_preview: bool,
+    audio_options_generation: u64,
+    main_listener: bool,
+    can_set_main_listener: bool,
+    main_camera: bool,
+    can_set_main_camera: bool,
 }
 #[derive(Clone, Debug)]
 /// 冻结作者版本、实体、组件及候选配置的参数意图，供 Host 做最终授权与命令提交。
@@ -63,13 +85,14 @@ pub struct ComponentInspectorFrame<'a> {
 /// 按完整组件目标协调动态属性组，保留控件身份与事件能力，不拥有作者正文。
 pub struct ComponentInspectors {
     container: WidgetId,
-    rows: KeyedFieldRows<Target>,
+    rows: InspectorPanel<Key, TemplateInstance>,
     views: BTreeMap<Key, ComponentView>,
     order: Vec<Key>,
     add: Option<WidgetId>,
     capability_version: Option<(ProjectId, AssetId, cell_project::ProjectRevision, u64)>,
     capabilities: Option<cell_semantics::SemanticSnapshot>,
     audio_options: Vec<crate::inspector_audio::AudioClipOption>,
+    audio_options_generation: u64,
     management_actions: BTreeMap<String, ParameterAction>,
     management_frame: BTreeMap<String, ParameterAction>,
     management_signature: Option<(
@@ -93,13 +116,14 @@ impl ComponentInspectors {
                 })?;
         Ok(Self {
             container,
-            rows: KeyedFieldRows::new_stretched(container),
+            rows: InspectorPanel::new(container),
             views: BTreeMap::new(),
             order: Vec::new(),
             add: output.id("scene-component-add"),
             capability_version: None,
             capabilities: None,
             audio_options: Vec::new(),
+            audio_options_generation: 0,
             management_actions: BTreeMap::new(),
             management_frame: BTreeMap::new(),
             management_signature: None,
@@ -107,7 +131,10 @@ impl ComponentInspectors {
         })
     }
     pub fn set_audio_options(&mut self, options: Vec<crate::inspector_audio::AudioClipOption>) {
-        self.audio_options = options;
+        if self.audio_options != options {
+            self.audio_options = options;
+            self.audio_options_generation = self.audio_options_generation.wrapping_add(1);
+        }
     }
     fn sync_capabilities(&mut self, snapshot: Option<&SceneResourceSnapshot>) {
         let version = snapshot.map(|s| {
@@ -273,7 +300,11 @@ impl ComponentInspectors {
         }
     }
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
-        let mut outputs = self.rows.outputs_mut();
+        let mut outputs: Vec<_> = self
+            .rows
+            .rows_mut()
+            .map(TemplateInstance::output_mut)
+            .collect();
         for view in self.views.values_mut() {
             outputs.extend(view.bindings.outputs_mut());
         }
@@ -326,14 +357,18 @@ impl ComponentInspectors {
             .find(|key| key.targets[0].3 == component)
             .and_then(|key| self.views.get_mut(key))
         {
+            view.controls = None;
             view.parametric.sync_preview(ui, kind);
         }
     }
     pub fn set_curve_control_mode(&mut self, component: SceneComponentId, enabled: bool) {
         for (key, view) in &mut self.views {
             if enabled || key.targets[0].3 == component {
-                view.parametric
-                    .set_curve_control_mode(enabled && key.targets[0].3 == component);
+                let enabled = enabled && key.targets[0].3 == component;
+                if view.parametric.curve_control_mode() != enabled {
+                    view.controls = None;
+                }
+                view.parametric.set_curve_control_mode(enabled);
             }
         }
     }
@@ -348,6 +383,9 @@ impl ComponentInspectors {
             .find(|key| key.targets[0].3 == component)
             .and_then(|key| self.views.get_mut(key))
         {
+            if view.parametric.selected_point() != Some(point) {
+                view.controls = None;
+            }
             view.parametric.select_point(point);
         }
     }
@@ -402,7 +440,7 @@ impl ComponentInspectors {
                         })
                         .map(|component| {
                             (
-                                FieldRowKey::new(
+                                RowKey::new(
                                     self.container,
                                     [(
                                         snapshot.project,
@@ -441,9 +479,14 @@ impl ComponentInspectors {
         let theme = ui.theme();
         self.rows
             .reconcile(ui.runtime_mut().scene_mut(), &desired, |_| {
-                TEMPLATE.with(|template| {
-                    template.instantiate(&eui::WidgetFactoryRegistry::new(), &theme)
-                })
+                let mut template = TEMPLATE.with(|template| {
+                    template.instantiate(&component_inspector_factories()?, &theme)
+                })?;
+                Ok(InspectorRow::new(
+                    template.take_root(),
+                    Vec::new(),
+                    template,
+                ))
             })?;
         self.views.retain(|key, _| desired_keys.contains(key));
         self.order = desired;
@@ -478,6 +521,9 @@ impl ComponentInspectors {
                         parameter_version: None,
                         parameter_kind: component.kind.clone(),
                         parameter_frame: None,
+                        controls: None,
+                        controls_deferred: false,
+                        material_text: None,
                     },
                 );
             }
@@ -522,38 +568,60 @@ impl ComponentInspectors {
                                 _ => None,
                             })
                     });
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(view.collapse, |widget| {
-                    let collapse = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
-                    if collapse.item("component").unwrap().label() != name {
-                        collapse.item_mut("component").unwrap().set_label(name);
-                    }
-                    if collapse.item("component").unwrap().icon_ref() != icon.as_ref() {
-                        collapse.item_mut("component").unwrap().set_icon_ref(icon);
-                    }
-                });
+            let header_changed = ui.runtime().scene().with_widget(view.collapse, |widget| {
+                let item = widget
+                    .as_any()
+                    .downcast_ref::<eui::Collapse>()
+                    .unwrap()
+                    .item("component")
+                    .unwrap();
+                item.label() != name || item.icon_ref() != icon.as_ref()
+            }) == Some(true);
+            if header_changed {
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(view.collapse, |widget| {
+                        let collapse = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
+                        let item = collapse.item_mut("component").unwrap();
+                        item.set_label(name);
+                        item.set_icon_ref(icon);
+                    });
+            }
             let snapshot = snapshot.unwrap();
             let summary_version = (
                 snapshot.project_revision,
                 snapshot.author_revision,
                 snapshot.residency_generation,
             );
-            if view.summary_version != Some(summary_version) {
+            let summary_changed = view.summary_version != Some(summary_version);
+            if summary_changed {
                 let summary = crate::inspector::component_summary(snapshot, component);
-                ui.runtime_mut()
-                    .scene_mut()
-                    .with_widget_mut_preserving_structure(view.summary, |widget| {
-                        widget
-                            .as_any_mut()
-                            .downcast_mut::<eui::Typography>()
-                            .unwrap()
-                            .set_text(summary);
-                    });
+                let differs = ui.runtime().scene().with_widget(view.summary, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui::Typography>()
+                        .unwrap()
+                        .text_content()
+                        != summary
+                }) == Some(true);
+                if differs {
+                    ui.runtime_mut()
+                        .scene_mut()
+                        .with_widget_mut_preserving_structure(view.summary, |widget| {
+                            widget
+                                .as_any_mut()
+                                .downcast_mut::<eui::Typography>()
+                                .unwrap()
+                                .set_text(summary);
+                        });
+                }
                 view.summary_version = Some(summary_version);
             }
             view.parameter_version = Some((snapshot.project_revision, snapshot.author_revision));
-            view.parameter_kind = component.kind.clone();
+            let kind_changed = view.parameter_kind != component.kind;
+            if kind_changed {
+                view.parameter_kind = component.kind.clone();
+            }
             let controller =
                 cell_3d::camera_controller::CameraControllerConfig::from_component(&component.kind);
             let editable = controller.is_some()
@@ -568,19 +636,7 @@ impl ComponentInspectors {
                         | SceneComponentKind::AreaLight(_)
                         | SceneComponentKind::Camera { .. }
                 );
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(view.summary_visible, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Visibility>()
-                        .unwrap()
-                        .set_visibility(if editable {
-                            eui::WidgetVisibility::Collapsed
-                        } else {
-                            eui::WidgetVisibility::Visible
-                        });
-                });
+            set_visible(ui, view.summary_visible, !editable);
             let capability = self.capabilities.as_ref().and_then(|caps| {
                 caps.nodes.iter().find(|node| {
                     node.reference
@@ -616,122 +672,121 @@ impl ComponentInspectors {
                             .is_some()
                         })
                     });
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(view.remove, |widget| {
-                    let dropdown = widget.as_any_mut().downcast_mut::<eui::Dropdown>().unwrap();
-                    dropdown.set_disabled(!view.can_remove);
-                    let label = if matches!(component.kind, SceneComponentKind::Camera { .. })
-                        && has_controller
-                    {
-                        "移除相机及控制器"
-                    } else {
-                        "移除组件"
-                    };
-                    if dropdown.item_label("remove") != Some(label) {
-                        dropdown.set_open(false);
-                        dropdown.menu_mut().clear();
-                        dropdown
-                            .push(eui::MenuEntry::item("remove", label))
-                            .expect("one component removal command");
-                    }
-                });
-            let audio_operation = if matches!(component.kind, SceneComponentKind::AudioListener(_))
-            {
-                "scene.audio_listener_set"
-            } else {
-                "scene.audio_source_set"
-            };
-            let can_main_listener = self.capabilities.as_ref().is_some_and(|caps| {
-                caps.nodes.iter().any(|node| {
-                    node.reference == scene_editor::scene_root_ref(snapshot.scene_asset)
-                        && node.affordances.iter().any(|action| {
-                            action.operation.as_str() == "scene.audio_listener_main_set"
-                        })
-                })
-            });
-            view.audio.sync(
-                ui,
-                crate::inspector_audio::AudioControlsFrame {
-                    kind: &component.kind,
-                    editable: writable && allows(audio_operation),
-                    preserve_numbers: pointer_down || status.author_pending,
-                    options: &self.audio_options,
-                    is_main: snapshot.scene.main_audio_listener == Some(component.id),
-                    can_main: can_main_listener,
-                    preview_allowed: author_ready
-                        && !status.preview_blocked
-                        && !status.author_pending
-                        && match &component.kind {
-                            SceneComponentKind::AudioSource(source) => {
-                                source.clip.is_some_and(|clip| {
-                                    clip.revision
-                                        .map(|revision| cell_3d::projection::ResourceVersion {
-                                            asset: clip.asset,
-                                            revision,
-                                        })
-                                        .or_else(|| {
-                                            snapshot.current_versions.get(&clip.asset).copied()
-                                        })
-                                        .is_some_and(|version| {
-                                            snapshot.audios.contains_key(&version)
-                                        })
-                                })
-                            }
-                            _ => true,
-                        },
-                },
-            );
-            view.controller.sync(
-                ui,
-                &component.kind,
-                writable && allows("scene.camera_controller_set"),
-                pointer_down || status.author_pending,
-                allows("scene.camera_controller_replace"),
-            );
-            view.parameters.sync(
-                ui,
-                &component.kind,
-                author_ready
-                    && status.writable
-                    && !status.preview_blocked
-                    && !status.author_pending,
-                snapshot.scene.main_camera == Some(component.id),
+            let remove_label =
+                if matches!(component.kind, SceneComponentKind::Camera { .. }) && has_controller {
+                    "移除相机及控制器"
+                } else {
+                    "移除组件"
+                };
+            let remove_changed = ui.runtime().scene().with_widget(view.remove, |widget| {
+                let dropdown = widget.as_any().downcast_ref::<eui::Dropdown>().unwrap();
+                dropdown.is_disabled() == view.can_remove
+                    || dropdown.item_label("remove") != Some(remove_label)
+            }) == Some(true);
+            if remove_changed {
+                ui.runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(view.remove, |widget| {
+                        let dropdown = widget.as_any_mut().downcast_mut::<eui::Dropdown>().unwrap();
+                        dropdown.set_disabled(!view.can_remove);
+                        if dropdown.item_label("remove") != Some(remove_label) {
+                            dropdown.set_open(false);
+                            dropdown.menu_mut().clear();
+                            dropdown
+                                .push(eui::MenuEntry::item("remove", remove_label))
+                                .expect("one component removal command");
+                        }
+                    });
+            }
+            let root_allows = |operation: &str| {
                 self.capabilities.as_ref().is_some_and(|caps| {
                     caps.nodes.iter().any(|node| {
                         node.reference == scene_editor::scene_root_ref(snapshot.scene_asset)
                             && node
                                 .affordances
                                 .iter()
-                                .any(|action| action.operation.as_str() == "scene.camera_main_set")
+                                .any(|action| action.operation.as_str() == operation)
                     })
-                }),
-                pointer_down || status.author_pending,
-            );
-            view.parametric.sync(
-                ui,
-                &component.kind,
-                author_ready
-                    && status.writable
-                    && !status.preview_blocked
-                    && !status.author_pending,
-                pointer_down || status.author_pending,
-            );
-            view.parametric
-                .sync_projection_statistics(ui, &component.kind, &snapshot.projection);
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(view.material_visible, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Visibility>()
-                        .unwrap()
-                        .set_visibility(if view.supports_material {
-                            eui::WidgetVisibility::Visible
-                        } else {
-                            eui::WidgetVisibility::Collapsed
-                        });
-                });
+                })
+            };
+            let audio_operation = if matches!(component.kind, SceneComponentKind::AudioListener(_))
+            {
+                "scene.audio_listener_set"
+            } else {
+                "scene.audio_source_set"
+            };
+            let audio_preview = author_ready
+                && !status.preview_blocked
+                && !status.author_pending
+                && match &component.kind {
+                    SceneComponentKind::AudioSource(source) => source.clip.is_some_and(|clip| {
+                        clip.revision
+                            .map(|revision| cell_3d::projection::ResourceVersion {
+                                asset: clip.asset,
+                                revision,
+                            })
+                            .or_else(|| snapshot.current_versions.get(&clip.asset).copied())
+                            .is_some_and(|version| snapshot.audios.contains_key(&version))
+                    }),
+                    _ => true,
+                };
+            let controls = ComponentControlsState {
+                writable,
+                controller_editable: writable && allows("scene.camera_controller_set"),
+                controller_replaceable: allows("scene.camera_controller_replace"),
+                audio_editable: writable && allows(audio_operation),
+                audio_preview,
+                audio_options_generation: self.audio_options_generation,
+                main_listener: snapshot.scene.main_audio_listener == Some(component.id),
+                can_set_main_listener: root_allows("scene.audio_listener_main_set"),
+                main_camera: snapshot.scene.main_camera == Some(component.id),
+                can_set_main_camera: root_allows("scene.camera_main_set"),
+            };
+            let preserve_numbers = pointer_down || status.author_pending;
+            let controls_changed = kind_changed
+                || view.controls != Some(controls)
+                || (view.controls_deferred && !preserve_numbers);
+            if controls_changed {
+                view.audio.sync(
+                    ui,
+                    crate::inspector_audio::AudioControlsFrame {
+                        kind: &component.kind,
+                        editable: controls.audio_editable,
+                        preserve_numbers,
+                        options: &self.audio_options,
+                        is_main: controls.main_listener,
+                        can_main: controls.can_set_main_listener,
+                        preview_allowed: controls.audio_preview,
+                    },
+                );
+                view.controller.sync(
+                    ui,
+                    &component.kind,
+                    controls.controller_editable,
+                    preserve_numbers,
+                    controls.controller_replaceable,
+                );
+                view.parameters.sync(
+                    ui,
+                    &component.kind,
+                    controls.writable,
+                    controls.main_camera,
+                    controls.can_set_main_camera,
+                    preserve_numbers,
+                );
+                view.parametric
+                    .sync(ui, &component.kind, controls.writable, preserve_numbers);
+                view.controls = Some(controls);
+                view.controls_deferred = preserve_numbers;
+            }
+            if summary_changed || controls_changed {
+                view.parametric.sync_projection_statistics(
+                    ui,
+                    &component.kind,
+                    &snapshot.projection,
+                );
+            }
+            set_visible(ui, view.material_visible, view.supports_material);
             let scoped = context
                 .filter(|_| view.supports_material)
                 .map(|base| view.material.component_context(base, component.id));
@@ -748,8 +803,13 @@ impl ComponentInspectors {
                     failure: status.failure,
                 },
             );
-            view.bindings.sync(ui, presented, changed, &text)?;
-            sync_widgets(ui, view.ids, presented, changed, text);
+            let enabled = presented.is_some_and(|presentation| presentation.context.enabled);
+            let projection = (enabled, text);
+            if changed || view.material_text.as_ref() != Some(&projection) {
+                view.bindings.sync(ui, presented, changed, &projection.1)?;
+                sync_widgets(ui, view.ids, presented, changed, projection.1.clone());
+                view.material_text = Some(projection);
+            }
         }
         if focus_handoff.is_some_and(|owner| {
             self.order
@@ -767,11 +827,15 @@ impl ComponentInspectors {
         gate: MaterialActionGate,
     ) -> Option<MaterialDecision> {
         self.views.values_mut().find_map(|view| {
-            view.material.action(
+            let decision = view.material.action(
                 action,
                 view.ids.action_ids(view.bindings.control_ids()),
                 gate,
-            )
+            );
+            if decision.is_some() {
+                view.material_text = None;
+            }
+            decision
         })
     }
     /// 编辑生命周期与标量更新使用同一个冻结帧目标；
@@ -839,6 +903,7 @@ impl ComponentInspectors {
                         })
                     }
                 })?;
+            view.controls = None;
             let (revision, author_revision, kind) = view.parameter_frame.as_ref()?;
             let (project, asset, entity, component) = key.targets[0];
             Some(ParameterAction {
@@ -880,12 +945,13 @@ impl ComponentInspectors {
             view.material.cancel_for_execution();
         }
     }
-    pub fn cancel_parameter_edits(&self, ui: &mut DeclarativeUi) {
-        for view in self.views.values() {
+    pub fn cancel_parameter_edits(&mut self, ui: &mut DeclarativeUi) {
+        for view in self.views.values_mut() {
             view.parameters.cancel_author_drafts(ui);
             view.controller.cancel_author_drafts(ui);
             view.audio.cancel_author_drafts(ui);
             view.parametric.cancel_author_drafts(ui);
+            view.controls = None;
         }
     }
     pub fn has_unconfirmed_parameter_edit(&self, scene: &eui::UiScene) -> bool {
@@ -895,6 +961,30 @@ impl ComponentInspectors {
                 || view.audio.has_unconfirmed_author_draft(scene)
                 || view.parametric.has_unconfirmed_author_draft(scene)
         })
+    }
+}
+
+fn set_visible(ui: &mut DeclarativeUi, id: WidgetId, visible: bool) {
+    let state = if visible {
+        eui::WidgetVisibility::Visible
+    } else {
+        eui::WidgetVisibility::Collapsed
+    };
+    if ui
+        .runtime()
+        .scene()
+        .with_widget(id, |widget| widget.visibility())
+        != Some(state)
+    {
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Visibility>()
+                    .unwrap()
+                    .set_visibility(state);
+            });
     }
 }
 

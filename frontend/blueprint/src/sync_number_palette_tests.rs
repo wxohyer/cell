@@ -158,7 +158,7 @@ fn sync_number_palette_uses_original_function_row_and_exact_library_call_command
         expected_revision: Some(1),
         dry_run: false,
     };
-    let text = |key: &str| match action.arguments.get(&key.parse().unwrap()) {
+    let text = |key: &str| match action.arguments.get(key) {
         Some(cell_semantics::SemanticValue::Text(value)) => value.as_str(),
         value => panic!("{key} must preserve the catalog JSON, got {value:?}"),
     };

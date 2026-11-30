@@ -20,6 +20,7 @@ pub enum SectionDecision {
 /// 实体局部剖切面板与未确认草稿；明确应用后交出请求，取消不写作者。
 pub struct SectionInspector {
     visible: WidgetId,
+    group: WidgetId,
     mode: WidgetId,
     numbers: [WidgetId; 4],
     side: WidgetId,
@@ -34,6 +35,8 @@ pub struct SectionInspector {
     message: Option<String>,
     editing: Option<(WidgetId, SceneInspectorVersion, SceneEntityId)>,
     option_generation: u64,
+    refresh_pending: bool,
+    retire_pending: bool,
 }
 impl SectionInspector {
     pub fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
@@ -45,6 +48,7 @@ impl SectionInspector {
         };
         Ok(Self {
             visible: id("section-visible")?,
+            group: id("section-group")?,
             mode: id("section-mode")?,
             numbers: [
                 id("section-normal-x")?,
@@ -64,6 +68,8 @@ impl SectionInspector {
             message: None,
             editing: None,
             option_generation: 0,
+            refresh_pending: true,
+            retire_pending: false,
         })
     }
     pub fn sync(
@@ -79,10 +85,48 @@ impl SectionInspector {
             self.option_generation = self.option_generation.wrapping_add(1);
             self.baseline = baseline;
             self.cancel_draft();
-            self.retire_inputs(ui);
+            self.retire_pending = true;
         }
-        self.writable = writable && !pending && self.baseline.is_some();
-        self.refresh(ui);
+        let writable = writable && !pending && self.baseline.is_some();
+        self.refresh_pending |= self.writable != writable;
+        self.writable = writable;
+        let visible = if self.baseline.is_some() {
+            WidgetVisibility::Visible
+        } else {
+            WidgetVisibility::Collapsed
+        };
+        if ui
+            .runtime()
+            .scene()
+            .with_widget(self.visible, |w| w.visibility())
+            != Some(visible)
+        {
+            ui.runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(self.visible, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<eui::Visibility>()
+                        .unwrap()
+                        .set_visibility(visible);
+                });
+        }
+        let expanded = self.baseline.is_some()
+            && ui.runtime().scene().with_widget(self.group, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Collapse>()
+                    .unwrap()
+                    .item("section-plane")
+                    .unwrap()
+                    .is_expanded()
+            }) == Some(true);
+        if expanded && self.refresh_pending {
+            if self.retire_pending {
+                self.retire_inputs(ui);
+                self.retire_pending = false;
+            }
+            self.refresh(ui);
+            self.refresh_pending = false;
+        }
     }
     fn retire_inputs(&mut self, ui: &mut DeclarativeUi) {
         self.editing = None;
@@ -106,6 +150,7 @@ impl SectionInspector {
         self.submitted = false;
         self.editing = None;
         self.message = None;
+        self.refresh_pending = true;
     }
     pub fn has_draft(&self) -> bool {
         self.baseline
@@ -116,8 +161,18 @@ impl SectionInspector {
     pub fn reject(&mut self, message: String) {
         self.submitted = false;
         self.message = Some(message);
+        self.refresh_pending = true;
     }
     pub fn action(&mut self, ui: &mut DeclarativeUi, action: &UiAction) -> Option<SectionDecision> {
+        if action.source == self.group && action.kind == UiActionKind::Expanded {
+            if self.retire_pending {
+                self.retire_inputs(ui);
+                self.retire_pending = false;
+            }
+            self.refresh(ui);
+            self.refresh_pending = false;
+            return Some(SectionDecision::Updated);
+        }
         let owned = self.numbers.contains(&action.source)
             || [self.mode, self.side, self.apply, self.cancel].contains(&action.source);
         if !owned {
@@ -223,16 +278,6 @@ impl SectionInspector {
     }
     fn refresh(&self, ui: &mut DeclarativeUi) {
         let scene = ui.runtime_mut().scene_mut();
-        scene.with_widget_mut_preserving_structure(self.visible, |w| {
-            w.as_any_mut()
-                .downcast_mut::<eui::Visibility>()
-                .unwrap()
-                .set_visibility(if self.baseline.is_some() {
-                    WidgetVisibility::Visible
-                } else {
-                    WidgetVisibility::Collapsed
-                });
-        });
         let enabled = self.writable && !self.submitted;
         let mode =
             self.draft.as_ref().map_or(

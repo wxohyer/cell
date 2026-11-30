@@ -21,6 +21,7 @@ pub fn register_declarative_factories(
     registry: &mut WidgetFactoryRegistry,
 ) -> Result<(), DeclarativeError> {
     crate::plot::register_declarative(registry)?;
+    crate::inspector::register_row_factory(registry)?;
     let mut alignment_descriptor = WidgetDescriptor::custom("AlignmentStrip");
     alignment_descriptor.child_policy = WidgetChildPolicy::None;
     alignment_descriptor.properties = vec!["axis".into(), "selected".into(), "disabled".into()];

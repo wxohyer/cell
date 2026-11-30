@@ -16,6 +16,25 @@ fn edit(app: &mut CellEditor, kind: BlueprintEditKind) {
     settle(app, None);
 }
 
+fn flush_document_recovery(app: &CellEditor) {
+    let session = app.project_controller.automation_session().unwrap();
+    if let Some(documents) = session.document_session() {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            match pollster::block_on(documents.flush_document_recovery()) {
+                Ok(_) => break,
+                Err(error)
+                    if error.code() == cell_project::ProjectSessionErrorCode::Busy
+                        && std::time::Instant::now() < deadline =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                Err(error) => panic!("fixture recovery failed: {error}"),
+            }
+        }
+    }
+}
+
 fn setup(app: &mut CellEditor) -> (NodeId, NodeId) {
     let before = app
         .project_controller
@@ -85,6 +104,12 @@ fn select(app: &mut CellEditor, node: NodeId) {
     settle(app, Some(selected));
 }
 
+fn open_author_document(app: &mut CellEditor, asset: db::AssetId) {
+    let project = app.project_controller.current_project_id().unwrap();
+    let opened = app.project_controller.open_document(project, asset);
+    settle(app, Some(opened));
+}
+
 fn author(app: &CellEditor) -> (Vec<u8>, u64, bool) {
     let snapshot = app.project_controller.blueprint_snapshot().unwrap();
     (
@@ -95,6 +120,14 @@ fn author(app: &CellEditor) -> (Vec<u8>, u64, bool) {
 }
 
 fn text_control(app: &mut CellEditor) -> WidgetId {
+    inspector_controls(app, "文本", ["blueprint-row-text"])[0]
+}
+
+fn inspector_controls<const N: usize>(
+    app: &mut CellEditor,
+    row_label: &str,
+    ids: [&str; N],
+) -> [WidgetId; N] {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     loop {
         if let Some(outcome) = app.project_controller.poll_async() {
@@ -106,7 +139,8 @@ fn text_control(app: &mut CellEditor) -> WidgetId {
         let scene = app.declarative.runtime().scene();
         let mut labels = Vec::new();
         let found = app
-            .blueprint_inspector_rows
+            .inspector_host
+            .blueprint
             .outputs_mut()
             .into_iter()
             .find_map(|output| {
@@ -120,14 +154,14 @@ fn text_control(app: &mut CellEditor) -> WidgetId {
                     })
                     .flatten()?;
                 labels.push(label.clone());
-                (label == "文本").then(|| output.id("blueprint-row-text").unwrap())
+                (label == row_label).then(|| ids.map(|id| output.id(id).unwrap()))
             });
         if let Some(control) = found {
             return control;
         }
         assert!(
             std::time::Instant::now() < deadline,
-            "Print String Inspector text control: labels={labels:?}, selected={:?}, inspector={:?}",
+            "Inspector {row_label} controls: labels={labels:?}, selected={:?}, inspector={:?}",
             app.project_controller.blueprint_selected_nodes(),
             app.blueprint_views
                 .inspector_snapshot()
@@ -135,6 +169,202 @@ fn text_control(app: &mut CellEditor) -> WidgetId {
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
+}
+
+#[test]
+fn reference_property_v4_print_color_uses_picker_and_shared_rgba_command() {
+    use blueprint_editor::author_commands::BlueprintAuthorPlan;
+    use blueprint_editor::{BehaviorAttachment, BlueprintProgramDocument, NodeData};
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+    use cell_project::{
+        ProjectCommand, ProjectCommandStatus, ProjectCreateRequest, ProjectDocumentInitialState,
+        ProjectLifecycleCommands, ProjectLocator,
+    };
+    use cell_semantics::{SemanticActionRequest, SemanticName};
+
+    let temporary = tempfile::Builder::new()
+        .prefix("print-color-")
+        .tempdir()
+        .unwrap();
+    let path = temporary.path().join("Blueprint.cell");
+    let asset: db::AssetId = SystemIdGenerator.generate();
+    let print = SystemIdGenerator.generate();
+    let mut behavior = blueprint_editor::behavior::deterministic_initial_behavior(asset.into_raw());
+    let graph = &mut behavior.definition.graphs[0];
+    graph.data.push_node(
+        NodeData::new(print, NodeTemplate::PrintString),
+        [320., 100.],
+    );
+    let main = graph.id;
+    let program = BlueprintProgramDocument::new(
+        BehaviorAttachment::from_inline(SystemIdGenerator.generate(), behavior),
+        main,
+    );
+    let provider = cell_project::DesktopProjectStoreProvider::with_user_state_root(
+        temporary.path().join("fixture-state"),
+    );
+    crate::session_api::configure_product_provider(&provider).unwrap();
+    let initialized = pollster::block_on(
+        ProjectLifecycleCommands::trusted_local(&provider).create_document_project(
+            ProjectCreateRequest {
+                name: "Print Color".into(),
+                locator: Some(ProjectLocator::DesktopPath(path.clone())),
+            },
+            ProjectDocumentInitialState {
+                main: Some(asset),
+                assets: vec![db::AssetImport {
+                    id: asset,
+                    kind: db::AssetKind::Blueprint,
+                    path: db::AssetPath::new("Print.bp").unwrap(),
+                    display_name: "Print".into(),
+                    tags: Default::default(),
+                    message: "Print color fixture".into(),
+                    bytes: blueprint_editor::encode_program(&program).unwrap(),
+                }],
+            },
+        ),
+    )
+    .unwrap();
+    drop(initialized);
+    let path = path.to_string_lossy().into_owned();
+    let mut app = product_app(&temporary, "user-state");
+    let opened = app
+        .project_controller
+        .open_project(ProjectSelection::NativePath(path.clone()));
+    settle(&mut app, Some(opened));
+    open_author_document(&mut app, asset);
+    select(&mut app, print);
+    let before = author(&app);
+    let [picker] = inspector_controls(&mut app, "颜色", ["blueprint-row-color"]);
+    let color_action = |app: &mut CellEditor, kind, rgba| {
+        let mut action = eui::UiAction::new(picker, kind);
+        if let Some(rgba) = rgba {
+            action = action.with_value(eui::UiActionValue::Color { rgba, source: None });
+        }
+        let mut frame = eui::UiFrame::default();
+        frame.actions.push(action);
+        app.process_frame(frame, SIZE);
+    };
+    let cyan = [0, 168, 255, 255];
+    let set_draft = |app: &mut CellEditor, rgba| {
+        color_action(app, eui::UiActionKind::Opened, None);
+        color_action(app, eui::UiActionKind::EditStarted, Some(cyan));
+        color_action(app, eui::UiActionKind::ValueChanged, Some(rgba));
+    };
+    set_draft(&mut app, [26, 51, 76, 102]);
+    assert_eq!(author(&app), before);
+    color_action(&mut app, eui::UiActionKind::EditCancelled, Some(cyan));
+    color_action(&mut app, eui::UiActionKind::Closed, None);
+    assert_eq!(author(&app), before);
+    let selected = [63, 127, 191, 95];
+    set_draft(&mut app, selected);
+    assert_eq!(author(&app), before);
+    color_action(&mut app, eui::UiActionKind::EditConfirmed, Some(selected));
+    color_action(&mut app, eui::UiActionKind::Closed, None);
+    settle(&mut app, None);
+
+    let color = |app: &CellEditor| {
+        let snapshot = app.project_controller.blueprint_snapshot().unwrap();
+        let NodeProperty::PrintString(settings) = &snapshot.document.node(print).unwrap().property
+        else {
+            panic!("expected Print String settings")
+        };
+        settings.color.rgba()
+    };
+    let rgba = selected.map(|channel| f32::from(channel) / 255.);
+    assert_eq!(color(&app), rgba);
+    let confirmed = author(&app);
+    assert_eq!(confirmed.1, before.1 + 1);
+
+    let session = app.project_controller.automation_session().unwrap();
+    let documents = session
+        .document_session()
+        .expect("current document project");
+    let deliver = |app: &mut CellEditor, result: cell_project::ProjectCommandResult| {
+        assert_eq!(result.status, ProjectCommandStatus::AcceptedInSession);
+        let project = app.project_controller.current_project_id().unwrap();
+        let generation = app.project_controller.automation_generation();
+        let outcome = app
+            .project_controller
+            .consume_automation_result(project, generation, result);
+        settle(app, Some(outcome));
+    };
+    let history = |app: &mut CellEditor, command| {
+        flush_document_recovery(app);
+        let baseline = documents.current_open_document(asset).unwrap().baseline;
+        let receipt =
+            pollster::block_on(documents.execute_document_command(baseline, command)).unwrap();
+        let history = receipt.result.history.clone();
+        deliver(app, receipt.result);
+        history
+    };
+    let undone = history(&mut app, ProjectCommand::Undo);
+    assert_eq!((undone.undo_len, undone.redo_len), (0, 1));
+    assert_eq!(
+        color(&app),
+        [0., 0.66, 1., 1.],
+        "Undo must restore the current color"
+    );
+    assert_eq!(author(&app).0, before.0);
+    flush_document_recovery(&app);
+    let base = app.project_controller.blueprint_snapshot().unwrap();
+    let plan = BlueprintAuthorPlan::from_kind_for_graph(
+        asset,
+        base.graph,
+        &base.document,
+        BlueprintEditKind::SetProperty {
+            node: print,
+            name: "blueprint.text_color".into(),
+            value: SemanticValue::List(
+                rgba.into_iter()
+                    .map(|v| SemanticValue::Number(f64::from(v)))
+                    .collect(),
+            ),
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let baseline = documents.current_open_document(asset).unwrap().baseline;
+    let prepared = pollster::block_on(documents.prepare_document_command(
+        baseline,
+        SystemIdGenerator.generate(),
+        ProjectCommand::ApplySemanticAction {
+            asset,
+            request: SemanticActionRequest {
+                request_id: SystemIdGenerator.generate(),
+                target: plan.target,
+                operation: SemanticName::new(plan.operation).unwrap(),
+                arguments: plan.arguments,
+                expected_revision: Some(base.document_revision),
+                dry_run: false,
+            },
+        },
+    ))
+    .unwrap();
+    let accepted = pollster::block_on(documents.apply_prepared_document_command(prepared)).unwrap();
+    deliver(&mut app, accepted.result);
+    assert_eq!(author(&app).0, confirmed.0);
+    history(&mut app, ProjectCommand::Undo);
+    assert_eq!(author(&app).0, before.0);
+    let redone = history(&mut app, ProjectCommand::Redo);
+    assert_eq!((redone.undo_len, redone.redo_len), (1, 0));
+    assert_eq!(author(&app).0, confirmed.0);
+    drop(session);
+
+    flush_document_recovery(&app);
+    let saved = app.project_controller.save_project();
+    settle(&mut app, Some(saved));
+    let closed = app.project_controller.close_project();
+    settle(&mut app, Some(closed));
+    drop(app);
+    let mut cold = product_app(&temporary, "print-color-cold-state");
+    let opened = cold
+        .project_controller
+        .open_project(ProjectSelection::NativePath(path));
+    settle(&mut cold, Some(opened));
+    open_author_document(&mut cold, asset);
+    assert_eq!(author(&cold).0, confirmed.0);
+    assert_eq!(color(&cold), rgba);
 }
 
 fn buffer(app: &CellEditor, input: WidgetId) -> (String, usize) {
@@ -477,7 +707,8 @@ fn reference_property_v4_bool_twice_without_reselection_recovers_editable_inspec
             app.process_frame(frame, SIZE);
             let scene = app.declarative.runtime().scene();
             let control = app
-                .blueprint_inspector_rows
+                .inspector_host
+                .blueprint
                 .outputs_mut()
                 .into_iter()
                 .find_map(|row| {

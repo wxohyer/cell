@@ -145,8 +145,8 @@ impl CellEditor {
         // when the scalar projection preserves every other accepted field.
         // Reuse its sealed Author closure for those base-only updates; mixed
         // candidates still require the complete asynchronous Draft pipeline.
-        let scalar = self.material_inspector.preview_candidate();
-        let full = self.material_inspector.definition_preview_candidate();
+        let scalar = self.inspector_host.material.preview_candidate();
+        let full = self.inspector_host.material.definition_preview_candidate();
         let scalar_reuse = scalar.as_ref().zip(full.as_ref()).is_some_and(|(s, f)| {
             matches!(
                 s.kind,
@@ -181,7 +181,7 @@ impl CellEditor {
         }
         self.project_controller
             .request_author_material_preview(asset);
-        let candidate = self.material_inspector.preview_candidate();
+        let candidate = self.inspector_host.material.preview_candidate();
         let input = self.project_controller.author_material_preview_input(asset);
         if input.is_none()
             && let Some(parameters) = self

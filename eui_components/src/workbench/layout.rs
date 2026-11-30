@@ -317,142 +317,180 @@ impl Workbench {
         });
     }
 
-    pub(super) fn update_splitters(&mut self, interaction: EventState) -> WidgetUpdate {
-        let Some(pointer) = interaction.pointer else {
-            let changed =
-                self.hovered_splitter.take().is_some() || self.dragging_splitter.take().is_some();
-            if changed {
-                self.dirty = true;
-                self.layout_dirty = true;
-            }
-            return WidgetUpdate::default();
-        };
-        let hovered_splitter = self
-            .splitters
+    fn splitter_at(&self, position: Vec2) -> Option<WorkbenchSplitter> {
+        self.splitters
             .iter()
-            .find(|splitter| rect_contains(splitter.hit, pointer.position))
-            .copied();
-        let hovered = hovered_splitter.map(|splitter| splitter.kind);
+            .find(|splitter| rect_contains(splitter.hit, position))
+            .copied()
+    }
+
+    pub(super) fn refresh_splitter_hover(&mut self) {
+        let hovered = self
+            .splitter_pointer
+            .and_then(|position| self.splitter_at(position))
+            .map(|splitter| splitter.kind);
         if self.hovered_splitter != hovered {
             self.hovered_splitter = hovered;
             self.dirty = true;
-            self.layout_dirty = true;
         }
-        if pointer.pressed
-            && self.dragging_splitter.is_none()
-            && let Some(kind) = hovered
-        {
-            self.dragging_splitter = Some(SplitterDrag {
-                kind,
-                pointer_start: pointer.position,
-                size_start: if hovered_splitter.is_some_and(|splitter| splitter.collapsed) {
-                    0.0
-                } else {
-                    self.size_for_splitter(kind)
-                },
-                previous_size: self.size_for_splitter(kind),
-                was_collapsed: hovered_splitter.is_some_and(|splitter| splitter.collapsed),
-            });
-            self.dirty = true;
-            self.layout_dirty = true;
-        }
+    }
 
+    pub(super) fn clear_splitter_hover(&mut self) {
+        self.splitter_pointer = None;
+        self.refresh_splitter_hover();
+    }
+
+    pub(super) fn cancel_splitter(&mut self) {
+        self.clear_splitter_hover();
+        self.dirty |= self.dragging_splitter.take().is_some();
+    }
+
+    pub(super) fn update_splitters(&mut self, pointer: PointerEvent) -> WidgetUpdate {
+        use PointerEventKind::{Cancel, Down, Enter, Leave, Move, Up};
         let mut output = WidgetUpdate::default();
-        if let Some(drag) = self.dragging_splitter
-            && pointer.pressed
-        {
-            let delta = pointer.position - drag.pointer_start;
-            let next = self.dragged_size(drag, delta);
-            if drag.was_collapsed {
-                let collapsing = next <= 0.0;
-                let (visibility_changed, size_changed) = if collapsing {
-                    (self.collapse_splitter(drag.kind), false)
+        match pointer.kind {
+            Cancel => self.cancel_splitter(),
+            // UiScene sends hit-path Leave before routing Move to the capture owner.
+            Leave => self.clear_splitter_hover(),
+            Down => {
+                if let Some(splitter) = self.splitter_at(pointer.position) {
+                    let kind = splitter.kind;
+                    let effective = match kind {
+                        SplitterKind::Primary => self.geometry.primary_side_bar.width(),
+                        SplitterKind::Secondary => self.geometry.secondary_side_bar.width(),
+                        SplitterKind::Panel
+                            if self.layout_state.panel_position
+                                == WorkbenchPanelPosition::Bottom =>
+                        {
+                            self.geometry.panel.height()
+                        }
+                        SplitterKind::Panel => self.geometry.panel.width(),
+                    };
+                    self.dragging_splitter = Some(SplitterDrag {
+                        kind,
+                        pointer_start: pointer.position,
+                        size_start: if splitter.collapsed { 0.0 } else { effective },
+                        previous_size: self.size_for_splitter(kind),
+                        was_collapsed: splitter.collapsed,
+                    });
+                    self.clear_splitter_hover();
+                    self.dirty = true;
+                }
+            }
+            Move | Up if self.dragging_splitter.is_some() => {
+                if pointer.kind == Move && !pointer.pressed {
+                    self.cancel_splitter();
+                } else if let Some(drag) = self.dragging_splitter {
+                    let released = pointer.kind == Up;
+                    let next = self.dragged_size(drag, pointer.position - drag.pointer_start);
+                    if pointer.position != drag.pointer_start
+                        || drag.was_collapsed
+                        || !self.splitter_region_visible(drag.kind)
+                        || self.size_for_splitter(drag.kind) != drag.previous_size
+                    {
+                        self.resize_from_pointer(drag, next, released, &mut output);
+                    }
+                    if drag.was_collapsed
+                        && drag.kind == SplitterKind::Primary
+                        && next >= self.style.primary_min_size
+                        && !released
+                    {
+                        // Once pulled fully open, reversing this gesture uses the normal
+                        // inward collapse point, just like a fresh drag of the open sash.
+                        self.dragging_splitter = Some(SplitterDrag {
+                            pointer_start: pointer.position,
+                            size_start: next,
+                            was_collapsed: false,
+                            ..drag
+                        });
+                    }
+                    if released {
+                        self.dragging_splitter = None;
+                        self.splitter_pointer = Some(pointer.position);
+                        self.refresh_splitter_hover();
+                        self.dirty = true;
+                    }
+                }
+            }
+            Enter | Move | Up => {
+                self.splitter_pointer = (!pointer.pressed).then_some(pointer.position);
+                self.refresh_splitter_hover();
+            }
+        }
+        if let Some(drag) = self.dragging_splitter {
+            output.cursor_icon = Some(
+                if drag.kind == SplitterKind::Panel
+                    && self.layout_state.panel_position == WorkbenchPanelPosition::Bottom
+                {
+                    CursorIcon::NsResize
                 } else {
-                    self.reopen_splitter(drag.kind, next)
-                };
-                if visibility_changed || size_changed {
-                    output.layout_requested = true;
-                    if visibility_changed {
-                        output.actions.push(
-                            UiAction::new(self.id, UiActionKind::ViewChanged).with_value(
-                                UiActionValue::Text(format!(
-                                    "{}:{}",
-                                    self.splitter_region_key(drag.kind),
-                                    !collapsing
-                                )),
-                            ),
-                        );
-                    }
-                    output
-                        .actions
-                        .push(UiAction::new(self.id, UiActionKind::Resized).with_value(
-                            UiActionValue::DockSize {
-                                region: self.ui_region_for_splitter(drag.kind),
-                                size: next.max(0.0),
-                            },
-                        ));
-                }
-            } else if next <= self.style.splitter_collapse_threshold.max(0.0)
-                && self.collapse_splitter(drag.kind)
-            {
-                self.dragging_splitter = None;
-                self.hovered_splitter = None;
-                output.layout_requested = true;
-                output.actions.push(
-                    UiAction::new(self.id, UiActionKind::ViewChanged).with_value(
-                        UiActionValue::Text(format!(
-                            "{}:false",
-                            self.splitter_region_key(drag.kind)
-                        )),
-                    ),
-                );
-                output
-                    .actions
-                    .push(UiAction::new(self.id, UiActionKind::Resized).with_value(
-                        UiActionValue::DockSize {
-                            region: self.ui_region_for_splitter(drag.kind),
-                            size: 0.0,
-                        },
-                    ));
-            } else if self.set_splitter_size(drag.kind, next) {
-                output.layout_requested = true;
-                output
-                    .actions
-                    .push(UiAction::new(self.id, UiActionKind::Resized).with_value(
-                        UiActionValue::DockSize {
-                            region: self.ui_region_for_splitter(drag.kind),
-                            size: next,
-                        },
-                    ));
-            }
-        }
-        if pointer.released
-            && let Some(drag) = self.dragging_splitter.take()
+                    CursorIcon::EwResize
+                },
+            );
+        } else if let Some(splitter) = self
+            .splitters
+            .iter()
+            .find(|splitter| Some(splitter.kind) == self.hovered_splitter)
         {
-            if drag.was_collapsed && self.splitter_region_visible(drag.kind) {
-                let size = self.size_for_splitter(drag.kind);
-                if size <= self.style.splitter_collapse_threshold.max(0.0) {
-                    if self.collapse_splitter(drag.kind) {
-                        output.layout_requested = true;
-                    }
-                } else if self.set_splitter_size(drag.kind, size) {
-                    output.layout_requested = true;
-                }
-            } else if drag.was_collapsed && self.set_splitter_size(drag.kind, drag.previous_size) {
-                output.layout_requested = true;
-            }
-            self.dirty = true;
-            self.layout_dirty = true;
-        }
-        if let Some(splitter) = self.splitters.iter().find(|splitter| {
-            Some(splitter.kind) == self.hovered_splitter
-                || self
-                    .dragging_splitter
-                    .is_some_and(|drag| drag.kind == splitter.kind)
-        }) {
             output.cursor_icon = Some(splitter.cursor);
         }
         output
+    }
+
+    fn resize_from_pointer(
+        &mut self,
+        drag: SplitterDrag,
+        next: f32,
+        released: bool,
+        output: &mut WidgetUpdate,
+    ) {
+        let kind = drag.kind;
+        let visible = self.splitter_region_visible(kind);
+        let threshold = self.style.splitter_collapse_threshold.max(0.0);
+        let collapsed = if kind == SplitterKind::Primary && !drag.was_collapsed {
+            // A narrow window may already have allocated less than the normal minimum.
+            next < self.style.primary_min_size.min(drag.size_start) || next <= 0.0
+        } else if drag.was_collapsed && !released {
+            next <= 0.0
+        } else {
+            next <= threshold
+        };
+        let visibility_changed = visible == collapsed;
+        if visibility_changed {
+            self.set_region_visible(
+                match kind {
+                    SplitterKind::Primary => WorkbenchRegion::PrimarySideBar,
+                    SplitterKind::Secondary => WorkbenchRegion::SecondarySideBar,
+                    SplitterKind::Panel => WorkbenchRegion::Panel,
+                },
+                !collapsed,
+            );
+        }
+        // Keep the pre-drag preference for the next independent reopen.
+        let size_changed =
+            self.set_splitter_size(kind, if collapsed { drag.previous_size } else { next });
+        if visibility_changed {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::ViewChanged).with_value(UiActionValue::Text(
+                    format!("{}:{}", self.splitter_region_key(kind), !collapsed),
+                )),
+            );
+        }
+        if visibility_changed || size_changed {
+            output.layout_requested = true;
+            output
+                .actions
+                .push(UiAction::new(self.id, UiActionKind::Resized).with_value(
+                    UiActionValue::DockSize {
+                        region: self.ui_region_for_splitter(kind),
+                        size: if collapsed {
+                            0.0
+                        } else {
+                            self.size_for_splitter(kind)
+                        },
+                    },
+                ));
+        }
     }
 
     pub(super) fn size_for_splitter(&self, kind: SplitterKind) -> f32 {
@@ -507,59 +545,6 @@ impl Workbench {
         self.dirty = true;
         self.layout_dirty = true;
         true
-    }
-
-    pub(super) fn collapse_splitter(&mut self, kind: SplitterKind) -> bool {
-        let (region, visible) = match kind {
-            SplitterKind::Primary => (
-                WorkbenchRegion::PrimarySideBar,
-                self.layout_state.primary_side_bar_visible,
-            ),
-            SplitterKind::Secondary => (
-                WorkbenchRegion::SecondarySideBar,
-                self.layout_state.secondary_side_bar_visible,
-            ),
-            SplitterKind::Panel => (WorkbenchRegion::Panel, self.layout_state.panel_visible),
-        };
-        if visible {
-            self.set_region_visible(region, false);
-        }
-        visible
-    }
-
-    pub(super) fn reopen_splitter(&mut self, kind: SplitterKind, size: f32) -> (bool, bool) {
-        debug_assert!(size > 0.0);
-        let visibility_changed = !self.splitter_region_visible(kind);
-        if visibility_changed {
-            match kind {
-                SplitterKind::Primary => {
-                    self.set_region_visible(WorkbenchRegion::PrimarySideBar, true)
-                }
-                SplitterKind::Secondary => {
-                    self.set_region_visible(WorkbenchRegion::SecondarySideBar, true)
-                }
-                SplitterKind::Panel => self.set_region_visible(WorkbenchRegion::Panel, true),
-            }
-        }
-        let (target, max) = match kind {
-            SplitterKind::Primary => (
-                &mut self.layout_state.primary_side_bar_size,
-                self.style.primary_max_size,
-            ),
-            SplitterKind::Secondary => (
-                &mut self.layout_state.secondary_side_bar_size,
-                self.style.secondary_max_size,
-            ),
-            SplitterKind::Panel => (&mut self.layout_state.panel_size, self.style.panel_max_size),
-        };
-        let next = size.clamp(1.0, max);
-        let size_changed = (*target - next).abs() > f32::EPSILON;
-        if size_changed {
-            *target = next;
-            self.dirty = true;
-            self.layout_dirty = true;
-        }
-        (visibility_changed, size_changed)
     }
 
     pub(super) fn splitter_region_visible(&self, kind: SplitterKind) -> bool {

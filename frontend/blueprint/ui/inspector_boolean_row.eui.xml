@@ -1,8 +1,4 @@
-<SizeBox height="32" padding="0">
-  <AnchorPanel>
-    <Label id="blueprint-row-label" class="bp-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 6px)"/>
-    <Frame class="bp-inspector-boolean-field" slot-x="stretch(0, 1, 92px, 12px)" slot-y="point(0, 0px)" slot-height="26px" padding="4 7">
-      <Checkbox id="blueprint-row-boolean" class="bp-inspector-boolean" text=""/>
-    </Frame>
-  </AnchorPanel>
-</SizeBox>
+<InspectorRow>
+  <Label id="blueprint-row-label" class="bp-inspector-label"/>
+  <Checkbox id="blueprint-row-boolean" class="bp-inspector-boolean" text=""/>
+</InspectorRow>

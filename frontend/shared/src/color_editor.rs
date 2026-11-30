@@ -1,6 +1,6 @@
 //! 各前端共用的 RGBA 本地候选值和保留式颜色控件同步。
 //! 目标与修订租约由领域前端管理，明确确认后才提交一次 Command。
-//! 数值沿用非预乘 RGBA 展示约定；伽马转换和 Alpha 预乘仍由既有 GPU 边界处理。
+//! CSS 与蓝图沿用各自的非预乘 RGBA 约定；线性 RGB 作者字段在调色器边界转换为 sRGB。
 use eui::{ColorPicker, DeclarativeUi, Label, TextInput, Theme, WidgetId};
 use math::Color32;
 
@@ -24,6 +24,27 @@ pub struct ColorEditController {
     pub modified: bool,
     pub error: Option<String>,
     format: ColorSourceFormat,
+}
+
+/// 将调色器的 sRGB 字节还原为线性材质通道。
+pub fn srgb_to_linear(v: u8) -> f64 {
+    let v = f64::from(v) / 255.;
+    if v <= 0.04045 {
+        v / 12.92
+    } else {
+        ((v + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// 将线性通道转换为调色器显示的 sRGB 字节。
+pub fn linear_to_srgb(v: f64) -> u8 {
+    let v = v.clamp(0., 1.);
+    ((if v <= 0.0031308 {
+        12.92 * v
+    } else {
+        1.055 * v.powf(1. / 2.4) - 0.055
+    }) * 255.)
+        .round() as u8
 }
 
 pub fn rgba8_to_normalized(rgba: [u8; 4]) -> [f32; 4] {

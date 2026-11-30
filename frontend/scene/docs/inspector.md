@@ -10,6 +10,7 @@ Project Command。整体入口与依赖见[Scene 前端](../README.md)。
 | [`scene_ui`](../src/scene_ui.rs) | `SceneUi`、`SceneUiFrame` | 协调授权快照、组件组、草稿和确认决策 |
 | [`inspector_components`](../src/inspector_components.rs) | `ComponentInspectors` | 按完整组件身份创建、复用、退休字段组 |
 | [`inspector_transform`](../src/inspector_transform.rs) | `TransformDraft`、`TransformEditState` | TRS 编辑、比例缩放、重置与提交反馈 |
+| [`inspector_transform_rows`](../src/inspector_transform_rows.rs) | `TransformRows` | 保留变换字段的控件身份，并按轴投影作者值与视口草稿 |
 | [`inspector_material`](../src/inspector_material.rs) | `MaterialEditState`、`MaterialBindingRows` | 每组件的材质槽、来源、覆盖和版本选择 |
 | [`inspector_parameters`](../src/inspector_parameters.rs) | `ParameterControls` | 灯光、Camera 参数及预览候选 |
 | [`inspector_parametric`](../src/inspector_parametric.rs) | `ParametricControls` | 参数化 Mesh/Curve 字段及持久控制点目标 |
@@ -19,14 +20,14 @@ Project Command。整体入口与依赖见[Scene 前端](../README.md)。
 
 ## 分组、身份与输入
 
-- 一个实际组件实例对应一个 `Collapse`，标题使用组件名；同类型多实例分别成组。
-  实体名称放在组件组之前；无组件不显示空组，无选择时只显示提示。
+- Scene 使用共享属性面板外壳。实体、变换、剖切以及每个实际组件各自成组。组件标题使用组件名，
+  同类型多实例分别成组。实体名称显示在面板顶部，无选择时显示提示。
 - 组件字段、提示、状态、菜单都位于本组。材质槽属于对应 renderer 或 PrefabInstance，
   不将不同组件材质混在一起，也不将 Prefab 内部投影伪装成可写 Scene 实体。
 - [`inspector_component.eui.xml`](../ui/inspector_component.eui.xml) 按项目、Scene、实体、组件完整身份复用组。
   普通作者修订和资源驻留更新不改变 Widget 身份；切实体、删除组件后旧输入不能重定向新目标。
-- 折叠只改变视图，不改 dirty、修订或 Undo；保留字段缓冲与租约。
-  Transform 保留固定挂载的专用编辑器；只读概况按作者/资源驻留版本缓存，不逐帧重新统计模型。
+- 折叠只改变视图。变换组收起时退役控件与订阅，展开时从当前作者值或视口草稿恢复显示。
+  展开时以精确值比较定位各轴，只把变更发给对应轴的数字控件。只读组件概况按作者及资源驻留版本缓存。
 - 数值使用有序开始、更新、确认、取消动作。Update 仅改 Draft，确认按冻结目标和作者基线发一次命令；
   同批先确认后取消不能撤销先前确认。等待回执时不静默换新基线；非法候选留在字段并给出诊断。
   草稿预览不写作品，取消、失焦或版本失效后旧拖动不能绑定新修订。
@@ -35,7 +36,7 @@ Project Command。整体入口与依赖见[Scene 前端](../README.md)。
 
 | 组件/功能 | 关键规则 |
 | --- | --- |
-| Transform | 三行紧凑 XYZ；旋转后缀为显示角度，小数展示不降低存储精度；比例缩放基于手势初始比例；分项/整体重置沿同一确认路径 |
+| 变换 | 位置、旋转、缩放分别使用一行紧凑 XYZ，旋转显示角度，小数展示保留存储精度。比例缩放基于手势初始比例，分项和整体重置沿同一确认路径 |
 | 灯光与 Camera | 完整参数组指向精确 ComponentId；sRGB/线性转换在 UI 边界完成，正文存线性 RGB；预览只临时覆盖本场景 |
 | 参数化 Mesh/Curve | 细分整数不自动舍入；只显示支持的法线/端盖；统计读取已生成正式几何，未生成和临时候选明确标“预计/待生成/预览” |
 | 曲线控制点 | 选择是视图状态，数值带冻结帧的持久点 ID；切点退役旧租约；手柄模式、NURBS 次数由领域纯求解器处理 |

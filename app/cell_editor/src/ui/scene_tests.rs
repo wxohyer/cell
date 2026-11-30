@@ -366,7 +366,7 @@ fn present_scene_input(app: &mut CellEditor, input: &mut UiInputCollector) -> Ve
 }
 
 fn focus_transform(app: &mut CellEditor, name: &str) -> WidgetId {
-    let id = app.declarative.output().id(name).unwrap();
+    let id = app.scene_ui.transform_control_id(name).unwrap();
     app.declarative.runtime_mut().scene_mut().request_focus(id);
     present_scene_input(app, &mut UiInputCollector::default());
     assert_eq!(app.declarative.runtime().scene().focused_widget(), Some(id));
@@ -389,7 +389,7 @@ fn transform_receipt(action: &UiAction, kind: UiActionKind) -> UiAction {
 fn position(app: &CellEditor, axis: usize, value: f64) -> UiAction {
     let name = ["scene-position-x", "scene-position-y", "scene-position-z"][axis];
     UiAction::new(
-        app.declarative.output().id(name).unwrap(),
+        app.scene_ui.transform_control_id(name).unwrap(),
         UiActionKind::ValueChanged,
     )
     .with_value(UiActionValue::Number(value))
@@ -1815,7 +1815,9 @@ fn coordinate_enabled(app: &CellEditor) -> bool {
         .runtime()
         .scene()
         .with_widget(
-            app.declarative.output().id("scene-position-x").unwrap(),
+            app.scene_ui
+                .transform_control_id("scene-position-x")
+                .unwrap(),
             |widget| {
                 widget
                     .as_any()
@@ -1987,7 +1989,7 @@ fn independent_scene_hierarchy_survives_switching_to_ui_document() {
 
 fn transform_value(app: &CellEditor, name: &str, value: f64) -> UiAction {
     UiAction::new(
-        app.declarative.output().id(name).unwrap(),
+        app.scene_ui.transform_control_id(name).unwrap(),
         UiActionKind::ValueChanged,
     )
     .with_value(UiActionValue::Number(value))
@@ -2029,9 +2031,8 @@ fn full_trs_inspector_preserves_unedited_quaternion_and_each_confirmed_history_s
         .with_widget(
             fixture
                 .app
-                .declarative
-                .output()
-                .id("scene-rotation-y")
+                .scene_ui
+                .transform_control_id("scene-rotation-y")
                 .unwrap(),
             |w| {
                 w.as_any()
@@ -2874,18 +2875,10 @@ fn assert_visible_gizmo_hint(app: &CellEditor, required: &str) {
         app.declarative.view_model().get("scene.transform-hint"),
         Some(&UiValue::Text(expected.clone()))
     );
-    let id = app.declarative.output().id("scene-transform-hint").unwrap();
-    app.declarative
-        .runtime()
-        .scene()
-        .with_widget(id, |widget| {
-            assert_eq!(
-                widget.as_any().downcast_ref::<eui::Label>().unwrap().text(),
-                expected
-            );
-            assert!(widget.bounds().width() > 0. && widget.bounds().height() > 0.);
-        })
-        .unwrap();
+    assert_eq!(
+        app.declarative.view_model().get("scene.status"),
+        Some(&UiValue::Text(expected))
+    );
 }
 
 fn verify_transform_tool_release(

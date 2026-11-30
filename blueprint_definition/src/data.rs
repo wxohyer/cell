@@ -90,7 +90,8 @@ impl NodeData {
             NodeProperty::Float(value) => value.is_finite(),
             NodeProperty::Duration(value) => std::time::Duration::try_from_secs_f64(*value).is_ok(),
             NodeProperty::PrintString(value) => {
-                std::time::Duration::try_from_secs_f64(value.duration).is_ok()
+                value.color.has_valid_rgba()
+                    && std::time::Duration::try_from_secs_f64(value.duration).is_ok()
             }
             NodeProperty::Color(values) => values.iter().all(|value| value.is_finite()),
             NodeProperty::Vector(values) => values.iter().all(|value| value.is_finite()),

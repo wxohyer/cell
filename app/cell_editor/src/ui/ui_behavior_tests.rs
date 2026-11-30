@@ -1246,7 +1246,8 @@ fn test_window_mask_blocks_author_pointer_and_accessibility_edits_until_stop() {
         });
     frame(&mut app);
     assert!(
-        !app.ui_inspector_rows
+        !app.inspector_host
+            .ui
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
     assert_eq!(author(&app, ui), before);
@@ -1274,7 +1275,8 @@ fn test_window_mask_blocks_author_pointer_and_accessibility_edits_until_stop() {
         Some(field)
     );
     assert!(
-        app.ui_inspector_rows
+        app.inspector_host
+            .ui
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
     assert_eq!(author(&app, ui), before);
@@ -1489,7 +1491,8 @@ fn has_exclusive_body(app: &CellEditor) -> bool {
 }
 fn author_name_field(app: &mut CellEditor) -> WidgetId {
     let fields = app
-        .ui_inspector_rows
+        .inspector_host
+        .ui
         .outputs_mut()
         .into_iter()
         .filter_map(|row| Some((row.id("ui-row-label")?, row.id("ui-row-text")?)))

@@ -4,6 +4,7 @@ use cell_project::ProjectRevision;
 use db::{AssetId, ProjectId};
 
 pub type SceneInspectorVersion = (ProjectId, AssetId, ProjectRevision, u64);
+pub(super) type TransformOwner = (ProjectId, AssetId, SceneEntityId);
 
 #[derive(Clone, Copy)]
 /// 冻结作者版本与实体的完整 TRS 候选，保留原值及显示角度以支持取消和比例编辑。
@@ -17,7 +18,7 @@ pub struct TransformDraft {
 }
 
 impl TransformDraft {
-    pub fn owner(self) -> (ProjectId, AssetId, SceneEntityId) {
+    pub fn owner(self) -> TransformOwner {
         (self.version.0, self.version.1, self.entity)
     }
 
@@ -45,6 +46,44 @@ impl TransformDraft {
             3..=5 => self.rotation_degrees[index - 3],
             _ => self.transform.scale[index - 6],
         }
+    }
+
+    pub(super) fn with_viewport_candidate(self, transform: SceneTransform) -> Self {
+        let rotation_degrees = if transform.rotation == self.transform.rotation {
+            self.rotation_degrees
+        } else {
+            math::core::quaternion_to_euler_xyz_f64(transform.rotation)
+                .unwrap_or([0.; 3])
+                .map(f64::to_degrees)
+        };
+        Self {
+            transform,
+            rotation_degrees,
+            ..self
+        }
+    }
+
+    /// Exact source comparison selects the axes that require a row projection.
+    pub(super) fn axes_different(self, other: Self) -> [bool; 9] {
+        let delta = |left: [f64; 3], right: [f64; 3]| {
+            [
+                left[0] != right[0],
+                left[1] != right[1],
+                left[2] != right[2],
+            ]
+        };
+        let [x, y, z] = delta(self.transform.translation, other.transform.translation);
+        let [rx, ry, rz] = delta(self.rotation_degrees, other.rotation_degrees);
+        let [sx, sy, sz] = delta(self.transform.scale, other.transform.scale);
+        [x, y, z, rx, ry, rz, sx, sy, sz]
+    }
+
+    pub(super) fn original_axes_different(self) -> [bool; 9] {
+        self.axes_different(Self {
+            transform: self.original,
+            rotation_degrees: self.original_rotation_degrees,
+            ..self
+        })
     }
 
     pub fn set_value(&mut self, index: usize, value: f64) {
@@ -149,6 +188,10 @@ impl TransformEditState {
         self.frame = self.presented;
     }
 
+    pub(super) fn editing_axis(&self) -> Option<usize> {
+        self.editing_axis
+    }
+
     fn editable_frame(&self) -> Option<TransformDraft> {
         if self.submitted.is_some() || self.confirmed.is_some() {
             return None;
@@ -214,7 +257,7 @@ impl TransformEditState {
         }
     }
 
-    fn cancel_edit(&mut self) {
+    pub(super) fn cancel_edit(&mut self) {
         self.editing_axis = None;
         self.draft = None;
     }
@@ -234,6 +277,7 @@ impl TransformEditState {
         self.cancel_edit();
         let mut confirmed = TransformDraft::new(draft.version, draft.entity, draft.transform);
         confirmed.original = draft.original;
+        confirmed.original_rotation_degrees = draft.original_rotation_degrees;
         self.confirmed = Some(confirmed);
         true
     }

@@ -31,7 +31,14 @@ pub use scene_view::{
 };
 
 /// 挂载到共用 Workbench 的声明式 Scene 属性面板。
-pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
+pub const INSPECTOR_TEMPLATE: &str = eui_components::inspector_panel_xml!(
+    "scene",
+    "场景属性",
+    "scene",
+    "ce-scene",
+    "请选择场景对象",
+    include_str!("../ui/inspector.eui.xml"),
+);
 pub const INSPECTOR_STYLES: &str = include_str!("../ui/inspector.eui.css");
 pub const HIERARCHY_TEMPLATE: &str = include_str!("../ui/hierarchy.eui.xml");
 

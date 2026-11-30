@@ -68,7 +68,7 @@ M1 的 Query 必须有完整 Host epoch。若读取来源无法按 epoch 表达�
 - [blueprint_surface.rs](../../frontend/blueprint/src/blueprint_surface.rs)、[blueprint_paint.rs](../../frontend/blueprint/src/blueprint_paint.rs)、
   [runtime_projection_tests.rs](../../frontend/blueprint/src/runtime_projection_tests.rs)：签名投影、执行/数据 Pin、多输出和诊断。
 - [hierarchy.rs](../../frontend/blueprint/src/hierarchy.rs)、[inspector_metadata.rs](../../frontend/blueprint/src/inspector_metadata.rs)、
-  [inspector_rows.rs](../../frontend/blueprint/src/inspector_rows.rs)、[blueprint_field_feedback.rs](../../frontend/blueprint/src/blueprint_field_feedback.rs)：
+  [inspector.rs](../../frontend/blueprint/src/inspector.rs)、[blueprint_field_feedback.rs](../../frontend/blueprint/src/blueprint_field_feedback.rs)：
   库显示来源、参数/属性控件、字段反馈；颜色等专用模板分支只保留原意义。
 - [runtime_projection_tests.rs](../../frontend/blueprint/src/runtime_projection_tests.rs) 当前显式断言 53；
   [reuse_authoring.rs](../../editor/blueprint/tests/reuse_authoring.rs) 遍历 ALL；

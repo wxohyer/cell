@@ -18,6 +18,42 @@ pub enum ViewSplitAxis {
     Vertical,
 }
 
+impl ViewSplitAxis {
+    fn coord(self, point: Vec2) -> f32 {
+        match self {
+            Self::Horizontal => point.x,
+            Self::Vertical => point.y,
+        }
+    }
+
+    fn dragged_geometry(
+        self,
+        outer: Rect,
+        sash: Rect,
+        pointer: Vec2,
+        grab: SplitterGrab,
+        min: f32,
+    ) -> (f32, f32) {
+        let available = self.coord(outer.size() - sash.size()).max(0.0);
+        let delta = self.coord(pointer) - grab.pointer_start;
+        let ratio = if delta == 0.0 || available == 0.0 {
+            grab.ratio_start
+        } else {
+            let min_ratio = (min / available).clamp(0.05, 0.45);
+            (grab.ratio_start + delta / available).clamp(min_ratio, 1.0 - min_ratio)
+        };
+        (ratio, self.coord(outer.min) + ratio * available)
+    }
+
+    fn hit_after_resize(self, hit: Rect, pointer: Vec2, displacement: f32) -> bool {
+        let offset = match self {
+            Self::Horizontal => Vec2::new(displacement, 0.0),
+            Self::Vertical => Vec2::new(0.0, displacement),
+        };
+        rect_contains(hit, pointer - offset)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub enum ViewDropDirection {
     Center,
@@ -210,7 +246,7 @@ pub struct WorkbenchSplitView {
     splitter: Rect,
     splitter_hit: Rect,
     splitter_hovered: bool,
-    splitter_dragging: bool,
+    splitter_grab: Option<SplitterGrab>,
     style: WorkbenchSplitViewStyle,
     theme_managed: bool,
     dirty: bool,
@@ -230,7 +266,7 @@ impl WorkbenchSplitView {
             splitter: zero_rect(),
             splitter_hit: zero_rect(),
             splitter_hovered: false,
-            splitter_dragging: false,
+            splitter_grab: None,
             style: WorkbenchSplitViewStyle::default(),
             theme_managed: true,
             dirty: true,
@@ -242,7 +278,7 @@ impl WorkbenchSplitView {
         if self.split_visible != visible {
             self.split_visible = visible;
             if !visible {
-                self.splitter_dragging = false;
+                self.splitter_grab = None;
                 self.splitter_hovered = false;
             }
             self.layout_dirty = true;
@@ -360,7 +396,7 @@ impl Widget for WorkbenchSplitView {
             renderer.render_widget(self.secondary.as_ref());
             renderer.draw_rect(
                 self.splitter,
-                Some(if self.splitter_dragging {
+                Some(if self.splitter_grab.is_some() {
                     self.style.splitter_active
                 } else if self.splitter_hovered {
                     self.style.splitter_hover
@@ -389,7 +425,7 @@ impl Widget for WorkbenchSplitView {
             pointer.kind,
             PointerEventKind::Leave | PointerEventKind::Cancel
         ) && rect_contains(self.splitter_hit, pointer.position);
-        if ctx.phase() == UiEventPhase::Bubble && !self.splitter_dragging {
+        if ctx.phase() == UiEventPhase::Bubble && self.splitter_grab.is_none() {
             if self.splitter_hovered != hit {
                 self.splitter_hovered = hit;
                 self.dirty = true;
@@ -402,37 +438,43 @@ impl Widget for WorkbenchSplitView {
         }
         // A host may hide and show the split between input transactions. Retire
         // capture from the cancelled sash instead of consuming a new gesture.
-        if pointer.kind == PointerEventKind::Move && !self.splitter_dragging {
+        if pointer.kind == PointerEventKind::Move && self.splitter_grab.is_none() {
             ctx.release_pointer();
         }
         self.splitter_hovered = hit;
-        match pointer.kind {
-            PointerEventKind::Down if hit => {
-                self.splitter_dragging = true;
-                ctx.capture_pointer();
-            }
-            PointerEventKind::Move if self.splitter_dragging => {
-                let available = match self.axis {
-                    ViewSplitAxis::Horizontal => self.bounds.width(),
-                    ViewSplitAxis::Vertical => self.bounds.height(),
-                }
-                .max(1.0);
-                let offset = match self.axis {
-                    ViewSplitAxis::Horizontal => pointer.position.x - self.bounds.min.x,
-                    ViewSplitAxis::Vertical => pointer.position.y - self.bounds.min.y,
-                };
-                let min_ratio = (self.style.min_pane_size / available).clamp(0.05, 0.45);
-                self.ratio = (offset / available).clamp(min_ratio, 1.0 - min_ratio);
+        if let Some(grab) = self.splitter_grab
+            && matches!(pointer.kind, PointerEventKind::Move | PointerEventKind::Up)
+        {
+            let (ratio, edge) = self.axis.dragged_geometry(
+                self.bounds,
+                self.splitter,
+                pointer.position,
+                grab,
+                self.style.min_pane_size,
+            );
+            self.splitter_hovered = self.axis.hit_after_resize(
+                self.splitter_hit,
+                pointer.position,
+                edge - self.axis.coord(self.splitter.min),
+            );
+            if (self.ratio - ratio).abs() > f32::EPSILON {
+                self.ratio = ratio;
                 self.layout_dirty = true;
                 self.dirty = true;
                 ctx.request_layout();
-                ctx.emit_action_value(
-                    UiActionKind::Resized,
-                    UiActionValue::Number(self.ratio as f64),
-                );
+                ctx.emit_action_value(UiActionKind::Resized, UiActionValue::Number(ratio as f64));
+            }
+        }
+        match pointer.kind {
+            PointerEventKind::Down if hit => {
+                self.splitter_grab = Some(SplitterGrab {
+                    pointer_start: self.axis.coord(pointer.position),
+                    ratio_start: self.ratio,
+                });
+                ctx.capture_pointer();
             }
             PointerEventKind::Up | PointerEventKind::Cancel => {
-                self.splitter_dragging = false;
+                self.splitter_grab = None;
                 ctx.release_pointer();
                 ctx.request_paint();
             }
@@ -443,14 +485,17 @@ impl Widget for WorkbenchSplitView {
                 ctx.request_paint();
             }
         }
-        ctx.set_cursor_icon(match self.axis {
-            ViewSplitAxis::Horizontal => CursorIcon::EwResize,
-            ViewSplitAxis::Vertical => CursorIcon::NsResize,
-        });
+        if self.splitter_hovered || self.splitter_grab.is_some() {
+            ctx.set_cursor_icon(match self.axis {
+                ViewSplitAxis::Horizontal => CursorIcon::EwResize,
+                ViewSplitAxis::Vertical => CursorIcon::NsResize,
+            });
+        }
     }
 
     fn captures_pointer_before_children(&self, position: Vec2) -> bool {
-        self.split_visible && (self.splitter_dragging || rect_contains(self.splitter_hit, position))
+        self.split_visible
+            && (self.splitter_grab.is_some() || rect_contains(self.splitter_hit, position))
     }
 
     fn is_dirty(&self) -> bool {
@@ -659,6 +704,7 @@ impl ViewLayoutNode {
 
 #[derive(Clone, Copy)]
 struct ViewSplitter {
+    ratio: f32,
     split_id: u64,
     axis: ViewSplitAxis,
     outer: Rect,
@@ -667,9 +713,16 @@ struct ViewSplitter {
 }
 
 #[derive(Clone, Copy)]
+struct SplitterGrab {
+    pointer_start: f32,
+    ratio_start: f32,
+}
+
+#[derive(Clone, Copy)]
 struct SplitDrag {
     split_id: u64,
     axis: ViewSplitAxis,
+    grab: SplitterGrab,
 }
 
 #[derive(Clone)]
@@ -1355,55 +1408,78 @@ impl WorkbenchViewGrid {
         self.layout_dirty = true;
     }
 
-    fn update_splitter_drag(&mut self, position: Vec2, pressed: bool, released: bool) -> bool {
+    fn update_splitter_drag(
+        &mut self,
+        position: Vec2,
+        kind: PointerEventKind,
+    ) -> Option<(UiDockRegion, f32)> {
         let hovered = self
             .splitters
             .iter()
-            .find(|splitter| rect_contains(splitter.hit, position))
+            .find(|splitter| {
+                !matches!(kind, PointerEventKind::Leave | PointerEventKind::Cancel)
+                    && rect_contains(splitter.hit, position)
+            })
             .copied();
         let hovered_id = hovered.map(|splitter| splitter.split_id);
         if self.hovered_splitter != hovered_id {
             self.hovered_splitter = hovered_id;
             self.dirty = true;
         }
-        if pressed && self.split_drag.is_none() {
-            self.split_drag = hovered.map(|splitter| SplitDrag {
-                split_id: splitter.split_id,
-                axis: splitter.axis,
-            });
-        }
-        let mut changed = false;
-        if let Some(drag) = self.split_drag
-            && pressed
-            && let Some(splitter) = self
-                .splitters
-                .iter()
-                .find(|splitter| splitter.split_id == drag.split_id)
-                .copied()
-        {
-            let available = match drag.axis {
-                ViewSplitAxis::Horizontal => splitter.outer.width(),
-                ViewSplitAxis::Vertical => splitter.outer.height(),
+        let drag = match kind {
+            PointerEventKind::Down => {
+                self.split_drag = hovered.map(|splitter| SplitDrag {
+                    split_id: splitter.split_id,
+                    axis: splitter.axis,
+                    grab: SplitterGrab {
+                        pointer_start: splitter.axis.coord(position),
+                        ratio_start: splitter.ratio,
+                    },
+                });
+                self.dirty = true;
+                return None;
             }
-            .max(1.0);
-            let offset = match drag.axis {
-                ViewSplitAxis::Horizontal => position.x - splitter.outer.min.x,
-                ViewSplitAxis::Vertical => position.y - splitter.outer.min.y,
-            };
-            let min_ratio = (self.style.min_group_size / available).clamp(0.05, 0.45);
-            let ratio = (offset / available).clamp(min_ratio, 1.0 - min_ratio);
-            if let Some(root) = &mut self.root {
-                changed = set_split_ratio(root, drag.split_id, ratio);
+            PointerEventKind::Move => self.split_drag?,
+            PointerEventKind::Up => {
+                self.dirty = true;
+                self.split_drag.take()?
             }
+            PointerEventKind::Cancel => {
+                self.split_drag = None;
+                self.dirty = true;
+                return None;
+            }
+            PointerEventKind::Enter | PointerEventKind::Leave => return None,
+        };
+        let splitter = self
+            .splitters
+            .iter()
+            .find(|splitter| splitter.split_id == drag.split_id)?;
+        let (ratio, size) = drag.axis.dragged_geometry(
+            splitter.outer,
+            splitter.visual,
+            position,
+            drag.grab,
+            self.style.min_group_size,
+        );
+        if drag.axis.hit_after_resize(
+            splitter.hit,
+            position,
+            size - drag.axis.coord(splitter.visual.min),
+        ) {
+            self.hovered_splitter = Some(drag.split_id);
+        } else if self.hovered_splitter == Some(drag.split_id) {
+            self.hovered_splitter = None;
         }
-        if changed {
-            self.invalidate_layout();
+        if !set_split_ratio(self.root.as_mut()?, drag.split_id, ratio) {
+            return None;
         }
-        if released {
-            self.split_drag = None;
-            self.dirty = true;
-        }
-        changed
+        let region = match drag.axis {
+            ViewSplitAxis::Horizontal => UiDockRegion::Left,
+            ViewSplitAxis::Vertical => UiDockRegion::Top,
+        };
+        self.invalidate_layout();
+        Some((region, size))
     }
 
     fn update_view_drag(
@@ -2020,34 +2096,13 @@ impl Widget for WorkbenchViewGrid {
                 PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
                 PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
             }
-            let changed = self.update_splitter_drag(
-                pointer.position,
-                pointer.pressed || pointer.kind == PointerEventKind::Down,
-                matches!(
-                    pointer.kind,
-                    PointerEventKind::Up | PointerEventKind::Cancel
-                ),
-            );
-            if changed {
+            if let Some((region, size)) = self.update_splitter_drag(pointer.position, pointer.kind)
+            {
                 ctx.request_layout();
-                if let Some(splitter) = self.splitters.iter().find(|splitter| {
-                    self.split_drag
-                        .is_some_and(|drag| drag.split_id == splitter.split_id)
-                }) {
-                    ctx.emit_action_value(
-                        UiActionKind::Resized,
-                        UiActionValue::DockSize {
-                            region: match splitter.axis {
-                                ViewSplitAxis::Horizontal => UiDockRegion::Left,
-                                ViewSplitAxis::Vertical => UiDockRegion::Top,
-                            },
-                            size: match splitter.axis {
-                                ViewSplitAxis::Horizontal => splitter.visual.min.x,
-                                ViewSplitAxis::Vertical => splitter.visual.min.y,
-                            },
-                        },
-                    );
-                }
+                ctx.emit_action_value(
+                    UiActionKind::Resized,
+                    UiActionValue::DockSize { region, size },
+                );
             } else {
                 ctx.request_paint();
             }
@@ -2055,7 +2110,7 @@ impl Widget for WorkbenchViewGrid {
                 match self.split_drag.map(|drag| drag.axis).or_else(|| {
                     self.splitters
                         .iter()
-                        .find(|splitter| rect_contains(splitter.hit, pointer.position))
+                        .find(|splitter| Some(splitter.split_id) == self.hovered_splitter)
                         .map(|splitter| splitter.axis)
                 }) {
                     Some(ViewSplitAxis::Horizontal) => CursorIcon::EwResize,
@@ -2215,6 +2270,7 @@ fn compute_layout(
                     let second_bounds =
                         Rect::from_min_max(Vec2::new(visual.max.x, bounds.min.y), bounds.max);
                     splitters.push(ViewSplitter {
+                        ratio: *ratio,
                         split_id: *id,
                         axis: *axis,
                         outer: bounds,
@@ -2236,6 +2292,7 @@ fn compute_layout(
                     let second_bounds =
                         Rect::from_min_max(Vec2::new(bounds.min.x, visual.max.y), bounds.max);
                     splitters.push(ViewSplitter {
+                        ratio: *ratio,
                         split_id: *id,
                         axis: *axis,
                         outer: bounds,
@@ -2522,7 +2579,7 @@ mod tests {
                     .as_any()
                     .downcast_ref::<WorkbenchSplitView>()
                     .unwrap();
-                assert!(!split.splitter_dragging);
+                assert!(split.splitter_grab.is_none());
                 (split.splitter.min + split.splitter.max) * 0.5
             })
             .unwrap();
@@ -2540,6 +2597,76 @@ mod tests {
                 .iter()
                 .any(|action| action.kind == UiActionKind::Resized)
         );
+    }
+
+    #[test]
+    fn group_and_pane_splitters_apply_release_position_without_a_move() {
+        let size = Vec2::new(900., 600.);
+        let mut split = WorkbenchSplitView::new(
+            Box::new(Label::new("first")),
+            Box::new(Label::new("second")),
+            ViewSplitAxis::Horizontal,
+        );
+        split.set_split_visible(true);
+        let mut group = UiScene::new(two_group_grid());
+        let mut pane = UiScene::new(split);
+        group.update(size, UiInput::default());
+        pane.update(size, UiInput::default());
+        let group_center = |scene: &UiScene| {
+            let grid = scene
+                .root()
+                .as_any()
+                .downcast_ref::<WorkbenchViewGrid>()
+                .unwrap();
+            (grid.splitters[0].visual.min + grid.splitters[0].visual.max) * 0.5
+        };
+        let pane_center = |scene: &UiScene| {
+            let split = scene
+                .root()
+                .as_any()
+                .downcast_ref::<WorkbenchSplitView>()
+                .unwrap();
+            (split.splitter.min + split.splitter.max) * 0.5
+        };
+        let pointer = |position, down, pressed, released| UiInput {
+            pointer: Some(PointerState {
+                position,
+                pressed,
+                released,
+            }),
+            pointer_pressed: down,
+            ..Default::default()
+        };
+        for (scene, center) in [
+            (&mut group, group_center as fn(&UiScene) -> Vec2),
+            (&mut pane, pane_center),
+        ] {
+            let start = center(scene);
+            // A held move without a Down on the separator belongs to another gesture.
+            scene.update(size, pointer(start, false, true, false));
+            scene.update(size, pointer(start + Vec2::new(2., 0.), false, true, false));
+            assert_eq!(center(scene), start);
+            let target = start + Vec2::new(80., 0.);
+            scene.update(size, pointer(target, false, false, true));
+            assert_eq!(center(scene), start);
+            scene.update(size, pointer(start, true, true, false));
+            let ended = scene.update(size, pointer(target, false, false, true));
+            assert_eq!(
+                ended
+                    .actions
+                    .iter()
+                    .filter(|action| action.kind == UiActionKind::Resized)
+                    .count(),
+                1
+            );
+            assert!((center(scene).x - target.x).abs() < 0.01);
+            assert_eq!(ended.cursor_icon, Some(CursorIcon::EwResize));
+            scene.update(size, pointer(target, true, true, false));
+            let past_limit = Vec2::new(size.x - 1., target.y);
+            let clamped = scene.update(size, pointer(past_limit, false, false, true));
+            assert!(center(scene).x < past_limit.x - 10.);
+            assert_eq!(clamped.cursor_icon, Some(CursorIcon::Default));
+        }
     }
 
     #[test]

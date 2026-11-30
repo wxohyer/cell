@@ -1,110 +1,84 @@
-//! 仅负责属性行的展示分组；折叠时保留字段控件及其身份。
-use editor_ui_shared::{
-    TemplateInstance,
-    field_rows::{FieldRowKey, KeyedFieldRows},
-};
+//! Stable mount points for the UI editor's Inspector sections.
+use editor_ui_shared::TemplateInstance;
 use eui::{BuildOutput, DeclarativeError, UiScene, WidgetId};
+use eui_components::inspector::InspectorPanel;
 
-use super::Target;
+use super::{Key, is_coordinate, templates};
 
-/// 按基础、外观、事件、Slot 和边距分组管理稳定字段行；折叠不销毁字段。
+const CONTAINERS: [&str; 7] = [
+    "ui-inspector-basic-rows",
+    "ui-inspector-slot-rows",
+    "ui-inspector-padding-rows",
+    "ui-inspector-margin-summary",
+    "ui-inspector-attribute-rows",
+    "ui-inspector-event-rows",
+    "ui-inspector-coordinate-rows",
+];
+
+fn group(field: &str) -> usize {
+    match field {
+        "slot.item.margin" => 3,
+        _ if is_coordinate(field) => 6,
+        _ if field.starts_with("behavior.event:") => 5,
+        _ if field.starts_with("attribute.") => 4,
+        _ if field.starts_with("slot.item.margin.") => 2,
+        _ if field.starts_with("slot.") || field.starts_with("anchor.") => 1,
+        _ => 0,
+    }
+}
+
 pub(super) struct InspectorRowGroups {
-    basic: KeyedFieldRows<Target>,
-    attributes: KeyedFieldRows<Target>,
-    events: KeyedFieldRows<Target>,
-    slot: KeyedFieldRows<Target>,
-    padding: KeyedFieldRows<Target>,
-    summary: KeyedFieldRows<Target>,
+    panels: [InspectorPanel<Key, TemplateInstance>; CONTAINERS.len()],
 }
 
 impl InspectorRowGroups {
     pub fn new(
-        basic: WidgetId,
-        slot: WidgetId,
-        padding: WidgetId,
-        summary: WidgetId,
-        attributes: WidgetId,
-        events: WidgetId,
-    ) -> Self {
-        Self {
-            basic: KeyedFieldRows::new_stretched(basic),
-            attributes: KeyedFieldRows::new_stretched(attributes),
-            events: KeyedFieldRows::new_stretched(events),
-            slot: KeyedFieldRows::new_stretched(slot),
-            padding: KeyedFieldRows::new_stretched(padding),
-            summary: KeyedFieldRows::new_stretched(summary),
-        }
+        id: impl Fn(&str) -> Result<WidgetId, DeclarativeError>,
+    ) -> Result<Self, DeclarativeError> {
+        Ok(Self {
+            panels: CONTAINERS
+                .map(|name| id(name).map(InspectorPanel::new))
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()?
+                .try_into()
+                .ok()
+                .expect("one panel per declared mount point"),
+        })
     }
 
-    pub fn row(&mut self, key: &FieldRowKey<Target>) -> Option<&mut TemplateInstance> {
-        if key.field.starts_with("behavior.event:") {
-            self.events.row(key)
-        } else if key.field.starts_with("attribute.") {
-            self.attributes.row(key)
-        } else if key.field == "slot.item.margin" {
-            self.summary.row(key)
-        } else if key.field.starts_with("slot.item.margin.") {
-            self.padding.row(key)
-        } else if key.field.starts_with("slot.") || key.field.starts_with("anchor.") {
-            self.slot.row(key)
-        } else {
-            self.basic.row(key)
-        }
+    pub fn row(&mut self, key: &Key) -> Option<&mut TemplateInstance> {
+        self.panels[group(&key.field)].row(key)
     }
 
-    pub fn owner_for_widget(&self, id: WidgetId) -> Option<&FieldRowKey<Target>> {
-        self.basic
-            .owner_for_widget(id)
-            .or_else(|| self.attributes.owner_for_widget(id))
-            .or_else(|| self.events.owner_for_widget(id))
-            .or_else(|| self.slot.owner_for_widget(id))
-            .or_else(|| self.padding.owner_for_widget(id))
-            .or_else(|| self.summary.owner_for_widget(id))
+    pub fn owner_for_widget(&self, id: WidgetId) -> Option<&Key> {
+        self.panels
+            .iter()
+            .find_map(|panel| panel.owner_for_widget(id))
     }
 
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
-        let mut outputs = self.basic.outputs_mut();
-        outputs.extend(self.attributes.outputs_mut());
-        outputs.extend(self.events.outputs_mut());
-        outputs.extend(self.slot.outputs_mut());
-        outputs.extend(self.padding.outputs_mut());
-        outputs.extend(self.summary.outputs_mut());
-        outputs
+        self.panels
+            .iter_mut()
+            .flat_map(InspectorPanel::rows_mut)
+            .map(TemplateInstance::output_mut)
+            .collect()
     }
 
     pub fn reconcile(
         &mut self,
         scene: &mut UiScene,
-        desired: &[FieldRowKey<Target>],
-        mut build: impl FnMut(&FieldRowKey<Target>) -> Result<TemplateInstance, DeclarativeError>,
-    ) -> Result<(), DeclarativeError> {
-        let mut basic = Vec::new();
-        let mut attributes = Vec::new();
-        let mut events = Vec::new();
-        let mut slot = Vec::new();
-        let mut padding = Vec::new();
-        let mut summary = Vec::new();
+        desired: &[Key],
+        theme: &eui::Theme,
+    ) -> Result<usize, DeclarativeError> {
+        let mut groups: [Vec<Key>; CONTAINERS.len()] = Default::default();
         for key in desired {
-            if key.field.starts_with("behavior.event:") {
-                events.push(key.clone());
-            } else if key.field.starts_with("attribute.") {
-                attributes.push(key.clone());
-            } else if key.field == "slot.item.margin" {
-                summary.push(key.clone());
-            } else if key.field.starts_with("slot.item.margin.") {
-                padding.push(key.clone());
-            } else if key.field.starts_with("slot.") || key.field.starts_with("anchor.") {
-                slot.push(key.clone());
-            } else {
-                basic.push(key.clone());
-            }
+            groups[group(&key.field)].push(key.clone());
         }
-        self.basic.reconcile(scene, &basic, &mut build)?;
-        self.attributes.reconcile(scene, &attributes, &mut build)?;
-        self.events.reconcile(scene, &events, &mut build)?;
-        self.slot.reconcile(scene, &slot, &mut build)?;
-        self.padding.reconcile(scene, &padding, &mut build)?;
-        self.summary.reconcile(scene, &summary, &mut build)?;
-        Ok(())
+        let mut layouts = 0;
+        for (panel, keys) in self.panels.iter_mut().zip(groups) {
+            layouts +=
+                usize::from(panel.reconcile(scene, &keys, |key| templates::build(key, theme))?);
+        }
+        Ok(layouts)
     }
 }

@@ -3,9 +3,10 @@ mod dragging;
 mod layout;
 use eui::{
     CursorIcon, EventContext, EventState, IconRequestCollector, OverlayDescriptor,
-    OverlayDismissPolicy, OverlayKind, OverlayPointerPolicy, PointerButton, PointerEventKind,
-    Renderer, StrokeStyle, Theme, UiAction, UiActionKind, UiActionValue, UiDockRegion, UiEvent,
-    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetUpdate,
+    OverlayDismissPolicy, OverlayKind, OverlayPointerPolicy, PointerButton, PointerEvent,
+    PointerEventKind, Renderer, StrokeStyle, Theme, UiAction, UiActionKind, UiActionValue,
+    UiDockRegion, UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInvalidation,
+    WidgetRef, WidgetUpdate,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use serde::{Deserialize, Serialize};
@@ -504,6 +505,7 @@ pub struct Workbench {
     geometry: WorkbenchGeometry,
     splitters: Vec<WorkbenchSplitter>,
     hovered_splitter: Option<SplitterKind>,
+    splitter_pointer: Option<Vec2>,
     dragging_splitter: Option<SplitterDrag>,
     side_bar_drag_candidate: Option<SideBarPageDragCandidate>,
     side_bar_drag: Option<SideBarPageDrag>,
@@ -601,6 +603,7 @@ impl Workbench {
             geometry: WorkbenchGeometry::default(),
             splitters: Vec::new(),
             hovered_splitter: None,
+            splitter_pointer: None,
             dragging_splitter: None,
             side_bar_drag_candidate: None,
             side_bar_drag: None,
@@ -798,8 +801,7 @@ impl Workbench {
     pub fn set_editor_maximized(&mut self, maximized: bool) {
         if self.editor_maximized != maximized {
             self.editor_maximized = maximized;
-            self.dragging_splitter = None;
-            self.hovered_splitter = None;
+            self.cancel_splitter();
             self.dirty = true;
             self.layout_dirty = true;
         }
@@ -933,6 +935,7 @@ impl Workbench {
     }
 
     pub fn restore(&mut self, state: &WorkbenchLayoutState) {
+        self.cancel_splitter();
         self.layout_state = state.clone();
         self.normalize_layout_state();
         self.sync_hosts_from_layout();
@@ -947,6 +950,7 @@ impl Workbench {
 
     pub fn set_primary_side(&mut self, side: WorkbenchSide) {
         if self.layout_state.primary_side != side {
+            self.cancel_splitter();
             self.layout_state.primary_side = side;
             self.dirty = true;
             self.layout_dirty = true;
@@ -955,6 +959,7 @@ impl Workbench {
 
     pub fn set_panel_position(&mut self, position: WorkbenchPanelPosition) {
         if self.layout_state.panel_position != position {
+            self.cancel_splitter();
             self.layout_state.panel_position = position;
             self.sync_hosts_from_layout();
             self.dirty = true;
@@ -1032,6 +1037,7 @@ impl Workbench {
     pub fn set_panel_maximized(&mut self, maximized: bool) {
         let mut changed = self.layout_state.panel_maximized != maximized;
         if changed {
+            self.cancel_splitter();
             self.layout_state.panel_maximized = maximized;
         }
         if maximized && !self.layout_state.panel_visible {
@@ -1412,6 +1418,7 @@ impl Widget for Workbench {
             Vec2::new(origin.x + max_size.x, origin.y + max_size.y - status_height),
         );
         self.arrange_content(content);
+        self.refresh_splitter_hover();
 
         if let Some(activity) = &mut self.activity_bar {
             activity.layout(
@@ -1661,10 +1668,9 @@ impl Widget for Workbench {
                 PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
                 PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
             }
-            if let Some(interaction) =
-                EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
-            {
-                ctx.apply_widget_update(self.update_splitters(interaction));
+            ctx.apply_widget_update(self.update_splitters(*pointer));
+            if pointer.kind == PointerEventKind::Move && !pointer.pressed {
+                ctx.release_pointer();
             }
             ctx.stop_propagation();
             return;
@@ -1793,6 +1799,16 @@ impl Widget for Workbench {
         {
             if ctx.phase() == UiEventPhase::Capture
                 && self.dragging_splitter.is_none()
+                && matches!(
+                    pointer.kind,
+                    PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Cancel
+                )
+            {
+                // Clear before the new child can consume its pointer event.
+                self.clear_splitter_hover();
+            }
+            if ctx.phase() == UiEventPhase::Capture
+                && self.dragging_splitter.is_none()
                 && self.title_bar.has_hovered_control()
                 && matches!(
                     pointer.kind,
@@ -1823,29 +1839,14 @@ impl Widget for Workbench {
                         && (over_layout_control
                             || self.title_bar.has_hovered_control()
                             || self.title_bar.has_pressed_control());
-                    let update = if control_interaction {
-                        ctx.apply_widget_update(self.update_splitters(interaction.clone()));
-                        self.update_layout_controls(interaction)
-                    } else {
-                        self.update_splitters(interaction)
-                    };
-                    ctx.apply_widget_update(update);
                     if control_interaction {
+                        self.clear_splitter_hover();
+                        ctx.apply_widget_update(self.update_layout_controls(interaction));
                         ctx.stop_propagation();
                         return;
                     }
                 }
-            } else if ctx.phase() == UiEventPhase::Bubble
-                && self.dragging_splitter.is_none()
-                && self.hovered_splitter.is_some()
-                && matches!(
-                    pointer.kind,
-                    PointerEventKind::Move | PointerEventKind::Leave | PointerEventKind::Cancel
-                )
-                && let Some(interaction) =
-                    EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
-            {
-                ctx.apply_widget_update(self.update_splitters(interaction));
+                ctx.apply_widget_update(self.update_splitters(*pointer));
             }
         }
         if ctx.phase() == UiEventPhase::Bubble && self.sync_changed_activity_selection() {

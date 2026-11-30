@@ -24,8 +24,8 @@ pub mod geometry_receipt;
 mod geometry_snapshot;
 pub mod hierarchy;
 pub mod input_intent;
+pub mod inspector;
 pub mod inspector_metadata;
-pub mod inspector_rows;
 #[cfg(test)]
 mod library_type_test_support;
 mod node_color_preview;
@@ -33,7 +33,14 @@ pub mod organization_view;
 pub mod slot_inspector;
 
 /// 声明式蓝图属性槽；节点族字段规则仍归领域层。
-pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
+pub const INSPECTOR_TEMPLATE: &str = eui_components::inspector_panel_xml!(
+    "blueprint",
+    "蓝图属性",
+    "blueprint",
+    "bp",
+    "请选择节点",
+    include_str!("../ui/inspector.eui.xml")
+);
 pub const INSPECTOR_STYLES: &str = include_str!("../ui/inspector.eui.css");
 pub const HIERARCHY_TEMPLATE: &str = include_str!("../ui/hierarchy.eui.xml");
 pub const LIBRARY_TEMPLATE: &str = include_str!("../ui/palette.eui.xml");

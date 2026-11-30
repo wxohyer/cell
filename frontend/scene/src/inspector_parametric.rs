@@ -1,5 +1,6 @@
 //! 参数化组件展示与纯候选编辑；作者修改仍通过 Project Command。
 use cell_3d::{document::SceneComponentKind, parametric::*};
+use editor_ui_shared::color_editor::{linear_to_srgb, srgb_to_linear};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, WidgetId, WidgetVisibility,
@@ -195,6 +196,9 @@ impl ParametricControls {
     }
     pub fn set_curve_control_mode(&mut self, enabled: bool) {
         self.controls_mode = enabled;
+    }
+    pub fn curve_control_mode(&self) -> bool {
+        self.controls_mode
     }
     pub fn edit_controls_action(&self, action: &UiAction) -> Option<bool> {
         (action.source == self.edit_controls.0 && action.kind == UiActionKind::Activated)
@@ -392,6 +396,12 @@ impl ParametricControls {
         }
         let text =
             projection_statistics(kind, projection).unwrap_or_else(|| self.cached_statistics(kind));
+        if ui.runtime().scene().with_widget(self.stats, |w| {
+            w.as_any().downcast_ref::<eui::Label>().unwrap().text() == text
+        }) == Some(true)
+        {
+            return;
+        }
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.stats, |w| {
@@ -633,23 +643,6 @@ fn sync_select(
             select.set_enabled(enabled);
             select.set_value(value);
         });
-}
-fn srgb_to_linear(v: u8) -> f64 {
-    let v = f64::from(v) / 255.;
-    if v <= 0.04045 {
-        v / 12.92
-    } else {
-        ((v + 0.055) / 1.055).powf(2.4)
-    }
-}
-fn linear_to_srgb(v: f64) -> u8 {
-    let v = v.clamp(0., 1.);
-    ((if v <= 0.0031308 {
-        12.92 * v
-    } else {
-        1.055 * v.powf(1. / 2.4) - 0.055
-    }) * 255.)
-        .round() as u8
 }
 pub fn is_parametric(kind: &SceneComponentKind) -> bool {
     ParametricMesh::from_component(kind).is_some()
@@ -1395,8 +1388,9 @@ mod tests {
     }
     #[test]
     fn declared_parametric_form_builds_every_stable_parameter_control() {
+        let factories = crate::inspector_components::component_inspector_factories().unwrap();
         let output = TEMPLATE_FOR_TEST
-            .with(|t| t.instantiate(&eui::WidgetFactoryRegistry::new(), &eui::Theme::dark()))
+            .with(|t| t.instantiate(&factories, &eui::Theme::dark()))
             .unwrap();
         // 仅解析的构造检查控件所引用的每个稳定叶节点。
         let controls = ParametricControls::new(output.output()).unwrap();
@@ -1424,7 +1418,7 @@ mod tests {
             let mut ui = DeclarativeUi::new_with_theme(
                 include_str!("../ui/inspector_component.eui.xml"),
                 include_str!("../ui/inspector.eui.css"),
-                &eui::WidgetFactoryRegistry::new(),
+                &crate::inspector_components::component_inspector_factories().unwrap(),
                 Default::default(),
                 eui::Theme::dark(),
                 eui::font::FontAtlas::default(),
@@ -1454,8 +1448,25 @@ mod tests {
                         })
                         .unwrap();
                     assert!(
-                        bounds.width() >= 180. && bounds.height() >= 28.,
+                        bounds.width() >= 96. && bounds.height() >= 24.,
                         "{kind:?} {field:?} lost numeric field layout at {width}px: {bounds:?}"
+                    );
+                    let (_, name) = FIELDS
+                        .iter()
+                        .find(|(candidate, _)| candidate == field)
+                        .unwrap();
+                    let label = ui
+                        .output()
+                        .id(&format!("scene-geometry-{name}-label"))
+                        .unwrap();
+                    let label_bounds = ui
+                        .runtime()
+                        .scene()
+                        .with_widget(label, |widget| widget.bounds())
+                        .unwrap();
+                    assert!(label_bounds.max.x <= bounds.min.x);
+                    assert!(
+                        label_bounds.min.y >= bounds.min.y && label_bounds.max.y <= bounds.max.y
                     );
                     let point = (bounds.min + bounds.max) * 0.5;
                     assert_eq!(

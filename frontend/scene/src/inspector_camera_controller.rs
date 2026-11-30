@@ -453,7 +453,7 @@ mod tests {
             let mut ui = DeclarativeUi::new_with_theme(
                 include_str!("../ui/inspector_component.eui.xml"),
                 include_str!("../ui/inspector.eui.css"),
-                &eui::WidgetFactoryRegistry::new(),
+                &crate::inspector_components::component_inspector_factories().unwrap(),
                 Default::default(),
                 eui::Theme::dark(),
                 eui::font::FontAtlas::default(),

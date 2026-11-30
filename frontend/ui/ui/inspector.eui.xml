@@ -1,45 +1,43 @@
-<Tab key="ui" title="UI 属性">
-  <AnchorPanel>
-    <UiAuthorInspector id="ui-author-inspector" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 0, 0)"/>
-    <ScrollView id="ui-inspector-scroll" class="ui-inspector-scroll" padding="0" horizontal-scroll="false" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 36px, 0)">
-      <VBox padding="0" spacing="4">
-        <VBox id="ui-inspector-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
-        <Visibility id="ui-slot-visible" state="collapsed" slot-cross-align="stretch">
-          <Collapse id="ui-slot-group" class="ui-inspector-group" bordered="false" size="medium">
-            <CollapseItem key="slot" label="Slot" expanded="true">
-              <VBox padding="0" spacing="0">
-                <Visibility id="ui-padding-visible" state="collapsed" slot-cross-align="stretch">
-                  <Collapse id="ui-padding-group" class="ui-inspector-group ui-inspector-subgroup" bordered="false" size="medium">
-                    <CollapseItem key="padding" label="边距" expanded="false">
-                      <HeaderExtra start="104" end="8">
-                        <VBox id="ui-inspector-margin-summary" padding="0" spacing="0"/>
-                      </HeaderExtra>
-                      <Content>
-                        <VBox id="ui-inspector-padding-rows" padding="0" spacing="0"/>
-                      </Content>
-                    </CollapseItem>
-                  </Collapse>
-                </Visibility>
-                <VBox id="ui-inspector-slot-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
-              </VBox>
+<VBox id="ui-inspector-basic-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
+<Visibility id="ui-inspector-coordinate-visible" state="collapsed" slot-cross-align="stretch">
+  <Collapse id="ui-inspector-coordinate-group" class="ui-inspector-group ui-inspector-subgroup" bordered="false" size="medium">
+    <CollapseItem key="coordinates" label="坐标" expanded="false">
+      <VBox id="ui-inspector-coordinate-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
+    </CollapseItem>
+  </Collapse>
+</Visibility>
+<Visibility id="ui-slot-visible" state="collapsed" slot-cross-align="stretch">
+  <Collapse id="ui-slot-group" class="ui-inspector-group" bordered="false" size="medium">
+    <CollapseItem key="slot" label="Slot" expanded="true">
+      <VBox padding="0" spacing="0">
+        <Visibility id="ui-padding-visible" state="collapsed" slot-cross-align="stretch">
+          <Collapse id="ui-padding-group" class="ui-inspector-group ui-inspector-subgroup" bordered="false" size="medium">
+            <CollapseItem key="padding" label="边距" expanded="false">
+              <HeaderExtra start="104" end="8">
+                <VBox id="ui-inspector-margin-summary" padding="0" spacing="0"/>
+              </HeaderExtra>
+              <Content>
+                <VBox id="ui-inspector-padding-rows" padding="0" spacing="0"/>
+              </Content>
             </CollapseItem>
           </Collapse>
         </Visibility>
-        <Visibility id="ui-attribute-visible" state="collapsed" slot-cross-align="stretch">
-          <Collapse id="ui-attribute-group" class="ui-inspector-group" bordered="false">
-            <CollapseItem key="attributes" label="控件配置与外观" expanded="false">
-              <VBox id="ui-inspector-attribute-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
-            </CollapseItem>
-          </Collapse>
-        </Visibility>
-        <Visibility id="ui-event-visible" state="collapsed" slot-cross-align="stretch">
-          <Collapse id="ui-event-group" class="ui-inspector-group" bordered="false">
-            <CollapseItem key="events" label="事件 Events" expanded="true">
-              <VBox id="ui-inspector-event-rows" padding="0" spacing="1" slot-cross-align="stretch"/>
-            </CollapseItem>
-          </Collapse>
-        </Visibility>
+        <VBox id="ui-inspector-slot-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
       </VBox>
-    </ScrollView>
-  </AnchorPanel>
-</Tab>
+    </CollapseItem>
+  </Collapse>
+</Visibility>
+<Visibility id="ui-attribute-visible" state="collapsed" slot-cross-align="stretch">
+  <Collapse id="ui-attribute-group" class="ui-inspector-group" bordered="false">
+    <CollapseItem key="attributes" label="控件配置与外观" expanded="false">
+      <VBox id="ui-inspector-attribute-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
+    </CollapseItem>
+  </Collapse>
+</Visibility>
+<Visibility id="ui-event-visible" state="collapsed" slot-cross-align="stretch">
+  <Collapse id="ui-event-group" class="ui-inspector-group" bordered="false">
+    <CollapseItem key="events" label="事件 Events" expanded="true">
+      <VBox id="ui-inspector-event-rows" padding="0" spacing="1" slot-cross-align="stretch"/>
+    </CollapseItem>
+  </Collapse>
+</Visibility>

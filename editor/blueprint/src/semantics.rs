@@ -876,14 +876,18 @@ fn node_property_value(property: &NodeProperty) -> SemanticValue {
             ),
             (
                 semantic_name("blueprint.text_color"),
-                SemanticValue::Text(
-                    match settings.color {
-                        crate::PrintStringColor::Cyan => "cyan",
-                        crate::PrintStringColor::Yellow => "yellow",
-                        crate::PrintStringColor::Red => "red",
-                        crate::PrintStringColor::White => "white",
-                    }
-                    .into(),
+                settings.color.legacy_name().map_or_else(
+                    || {
+                        SemanticValue::List(
+                            settings
+                                .color
+                                .rgba()
+                                .into_iter()
+                                .map(|value| SemanticValue::Number(f64::from(value)))
+                                .collect(),
+                        )
+                    },
+                    |name| SemanticValue::Text(name.into()),
                 ),
             ),
             (

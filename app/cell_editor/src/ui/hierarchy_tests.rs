@@ -161,7 +161,8 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
         "Inspector Renamed Label"
     );
     let candidates = editor
-        .ui_inspector_rows
+        .inspector_host
+        .ui
         .outputs_mut()
         .into_iter()
         .filter_map(|row| Some((row.id("ui-row-label")?, row.id("ui-row-text")?)))
@@ -245,7 +246,8 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
         12.5
     );
     let summary = editor
-        .ui_inspector_rows
+        .inspector_host
+        .ui
         .outputs_mut()
         .into_iter()
         .find_map(|row| {

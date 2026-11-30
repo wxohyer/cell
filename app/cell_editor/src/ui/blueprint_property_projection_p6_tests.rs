@@ -93,7 +93,8 @@ fn author(app: &CellEditor) -> (Vec<u8>, u64, bool) {
 
 fn text_control(app: &mut CellEditor) -> WidgetId {
     let scene = app.declarative.runtime().scene();
-    app.blueprint_inspector_rows
+    app.inspector_host
+        .blueprint
         .outputs_mut()
         .into_iter()
         .find_map(|output| {
@@ -291,7 +292,8 @@ fn p6_confirmed_other_property_preserves_focused_draft_and_original_lease() {
     );
     assert_eq!(buffer(&app, input), draft_before);
     assert!(
-        app.blueprint_inspector_rows
+        app.inspector_host
+            .blueprint
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
     assert_canvas_label(&mut app, print, "Hello Cell");

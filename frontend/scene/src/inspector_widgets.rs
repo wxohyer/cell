@@ -1,28 +1,39 @@
 //! Scene 属性控件身份与仅用于展示的更新。
 use cell_3d::document::SceneTransform;
-use eui::{BuildOutput, DeclarativeError, DeclarativeUi, UiValue, WidgetId};
+use eui::{
+    BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiScene,
+    UiValue, Widget, WidgetId,
+};
 
 use crate::{inspector_transform::TransformDraft, scene_document_view::SceneCanvasIds};
 
-/// 固定 Scene 属性控件的句柄集合，只同步展示、工具可用性和临时 TRS。
+#[path = "inspector_transform_rows.rs"]
+mod transform_rows;
+pub use transform_rows::TransformInspectorWork;
+use transform_rows::{Axis, TransformRows};
+
+/// 固定 Scene 属性框架和按目标挂载的 Transform 行。
 pub struct SceneInspectorWidgets {
-    transform_inputs: [WidgetId; 9],
+    transform: TransformRows,
+    title: WidgetId,
     entity_active: WidgetId,
+    entity_visible: Option<WidgetId>,
+    entity_commands: Option<WidgetId>,
     transform_visible: WidgetId,
-    properties_tabs: WidgetId,
+    transform_group: WidgetId,
     write_buttons: [WidgetId; 4],
     import_button: WidgetId,
     pub scale_link: WidgetId,
     pub transform_menu: WidgetId,
 }
 
-/// 从授权 Scene 状态导出的只读控件投影，说明当前显示值、目标变化及编辑门禁。
+/// 从授权 Scene 状态导出的只读控件投影，说明当前显示值与编辑门禁。
 pub struct SceneInspectorWidgetState {
-    pub active: bool,
-    pub inspector_is_editor: bool,
-    pub visible: Option<TransformDraft>,
-    pub owner_changed: bool,
-    pub basis_changed: bool,
+    pub transform: Option<TransformDraft>,
+    pub viewport_transform: Option<SceneTransform>,
+    pub show_transform: bool,
+    pub transform_open: bool,
+    pub transform_basis_changed: bool,
     pub enabled: bool,
     pub ready: bool,
     pub submitted: bool,
@@ -43,20 +54,13 @@ impl SceneInspectorWidgets {
             })
         };
         Ok(Self {
-            transform_inputs: [
-                id("scene-position-x")?,
-                id("scene-position-y")?,
-                id("scene-position-z")?,
-                id("scene-rotation-x")?,
-                id("scene-rotation-y")?,
-                id("scene-rotation-z")?,
-                id("scene-scale-x")?,
-                id("scene-scale-y")?,
-                id("scene-scale-z")?,
-            ],
+            transform: TransformRows::new(id("scene-transform-rows")?),
+            title: id("scene-inspector")?,
             entity_active: id("scene-entity-active")?,
-            properties_tabs: id("scene-properties-tabs")?,
+            entity_visible: output.id("scene-entity-visible"),
+            entity_commands: output.id("scene-entity-commands"),
             transform_visible: id("scene-transform-visible")?,
+            transform_group: id("scene-transform-group")?,
             write_buttons: [WidgetId::new_v4(); 4],
             import_button: WidgetId::new_v4(),
             scale_link: id("scene-scale-link")?,
@@ -69,166 +73,198 @@ impl SceneInspectorWidgets {
         self.write_buttons = ids.write_buttons;
     }
 
-    pub fn axis_for(&self, source: WidgetId) -> Option<usize> {
-        self.transform_inputs.iter().position(|id| *id == source)
+    pub fn outputs_mut(&mut self) -> impl Iterator<Item = &mut BuildOutput> {
+        self.transform.outputs_mut()
     }
+
+    pub fn transform_work(&self) -> &TransformInspectorWork {
+        &self.transform.work
+    }
+
+    pub fn transform_control_id(&self, name: &str) -> Option<WidgetId> {
+        self.transform.control_id(name)
+    }
+
+    pub fn axis_for(&self, source: WidgetId) -> Option<usize> {
+        Some(self.transform.axis_for(source)?.index())
+    }
+
     pub fn entity_active_id(&self) -> WidgetId {
         self.entity_active
     }
 
-    pub fn cancel_author_drafts(&self, ui: &mut DeclarativeUi) {
-        for id in self.transform_inputs {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    if let Some(input) = widget.as_any_mut().downcast_mut::<eui::InputNumber>() {
-                        input.cancel_edit();
-                    }
-                });
-            ui.runtime_mut()
-                .scene_mut()
-                .retire_widget_edit_session(id, true);
-        }
-    }
-    pub fn has_unconfirmed_author_draft(&self, scene: &eui::UiScene) -> bool {
-        self.transform_inputs.iter().any(|id| {
-            scene
-                .with_widget(*id, |widget| {
-                    widget
-                        .as_any()
-                        .downcast_ref::<eui::InputNumber>()
-                        .is_some_and(eui::InputNumber::has_unconfirmed_edit)
-                })
-                .unwrap_or(false)
-        })
+    pub fn transform_expanded(&self, scene: &UiScene) -> bool {
+        scene
+            .with_widget(self.transform_group, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::Collapse>()
+                    .and_then(|group| group.item("transform"))
+                    .is_some_and(eui::CollapseItem::is_expanded)
+            })
+            .unwrap_or(false)
     }
 
-    pub fn sync(&self, ui: &mut DeclarativeUi, state: SceneInspectorWidgetState) {
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.entity_active, |widget| {
-                let checkbox = widget.as_any_mut().downcast_mut::<eui::Checkbox>().unwrap();
-                checkbox.set_checked(state.entity_active.unwrap_or(false));
-                checkbox.set_enabled(state.enabled && state.ready && !state.submitted);
-            });
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.transform_visible, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Visibility>()
-                    .unwrap()
-                    .set_visibility(if state.visible.is_some() {
-                        eui::WidgetVisibility::Visible
-                    } else {
-                        eui::WidgetVisibility::Collapsed
-                    });
-            });
-        let palette = ui.theme().palette;
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.scale_link, |widget| {
-                let button = widget.as_any_mut().downcast_mut::<eui::Button>().unwrap();
-                button.set_enabled(state.enabled && state.ready && !state.submitted);
-                let color = if state.linked_scale {
-                    palette.accent
-                } else {
-                    palette.muted
-                };
+    pub fn transform_group_action(&self, action: &UiAction) -> Option<bool> {
+        if action.source != self.transform_group
+            || !matches!(
+                action.kind,
+                UiActionKind::Expanded | UiActionKind::Collapsed
+            )
+        {
+            return None;
+        }
+        let UiActionValue::Expansion { key, .. } = &action.value else {
+            return None;
+        };
+        (key == "transform").then_some(action.kind == UiActionKind::Expanded)
+    }
+
+    pub fn restore_transform_axis(&mut self, axis: usize) {
+        self.transform.restore_axis(Axis::from_index(axis));
+    }
+
+    pub fn retire_transform_edit(&mut self, ui: &mut DeclarativeUi, axis: usize) {
+        self.transform
+            .retire_edit(ui.runtime_mut().scene_mut(), Axis::from_index(axis));
+    }
+
+    pub fn cancel_author_drafts(&mut self, ui: &mut DeclarativeUi, axis: Option<usize>) {
+        let scene = ui.runtime_mut().scene_mut();
+        let axis = axis.map(Axis::from_index).or_else(|| {
+            self.transform
+                .has_unconfirmed_edit(scene)
+                .then(|| self.transform.axis_for(scene.focused_widget()?))
+                .flatten()
+        });
+        if let Some(axis) = axis {
+            self.transform.retire_edit(scene, axis);
+        }
+    }
+
+    pub fn has_unconfirmed_author_draft(&self, scene: &UiScene) -> bool {
+        self.transform.has_unconfirmed_edit(scene)
+    }
+
+    pub fn sync(&mut self, ui: &mut DeclarativeUi, state: SceneInspectorWidgetState) {
+        let theme = ui.theme();
+        let writable = state.enabled && state.ready && !state.submitted;
+        let scene = ui.runtime_mut().scene_mut();
+        patch_widget::<eui::Label>(
+            scene,
+            self.title,
+            |title| title.text() != state.selected_name,
+            |title| title.set_text(&state.selected_name),
+        );
+        let checked = state.entity_active.unwrap_or(false);
+        patch_widget::<eui::Checkbox>(
+            scene,
+            self.entity_active,
+            |checkbox| checkbox.is_checked() != checked || checkbox.is_enabled() != writable,
+            |checkbox| {
+                checkbox.set_checked(checked);
+                checkbox.set_enabled(writable);
+            },
+        );
+        for id in [self.entity_visible, self.entity_commands]
+            .into_iter()
+            .flatten()
+        {
+            set_visible(scene, id, state.entity_active.is_some());
+        }
+        set_visible(scene, self.transform_visible, state.show_transform);
+        let color = if state.linked_scale {
+            theme.palette.accent
+        } else {
+            theme.palette.muted
+        };
+        patch_widget::<eui::Button>(
+            scene,
+            self.scale_link,
+            |button| button.is_enabled() != writable || button.style().normal.text_color != color,
+            |button| {
+                button.set_enabled(writable);
                 if button.style().normal.text_color != color {
                     button.style_mut().normal.text_color = color;
                 }
-            });
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.transform_menu, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Dropdown>()
-                    .unwrap()
-                    .set_disabled(!state.enabled || !state.ready || state.submitted);
-            });
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.properties_tabs, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::TabView>()
-                    .unwrap()
-                    .set_active_key(if state.active && state.inspector_is_editor {
-                        "scene"
-                    } else {
-                        "other"
-                    });
-            });
-        for (axis, id) in self.transform_inputs.into_iter().enumerate() {
-            let value = state
-                .visible
-                .map(|draft| draft.value(axis))
-                .unwrap_or(if axis >= 6 { 1. } else { 0. });
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    let input = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::InputNumber>()
-                        .unwrap();
-                    if state.owner_changed || state.basis_changed {
-                        input.cancel_edit();
-                    }
-                    input.set_enabled(state.enabled);
-                    input.set_value(value);
-                    // 等待作者接受时只读，不代表目标不存在。
-                    input.set_read_only(!state.ready || state.submitted);
-                });
-        }
+            },
+        );
+        patch_widget::<eui::Dropdown>(
+            scene,
+            self.transform_menu,
+            |menu| {
+                menu.is_disabled() == writable || (state.transform_basis_changed && menu.is_open())
+            },
+            |menu| {
+                menu.set_disabled(!writable);
+                if state.transform_basis_changed && menu.is_open() {
+                    menu.set_open(false);
+                }
+            },
+        );
+        self.transform
+            .sync(
+                scene,
+                &theme,
+                state.transform,
+                state.viewport_transform,
+                state.transform_open,
+                state.enabled,
+                // Transient Gizmo admission blocks dispatch without rewriting unaffected inputs.
+                !state.ready && state.viewport_transform.is_none() && !state.submitted,
+                state.submitted,
+            )
+            .expect("mounted Scene Transform rows");
         for (id, enabled) in self.write_buttons.into_iter().zip(state.write_enabled) {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Button>()
-                        .unwrap()
-                        .set_enabled(enabled);
-                });
+            set_button_enabled(scene, id, enabled);
         }
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.import_button, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Button>()
-                    .unwrap()
-                    .set_enabled(state.import_enabled);
-            });
-        for (key, value) in [
-            ("scene.selected-name", state.selected_name),
-            ("scene.status", state.status),
-        ] {
-            ui.view_model_mut().insert(key.into(), UiValue::Text(value));
+        set_button_enabled(scene, self.import_button, state.import_enabled);
+        let status = UiValue::Text(state.status);
+        if ui.view_model().get("scene.status") != Some(&status) {
+            ui.view_model_mut().insert("scene.status".into(), status);
         }
     }
+}
 
-    pub fn show_viewport_draft(
-        &self,
-        ui: &mut DeclarativeUi,
-        displayed: Option<TransformDraft>,
-        transform: SceneTransform,
-    ) {
-        let Some(presented) = displayed else {
-            return;
-        };
-        let draft = TransformDraft::new(presented.version, presented.entity, transform);
-        for (axis, id) in self.transform_inputs.into_iter().enumerate() {
-            ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
-                let input = widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::InputNumber>()
-                    .unwrap();
-                input.set_value(draft.value(axis));
-                input.set_read_only(true);
-            });
-        }
+/// Compare before borrowing mutably to avoid scheduling a frame for an unchanged control.
+fn patch_widget<W: Widget + 'static>(
+    scene: &mut UiScene,
+    id: WidgetId,
+    needed: impl FnOnce(&W) -> bool,
+    apply: impl FnOnce(&mut W),
+) -> Option<bool> {
+    if scene.with_widget(id, |widget| {
+        widget.as_any().downcast_ref::<W>().is_some_and(needed)
+    }) != Some(true)
+    {
+        return None;
     }
+    scene.with_widget_mut_preserving_structure(id, |widget| {
+        let widget = widget.as_any_mut().downcast_mut::<W>().unwrap();
+        apply(widget);
+        widget.invalidation().needs_layout()
+    })
+}
+
+fn set_visible(scene: &mut UiScene, id: WidgetId, visible: bool) {
+    let visibility = if visible {
+        eui::WidgetVisibility::Visible
+    } else {
+        eui::WidgetVisibility::Collapsed
+    };
+    patch_widget::<eui::Visibility>(
+        scene,
+        id,
+        |widget| widget.visibility() != visibility,
+        |widget| widget.set_visibility(visibility),
+    );
+}
+
+fn set_button_enabled(scene: &mut UiScene, id: WidgetId, enabled: bool) {
+    patch_widget::<eui::Button>(
+        scene,
+        id,
+        |button| button.is_enabled() != enabled,
+        |button| button.set_enabled(enabled),
+    );
 }

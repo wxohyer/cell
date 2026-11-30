@@ -260,8 +260,25 @@ impl LayoutPreview {
             }
             return Ok(());
         }
+        let mut slots = Vec::new();
         let mut prepared = Vec::with_capacity(receipt.nodes.len());
         for patch in &receipt.nodes {
+            if !patch.local_structure() {
+                return Err(LayoutError::new(
+                    "preview.structure",
+                    "node structure changed",
+                ));
+            }
+            for (old, new) in patch.slots_changed() {
+                if self.slots.get(&old.child) != Some(&old.slot) {
+                    return Err(LayoutError::new("preview.slot", "stale slot projection"));
+                }
+                same_slot_structure(old.slot, new.slot)?;
+                slots.push((new.child, new.slot));
+            }
+            if !patch.properties_changed() {
+                continue;
+            }
             let widget = *self
                 .widgets
                 .get(&patch.after.id)
@@ -487,11 +504,30 @@ impl LayoutPreview {
         }
         let viewport = self.geometry.as_ref().map(|geometry| geometry.viewport);
         self.revision = receipt.after_revision;
-        self.geometry = None;
-        if let Some(viewport) = viewport {
-            self.arrange(viewport)?;
+        if slots.is_empty() {
+            self.geometry = None;
+            if let Some(viewport) = viewport {
+                self.arrange(viewport)?;
+            }
+        } else {
+            self.apply_layout_slots(&slots, viewport.unwrap_or(Vec2::ZERO))?;
+            if viewport.is_none() {
+                self.geometry = None;
+            }
         }
         Ok(())
+    }
+
+    pub(crate) fn stored_slot(&self, node: UiNodeId) -> Option<StoredSlot> {
+        self.slots.get(&node).copied()
+    }
+
+    pub(crate) fn parent_of(&self, node: UiNodeId) -> Option<UiNodeId> {
+        self.parents.get(&node).copied()
+    }
+
+    pub(crate) fn stylesheet(&self) -> &StyleSheet {
+        &self.stylesheet
     }
 
     /// 构建失败时保留上一次已接受的场景与几何信息。

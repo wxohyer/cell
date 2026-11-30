@@ -105,7 +105,8 @@ fn material_font_failure_retires_only_preview_draft_without_author_write() {
     app.inspector_owner = InspectorOwner::Editor;
     app.apply_project_outcome(crate::scene_ui::status("字体故障材质夹具"));
     prepare(&mut app, |app| {
-        app.material_inspector
+        app.inspector_host
+            .material
             .control_id("ma-author-roughness")
             .is_some()
     });
@@ -117,7 +118,8 @@ fn material_font_failure_retires_only_preview_draft_without_author_write() {
     })
     .generation;
     let id = app
-        .material_inspector
+        .inspector_host
+        .material
         .control_id("ma-author-roughness")
         .unwrap();
     assert!(app.handle_material_author_action(&UiAction::new(id, UiActionKind::EditStarted)));
@@ -125,7 +127,8 @@ fn material_font_failure_retires_only_preview_draft_without_author_write() {
         &UiAction::new(id, UiActionKind::ValueChanged).with_value(UiActionValue::Number(0.31))
     ));
     assert_eq!(
-        app.material_inspector
+        app.inspector_host
+            .material
             .definition_preview_candidate()
             .unwrap()
             .kind,
@@ -133,7 +136,8 @@ fn material_font_failure_retires_only_preview_draft_without_author_write() {
     );
     font_fault(&mut app);
     assert_eq!(
-        app.material_inspector
+        app.inspector_host
+            .material
             .definition_preview_candidate()
             .unwrap()
             .kind,

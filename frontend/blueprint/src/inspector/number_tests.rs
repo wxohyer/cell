@@ -1,0 +1,220 @@
+use super::*;
+use crate::blueprint_actions::BlueprintEditAction;
+use blueprint_editor::{BlueprintEditKind, BlueprintEditor, NodeId, NodeTemplate};
+use cell_id::IdGeneratorExt;
+use cell_semantics::SemanticValue;
+use input::{UiInputCollector, UiInputCommand, UiInputKey};
+use math::Vec2;
+use std::sync::Arc;
+
+struct Fixture {
+    views: BlueprintViews,
+    ui: DeclarativeUi,
+    rows: BlueprintNodeInspector,
+    graph: Arc<BlueprintEditor>,
+    node: NodeId,
+    context: BlueprintEditContext,
+    id: WidgetId,
+    input: UiInputCollector,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let (views, ui, mut rows, graph, node, context) =
+            crate::inspector::tests::fixture_for(NodeTemplate::PrintString);
+        let id = crate::inspector::tests::control(&mut rows, "print.duration", INPUT);
+        Self {
+            views,
+            ui,
+            rows,
+            graph,
+            node,
+            context,
+            id,
+            input: Default::default(),
+        }
+    }
+
+    fn frame(&mut self) {
+        let frame = self.ui.runtime_mut().update_with_input(
+            Vec2::new(400., 600.),
+            &self.input.next_frame_with_delta(None, 0.),
+        );
+        for action in &frame.actions {
+            self.rows.handle_action(action, &self.views, &mut self.ui);
+        }
+    }
+
+    fn text(&mut self, text: &str) {
+        self.ui.runtime_mut().focus_widget(self.id);
+        self.frame();
+        self.input.command(UiInputCommand::SelectAll);
+        self.input.insert_text(text);
+        self.frame();
+    }
+
+    fn key(&mut self, key: UiInputKey) {
+        self.input.key_input(key.clone(), true, false);
+        self.frame();
+        self.input.key_input(key, false, false);
+        self.frame();
+    }
+
+    fn widget<T>(&self, read: impl FnOnce(&eui::InputNumber) -> T) -> T {
+        self.ui
+            .runtime()
+            .scene()
+            .with_widget(self.id, |w| read(w.as_any().downcast_ref().unwrap()))
+            .unwrap()
+    }
+
+    fn draft(&self) -> bool {
+        self.rows.has_unconfirmed_draft(self.ui.runtime().scene())
+    }
+
+    fn sync(&mut self) {
+        self.rows.sync(&mut self.ui, &self.views).unwrap();
+    }
+
+    fn assert_command(&self, context: BlueprintEditContext, value: f64) -> BlueprintEditAction {
+        let edits = self.views.take_edit_actions();
+        assert!(
+            matches!(edits.as_slice(), [edit] if edit.context == context
+            && matches!(&edit.kind, BlueprintEditKind::SetProperty {
+                node, name, value: SemanticValue::Number(actual),
+            } if *node == self.node && name == "blueprint.duration" && actual.to_bits() == value.to_bits())),
+            "{edits:?}"
+        );
+        edits.into_iter().next().unwrap()
+    }
+}
+
+#[test]
+fn input_number_keyboard_validates_and_confirms_exact_decimal_once() {
+    let mut f = Fixture::new();
+    let before = f.widget(eui::InputNumber::value);
+    assert!(f.widget(|w| w.format() == Some("roundtrip")));
+    f.text("7.875");
+    assert!(f.draft());
+    assert!(f.views.take_edit_actions().is_empty());
+    f.key(UiInputKey::Escape);
+    assert!(!f.draft());
+    assert_eq!(f.widget(eui::InputNumber::value), before);
+    assert!(f.views.take_edit_actions().is_empty());
+
+    f.text("-3.125");
+    f.key(UiInputKey::Enter);
+    assert!(f.widget(|w| w.error().is_some()));
+    assert_eq!(f.widget(eui::InputNumber::value), before);
+    assert!(f.views.take_edit_actions().is_empty());
+    f.text("1e999");
+    f.key(UiInputKey::Enter);
+    assert_eq!(f.widget(eui::InputNumber::value), before);
+    assert!(f.views.take_edit_actions().is_empty());
+
+    f.text("1.2345678901234567");
+    assert!(f.draft());
+    assert!(f.views.take_edit_actions().is_empty());
+    f.key(UiInputKey::Enter);
+    f.assert_command(f.context, 1.2345678901234567);
+    assert!(!f.draft());
+    assert_eq!(f.widget(eui::InputNumber::value), 1.2345678901234567);
+    f.key(UiInputKey::Enter);
+    assert!(f.views.take_edit_actions().is_empty());
+    assert_eq!(
+        f.views
+            .node_inspector_field(Field::PrintDuration)
+            .unwrap()
+            .value,
+        before.to_string(),
+    );
+}
+
+#[test]
+fn input_number_drag_and_steps_end_once_and_rejected_feedback_restores_authority() {
+    let mut f = Fixture::new();
+    let before = f.widget(eui::InputNumber::value);
+    let spinner =
+        f.ui.runtime()
+            .scene()
+            .with_widget(f.id, |w| {
+                Vec2::new(w.bounds().max.x - 10., w.bounds().min.y + 8.)
+            })
+            .unwrap();
+    f.input.pointer_moved(spinner);
+    f.input.primary_pressed();
+    f.frame();
+    for distance in [8., 17., 25.] {
+        f.input.pointer_moved(spinner - Vec2::new(0., distance));
+        f.frame();
+        f.sync();
+        assert!(f.views.take_edit_actions().is_empty());
+    }
+    assert!(f.draft());
+    f.input.primary_released();
+    f.frame();
+    let preview = f.widget(eui::InputNumber::value);
+    assert!(preview > before);
+    let edit = f.assert_command(f.context, preview);
+    let mut ids = cell_id::SequenceIdGenerator::new(870_100);
+    let request = ids.generate();
+    f.views.bind_field_submission(&edit, request, 7, 11);
+    f.sync();
+    assert_eq!(f.widget(eui::InputNumber::value), preview);
+    f.views.field_submission_result(request, 7, 12, false);
+    f.sync();
+    assert_eq!(f.widget(eui::InputNumber::value), preview);
+    f.views.field_submission_result(request, 7, 11, false);
+    f.sync();
+    assert_eq!(f.widget(eui::InputNumber::value), before);
+    assert!(f.views.take_edit_actions().is_empty());
+
+    f.ui.runtime_mut().focus_widget(f.id);
+    f.frame();
+    f.key(UiInputKey::ArrowUp);
+    f.assert_command(f.context, before + 1.);
+}
+
+#[test]
+fn input_number_ack_preserves_new_draft_and_blur_confirms_on_acknowledged_successor() {
+    let mut f = Fixture::new();
+    f.text("10.1");
+    f.key(UiInputKey::Enter);
+    let edit = f.assert_command(f.context, 10.1);
+    let mut ids = cell_id::SequenceIdGenerator::new(870_200);
+    let request = ids.generate();
+    f.views.bind_field_submission(&edit, request, 7, 11);
+    f.sync();
+    f.text("20.2");
+    assert!(f.draft());
+    assert!(f.views.take_edit_actions().is_empty());
+
+    let next = BlueprintEditContext {
+        project_revision: cell_project::ProjectRevision::new(2),
+        document_revision: 2,
+        ..f.context
+    };
+    let mut graph = (*f.graph).clone();
+    let blueprint_editor::NodeProperty::PrintString(print) =
+        &mut graph.node_mut(f.node).unwrap().property
+    else {
+        panic!("Print String fixture");
+    };
+    print.duration = 10.1;
+    f.views.field_submission_result(request, 7, 11, true);
+    f.views
+        .set_applied_receipt(Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+            before: f.context,
+            after: next,
+        }));
+    f.views.set_edit_context(Some(next), false, false);
+    f.views
+        .sync_author_snapshot(Arc::new(graph), next, Some(f.node), "accepted".into());
+    f.sync();
+    assert!(f.draft());
+    let other = crate::inspector::tests::control(&mut f.rows, "print.text", "blueprint-row-text");
+    f.ui.runtime_mut().focus_widget(other);
+    f.frame();
+    f.assert_command(next, 20.2);
+    assert!(!f.draft());
+}

@@ -213,116 +213,116 @@
           </VBox>
         </Visibility>
         <Visibility id="scene-component-parametric" state="collapsed" slot-cross-align="stretch">
-          <VBox padding="0" spacing="6">
+          <VBox padding="0" spacing="2">
             <Label id="scene-geometry-mode" class="ce-material-note"/>
             <Visibility id="scene-geometry-make-editable-row" state="collapsed" slot-cross-align="stretch">
               <Button id="scene-geometry-make-editable" text="转为可编辑控制点"/>
             </Visibility>
             <Label id="scene-geometry-conversion-note" class="ce-material-note" text="转换后以控制点编辑；Undo 可恢复半径模板。"/>
             <Visibility id="scene-geometry-length-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="长度 X"/>
-                <InputNumber id="scene-geometry-length" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-length-label" class="ce-material-label" text="长度 X"/>
+                <InputNumber id="scene-geometry-length" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-width-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="宽度 Z"/>
-                <InputNumber id="scene-geometry-width" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-width-label" class="ce-material-label" text="宽度 Z"/>
+                <InputNumber id="scene-geometry-width" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-height-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="高度 Y"/>
-                <InputNumber id="scene-geometry-height" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-height-label" class="ce-material-label" text="高度 Y"/>
+                <InputNumber id="scene-geometry-height" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-radius-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="半径"/>
-                <InputNumber id="scene-geometry-radius" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-radius-label" class="ce-material-label" text="半径"/>
+                <InputNumber id="scene-geometry-radius" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-top-radius-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="顶半径"/>
-                <InputNumber id="scene-geometry-top-radius" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-top-radius-label" class="ce-material-label" text="顶半径"/>
+                <InputNumber id="scene-geometry-top-radius" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-major-radius-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="主半径 R"/>
-                <InputNumber id="scene-geometry-major-radius" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-major-radius-label" class="ce-material-label" text="主半径 R"/>
+                <InputNumber id="scene-geometry-major-radius" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-minor-radius-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="管半径 r"/>
-                <InputNumber id="scene-geometry-minor-radius" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-minor-radius-label" class="ce-material-label" text="管半径 r"/>
+                <InputNumber id="scene-geometry-minor-radius" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-radial-segments-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="圆周段数"/>
-                <InputNumber id="scene-geometry-radial-segments" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-radial-segments-label" class="ce-material-label" text="圆周段数"/>
+                <InputNumber id="scene-geometry-radial-segments" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-height-segments-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="高度段数"/>
-                <InputNumber id="scene-geometry-height-segments" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-height-segments-label" class="ce-material-label" text="高度段数"/>
+                <InputNumber id="scene-geometry-height-segments" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-longitude-segments-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="经向段数"/>
-                <InputNumber id="scene-geometry-longitude-segments" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-longitude-segments-label" class="ce-material-label" text="经向段数"/>
+                <InputNumber id="scene-geometry-longitude-segments" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-latitude-segments-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="纬向段数"/>
-                <InputNumber id="scene-geometry-latitude-segments" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-latitude-segments-label" class="ce-material-label" text="纬向段数"/>
+                <InputNumber id="scene-geometry-latitude-segments" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-major-segments-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="主段数"/>
-                <InputNumber id="scene-geometry-major-segments" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-major-segments-label" class="ce-material-label" text="主段数"/>
+                <InputNumber id="scene-geometry-major-segments" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-minor-segments-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="管段数"/>
-                <InputNumber id="scene-geometry-minor-segments" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-minor-segments-label" class="ce-material-label" text="管段数"/>
+                <InputNumber id="scene-geometry-minor-segments" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-x-segments-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="X 格子数"/>
-                <InputNumber id="scene-geometry-x-segments" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-x-segments-label" class="ce-material-label" text="X 格子数"/>
+                <InputNumber id="scene-geometry-x-segments" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-z-segments-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="Z 格子数"/>
-                <InputNumber id="scene-geometry-z-segments" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-z-segments-label" class="ce-material-label" text="Z 格子数"/>
+                <InputNumber id="scene-geometry-z-segments" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-samples-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="每段采样数"/>
-                <InputNumber id="scene-geometry-samples" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-samples-label" class="ce-material-label" text="每段采样数"/>
+                <InputNumber id="scene-geometry-samples" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-normal-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="法线"/>
+              <InspectorRow>
+                <Label id="scene-geometry-normal-label" class="ce-material-label" text="法线"/>
                 <Select id="scene-geometry-normal">
                   <Option value="smooth" label="光滑"/>
                   <Option value="flat" label="平面"/>
                 </Select>
-              </VBox>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-bottom-cap-row" state="collapsed" slot-cross-align="stretch">
               <Checkbox id="scene-geometry-bottom-cap" text="底部端盖"/>
@@ -331,37 +331,37 @@
               <Checkbox id="scene-geometry-top-cap" text="顶部端盖"/>
             </Visibility>
             <Visibility id="scene-geometry-output-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="输出"/>
+              <InspectorRow>
+                <Label id="scene-geometry-output-label" class="ce-material-label" text="输出"/>
                 <Select id="scene-geometry-output">
                   <Option value="line" label="Line 线条"/>
                   <Option value="tube" label="Tube 管状"/>
                 </Select>
-              </VBox>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-line-width-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="线宽"/>
-                <InputNumber id="scene-geometry-line-width" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="px"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-line-width-label" class="ce-material-label" text="线宽"/>
+                <InputNumber id="scene-geometry-line-width" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="px"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-line-color-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="线条颜色"/>
+              <InspectorRow>
+                <Label id="scene-geometry-line-color-label" class="ce-material-label" text="线条颜色"/>
                 <ColorPicker id="scene-geometry-line-color" show-text="false" disabled-alpha="true"/>
-              </VBox>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-tube-radius-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="管状半径"/>
-                <InputNumber id="scene-geometry-tube-radius" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-tube-radius-label" class="ce-material-label" text="管状半径"/>
+                <InputNumber id="scene-geometry-tube-radius" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-tube-segments-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="截面段数"/>
-                <InputNumber id="scene-geometry-tube-segments" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-tube-segments-label" class="ce-material-label" text="截面段数"/>
+                <InputNumber id="scene-geometry-tube-segments" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-tube-cap-row" state="collapsed" slot-cross-align="stretch">
               <Checkbox id="scene-geometry-tube-cap" text="开放曲线端盖"/>
@@ -370,102 +370,102 @@
               <Button id="scene-geometry-edit-controls" text="编辑控制点"/>
             </Visibility>
             <Visibility id="scene-geometry-point-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="当前控制点"/>
+              <InspectorRow>
+                <Label id="scene-geometry-point-label" class="ce-material-label" text="当前控制点"/>
                 <Select id="scene-geometry-point">
                 </Select>
-              </VBox>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-degree-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="次数 Degree"/>
-                <InputNumber id="scene-geometry-degree" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-degree-label" class="ce-material-label" text="次数 Degree"/>
+                <InputNumber id="scene-geometry-degree" height="30" spinner-width="22" value="1" step="1" format="#" drag-snap-to-step="true"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-closed-row" state="collapsed" slot-cross-align="stretch">
               <Checkbox id="scene-geometry-closed" text="闭合"/>
             </Visibility>
             <Visibility id="scene-geometry-point-x-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="位置 X"/>
-                <InputNumber id="scene-geometry-point-x" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-point-x-label" class="ce-material-label" text="位置 X"/>
+                <InputNumber id="scene-geometry-point-x" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-point-y-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="位置 Y"/>
-                <InputNumber id="scene-geometry-point-y" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-point-y-label" class="ce-material-label" text="位置 Y"/>
+                <InputNumber id="scene-geometry-point-y" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-point-z-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="位置 Z"/>
-                <InputNumber id="scene-geometry-point-z" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-point-z-label" class="ce-material-label" text="位置 Z"/>
+                <InputNumber id="scene-geometry-point-z" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-handle-mode-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="手柄模式"/>
+              <InspectorRow>
+                <Label id="scene-geometry-handle-mode-label" class="ce-material-label" text="手柄模式"/>
                 <Select id="scene-geometry-handle-mode">
                   <Option value="free" label="自由 Free"/>
                   <Option value="aligned" label="共线 Aligned"/>
                   <Option value="mirrored" label="镜像 Mirrored"/>
                 </Select>
-              </VBox>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-left-x-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="左手柄 X"/>
-                <InputNumber id="scene-geometry-left-x" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-left-x-label" class="ce-material-label" text="左手柄 X"/>
+                <InputNumber id="scene-geometry-left-x" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-left-y-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="左手柄 Y"/>
-                <InputNumber id="scene-geometry-left-y" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-left-y-label" class="ce-material-label" text="左手柄 Y"/>
+                <InputNumber id="scene-geometry-left-y" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-left-z-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="左手柄 Z"/>
-                <InputNumber id="scene-geometry-left-z" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-left-z-label" class="ce-material-label" text="左手柄 Z"/>
+                <InputNumber id="scene-geometry-left-z" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-right-x-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="右手柄 X"/>
-                <InputNumber id="scene-geometry-right-x" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-right-x-label" class="ce-material-label" text="右手柄 X"/>
+                <InputNumber id="scene-geometry-right-x" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-right-y-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="右手柄 Y"/>
-                <InputNumber id="scene-geometry-right-y" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-right-y-label" class="ce-material-label" text="右手柄 Y"/>
+                <InputNumber id="scene-geometry-right-y" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-right-z-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="右手柄 Z"/>
-                <InputNumber id="scene-geometry-right-z" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-right-z-label" class="ce-material-label" text="右手柄 Z"/>
+                <InputNumber id="scene-geometry-right-z" height="30" spinner-width="22" value="1" step="0.1" format="#.###" suffix="m"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-weight-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="权重"/>
-                <InputNumber id="scene-geometry-weight" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-weight-label" class="ce-material-label" text="权重"/>
+                <InputNumber id="scene-geometry-weight" height="30" spinner-width="22" value="1" step="0.1" format="#.###"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-uv-u-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="UV 平铺 U"/>
-                <InputNumber id="scene-geometry-uv-u" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-uv-u-label" class="ce-material-label" text="UV 平铺 U"/>
+                <InputNumber id="scene-geometry-uv-u" height="30" spinner-width="22" value="1" step="0.1" format="#.###"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-uv-v-row" state="collapsed" slot-cross-align="stretch">
-              <VBox class="ce-material-row">
-                <Label class="ce-material-label" text="UV 平铺 V"/>
-                <InputNumber id="scene-geometry-uv-v" width="220" slot-cross-align="stretch" height="30" spinner-width="22" value="1" step="0.1" format="#.###"/>
-              </VBox>
+              <InspectorRow>
+                <Label id="scene-geometry-uv-v-label" class="ce-material-label" text="UV 平铺 V"/>
+                <InputNumber id="scene-geometry-uv-v" height="30" spinner-width="22" value="1" step="0.1" format="#.###"/>
+              </InspectorRow>
             </Visibility>
             <Visibility id="scene-geometry-cast-shadows-row" state="collapsed" slot-cross-align="stretch">
               <Checkbox id="scene-geometry-cast-shadows" text="投射阴影"/>

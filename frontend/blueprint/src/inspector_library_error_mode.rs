@@ -6,7 +6,7 @@ use cell_semantics::SemanticValue;
 
 /// 业务错误模式选择的本地草稿，冻结选项、原上下文与提交反馈。
 pub(super) struct ErrorModeDraft {
-    pub(super) key: FieldRowKey<Target>,
+    pub(super) key: RowKey<Target>,
     context: BlueprintEditContext,
     node: blueprint_editor::NodeId,
     choices: Vec<BlueprintInspectorChoice>,
@@ -26,7 +26,7 @@ fn current_value(snapshot: &BlueprintInspectorSnapshot, spec: &FieldSpec) -> Opt
         .map(|choice| choice.value.clone())
 }
 
-impl BlueprintInspectorRows {
+impl BlueprintNodeInspector {
     pub(super) fn error_mode_has_unconfirmed_draft(&self) -> bool {
         self.error_mode_draft
             .as_ref()
@@ -48,7 +48,7 @@ impl BlueprintInspectorRows {
     pub(super) fn handle_error_mode_cancel(
         &mut self,
         action: &UiAction,
-        key: &FieldRowKey<Target>,
+        key: &RowKey<Target>,
         views: &BlueprintViews,
         ui: &mut DeclarativeUi,
     ) -> bool {
@@ -78,7 +78,7 @@ impl BlueprintInspectorRows {
     pub(super) fn sync_error_mode_row(
         &mut self,
         ui: &mut DeclarativeUi,
-        key: &FieldRowKey<Target>,
+        key: &RowKey<Target>,
         spec: Option<&FieldSpec>,
         snapshot: Option<&BlueprintInspectorSnapshot>,
     ) {
@@ -200,7 +200,7 @@ impl BlueprintInspectorRows {
     pub(super) fn handle_error_mode_action(
         &mut self,
         action: &UiAction,
-        key: &FieldRowKey<Target>,
+        key: &RowKey<Target>,
         snapshot: &BlueprintInspectorSnapshot,
         views: &BlueprintViews,
         ui: &mut DeclarativeUi,

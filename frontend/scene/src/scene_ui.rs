@@ -6,10 +6,10 @@ use crate::{
     inspector_transform::{
         SceneInspectorVersion, TransformDraft, TransformEditState, TransformSync,
     },
-    inspector_widgets::{SceneInspectorWidgetState, SceneInspectorWidgets},
+    inspector_widgets::{SceneInspectorWidgetState, SceneInspectorWidgets, TransformInspectorWork},
     scene_document_view::SceneCanvasIds,
 };
-use cell_3d::document::SceneEntityId;
+use cell_3d::document::{SceneEntityId, SceneTransform};
 use db::{AssetId, ProjectId};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
@@ -36,6 +36,7 @@ pub struct SceneUiFrame<'a> {
     pub residency_loading: bool,
     pub selected_prefab: bool,
     pub inspector_is_editor: bool,
+    pub viewport_transform: Option<SceneTransform>,
     pub preview_error: Option<&'a str>,
     pub scene_status: String,
 }
@@ -59,12 +60,15 @@ pub struct SceneUi {
     components: crate::inspector_components::ComponentInspectors,
     material: MaterialEditState,
     transform: TransformEditState,
+    accepted_transform: Option<TransformDraft>,
+    transform_open: bool,
     pointer_down: bool,
     cancelled: bool,
     parameter_edit: Option<(WidgetId, crate::inspector_components::ParameterAction)>,
     parameter_commit: bool,
     preview_blocked: bool,
     transform_rejection: Option<&'static str>,
+    rejected_transform_axis: Option<usize>,
     entity_target: Option<(Version, SceneEntityId)>,
 }
 
@@ -84,12 +88,15 @@ impl SceneUi {
             components: crate::inspector_components::ComponentInspectors::new(output)?,
             material: MaterialEditState::default(),
             transform: TransformEditState::default(),
+            accepted_transform: None,
+            transform_open: false,
             pointer_down: false,
             cancelled: false,
             parameter_edit: None,
             parameter_commit: false,
             preview_blocked: false,
             transform_rejection: None,
+            rejected_transform_axis: None,
             entity_target: None,
         })
     }
@@ -105,7 +112,17 @@ impl SceneUi {
     }
 
     pub fn inspector_outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
-        self.components.outputs_mut()
+        let mut outputs = self.components.outputs_mut();
+        outputs.extend(self.widgets.outputs_mut());
+        outputs
+    }
+
+    pub fn transform_control_id(&self, name: &str) -> Option<WidgetId> {
+        self.widgets.transform_control_id(name)
+    }
+
+    pub fn transform_inspector_work(&self) -> &TransformInspectorWork {
+        self.widgets.transform_work()
     }
 
     pub fn material_summary_label_ids(&self) -> Option<(WidgetId, WidgetId)> {
@@ -132,6 +149,7 @@ impl SceneUi {
         frame: SceneUiFrame<'_>,
         options: impl FnOnce() -> Result<Vec<MaterialOption>, String>,
     ) {
+        let editing_axis = self.transform.editing_axis();
         self.preview_blocked = frame.preview_error.is_some();
         if self.preview_blocked {
             self.transform.block_preview();
@@ -154,23 +172,48 @@ impl SceneUi {
         });
         let selected = frame.selected;
         self.entity_target = version.zip(selected);
-        let accepted = snapshot.and_then(|s| {
+        let accepted_basis = self
+            .accepted_transform
+            .map(|draft| (draft.version, draft.entity));
+        self.accepted_transform = snapshot.and_then(|s| {
             let entity = selected?;
-            Some(TransformDraft::new(
-                version?,
-                entity,
-                *s.scene.transform(entity)?,
-            ))
+            let version = version?;
+            let transform = *s.scene.transform(entity)?;
+            self.accepted_transform
+                .filter(|cached| {
+                    cached.version == version
+                        && cached.entity == entity
+                        && cached.transform == transform
+                })
+                .or_else(|| Some(TransformDraft::new(version, entity, transform)))
         });
+        let accepted = self.accepted_transform;
+        let transform_basis_changed =
+            accepted.map(|draft| (draft.version, draft.entity)) != accepted_basis;
         let ready = current.is_some() && frame.edit_ready && !self.preview_blocked;
+        let show_transform = active && frame.inspector_is_editor && accepted.is_some();
+        self.transform_open =
+            show_transform && self.widgets.transform_expanded(ui.runtime().scene());
+        let transform_ready = ready && frame.write_access && frame.viewport_transform.is_none();
+        if !self.transform_open || !transform_ready {
+            self.transform.cancel_edit();
+        }
         let projection = self.transform.sync(TransformSync {
             accepted,
             version,
             current: current.is_some(),
             author_pending: frame.pending_author,
-            inspector_is_editor: frame.inspector_is_editor,
-            ready,
+            inspector_is_editor: show_transform,
+            ready: transform_ready,
         });
+        if let Some(axis) = editing_axis
+            && (projection.owner_changed
+                || projection.basis_changed
+                || !self.transform_open
+                || !transform_ready)
+        {
+            self.widgets.retire_transform_edit(ui, axis);
+        }
         let name = snapshot
             .and_then(|snapshot| selected.and_then(|id| snapshot.scene.entities.get(&id)))
             .map(|entity| entity.name.clone())
@@ -178,15 +221,12 @@ impl SceneUi {
         self.widgets.sync(
             ui,
             SceneInspectorWidgetState {
-                active,
-                inspector_is_editor: frame.inspector_is_editor,
-                visible: projection.visible,
-                owner_changed: projection.owner_changed,
-                basis_changed: projection.basis_changed,
-                enabled: frame.inspector_is_editor
-                    && accepted.is_some()
-                    && frame.write_access
-                    && !self.preview_blocked,
+                transform: projection.visible,
+                viewport_transform: frame.viewport_transform,
+                show_transform,
+                transform_open: self.transform_open,
+                transform_basis_changed,
+                enabled: show_transform && frame.write_access && !self.preview_blocked,
                 ready,
                 submitted: self.transform.submitted.is_some(),
                 linked_scale: self.transform.linked_scale,
@@ -226,16 +266,6 @@ impl SceneUi {
             frame.pending_author,
         );
         self.sync_materials(ui, snapshot, version, frame, ready, options);
-    }
-
-    /// 显示视口持有的未发布草稿；此手势期间输入控件只读。
-    pub fn show_viewport_draft(
-        &mut self,
-        ui: &mut DeclarativeUi,
-        transform: cell_3d::document::SceneTransform,
-    ) {
-        self.widgets
-            .show_viewport_draft(ui, self.transform.displayed, transform);
     }
 
     fn sync_materials(
@@ -439,10 +469,11 @@ impl SceneUi {
     }
     pub fn cancel_author_drafts(&mut self, ui: &mut DeclarativeUi) {
         self.section.cancel_draft();
+        let editing_axis = self.transform.editing_axis();
         self.transform.cancel_author_drafts();
         self.material.cancel_for_execution();
         self.components.cancel_for_execution();
-        self.widgets.cancel_author_drafts(ui);
+        self.widgets.cancel_author_drafts(ui, editing_axis);
         self.components.cancel_parameter_edits(ui);
         self.cancelled = true;
     }
@@ -485,22 +516,27 @@ impl SceneUi {
             if let UiActionValue::Text(part) = &action.value
                 && !self.transform.reset(part, self.preview_blocked)
             {
-                self.reject_transform_start();
+                self.reject_transform_start(None);
             }
             return true;
         }
         let Some(axis) = self.widgets.axis_for(action.source) else {
             return false;
         };
+        if !self.transform_open {
+            return true;
+        }
         match action.kind {
             UiActionKind::EditStarted => {
                 if !self.transform.begin_edit(axis, self.preview_blocked) {
-                    self.reject_transform_start();
+                    self.reject_transform_start(Some(axis));
                 }
             }
             UiActionKind::ValueChanged | UiActionKind::Incremented | UiActionKind::Decremented => {
-                if let UiActionValue::Number(value) = action.value {
-                    self.transform.update_axis(axis, value);
+                if let UiActionValue::Number(value) = action.value
+                    && !self.transform.update_axis(axis, value)
+                {
+                    self.widgets.restore_transform_axis(axis);
                 }
             }
             UiActionKind::EditConfirmed => {
@@ -510,8 +546,12 @@ impl SceneUi {
                     None
                 };
                 self.transform.confirm_axis(axis, value);
+                self.widgets.restore_transform_axis(axis);
             }
-            UiActionKind::EditCancelled => self.transform.cancel_axis(axis),
+            UiActionKind::EditCancelled => {
+                self.transform.cancel_axis(axis);
+                self.widgets.restore_transform_axis(axis);
+            }
             // Enter 面向运行端的事件不是第二次作者确认。
             UiActionKind::Submitted => {}
             _ => return false,
@@ -519,7 +559,21 @@ impl SceneUi {
         true
     }
 
-    fn reject_transform_start(&mut self) {
+    pub fn transform_group_action(&mut self, ui: &mut DeclarativeUi, action: &UiAction) -> bool {
+        let Some(expanded) = self.widgets.transform_group_action(action) else {
+            return false;
+        };
+        self.transform_open = expanded;
+        if !expanded {
+            let axis = self.transform.editing_axis();
+            self.transform.cancel_edit();
+            self.widgets.cancel_author_drafts(ui, axis);
+        }
+        true
+    }
+
+    fn reject_transform_start(&mut self, axis: Option<usize>) {
+        self.rejected_transform_axis = axis;
         self.transform_rejection = Some(if self.transform.submitted.is_some() {
             "上一段变换正在提交，请等待完成后重新编辑"
         } else {
@@ -531,8 +585,12 @@ impl SceneUi {
         self.transform_rejection.take()
     }
 
-    pub fn cancel_transform_widgets(&self, ui: &mut DeclarativeUi) {
-        self.widgets.cancel_author_drafts(ui);
+    pub fn cancel_transform_widgets(&mut self, ui: &mut DeclarativeUi) {
+        let axis = self
+            .rejected_transform_axis
+            .take()
+            .or(self.transform.editing_axis());
+        self.widgets.cancel_author_drafts(ui, axis);
     }
 
     pub fn take_confirmed_transform(&mut self) -> Option<TransformDraft> {

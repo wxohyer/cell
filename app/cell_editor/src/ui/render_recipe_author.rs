@@ -74,26 +74,6 @@ impl CellEditor {
             );
         }
     }
-    pub(super) fn select_recipe_inspector_tab(&mut self) {
-        if self.inspector_owner == InspectorOwner::Editor
-            && self
-                .project_controller
-                .active_document()
-                .is_some_and(|(_, kind)| kind == EditorKind::RenderRecipe)
-            && let Some(id) = self.declarative.output().id("scene-properties-tabs")
-        {
-            self.declarative
-                .runtime_mut()
-                .scene_mut()
-                .with_widget_mut(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::TabView>()
-                        .unwrap()
-                        .set_active_key("render-recipe")
-                });
-        }
-    }
     pub(super) fn handle_recipe_author_action(&mut self, action: &eui::UiAction) -> bool {
         let Some(decision) = self.recipe_inspector.action(&mut self.declarative, action) else {
             return false;

@@ -40,6 +40,8 @@ impl SceneUi {
         controller: &ProjectController,
         inspector_is_editor: bool,
         preview_error: Option<&str>,
+        viewport_transform: Option<SceneTransform>,
+        gizmo_hint: Option<&str>,
     ) {
         self.presentation
             .set_audio_options(controller.scene_audio_options().unwrap_or_default());
@@ -59,8 +61,9 @@ impl SceneUi {
                 selected_prefab: controller.scene_selected_prefab().is_some(),
                 inspector_is_editor,
                 preview_error,
+                viewport_transform,
                 scene_status: if preview_error.is_none() {
-                    controller.scene_status()
+                    gizmo_hint.map_or_else(|| controller.scene_status(), str::to_owned)
                 } else {
                     String::new()
                 },

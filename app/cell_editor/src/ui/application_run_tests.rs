@@ -539,7 +539,8 @@ fn activate_author_tab(app: &mut CellEditor, asset: db::AssetId) {
 
 fn name_field(app: &mut CellEditor) -> WidgetId {
     let rows = app
-        .ui_inspector_rows
+        .inspector_host
+        .ui
         .outputs_mut()
         .into_iter()
         .filter_map(|row| Some((row.id("ui-row-label")?, row.id("ui-row-text")?)))

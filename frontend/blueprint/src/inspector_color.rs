@@ -1,302 +1,159 @@
-//! 将共享颜色候选适配到蓝图原图身份与修订租约。
+//! The native picker owns its popup, presets, channel inputs and in-progress color.
+//! Only an EditConfirmed event on the original field lease can change the document.
 use super::*;
-use editor_ui_shared::color_editor::{ColorEditController, ColorEditorControls, ColorSourceFormat};
+use editor_ui_shared::color_editor::{
+    ColorEditController, ColorSourceFormat, normalized_to_color32, parse_normalized_rgba,
+};
 
-/// 绑定原属性目标与作者修订的颜色候选，复用共享颜色控制器并追踪提交状态。
 pub(super) struct ColorDraft {
-    key: FieldRowKey<Target>,
+    pub(super) key: Key,
     context: BlueprintEditContext,
-    node: blueprint_editor::NodeId,
-    editor: ColorEditController,
-    palette_baseline: Option<ColorEditController>,
-    dispatching: bool,
+    picker: WidgetId,
+    pub(super) editing: bool,
 }
-impl BlueprintInspectorRows {
-    fn color_id(&mut self, key: &FieldRowKey<Target>, name: &str) -> Option<WidgetId> {
-        self.rows.row(key)?.id(name)
-    }
-    fn color_controls(&mut self, key: &FieldRowKey<Target>) -> ColorEditorControls {
-        ColorEditorControls {
-            palette: self.color_id(key, "blueprint-color-palette"),
-            source: self.color_id(key, "blueprint-color-source"),
-            channels: [
-                "blueprint-color-r",
-                "blueprint-color-g",
-                "blueprint-color-b",
-                "blueprint-color-a",
-            ]
-            .map(|name| self.color_id(key, name)),
-            error: self.color_id(key, "blueprint-color-error"),
-        }
-    }
-    pub(super) fn sync_color_row(
-        &mut self,
-        ui: &mut DeclarativeUi,
-        key: &FieldRowKey<Target>,
-        value: &str,
-        editable: bool,
-    ) {
-        let editor =
-            ColorEditController::new(value, ColorSourceFormat::NormalizedRgba, &ui.theme());
-        if let Some(id) = self.color_id(key, "blueprint-row-color") {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    let picker = widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::ColorPicker>()
-                        .unwrap();
-                    picker.style_mut().trigger_size = math::Vec2::splat(26.);
-                    picker.style_mut().swatch_size = 18.;
-                    picker.set_color(editor.color32());
-                    picker.set_enabled(editable);
-                    picker.set_open(false);
-                });
-        }
-        if let Some(id) = self.color_id(key, "blueprint-color-palette") {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::ColorPicker>()
-                        .unwrap()
-                        .set_inline_palette(true);
-                });
-        }
-    }
+
+impl BlueprintNodeInspector {
     pub(super) fn color_has_unconfirmed_draft(&self) -> bool {
-        self.color_draft
-            .as_ref()
-            .is_some_and(|draft| draft.editor.modified && !draft.dispatching)
+        self.color_draft.as_ref().is_some_and(|draft| draft.editing)
     }
+
+    fn restore_color(&self, ui: &mut DeclarativeUi, draft: &ColorDraft, close: bool) {
+        let value = self
+            .baseline_values
+            .get(&draft.key)
+            .and_then(|text| parse_normalized_rgba(text).ok())
+            .map(normalized_to_color32);
+        ui.runtime_mut()
+            .scene_mut()
+            .with_widget_mut(draft.picker, |widget| {
+                let picker = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::ColorPicker>()
+                    .unwrap();
+                picker.set_value(value);
+                picker.retire_edit_candidate();
+                if close {
+                    picker.set_open(false);
+                }
+            });
+    }
+
     pub(super) fn cancel_color_draft(&mut self, ui: &mut DeclarativeUi) -> bool {
         let Some(draft) = self.color_draft.take() else {
             return false;
         };
-        if let Some(id) = self.color_id(&draft.key, "blueprint-color-modal") {
-            ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Modal>()
-                    .unwrap()
-                    .set_visible(false);
-            });
-        }
-        // 已提交命令仍保留在 BlueprintViews 和 ProjectSession 中。
+        self.restore_color(ui, &draft, true);
         true
     }
-    pub(super) fn sync_color_draft(&mut self, ui: &mut DeclarativeUi, views: &BlueprintViews) {
-        let Some(mut draft) = self.color_draft.take() else {
+
+    pub(super) fn sync_color_draft(&mut self, ui: &mut DeclarativeUi) {
+        let Some(draft) = &self.color_draft else {
             return;
         };
-        let snapshot = self.field_snapshot(views, &draft.key);
-        let current = snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot.context == draft.context && snapshot.node == draft.node
-        }) && self.current.contains(&draft.key);
-        if !current {
-            self.color_draft = Some(draft);
+        if !self.current.contains(&draft.key) || !self.editable {
             self.cancel_color_draft(ui);
-            return;
+        } else if let Some(frame) = &self.frame
+            && frame.context != draft.context
+        {
+            let context = frame.context;
+            if draft.editing {
+                self.restore_color(ui, draft, false);
+            }
+            let draft = self.color_draft.as_mut().unwrap();
+            draft.context = context;
+            draft.editing = false;
         }
-        let snapshot = snapshot.unwrap();
-        if draft.dispatching && snapshot.pending.is_none() && snapshot.editable {
-            // 作者修订相同且待处理字段已终态退役意味着拒绝；不自动重试，也不静默替换为更新修订。
-            draft.dispatching = false;
-            draft.editor.error = Some("颜色确认未成功，原值未变；请重新确认".into());
-        }
-        self.color_controls(&draft.key)
-            .sync(ui, &draft.editor, None);
-        if let Some(id) = self.color_id(&draft.key, "blueprint-color-confirm") {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Button>()
-                        .unwrap()
-                        .set_enabled(!draft.dispatching && snapshot.editable);
-                });
-        }
-        self.color_draft = Some(draft);
     }
+
     pub(super) fn handle_color_action(
         &mut self,
         action: &UiAction,
-        key: &FieldRowKey<Target>,
-        spec: &blueprint_editor::inspector_schema::FieldSpec,
-        snapshot: &crate::blueprint_surface::BlueprintInspectorSnapshot,
+        key: &Key,
+        spec: &FieldSpec,
+        snapshot: &BlueprintInspectorSnapshot,
         views: &BlueprintViews,
         ui: &mut DeclarativeUi,
     ) -> Option<bool> {
-        if key.variant != "color-v1" {
+        if key.variant != "color-v1"
+            || self.rows.row(key)?.id("blueprint-row-color") != Some(action.source)
+        {
             return None;
         }
-        if self.color_id(key, "blueprint-row-color") == Some(action.source) {
-            if matches!(action.kind, UiActionKind::Opened | UiActionKind::Activated)
-                && snapshot.editable
-            {
-                if self.library_value_has_unconfirmed_draft(ui.runtime().scene()) {
-                    return Some(true);
+        match action.kind {
+            UiActionKind::Opened | UiActionKind::EditStarted => {
+                if self
+                    .color_draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.key != *key)
+                {
+                    self.cancel_color_draft(ui);
                 }
-                self.cancel_library_value_draft(ui);
-                self.cancel_color_draft(ui);
-                let draft = ColorDraft {
+                let draft = self.color_draft.get_or_insert_with(|| ColorDraft {
                     key: key.clone(),
                     context: snapshot.context,
-                    node: snapshot.node,
-                    editor: ColorEditController::new(
+                    picker: action.source,
+                    editing: false,
+                });
+                if action.kind == UiActionKind::EditStarted {
+                    draft.editing = snapshot.editable;
+                    draft.context = snapshot.context;
+                }
+            }
+            UiActionKind::EditConfirmed => {
+                let Some(draft) = self.color_draft.as_ref().filter(|d| d.key == *key) else {
+                    return Some(true);
+                };
+                let UiActionValue::Color { rgba, .. } = &action.value else {
+                    return Some(true);
+                };
+                let valid = draft.editing && draft.context == snapshot.context && snapshot.editable;
+                if valid {
+                    let mut editor = ColorEditController::new(
                         &spec.value,
                         ColorSourceFormat::NormalizedRgba,
                         &ui.theme(),
-                    ),
-                    palette_baseline: None,
-                    dispatching: false,
-                };
-                self.color_controls(key).sync(ui, &draft.editor, None);
-                if let Some(id) = self.color_id(key, "blueprint-row-color") {
-                    ui.runtime_mut()
-                        .scene_mut()
-                        .with_widget_mut_preserving_structure(id, |widget| {
-                            widget
-                                .as_any_mut()
-                                .downcast_mut::<eui::ColorPicker>()
-                                .unwrap()
-                                .set_open(false);
-                        });
-                }
-                if let Some(id) = self.color_id(key, "blueprint-color-modal") {
-                    ui.runtime_mut().scene_mut().with_widget_mut(id, |widget| {
-                        widget
-                            .as_any_mut()
-                            .downcast_mut::<eui::Modal>()
-                            .unwrap()
-                            .set_visible(true);
-                    });
-                }
-                self.color_draft = Some(draft);
-            }
-            return Some(true);
-        }
-        let mut draft = self.color_draft.take()?;
-        if draft.key != *key {
-            self.color_draft = Some(draft);
-            return None;
-        }
-        let controls = self.color_controls(key);
-        let modal = self.color_id(key, "blueprint-color-modal");
-        let cancel = self.color_id(key, "blueprint-color-cancel");
-        let confirm = self.color_id(key, "blueprint-color-confirm");
-        let none = self.color_id(key, "blueprint-color-none");
-        if (modal == Some(action.source) && action.kind == UiActionKind::Dismissed)
-            || (cancel == Some(action.source) && action.kind == UiActionKind::Activated)
-        {
-            self.color_draft = Some(draft);
-            self.cancel_color_draft(ui);
-            return Some(true);
-        }
-        if confirm == Some(action.source) && action.kind == UiActionKind::Activated {
-            if !draft.dispatching {
-                let unchanged = draft.editor.valid
-                    && editor_ui_shared::color_editor::parse_normalized_rgba(
-                        &draft.editor.baseline,
-                    )
-                    .is_ok_and(|baseline| baseline == draft.editor.rgba);
-                if !draft.editor.modified || unchanged {
-                    self.color_draft = Some(draft);
-                    self.cancel_color_draft(ui);
-                    return Some(true);
-                }
-                if draft.editor.valid {
-                    match views.submit_inspector_field(
-                        draft.context,
-                        draft.node,
-                        Field::Value,
-                        draft.editor.candidate.clone(),
-                    ) {
-                        Ok(true) => {
-                            draft.dispatching = true;
+                    );
+                    // A no-op confirmation keeps the exact float4, including legacy named colors.
+                    if editor.color32().to_rgba() != *rgba {
+                        editor.set_palette(*rgba);
+                        if views
+                            .submit_inspector_field(
+                                draft.context,
+                                snapshot.node,
+                                spec.field,
+                                editor.candidate,
+                            )
+                            .unwrap_or(false)
+                        {
                             self.submitted = Some(key.clone());
+                            self.submitted_generation = views.inspector_draft_generation();
+                        } else {
+                            self.restore_color(ui, draft, false);
                         }
-                        Ok(false) => {
-                            draft.editor.error = Some("编辑基线已变化，请重新选择颜色".into())
-                        }
-                        Err(error) => draft.editor.error = Some(error),
                     }
+                } else if draft.editing {
+                    self.restore_color(ui, draft, false);
                 }
+                self.color_draft.as_mut().unwrap().editing = false;
             }
-        } else if controls.palette == Some(action.source) {
-            if !draft.dispatching {
-                match (&action.kind, &action.value) {
-                    (UiActionKind::EditStarted, _) => {
-                        draft.palette_baseline = Some(draft.editor.clone());
-                    }
-                    (UiActionKind::ValueChanged, UiActionValue::Color { rgba, .. }) => {
-                        draft.editor.set_palette(*rgba);
-                    }
-                    (UiActionKind::EditCancelled, _) => {
-                        if let Some(baseline) = draft.palette_baseline.take() {
-                            // 保留精确归一化 Float4 源值，不使用其 8 位预览值。
-                            draft.editor = baseline;
-                        }
-                    }
-                    (UiActionKind::EditConfirmed, _) => draft.palette_baseline = None,
-                    _ => {}
-                }
-            }
-            // Completed 仅表示拖动结束，不表示作者命令。
-        } else if controls.source == Some(action.source) {
-            if !draft.dispatching
-                && matches!(
-                    action.kind,
-                    UiActionKind::ValueChanged | UiActionKind::Submitted
-                )
-                && let UiActionValue::Text(source) = &action.value
-            {
-                draft.editor.set_source(source, &ui.theme());
-            }
-        } else if controls.channels.contains(&Some(action.source)) {
-            if !draft.dispatching
-                && matches!(
-                    action.kind,
-                    UiActionKind::ValueChanged | UiActionKind::Submitted
-                )
-            {
-                let mut values = controls.channels.map(|id| {
-                    id.and_then(|id| {
-                        ui.runtime().scene().with_widget(id, |widget| {
-                            widget
-                                .as_any()
-                                .downcast_ref::<eui::TextInput>()
-                                .unwrap()
-                                .text()
-                                .to_owned()
-                        })
-                    })
-                    .unwrap_or_default()
-                });
-                if let UiActionValue::Text(value) = &action.value
-                    && let Some(index) = controls
-                        .channels
-                        .iter()
-                        .position(|id| *id == Some(action.source))
+            UiActionKind::EditCancelled | UiActionKind::Closed => {
+                if self
+                    .color_draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.key == *key)
                 {
-                    values[index] = value.clone();
+                    let mut draft = self.color_draft.take().unwrap();
+                    if draft.editing {
+                        self.restore_color(ui, &draft, false);
+                    }
+                    if action.kind == UiActionKind::EditCancelled {
+                        draft.editing = false;
+                        self.color_draft = Some(draft);
+                    }
                 }
-                draft
-                    .editor
-                    .set_numeric(values.each_ref().map(String::as_str));
             }
-        } else if none == Some(action.source) && action.kind == UiActionKind::Activated {
-            if !draft.dispatching {
-                draft.editor.set_none();
-            }
-        } else {
-            self.color_draft = Some(draft);
-            return None;
+            _ => {}
         }
-        controls.sync(ui, &draft.editor, Some(action.source));
-        self.color_draft = Some(draft);
         Some(true)
     }
 }

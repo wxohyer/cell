@@ -19,7 +19,7 @@
 | [通用资源](src/asset_document.rs)、[图像状态](src/image_view_state.rs) | `AssetDocument`、`ImageViewState` | 图像画布、导航、背景、元数据和工具栏 |
 | [模型](src/model_document.rs)、[Prefab](src/prefab_document.rs) | `ModelDocument`、`PrefabDocument` | 模型/Gaussian、动画与 Prefab 文档视图；3D 视口复用 `scene_view` |
 | [材质](src/material_document.rs)、[展示台](src/material_preview.rs) | `MaterialDocument`、`MaterialPreview` | 球体、圆柱或项目模型的材质预览，以及当前来源状态 |
-| [材质表单](src/material_inspector.rs) | `MaterialInspector`、`MaterialDefinitionInspector` | 基础 PBR 或完整材质定义的临时编辑；同一容器只挂一种表单 |
+| [材质属性](src/material_definition_inspector.rs)、[属性行](src/material_definition_rows.rs) | `MaterialDefinitionInspector` | 正式材质定义资产面板，按折叠组挂载双列字段并投影临时草稿 |
 | [特效文档](src/effect_document.rs)、[作者表单](src/effect_author_inspector.rs) | `EffectDocument`、`EffectPreview`、`EffectAuthorInspector` | 特效回放、参数 Draft 和一次 Apply |
 | [配方文档](src/render_recipe_document.rs)、[表单](src/render_recipe_inspector.rs) | `RenderRecipeDocument`、`RenderRecipeInspector` | 配方相机、来源、环境、质量、展示及输出设置 |
 | [配方渲染](src/render_recipe_preview.rs)、[光追生产者](src/trace_recipe_preview.rs) | `RenderRecipePreview`、`TraceRecipePreview` | 复用光栅渲染器或在 Host 帧中编码有限光追批次 |

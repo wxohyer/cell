@@ -31,7 +31,8 @@ impl CellEditor {
             return Err("请先关闭弹层再切换作者表面".into());
         }
         if let Some(views) = self.editor_documents.active_blueprint_views() {
-            self.blueprint_inspector_rows
+            self.inspector_host
+                .blueprint
                 .cancel_focused_draft(&mut self.declarative, &views);
             views.cancel_input_drafts(self.declarative.runtime_mut().scene_mut());
         }

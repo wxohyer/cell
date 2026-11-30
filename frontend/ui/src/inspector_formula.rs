@@ -9,7 +9,7 @@ mod tests;
 
 /// 公式模态编辑的本地基线、候选及诊断；仅明确确认后转交原属性提交路径。
 pub(super) struct FormulaDraft {
-    key: FieldRowKey<Target>,
+    key: Key,
     root: UiNodeId,
     lease: UiInspectorLease,
     baseline: String,
@@ -40,17 +40,12 @@ impl FormulaDraft {
     }
 }
 
-impl UiInspectorRows {
-    fn formula_id(&mut self, key: &FieldRowKey<Target>, name: &str) -> Option<WidgetId> {
+impl UiWidgetInspector {
+    fn formula_id(&mut self, key: &Key, name: &str) -> Option<WidgetId> {
         self.rows.row(key)?.id(name)
     }
 
-    fn update_formula_preview(
-        &mut self,
-        ui: &mut DeclarativeUi,
-        key: &FieldRowKey<Target>,
-        source: &str,
-    ) {
+    fn update_formula_preview(&mut self, ui: &mut DeclarativeUi, key: &Key, source: &str) {
         if let Some(id) = self.formula_id(key, "ui-formula-preview") {
             ui.runtime_mut()
                 .scene_mut()
@@ -140,19 +135,18 @@ impl UiInspectorRows {
     pub(super) fn sync_formula_row(
         &mut self,
         ui: &mut DeclarativeUi,
-        key: &FieldRowKey<Target>,
+        key: &Key,
         editable: bool,
+        updates: &mut Updates,
     ) {
         if let Some(id) = self.formula_id(key, "ui-formula-open") {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Button>()
-                        .unwrap()
-                        .set_enabled(editable);
-                });
+            updates.patch::<eui::Button>(
+                ui,
+                id,
+                &key.field,
+                |button| button.is_enabled() != editable,
+                |button| button.set_enabled(editable),
+            );
         }
     }
 
@@ -195,7 +189,6 @@ impl UiInspectorRows {
         self.submitted
             .retain(|_, submission| submission.pending.is_some() || submission.rejected.is_some());
         // 已发送的请求不能删除或补偿；取消本地编辑后也遵守此规则。
-        self.presentation = None;
         true
     }
 
@@ -203,7 +196,7 @@ impl UiInspectorRows {
         let Some(mut draft) = self.formula_draft.take() else {
             return;
         };
-        let snapshot = views.inspector_snapshot();
+        let snapshot = views.inspector_frame();
         let invalid = !self.current.contains(&draft.key)
             || snapshot.as_ref().is_none_or(|snapshot| {
                 (!snapshot.editable && !snapshot.busy)
@@ -266,9 +259,9 @@ impl UiInspectorRows {
     pub(super) fn handle_formula_action(
         &mut self,
         action: &UiAction,
-        key: &FieldRowKey<Target>,
+        key: &Key,
         spec: &UiInspectorFieldSpec,
-        snapshot: &crate::author_view::UiInspectorSnapshot,
+        snapshot: &UiInspectorFrame,
         ui: &mut DeclarativeUi,
     ) -> FormulaAction {
         if key.variant != "formula-v1" {
@@ -316,8 +309,8 @@ impl UiInspectorRows {
                 self.update_formula_preview(ui, key, &spec.value);
                 if let Some(id) = self.formula_id(key, "ui-formula-preview") {
                     let math_style =
-                        if snapshot.fields.iter().any(|field| {
-                            field.key == "attribute.math-style" && field.value == "text"
+                        if self.values.values().any(|value| {
+                            matches!(value, InspectorValue::Field(field) if field.key == "attribute.math-style" && field.value == "text")
                         }) {
                             eui::MathStyle::Text
                         } else {

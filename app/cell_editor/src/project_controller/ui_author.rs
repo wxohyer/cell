@@ -1,5 +1,6 @@
 //! UI authoring owns transient selection only; all document changes use ProjectSession.
 use super::*;
+
 use cell_id::IdGeneratorExt;
 use cell_project::{ProjectAuthorDocumentRequest, ProjectRevision};
 use cell_semantics::{
@@ -11,6 +12,28 @@ use ui_editor::{
     author_commands::{UiAuthorCommandPlan, UiAuthorPlanError},
     layout_document::{LayoutBudget, LayoutDocument, StoredSlot},
 };
+
+// Errors from an uncertain delivery or retired result do not establish
+// whether author state advanced. Preserve the old display until its source
+// can be reconciled.
+fn definitive_ui_edit_rejection(code: ProjectSessionErrorCode) -> bool {
+    use ProjectSessionErrorCode as Error;
+    matches!(
+        code,
+        Error::InvalidRequest
+            | Error::InvalidTarget
+            | Error::BudgetExceeded
+            | Error::Cancelled
+            | Error::ReadOnly
+            | Error::Busy
+            | Error::LeaseBusy
+            | Error::NotFound
+            | Error::RevisionConflict
+            | Error::PermissionDenied
+            | Error::ExternalConflict
+            | Error::Unsupported
+    )
+}
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui_clipboard_tests.rs"]
@@ -3510,17 +3533,32 @@ impl ProjectController {
                             self.ui_author.select_created = None;
                             self.ui_author.refresh_requested = true;
                         }
-                        return scene_controller_error(
+                        let mut outcome = scene_controller_error(
                             ProjectSessionErrorCode::RevisionConflict,
                             format!("{label} 未被项目会话接受：{:?}", result.status),
                         );
+                        if current
+                            && matches!(
+                                result.status,
+                                cell_project::ProjectSessionEditStatus::Rejected
+                                    | cell_project::ProjectSessionEditStatus::Conflict
+                                    | cell_project::ProjectSessionEditStatus::Unsupported
+                            )
+                        {
+                            outcome.ui_projection_rejected = Some((key.project, key.asset));
+                        }
+                        return outcome;
                     }
                     Err(error) => {
                         if current {
                             self.ui_author.select_created = None;
                             self.ui_author.refresh_requested = true;
                         }
-                        return scene_port_outcome(error);
+                        let rejected = current && definitive_ui_edit_rejection(error.code());
+                        let mut outcome = scene_port_outcome(error);
+                        outcome.ui_projection_rejected =
+                            rejected.then_some((key.project, key.asset));
+                        return outcome;
                     }
                 };
                 let same_binding = self
@@ -3568,6 +3606,9 @@ impl ProjectController {
                         return ProjectControllerOutcome {
                             status: format!("{label} · 会话编辑 {}", accepted.to.seq),
                             model_changed: true,
+                            ui_projection_rejected: (accepted.from == accepted.to
+                                && accepted.changes.is_empty())
+                            .then_some((key.project, key.asset)),
                             ..Default::default()
                         };
                     }
@@ -3673,7 +3714,15 @@ impl ProjectController {
                             .as_ref()
                             .is_some_and(|s| s.manifest().project_id == key.project) =>
                     {
-                        if self.try_apply_ui_local_result(key, &result) {
+                        let rejected = current
+                            && matches!(
+                                result.status,
+                                cell_project::ProjectCommandStatus::Validated
+                                    | cell_project::ProjectCommandStatus::Rejected
+                                    | cell_project::ProjectCommandStatus::Conflict
+                                    | cell_project::ProjectCommandStatus::Unsupported
+                            );
+                        let mut outcome = if self.try_apply_ui_local_result(key, &result) {
                             self.apply_task_event(ProjectTaskEvent::CommandCompleted {
                                 result,
                                 label,
@@ -3685,14 +3734,21 @@ impl ProjectController {
                                 label,
                                 effects: CommandCompletionEffects::default(),
                             })
-                        }
+                        };
+                        outcome.ui_projection_rejected =
+                            rejected.then_some((key.project, key.asset));
+                        outcome
                     }
                     Ok(_) => outcome("原项目 UI 操作已完成"),
                     Err(e) if current => {
                         self.ui_author.select_created = None;
                         self.invalidate_ui_snapshot();
                         self.ui_author.error = Some(e.to_string());
-                        scene_port_outcome(e)
+                        let rejected = definitive_ui_edit_rejection(e.code());
+                        let mut outcome = scene_port_outcome(e);
+                        outcome.ui_projection_rejected =
+                            rejected.then_some((key.project, key.asset));
+                        outcome
                     }
                     Err(_) => outcome(self.ui_status()),
                 }

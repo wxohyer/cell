@@ -1,0 +1,10 @@
+<SizeBox height="30" padding="0">
+  <AnchorPanel>
+    <Label id="scene-transform-label" class="ce-transform-label" slot-x="point(0, 12px)" slot-y="point(0, 7px)"/>
+    <AxisTripleField class="ce-transform-triplet" labels="inside" slot-x="stretch(0, 1, 52px, 12px)" slot-y="stretch(0, 1, 0, 0)">
+      <X><InputNumber id="scene-transform-x" class="ce-transform-triplet-input ce-transform-axis-input" step="0.1" format="#.##"/></X>
+      <Y><InputNumber id="scene-transform-y" class="ce-transform-triplet-input ce-transform-axis-input" step="0.1" format="#.##"/></Y>
+      <Z><InputNumber id="scene-transform-z" class="ce-transform-triplet-input ce-transform-axis-input" step="0.1" format="#.##"/></Z>
+    </AxisTripleField>
+  </AnchorPanel>
+</SizeBox>

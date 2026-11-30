@@ -85,7 +85,7 @@ impl CellEditor {
         asset: db::AssetId,
         lease: MaterialPreviewLease,
     ) -> bool {
-        let candidate = self.material_inspector.definition_preview_candidate();
+        let candidate = self.inspector_host.material.definition_preview_candidate();
         let Some(candidate) = candidate.filter(|candidate| {
             matches!(
                 candidate.kind,

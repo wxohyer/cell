@@ -402,7 +402,8 @@ fn real_bridge_selection_draft_cancel_confirm_and_input_ack() {
         ),
     );
     assert!(
-        !app.blueprint_inspector_rows
+        !app.inspector_host
+            .blueprint
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
     assert_eq!(authority(&app), before);
@@ -431,7 +432,8 @@ fn real_bridge_selection_draft_cancel_confirm_and_input_ack() {
         "input_conflict"
     );
     assert!(
-        !app.blueprint_inspector_rows
+        !app.inspector_host
+            .blueprint
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
     assert_eq!(authority(&app), before);
@@ -451,7 +453,8 @@ fn real_bridge_selection_draft_cancel_confirm_and_input_ack() {
         "ui_consumed"
     );
     assert!(
-        app.blueprint_inspector_rows
+        app.inspector_host
+            .blueprint
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
     assert_eq!(authority(&app), before);
@@ -464,7 +467,8 @@ fn real_bridge_selection_draft_cancel_confirm_and_input_ack() {
     finish(&mut app, &operation).unwrap();
     assert_eq!(authority(&app), before);
     assert!(
-        !app.blueprint_inspector_rows
+        !app.inspector_host
+            .blueprint
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
     let observation = observe(&mut app);
@@ -618,7 +622,8 @@ fn real_bridge_stale_selection_expiry_and_retiring_do_not_replay() {
     assert!(finish(&mut app, &operation).is_err());
     frame(&mut app);
     assert!(
-        !app.blueprint_inspector_rows
+        !app.inspector_host
+            .blueprint
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
     assert_eq!(authority(&app), before);
@@ -657,7 +662,8 @@ fn real_bridge_stale_selection_expiry_and_retiring_do_not_replay() {
     frame(&mut app);
     assert!(finish(&mut app, &operation).is_err());
     assert!(
-        !app.blueprint_inspector_rows
+        !app.inspector_host
+            .blueprint
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
     assert_eq!(authority(&app), before);
@@ -779,7 +785,8 @@ fn real_ui_test_focus_mask_rejects_inspector_observe_and_perform() {
     assert!(finish(&mut app, started["operation"].as_str().unwrap()).is_err());
     assert_eq!(authority(&app), before);
     assert!(
-        !app.blueprint_inspector_rows
+        !app.inspector_host
+            .blueprint
             .has_unconfirmed_draft(app.declarative.runtime().scene())
     );
 }

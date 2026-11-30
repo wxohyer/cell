@@ -24,6 +24,7 @@ impl ProjectController {
         if self.blueprint_author.session_edits
             || self.ui_author.session_edits
             || self.scene.session_edits
+            || self.scene.authoring_mode == ProjectAuthoringMode::Session
         {
             return self.save_project_session_edits();
         }
@@ -71,12 +72,14 @@ impl ProjectController {
                         cursor,
                     )
                     .await;
-                ProjectTaskEvent::ProjectSessionSaved {
-                    project,
-                    session,
-                    label: "保存项目".into(),
-                    result,
-                }
+                ProjectTaskEvent::ProjectSaveCompleted(Box::new(
+                    ProjectTaskEvent::ProjectSessionSaved {
+                        project,
+                        session,
+                        label: "保存项目".into(),
+                        result,
+                    },
+                ))
             },
             "正在保存项目会话…".into(),
         )

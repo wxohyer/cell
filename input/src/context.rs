@@ -116,6 +116,7 @@ impl InputContext {
         &mut self,
         event: InputEvent,
         pressed_mouse_buttons: &HashSet<MouseButton>,
+        modifiers: &[bool; 4],
     ) -> bool {
         if !self.enabled {
             return false;
@@ -125,7 +126,7 @@ impl InputContext {
         // 优先级 Context，避免声明顺序意外改变同一 Context 的行为。
         let mut matched = Vec::with_capacity(self.actions.len());
         for action in &mut self.actions {
-            matched.push(action.handle_event(event, pressed_mouse_buttons));
+            matched.push(action.handle_event(event, pressed_mouse_buttons, modifiers));
         }
         let active_actions = self
             .actions
@@ -245,11 +246,12 @@ impl ActionRuntime {
         &mut self,
         event: InputEvent,
         pressed_mouse_buttons: &HashSet<MouseButton>,
+        modifiers: &[bool; 4],
     ) -> bool {
         let mut matched = false;
         let mut changed = false;
         for binding in &mut self.bindings {
-            let result = binding.handle_event(event, pressed_mouse_buttons, self.kind);
+            let result = binding.handle_event(event, pressed_mouse_buttons, self.kind, modifiers);
             matched |= result.matched;
             changed |= result.changed;
         }

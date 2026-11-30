@@ -56,21 +56,25 @@ impl CellEditor {
         {
             return;
         }
-        let pixel = input.axis2d("blueprint.canvas.pan_pixel_scroll");
-        let pan = pixel + input.axis2d("blueprint.canvas.pan_trackpad");
+        let pixel_pan = input.axis2d("blueprint.canvas.pan_pixel_scroll");
+        let pixel_zoom = input.axis2d("blueprint.canvas.zoom_pixel_scroll");
+        let pan = pixel_pan + input.axis2d("blueprint.canvas.pan_trackpad");
+        let scroll_zoom = pixel_zoom.y + input.axis2d("blueprint.canvas.zoom_trackpad").y;
         let wheel = input.axis1d("blueprint.canvas.zoom_wheel");
         let pinch = input.axis1d("blueprint.canvas.zoom_pinch");
-        if pan.length_squared() > f32::EPSILON
-            || wheel.abs() > f32::EPSILON
-            || pinch.abs() > f32::EPSILON
-        {
-            let factor = 2.0_f32.powf(wheel * 0.12) * (1. + pinch).clamp(0.5, 1.5);
+        let suppress_wheel = pixel_pan != Vec2::ZERO || pixel_zoom != Vec2::ZERO || wheel != 0.;
+        if suppress_wheel || pan != Vec2::ZERO || scroll_zoom != 0. || pinch != 0. {
+            // Exponential zoom makes the same scroll distance produce the same scale ratio
+            // regardless of how the OS batches the trackpad samples.
+            let factor = 2.0_f32.powf(wheel * 0.12)
+                * (scroll_zoom * 0.003).clamp(-4., 4.).exp()
+                * (1. + pinch).clamp(0.5, 1.5);
             self.blueprint_views.navigate_canvas(
                 self.declarative.runtime_mut().scene_mut(),
                 point,
                 pan,
                 factor,
-                pixel.length_squared() > 0. || wheel != 0.,
+                suppress_wheel,
             );
         }
     }

@@ -861,6 +861,64 @@ mod tests {
         });
     }
     #[test]
+    fn blueprint_command_scroll_routes_each_sample_by_its_modifier_state() {
+        use math::Vec2;
+        use winit::dpi::PhysicalPosition;
+        use winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent};
+        use winit::keyboard::ModifiersState;
+
+        let mut input = InputManager::new();
+        input
+            .apply_config(CellEditorCommandRegistry::new().input_config())
+            .unwrap();
+        let scroll = |delta| WindowEvent::MouseWheel {
+            device_id: DeviceId::dummy(),
+            delta,
+            phase: TouchPhase::Moved,
+        };
+
+        input.handle_window_event(&scroll(MouseScrollDelta::PixelDelta(
+            PhysicalPosition::new(1., 2.),
+        )));
+        modifier_window(&mut input, ModifiersState::SUPER);
+        input.handle_window_event(&scroll(MouseScrollDelta::PixelDelta(
+            PhysicalPosition::new(3., 0.25),
+        )));
+        input.handle_input_event(InputEvent::TouchpadSwipe(Vec2::new(6., -0.5)));
+        input.handle_window_event(&scroll(MouseScrollDelta::LineDelta(0., 1.)));
+        modifier_window(&mut input, ModifiersState::empty());
+        input.handle_window_event(&scroll(MouseScrollDelta::PixelDelta(
+            PhysicalPosition::new(4., 5.),
+        )));
+        input.handle_input_event(InputEvent::TouchpadSwipe(Vec2::new(7., 8.)));
+
+        let frame = input.next_frame();
+        assert_eq!(
+            frame.axis2d("blueprint.canvas.pan_pixel_scroll"),
+            Vec2::new(5., 7.)
+        );
+        assert_eq!(
+            frame.axis2d("blueprint.canvas.zoom_pixel_scroll"),
+            Vec2::new(3., 0.25)
+        );
+        assert_eq!(
+            frame.axis2d("blueprint.canvas.pan_trackpad"),
+            Vec2::new(7., 8.)
+        );
+        assert_eq!(
+            frame.axis2d("blueprint.canvas.zoom_trackpad"),
+            Vec2::new(6., -0.5)
+        );
+        assert_eq!(frame.axis1d("blueprint.canvas.zoom_wheel"), 1.);
+        let next = input.next_frame();
+        assert_eq!(
+            next.axis2d("blueprint.canvas.zoom_pixel_scroll"),
+            Vec2::ZERO
+        );
+        assert_eq!(next.axis2d("blueprint.canvas.zoom_trackpad"), Vec2::ZERO);
+    }
+
+    #[test]
     fn disconnect_binding_resolves_the_actual_pointer_event_order_in_one_frame() {
         use winit::keyboard::ModifiersState;
         for order in 0..3 {

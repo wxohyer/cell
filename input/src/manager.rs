@@ -325,7 +325,7 @@ impl InputManager {
     fn dispatch_to_contexts(&mut self, event: InputEvent) -> bool {
         let mut consumed = false;
         for context in &mut self.contexts {
-            if context.handle_event(event, &self.pressed_mouse_buttons) {
+            if context.handle_event(event, &self.pressed_mouse_buttons, &self.modifier_state) {
                 consumed = true;
                 // Release 必须继续广播，以清理此前可能已经在低优先级 Context
                 // 中按下的持久状态；返回值仍表示它已被高优先级 Context 消费。
@@ -1364,7 +1364,10 @@ mod tests {
             )
             .with_action(
                 ActionConfig::new("high.swipe", ActionKind::Axis2D)
-                    .with_binding(BindingConfig::TouchpadSwipe { sensitivity: 1.0 })
+                    .with_binding(BindingConfig::TouchpadSwipe {
+                        sensitivity: 1.0,
+                        modifier: None,
+                    })
                     .consuming(),
             );
         let low = ContextConfig::new("low")
@@ -1393,8 +1396,12 @@ mod tests {
                     .with_binding(BindingConfig::TouchpadRotate { sensitivity: 1.0 }),
             )
             .with_action(
-                ActionConfig::new("low.swipe", ActionKind::Axis2D)
-                    .with_binding(BindingConfig::TouchpadSwipe { sensitivity: 1.0 }),
+                ActionConfig::new("low.swipe", ActionKind::Axis2D).with_binding(
+                    BindingConfig::TouchpadSwipe {
+                        sensitivity: 1.0,
+                        modifier: None,
+                    },
+                ),
             );
         let mut manager = InputManager::new();
         manager
@@ -1540,10 +1547,12 @@ mod tests {
                 ActionConfig::new("pinch", ActionKind::Axis1D)
                     .with_binding(BindingConfig::TouchpadPinch { sensitivity: 1.5 }),
             )
-            .with_action(
-                ActionConfig::new("swipe", ActionKind::Axis2D)
-                    .with_binding(BindingConfig::TouchpadSwipe { sensitivity: 0.5 }),
-            );
+            .with_action(ActionConfig::new("swipe", ActionKind::Axis2D).with_binding(
+                BindingConfig::TouchpadSwipe {
+                    sensitivity: 0.5,
+                    modifier: None,
+                },
+            ));
         let mut manager = InputManager::new();
         manager
             .apply_config(InputConfig {
@@ -1569,6 +1578,7 @@ mod tests {
                     BindingConfig::PointerScroll {
                         unit: ScrollUnit::Line,
                         sensitivity: 2.0,
+                        modifier: None,
                     },
                 ),
             )
@@ -1577,6 +1587,7 @@ mod tests {
                     BindingConfig::PointerScroll {
                         unit: ScrollUnit::Pixel,
                         sensitivity: 0.5,
+                        modifier: None,
                     },
                 ),
             );

@@ -25,6 +25,7 @@ pub(crate) enum BindingDefinition {
     PointerScroll {
         unit: ScrollUnit,
         sensitivity: f32,
+        modifier: Option<(ModifierKey, bool)>,
     },
     PointerDelta {
         sensitivity: f32,
@@ -38,6 +39,7 @@ pub(crate) enum BindingDefinition {
     },
     TouchpadSwipe {
         sensitivity: f32,
+        modifier: Option<(ModifierKey, bool)>,
     },
 }
 
@@ -148,7 +150,11 @@ impl BindingRuntime {
         event: InputEvent,
         pressed_mouse_buttons: &HashSet<MouseButton>,
         kind: ActionKind,
+        modifiers: &[bool; 4],
     ) -> BindingEventResult {
+        let modifier_matches = |filter: Option<(ModifierKey, bool)>| {
+            filter.is_none_or(|(key, pressed)| modifiers[key.index()] == pressed)
+        };
         match (&self.definition, event, kind) {
             (
                 BindingDefinition::Modifier { modifier: required },
@@ -220,20 +226,22 @@ impl BindingRuntime {
                 BindingDefinition::PointerScroll {
                     unit: binding_unit,
                     sensitivity,
+                    modifier,
                 },
                 InputEvent::PointerScroll { delta, unit },
                 ActionKind::Axis1D,
-            ) if *binding_unit == unit => {
+            ) if *binding_unit == unit && modifier_matches(*modifier) => {
                 BindingEventResult::matched(self.add_axis1d(delta.y * *sensitivity))
             }
             (
                 BindingDefinition::PointerScroll {
                     unit: binding_unit,
                     sensitivity,
+                    modifier,
                 },
                 InputEvent::PointerScroll { delta, unit },
                 ActionKind::Axis2D,
-            ) if *binding_unit == unit => {
+            ) if *binding_unit == unit && modifier_matches(*modifier) => {
                 BindingEventResult::matched(self.add_axis2d(delta * *sensitivity))
             }
             (
@@ -247,10 +255,15 @@ impl BindingRuntime {
                 ActionKind::Axis1D,
             ) => BindingEventResult::matched(self.add_axis1d(delta * *sensitivity)),
             (
-                BindingDefinition::TouchpadSwipe { sensitivity },
+                BindingDefinition::TouchpadSwipe {
+                    sensitivity,
+                    modifier,
+                },
                 InputEvent::TouchpadSwipe(delta),
                 ActionKind::Axis2D,
-            ) => BindingEventResult::matched(self.add_axis2d(delta * *sensitivity)),
+            ) if modifier_matches(*modifier) => {
+                BindingEventResult::matched(self.add_axis2d(delta * *sensitivity))
+            }
             _ => BindingEventResult::ignored(),
         }
     }

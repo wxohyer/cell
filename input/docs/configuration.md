@@ -225,6 +225,10 @@ triggers: [(type: "chord", action: "player.aim")]
 读取纵向分量，二维 Action 保留横纵两个分量。PixelDelta 在 Winit 适配层转换成逻辑
 像素，LineDelta 保留设备报告的行数。两者都在帧内累加并在取样后清零。
 
+`pointer_scroll` 和 `touchpad_swipe` 可通过 `modifier: Some((key: "command", pressed: true))`
+要求 Command 按下，或用 `pressed: false` 匹配松开状态。每个事件按当时的修饰键状态匹配，
+在帧内释放修饰键不会改变已经收集的增量。
+
 ### `pointer_delta`
 
 ```ron

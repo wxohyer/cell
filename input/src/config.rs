@@ -143,6 +143,14 @@ pub enum TriggerConfig {
     Chord { action: String },
 }
 
+/// Optional modifier condition evaluated when a scroll or swipe event arrives.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModifierFilterConfig {
+    pub key: String,
+    pub pressed: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum BindingConfig {
@@ -168,6 +176,8 @@ pub enum BindingConfig {
         unit: ScrollUnit,
         #[serde(default = "default_sensitivity")]
         sensitivity: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        modifier: Option<ModifierFilterConfig>,
     },
     PointerDelta {
         #[serde(default)]
@@ -186,6 +196,8 @@ pub enum BindingConfig {
     TouchpadSwipe {
         #[serde(default = "default_sensitivity")]
         sensitivity: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        modifier: Option<ModifierFilterConfig>,
     },
 }
 
@@ -355,22 +367,31 @@ impl ActionConfig {
     }
 }
 
+fn parse_modifier(key: &str) -> Result<ModifierKey, InputConfigError> {
+    match key {
+        "shift" => Ok(ModifierKey::Shift),
+        "control" => Ok(ModifierKey::Control),
+        "alt" => Ok(ModifierKey::Alt),
+        "command" => Ok(ModifierKey::Command),
+        _ => Err(InputConfigError::UnknownModifier(key.to_owned())),
+    }
+}
+
+impl ModifierFilterConfig {
+    fn to_binding(&self) -> Result<(ModifierKey, bool), InputConfigError> {
+        Ok((parse_modifier(&self.key)?, self.pressed))
+    }
+}
+
 impl BindingConfig {
     pub(crate) fn to_definition_for(
         &self,
         action: &str,
     ) -> Result<BindingDefinition, InputConfigError> {
         match self {
-            Self::Modifier { modifier } => {
-                let value = match modifier.as_str() {
-                    "shift" => ModifierKey::Shift,
-                    "control" => ModifierKey::Control,
-                    "alt" => ModifierKey::Alt,
-                    "command" => ModifierKey::Command,
-                    _ => return Err(InputConfigError::UnknownModifier(modifier.clone())),
-                };
-                Ok(BindingDefinition::Modifier { modifier: value })
-            }
+            Self::Modifier { modifier } => Ok(BindingDefinition::Modifier {
+                modifier: parse_modifier(modifier)?,
+            }),
             Self::Keyboard { key, scale } => {
                 ensure_finite(action, "keyboard", "scale", *scale)?;
                 let key_code =
@@ -389,11 +410,19 @@ impl BindingConfig {
                 ensure_finite(action, "mouse_wheel", "scale", *scale)?;
                 Ok(BindingDefinition::MouseWheel { scale: *scale })
             }
-            Self::PointerScroll { unit, sensitivity } => {
+            Self::PointerScroll {
+                unit,
+                sensitivity,
+                modifier,
+            } => {
                 ensure_finite(action, "pointer_scroll", "sensitivity", *sensitivity)?;
                 Ok(BindingDefinition::PointerScroll {
                     unit: *unit,
                     sensitivity: *sensitivity,
+                    modifier: modifier
+                        .as_ref()
+                        .map(ModifierFilterConfig::to_binding)
+                        .transpose()?,
                 })
             }
             Self::PointerDelta {
@@ -425,10 +454,17 @@ impl BindingConfig {
                     sensitivity: *sensitivity,
                 })
             }
-            Self::TouchpadSwipe { sensitivity } => {
+            Self::TouchpadSwipe {
+                sensitivity,
+                modifier,
+            } => {
                 ensure_finite(action, "touchpad_swipe", "sensitivity", *sensitivity)?;
                 Ok(BindingDefinition::TouchpadSwipe {
                     sensitivity: *sensitivity,
+                    modifier: modifier
+                        .as_ref()
+                        .map(ModifierFilterConfig::to_binding)
+                        .transpose()?,
                 })
             }
         }

@@ -18,7 +18,8 @@ pub use action::{
     ActionId, ActionKind, ActionPhase, ActionValue, InputActionSnapshot, TriggerState,
 };
 pub use config::{
-    ActionConfig, BindingConfig, ContextConfig, InputConfig, InputConfigError, TriggerConfig,
+    ActionConfig, BindingConfig, ContextConfig, InputConfig, InputConfigError,
+    ModifierFilterConfig, TriggerConfig,
 };
 pub use context::InputContext;
 pub use event::{InputEvent, ModifierKey, ScrollUnit};

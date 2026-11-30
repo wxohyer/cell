@@ -1,6 +1,7 @@
 //! 与现有蓝图应用一致的 CellEditor 蓝图绘制。坐标适配将视图局部相机和临时手势隔离在模型之外。
 //! 节点几何与数据类型视觉归此层，使编辑模型独立于渲染器，并允许未来替换主题绘制。
 
+use blueprint_editor::inspector_schema::{self, Field, FieldSpec};
 use blueprint_editor::{BlueprintEditor, BlueprintNode, NodeTemplate, PinDirection, PinType};
 use eui::{Renderer, Shadow, StrokeStyle};
 use math::{Color32, Rect, Vec2};
@@ -362,26 +363,40 @@ impl BlueprintPaint {
         }
     }
 
+    pub(super) fn inline_value_field(node: &BlueprintNode) -> Option<FieldSpec> {
+        let field = if node.template == NodeTemplate::PrintString {
+            Field::PrintText
+        } else {
+            Field::Value
+        };
+        inspector_schema::field(node, field)
+    }
+
     pub fn value_rect(
         node: &BlueprintNode,
         position: Vec2,
         origin: Vec2,
         scale: f32,
     ) -> Option<Rect> {
-        use blueprint_editor::inspector_schema::Field;
-        if matches!(node.property, blueprint_editor::NodeProperty::None)
-            || !blueprint_editor::inspector_schema::fields(node)
-                .iter()
-                .any(|field| matches!(field.field, Field::Value | Field::PrintText))
-        {
+        Self::inline_value_field(node)?;
+        let min_x = 16.0;
+        let max_x = node.size.x - 16.0;
+        let min_y = node.size.y - 34.0;
+        let max_y = node.size.y - 10.0;
+        if max_x - min_x <= 16.0 || min_y < 0.0 {
             return None;
         }
+        if node.template == NodeTemplate::PrintString {
+            let key = (0..node.pin_count())
+                .find(|&index| node.pin(index).is_some_and(|pin| pin.id == "key"))?;
+            if min_y < Self::pin_offset(node, key)?.y + 17.0 {
+                return None;
+            }
+        }
         let min = origin + position * scale;
-        let size = node.size * scale;
-        let rect = Rect::from_min_max(min, min + size);
         Some(Rect::from_min_max(
-            Vec2::new(rect.min.x + 16.0 * scale, rect.max.y - 34.0 * scale),
-            Vec2::new(rect.max.x - 16.0 * scale, rect.max.y - 10.0 * scale),
+            min + Vec2::new(min_x, min_y) * scale,
+            min + Vec2::new(max_x, max_y) * scale,
         ))
     }
 
@@ -401,6 +416,9 @@ impl BlueprintPaint {
                 .filter(|candidate| candidate.direction == pin.direction)
                 .count();
             Self::interface_pin_y(node.size.y, count, directional_index as usize)
+        } else if node.template == NodeTemplate::PrintString {
+            // 打印节点用更紧凑的端口间距，在 Key 下方留出文本值行。
+            54.0 + directional_index * 24.0
         } else {
             PIN_TOP + directional_index * PIN_GAP
         };

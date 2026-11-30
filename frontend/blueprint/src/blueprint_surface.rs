@@ -3885,27 +3885,39 @@ impl View {
     }
     fn arrange_field(&mut self) {
         if let (Some(anchor), Some(field)) = (self.field_inline, self.field) {
-            // 缩小后画布值可能只有几像素宽；编辑器保持稳定屏幕尺寸，锚定在实际显示值上方。
-            let kind = self.field_kind(field).unwrap_or(FieldEditorKind::Text);
-            let width = match kind {
-                FieldEditorKind::Text => 260_f32,
-                FieldEditorKind::NumericList | FieldEditorKind::Color => 240_f32,
-                FieldEditorKind::Integer
-                | FieldEditorKind::Decimal
-                | FieldEditorKind::Choice
-                | FieldEditorKind::Boolean
-                | FieldEditorKind::Reference
-                | FieldEditorKind::ReadOnly
-                | FieldEditorKind::AuthorValue => 184_f32,
+            // 打印文本在原行编辑。其它节点继续使用固定屏幕尺寸的浮层。
+            let in_place = field.field == Field::PrintText;
+            let width = if in_place {
+                anchor.width().max(120.)
+            } else {
+                match self.field_kind(field).unwrap_or(FieldEditorKind::Text) {
+                    FieldEditorKind::Text => 260.,
+                    FieldEditorKind::NumericList | FieldEditorKind::Color => 240.,
+                    FieldEditorKind::Integer
+                    | FieldEditorKind::Decimal
+                    | FieldEditorKind::Choice
+                    | FieldEditorKind::Boolean
+                    | FieldEditorKind::Reference
+                    | FieldEditorKind::ReadOnly
+                    | FieldEditorKind::AuthorValue => 184.,
+                }
             }
             .min((self.bounds.width() - 32.).max(80.));
-            let height = 32.;
-            let center = (anchor.min + anchor.max) * 0.5;
-            let mut min = Vec2::new(center.x - width * 0.5, center.y - height * 0.5);
+            let height = if in_place {
+                anchor.height().clamp(24., 32.)
+            } else {
+                32.
+            };
+            let mut min = if in_place {
+                anchor.min
+            } else {
+                (anchor.min + anchor.max - Vec2::new(width, height)) * 0.5
+            };
             let min_x = self.bounds.min.x + 16.;
             let min_y = self.bounds.min.y + 34.;
             let max_x = (self.bounds.max.x - width - 16.).max(min_x);
-            let max_y = (self.bounds.max.y - height - 34.).max(min_y);
+            let bottom_inset = if in_place { 4. } else { 34. };
+            let max_y = (self.bounds.max.y - height - bottom_inset).max(min_y);
             min.x = min.x.clamp(min_x, max_x);
             min.y = min.y.clamp(min_y, max_y);
             let rect = Rect::from_min_max(min, min + Vec2::new(width, height));
@@ -4133,6 +4145,10 @@ impl View {
         let Some(field) = self.field.filter(|_| self.field_inline.is_some()) else {
             return;
         };
+        if field.field == Field::PrintText {
+            renderer.render_widget(&self.field_input);
+            return;
+        }
         let uses_select = self.field_uses_select(field);
         let uses_checkbox = self.field_uses_checkbox(field);
         let input = if uses_select {
@@ -6403,12 +6419,10 @@ impl Widget for View {
                                     } else {
                                         if let Some(click) = value_click {
                                             if click.double_click {
-                                                let field = document.node(node).and_then(|node| {
-                                                    fields(node)
-                                                        .into_iter()
-                                                        .find(|spec| spec.field == Field::Value)
-                                                });
-                                                if let Some(spec) = field {
+                                                if let Some(target) = document.node(node)
+                                                    && let Some(spec) =
+                                                        BlueprintPaint::inline_value_field(target)
+                                                {
                                                     self.begin_field_at(
                                                         FieldLease {
                                                             context,
@@ -9296,6 +9310,92 @@ mod tests {
             blueprint_editor::NodeProperty::Float(1.0)
         ));
     }
+    #[test]
+    fn print_string_inline_editor_sits_below_key_and_submits_the_text_field() {
+        let mut graph = BlueprintEditor::new();
+        let id = graph.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(40., 150.),
+        );
+        let graph = Arc::new(graph);
+        let node = graph.node(id).unwrap();
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(id), "test".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        let size = Vec2::new(800., 600.);
+        scene.update(size, Default::default());
+        scene
+            .root()
+            .as_any()
+            .downcast_ref::<View>()
+            .unwrap()
+            .publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let key_index = (0..node.pin_count())
+            .find(|&index| node.pin(index).unwrap().id == "key")
+            .unwrap();
+        let value =
+            BlueprintPaint::value_rect(node, node.position, geometry.origin, geometry.scale)
+                .unwrap();
+        let point = (value.min + value.max) * 0.5;
+        for scale in [0.5, 1.0, geometry.scale, 2.0] {
+            let rect =
+                BlueprintPaint::value_rect(node, node.position, geometry.origin, scale).unwrap();
+            let key = BlueprintPaint::pin_screen_position(
+                node,
+                node.position,
+                key_index,
+                geometry.origin,
+                scale,
+            )
+            .unwrap();
+            let key_y = key.y;
+            assert!(rect.min.y - key_y >= 17.0 * scale - 0.001);
+            assert!(rect.max.y < geometry.origin.y + (node.position.y + node.size.y) * scale);
+        }
+
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        scene.with_widget_mut(geometry.widget, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<View>()
+                .unwrap()
+                .last_value_click = Some((id, Instant::now(), point));
+        });
+        pointer_event(&mut scene, point, PointerEventKind::Down, false);
+        pointer_event(&mut scene, point, PointerEventKind::Up, false);
+        scene.update(size, Default::default());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        assert_eq!(view.field.unwrap().field, Field::PrintText);
+        let key = BlueprintPaint::pin_screen_position(
+            node,
+            node.position,
+            key_index,
+            geometry.origin,
+            geometry.scale,
+        )
+        .unwrap();
+        assert!(view.field_input.bounds().min.y > key.y);
+        assert!(view.field_input.bounds().min.y <= value.max.y);
+        assert_eq!(scene.focused_widget(), Some(view.field_input.id()));
+        assert!(views.take_edit_actions().is_empty());
+        scene.update_with_event(
+            size,
+            Default::default(),
+            UiEventKind::Text(eui::UiTextEvent {
+                text: "Updated print text".into(),
+            }),
+        );
+        key_event(&mut scene, eui::UiKey::Enter);
+        assert!(matches!(
+            views.take_edit_actions().as_slice(),
+            [BlueprintEditAction { kind: BlueprintEditKind::SetProperty { node, name, value: cell_semantics::SemanticValue::Text(text) }, .. }]
+                if *node == id && name == "blueprint.value" && text == "Updated print text"
+        ));
+    }
+
     #[test]
     fn canvas_boolean_value_uses_checkbox_and_emits_the_same_property_edit() {
         let mut graph = BlueprintEditor::new();

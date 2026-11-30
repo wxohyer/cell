@@ -6,9 +6,8 @@ use uuid::Uuid;
 use super::{
     Button, ButtonEvent, ButtonStyle, Checkbox, CheckboxEvent, InputNumber, InputNumberStyle,
     InspectorFilter, InspectorProperty, InspectorStyle, InspectorValue, SegmentId,
-    SegmentedControl, SegmentedEvent, SegmentedStyle, Select, SelectOption, SelectStyle, Switch,
-    SwitchStyle, TextInput, TextInputStyle, Typography, TypographyDecorations, TypographyStyle,
-    TypographyTone,
+    SegmentedControl, SegmentedEvent, SegmentedStyle, Select, SelectStyle, Switch, SwitchStyle,
+    TextInput, TextInputStyle, Typography, TypographyDecorations, TypographyStyle, TypographyTone,
     widget::{
         EventState, LayoutConstraints, SemanticsRole, UiEvent, UiEventKind, UiKey, Widget,
         WidgetId, WidgetInvalidation, WidgetSemantics,
@@ -238,17 +237,19 @@ impl Widget for InspectorHeader {
     }
 
     fn preferred_size(&self) -> Vec2 {
-        Vec2::new(self.style.min_size.x, self.style.header_height)
+        let width = self.style.min_size.x;
+        Vec2::new(width, self.required_height(width))
     }
 
     fn measure(&self, constraints: LayoutConstraints) -> Vec2 {
-        constraints.constrain(self.preferred_size())
+        let width = constraints.constrain(self.preferred_size()).x;
+        constraints.constrain(Vec2::new(width, self.required_height(width)))
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.bounds = Rect::from_min_max(
             origin,
-            origin + Vec2::new(max_size.x, self.style.header_height.min(max_size.y)),
+            origin + Vec2::new(max_size.x, self.required_height(max_size.x).min(max_size.y)),
         );
         let inner_x = origin.x + self.style.padding.x;
         let inner_width = (self.bounds.width() - self.style.padding.x * 2.0).max(0.0);
@@ -386,6 +387,7 @@ pub(super) struct RowUpdate {
     pub value: Option<InspectorValue>,
     pub submitted: bool,
     pub favorite_changed: bool,
+    pub layout_changed: bool,
 }
 
 /// 按属性值类型持有标准编辑控件或只读文本。
@@ -454,11 +456,13 @@ impl InspectorPropertyRow {
     }
 
     /// 同步属性投影和对应标准编辑器，不将程序赋值冒充用户输入。
-    pub fn set_value(&mut self, value: InspectorValue) {
-        self.property.value = value.clone();
-        set_editor_value(&mut self.editor, &value);
+    pub fn set_value(&mut self, value: InspectorValue) -> bool {
+        let layout_changed = set_editor_value(&mut self.editor, &value);
+        self.property.value = value;
         self.refresh_actions();
         self.dirty = true;
+        self.layout_dirty |= layout_changed;
+        layout_changed
     }
 
     pub fn set_favorite(&mut self, favorite: bool) {
@@ -534,7 +538,7 @@ impl InspectorPropertyRow {
         let mut update = RowUpdate {
             value: (before != self.current_value()).then(|| self.current_value()),
             submitted: editor_event.submitted,
-            favorite_changed: false,
+            ..RowUpdate::default()
         };
         if favorite == ButtonEvent::Clicked {
             self.set_favorite(!self.favorite());
@@ -544,7 +548,7 @@ impl InspectorPropertyRow {
             && let Some(default) = self.property.default_value.clone()
             && default != self.current_value()
         {
-            self.set_value(default.clone());
+            update.layout_changed = self.set_value(default.clone());
             update.value = Some(default);
         }
         self.refresh_actions();
@@ -563,7 +567,7 @@ impl InspectorPropertyRow {
             && let Some(default) = self.property.default_value.clone()
             && default != self.current_value()
         {
-            self.set_value(default.clone());
+            update.layout_changed = self.set_value(default.clone());
             update.value = Some(default);
         }
         let current = self.current_value();
@@ -823,14 +827,9 @@ fn editor_for(
             number_editor(values[2], property, style, theme),
         ])),
         InspectorValue::Choice { selected, options } => {
-            let choices = options
-                .iter()
-                .enumerate()
-                .map(|(index, label)| SelectOption::new(index.to_string(), label.clone()))
-                .collect();
-            let mut editor = Select::from_options(choices);
+            let mut editor = Select::new(options.clone());
             *editor.style_mut() = select_style(style, theme);
-            editor.set_selected(Some((*selected).min(options.len().saturating_sub(1))));
+            editor.set_selected(Some(*selected));
             editor.set_enabled(property.enabled);
             PropertyEditor::Choice(Box::new(editor))
         }
@@ -920,7 +919,7 @@ fn editor_value(editor: &PropertyEditor) -> InspectorValue {
     }
 }
 
-fn set_editor_value(editor: &mut PropertyEditor, value: &InspectorValue) {
+fn set_editor_value(editor: &mut PropertyEditor, value: &InspectorValue) -> bool {
     match (editor, value) {
         (PropertyEditor::Text(editor), InspectorValue::Text(value)) => editor.set_text(value),
         (PropertyEditor::Number(editor), InspectorValue::Number(value)) => editor.set_value(*value),
@@ -936,14 +935,26 @@ fn set_editor_value(editor: &mut PropertyEditor, value: &InspectorValue) {
                 editor.set_value(*value);
             }
         }
-        (PropertyEditor::Choice(editor), InspectorValue::Choice { selected, .. }) => {
+        (PropertyEditor::Choice(editor), InspectorValue::Choice { selected, options }) => {
+            let layout_changed = !editor
+                .options()
+                .iter()
+                .map(|item| item.label())
+                .eq(options.iter().map(String::as_str));
+            if layout_changed {
+                // Positional selection is Inspector's public value, while Select's option IDs
+                // follow the labels rather than retargeting an old semantic action by index.
+                editor.set_options(options.clone());
+            }
             editor.set_selected(Some(*selected));
+            return layout_changed;
         }
         (PropertyEditor::ReadOnly(editor), InspectorValue::ReadOnly(value)) => {
             editor.set_text(value);
         }
-        _ => {}
+        _ => unreachable!("Inspector only applies values of the mounted editor's type"),
     }
+    false
 }
 
 fn update_editor_manual(

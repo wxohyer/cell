@@ -442,6 +442,34 @@ impl Collapse {
         Ok(())
     }
 
+    /// Reconcile same-owner items without redirecting an active header interaction to another key.
+    #[cfg(feature = "inspector")]
+    pub(super) fn reconcile_items(
+        &mut self,
+        reconcile: impl FnOnce(Vec<CollapseItem>) -> Vec<CollapseItem>,
+    ) {
+        let old = std::mem::take(&mut self.items);
+        let hovered = self
+            .hovered
+            .and_then(|index| old.get(index))
+            .map(|item| item.key.clone());
+        let pressed = self
+            .pressed
+            .and_then(|index| old.get(index))
+            .map(|item| item.key.clone());
+        self.items = reconcile(old);
+        let index_of = |key: Option<&str>| {
+            key.and_then(|key| self.items.iter().position(|item| item.key == key))
+        };
+        self.hovered = index_of(hovered.as_deref());
+        self.pressed = index_of(pressed.as_deref());
+        if index_of(self.focused_header.as_deref()).is_none() {
+            self.focused_header = None;
+        }
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
     /// 清空条目及悬停、按压暂态，并请求布局与绘制。
     pub fn clear_items(&mut self) {
         self.items.clear();

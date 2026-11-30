@@ -34,6 +34,18 @@ pub enum InspectorValue {
     ReadOnly(String),
 }
 
+impl InspectorValue {
+    fn matches_type(&self, other: &Self) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+    }
+
+    fn normalize_choice(&mut self) {
+        if let Self::Choice { selected, options } = self {
+            *selected = (*selected).min(options.len().saturating_sub(1));
+        }
+    }
+}
+
 /// 保存属性行的稳定 key、当前投影值、默认值及编辑限制。
 #[derive(Clone, Debug, PartialEq)]
 pub struct InspectorProperty {
@@ -323,6 +335,14 @@ impl Inspector {
                 if let Some(previous) = favorites.get(&property.key) {
                     property.favorite = *previous;
                 }
+                property.value.normalize_choice();
+                if let Some(default) = &mut property.default_value {
+                    if property.value.matches_type(default) {
+                        default.normalize_choice();
+                    } else {
+                        property.default_value = None;
+                    }
+                }
             }
         }
         self.categories = categories;
@@ -363,7 +383,7 @@ impl Inspector {
         if self.search_query != query {
             self.search_query = query;
             self.header.set_search_query(self.search_query.clone());
-            self.rebuild_body();
+            self.reconcile_visible_rows();
         }
     }
 
@@ -376,7 +396,7 @@ impl Inspector {
         if self.filter != filter {
             self.filter = filter;
             self.header.set_filter(filter);
-            self.rebuild_body();
+            self.reconcile_visible_rows();
         }
     }
 
@@ -389,7 +409,7 @@ impl Inspector {
         if self.show_advanced != show {
             self.show_advanced = show;
             self.header.set_show_advanced(show);
-            self.rebuild_body();
+            self.reconcile_visible_rows();
         }
     }
 
@@ -422,20 +442,32 @@ impl Inspector {
         self.rebuild_body();
     }
 
-    /// 按稳定 key 静默更新属性投影与现有编辑行；未知或相同值返回 false。
-    pub fn set_property_value(&mut self, key: &str, value: InspectorValue) -> bool {
+    /// 按稳定 key 静默更新属性投影与编辑器；未知 key、类型不匹配或相同值返回 false。
+    /// Choice 同步有序选项和下标；越界下标夹到末项，空列表用下标 0 表示无选择。
+    pub fn set_property_value(&mut self, key: &str, mut value: InspectorValue) -> bool {
         let Some(property) = self.find_property_mut(key) else {
             return false;
         };
+        if !property.value.matches_type(&value) {
+            return false;
+        }
+        value.normalize_choice();
         if property.value == value {
             return false;
         }
+        let was_modified = property.is_modified();
         property.value = value.clone();
+        let changed_modified = was_modified != property.is_modified();
+        let mut layout_changed = false;
         self.for_each_row_mut(|row| {
             if row.key() == key {
-                row.set_value(value.clone());
+                layout_changed = row.set_value(value.clone());
             }
         });
+        if changed_modified && self.filter == InspectorFilter::Modified {
+            self.reconcile_visible_rows();
+        }
+        self.layout_dirty |= layout_changed;
         self.dirty = true;
         true
     }
@@ -533,7 +565,7 @@ impl Inspector {
         self.show_advanced = self.header.show_advanced();
         self.locked = self.header.locked();
         if update.needs_rebuild() {
-            self.rebuild_body();
+            self.reconcile_visible_rows();
         } else if update.locked_changed {
             self.dirty = true;
         }
@@ -592,6 +624,105 @@ impl Inspector {
         }
         self.empty_visible = collapse.items().is_empty();
         self.scroll.set_content(Box::new(collapse));
+        self.layout_dirty = true;
+        self.dirty = true;
+    }
+
+    /// Filter changes are projections of the current selection, not a fresh selection. Keep
+    /// every surviving category and row instance so focus, editor buffers and overlays stay owned.
+    fn reconcile_visible_rows(&mut self) {
+        let projected: Vec<_> = self
+            .categories
+            .iter()
+            .filter_map(|category| {
+                let rows: Vec<_> = category
+                    .properties
+                    .iter()
+                    .filter(|property| self.property_visible(property))
+                    .collect();
+                (!rows.is_empty()).then_some((category, rows))
+            })
+            .collect();
+        let matches =
+            self.collapse().is_some_and(|collapse| {
+                collapse.items().len() == projected.len()
+                    && collapse.items().iter().zip(&projected).all(
+                        |(item, (category, expected))| {
+                            item.key() == category.key
+                                && inspector_rows(item)
+                                    .children()
+                                    .iter()
+                                    .map(|row| inspector_row_key(row.as_ref()))
+                                    .eq(expected.iter().map(|property| property.key.as_str()))
+                        },
+                    )
+            });
+        if matches {
+            return;
+        }
+        if self.active_editor.as_ref().is_some_and(|(key, _)| {
+            !projected
+                .iter()
+                .any(|(_, rows)| rows.iter().any(|property| &property.key == key))
+        }) {
+            self.active_editor = None;
+        }
+        let style = self.style;
+        let theme = self.theme;
+        let collapse = self
+            .scroll
+            .content_mut_untracked()
+            .and_then(|content| content.as_any_mut().downcast_mut::<Collapse>())
+            .expect("Inspector owns its Collapse");
+        collapse.reconcile_items(|old| {
+            let mut old: BTreeMap<_, _> = old
+                .into_iter()
+                .map(|item| (item.key().to_owned(), item))
+                .collect();
+            projected
+                .into_iter()
+                .map(|(category, desired)| {
+                    let mut item = old.remove(&category.key).unwrap_or_else(|| {
+                        let mut rows = VBox::new();
+                        rows.set_padding(Vec2::ZERO);
+                        rows.set_spacing(style.row_spacing);
+                        CollapseItem::new(&category.key, &category.label, rows)
+                            .with_expanded(category.expanded)
+                    });
+                    let rows = item
+                        .content_mut()
+                        .as_any_mut()
+                        .downcast_mut::<VBox>()
+                        .expect("Inspector owns each row list");
+                    let old_ids: BTreeMap<_, _> = rows
+                        .children()
+                        .iter()
+                        .map(|row| (inspector_row_key(row.as_ref()).to_owned(), row.id()))
+                        .collect();
+                    let order: Vec<_> = desired
+                        .iter()
+                        .map(|property| {
+                            old_ids.get(&property.key).copied().unwrap_or_else(|| {
+                                rows.push(InspectorPropertyRow::new(
+                                    (**property).clone(),
+                                    style,
+                                    &theme,
+                                ))
+                            })
+                        })
+                        .collect();
+                    let retained: BTreeSet<_> = order.iter().copied().collect();
+                    for id in old_ids.into_values().filter(|id| !retained.contains(id)) {
+                        rows.remove_child(id);
+                    }
+                    rows.reorder_children(&order)
+                        .expect("order covers all surviving Inspector rows");
+                    item.set_extra(order.len().to_string());
+                    item
+                })
+                .collect()
+        });
+        self.empty_visible = collapse.items().is_empty();
         self.layout_dirty = true;
         self.dirty = true;
     }
@@ -741,20 +872,23 @@ impl Inspector {
     }
 
     fn sync_category_expansion(&mut self) -> Vec<InspectorEvent> {
+        // A category filtered out of the body keeps its previous expanded state.
         let active = self
             .collapse()
             .map(|collapse| {
                 collapse
-                    .active_keys()
-                    .into_iter()
-                    .map(str::to_owned)
-                    .collect::<BTreeSet<_>>()
+                    .items()
+                    .iter()
+                    .map(|item| (item.key().to_owned(), item.is_expanded()))
+                    .collect::<BTreeMap<_, _>>()
             })
             .unwrap_or_default();
         let mut events = Vec::new();
         let mut collapsed = Vec::new();
         for category in &mut self.categories {
-            let expanded = active.contains(&category.key);
+            let Some(&expanded) = active.get(&category.key) else {
+                continue;
+            };
             if category.expanded != expanded {
                 category.expanded = expanded;
                 events.push(InspectorEvent::CategoryToggled {
@@ -774,17 +908,20 @@ impl Inspector {
 
     fn apply_row_updates(&mut self, updates: Vec<(String, RowUpdate)>) -> InspectorResponse {
         let mut response = InspectorResponse::default();
-        let mut rebuild = false;
+        let mut reconcile = false;
+        let filter_modified = self.filter == InspectorFilter::Modified;
         for (key, update) in updates {
+            self.layout_dirty |= update.layout_changed;
             if let Some(value) = update.value {
                 if let Some(property) = self.find_property_mut(&key) {
+                    let was_modified = property.is_modified();
                     property.value = value.clone();
+                    reconcile |= filter_modified && was_modified != property.is_modified();
                 }
                 response.events.push(InspectorEvent::ValueChanged {
                     key: key.clone(),
                     value,
                 });
-                rebuild |= self.filter == InspectorFilter::Modified;
             }
             if update.submitted {
                 response
@@ -801,11 +938,11 @@ impl Inspector {
                 if let (Some(property), Some(favorite)) = (self.find_property_mut(&key), favorite) {
                     property.favorite = favorite;
                 }
-                rebuild |= self.filter == InspectorFilter::Favorites;
+                reconcile |= self.filter == InspectorFilter::Favorites;
             }
         }
-        if rebuild {
-            self.rebuild_body();
+        if reconcile {
+            self.reconcile_visible_rows();
         }
         response
     }
@@ -863,6 +1000,20 @@ impl Inspector {
             }
         }
     }
+}
+
+fn inspector_rows(item: &CollapseItem) -> &VBox {
+    item.content()
+        .as_any()
+        .downcast_ref::<VBox>()
+        .expect("Inspector owns each row list")
+}
+
+fn inspector_row_key(row: &dyn Widget) -> &str {
+    row.as_any()
+        .downcast_ref::<InspectorPropertyRow>()
+        .expect("Inspector owns each row")
+        .key()
 }
 
 impl Widget for Inspector {
@@ -1444,6 +1595,229 @@ mod tests {
         inspector.set_filter(InspectorFilter::All);
         inspector.set_search_query("模式");
         assert_eq!(inspector.visible_property_count(), 1);
+    }
+
+    fn editor_id<T: Widget + 'static>(inspector: &Inspector, key: &str) -> Option<WidgetId> {
+        let mut result = None;
+        inspector.for_each_row(|row| {
+            if row.key() == key {
+                row.visit_children(&mut |widget| {
+                    if widget.as_any().is::<T>() {
+                        result = Some(widget.id());
+                    }
+                });
+            }
+        });
+        result
+    }
+
+    #[test]
+    fn narrow_header_checkboxes_hit_their_centers_in_the_routed_scene() {
+        let mut inspector = Inspector::new("Details");
+        inspector.set_categories(basic_categories());
+        let owner = inspector.id();
+        let header = inspector.header.id();
+        let size = Vec2::new(280., 560.);
+        let mut scene = UiScene::new(inspector);
+        scene.update(size, UiInput::default());
+        let tree = scene.semantics_tree().unwrap();
+        let header_node = tree.find(header).unwrap();
+        for label in ["高级", "锁定"] {
+            let target = header_node
+                .children
+                .iter()
+                .find(|node| {
+                    node.semantics.role == SemanticsRole::CheckBox
+                        && node.semantics.label.as_deref() == Some(label)
+                })
+                .unwrap();
+            let position = (target.bounds.min + target.bounds.max) * 0.5;
+            assert!(position.y > 124. && contains(header_node.bounds, position));
+            for down in [true, false] {
+                scene.update(
+                    size,
+                    UiInput {
+                        pointer: Some(PointerState {
+                            position,
+                            pressed: down,
+                            released: !down,
+                        }),
+                        pointer_pressed: down,
+                        ..UiInput::default()
+                    },
+                );
+            }
+        }
+        assert_eq!(
+            scene.with_widget(owner, |widget| {
+                let inspector = widget.as_any().downcast_ref::<Inspector>().unwrap();
+                (
+                    inspector.show_advanced(),
+                    inspector.is_locked(),
+                    inspector.visible_property_count(),
+                )
+            }),
+            Some((true, true, 3))
+        );
+    }
+
+    #[test]
+    fn programmatic_modified_filter_keeps_the_focused_row_and_ime() {
+        use super::super::{Switch, TextInput};
+        use crate::UiRuntime;
+        use input::UiInputCollector;
+
+        let mut inspector = Inspector::new("Details");
+        let owner = inspector.id();
+        let mut categories = basic_categories();
+        categories.push(
+            InspectorCategory::new("extra", "另组").with_property(
+                InspectorProperty::new("extra.enabled", "启用", InspectorValue::Boolean(false))
+                    .with_default(InspectorValue::Boolean(false)),
+            ),
+        );
+        inspector.set_categories(categories);
+        inspector.set_filter(InspectorFilter::Modified);
+        let editor = editor_id::<TextInput>(&inspector, "node.title").unwrap();
+        let collapse = inspector.collapse().unwrap().id();
+        let size = Vec2::new(320., 560.);
+        let mut runtime = UiRuntime::new(UiScene::new(inspector));
+        runtime.update(size);
+        runtime.focus_widget(editor);
+        runtime.update(size);
+        let mut input = UiInputCollector::default();
+        input.preedit_text("拼音", Some((0, 6)));
+        runtime.update_with_input(size, &input.next_frame_with_delta(None, 0.));
+        for (value, visible) in [(true, true), (false, false)] {
+            runtime
+                .scene_mut()
+                .with_widget_mut(owner, |widget| {
+                    let inspector = widget.as_any_mut().downcast_mut::<Inspector>().unwrap();
+                    assert!(
+                        inspector
+                            .set_property_value("extra.enabled", InspectorValue::Boolean(value))
+                    );
+                    assert_eq!(inspector.collapse().unwrap().id(), collapse);
+                    assert_eq!(
+                        editor_id::<TextInput>(inspector, "node.title"),
+                        Some(editor)
+                    );
+                    assert_eq!(
+                        editor_id::<Switch>(inspector, "extra.enabled").is_some(),
+                        visible
+                    );
+                    assert_eq!(
+                        inspector.visible_property_count(),
+                        if visible { 2 } else { 1 }
+                    );
+                    assert!(
+                        inspector.categories()[1].expanded,
+                        "a hidden category retains its expansion"
+                    );
+                })
+                .unwrap();
+            let frame = runtime.update(size);
+            assert!(frame.actions.is_empty());
+            assert_eq!(runtime.scene().focused_widget(), Some(editor));
+            assert_eq!(
+                runtime
+                    .scene()
+                    .with_widget(editor, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<TextInput>()
+                            .unwrap()
+                            .preedit()
+                            .to_owned()
+                    })
+                    .as_deref(),
+                Some("拼音")
+            );
+        }
+    }
+
+    #[test]
+    fn programmatic_choice_updates_options_and_selection_on_the_same_open_editor() {
+        use super::super::Select;
+
+        let mut inspector = Inspector::new("Details");
+        let owner = inspector.id();
+        inspector.set_categories(basic_categories());
+        inspector.set_show_advanced(true);
+        let id = editor_id::<Select>(&inspector, "node.mode").unwrap();
+        let mut scene = UiScene::new(inspector);
+        let size = Vec2::new(320., 560.);
+        scene.update(size, UiInput::default());
+        scene.with_widget_mut(id, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<Select>()
+                .unwrap()
+                .set_open(true)
+        });
+        let new = InspectorValue::Choice {
+            selected: 1,
+            options: vec!["延迟".into(), "手动".into(), "自动".into()],
+        };
+        scene
+            .with_widget_mut(owner, |widget| {
+                let inspector = widget.as_any_mut().downcast_mut::<Inspector>().unwrap();
+                assert!(!inspector.set_property_value("node.mode", InspectorValue::Boolean(false)));
+                assert!(inspector.set_property_value("node.mode", new.clone()));
+                assert!(!inspector.set_property_value("node.mode", new.clone()));
+                assert_eq!(inspector.categories()[0].properties[2].value, new);
+            })
+            .unwrap();
+        assert!(scene.update(size, UiInput::default()).actions.is_empty());
+        assert_eq!(
+            scene.with_widget(id, |widget| {
+                let choice = widget.as_any().downcast_ref::<Select>().unwrap();
+                (
+                    choice.is_open(),
+                    choice.selected(),
+                    choice
+                        .options()
+                        .iter()
+                        .map(|o| o.label().to_owned())
+                        .collect::<Vec<_>>(),
+                )
+            }),
+            Some((
+                true,
+                Some(1),
+                vec!["延迟".into(), "手动".into(), "自动".into()]
+            ))
+        );
+        for (options, expected) in [(vec!["仅此项".into()], Some(0)), (vec![], None)] {
+            scene
+                .with_widget_mut(owner, |widget| {
+                    let inspector = widget.as_any_mut().downcast_mut::<Inspector>().unwrap();
+                    assert!(inspector.set_property_value(
+                        "node.mode",
+                        InspectorValue::Choice {
+                            selected: usize::MAX,
+                            options: options.clone()
+                        }
+                    ));
+                    assert_eq!(
+                        inspector.categories()[0].properties[2].value,
+                        InspectorValue::Choice {
+                            selected: 0,
+                            options
+                        }
+                    );
+                })
+                .unwrap();
+            assert!(scene.update(size, UiInput::default()).actions.is_empty());
+            assert_eq!(
+                scene.with_widget(id, |widget| widget
+                    .as_any()
+                    .downcast_ref::<Select>()
+                    .unwrap()
+                    .selected()),
+                Some(expected)
+            );
+        }
     }
 
     #[test]

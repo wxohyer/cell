@@ -267,7 +267,12 @@ Tab、MenuItem、SubMenu、CollapseItem 支持 icon-ref；这些条目静态属�
 `InspectorProperty` 可声明说明、默认值、收藏、高级标记和 enabled/edit-condition 结果。
 默认值存在时，属性行会计算 modified 状态并允许恢复；搜索匹配稳定 key、显示名和说明。
 `set_locked(true)` 后外部选择变化不会替换当前分类，但属性仍可编辑，符合 Details Panel
-锁定当前对象的语义。
+锁定当前对象的语义。面板较窄时，高级和锁定换到第二行；表头的布局及命中范围包含两行。
+
+`set_property_value` 按稳定 key 静默更新，未知 key、值类型不匹配或等价的值返回 `false`；
+切换编辑器类型应重新提供分类定义。Choice 更新有序选项和选中下标：越界下标取末项，空列表
+以 `0` 表示无选择。类型不匹配的默认值不会用于重置或“已修改”。程序与用户编辑都能更新
+“已修改”的可见行集合；筛选变化只挂载或移除受影响的行，仍可见的行保留原控件与输入状态。
 
 ```rust
 let property = InspectorProperty::new(

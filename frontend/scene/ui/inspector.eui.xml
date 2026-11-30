@@ -1,132 +1,84 @@
-<Tab key="scene" title="场景属性">
-  <ScrollView id="scene-inspector-scroll" padding="0" horizontal-scroll="false">
-    <Frame class="ce-side-page">
-      <VBox class="ce-side-content ce-scene-inspector-content">
-        <Label class="ce-primary-structure-title" bind="scene.selected-name"/>
+<Visibility id="scene-entity-visible" state="collapsed" slot-cross-align="stretch">
+  <Collapse id="scene-entity-group" class="ce-component-group" bordered="false" size="medium">
+    <CollapseItem key="entity" label="实体" expanded="true">
+      <HBox padding="12 3" spacing="0">
         <Checkbox id="scene-entity-active" text="启用实体"/>
-        <Visibility id="scene-transform-visible" state="collapsed" slot-cross-align="stretch">
-          <Collapse id="scene-transform-group" class="ce-transform-group" bordered="false" size="medium">
-            <CollapseItem key="transform" label="Transform" icon-ref="cell/editor/axis" expanded="true">
-              <HeaderExtra start="160" end="8">
-                <SizeBox height="28" padding="0">
-                  <AnchorPanel>
-                    <SizeBox height="28" width="28" padding="0" slot-x="point(1, -28px)" slot-y="point(0, 0px)">
-                      <Dropdown id="scene-transform-menu" class="ce-transform-menu" label="⋯" placement="bottom-right">
-                        <MenuItem key="reset-all" label="重置变换"/>
-                        <MenuItem key="reset-position" label="重置位置"/>
-                        <MenuItem key="reset-rotation" label="重置旋转"/>
-                        <MenuItem key="reset-scale" label="重置缩放"/>
-                      </Dropdown>
-                    </SizeBox>
-                  </AnchorPanel>
-                </SizeBox>
-              </HeaderExtra>
-              <Content>
-                <VBox padding="0" spacing="9">
-                  <SizeBox height="30" padding="0" slot-cross-align="stretch">
-                    <AnchorPanel>
-                      <Label class="ce-transform-label" text="位置" slot-x="point(0, 10px)" slot-y="point(0, 7px)"/>
-                      <AxisTripleField class="ce-transform-triplet" labels="inside" slot-x="stretch(0, 1, 52px, 12px)" slot-y="stretch(0, 1, 0, 0)">
-                        <X>
-                          <InputNumber class="ce-transform-triplet-input" id="scene-position-x" value="0" step="0.1" format="#.##"/>
-                        </X>
-                        <Y>
-                          <InputNumber class="ce-transform-triplet-input" id="scene-position-y" value="0" step="0.1" format="#.##"/>
-                        </Y>
-                        <Z>
-                          <InputNumber class="ce-transform-triplet-input" id="scene-position-z" value="0" step="0.1" format="#.##"/>
-                        </Z>
-                      </AxisTripleField>
-                    </AnchorPanel>
-                  </SizeBox>
-                  <SizeBox height="30" padding="0" slot-cross-align="stretch">
-                    <AnchorPanel>
-                      <Label class="ce-transform-label" text="旋转" slot-x="point(0, 10px)" slot-y="point(0, 7px)"/>
-                      <AxisTripleField class="ce-transform-triplet" labels="inside" slot-x="stretch(0, 1, 52px, 12px)" slot-y="stretch(0, 1, 0, 0)">
-                        <X>
-                          <InputNumber class="ce-transform-triplet-input" id="scene-rotation-x" value="0" step="1" format="#.##" suffix="°"/>
-                        </X>
-                        <Y>
-                          <InputNumber class="ce-transform-triplet-input" id="scene-rotation-y" value="0" step="1" format="#.##" suffix="°"/>
-                        </Y>
-                        <Z>
-                          <InputNumber class="ce-transform-triplet-input" id="scene-rotation-z" value="0" step="1" format="#.##" suffix="°"/>
-                        </Z>
-                      </AxisTripleField>
-                    </AnchorPanel>
-                  </SizeBox>
-                  <SizeBox height="30" padding="0" slot-cross-align="stretch">
-                    <AnchorPanel>
-                      <Label class="ce-transform-label" text="缩放" slot-x="point(0, 10px)" slot-y="point(0, 7px)"/>
-                      <AxisTripleField class="ce-transform-triplet" labels="inside" slot-x="stretch(0, 1, 52px, 12px)" slot-y="stretch(0, 1, 0, 0)">
-                        <X>
-                          <InputNumber class="ce-transform-triplet-input" id="scene-scale-x" value="1" step="0.1" format="#.##"/>
-                        </X>
-                        <Y>
-                          <InputNumber class="ce-transform-triplet-input" id="scene-scale-y" value="1" step="0.1" format="#.##"/>
-                        </Y>
-                        <Z>
-                          <InputNumber class="ce-transform-triplet-input" id="scene-scale-z" value="1" step="0.1" format="#.##"/>
-                        </Z>
-                      </AxisTripleField>
-                    </AnchorPanel>
-                  </SizeBox>
-                  <SizeBox height="24" padding="0" slot-cross-align="stretch">
-                    <AnchorPanel>
-                      <Label class="ce-transform-caption" text="局部坐标" slot-x="point(0, 52px)" slot-y="point(0, 3px)"/>
-                      <Button id="scene-scale-link" class="ce-transform-link" text="" icon-ref="cell/editor/binding-link" slot-x="point(1, -36px)" slot-y="point(0, 0px)" slot-width="24px" slot-height="24px"/>
-                    </AnchorPanel>
-                  </SizeBox>
-                  <Label id="scene-transform-hint" class="ce-muted" bind="scene.transform-hint"/>
-                </VBox>
-              </Content>
-            </CollapseItem>
-          </Collapse>
-        </Visibility>
-        <Visibility id="section-visible" state="collapsed" slot-cross-align="stretch">
-          <Collapse id="section-group" class="ce-component-group" bordered="false" size="medium">
-            <CollapseItem key="section-plane" label="剖切平面" icon-ref="cell/editor/axis" expanded="false">
-              <VBox padding="8" spacing="7">
-                <Label text="模式"/>
-                <Select id="section-mode" value="inherit">
-                  <Option value="inherit" label="继承父级"/>
-                  <Option value="enabled" label="启用局部剖切"/>
-                  <Option value="disabled" label="关闭并停止继承"/>
-                </Select>
-                <Label text="局部法线方向"/>
-                <SizeBox height="30" padding="0" slot-cross-align="stretch">
-                  <AxisTripleField class="ce-transform-triplet" labels="inside">
-                    <X>
-                      <InputNumber id="section-normal-x" class="ce-transform-triplet-input" value="0" step="0.1" format="#.###"/>
-                    </X>
-                    <Y>
-                      <InputNumber id="section-normal-y" class="ce-transform-triplet-input" value="0" step="0.1" format="#.###"/>
-                    </Y>
-                    <Z>
-                      <InputNumber id="section-normal-z" class="ce-transform-triplet-input" value="1" step="0.1" format="#.###"/>
-                    </Z>
-                  </AxisTripleField>
-                </SizeBox>
-                <Label text="偏移（局部单位）"/>
-                <InputNumber id="section-offset" value="0" step="0.001" format="#.####"/>
-                <Select id="section-side" value="positive">
-                  <Option value="positive" label="保留法线正侧"/>
-                  <Option value="negative" label="保留法线负侧"/>
-                </Select>
-                <Label id="section-status" class="ce-muted" text="局部坐标 · 影响子树 · 无封盖"/>
-                <HBox padding="0" spacing="6">
-                  <Button id="section-apply" text="应用剖切" slot-grow="1"/>
-                  <Button id="section-cancel" text="取消草稿" slot-grow="1"/>
-                </HBox>
-              </VBox>
-            </CollapseItem>
-          </Collapse>
-        </Visibility>
-        <SizeBox height="30" padding="0" slot-cross-align="stretch">
-          <Dropdown id="scene-component-add" class="ce-component-add" label="添加组件" disabled="true"/>
+      </HBox>
+    </CollapseItem>
+  </Collapse>
+</Visibility>
+<Visibility id="scene-transform-visible" state="collapsed" slot-cross-align="stretch">
+  <Collapse id="scene-transform-group" class="ce-transform-group" bordered="false" size="medium">
+    <CollapseItem key="transform" label="变换" icon-ref="cell/editor/axis" expanded="true">
+      <HeaderExtra start="160" end="8">
+        <SizeBox height="28" padding="0">
+          <AnchorPanel>
+            <SizeBox height="28" width="28" padding="0" slot-x="point(1, -28px)" slot-y="point(0, 0px)">
+              <Dropdown id="scene-transform-menu" class="ce-transform-menu" label="⋯" placement="bottom-right">
+                <MenuItem key="reset-all" label="重置变换"/>
+                <MenuItem key="reset-position" label="重置位置"/>
+                <MenuItem key="reset-rotation" label="重置旋转"/>
+                <MenuItem key="reset-scale" label="重置缩放"/>
+              </Dropdown>
+            </SizeBox>
+          </AnchorPanel>
         </SizeBox>
-        <VBox id="scene-component-rows" padding="0" spacing="4" slot-cross-align="stretch"/>
+      </HeaderExtra>
+      <Content>
+        <VBox padding="0" spacing="0" slot-cross-align="stretch">
+          <VBox id="scene-transform-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
+          <HBox padding="12 4" spacing="6" slot-cross-align="stretch">
+            <Label class="ce-transform-caption" text="局部坐标" slot-grow="1" slot-cross-align="center"/>
+            <Button id="scene-scale-link" class="ce-transform-link" icon-ref="cell/editor/binding-link" tooltip="等比缩放" slot-cross-align="center"/>
+          </HBox>
+          <Label class="ce-transform-hint" text="松开提交 · Enter 确认 · Esc 取消"/>
+        </VBox>
+      </Content>
+    </CollapseItem>
+  </Collapse>
+</Visibility>
+<Visibility id="section-visible" state="collapsed" slot-cross-align="stretch">
+  <Collapse id="section-group" class="ce-component-group" bordered="false" size="medium">
+    <CollapseItem key="section-plane" label="剖切平面" icon-ref="cell/editor/axis" expanded="false">
+      <VBox padding="8" spacing="7">
+        <Label text="模式"/>
+        <Select id="section-mode" value="inherit">
+          <Option value="inherit" label="继承父级"/>
+          <Option value="enabled" label="启用局部剖切"/>
+          <Option value="disabled" label="关闭并停止继承"/>
+        </Select>
+        <Label text="局部法线方向"/>
+        <SizeBox height="30" padding="0" slot-cross-align="stretch">
+          <AxisTripleField class="ce-transform-triplet" labels="inside">
+            <X>
+              <InputNumber id="section-normal-x" class="ce-transform-triplet-input" value="0" step="0.1" format="#.###"/>
+            </X>
+            <Y>
+              <InputNumber id="section-normal-y" class="ce-transform-triplet-input" value="0" step="0.1" format="#.###"/>
+            </Y>
+            <Z>
+              <InputNumber id="section-normal-z" class="ce-transform-triplet-input" value="1" step="0.1" format="#.###"/>
+            </Z>
+          </AxisTripleField>
+        </SizeBox>
+        <Label text="偏移（局部单位）"/>
+        <InputNumber id="section-offset" value="0" step="0.001" format="#.####"/>
+        <Select id="section-side" value="positive">
+          <Option value="positive" label="保留法线正侧"/>
+          <Option value="negative" label="保留法线负侧"/>
+        </Select>
+        <Label id="section-status" class="ce-muted" text="局部坐标 · 影响子树 · 无封盖"/>
+        <HBox padding="0" spacing="6">
+          <Button id="section-apply" text="应用剖切" slot-grow="1"/>
+          <Button id="section-cancel" text="取消草稿" slot-grow="1"/>
+        </HBox>
       </VBox>
-    </Frame>
-  </ScrollView>
-</Tab>
+    </CollapseItem>
+  </Collapse>
+</Visibility>
+<VBox id="scene-component-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
+<Visibility id="scene-entity-commands" state="collapsed" slot-cross-align="stretch">
+  <HBox padding="12 8" spacing="0">
+    <Dropdown id="scene-component-add" class="ce-component-add" label="添加组件" disabled="true"/>
+  </HBox>
+</Visibility>

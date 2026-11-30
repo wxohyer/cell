@@ -2,7 +2,7 @@
 use super::*;
 
 fn input_id(app: &CellEditor, name: &str) -> eui::WidgetId {
-    app.declarative.output().id(name).unwrap()
+    app.scene_ui.transform_control_id(name).unwrap()
 }
 
 fn field(app: &CellEditor, name: &str) -> (f64, bool, bool) {

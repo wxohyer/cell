@@ -7,14 +7,12 @@ use cell_3d::{
     projection::{MaterialBindingSource, ResolvedMaterialBinding},
 };
 use db::{AssetId, AssetRevisionId, ProjectId};
-use editor_ui_shared::{
-    ParsedTemplate,
-    field_rows::{FieldRowKey, KeyedFieldRows},
-};
+use editor_ui_shared::{ParsedTemplate, TemplateInstance, inspector::RowKey};
 use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, WidgetId,
 };
+use eui_components::inspector::{InspectorPanel, InspectorRow};
 use scene_editor::SceneResourceSnapshot;
 use scene_editor::{SceneMaterialTarget, SceneMaterialValue};
 
@@ -34,8 +32,8 @@ type BindingTarget = (ProjectId, AssetId, SceneMaterialTarget);
 /// 修订与展示代际属于编辑租约，不触发 Widget 重建。
 pub struct MaterialBindingRows {
     container: WidgetId,
-    rows: KeyedFieldRows<BindingTarget>,
-    selected: Option<FieldRowKey<BindingTarget>>,
+    rows: InspectorPanel<RowKey<BindingTarget>, TemplateInstance>,
+    selected: Option<RowKey<BindingTarget>>,
     ids: Option<MaterialRowIds>,
 }
 
@@ -60,14 +58,17 @@ impl MaterialBindingRows {
                 })?;
         Ok(Self {
             container,
-            rows: KeyedFieldRows::new(container),
+            rows: InspectorPanel::new(container),
             selected: None,
             ids: None,
         })
     }
 
     pub fn outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
-        self.rows.outputs_mut()
+        self.rows
+            .rows_mut()
+            .map(TemplateInstance::output_mut)
+            .collect()
     }
 
     pub fn label_ids(&self) -> Option<(WidgetId, WidgetId)> {
@@ -93,7 +94,7 @@ impl MaterialBindingRows {
     ) -> Result<(), DeclarativeError> {
         let desired = presented.and_then(|presentation| {
             presentation.selected().map(|slot| {
-                FieldRowKey::new(
+                RowKey::new(
                     self.container,
                     [(
                         presentation.context.version.0,
@@ -126,7 +127,13 @@ impl MaterialBindingRows {
             &desired.iter().cloned().collect::<Vec<_>>(),
             |_| {
                 let factories = eui::WidgetFactoryRegistry::new();
-                BINDING_TEMPLATE.with(|parsed| parsed.instantiate(&factories, &theme))
+                let mut template =
+                    BINDING_TEMPLATE.with(|parsed| parsed.instantiate(&factories, &theme))?;
+                Ok(InspectorRow::new(
+                    template.take_root(),
+                    Vec::new(),
+                    template,
+                ))
             },
         )?;
         self.selected = desired;
@@ -279,6 +286,7 @@ pub enum MaterialDecision {
 }
 
 /// 材质面板的来源、有效值、继承、pin 与空状态说明文字。
+#[derive(Clone, PartialEq, Eq)]
 pub struct MaterialTextSummary {
     pub state: String,
     pub effective: String,

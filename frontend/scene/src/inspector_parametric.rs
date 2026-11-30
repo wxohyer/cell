@@ -197,6 +197,9 @@ impl ParametricControls {
     pub fn set_curve_control_mode(&mut self, enabled: bool) {
         self.controls_mode = enabled;
     }
+    pub fn curve_control_mode(&self) -> bool {
+        self.controls_mode
+    }
     pub fn edit_controls_action(&self, action: &UiAction) -> Option<bool> {
         (action.source == self.edit_controls.0 && action.kind == UiActionKind::Activated)
             .then_some(!self.controls_mode)
@@ -393,6 +396,12 @@ impl ParametricControls {
         }
         let text =
             projection_statistics(kind, projection).unwrap_or_else(|| self.cached_statistics(kind));
+        if ui.runtime().scene().with_widget(self.stats, |w| {
+            w.as_any().downcast_ref::<eui::Label>().unwrap().text() == text
+        }) == Some(true)
+        {
+            return;
+        }
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.stats, |w| {

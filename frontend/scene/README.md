@@ -22,7 +22,7 @@
 | [文档视图](src/scene_document_view.rs) | `SceneDocumentView`、`SceneViewFrame`、`SceneCanvasIds` | 管理每文档模板、预览、工具命令与视图同步 |
 | [属性协调](src/scene_ui.rs) | `SceneUi`、`SceneUiFrame` | 将授权只读帧投影到属性面板，协调草稿与类型化决策 |
 | [组件属性](src/inspector_components.rs) | `ComponentInspectors`、`ComponentInspectorFrame` | 按真实组件身份保留动态属性组及其输入租约 |
-| [变换编辑](src/inspector_transform.rs) | `TransformDraft`、`TransformEditState` | XYZ、旋转、比例缩放、重置与一次确认 |
+| [变换编辑](src/inspector_transform.rs)、[变换行](src/inspector_transform_rows.rs) | `TransformDraft`、`TransformEditState` | 按轴订阅变换值，处理旋转、比例缩放、重置与一次确认 |
 | [材质编辑](src/inspector_material.rs) | `MaterialEditState`、`MaterialBindingRows`、`MaterialDecision` | 每组件的材质槽、继承/覆盖、精确版本与选择反馈 |
 | [参数编辑](src/inspector_parameters.rs) | `ParameterControls`、`ParameterIntent` | 灯光、相机的类型化字段与草稿 |
 | [形体、相机控制器与声音](src/inspector_parametric.rs) | `ParametricControls`、`ControllerControls`、`AudioControls` | 参数几何、曲线点、控制器配置及音源/监听器面板 |
@@ -41,7 +41,8 @@
 `hierarchy.eui.xml` 声明层级挂载点；材质、显示和特效绑定使用各自模板。
 模板按 UI 线程复用解析结果，每份文档/动态字段保留自己的 Widget 身份和命令元数据。
 
-- **Transform**：紧凑 XYZ、显示角度与两位小数、比例缩放和分项/整体重置；存储精度不随显示舍入。
+- **变换**：位置、旋转、缩放的每个轴各占一行，复用共享 Inspector 的行布局和原生 EUI 数字输入。
+  旋转以度显示，比例缩放和分项、整体重置沿用原命令。折叠变换组时移除轴行，展开后读取当前值。
 - **组件参数**：灯光、Camera、Orbit/PlanarMove/Fly、参数化 Mesh/Curve、AudioSource/AudioListener。
   仅真实存在且有能力的组件显示可写字段，缺少专用编辑器时显示只读概况。
 - **参数几何**：控制点选择是视图状态；形体参数、曲线手柄、NURBS 配置通过领域纯校验。

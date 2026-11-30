@@ -15,17 +15,20 @@
 .ce-material-pin { color: token(color.text); font-size: 11; spacing: 8; }
 
 
-/* Transform 沿用 Workbench 配色，XYZ 输入保持紧凑且等宽。 */
-.ce-scene-inspector-content { padding: 0; spacing: 8; }
+.ce-scene-inspector-scroll { background: #00000000; border-color: none; border-width: 0; shadow: none; }
+.ce-scene-inspector-title { font-size: 15; color: token(color.text); padding: 9 12; }
 .ce-transform-group, .ce-component-group {
-  min-width: 0; header-height: 36; header-padding: 8 10; body-padding: 6 0;
+  min-width: 0; header-height: 32; header-padding: 7 12; body-padding: 0;
   font-size: 13; arrow-size: 10; arrow-stroke-width: 1; arrow-gap: 10;
   icon-size: 16; icon-gap: 10; corner-radius: 0; border-width: 0;
-  background: token(color.surface); header-background: token(color.surface);
-  header-hover-background: token(color.elevated); body-background: token(color.surface);
+  background: #00000000; header-background: token(color.elevated);
+  header-hover-background: token(color.field); body-background: #00000000;
   color: token(color.text); icon-color: token(color.muted); arrow-color: token(color.muted);
 }
-.ce-transform-label, .ce-transform-caption { color: token(color.muted); font-size: 11; }
+.ce-transform-label { font-size: 12; color: token(color.text); }
+.ce-transform-input { min-width: 0; height: 26; font-size: 12; spinner-width: 0; }
+.ce-transform-caption, .ce-transform-hint { color: token(color.muted); font-size: 11; }
+.ce-transform-hint { padding: 3 12; }
 .ce-transform-triplet { spacing: 6; }
 .ce-transform-triplet-input {
   width: 78; height: 30; padding: 3 8; font-size: 12; spinner-width: 22;

@@ -1931,6 +1931,29 @@ impl CellEditor {
         true
     }
 
+    fn sync_scene_inspector(&mut self) {
+        let visible = self.inspector_owner == InspectorOwner::Editor
+            && !self.author_surface_is_blueprint()
+            && self.project_controller.active_scene_asset().is_some();
+        let viewport_transform = self.editor_documents.scene_visual_transform();
+        let gizmo_hint = self.editor_documents.scene_gizmo_hint();
+        self.scene_ui.sync(
+            &mut self.declarative,
+            &self.project_controller,
+            visible,
+            self.preview_error.as_deref(),
+            viewport_transform,
+            gizmo_hint.as_deref(),
+        );
+        let hint =
+            UiValue::Text(gizmo_hint.unwrap_or_else(|| "松开提交 · Enter 确认 · Esc 取消".into()));
+        if self.declarative.view_model().get("scene.transform-hint") != Some(&hint) {
+            self.declarative
+                .view_model_mut()
+                .insert("scene.transform-hint".into(), hint);
+        }
+    }
+
     fn refresh_scene_ui(&mut self) {
         self.advance_blueprint_navigation();
         self.resume_active_ui_projection();
@@ -2055,19 +2078,12 @@ impl CellEditor {
                 }
             }
         }
-        let scene_inspector_visible = matches!(self.inspector_owner, InspectorOwner::Editor)
-            && !self.author_surface_is_blueprint();
-        self.scene_ui.sync(
-            &mut self.declarative,
-            &self.project_controller,
-            scene_inspector_visible,
-            self.preview_error.as_deref(),
-        );
         self.editor_documents.validate_scene_gestures(
             &self.declarative,
             &self.project_controller,
             self.preview_error.is_some(),
         );
+        self.sync_scene_inspector();
         if let Some((component, point)) = self.editor_documents.scene_curve_control_point() {
             self.scene_ui.select_curve_control_point(component, point);
         }
@@ -2094,23 +2110,6 @@ impl CellEditor {
             let (component, kind) = draft.inspector_preview();
             self.scene_ui
                 .sync_parametric_preview(&mut self.declarative, component, kind);
-        }
-        if let Some(draft) = self.editor_documents.scene_visual_transform() {
-            self.scene_ui
-                .show_viewport_draft(&mut self.declarative, draft);
-        }
-        let hint = self.editor_documents.scene_gizmo_hint();
-        self.declarative.view_model_mut().insert(
-            "scene.transform-hint".into(),
-            UiValue::Text(
-                hint.clone()
-                    .unwrap_or_else(|| "松开提交 · Enter 确认 · Esc 取消".into()),
-            ),
-        );
-        if let Some(hint) = hint {
-            self.declarative
-                .view_model_mut()
-                .insert("scene.status".into(), UiValue::Text(hint));
         }
         self.refresh_author_ui();
         if opened_ui_logic {
@@ -5166,7 +5165,14 @@ impl EuiApplication for CellEditor {
                 continue;
             }
 
-            if self.scene_transform_action(action) {
+            if self
+                .scene_ui
+                .transform_group_action(&mut self.declarative, action)
+                || self.scene_transform_action(action)
+            {
+                // Expansion and local numeric edits can finish without a Project outcome.
+                // Present changed rows in this input batch, before the shell renders again.
+                self.sync_scene_inspector();
                 changed = true;
                 continue;
             }

@@ -2332,7 +2332,9 @@ fn author_scene_frame(
 }
 fn scene_x(app: &CellEditor, value: f64) -> eui::UiAction {
     eui::UiAction::new(
-        app.declarative.output().id("scene-position-x").unwrap(),
+        app.scene_ui
+            .transform_control_id("scene-position-x")
+            .unwrap(),
         eui::UiActionKind::ValueChanged,
     )
     .with_value(eui::UiActionValue::Number(value))

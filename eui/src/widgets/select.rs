@@ -78,6 +78,7 @@ pub enum SelectEvent {
 #[derive(Clone, Debug)]
 pub struct Select {
     id: WidgetId,
+    field_label: Option<crate::semantics::FieldLabel>,
     field_bounds: Rect,
     popup_bounds: Rect,
     clear_bounds: Rect,
@@ -181,6 +182,7 @@ impl Select {
         let option_semantic_ids = option_semantic_ids(id, &options, None);
         Self {
             id,
+            field_label: None,
             field_bounds: zero,
             popup_bounds: zero,
             clear_bounds: zero,
@@ -665,6 +667,10 @@ impl Select {
 }
 
 impl Widget for Select {
+    fn set_field_label(&mut self, label: crate::semantics::FieldLabel) -> bool {
+        self.field_label = Some(label);
+        true
+    }
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -687,6 +693,7 @@ impl Widget for Select {
     ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
         Ok(WidgetSemantics {
             role: SemanticsRole::ComboBox,
+            label: budget.field_name(self.field_label.as_ref(), None)?,
             value: self
                 .selected
                 .and_then(|index| self.options.get(index))

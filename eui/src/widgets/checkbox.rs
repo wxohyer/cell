@@ -33,6 +33,7 @@ pub enum CheckboxEvent {
 #[derive(Clone, Debug)]
 pub struct Checkbox {
     id: WidgetId,
+    field_label: Option<crate::semantics::FieldLabel>,
     label: String,
     checked: bool,
     indeterminate: bool,
@@ -70,6 +71,7 @@ impl Checkbox {
     fn themed(label: String, style: CheckboxStyle, theme_managed: bool) -> Self {
         Self {
             id: Uuid::new_v4(),
+            field_label: None,
             label,
             checked: false,
             indeterminate: false,
@@ -323,6 +325,10 @@ impl Checkbox {
 }
 
 impl Widget for Checkbox {
+    fn set_field_label(&mut self, label: crate::semantics::FieldLabel) -> bool {
+        self.field_label = Some(label);
+        true
+    }
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -345,7 +351,11 @@ impl Widget for Checkbox {
     ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
         Ok(WidgetSemantics {
             role: SemanticsRole::CheckBox,
-            label: Some(budget.copy_text(&self.label)?),
+            label: if !self.label.is_empty() {
+                Some(budget.copy_text(&self.label)?)
+            } else {
+                budget.field_name(self.field_label.as_ref(), Some(&self.label))?
+            },
             actions: if self.enabled {
                 vec![crate::SemanticsActionKind::Activate]
             } else {

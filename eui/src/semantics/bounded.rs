@@ -211,6 +211,40 @@ impl SemanticsBudget {
         )?;
         Ok(text.to_owned())
     }
+    /// Copy a composed accessible name only after admitting the complete UTF-8 string.
+    pub(crate) fn copy_name(
+        &mut self,
+        caption: &str,
+        component: &str,
+    ) -> Result<String, SemanticsSnapshotError> {
+        if caption.is_empty() {
+            return self.copy_text(component);
+        }
+        if component.is_empty() {
+            return self.copy_text(caption);
+        }
+        let len = caption
+            .len()
+            .checked_add(1)
+            .and_then(|n| n.checked_add(component.len()))
+            .filter(|&n| n <= self.limits.string_bytes)
+            .ok_or(SemanticsSnapshotError::BudgetExceeded)?;
+        Self::reserve(&mut self.strings, len, self.limits.total_string_bytes)?;
+        Ok(format!("{caption} {component}"))
+    }
+    /// Prefer the live field label; retain each control's original fallback when unbound.
+    pub fn field_name(
+        &mut self,
+        label: Option<&super::FieldLabel>,
+        fallback: Option<&str>,
+    ) -> Result<Option<String>, SemanticsSnapshotError> {
+        if let Some(label) = label
+            && let Some(name) = label.name(self)?
+        {
+            return Ok(Some(name));
+        }
+        self.copy_optional_text(fallback)
+    }
     pub fn copy_optional_text(
         &mut self,
         text: Option<&str>,

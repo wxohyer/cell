@@ -4,6 +4,40 @@ use editor_ui_shared::color_editor::srgb_to_linear;
 type Decision = MaterialDefinitionInspectorDecision;
 
 #[test]
+fn base_pbr_spin_buttons_have_distinct_names_in_the_real_semantics_tree() {
+    let mut fixture = Fixture::new_collapsed();
+    let metallic = fixture.view.control_id("ma-author-metallic").unwrap();
+    let roughness = fixture.view.control_id("ma-author-roughness").unwrap();
+    let scene = fixture.ui.runtime_mut().scene_mut();
+    let size = math::Vec2::new(480., 900.);
+    scene.update(size, Default::default());
+    scene.request_focus(metallic);
+    scene.update(size, Default::default());
+
+    let tree = scene.semantics_tree().unwrap();
+    for (id, name, value, focused) in [
+        (metallic, "金属度", "0.2", true),
+        (roughness, "粗糙度", "0.6", false),
+    ] {
+        let input = tree.find(id).expect("mounted PBR field in semantics tree");
+        assert_eq!(input.owner, id);
+        assert_eq!(
+            input.semantics.role,
+            eui::widgets::SemanticsRole::SpinButton
+        );
+        assert_eq!(input.semantics.label.as_deref(), Some(name));
+        assert_eq!(input.semantics.value.as_deref(), Some(value));
+        assert_eq!(input.focused, focused);
+        assert!(
+            input
+                .semantics
+                .actions
+                .contains(&eui::SemanticsActionKind::SetValue)
+        );
+    }
+}
+
+#[test]
 fn advanced_extensions_share_one_draft_cancel_and_nine_key_apply_candidate() {
     let mut f = transmission_fixture(0.);
     let author = f.author.clone();

@@ -48,6 +48,26 @@ fn error(message: impl Into<String>) -> DeclarativeError {
     }
 }
 
+// Descend only through layout-only wrappers. A picker, password field, or another custom
+// editor owns its internal controls; a row caption must never rename its auxiliary buttons.
+fn bind_field(widget: &mut dyn eui::Widget, name: eui::semantics::FieldLabel) {
+    if let Some(holder) = widget.as_any_mut().downcast_mut::<SizeBox>() {
+        if let Some(field) = holder.child_mut() {
+            bind_field(field.as_mut(), name);
+        }
+    } else if let Some(line) = widget.as_any_mut().downcast_mut::<HBox>() {
+        if let [field] = line.children_mut() {
+            bind_field(field.as_mut(), name);
+        }
+    } else if let Some(column) = widget.as_any_mut().downcast_mut::<VBox>() {
+        if let [field] = column.children_mut() {
+            bind_field(field.as_mut(), name);
+        }
+    } else {
+        widget.set_field_label(name);
+    }
+}
+
 /// A row contributes its own label and editor (including optional composite fields).
 /// Keep both in the normal declarative build so theme changes and input target IDs remain valid.
 pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), DeclarativeError> {
@@ -60,7 +80,29 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
         let mut caption = SizeBox::new();
         caption.set_width(Some(74.));
         caption.set_padding(Vec2::ZERO);
-        caption.set_child(context.build_widget(label)?);
+        let mut label = context.build_widget(label)?;
+        let mut field = context.build_widget(editor)?;
+        if let Some(label) = label.as_any_mut().downcast_mut::<eui::Label>() {
+            let name = label.field_label();
+            if editor.tag == "AxisTripleField" {
+                // This factory orders the declared X/Y/Z regions, independently of XML order.
+                // Outside mode adds a caption before each editor; inside mode uses its prefix.
+                if let Some(axes) = field.as_any_mut().downcast_mut::<HBox>() {
+                    for (axis, part) in ["X", "Y", "Z"].into_iter().zip(axes.children_mut()) {
+                        if let Some(pair) = part.as_any_mut().downcast_mut::<HBox>()
+                            && let [_, editor] = pair.children_mut()
+                        {
+                            bind_field(editor.as_mut(), name.clone().with_component(axis));
+                        } else {
+                            bind_field(part.as_mut(), name.clone().with_component(axis));
+                        }
+                    }
+                }
+            } else {
+                bind_field(field.as_mut(), name);
+            }
+        }
+        caption.set_child(label);
         let mut line = HBox::new();
         line.set_padding(Vec2::new(12., 3.));
         line.set_spacing(6.);
@@ -72,7 +114,6 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
             },
         )
         .map_err(|cause| error(cause.to_string()))?;
-        let mut field = context.build_widget(editor)?;
         if field.layout_support() == LayoutSupport::LegacyIntrinsic {
             // Intrinsic controls (e.g. Select) arrange inside the available content rectangle.
             // SizeBox owns the exact expanding slot while the original input keeps its ID.
@@ -311,6 +352,103 @@ mod tests {
                 .with_widget(editor, |w| w.as_any().is::<TextInput>())
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn field_names_follow_the_mounted_caption_in_full_and_bounded_trees() {
+        let mut registry = WidgetFactoryRegistry::new();
+        register_row_factory(&mut registry).unwrap();
+        let document = UiDocument::parse(r#"<VBox>
+          <InspectorRow><Label id="caption"/><SizeBox><InputNumber id="number" value="3"/></SizeBox></InspectorRow>
+          <InspectorRow><Label text="模式"/><Select id="choice"><Option value="a" label="A"/></Select></InspectorRow>
+          <InspectorRow><Label text="启用"/><HBox><Checkbox id="check"/></HBox></InspectorRow>
+          <InspectorRow><Label text="选项"/><Checkbox id="named" text="使用阴影"/></InspectorRow>
+          </VBox>"#).unwrap();
+        let mut out = document.build(&StyleSheet::default(), &registry).unwrap();
+        let [caption, number, choice, check, named] =
+            ["caption", "number", "choice", "check", "named"].map(|s| out.id(s).unwrap());
+        let mut scene = UiScene::from_boxed(out.take_root());
+        scene.update(Vec2::new(400., 320.), Default::default());
+        scene.request_focus(number);
+        scene.update(Vec2::new(400., 320.), Default::default());
+        for text in ["金属度", "粗糙度"] {
+            scene.with_widget_mut_preserving_structure(caption, |w| {
+                w.as_any_mut()
+                    .downcast_mut::<Label>()
+                    .unwrap()
+                    .set_text(text)
+            });
+            let tree = scene.semantics_tree().unwrap();
+            for (id, name) in [
+                (number, text),
+                (choice, "模式"),
+                (check, "启用"),
+                (named, "使用阴影"),
+            ] {
+                let node = tree.find(id).unwrap();
+                assert_eq!(node.semantics.label.as_deref(), Some(name));
+                let snap = scene
+                    .semantics_subtree_bounded(id, Default::default())
+                    .unwrap();
+                assert_eq!(snap.nodes[0].semantics.label, node.semantics.label);
+                assert_eq!(snap.nodes[0].owner, id);
+            }
+            assert_eq!(
+                tree.find(number).unwrap().semantics.value.as_deref(),
+                Some("3")
+            );
+            assert_eq!(scene.focused_widget(), Some(number));
+            assert_eq!(
+                scene
+                    .semantics_subtree_bounded(
+                        number,
+                        eui::SemanticsLimits {
+                            string_bytes: text.len() - 1,
+                            ..Default::default()
+                        }
+                    )
+                    .unwrap_err(),
+                eui::SemanticsSnapshotError::BudgetExceeded
+            );
+        }
+    }
+
+    #[test]
+    fn labelled_axis_editors_expose_the_field_and_their_own_component() {
+        let mut registry = WidgetFactoryRegistry::new();
+        crate::register_declarative_factories(&mut registry).unwrap();
+        for mode in ["inside", "outside"] {
+            let xml = format!(
+                r#"<InspectorRow><Label text="位置"/><AxisTripleField labels="{mode}">
+                <Z><InputNumber id="z"/></Z><X><InputNumber id="x"/></X><Y><InputNumber id="y"/></Y>
+            </AxisTripleField></InspectorRow>"#
+            );
+            let mut out = UiDocument::parse(&xml)
+                .unwrap()
+                .build(&StyleSheet::default(), &registry)
+                .unwrap();
+            let ids = ["x", "y", "z"].map(|s| out.id(s).unwrap());
+            let mut scene = UiScene::from_boxed(out.take_root());
+            scene.update(Vec2::new(380., 160.), Default::default());
+            for (id, label) in ids.into_iter().zip(["位置 X", "位置 Y", "位置 Z"]) {
+                let snap = scene
+                    .semantics_subtree_bounded(id, Default::default())
+                    .unwrap();
+                assert_eq!(snap.nodes[0].semantics.label.as_deref(), Some(label));
+                assert_eq!(
+                    scene
+                        .semantics_subtree_bounded(
+                            id,
+                            eui::SemanticsLimits {
+                                string_bytes: label.len() - 1,
+                                ..Default::default()
+                            }
+                        )
+                        .unwrap_err(),
+                    eui::SemanticsSnapshotError::BudgetExceeded
+                );
+            }
+        }
     }
 
     #[test]

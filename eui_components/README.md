@@ -17,6 +17,8 @@
 
 - [`InspectorPanel` 与 `InspectorRow`](src/inspector.rs) 为新属性面板提供按键挂载的字段组和共享双列行。`inspector_panel_xml!` 将领域的分组片段嵌入共用 Tab、原生纵向 ScrollView、标题与内容网格；保持原生滚动和主题合同。声明式 `<InspectorRow>` 接收标签和任意一个字段编辑器，默认高 32 个逻辑像素。保留的行跨结构重排沿用原 Widget 和输入状态；共享控制器按键更新值。
 
+  当左列为 `Label` 时，原生数字、文本、选择、颜色、复选字段可从左列取得可访问名称；运行时改标签也更新同一输入节点，不改变焦点。复选框自身的非空文字优先。单子项的 SizeBox/HBox/VBox 不截断关系；在行内直接使用 `AxisTripleField` 时，三个编辑器分别读为「字段 X/Y/Z」。自定义复合控件保留自己的命名，不用同一名称覆盖内部按钮。已有有界语义支持的控件计入完整 UTF-8 名称预算；命名不为不支持有界观察的控件开放新入口。
+
 - `AxisTripleField`：声明式 XYZ 组合输入；`labels="inside"` 把彩色轴标识放入
   三个等宽 InputNumber，随父容器拉伸。默认仍在输入外显示标签。
 

@@ -129,6 +129,7 @@ pub enum ColorPickerEvent {
 #[derive(Clone, Debug)]
 pub struct ColorPicker {
     id: WidgetId,
+    field_label: Option<crate::semantics::FieldLabel>,
     picker_value: Option<ColorPickerValue>,
     baseline: Option<ColorPickerValue>,
     baseline_hsva: [f32; 4],
@@ -215,6 +216,7 @@ impl ColorPicker {
         let zero = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
         let mut picker = Self {
             id: Uuid::new_v4(),
+            field_label: None,
             picker_value: Some(ColorPickerValue::Single(initial)),
             baseline: None,
             baseline_hsva: [hue, saturation, brightness, alpha],
@@ -1143,6 +1145,10 @@ impl ColorPicker {
 }
 
 impl Widget for ColorPicker {
+    fn set_field_label(&mut self, label: crate::semantics::FieldLabel) -> bool {
+        self.field_label = Some(label);
+        true
+    }
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -1337,6 +1343,11 @@ impl Widget for ColorPicker {
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics {
             role: SemanticsRole::ComboBox,
+            label: self.field_label.as_ref().and_then(|label| {
+                label
+                    .name(&mut crate::SemanticsBudget::unlimited())
+                    .expect("unlimited built-in semantics")
+            }),
             actions: if self.enabled {
                 vec![
                     crate::SemanticsActionKind::Activate,

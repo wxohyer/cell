@@ -31,6 +31,7 @@ use crate::{
 /// 可配置单行／多行的文本编辑控件，拥有缓冲、字节光标、选择、IME 与编辑修订；几何为字体服务派生缓存，作品提交由宿主负责。
 pub struct TextInput {
     id: WidgetId,
+    field_label: Option<crate::semantics::FieldLabel>,
     text: String,
     edit_revision: u64,
     placeholder: Option<String>,
@@ -96,6 +97,7 @@ impl Clone for TextInput {
         }
         Self {
             id: self.id.clone(),
+            field_label: self.field_label.clone(),
             text: self.text.clone(),
             edit_revision: self.edit_revision.clone(),
             placeholder: self.placeholder.clone(),
@@ -219,6 +221,7 @@ impl TextInput {
         let visible = std::rc::Rc::new(Cell::new(false));
         Self {
             id: Uuid::new_v4(),
+            field_label: None,
             text: String::new(),
             edit_revision: 0,
             placeholder: None,
@@ -1119,6 +1122,10 @@ impl TextInput {
 }
 
 impl Widget for TextInput {
+    fn set_field_label(&mut self, label: crate::semantics::FieldLabel) -> bool {
+        self.field_label = Some(label);
+        true
+    }
     fn retire_text_edit_session(&mut self, suppress_blur_once: bool) {
         self.retire_edit_session(suppress_blur_once);
     }
@@ -1265,7 +1272,7 @@ impl Widget for TextInput {
             },
             text_selection: (!self.password)
                 .then_some((self.selection_anchor.unwrap_or(self.cursor), self.cursor)),
-            label: budget.copy_optional_text(self.placeholder.as_deref())?,
+            label: budget.field_name(self.field_label.as_ref(), self.placeholder.as_deref())?,
             description: budget.copy_optional_text(self.error.as_deref())?,
             value: budget.copy_optional_text((!self.password).then_some(self.text.as_str()))?,
             sensitive: self.password,

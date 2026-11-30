@@ -106,6 +106,7 @@ fn decimal_step(base: f64, step: f64, count: f64) -> f64 {
 #[derive(Clone, Debug)]
 pub struct InputNumber {
     id: WidgetId,
+    field_label: Option<crate::semantics::FieldLabel>,
     bounds: Rect,
     control_bounds: Rect,
     field_bounds: Rect,
@@ -176,6 +177,7 @@ impl InputNumber {
     fn themed(style: InputNumberStyle, theme_managed: bool) -> Self {
         let mut input = Self {
             id: Uuid::new_v4(),
+            field_label: None,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             control_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             field_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -1168,6 +1170,10 @@ fn decimal_places(format: &str) -> Option<usize> {
 }
 
 impl Widget for InputNumber {
+    fn set_field_label(&mut self, label: crate::semantics::FieldLabel) -> bool {
+        self.field_label = Some(label);
+        true
+    }
     fn handle_event(&mut self, ctx: &mut crate::EventContext<'_>, event: &crate::UiEvent) {
         if ctx.phase() != crate::UiEventPhase::Target {
             return;
@@ -1336,6 +1342,7 @@ impl Widget for InputNumber {
     ) -> Result<WidgetSemantics, crate::SemanticsSnapshotError> {
         Ok(WidgetSemantics {
             role: SemanticsRole::SpinButton,
+            label: budget.field_name(self.field_label.as_ref(), None)?,
             actions: if self.read_only {
                 vec![]
             } else {

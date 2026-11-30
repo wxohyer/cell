@@ -321,6 +321,11 @@ pub trait Widget: Any {
     fn blocks_disabled_descendants(&self) -> bool {
         false
     }
+    /// Associate a form caption with this field. Containers and custom controls with their own
+    /// naming contract decline by default; this never makes a label another focus target.
+    fn set_field_label(&mut self, _label: crate::semantics::FieldLabel) -> bool {
+        false
+    }
     /// 返回此控件的平台无关辅助功能信息。
     fn semantics(&self) -> WidgetSemantics {
         WidgetSemantics::default()

@@ -3,6 +3,40 @@ use crate::WidgetId;
 mod bounded;
 pub use bounded::*;
 
+/// A live association with a mounted Label, optionally qualified by a component name.
+/// Does not keep the caption widget alive or route input via its ID.
+#[derive(Clone, Debug)]
+pub struct FieldLabel {
+    caption: std::sync::Weak<std::sync::RwLock<String>>,
+    component: &'static str,
+}
+impl FieldLabel {
+    pub(crate) fn new(caption: &std::sync::Arc<std::sync::RwLock<String>>) -> Self {
+        Self {
+            caption: std::sync::Arc::downgrade(caption),
+            component: "",
+        }
+    }
+    pub fn with_component(mut self, component: &'static str) -> Self {
+        self.component = component;
+        self
+    }
+    /// Resolve the current displayed caption within the caller’s snapshot budget.
+    pub fn name(
+        &self,
+        budget: &mut SemanticsBudget,
+    ) -> Result<Option<String>, SemanticsSnapshotError> {
+        let Some(caption) = self.caption.upgrade() else {
+            return Ok(None);
+        };
+        let caption = caption.read().unwrap_or_else(|err| err.into_inner());
+        if caption.is_empty() {
+            return Ok(None);
+        }
+        budget.copy_name(&caption, self.component).map(Some)
+    }
+}
+
 /// 辅助技术动作的无载荷分类，用于声明能力和生成分发回执。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SemanticsActionKind {

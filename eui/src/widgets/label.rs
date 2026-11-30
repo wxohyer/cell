@@ -12,11 +12,21 @@ use crate::{
     style::Theme,
 };
 
+// A cloned Label is an independent caption; it must not publish into the original row.
+#[derive(Default, Debug)]
+struct CaptionLink(Option<std::sync::Arc<std::sync::RwLock<String>>>);
+impl Clone for CaptionLink {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
 /// 简易文本标签控件，支持背景、边框与内边距。
 #[derive(Clone, Debug)]
 pub struct Label {
     id: WidgetId,
     text: String,
+    caption_link: CaptionLink,
     format: Option<String>,
     style: LabelStyle,
     bounds: Rect,
@@ -40,6 +50,7 @@ impl Label {
         let mut label = Self {
             id: Uuid::new_v4(),
             text: text.into(),
+            caption_link: Default::default(),
             format: None,
             style,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
@@ -59,11 +70,29 @@ impl Label {
         &self.text
     }
 
+    /// Associate a field with this caption, including later changes to its displayed text.
+    pub fn field_label(&mut self) -> crate::semantics::FieldLabel {
+        crate::semantics::FieldLabel::new(
+            self.caption_link.0.get_or_insert_with(|| {
+                std::sync::Arc::new(std::sync::RwLock::new(self.text.clone()))
+            }),
+        )
+    }
+
+    fn publish_caption(&self) {
+        if let Some(link) = &self.caption_link.0 {
+            link.write()
+                .unwrap_or_else(|err| err.into_inner())
+                .clone_from(&self.text);
+        }
+    }
+
     /// 按当前数字格式处理新文字，变化时更新文本起点并请求布局。
     pub fn set_text(&mut self, text: impl Into<String>) {
         let new_text = self.format_text(text.into());
         if self.text != new_text {
             self.text = new_text;
+            self.publish_caption();
             self.update_text_origin();
             self.dirty = true;
             self.layout_dirty = true;
@@ -87,6 +116,7 @@ impl Label {
         self.format = (!format.is_empty()).then(|| format.to_owned());
         let current = std::mem::take(&mut self.text);
         self.text = self.format_text(current);
+        self.publish_caption();
         self.update_text_origin();
         self.dirty = true;
         self.layout_dirty = true;

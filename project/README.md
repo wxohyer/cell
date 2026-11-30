@@ -6,6 +6,9 @@
 
 文档格式由 ProjectLifecycleCommands 创建，ProjectStoreProvider 按明确的格式入口打开。打开会话从同一 HEAD 验证检查点和有界日志尾，按项目权限取得元数据。打开文档时再点查资产、精确 Saved 及必要权限，领域 Adapter 解释该文档自己的页组。准备与应用命令绑定会话、项目代、文档修订和目标权限。桌面、Web 和本地 CLI 默认使用新版文档会话。Web 通过浏览器写锁和 IndexedDB 接入共享会话，也可从磁盘导入完整的 v2 工程。门槛与实测分别见[实施计划](../docs/architecture/document-scoped-project-storage.md)和[首编验收](../docs/evidence/document-storage-baseline/README.md)。
 
+离线 v2 → v3 升级（`DesktopProjectStoreProvider::upgrade_v2_document_project`）仅由桌面 Provider 执行。
+原始资源转换的输入、输出与升级报告只是数据类型，可由跨平台调用者引用；在 Web 上导出这些类型不提供离线升级入口，也不改变浏览器的打开和导入路径。
+
 每个打开的编辑文档在会话内共享至多 100 项 Undo/Redo。追加视图取得独立句柄；
 最后一个视图关闭后释放该历史。Undo/Redo 使用已验证的页组与正反语义 Diff 创建
 新的作者事务。SaveAll 原子选择所有脏文档的精确版本，保留各文档历史。进程重开后

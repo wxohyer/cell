@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use db::{AssetId, AssetKind, AssetRecord, ProjectId, ProjectManifest};
+use db::{AssetId, AssetKind, AssetPath, AssetRecord, ProjectId, ProjectManifest};
 
 use crate::{
     AuthorizationRequirement, ProjectAccessMode, ProjectCommand, ProjectCommandError,
@@ -17,9 +17,34 @@ use crate::{
 #[path = "document_session_runtime.rs"]
 mod runtime;
 pub(crate) use runtime::PreparedProjectDocumentCommand;
-pub use runtime::upgrade::{
-    DocumentProjectUpgradeReport, RawResourceUpgradeInput, RawResourceUpgradeOutput,
-};
+
+// Payload conversion is portable. Only the desktop provider can read a v2 mount
+// and publish a new project; these payload types do not grant Web that capability.
+/// Owned raw resource payload supplied to the offline upgrade's converter.
+pub struct RawResourceUpgradeInput {
+    pub asset: AssetId,
+    pub kind: AssetKind,
+    pub path: AssetPath,
+    pub content: Vec<u8>,
+    pub auxiliary: Vec<(String, Vec<u8>)>,
+}
+
+/// Replacement bytes produced by the offline upgrade's payload converter.
+pub struct RawResourceUpgradeOutput {
+    pub content: Vec<u8>,
+    pub auxiliary: Vec<(String, Vec<u8>)>,
+}
+
+/// Summary returned by the desktop offline upgrade operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DocumentProjectUpgradeReport {
+    pub project: ProjectId,
+    pub author_assets: usize,
+    pub saved_assets: usize,
+    pub sequence: u64,
+    pub saved_through: u64,
+    pub output_segments: usize,
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "document_session_native.rs"]

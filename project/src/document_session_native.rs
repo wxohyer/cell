@@ -248,10 +248,9 @@ pub(crate) async fn upgrade_v2(
     destination_root: PathBuf,
     domains: Vec<Arc<dyn ProjectDomainAdapter>>,
     transform_raw: &mut dyn FnMut(
-        runtime::upgrade::RawResourceUpgradeInput,
-    )
-        -> runtime::Result<runtime::upgrade::RawResourceUpgradeOutput>,
-) -> std::result::Result<runtime::upgrade::DocumentProjectUpgradeReport, ProjectStoreError> {
+        RawResourceUpgradeInput,
+    ) -> runtime::Result<RawResourceUpgradeOutput>,
+) -> std::result::Result<DocumentProjectUpgradeReport, ProjectStoreError> {
     let operation = "upgrade v2 document project";
     let source_canonical = std::fs::canonicalize(&source_root).map_err(|error| {
         let code = if error.kind() == std::io::ErrorKind::NotFound {

@@ -10,30 +10,7 @@ use super::resources::{CONTENT, RAW_ROLE, decode_manifest, encode_manifest, raw_
 use super::*;
 use crate::document_storage::segment_path;
 use cell_storage::ByteRange;
-use db::{AssetPath, BlobReference};
-
-pub struct RawResourceUpgradeInput {
-    pub asset: AssetId,
-    pub kind: AssetKind,
-    pub path: AssetPath,
-    pub content: Vec<u8>,
-    pub auxiliary: Vec<(String, Vec<u8>)>,
-}
-
-pub struct RawResourceUpgradeOutput {
-    pub content: Vec<u8>,
-    pub auxiliary: Vec<(String, Vec<u8>)>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DocumentProjectUpgradeReport {
-    pub project: ProjectId,
-    pub author_assets: usize,
-    pub saved_assets: usize,
-    pub sequence: u64,
-    pub saved_through: u64,
-    pub output_segments: usize,
-}
+use db::BlobReference;
 
 struct V2Roots {
     project: ProjectId,

@@ -504,6 +504,16 @@ impl UiWidgetInspector {
             _ => return false,
         };
         if action.kind == UiActionKind::Submitted {
+            // 混合文本用空缓冲显示占位；仅聚焦后失焦并非清空作品字段。
+            // 真正修改过的空串仍按原租约校验，不丢弃已有的待处理或拒绝状态。
+            if key.variant == "text-v1"
+                && spec.mixed
+                && value.is_empty()
+                && !self.draft_leases.contains_key(&key)
+                && !self.submitted.contains_key(&key)
+            {
+                return true;
+            }
             if self.batch_submissions.get(&action.source) == Some(&value)
                 || self
                     .submitted
@@ -702,9 +712,6 @@ pub(super) fn lease(snapshot: &UiInspectorFrame) -> UiInspectorLease {
 }
 
 pub(super) fn variant(field: &UiInspectorFieldSpec) -> &'static str {
-    if field.value == "多个值" && field.editor == UiInspectorEditorKind::Boolean {
-        return "choice-v1";
-    }
     match field.editor {
         UiInspectorEditorKind::Formula => "formula-v1",
         UiInspectorEditorKind::Color => "color-v1",

@@ -1,3 +1,6 @@
+#[path = "inspector_mixed_boolean_tests.rs"]
+mod mixed_boolean;
+
 use super::*;
 use eui::{FontAtlas, Theme, UiValue, Widget};
 use math::Vec2;
@@ -817,14 +820,76 @@ fn mixed_slot_values_commit_as_one_atomic_batch_and_invalid_text_is_rejected() {
     views.set_selections(Some(first), vec![first, second_id]);
     rows.sync(&mut ui, &views, Some(owner)).unwrap();
     let input = control(&mut rows, "slot.item.width", "ui-row-text");
+    let next = control(&mut rows, "slot.item.height", "ui-row-text");
+    let size = Vec2::new(360., 600.);
+    assert!(views.inspector_field("slot.item.width").unwrap().mixed);
+    assert_eq!(text(&ui, input), (String::new(), None));
+
+    // 真实输入框失焦仍然发出 Submitted；仅导航不应报错、拉回焦点或发作者动作。
+    ui.runtime_mut().scene_mut().request_focus(input);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
+    ui.runtime_mut().scene_mut().request_focus(next);
+    let blur = ui
+        .runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
     assert!(
-        rows.handle_action(
-            &UiAction::new(input, UiActionKind::Submitted)
-                .with_value(UiActionValue::Text("60px".into())),
-            &views,
-            &mut ui,
-        )
+        blur.actions
+            .iter()
+            .any(|action| action.source == input && action.kind == UiActionKind::Submitted)
     );
+    rows.begin_action_batch(&views);
+    for action in &blur.actions {
+        rows.handle_action(action, &views, &mut ui);
+    }
+    ui.runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
+    assert_eq!(ui.runtime().scene().focused_widget(), Some(next));
+    assert_eq!(text(&ui, input), (String::new(), None));
+    assert!(rows.submitted.is_empty());
+    assert!(views.drain_actions().is_empty());
+
+    // 用户键入后主动删空：同样的空串这次是候选值，必须进入宽度校验。
+    ui.runtime_mut().scene_mut().request_focus(input);
+    ui.runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
+    for edit in [
+        eui::TextEditState {
+            insert: Some("6".into()),
+            ..Default::default()
+        },
+        eui::TextEditState {
+            backspace: 1,
+            ..Default::default()
+        },
+        eui::TextEditState {
+            submit: true,
+            ..Default::default()
+        },
+    ] {
+        rows.begin_action_batch(&views);
+        let frame = ui.runtime_mut().scene_mut().update(
+            size,
+            eui::UiInput {
+                text_edit: Some(edit),
+                ..Default::default()
+            },
+        );
+        for action in &frame.actions {
+            rows.handle_action(action, &views, &mut ui);
+        }
+    }
+    assert_eq!(text(&ui, input).0, "");
+    assert!(text(&ui, input).1.is_some());
+    assert!(views.drain_actions().is_empty());
+
+    rows.begin_action_batch(&views);
+    confirm(&mut rows, &views, &mut ui, input, "60px");
+    assert!(text(&ui, input).1.is_none());
     let actions = views.drain_actions();
     let [
         crate::author_view::UiAuthorAction::SetSlots {

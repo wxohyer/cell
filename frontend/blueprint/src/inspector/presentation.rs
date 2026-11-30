@@ -134,8 +134,16 @@ impl BlueprintNodeInspector {
                 ui,
                 id,
                 &key.field,
-                |w| w.is_enabled() != enabled,
-                |w| w.set_enabled(enabled),
+                |w| {
+                    w.is_enabled() != enabled
+                        || eui::Widget::activation_focus_policy(w)
+                            != eui::ActivationFocusPolicy::Preserve
+                },
+                |w| {
+                    // Pressing reset must not blur and submit a pending text edit before activation.
+                    w.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
+                    w.set_enabled(enabled);
+                },
             );
         }
         if let Some(id) = row.id("blueprint-row-number") {

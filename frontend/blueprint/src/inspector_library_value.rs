@@ -371,7 +371,7 @@ impl BlueprintNodeInspector {
             return Some(true);
         }
         let opening = open == Some(action.source) && action.kind == UiActionKind::Activated;
-        let resetting = reset == Some(action.source) && action.kind == UiActionKind::Pressed;
+        let resetting = reset == Some(action.source) && action.kind == UiActionKind::Activated;
         if !opening && !resetting {
             return None;
         }

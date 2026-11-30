@@ -315,7 +315,7 @@ impl BlueprintNodeInspector {
             .row(&key)
             .and_then(|row| row.id("blueprint-row-reset"));
         if reset == Some(action.source) {
-            if action.kind == UiActionKind::Pressed && snapshot.editable {
+            if action.kind == UiActionKind::Activated && snapshot.editable {
                 let context = self
                     .draft_leases
                     .get(&key)

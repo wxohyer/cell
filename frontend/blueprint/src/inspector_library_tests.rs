@@ -173,6 +173,22 @@ impl Fixture {
             .update(Vec2::new(400.0, 600.0), Default::default());
     }
 
+    fn set_number_override(&mut self) -> WidgetId {
+        let Field::LibraryInput(port) = self.number else {
+            unreachable!()
+        };
+        let NodeProperty::LibraryCall(property) =
+            &mut self.definition.graphs[0].data.nodes[0].property
+        else {
+            unreachable!()
+        };
+        property
+            .input_overrides
+            .insert(port, blueprint_editor::AuthorValue::Number(0.9));
+        self.refresh(false);
+        control(&mut self.rows, &self.number.key(), "blueprint-row-reset")
+    }
+
     fn text(&mut self, field: Field) -> WidgetId {
         control(&mut self.rows, &field.key(), "blueprint-row-text")
     }
@@ -415,15 +431,7 @@ fn real_reset_button_removes_only_the_override_and_readonly_rejects_delayed_inpu
     let Field::LibraryInput(port) = f.number else {
         unreachable!()
     };
-    let NodeProperty::LibraryCall(property) = &mut f.definition.graphs[0].data.nodes[0].property
-    else {
-        unreachable!()
-    };
-    property
-        .input_overrides
-        .insert(port, blueprint_editor::AuthorValue::Number(0.9));
-    f.refresh(false);
-    let reset = control(&mut f.rows, &f.number.key(), "blueprint-row-reset");
+    let reset = f.set_number_override();
     let label = control(&mut f.rows, &f.number.key(), "blueprint-row-label");
     let input = f.text(f.number);
     let label_rect =
@@ -446,12 +454,20 @@ fn real_reset_button_removes_only_the_override_and_readonly_rejects_delayed_inpu
             .with_widget(reset, |widget| widget.bounds())
             .unwrap();
     let point = (rect.min + rect.max) * 0.5;
-    for down in [true, false] {
+    // A pointer press must neither commit the focused text through blur nor reset its override.
+    f.edit(input, "0.8");
+    let outside = Vec2::new(rect.min.x - 4., point.y);
+    for (position, down, edge) in [
+        (point, true, UiActionKind::Pressed),
+        (outside, false, UiActionKind::Released),
+        (point, true, UiActionKind::Pressed),
+        (point, false, UiActionKind::Activated),
+    ] {
         let frame = f.ui.runtime_mut().scene_mut().update(
             Vec2::new(400.0, 600.0),
             eui::UiInput {
                 pointer: Some(eui::PointerState {
-                    position: point,
+                    position,
                     pressed: down,
                     released: !down,
                 }),
@@ -459,8 +475,19 @@ fn real_reset_button_removes_only_the_override_and_readonly_rejects_delayed_inpu
                 ..Default::default()
             },
         );
+        assert!(
+            frame
+                .actions
+                .iter()
+                .any(|a| a.source == reset && a.kind == edge)
+        );
         for action in &frame.actions {
             f.rows.handle_action(action, &f.views, &mut f.ui);
+        }
+        if edge != UiActionKind::Activated {
+            assert!(f.views.take_edit_actions().is_empty());
+            assert_eq!(f.ui.runtime().scene().focused_widget(), Some(input));
+            assert!(f.rows.has_unconfirmed_draft(f.ui.runtime().scene()));
         }
     }
     let actions = f.views.take_edit_actions();
@@ -484,10 +511,78 @@ fn real_reset_button_removes_only_the_override_and_readonly_rejects_delayed_inpu
         Some(&blueprint_editor::AuthorValue::Number(0.9))
     );
     f.refresh(true);
-    f.action(reset, UiActionKind::Pressed, UiActionValue::None);
+    f.action(reset, UiActionKind::Activated, UiActionValue::None);
     let input = f.text(f.number);
     f.submit(input, "0.7");
     assert!(f.views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn space_release_and_assistive_activation_reset_the_same_scalar_override_once() {
+    for assistive in [false, true] {
+        let mut f = Fixture::new();
+        let reset = f.set_number_override();
+        let size = Vec2::new(400., 600.);
+        assert!(
+            f.ui.runtime()
+                .scene()
+                .navigation_focus_order()
+                .contains(&reset)
+        );
+        let activated = if assistive {
+            f.ui.runtime_mut()
+                .perform_semantics_action(eui::SemanticsActionRequest {
+                    target: reset,
+                    action: eui::SemanticsAction::Activate,
+                });
+            f.ui.runtime_mut().update(size)
+        } else {
+            f.ui.runtime_mut().focus_widget(reset);
+            f.ui.runtime_mut().update(size);
+            let mut input = input::UiInputCollector::default();
+            input.key_input(input::UiInputKey::Space, true, false);
+            let down =
+                f.ui.runtime_mut()
+                    .update_with_input(size, &input.next_frame_with_delta(None, 0.));
+            assert!(
+                down.actions
+                    .iter()
+                    .any(|a| a.source == reset && a.kind == UiActionKind::Pressed)
+            );
+            for action in &down.actions {
+                f.rows.handle_action(action, &f.views, &mut f.ui);
+            }
+            assert!(f.views.take_edit_actions().is_empty());
+            input.key_input(input::UiInputKey::Space, false, false);
+            f.ui.runtime_mut()
+                .update_with_input(size, &input.next_frame_with_delta(None, 0.))
+        };
+        assert!(
+            activated
+                .actions
+                .iter()
+                .any(|a| a.source == reset && a.kind == UiActionKind::Activated)
+        );
+        for action in &activated.actions {
+            f.rows.handle_action(action, &f.views, &mut f.ui);
+        }
+        let edits = f.views.take_edit_actions();
+        let Field::LibraryInput(port) = f.number else {
+            unreachable!()
+        };
+        assert_eq!(edits.len(), 1);
+        assert_eq!(
+            edits[0].kind,
+            BlueprintEditKind::SetProperty {
+                node: f.node,
+                name: "blueprint.library_input".into(),
+                value: blueprint_editor::function_library::override_value(
+                    port.to_string(),
+                    SemanticValue::Null
+                ),
+            }
+        );
+    }
 }
 
 #[test]

@@ -473,7 +473,40 @@ fn parameter_only_enum_suggestion_cancel_and_reset_never_synthesize_an_override(
     f.context.project_revision = cell_project::ProjectRevision::new(2);
     f.refresh();
     let reset = control(&mut f.rows, &f.parameter.key(), "blueprint-row-reset");
-    f.action(reset, UiActionKind::Pressed, UiActionValue::None);
+    // Route real keyboard events through the mounted Button rather than synthesizing a reset action.
+    f.ui.runtime_mut().scene_mut().request_focus(reset);
+    f.sync();
+    assert_eq!(f.ui.runtime().scene().focused_widget(), Some(reset));
+    for key in [eui::UiKey::Space, eui::UiKey::Escape, eui::UiKey::Enter] {
+        let frame = f.ui.runtime_mut().scene_mut().update_with_event(
+            Vec2::new(500., 800.),
+            Default::default(),
+            eui::UiEventKind::Key(eui::UiKeyEvent {
+                key,
+                repeat_count: 1,
+                modifiers: Default::default(),
+            }),
+        );
+        if key != eui::UiKey::Escape {
+            let edge = if key == eui::UiKey::Space {
+                UiActionKind::Pressed
+            } else {
+                UiActionKind::Activated
+            };
+            assert!(
+                frame
+                    .actions
+                    .iter()
+                    .any(|a| a.source == reset && a.kind == edge)
+            );
+        }
+        for action in &frame.actions {
+            f.rows.handle_action(action, &f.views, &mut f.ui);
+        }
+        if key != eui::UiKey::Enter {
+            assert!(f.views.take_edit_actions().is_empty());
+        }
+    }
     let actions = f.views.take_edit_actions();
     assert_eq!(actions.len(), 1);
     let Field::LibraryParameter(field) = f.parameter else {
@@ -502,7 +535,7 @@ fn parameter_only_enum_suggestion_cancel_and_reset_never_synthesize_an_override(
             .1
             .is_none()
     );
-    f.action(reset, UiActionKind::Pressed, UiActionValue::None);
+    f.action(reset, UiActionKind::Activated, UiActionValue::None);
     assert!(f.views.take_edit_actions().is_empty());
 }
 

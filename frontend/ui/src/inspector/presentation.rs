@@ -302,9 +302,14 @@ impl UiWidgetInspector {
                     ui,
                     row.id("ui-row-boolean").unwrap(),
                     &key.field,
-                    |widget| widget.is_checked() != checked || widget.is_enabled() != editing,
+                    |widget| {
+                        widget.is_checked() != checked
+                            || widget.is_indeterminate() != spec.mixed
+                            || widget.is_enabled() != editing
+                    },
                     |widget| {
                         widget.set_checked(checked);
+                        widget.set_indeterminate(spec.mixed);
                         widget.set_enabled(editing);
                     },
                 );

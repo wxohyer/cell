@@ -644,47 +644,13 @@ impl State {
             None
         }
     }
-    fn availability_summary(&self) -> Option<String> {
-        let availability = self.availability.as_ref()?;
-        if let Some(reason) = &availability.blocked_reason {
-            return Some(reason.clone());
-        }
-        if availability.context != self.context || self.context.is_none() {
-            return Some("操作状态正在刷新，请稍候".into());
-        }
-        let available = [
-            ("添加", "blueprint.node_create"),
-            ("移动", "blueprint.nodes_move"),
-            ("删除", "blueprint.nodes_delete"),
-            ("连线", "blueprint.pin_connect"),
-            ("断开", "blueprint.pin_disconnect"),
-            ("属性", "blueprint.property_set"),
-        ]
-        .into_iter()
-        .filter(|(_, op)| self.operation_reason(op).is_none())
-        .map(|(label, _)| label)
-        .collect::<Vec<_>>();
-        let unsupported = [
-            ("属性", "blueprint.property_set"),
-            ("组织", "blueprint.organize"),
-        ]
-        .into_iter()
-        .filter(|(_, op)| self.operation_reason(op).is_some())
-        .map(|(label, _)| label)
-        .collect::<Vec<_>>();
-        Some(format!(
-            "可用：{}{}",
-            if available.is_empty() {
-                "暂无".to_string()
-            } else {
-                available.join("、")
-            },
-            if unsupported.is_empty() {
-                String::new()
-            } else {
-                format!("　｜　暂不可用：{}", unsupported.join("、"))
-            }
-        ))
+    fn current_operation_error(&self) -> Option<&str> {
+        self.operation_feedback
+            .as_ref()
+            .filter(|(context, _)| {
+                context.is_none() || *context == self.context.or(self.author_context)
+            })
+            .map(|(_, message)| message.as_str())
     }
     fn deny_operation(&mut self, operation: &str) -> bool {
         if let Some(reason) = self.operation_reason(operation) {
@@ -726,10 +692,7 @@ impl BlueprintViews {
     }
     pub fn operation_feedback(&self) -> Option<String> {
         let s = self.state.borrow();
-        s.operation_feedback
-            .as_ref()
-            .filter(|(context, _)| context.is_none() || *context == s.context.or(s.author_context))
-            .map(|(_, message)| message.clone())
+        s.current_operation_error().map(str::to_owned)
     }
     pub fn take_ui_feedback(&self) -> Vec<String> {
         std::mem::take(&mut self.state.borrow_mut().ui_feedback)
@@ -3537,14 +3500,6 @@ impl View {
         ctx.stop_propagation();
         true
     }
-    fn operation_status_text(&self) -> Option<String> {
-        let s = self.state.borrow();
-        s.operation_feedback
-            .as_ref()
-            .filter(|(context, _)| context.is_none() || *context == s.context.or(s.author_context))
-            .map(|(_, message)| message.clone())
-            .or_else(|| s.availability_summary())
-    }
     fn editable(&self, context: BlueprintEditContext) -> bool {
         let s = self.state.borrow();
         s.context == Some(context)
@@ -4577,19 +4532,73 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) {
-        if let Some((node, pin)) = self.hovered_pin
-            && let Some(node) = document.node(node)
-        {
-            let center = self.pin_position(node, pin, origin, scale);
-            renderer.draw_circle(
+        let Some((id, index)) = self.hovered_pin else {
+            return;
+        };
+        let Some((order, node)) = document
+            .nodes
+            .iter()
+            .enumerate()
+            .find(|(_, node)| node.id == id)
+        else {
+            return;
+        };
+        let Some(pin) = node.pin(index) else { return };
+        let scope = self.state.borrow().group_scope;
+        if crate::organization_view::node_visible(document, scope, id) {
+            if self.pin_is_covered_by_later_node(
+                document,
+                order,
+                node,
+                self.node_position(node),
+                index,
+                (origin, scale),
+            ) {
+                return;
+            }
+            let connected = presented_edges(document, self.wire_preview(document)).any(|edge| {
+                (edge.from_node, edge.from_pin) == (id, index)
+                    || (edge.to_node, edge.to_pin) == (id, index)
+            });
+            let Some(center) = BlueprintPaint::pin_screen_position(
+                node,
+                self.node_position(node),
+                index,
+                origin,
+                scale,
+            ) else {
+                return;
+            };
+            BlueprintPaint::draw_pin_marker(
+                renderer,
                 center,
-                (9. * scale).max(7.),
-                Some(Color32::from_rgba_unmultiplied(117, 198, 246, 28)),
-                Some(stroke(
-                    Color32::from_rgba_unmultiplied(190, 228, 252, 230),
-                    1.4,
-                )),
+                pin.data_type,
+                connected,
+                scale,
+                2.3,
+                true,
             );
+        } else if let Some(center) =
+            crate::organization_view::projected_pin(document, scope, id, index, origin, scale)
+        {
+            if crate::organization_view::group_for_node(document, scope, id).is_some() {
+                let radius = (4. * scale).max(2.);
+                let rect =
+                    Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius));
+                let color = crate::blueprint_paint::pin_color(pin.data_type);
+                BlueprintPaint::draw_pin_glow(renderer, rect, radius, color, scale);
+                renderer.draw_circle(center, radius, Some(color), None);
+            } else {
+                BlueprintPaint::draw_pin_marker(
+                    renderer,
+                    center,
+                    pin.data_type,
+                    true,
+                    scale,
+                    2.0,
+                    true,
+                );
+            }
         }
     }
 
@@ -5431,7 +5440,11 @@ impl Widget for View {
                 }
                 .into(),
             ),
-            description: self.operation_status_text(),
+            description: self
+                .state
+                .borrow()
+                .current_operation_error()
+                .map(str::to_owned),
             read_only: {
                 let s = self.state.borrow();
                 s.read_only || s.busy || s.context.is_none()
@@ -5790,39 +5803,21 @@ impl Widget for View {
             self.organization_controls.render(r);
             self.draw_organization_properties_controls(r);
         }
-        if matches!(self.kind, Kind::Canvas) {
-            // 与语义说明复用同一个状态文本：部分能力不可用也必须在屏幕上可见。
-            let is_error = s.operation_feedback.as_ref().is_some_and(|(context, _)| {
-                context.is_none() || *context == s.context.or(s.author_context)
-            });
-            let feedback = self.operation_status_text();
-            if let Some(text) = feedback {
-                let box_rect = Rect::from_min_max(
-                    Vec2::new(self.bounds.min.x + 8., self.bounds.max.y - 42.),
-                    self.bounds.max - Vec2::new(8., 8.),
-                );
-                r.draw_rounded_rect(
-                    box_rect,
-                    math::CornerRadii::same(4.),
-                    Some(if is_error {
-                        Color32::from_rgb(65, 40, 40)
-                    } else {
-                        self.event_once_theme.palette.surface
-                    }),
-                    None,
-                );
-                r.draw_text(
-                    box_rect.min + Vec2::new(9., 7.),
-                    &text,
-                    if is_error {
-                        Color32::from_rgb(255, 214, 198)
-                    } else {
-                        self.event_once_theme.palette.text
-                    },
-                    12.,
-                    Some((box_rect.width() - 18.).max(0.)),
-                );
-            }
+        if matches!(self.kind, Kind::Canvas)
+            && let Some(error) = s.current_operation_error()
+        {
+            let box_rect = Rect::from_min_max(
+                Vec2::new(self.bounds.min.x + 8., self.bounds.max.y - 42.),
+                self.bounds.max - Vec2::new(8., 8.),
+            );
+            r.draw_rounded_rect(box_rect, 4., Some(Color32::from_rgb(65, 40, 40)), None);
+            r.draw_text(
+                box_rect.min + Vec2::new(9., 7.),
+                error,
+                Color32::from_rgb(255, 214, 198),
+                12.,
+                Some((box_rect.width() - 18.).max(0.)),
+            );
         }
         r.pop_clip();
     }

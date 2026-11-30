@@ -109,22 +109,64 @@ impl BlueprintPaint {
         connected: bool,
         scale: f32,
     ) {
+        Self::draw_pin_marker(renderer, center, data_type, connected, scale, 2.0, false);
+    }
+
+    pub(super) fn draw_pin_marker(
+        renderer: &mut Renderer,
+        center: Vec2,
+        data_type: PinType,
+        connected: bool,
+        scale: f32,
+        data_stroke: f32,
+        hovered: bool,
+    ) {
         let color = pin_color(data_type);
         if data_type == PinType::Flow {
+            if hovered {
+                let rect = flow_pin_rect(center, scale);
+                Self::draw_pin_glow(renderer, rect, rect.height() * 0.44, color, scale);
+            }
             draw_flow_pin(renderer, center, scale, color, connected);
         } else {
             let radius = 5.5 * scale;
+            let rect =
+                Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius));
+            if hovered {
+                Self::draw_pin_glow(renderer, rect, radius, color, scale);
+            }
             renderer.draw_rounded_rect(
-                Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius)),
+                rect,
                 radius,
                 Some(if connected {
                     color
                 } else {
                     Color32::from_rgb(18, 21, 26)
                 }),
-                Some(StrokeStyle::new(color, 2.0 * scale)),
+                Some(StrokeStyle::new(color, data_stroke * scale)),
             );
         }
+    }
+
+    pub(super) fn draw_pin_glow(
+        renderer: &mut Renderer,
+        rect: Rect,
+        radius: f32,
+        color: Color32,
+        scale: f32,
+    ) {
+        renderer.draw_rounded_rect_with_shadow(
+            rect,
+            radius,
+            None,
+            None,
+            Some(Shadow {
+                offset: Vec2::ZERO,
+                spread: 1.4 * scale,
+                blur: 7.0 * scale,
+                color: color.with_alpha(185),
+            }),
+        );
     }
 
     /// 名称、类型和端口分列；单行裁剪防止长名称覆盖下一行或另一列。
@@ -197,6 +239,7 @@ impl BlueprintPaint {
         } else {
             NodeTemplate::FunctionEntry
         };
+        let border_width = (if selected { 1.5 } else { 1.0 }) * scale;
         renderer.draw_rounded_rect_with_shadow(
             rect,
             6.0 * scale,
@@ -211,7 +254,7 @@ impl BlueprintPaint {
                 } else {
                     Color32::from_rgb(66, 73, 86)
                 },
-                (if selected { 1.5 } else { 1.0 }) * scale,
+                border_width,
             )),
             Some(Shadow {
                 offset: Vec2::new(0.0, 3.0) * scale,
@@ -224,22 +267,13 @@ impl BlueprintPaint {
         let header =
             Rect::from_min_max(rect.min, Vec2::new(rect.max.x, rect.min.y + header_height));
         renderer.push_clip(rect);
-        renderer.draw_rounded_rect(
+        Self::draw_header_fill(
+            renderer,
             header,
             6.0 * scale,
-            Some(template_color(template, enabled)),
-            None,
+            border_width,
+            template_color(template, enabled),
         );
-        if header_height >= 6.0 * scale {
-            renderer.draw_rect(
-                Rect::from_min_max(
-                    Vec2::new(header.min.x, header.max.y - 6.0 * scale),
-                    header.max,
-                ),
-                Some(template_color(template, enabled)),
-                None,
-            );
-        }
         // 历史极小尺寸仅保留表面和真实端口，不以反向裁剪矩形绘制标题。
         if header_height < 24.0 * scale || rect.width() < 64.0 * scale {
             renderer.pop_clip();
@@ -721,10 +755,7 @@ impl BlueprintPaint {
         } else {
             Color32::from_rgb(58, 64, 74)
         };
-        let stroke = Some(StrokeStyle::new(
-            stroke_color,
-            if selected { 2.2 } else { 1.2 } * scale,
-        ));
+        let border_width = (if selected { 2.2 } else { 1.2 }) * scale;
         renderer.draw_rounded_rect_with_shadow(
             rect,
             7.0 * scale,
@@ -733,7 +764,7 @@ impl BlueprintPaint {
             } else {
                 Color32::from_rgb(30, 30, 31)
             }),
-            stroke,
+            Some(StrokeStyle::new(stroke_color, border_width)),
             Some(Shadow {
                 offset: Vec2::new(0.0, (if selected { 3.0 } else { 5.0 }) * scale),
                 spread: (if selected { 2.0 } else { 1.0 }) * scale,
@@ -750,20 +781,12 @@ impl BlueprintPaint {
             rect.min,
             Vec2::new(rect.max.x, rect.min.y + HEADER_HEIGHT * scale),
         );
-        renderer.draw_rounded_rect(
+        Self::draw_header_fill(
+            renderer,
             header,
             7.0 * scale,
-            Some(template_color(node.template, node.enabled)),
-            None,
-        );
-        // 保留标题顶部圆角，将底部圆角展平。
-        renderer.draw_rect(
-            Rect::from_min_max(
-                Vec2::new(header.min.x, header.max.y - 8.0 * scale),
-                header.max,
-            ),
-            Some(template_color(node.template, node.enabled)),
-            None,
+            border_width,
+            template_color(node.template, node.enabled),
         );
 
         let icon_slot = if node.template == NodeTemplate::BeginPlay {
@@ -827,6 +850,31 @@ impl BlueprintPaint {
                 scale,
                 Some(48.0 * scale),
             );
+        }
+    }
+
+    fn draw_header_fill(
+        renderer: &mut Renderer,
+        header: Rect,
+        radius: f32,
+        border_width: f32,
+        color: Color32,
+    ) {
+        // EUI 描边以轮廓为中心，填充边缘贴合描边的内沿。
+        let inset = border_width * 0.5;
+        let inner = Rect::from_min_max(
+            header.min + Vec2::splat(inset),
+            header.max - Vec2::new(inset, 0.0),
+        );
+        if inner.width() > 0.0 && inner.height() > 0.0 {
+            let radius = (radius - inset).max(0.0);
+            renderer.draw_rounded_rect(inner, radius, Some(color), None);
+            // 用同宽的色块展平底角，避免缓存网格携带额外的局部裁剪。
+            if inner.height() >= 2.0 * radius {
+                let bottom =
+                    Rect::from_min_max(Vec2::new(inner.min.x, inner.max.y - radius), inner.max);
+                renderer.draw_rect(bottom, Some(color), None);
+            }
         }
     }
 
@@ -897,24 +945,15 @@ impl BlueprintPaint {
         else {
             return;
         };
-        let radius = 5.5 * scale;
-        let color = pin_color(pin.data_type);
-        let connected = is_connected(pin_index);
-        if pin.data_type == PinType::Flow {
-            draw_flow_pin(renderer, center, scale, color, connected);
-        } else {
-            // 圆角半径为半边长的方形等于圆；使用解析计算，不逐段生成 32 边形。
-            renderer.draw_rounded_rect(
-                Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius)),
-                radius,
-                Some(if connected {
-                    color
-                } else {
-                    Color32::from_rgb(18, 21, 26)
-                }),
-                Some(StrokeStyle::new(color, 2.3 * scale)),
-            );
-        }
+        Self::draw_pin_marker(
+            renderer,
+            center,
+            pin.data_type,
+            is_connected(pin_index),
+            scale,
+            2.3,
+            false,
+        );
 
         if draw_label && Self::is_method_boundary(node.template) {
             Self::draw_interface_pin_label(
@@ -1344,6 +1383,17 @@ mod tests {
                 (Vec2::new(23., 41.), 1.),
             );
             let mesh = renderer.into_mesh();
+            let header = mesh
+                .vertices
+                .iter()
+                .find(|v| v.color == template_color(node.template, node.enabled))
+                .unwrap();
+            let half = Vec2::new(header.data[0], header.data[1]);
+            let fill_min = header.pos - header.uv - half;
+            let node_min = Vec2::new(23., 41.) + node.position;
+            let inset = if selected { 1.1 } else { 0.6 };
+            assert!((fill_min - node_min - Vec2::splat(inset)).length() < 0.001);
+            assert!((half.x * 2.0 - (node.size.x - 2.0 * inset)).abs() < 0.001);
             has_normal_perimeter[index] = mesh
                 .vertices
                 .iter()
@@ -1357,6 +1407,37 @@ mod tests {
         assert!(!has_selected_perimeter[0]);
         assert!(!has_normal_perimeter[1]);
         assert!(has_selected_perimeter[1]);
+    }
+
+    #[test]
+    fn hover_adds_one_type_colored_shadow_behind_the_original_pin() {
+        let mut font = eui::FontAtlas::default();
+        for kind in [PinType::Flow, PinType::Boolean, PinType::String] {
+            for connected in [false, true] {
+                let mut draw = |hovered| {
+                    let mut renderer = Renderer::new(&mut font, None);
+                    BlueprintPaint::draw_pin_marker(
+                        &mut renderer,
+                        Vec2::ZERO,
+                        kind,
+                        connected,
+                        1.0,
+                        2.3,
+                        hovered,
+                    );
+                    renderer.into_mesh().vertices
+                };
+                let normal = draw(false);
+                let hovered = draw(true);
+                let (shadow, face) = hovered.split_at(4);
+                assert_eq!(face, normal);
+                assert!(
+                    shadow.iter().all(|v| v.mode == -3.
+                        && v.color.to_rgba()[..3] == pin_color(kind).to_rgba()[..3])
+                );
+                assert_eq!(shadow[0].data[0] > shadow[0].data[1], kind == PinType::Flow);
+            }
+        }
     }
 
     #[test]

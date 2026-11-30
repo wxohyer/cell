@@ -1100,115 +1100,31 @@ mod tests {
         }
     }
     #[test]
-    fn property_v4_capability_summary_includes_available_property_editing() {
-        let (views, scene) = fixture();
-        let context = views.operation_owner_context().unwrap();
-        views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
-            pending: false,
-            context: Some(context),
-            blocked_reason: None,
-            operations: [(
-                "blueprint.property_set".into(),
-                crate::blueprint_availability::BlueprintOperationState {
-                    enabled: true,
-                    reason: None,
-                },
-            )]
-            .into_iter()
-            .collect(),
-        });
-        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-        let summary = view.operation_status_text().unwrap();
-        assert!(summary.contains("可用：属性"));
-        assert!(summary.contains("暂不可用：组织"));
-        assert!(!summary.contains("暂不可用：属性"));
-    }
-
-    #[test]
-    fn node_search_capability_summary_paints_visible_neutral_text_and_failure_takes_priority() {
+    fn canvas_only_displays_feedback_for_an_operation_error() {
         let (views, mut scene) = fixture();
         let context = views.operation_owner_context().unwrap();
-        let operations = [
-            "blueprint.node_create",
-            "blueprint.nodes_move",
-            "blueprint.nodes_delete",
-            "blueprint.pin_connect",
-            "blueprint.pin_disconnect",
-        ]
-        .into_iter()
-        .map(|operation| {
-            (
-                operation.into(),
-                crate::blueprint_availability::BlueprintOperationState {
-                    enabled: true,
-                    reason: None,
-                },
-            )
-        })
-        .collect();
-        views.set_operation_availability(crate::blueprint_availability::BlueprintAvailability {
-            pending: false,
-            context: Some(context),
-            blocked_reason: None,
-            operations,
-        });
-        let (summary, bounds, neutral_background, neutral_text) = {
-            let view = scene.root().as_any().downcast_ref::<View>().unwrap();
-            (
-                view.operation_status_text().unwrap(),
-                view.bounds,
-                view.event_once_theme.palette.surface,
-                view.event_once_theme.palette.text,
-            )
-        };
-        assert!(summary.contains("可用：添加、移动、删除、连线、断开"));
-        assert!(summary.contains("暂不可用：属性、组织"));
+        views.set_operation_availability(Default::default());
+        views.invalidate_changed_views(&mut scene);
+        let frame = scene.update(SIZE, Default::default());
+        let bounds = scene.root().as_any().downcast_ref::<View>().unwrap().bounds;
         let band = Rect::from_min_max(
             Vec2::new(bounds.min.x + 8., bounds.max.y - 42.),
             bounds.max - Vec2::new(8., 8.),
         );
         let expanded = Rect::from_min_max(band.min - Vec2::splat(2.), band.max + Vec2::splat(2.));
-        views.invalidate_changed_views(&mut scene);
-        let frame = scene.update(SIZE, Default::default());
+        assert!(scene.root().semantics().description.is_none());
         assert!(
-            frame
-                .mesh
-                .vertices
-                .iter()
-                .any(|v| v.color == neutral_background && contains(expanded, v.pos)),
-            "verts={} glyphs={} font={:?} expected={:?} actual={:?}",
-            frame.mesh.vertices.len(),
-            frame.mesh.glyphs.len(),
-            scene.font_atlas().borrow().last_error(),
-            neutral_background,
-            scene
-                .root()
-                .as_any()
-                .downcast_ref::<View>()
-                .unwrap()
-                .event_once_theme
-                .palette
-                .surface
-        );
-        assert!(
-            frame
+            !frame
                 .mesh
                 .glyphs
                 .iter()
-                .any(|g| g.color == neutral_text && g.min.y >= band.min.y && g.max.y <= band.max.y),
-            "same summary getter must also paint readable glyphs in the screen band"
+                .any(|g| g.min.y >= band.min.y && g.max.y <= band.max.y)
         );
         views.set_operation_feedback(Some(context), Some("无法连接：引脚类型不兼容".into()));
         views.invalidate_changed_views(&mut scene);
         let frame = scene.update(SIZE, Default::default());
         assert_eq!(
-            scene
-                .root()
-                .as_any()
-                .downcast_ref::<View>()
-                .unwrap()
-                .operation_status_text()
-                .as_deref(),
+            scene.root().semantics().description.as_deref(),
             Some("无法连接：引脚类型不兼容")
         );
         assert!(
@@ -1230,12 +1146,13 @@ mod tests {
         views.set_operation_feedback(Some(context), None);
         views.invalidate_changed_views(&mut scene);
         let frame = scene.update(SIZE, Default::default());
+        assert!(scene.root().semantics().description.is_none());
         assert!(
-            frame
+            !frame
                 .mesh
                 .glyphs
                 .iter()
-                .any(|g| g.color == neutral_text && g.min.y >= band.min.y && g.max.y <= band.max.y)
+                .any(|g| g.min.y >= band.min.y && g.max.y <= band.max.y)
         );
         assert!(views.take_edit_actions().is_empty());
     }

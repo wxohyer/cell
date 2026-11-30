@@ -7,7 +7,7 @@ use cell_3d::document::{SceneComponentId, SceneComponentKind, SceneEntityId};
 use db::{AssetId, ProjectId};
 use editor_ui_shared::{ParsedTemplate, TemplateInstance, inspector::RowKey};
 use eui::{BuildOutput, DeclarativeError, DeclarativeUi, IconRef, UiAction, WidgetId};
-use eui_components::inspector::{InspectorPanel, InspectorRow};
+use eui_components::inspector::{InspectorPanel, InspectorRow, register_row_factory};
 use scene_editor::SceneResourceSnapshot;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,6 +18,13 @@ thread_local! {
 }
 type Target = (ProjectId, AssetId, SceneEntityId, SceneComponentId);
 type Key = RowKey<Target>;
+
+pub(crate) fn component_inspector_factories() -> Result<eui::WidgetFactoryRegistry, DeclarativeError>
+{
+    let mut factories = eui::WidgetFactoryRegistry::new();
+    register_row_factory(&mut factories)?;
+    Ok(factories)
+}
 /// 一个实际组件的保留展示，持有折叠组、能力、专用控件与概况缓存。
 struct ComponentView {
     collapse: WidgetId,
@@ -473,7 +480,7 @@ impl ComponentInspectors {
         self.rows
             .reconcile(ui.runtime_mut().scene_mut(), &desired, |_| {
                 let mut template = TEMPLATE.with(|template| {
-                    template.instantiate(&eui::WidgetFactoryRegistry::new(), &theme)
+                    template.instantiate(&component_inspector_factories()?, &theme)
                 })?;
                 Ok(InspectorRow::new(
                     template.take_root(),

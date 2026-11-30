@@ -1388,8 +1388,9 @@ mod tests {
     }
     #[test]
     fn declared_parametric_form_builds_every_stable_parameter_control() {
+        let factories = crate::inspector_components::component_inspector_factories().unwrap();
         let output = TEMPLATE_FOR_TEST
-            .with(|t| t.instantiate(&eui::WidgetFactoryRegistry::new(), &eui::Theme::dark()))
+            .with(|t| t.instantiate(&factories, &eui::Theme::dark()))
             .unwrap();
         // 仅解析的构造检查控件所引用的每个稳定叶节点。
         let controls = ParametricControls::new(output.output()).unwrap();
@@ -1417,7 +1418,7 @@ mod tests {
             let mut ui = DeclarativeUi::new_with_theme(
                 include_str!("../ui/inspector_component.eui.xml"),
                 include_str!("../ui/inspector.eui.css"),
-                &eui::WidgetFactoryRegistry::new(),
+                &crate::inspector_components::component_inspector_factories().unwrap(),
                 Default::default(),
                 eui::Theme::dark(),
                 eui::font::FontAtlas::default(),
@@ -1447,8 +1448,25 @@ mod tests {
                         })
                         .unwrap();
                     assert!(
-                        bounds.width() >= 180. && bounds.height() >= 28.,
+                        bounds.width() >= 96. && bounds.height() >= 24.,
                         "{kind:?} {field:?} lost numeric field layout at {width}px: {bounds:?}"
+                    );
+                    let (_, name) = FIELDS
+                        .iter()
+                        .find(|(candidate, _)| candidate == field)
+                        .unwrap();
+                    let label = ui
+                        .output()
+                        .id(&format!("scene-geometry-{name}-label"))
+                        .unwrap();
+                    let label_bounds = ui
+                        .runtime()
+                        .scene()
+                        .with_widget(label, |widget| widget.bounds())
+                        .unwrap();
+                    assert!(label_bounds.max.x <= bounds.min.x);
+                    assert!(
+                        label_bounds.min.y >= bounds.min.y && label_bounds.max.y <= bounds.max.y
                     );
                     let point = (bounds.min + bounds.max) * 0.5;
                     assert_eq!(

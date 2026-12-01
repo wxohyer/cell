@@ -32,9 +32,22 @@ struct FlowItem {
     slot: Option<LinearSlot>,
     size: Vec2,
     known: [Option<f32>; 2],
+    first_measure_axes: [Option<f32>; 2],
 }
 
 impl FlowItem {
+    /// 同一次规划中，只有解析后的轴约束改变时，换行高度才需要重测。
+    fn measure_at_final_width(&mut self, child: &dyn Widget, max: Vec2) -> Result<(), LayoutError> {
+        let axes = [Some(self.size.x), self.known[1]];
+        if axes != self.first_measure_axes {
+            let measured = measure_item(child, self, max, axes)?;
+            if self.known[1].is_none() {
+                self.size.y = self.limit(1, measured.y);
+            }
+        }
+        Ok(())
+    }
+
     fn margin_start(&self, axis: usize) -> f64 {
         self.slot.map_or(0.0, |slot| {
             f64::from(if axis == 0 {
@@ -571,6 +584,7 @@ impl LinearPanel {
                 slot,
                 size: Vec2::ZERO,
                 known: [None, None],
+                first_measure_axes: [None, None],
             };
             if let Some(slot) = slot {
                 // 只有 Auto 的旧 Slot 保留控件固有尺寸。
@@ -596,6 +610,7 @@ impl LinearPanel {
                     }
                     .map(|value| item.limit(axis, value));
                 }
+                item.first_measure_axes = item.known;
                 item.size = measure_item(child.as_ref(), &item, max, item.known)?;
                 for axis in 0..2 {
                     item.size[axis] =
@@ -604,15 +619,7 @@ impl LinearPanel {
                 // VBox 预留 Auto 高度前必须先确定最终宽度；
                 // 所有非增长项已知后才决定 Grow 高度。
                 if main == 1 && (slot.grow == 0.0 || basis[main].is_none()) {
-                    let measured = measure_item(
-                        child.as_ref(),
-                        &item,
-                        max,
-                        [Some(item.size.x), item.known[1]],
-                    )?;
-                    if item.known[1].is_none() {
-                        item.size.y = item.limit(1, measured.y);
-                    }
+                    item.measure_at_final_width(child.as_ref(), max)?;
                 }
             } else {
                 // 混合 Slot 布局须预留旧控件实际固有尺寸。
@@ -660,15 +667,7 @@ impl LinearPanel {
             }
             // HBox 在此决定增长后的宽度；VBox 非增长项已完成上述依赖宽度的二次测量。
             if main == 0 || (slot.grow > 0.0 && basis[main].is_some()) {
-                let measured = measure_item(
-                    self.children[item.index].as_ref(),
-                    item,
-                    max,
-                    [Some(item.size.x), item.known[1]],
-                )?;
-                if item.known[1].is_none() {
-                    item.size.y = item.limit(1, measured.y);
-                }
+                item.measure_at_final_width(self.children[item.index].as_ref(), max)?;
             }
             debug_assert!(item.size[cross].is_finite());
         }
@@ -1291,7 +1290,7 @@ mod slot_tests {
     }
 
     #[test]
-    fn resolved_width_remeasures_wrapping_before_vertical_flow_placement() {
+    fn stretch_width_measures_wrapping_once_before_vertical_flow_placement() {
         let mut text = Probe::new(300.0, 12.0);
         text.wrap_area = Some(3600.0);
         let measurements = text.measurements.clone();
@@ -1312,7 +1311,8 @@ mod slot_tests {
         panel.arrange_checked(rect(120.0, 200.0)).unwrap();
         assert_eq!(panel.children()[0].bounds().size(), Vec2::new(120.0, 30.0));
         assert_eq!(panel.children()[1].bounds().min.y, 38.0);
-        assert_eq!(measurements.borrow().len(), 2);
+        assert_eq!(measurements.borrow().len(), 1);
+        assert_eq!(measurements.borrow()[0].known_outer_size[0], Some(120.0));
     }
 
     #[test]

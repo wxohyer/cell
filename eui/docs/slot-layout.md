@@ -47,6 +47,7 @@ SizeBox 的兼容测量路径也先将显式 width／max-width 传给子控件�
 ## 线性、网格、换行与停靠
 
 HBox/VBox 使用 `LinearSlot`，Grow 按可用主轴空间和 min/max 有界分配；无隐式 Shrink。
+同一次布局中，确定最终宽度后，只有轴约束发生变化的子项才重测换行高度。
 新四边 Padding 可通过 `set_padding_insets` 设置，原 `set_padding(Vec2)` 仍是对称参数。
 旧 children slice API 保留，兼容容器按 WidgetId 保存并同步父级 Slot。
 

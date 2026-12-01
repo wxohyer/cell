@@ -2,6 +2,11 @@
 pub use editor_ui_shared::input_intent::*;
 use input::{UiInputEventKind, UiPointerButton};
 
+/// 保持像素滚动累计距离与缩放比例的对应关系，避免批次大小改变缩放速度。
+pub fn canvas_scroll_zoom_factor(delta: f32) -> f32 {
+    (delta * 0.003).clamp(-4., 4.).exp()
+}
+
 /// Device-independent commands in input order, including browser clipboard events.
 /// Configured bindings fill in commands not emitted by the generic text-input adapter.
 pub fn editing_commands(

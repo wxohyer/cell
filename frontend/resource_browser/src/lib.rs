@@ -243,27 +243,34 @@ impl BrowserProjection {
 }
 
 pub const BROWSER_STATE_SCHEMA_VERSION: u32 = 1;
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ProjectBrowserViewState {
+    #[serde(rename = "state")]
+    pub browser: eui_components::ProjectBrowserState,
+    #[serde(default)]
+    pub panel_collapsed: bool,
+}
+
 /// 带格式身份和版本的浏览器视图状态封装，仅保存导航与展示偏好，不包含作者正文。
 #[derive(serde::Serialize, serde::Deserialize)]
 struct StoredProjectBrowserViewState {
     schema_id: String,
     schema_version: u32,
-    state: eui_components::ProjectBrowserState,
+    #[serde(flatten)]
+    view: ProjectBrowserViewState,
 }
-pub fn encode_browser_state(
-    state: &eui_components::ProjectBrowserState,
-) -> Result<Vec<u8>, serde_json::Error> {
+pub fn encode_browser_state(state: &ProjectBrowserViewState) -> Result<Vec<u8>, serde_json::Error> {
     serde_json::to_vec(&StoredProjectBrowserViewState {
         schema_id: "cell.project_browser_state".into(),
         schema_version: BROWSER_STATE_SCHEMA_VERSION,
-        state: state.clone(),
+        view: state.clone(),
     })
 }
-pub fn decode_browser_state(bytes: &[u8]) -> Option<eui_components::ProjectBrowserState> {
+pub fn decode_browser_state(bytes: &[u8]) -> Option<ProjectBrowserViewState> {
     let stored = serde_json::from_slice::<StoredProjectBrowserViewState>(bytes).ok()?;
     (stored.schema_id == "cell.project_browser_state"
         && stored.schema_version == BROWSER_STATE_SCHEMA_VERSION)
-        .then_some(stored.state)
+        .then_some(stored.view)
 }
 
 #[cfg(test)]
@@ -274,7 +281,7 @@ mod tests {
 
     #[test]
     fn browser_state_rejects_missing_headers_and_foreign_families() {
-        let state = eui_components::ProjectBrowserState::default();
+        let state = ProjectBrowserViewState::default();
         let bytes = encode_browser_state(&state).unwrap();
         let current: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         for field in ["schema_id", "schema_version"] {
@@ -291,6 +298,25 @@ mod tests {
             assert!(decode_browser_state(&serde_json::to_vec(&v).unwrap()).is_none());
         }
         assert_eq!(decode_browser_state(&bytes), Some(state));
+    }
+
+    #[test]
+    fn browser_panel_collapse_round_trips_and_defaults_to_open() {
+        let view = ProjectBrowserViewState {
+            panel_collapsed: true,
+            ..Default::default()
+        };
+        let encoded = encode_browser_state(&view).unwrap();
+        assert_eq!(decode_browser_state(&encoded), Some(view));
+        let mut legacy: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(
+            legacy.as_object_mut().unwrap().remove("panel_collapsed"),
+            Some(serde_json::json!(true))
+        );
+        assert_eq!(
+            decode_browser_state(&serde_json::to_vec(&legacy).unwrap()),
+            Some(ProjectBrowserViewState::default())
+        );
     }
     #[test]
     fn projection_and_versioned_view_state_follow_current_browser_location() {
@@ -316,8 +342,12 @@ mod tests {
                 }
             )))
         );
-        let encoded = encode_browser_state(&state).unwrap();
-        assert_eq!(decode_browser_state(&encoded), Some(state.clone()));
+        let view = ProjectBrowserViewState {
+            browser: state.clone(),
+            ..Default::default()
+        };
+        let encoded = encode_browser_state(&view).unwrap();
+        assert_eq!(decode_browser_state(&encoded), Some(view));
         let mut stale: serde_json::Value = serde_json::from_slice(&encoded).unwrap();
         stale["schema_version"] = serde_json::json!(BROWSER_STATE_SCHEMA_VERSION + 1);
         assert!(decode_browser_state(&serde_json::to_vec(&stale).unwrap()).is_none());

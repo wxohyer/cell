@@ -589,7 +589,7 @@ impl ProjectController {
                             let source = result.map_err(ProjectTaskFailure::Store)?;
                             let session = document_project::SelectedDocumentPort::mount(source, None, Some(path.clone()), selected_at)
                                 .map_err(ProjectTaskFailure::Session)?;
-                            return Ok(saved_open::document_opened_event("创建项目", session));
+                            return Ok(saved_open::document_opened_event("创建项目", session, None));
                         }
                         crate::automation::ProjectIntent::Open {
                             locator: ProjectLocator::DesktopPath(path), access, ..
@@ -671,12 +671,7 @@ impl ProjectController {
                     let browser_state = if created {
                         None
                     } else {
-                        provider
-                            .read_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY)
-                            .await
-                            .ok()
-                            .flatten()
-                            .and_then(|bytes| decode_browser_state(&bytes))
+                        read_browser_state(&provider, project).await
                     };
                     let (scene_tool_state, scene_tool_warning) = if created {
                         (None, None)

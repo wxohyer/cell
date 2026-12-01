@@ -696,11 +696,14 @@ fn browser_state_controller(
     (temporary, project, provider, controller)
 }
 
-fn browser_state(marker: f32) -> ProjectBrowserState {
-    ProjectBrowserState {
-        source_scroll_offset: [marker, marker + 1.0],
-        asset_scroll_offset: [marker + 2.0, marker + 3.0],
-        ..ProjectBrowserState::default()
+fn browser_state(marker: f32) -> ProjectBrowserViewState {
+    ProjectBrowserViewState {
+        browser: ProjectBrowserState {
+            source_scroll_offset: [marker, marker + 1.0],
+            asset_scroll_offset: [marker + 2.0, marker + 3.0],
+            ..Default::default()
+        },
+        ..Default::default()
     }
 }
 
@@ -807,7 +810,10 @@ fn scene_tool_old_project_action_cannot_write_new_project_and_browser_stream_sur
             .unwrap()
             .unwrap();
     assert_eq!(
-        decode_browser_state(&browser).unwrap().source_scroll_offset,
+        decode_browser_state(&browser)
+            .unwrap()
+            .browser
+            .source_scroll_offset,
         [7.0, 8.0]
     );
     assert_eq!(controller.restored_scene_tool_state(), None);
@@ -869,7 +875,10 @@ fn browser_state_latest_generation_is_flushed_on_drop() {
             .unwrap()
             .unwrap();
     assert_eq!(
-        decode_browser_state(&bytes).unwrap().source_scroll_offset,
+        decode_browser_state(&bytes)
+            .unwrap()
+            .browser
+            .source_scroll_offset,
         [9.0, 10.0]
     );
 }

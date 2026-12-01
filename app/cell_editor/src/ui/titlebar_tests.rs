@@ -342,6 +342,22 @@ fn titlebar_assistive_activation_uses_the_normal_input_and_command_route() {
     );
 }
 
+fn ui_titlebar_fixture() -> (tempfile::TempDir, CellEditor) {
+    let temp = tempfile::tempdir().unwrap();
+    let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
+        eui_winit::PlatformKind::Windows,
+    ));
+    app.project_controller
+        .set_product_user_state_provider_for_test(temp.path().join("user-state"));
+    let project = app
+        .project_controller
+        .create_project(ProjectSelection::NativePath(
+            temp.path().join("UI.cell").to_string_lossy().into_owned(),
+        ));
+    settle(&mut app, Some(project));
+    (temp, app)
+}
+
 #[test]
 fn titlebar_ui_all_tools_are_in_chrome_and_keep_view_changes_out_of_history() {
     let (_temp, mut app, _) = fixture();
@@ -440,6 +456,71 @@ fn titlebar_ui_all_tools_are_in_chrome_and_keep_view_changes_out_of_history() {
             .canvas_size_label,
         other_size
     );
+}
+
+#[test]
+fn ui_canvas_command_scroll_anchors_zoom_and_layout_bounds_are_view_state() {
+    use winit::{
+        dpi::PhysicalPosition,
+        event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent},
+    };
+    let (_temporary, mut app) = ui_titlebar_fixture();
+    let asset = create_asset(&mut app, ProjectAssetTemplate::Ui);
+    open(&mut app, asset);
+    let baseline = app.project_controller.ui_snapshot().unwrap().clone();
+    let (bounds, initial_pan, scale) = app.author_views.preview_canvas_transform();
+    let point = (bounds.min + bounds.max) * 0.5;
+    assert!(app.author_views.canvas_point_available(point));
+    let size = Vec2::new(1440., 1000.);
+    let mut manager = input::InputManager::new();
+    manager
+        .apply_config(CellEditorCommandRegistry::new().input_config())
+        .unwrap();
+    manager.handle_window_event(&WindowEvent::CursorMoved {
+        device_id: DeviceId::dummy(),
+        position: PhysicalPosition::new(f64::from(point.x), f64::from(point.y)),
+    });
+    let scroll = WindowEvent::MouseWheel {
+        device_id: DeviceId::dummy(),
+        delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0., 40.)),
+        phase: TouchPhase::Moved,
+    };
+    manager.handle_window_event(&scroll);
+    let frame = manager.next_frame();
+    app.process_input(&frame, size);
+    let (_, pan, after_pan_scale) = app.author_views.preview_canvas_transform();
+    assert_eq!(after_pan_scale, scale);
+    assert_eq!(pan - initial_pan, Vec2::new(0., 40.));
+    let delta = app.update(frame.ui(), size);
+    app.process_frame(delta, size);
+    let (bounds, pan, scale) = app.author_views.preview_canvas_transform();
+    assert_eq!(
+        pan - initial_pan,
+        Vec2::new(0., 40.),
+        "Wheel fallback must not pan twice"
+    );
+    let anchor = (point - bounds.min - pan) / scale;
+
+    manager.handle_window_event(&WindowEvent::ModifiersChanged(
+        winit::keyboard::ModifiersState::SUPER.into(),
+    ));
+    manager.handle_window_event(&scroll);
+    let frame = manager.next_frame();
+    app.process_input(&frame, size);
+    let delta = app.update(frame.ui(), size);
+    app.process_frame(delta, size);
+    let (bounds, pan, zoomed) = app.author_views.preview_canvas_transform();
+    assert!((zoomed - scale * (0.12_f32).exp()).abs() < 0.001);
+    assert!(((point - bounds.min - pan) / zoomed - anchor).length() < 0.01);
+    let bounds_toggle = action_id(&mut app, PrimaryAction::UiLayoutBounds);
+    assert!(!app.author_views.toolbar_state().show_layout_bounds);
+    assert!(activate(&mut app, bounds_toggle));
+    assert!(app.author_views.toolbar_state().show_layout_bounds);
+    assert!(activate(&mut app, bounds_toggle));
+    assert!(!app.author_views.toolbar_state().show_layout_bounds);
+    let after = app.project_controller.ui_snapshot().unwrap();
+    assert_eq!(after.document_revision, baseline.document_revision);
+    assert_eq!(after.project_revision, baseline.project_revision);
 }
 
 #[test]

@@ -33,6 +33,9 @@ Project Browser 右键可在系统文件管理器中显示位置，macOS 菜单�
 状态栏会说明实际目标。只读项目也可定位。Web／Remote 无本机路径时隐藏入口。
 语义意图、授权定位、平台Host与验收边界见[文件管理器定位](docs/project-browser-file-manager.md)。
 
+通过工作台布局按钮或左侧项目入口收起底部 Project 面板后，编辑区使用腾出的高度。
+展开和收起状态按项目保存为个人视图偏好，重新打开项目时恢复。
+
 第一次使用蓝图函数库，请先读[快速上手](docs/blueprint-function-library-quickstart.md)：
 从内置字符串拼接、连线、试跑开始，再接入外部函数包。
 项目外部函数包的导入、Task 使用、来源恢复、升级和本次执行授权见

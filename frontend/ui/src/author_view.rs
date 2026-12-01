@@ -13,7 +13,9 @@ pub(super) mod preview_semantics;
 mod widget_palette;
 use widget_palette::UiWidgetPalette;
 
-use crate::author_preview::{LayoutPreview, PreviewGeneration};
+use crate::author_preview::{
+    LayoutPreview, PreviewGeneration, PreviewGeometry, PreviewNodeGeometry,
+};
 use crate::inspector_schema::{UiInspectorFieldSpec, project_inspector_fields_with_registry};
 use cell_icons::{IconRef, builtin};
 use editor_ui_shared::input_intent as editor_input;
@@ -192,6 +194,7 @@ pub enum UiCanvasSizeMode {
 pub struct UiAuthorToolbarState {
     pub save_enabled: bool,
     pub canvas_size_label: String,
+    pub show_layout_bounds: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -285,6 +288,8 @@ pub(super) struct State {
     theme_signature: String,
     viewport: Vec2,
     canvas_size_mode: UiCanvasSizeMode,
+    show_layout_bounds: bool,
+    canvas_wheel_routed: bool,
     pan: Vec2,
     pan_inertia: math::PanInertia,
     zoom: f32,
@@ -459,6 +464,8 @@ impl UiAuthorViews {
                 theme_signature: format!("{:?}", eui::Theme::default()),
                 viewport: Vec2::new(800., 600.),
                 canvas_size_mode: UiCanvasSizeMode::Fullscreen,
+                show_layout_bounds: false,
+                canvas_wheel_routed: false,
                 pan: canvas_ruler_offset(UiAuthorMode::Design),
                 pan_inertia: math::PanInertia::default(),
                 zoom: 1.,
@@ -586,11 +593,18 @@ impl UiAuthorViews {
         let state = self.state.borrow();
         UiAuthorToolbarState {
             save_enabled: state.toolbar_save_enabled(),
+            show_layout_bounds: state.show_layout_bounds,
             canvas_size_label: match state.canvas_size_mode {
                 UiCanvasSizeMode::Fullscreen => "全屏 ▾".into(),
                 UiCanvasSizeMode::Fixed { width, height } => format!("{width}×{height} ▾"),
             },
         }
+    }
+
+    pub fn toggle_layout_bounds(&self) {
+        let mut state = self.state.borrow_mut();
+        state.show_layout_bounds = !state.show_layout_bounds;
+        state.epoch = state.epoch.wrapping_add(1);
     }
 
     pub fn canvas_size_mode(&self) -> UiCanvasSizeMode {
@@ -1131,6 +1145,22 @@ impl UiAuthorViews {
         s.pan = local - document_point * new_zoom;
         s.pan_inertia.cancel();
         s.epoch = s.epoch.wrapping_add(1);
+        true
+    }
+
+    /// 当前输入帧已由 Host 路由滚动，画布跳过对应的通用 Wheel 回退。
+    pub fn set_canvas_wheel_routed(&self, routed: bool) {
+        self.state.borrow_mut().canvas_wheel_routed = routed;
+    }
+
+    pub fn pan_canvas_by(&self, delta: Vec2) -> bool {
+        if delta == Vec2::ZERO || !delta.x.is_finite() || !delta.y.is_finite() {
+            return false;
+        }
+        let mut state = self.state.borrow_mut();
+        state.pan += delta;
+        state.pan_inertia.push(delta, 1. / 60.);
+        state.epoch = state.epoch.wrapping_add(1);
         true
     }
 
@@ -1731,6 +1761,7 @@ struct AuthorView {
     transient_revision: Option<u64>,
     painted_epoch: u64,
     local_dirty: bool,
+    layout_hover_point: Option<Vec2>,
 }
 
 const CANVAS_RULER_SIZE: f32 = 24.0;
@@ -1940,6 +1971,7 @@ impl AuthorView {
             transient_revision: None,
             painted_epoch: 0,
             local_dirty: true,
+            layout_hover_point: None,
             scroll: 0.,
             keyboard_row: 0,
             keyboard_revision: None,
@@ -1982,20 +2014,51 @@ impl AuthorView {
     fn point(&self, p: Vec2, s: &State) -> Vec2 {
         (p - self.bounds.min - s.pan) / s.zoom
     }
-    fn is_layout_container(tag: &str) -> bool {
-        matches!(
-            tag,
-            "AnchorPanel"
-                | "OverlayPanel"
-                | "HBox"
-                | "VBox"
-                | "GridPanel"
-                | "UniformGridPanel"
-                | "DockPanel"
-                | "WrapBox"
-                | "Panel"
-        )
+    fn is_layout_container(state: &State, node: &ui_editor::layout_document::UiLayoutNode) -> bool {
+        state
+            .registry
+            .descriptor_ref(&node.tag)
+            .is_some_and(|descriptor| descriptor.child_policy != eui::WidgetChildPolicy::None)
     }
+
+    fn hit_preview<'geometry>(
+        document: &LayoutDocument,
+        geometry: &'geometry PreviewGeometry,
+        id: UiNodeId,
+        point: Vec2,
+    ) -> Option<&'geometry PreviewNodeGeometry> {
+        for child in document.nodes.get(&id)?.children.iter().rev() {
+            if let Some(hit) = Self::hit_preview(document, geometry, child.child, point) {
+                return Some(hit);
+            }
+        }
+        geometry
+            .nodes
+            .get(&id)
+            .filter(|node| node.contains_visible_point(point))
+    }
+
+    fn hovered_layout_container(
+        &self,
+        state: &State,
+        preview: &LayoutPreview,
+        geometry: &PreviewGeometry,
+        point: Option<Vec2>,
+    ) -> Option<UiNodeId> {
+        let point = point.filter(|point| canvas_content_contains(self.bounds, *point))?;
+        let document = state.document.as_ref()?;
+        let hit = Self::hit_preview(document, geometry, document.root, self.point(point, state))?;
+        std::iter::successors(Some(hit.node), |id| preview.parent_of(*id))
+            .take_while(|id| *id != document.root)
+            .find(|id| {
+                document
+                    .nodes
+                    .get(id)
+                    .is_some_and(|node| Self::is_layout_container(state, node))
+                    && geometry.nodes.get(id).is_some_and(|node| node.visible)
+            })
+    }
+
     fn draw_dashed_segment(r: &mut Renderer, start: Vec2, end: Vec2, color: Color32) {
         let delta = end - start;
         let length = delta.length();
@@ -3324,24 +3387,47 @@ impl Widget for AuthorView {
                         |r| r.render_widget(p.scene().root()),
                     );
                     if design_mode && let Some(g) = p.geometry() {
-                        let container_frame = Color32::from_rgb(122, 142, 168).with_alpha(150);
-                        for (id, node) in &g.nodes {
-                            if s.document.as_ref().is_some_and(|doc| doc.root == *id) {
-                                continue;
-                            }
-                            let Some(tag) = s
-                                .document
-                                .as_ref()
-                                .and_then(|doc| doc.nodes.get(id).map(|node| node.tag.as_str()))
-                            else {
-                                continue;
+                        if let Some(document) = &s.document {
+                            let to_screen = |rect: Rect| {
+                                Rect::from_min_max(
+                                    viewport.min + s.pan + rect.min * s.zoom,
+                                    viewport.min + s.pan + rect.max * s.zoom,
+                                )
                             };
-                            if Self::is_layout_container(tag) && node.visible {
-                                let bounds = Rect::from_min_max(
-                                    viewport.min + s.pan + node.actual_bounds.min * s.zoom,
-                                    viewport.min + s.pan + node.actual_bounds.max * s.zoom,
+                            if let Some(root) = g.nodes.get(&document.root) {
+                                r.draw_rect(
+                                    to_screen(root.actual_bounds),
+                                    None,
+                                    Some(StrokeStyle::new(Color32::from_rgb(109, 126, 149), 1.)),
                                 );
-                                Self::draw_dashed_rect(r, bounds, container_frame);
+                            }
+                            let hover = (!s.show_layout_bounds)
+                                .then(|| {
+                                    self.hovered_layout_container(&s, p, g, self.layout_hover_point)
+                                })
+                                .flatten();
+                            let mut draw_container = |id: UiNodeId| {
+                                if id == document.root || s.selected_nodes.contains(&id) {
+                                    return;
+                                }
+                                if let Some(node) = g.nodes.get(&id).filter(|node| node.visible) {
+                                    r.push_clip(to_screen(node.clip_rect));
+                                    Self::draw_dashed_rect(
+                                        r,
+                                        to_screen(node.actual_bounds),
+                                        Color32::from_rgb(122, 142, 168).with_alpha(145),
+                                    );
+                                    r.pop_clip();
+                                }
+                            };
+                            if s.show_layout_bounds {
+                                for (&id, node) in &document.nodes {
+                                    if Self::is_layout_container(&s, node) {
+                                        draw_container(id);
+                                    }
+                                }
+                            } else if let Some(id) = hover {
+                                draw_container(id);
                             }
                         }
                         for n in s
@@ -3451,6 +3537,7 @@ impl AuthorView {
         }
         let preview_event = matches!(self.kind, Kind::Canvas) && s.mode == UiAuthorMode::Preview;
         if preview_event {
+            self.layout_hover_point = None;
             s.canvas_origin = self.bounds.min;
             if let UiEventKind::Focus(f) = &event.kind {
                 s.preview_focused = f.kind == UiFocusEventKind::In;
@@ -3666,6 +3753,7 @@ impl AuthorView {
         }
         if let Some(wheel) = editor_input::wheel(event) {
             match self.kind {
+                Kind::Canvas if s.canvas_wheel_routed => {}
                 Kind::Canvas => {
                     // 编辑画布采用直接操纵：视图跟随手势运动，
                     // 而归一化滚轮增量描述的是滚动方向。
@@ -3686,6 +3774,25 @@ impl AuthorView {
         let Some(pointer) = editor_input::pointer(event) else {
             return;
         };
+        if matches!(self.kind, Kind::Canvas) {
+            use editor_input::PointerPhase::{Begin, Cancel, End, Enter, Leave, Update};
+            let point = match pointer.phase {
+                Enter | End => Some(pointer.position),
+                Update if !pointer.pressed => Some(pointer.position),
+                Begin | Cancel | Leave | Update => None,
+            };
+            let previous = std::mem::replace(&mut self.layout_hover_point, point);
+            if previous != point
+                && !s.show_layout_bounds
+                && let Some(preview) = &s.preview
+                && let Some(g) = preview.geometry()
+                && self.hovered_layout_container(&s, preview, g, previous)
+                    != self.hovered_layout_container(&s, preview, g, point)
+            {
+                self.local_dirty = true;
+                ctx.request_paint();
+            }
+        }
         if pointer.phase == editor_input::PointerPhase::Cancel {
             if self.drag.take().is_some() {
                 s.set_inspector_draft(&[]);
@@ -3736,13 +3843,9 @@ impl AuthorView {
                     if s.mode == UiAuthorMode::Design {
                         let point = self.point(pointer.position, &s);
                         let hit = s.preview.as_ref().and_then(|p| p.geometry()).and_then(|g| {
-                            let order = self.rows(&s);
-                            order
-                                .iter()
-                                .rev()
-                                .filter_map(|(_, id)| id.and_then(|id| g.nodes.get(&id)))
-                                .find(|n| n.contains_visible_point(point))
-                                .map(|n| (n.node, n.actual_bounds, g.generation))
+                            let doc = s.document.as_ref()?;
+                            let n = Self::hit_preview(doc, g, doc.root, point)?;
+                            Some((n.node, n.actual_bounds, g.generation))
                         });
                         Self::select(&mut s, hit.map(|h| h.0), pointer.modifiers);
                         if let Some((node, bounds, generation)) = hit
@@ -4679,6 +4782,39 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn canvas_keeps_root_frame_and_only_shows_container_guides_on_hover_or_request() {
+        let (views, _, container) = canvas_fixture();
+        let mut doc = (**views.state.borrow().document.as_ref().unwrap()).clone();
+        doc.nodes.get_mut(&container).unwrap().tag = "HBox".into();
+        views.set_document(Some(Arc::new(doc)), 8);
+        let mut canvas = AuthorView::new(Kind::Canvas, views.state.clone());
+        canvas.layout(Vec2::ZERO, Vec2::new(900., 700.));
+        let mut font = eui::FontAtlas::default();
+        let mut colors = |canvas: &AuthorView| {
+            let mut renderer = Renderer::new(&mut font, None);
+            canvas.render(&mut renderer);
+            let mesh = renderer.into_mesh();
+            let has_color = |color| mesh.vertices.iter().any(|vertex| vertex.color == color);
+            (
+                has_color(Color32::from_rgb(109, 126, 149)),
+                has_color(Color32::from_rgb(122, 142, 168).with_alpha(145)),
+                has_color(Color32::from_rgb(86, 157, 255)),
+            )
+        };
+        assert_eq!(colors(&canvas), (true, false, false));
+        canvas.layout_hover_point = Some(Vec2::new(60., 42.));
+        assert_eq!(colors(&canvas), (true, true, false));
+        canvas.layout_hover_point = None;
+        views.toggle_layout_bounds();
+        assert_eq!(colors(&canvas), (true, true, false));
+        views.set_selection(Some(container));
+        assert_eq!(colors(&canvas), (true, false, true));
+        views.activate_titlebar_mode(UiAuthorMode::Preview);
+        assert_eq!(colors(&canvas), (false, false, false));
+        assert!(views.drain_actions().is_empty());
+    }
+
     #[test]
     fn canvas_guides_keep_grid_spacing_readable_across_zoom() {
         for zoom in [0.000592, 0.00125, 0.01, 0.05, 0.25, 1.0, 2.0, 8.0] {

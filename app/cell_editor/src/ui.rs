@@ -324,6 +324,8 @@ pub struct CellEditor {
     ids: CellEditorIds,
     platform: PlatformCapabilities,
     project_controller: ProjectController,
+    browser_state_generation: u64,
+    project_panel_collapsed: bool,
     scene_ui: crate::scene_ui::SceneUi,
     scene_create_lease: Option<scene_create::Lease>,
     scene_parameter_draft: Option<scene_parameters::Draft>,
@@ -615,6 +617,7 @@ impl CellEditor {
         );
         declarative.apply_bindings();
         let restored_browser_state = project_controller.restored_browser_state();
+        let browser_state_generation = project_controller.application_session_generation();
         declarative
             .runtime_mut()
             .scene_mut()
@@ -632,7 +635,7 @@ impl CellEditor {
                     project_controller.application_session_generation(),
                 );
                 if let Some(state) = &restored_browser_state {
-                    browser.restore(state);
+                    browser.restore(&state.browser);
                 }
             });
         let scene_ui = crate::scene_ui::SceneUi::new(declarative.output())
@@ -692,6 +695,8 @@ impl CellEditor {
             ids,
             platform,
             project_controller,
+            browser_state_generation,
+            project_panel_collapsed: false,
             automation_lifecycle: Default::default(),
             #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
             browser_lifecycle: browser_lifecycle::BrowserLifecycleBridge::from_environment(),
@@ -794,10 +799,8 @@ impl CellEditor {
                 title_bar_leading_inset: Some(platform.title_bar_leading_inset()),
                 ..WorkbenchStylePatch::default()
             });
-            if let Some(state) = &restored_browser_state {
-                workbench.set_panel_maximized(state.maximized);
-            }
         });
+        app.restore_project_panel(restored_browser_state.as_ref());
         app.declarative.runtime_mut().scene_mut().with_widget_mut(
             app.ids.primary_side_bar,
             |widget| {
@@ -1038,6 +1041,9 @@ impl CellEditor {
                     workbench.set_panel_maximized(maximized);
                     applied = workbench.layout_state().panel_maximized;
                 });
+                if applied {
+                    self.project_panel_collapsed = false;
+                }
                 self.declarative.runtime_mut().scene_mut().with_widget_mut(
                     self.ids.project_browser,
                     |widget| {
@@ -1288,17 +1294,17 @@ impl CellEditor {
                         file_manager_generation,
                     );
                     if let Some(state) = &restored_browser_state {
-                        browser.restore(state);
+                        browser.restore(&state.browser);
+                    } else if outcome.restore_browser_state {
+                        browser.set_maximized(false);
                     }
                     if outcome.finish_rename {
                         browser.finish_rename();
                     }
                 },
             );
-            if let Some(state) = &restored_browser_state {
-                self.with_workbench_mut(|workbench| {
-                    workbench.set_panel_maximized(state.maximized);
-                });
+            if outcome.restore_browser_state {
+                self.restore_project_panel(restored_browser_state.as_ref());
             }
         }
         self.set_status_left(outcome.status);
@@ -3628,7 +3634,29 @@ impl CellEditor {
         );
     }
 
+    fn restore_project_panel(&mut self, state: Option<&resource_browser::ProjectBrowserViewState>) {
+        self.browser_state_generation = self.project_controller.application_session_generation();
+        let collapsed = state.is_some_and(|state| state.panel_collapsed);
+        let maximized = state.is_some_and(|state| state.browser.maximized);
+        self.project_panel_collapsed = collapsed;
+        self.with_workbench_mut(|workbench| {
+            workbench.set_panel_maximized(maximized);
+            workbench.set_region_visible(WorkbenchRegion::Panel, !collapsed);
+        });
+    }
+
+    fn set_project_panel_collapsed(&mut self, collapsed: bool) {
+        if self.project_panel_collapsed != collapsed {
+            self.project_panel_collapsed = collapsed;
+            self.persist_browser_state();
+        }
+    }
+
     fn persist_browser_state(&mut self) {
+        if self.browser_state_generation != self.project_controller.application_session_generation()
+        {
+            return;
+        }
         if let Some(state) =
             self.declarative
                 .runtime()
@@ -3659,6 +3687,10 @@ impl CellEditor {
                     },
                 );
             }
+            let state = resource_browser::ProjectBrowserViewState {
+                browser: state,
+                panel_collapsed: self.project_panel_collapsed,
+            };
             if let Some(warning) = self.project_controller.save_browser_state(&state) {
                 self.apply_project_outcome(warning);
             }
@@ -3711,13 +3743,21 @@ impl CellEditor {
     }
 
     fn process_ui_navigation(&mut self, input: &InputFrame) {
-        if !self.editor_area_visible() || !self.project_controller.ui_editor_active() {
+        self.author_views.set_canvas_wheel_routed(false);
+        if !self.editor_area_visible()
+            || !self.project_controller.ui_editor_active()
+            || self.ui_behavior_test_active()
+        {
             return;
         }
         let Some(point) = input.pointer_position() else {
             return;
         };
-        if !self.author_views.canvas_point_available(point) {
+        if !self.author_views.canvas_point_available(point)
+            || !self
+                .editor_documents
+                .canvas_point_available(&self.declarative, point)
+        {
             return;
         }
         if self
@@ -3730,10 +3770,22 @@ impl CellEditor {
         {
             return;
         }
+        let pixel_pan = input.axis2d("ui.canvas.pan_pixel_scroll");
+        let pixel_zoom = input.axis2d("ui.canvas.zoom_pixel_scroll");
+        let wheel_pan = input.axis2d("ui.canvas.pan_wheel");
+        let pan = pixel_pan + wheel_pan + input.axis2d("ui.canvas.pan_trackpad");
+        let scroll_zoom = pixel_zoom.y + input.axis2d("ui.canvas.zoom_trackpad").y;
         let pinch = input.axis1d("ui.canvas.zoom_pinch");
-        if pinch.abs() > f32::EPSILON {
-            let factor = (1.0 + pinch).clamp(0.5, 1.5);
-            self.author_views.zoom_canvas_at(point, factor);
+        self.author_views.set_canvas_wheel_routed(
+            pixel_pan != Vec2::ZERO || pixel_zoom != Vec2::ZERO || wheel_pan != Vec2::ZERO,
+        );
+        let factor = crate::editor_input::canvas_scroll_zoom_factor(scroll_zoom)
+            * (1. + pinch).clamp(0.5, 1.5);
+        let zoomed = self.author_views.zoom_canvas_at(point, factor);
+        let panned = self.author_views.pan_canvas_by(pan);
+        if zoomed || panned {
+            self.author_views
+                .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
         }
     }
 
@@ -4871,6 +4923,20 @@ impl EuiApplication for CellEditor {
         }
         let mut ui_inspector_changed = false;
         for action in &frame.actions {
+            if action.source == self.ids.workbench
+                && action.kind == UiActionKind::ViewChanged
+                && let UiActionValue::Text(view) = &action.value
+                && let Some(collapsed) = match view.as_str() {
+                    "panel:false" => Some(true),
+                    "panel:true" => Some(false),
+                    _ => None,
+                }
+            {
+                self.set_project_panel_collapsed(collapsed);
+                self.sync_command_states();
+                changed = true;
+                continue;
+            }
             if self.handle_ui_test_window_action(action) {
                 changed = true;
                 continue;
@@ -5456,7 +5522,15 @@ impl EuiApplication for CellEditor {
                             | UiActionKind::Collapsed
                     )
                 {
-                    self.handle_project_activity_action(action.kind);
+                    let handled = self.handle_project_activity_action(action.kind);
+                    if self
+                        .tool_view_owner("project")
+                        .is_some_and(|(region, _, _)| region == WorkbenchRegion::Panel)
+                    {
+                        self.set_project_panel_collapsed(
+                            action.kind == UiActionKind::Collapsed && !handled,
+                        );
+                    }
                     self.sync_command_states();
                     changed = true;
                 } else if action.kind == UiActionKind::SelectionChanged

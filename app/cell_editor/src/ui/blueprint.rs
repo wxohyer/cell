@@ -67,7 +67,7 @@ impl CellEditor {
             // Exponential zoom makes the same scroll distance produce the same scale ratio
             // regardless of how the OS batches the trackpad samples.
             let factor = 2.0_f32.powf(wheel * 0.12)
-                * (scroll_zoom * 0.003).clamp(-4., 4.).exp()
+                * crate::editor_input::canvas_scroll_zoom_factor(scroll_zoom)
                 * (1. + pinch).clamp(0.5, 1.5);
             self.blueprint_views.navigate_canvas(
                 self.declarative.runtime_mut().scene_mut(),

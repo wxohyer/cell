@@ -861,7 +861,7 @@ mod tests {
         });
     }
     #[test]
-    fn blueprint_command_scroll_routes_each_sample_by_its_modifier_state() {
+    fn canvas_command_scroll_routes_each_sample_by_its_modifier_state() {
         use math::Vec2;
         use winit::dpi::PhysicalPosition;
         use winit::event::{DeviceId, MouseScrollDelta, TouchPhase, WindowEvent};
@@ -909,6 +909,15 @@ mod tests {
             frame.axis2d("blueprint.canvas.zoom_trackpad"),
             Vec2::new(6., -0.5)
         );
+        for (action, expected) in [
+            ("ui.canvas.pan_pixel_scroll", Vec2::new(5., 7.)),
+            ("ui.canvas.zoom_pixel_scroll", Vec2::new(3., 0.25)),
+            ("ui.canvas.pan_trackpad", Vec2::new(7., 8.)),
+            ("ui.canvas.pan_wheel", Vec2::new(0., 38.)),
+            ("ui.canvas.zoom_trackpad", Vec2::new(6., -0.5)),
+        ] {
+            assert_eq!(frame.axis2d(action), expected);
+        }
         assert_eq!(frame.axis1d("blueprint.canvas.zoom_wheel"), 1.);
         let next = input.next_frame();
         assert_eq!(

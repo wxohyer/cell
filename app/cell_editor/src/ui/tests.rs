@@ -778,6 +778,108 @@ fn first_project_activity_click_from_editor_focuses_instead_of_collapsing() {
     assert!(!app.project_browser_write_context_active());
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn project_panel_collapse_returns_editor_height_and_survives_switch_and_restart() {
+    let temporary = tempfile::tempdir().unwrap();
+    let user_state = temporary.path().join("user-state");
+    let first = temporary.path().join("First.cell");
+    let second = temporary.path().join("Second.cell");
+    let size = Vec2::new(1440.0, 900.0);
+    let new_app = || {
+        let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
+            PlatformKind::Windows,
+        ));
+        app.project_controller
+            .set_isolated_user_state_provider_for_test(user_state.clone());
+        app
+    };
+    let create = |app: &mut CellEditor, path: &std::path::Path| {
+        let outcome = app
+            .project_controller
+            .create_project(ProjectSelection::NativePath(
+                path.to_string_lossy().into_owned(),
+            ));
+        super::blueprint_tests::settle(app, Some(outcome));
+    };
+    let open = |app: &mut CellEditor, path: &std::path::Path| {
+        let outcome = app.project_controller.open_project_path_with_access(
+            path,
+            "打开项目",
+            cell_project::ProjectAccessMode::Writable,
+        );
+        super::blueprint_tests::settle(app, Some(outcome));
+    };
+    let layout = |app: &mut CellEditor| {
+        let frame = app.update(&Default::default(), size);
+        app.process_frame(frame, size);
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.workbench, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                (
+                    workbench.layout_state().panel_visible,
+                    workbench.region_bounds(WorkbenchRegion::Editor).height(),
+                )
+            })
+            .unwrap()
+    };
+    let toggle = |app: &mut CellEditor| {
+        let bounds = app
+            .declarative
+            .runtime()
+            .scene()
+            .with_widget(app.ids.workbench, |widget| {
+                let workbench = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                let controls = workbench.title_bar_interactive_regions();
+                controls[controls.len() - 2]
+            })
+            .unwrap();
+        let mut input = input::UiInputCollector::default();
+        input.pointer_moved((bounds.min + bounds.max) * 0.5);
+        input.primary_pressed();
+        let press = app.update(&input.next_frame_with_delta(None, 0.0), size);
+        app.process_frame(press, size);
+        input.primary_released();
+        let release = app.update(&input.next_frame_with_delta(None, 0.0), size);
+        assert!(release.actions.iter().any(|action| {
+            action.source == app.ids.workbench && action.kind == UiActionKind::ViewChanged
+        }));
+        app.process_frame(release, size);
+    };
+
+    let mut app = new_app();
+    create(&mut app, &first);
+    let (visible, open_height) = layout(&mut app);
+    assert!(visible);
+    toggle(&mut app);
+    let (visible, collapsed_height) = layout(&mut app);
+    assert!(!visible);
+    assert!(collapsed_height > open_height);
+
+    create(&mut app, &second);
+    assert!(layout(&mut app).0);
+    open(&mut app, &first);
+    assert_eq!(layout(&mut app), (false, collapsed_height));
+
+    app.show_run_output();
+    assert!(layout(&mut app).0);
+    app.persist_browser_state();
+    drop(app);
+
+    let mut app = new_app();
+    open(&mut app, &first);
+    assert_eq!(layout(&mut app), (false, collapsed_height));
+    toggle(&mut app);
+    assert!(layout(&mut app).0);
+    drop(app);
+
+    let mut app = new_app();
+    open(&mut app, &first);
+    assert!(layout(&mut app).0);
+}
+
 #[test]
 fn macos_uses_native_file_edit_and_help_menus() {
     let mut app =

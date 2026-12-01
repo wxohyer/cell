@@ -148,7 +148,7 @@ impl NativeOpen {
         let (session, author) = self.restore_document(selected_at).await?;
         Ok(ProjectTaskEvent::NativeOpenFinished {
             main: author.map(|snapshot| snapshot.asset.id),
-            event: Box::new(document_opened_event(&self.label, session)),
+            event: Box::new(self.opened_event(session).await),
         })
     }
 
@@ -180,7 +180,7 @@ impl NativeOpen {
                 selected_at,
             };
             return ProjectTaskEvent::CleanDocumentOpened {
-                event: Box::new(document_opened_event(&self.label, session)),
+                event: Box::new(self.opened_event(session).await),
                 baseline,
                 layout: Box::new(layout),
                 presentation,
@@ -188,7 +188,7 @@ impl NativeOpen {
         }
         ProjectTaskEvent::NativeOpenFinished {
             main,
-            event: Box::new(document_opened_event(&self.label, session)),
+            event: Box::new(self.opened_event(session).await),
         }
     }
 
@@ -234,11 +234,16 @@ impl NativeOpen {
         let event = match self.restore_document(selected_at).await {
             Ok((session, author)) => ProjectTaskEvent::NativeOpenFinished {
                 main: author.map(|snapshot| snapshot.asset.id),
-                event: Box::new(document_opened_event(&self.label, session)),
+                event: Box::new(self.opened_event(session).await),
             },
             Err(error) => failed_open(error),
         };
         project_open_finished(event, self.interactive)
+    }
+
+    async fn opened_event(&self, session: SelectedDocumentPort) -> ProjectTaskEvent {
+        let browser_state = read_browser_state(&self.provider, session.manifest().project_id).await;
+        document_opened_event(&self.label, session, browser_state)
     }
 
     async fn restore_document(
@@ -300,13 +305,17 @@ impl NativeOpen {
     }
 }
 
-pub(super) fn document_opened_event(label: &str, source: SelectedDocumentPort) -> ProjectTaskEvent {
+pub(super) fn document_opened_event(
+    label: &str,
+    source: SelectedDocumentPort,
+    browser_state: Option<ProjectBrowserViewState>,
+) -> ProjectTaskEvent {
     let label = format!("{label} · {}", source.manifest().name);
     source.into_open_event(None, |session| ProjectTaskEvent::ProjectOpened {
         label,
         session,
         projects: Vec::new(),
-        browser_state: None,
+        browser_state,
         scene_tool_state: None,
         scene_tool_warning: None,
     })

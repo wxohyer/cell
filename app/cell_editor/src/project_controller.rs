@@ -99,7 +99,9 @@ use web_time::Instant;
 use crate::command::ProjectSelection;
 use crate::editor_registry::{EditorKind, EditorRegistry};
 use cell_project::task_host::{ProjectTaskDispatch, ProjectTaskHost};
-use resource_browser::{BrowserProjection, decode_browser_state, encode_browser_state};
+use resource_browser::{
+    BrowserProjection, ProjectBrowserViewState, decode_browser_state, encode_browser_state,
+};
 
 const SCENE_TOOL_STATE_KEY: &str = "cell-scene-viewport-tools";
 
@@ -197,7 +199,7 @@ pub struct ProjectController {
     debug_breakpoints: debug_breakpoints::BreakpointControllerState,
     browser_state_warnings: VecDeque<ProjectControllerOutcome>,
     browser_state_poll_pending: bool,
-    restored_browser_state: Option<ProjectBrowserState>,
+    restored_browser_state: Option<ProjectBrowserViewState>,
     restored_scene_tool_state: Option<FloatingToolPanelState>,
     browser_projection: BrowserProjection,
     #[cfg(target_arch = "wasm32")]
@@ -590,7 +592,7 @@ enum ProjectTaskEvent {
         session: ProjectSessionHandle,
         projects: Vec<ProjectStoreRecord>,
         label: String,
-        browser_state: Option<ProjectBrowserState>,
+        browser_state: Option<ProjectBrowserViewState>,
         scene_tool_state: Option<FloatingToolPanelState>,
         scene_tool_warning: Option<String>,
     },
@@ -3251,7 +3253,9 @@ impl ProjectController {
                             Some(root),
                             selected_at,
                         ) {
-                            Ok(session) => saved_open::document_opened_event("创建项目", session),
+                            Ok(session) => {
+                                saved_open::document_opened_event("创建项目", session, None)
+                            }
                             Err(error) => {
                                 ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error))
                             }
@@ -3558,7 +3562,7 @@ impl ProjectController {
         }
     }
 
-    pub fn restored_browser_state(&self) -> Option<ProjectBrowserState> {
+    pub fn restored_browser_state(&self) -> Option<ProjectBrowserViewState> {
         self.restored_browser_state.clone()
     }
 
@@ -3636,7 +3640,7 @@ impl ProjectController {
 
     pub fn save_browser_state(
         &mut self,
-        state: &ProjectBrowserState,
+        state: &ProjectBrowserViewState,
     ) -> Option<ProjectControllerOutcome> {
         let (Some(provider), Some(session)) = (self.provider.clone(), self.session.as_ref()) else {
             return None;
@@ -6071,12 +6075,7 @@ async fn finish_web_document_open(
     )
     .map_err(ProjectTaskFailure::Session)?;
     let (browser_state, scene_tool_state, scene_tool_warning) = if restore_preferences {
-        let browser_state = provider
-            .read_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|bytes| decode_browser_state(&bytes));
+        let browser_state = read_browser_state(provider, project).await;
         let (scene_tool_state, scene_tool_warning) = read_scene_tool_state(provider, project).await;
         (browser_state, scene_tool_state, scene_tool_warning)
     } else {
@@ -6332,6 +6331,18 @@ fn decode_scene_tool_state(bytes: &[u8]) -> Result<FloatingToolPanelState, Strin
     }
     stored.state.validate().map_err(|error| error.to_string())?;
     Ok(stored.state)
+}
+
+async fn read_browser_state(
+    provider: &ProjectStoreProviderHandle,
+    project: ProjectId,
+) -> Option<ProjectBrowserViewState> {
+    provider
+        .read_user_state(project, PROJECT_BROWSER_VIEW_STATE_KEY)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|bytes| decode_browser_state(&bytes))
 }
 
 async fn read_scene_tool_state(

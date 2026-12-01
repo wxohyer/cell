@@ -365,6 +365,18 @@ impl CellEditor {
                         ToolbarGroup::Canvas,
                     ),
                 ];
+                if !logic && mode == UiAuthorMode::Design {
+                    let mut bounds = action(
+                        PrimaryAction::UiLayoutBounds,
+                        "显示布局边界",
+                        "cell/widgets/frame",
+                        visible,
+                        toolbar.show_layout_bounds,
+                    );
+                    bounds.icon_only = true;
+                    bounds.group = ToolbarGroup::Canvas;
+                    actions.push(bounds);
+                }
                 if logic {
                     actions.retain(|action| {
                         !matches!(
@@ -882,6 +894,13 @@ impl CellEditor {
                     });
                 self.blueprint_views
                     .invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+                Ok(())
+            }
+            PrimaryAction::UiLayoutBounds => {
+                if let Some(views) = self.editor_documents.active_ui_views() {
+                    views.toggle_layout_bounds();
+                    views.invalidate_changed_views(self.declarative.runtime_mut().scene_mut());
+                }
                 Ok(())
             }
             PrimaryAction::UiSave

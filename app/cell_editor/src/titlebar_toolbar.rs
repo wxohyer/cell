@@ -56,6 +56,7 @@ pub(crate) enum PrimaryAction {
     UiZoomOut,
     UiZoomIn,
     UiCanvasSize,
+    UiLayoutBounds,
     SpatialLayout,
     SpatialLogic,
     SpatialEnsure,

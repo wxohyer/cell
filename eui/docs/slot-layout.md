@@ -34,7 +34,8 @@ Percent 先以父内容区域为基准，再应用子项 margin 和尺寸限制�
 
 SizeBox、FrameContainer、ApplicationLayerHost、Canvas、ScrollView 和 ImageViewport
 提供 Slot 路径。Canvas 的虚拟内容范围独立于视口；ScrollView 的滚动轴保持未确定，
-滚动条改变内容宽度时重新测量。Button、Label、TextInput、Slider、ExternalImage 和
+滚动条改变内容宽度时重新测量。覆盖式滚动条沿用完整视口的测量结果；旧式滚动视图
+在一次布局中只在内容分配矩形改变时再次排列。Button、Label、TextInput、Slider、ExternalImage 和
 Typography 的 Slot 排列会改变实际控件矩形及内部内容布置。
 
 SizeBox 的兼容测量路径也先将显式 width／max-width 传给子控件，再取得换行高度，

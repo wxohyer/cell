@@ -23,7 +23,6 @@ pub struct ScrollView {
     bounds: Rect,
     viewport: Rect,
     content_size: Vec2,
-    content_layout_size: Vec2,
     horizontal: ScrollMetrics,
     vertical: ScrollMetrics,
     vertical_scrollbar: ScrollbarState,
@@ -65,7 +64,6 @@ impl ScrollView {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             viewport: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             content_size: Vec2::ZERO,
-            content_layout_size: Vec2::ZERO,
             horizontal: ScrollMetrics::default(),
             vertical: ScrollMetrics::default(),
             vertical_scrollbar: ScrollbarState::new(),
@@ -259,16 +257,6 @@ impl ScrollView {
                 self.sync_scrollbar_thumb(axis);
             }
         }
-    }
-
-    fn arrange_content(&mut self) {
-        let Some(content) = self.content.as_mut() else {
-            return;
-        };
-        content.arrange(Rect::from_min_max(
-            self.viewport.min,
-            self.viewport.min + self.content_layout_size,
-        ));
     }
 
     fn slot_content_input(&self, available: Vec2, known: [Option<f32>; 2]) -> MeasureInput {
@@ -748,7 +736,7 @@ impl Widget for ScrollView {
                 reserved[0] || (self.allow_hscroll && desired.x > viewport_size.x + f32::EPSILON),
                 reserved[1] || (self.allow_vscroll && desired.y > viewport_size.y + f32::EPSILON),
             ];
-            if next == reserved {
+            if scrollbar_space == 0.0 || next == reserved {
                 break;
             }
             reserved = next;
@@ -784,7 +772,6 @@ impl Widget for ScrollView {
         self.bounds = rect;
         self.viewport = viewport;
         self.content_size = actual;
-        self.content_layout_size = layout_size;
         self.horizontal.max_scroll = if self.allow_hscroll {
             (actual.x - viewport_size.x).max(0.0)
         } else {
@@ -847,6 +834,7 @@ impl Widget for ScrollView {
         let mut viewport_max: Vec2;
         let mut actual_size: Vec2;
 
+        let mut arranged_rect = None;
         let mut iteration = 0;
         loop {
             iteration += 1;
@@ -930,7 +918,11 @@ impl Widget for ScrollView {
                     },
                 );
                 // 在未滚动的原点测量；平移后的边界不能改变内容范围或后续布局结果。
-                content.arrange(Rect::from_min_max(viewport_min, viewport_min + layout_size));
+                let rect = Rect::from_min_max(viewport_min, viewport_min + layout_size);
+                if arranged_rect != Some(rect) {
+                    content.arrange(rect);
+                    arranged_rect = Some(rect);
+                }
                 let bounds = content.bounds();
                 actual_size = Vec2::new(bounds.width().max(0.0), bounds.height().max(0.0));
             } else {
@@ -1002,7 +994,7 @@ impl Widget for ScrollView {
             self.dirty = true;
         }
 
-        self.content_layout_size = Vec2::new(
+        let final_size = Vec2::new(
             if self.allow_hscroll {
                 self.content_size.x.max(viewport_width)
             } else {
@@ -1014,7 +1006,12 @@ impl Widget for ScrollView {
                 viewport_height
             },
         );
-        self.arrange_content();
+        let final_rect = Rect::from_min_max(viewport_min, viewport_min + final_size);
+        if arranged_rect != Some(final_rect)
+            && let Some(content) = &mut self.content
+        {
+            content.arrange(final_rect);
+        }
 
         self.layout_scrollbars();
 
@@ -1501,6 +1498,38 @@ mod tests {
         assert!(measures.borrow().is_empty());
         assert!(layouts.borrow().is_empty());
         assert_eq!(view.children_translation(), Vec2::new(0.0, -60.0));
+    }
+
+    #[test]
+    fn legacy_layout_reuses_arrangement_only_within_the_current_pass() {
+        let layouts = Rc::new(RefCell::new(Vec::new()));
+        let mut view = ScrollView::with_content(Box::new(LayoutProbe::new(layouts.clone())));
+        view.set_padding(Vec2::ZERO);
+        let origin = Vec2::new(10.0, 20.0);
+        let size = Vec2::new(120.0, 100.0);
+        let expected = Rect::from_min_max(origin, origin + Vec2::new(240.0, 480.0));
+        view.layout(origin, size);
+        view.layout(origin, size);
+        assert_eq!(layouts.borrow().as_slice(), &[expected, expected]);
+        assert_eq!(view.content_size, expected.size());
+        assert!(view.vertical_scrollbar.track.is_some());
+        assert!(view.horizontal_scrollbar.track.is_some());
+    }
+
+    #[test]
+    fn overlay_scrollbars_measure_once_at_the_full_slot_width() {
+        let probe = LayoutProbe::new(Rc::default());
+        let measures = probe.measures.clone();
+        let mut view = ScrollView::with_content(Box::new(probe));
+        view.set_padding(Vec2::ZERO);
+        view.set_allow_horizontal_scroll(false);
+        view.style_mut().scrollbar.overlay = true;
+        view.arrange_in_slot(Rect::from_min_max(Vec2::ZERO, Vec2::new(120.0, 100.0)));
+        let records = measures.borrow();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].known_outer_size, [Some(120.0), None]);
+        assert!(view.vertical_scrollbar.track.is_some());
+        assert_eq!(view.vertical_scroll_range(), 380.0);
     }
 
     #[test]

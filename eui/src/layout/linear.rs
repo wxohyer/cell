@@ -3,7 +3,10 @@
 //! 算法沿主轴依次放置子节点，交叉轴使用父容器提供的可用空间，最后根据实际
 //! 放置结果计算自身边界。
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+};
 
 use math::{Rect, Vec2};
 use uuid::Uuid;
@@ -33,6 +36,33 @@ struct FlowItem {
     size: Vec2,
     known: [Option<f32>; 2],
     first_measure_axes: [Option<f32>; 2],
+}
+
+struct MeasuredPlan {
+    max: Vec2,
+    basis: [Option<f32>; 2],
+    dependent_axes: [bool; 2],
+    items: Vec<FlowItem>,
+}
+
+type MeasuredPlans = HashMap<WidgetId, MeasuredPlan>;
+
+thread_local! {
+    static MEASURED_PLANS: RefCell<Option<MeasuredPlans>> = const { RefCell::new(None) };
+}
+
+/// Geometry plans live for one synchronous root layout. Nested scenes get
+/// their own scope so their font context and child identities stay isolated.
+pub(crate) fn with_linear_layout_plans<R>(layout: impl FnOnce() -> R) -> R {
+    struct Restore(Option<MeasuredPlans>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            MEASURED_PLANS.with(|plans| plans.replace(self.0.take()));
+        }
+    }
+    let previous = MEASURED_PLANS.with(|plans| plans.replace(Some(HashMap::new())));
+    let _restore = Restore(previous);
+    layout()
 }
 
 impl FlowItem {
@@ -189,6 +219,7 @@ impl LinearPanel {
             self.slots.remove(&id);
         }
         self.children.push(widget);
+        self.discard_layout_plan();
         self.dirty = true;
         id
     }
@@ -207,6 +238,7 @@ impl LinearPanel {
         self.sync_slots();
         self.children.push(widget);
         self.slots.insert(id, slot);
+        self.discard_layout_plan();
         self.dirty = true;
         Ok(id)
     }
@@ -224,6 +256,7 @@ impl LinearPanel {
         self.validate_slot(child.as_ref(), slot)?;
         self.sync_slots();
         self.slots.insert(id, slot);
+        self.discard_layout_plan();
         self.dirty = true;
         Ok(true)
     }
@@ -244,6 +277,7 @@ impl LinearPanel {
     pub(crate) fn set_distribution(&mut self, distribution: LinearDistribution) {
         if self.distribution != distribution {
             self.distribution = distribution;
+            self.discard_layout_plan();
             self.dirty = true;
         }
     }
@@ -326,6 +360,7 @@ impl LinearPanel {
     }
 
     pub(crate) fn children_mut(&mut self) -> &mut [WidgetRef] {
+        self.discard_layout_plan();
         self.dirty = true;
         self.membership_dirty = true;
         &mut self.children
@@ -334,10 +369,12 @@ impl LinearPanel {
     /// 供 Scene 路由器使用、仅遍历的可变访问。
     /// 遍历已有子路径不代表间距、顺序或子结构已改变，区别于公开容器修改 API。
     pub(crate) fn children_mut_untracked(&mut self) -> &mut [WidgetRef] {
+        self.discard_layout_plan();
         &mut self.children
     }
 
     pub(crate) fn child_mut(&mut self, id: WidgetId) -> Option<&mut dyn Widget> {
+        self.discard_layout_plan();
         self.dirty = true;
         self.children
             .iter_mut()
@@ -347,6 +384,7 @@ impl LinearPanel {
 
     pub(crate) fn remove_child(&mut self, id: WidgetId) -> Option<WidgetRef> {
         let index = self.children.iter().position(|child| child.id() == id)?;
+        self.discard_layout_plan();
         self.dirty = true;
         self.slots.remove(&id);
         Some(self.children.remove(index))
@@ -383,6 +421,7 @@ impl LinearPanel {
             .iter()
             .map(|id| by_id.remove(id).expect("validated child identity"))
             .collect();
+        self.discard_layout_plan();
         self.dirty = true;
         Ok(true)
     }
@@ -400,6 +439,7 @@ impl LinearPanel {
         if !self.children.is_empty() {
             self.children.clear();
             self.slots.clear();
+            self.discard_layout_plan();
             self.dirty = true;
         }
     }
@@ -415,6 +455,7 @@ impl LinearPanel {
             || (self.padding.y - padding.y).abs() > f32::EPSILON
         {
             self.padding = padding;
+            self.discard_layout_plan();
             self.dirty = true;
         }
     }
@@ -427,6 +468,7 @@ impl LinearPanel {
         let spacing = metrics::extent(spacing);
         if (self.spacing - spacing).abs() > f32::EPSILON {
             self.spacing = spacing;
+            self.discard_layout_plan();
             self.dirty = true;
         }
     }
@@ -539,13 +581,62 @@ impl LinearPanel {
                 desired[axis] = known;
             }
         }
+        self.store_layout_plan(max, basis, items);
         Ok(desired)
+    }
+
+    fn store_layout_plan(&self, max: Vec2, basis: [Option<f32>; 2], items: Vec<FlowItem>) {
+        MEASURED_PLANS.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            let Some(plans) = cache.as_mut() else { return };
+            let main = self.main_axis();
+            let cross = 1 - main;
+            let mut dependent_axes = [false; 2];
+            for slot in items.iter().filter_map(|item| item.slot) {
+                let lengths = [slot.item.size.width, slot.item.size.height];
+                for (axis, length) in lengths.into_iter().enumerate() {
+                    dependent_axes[axis] |= matches!(length, LayoutLength::Percent(_));
+                }
+                dependent_axes[main] |= slot.grow > 0.0;
+                dependent_axes[cross] |=
+                    slot.cross_align == Align::Stretch && lengths[cross] == LayoutLength::Auto;
+            }
+            plans.insert(
+                self.id,
+                MeasuredPlan {
+                    max,
+                    basis,
+                    dependent_axes,
+                    items,
+                },
+            );
+        });
+    }
+
+    fn take_layout_plan(&self, max: Vec2, basis: [Option<f32>; 2]) -> Option<Vec<FlowItem>> {
+        MEASURED_PLANS.with(|cache| {
+            let plan = cache.borrow_mut().as_mut()?.remove(&self.id)?;
+            // Newly known axes can only change the plan where their lengths
+            // control percentages, stretch, or grow. Limits always match exactly.
+            (plan.max == max
+                && (0..2).all(|axis| !plan.dependent_axes[axis] || plan.basis[axis] == basis[axis]))
+            .then_some(plan.items)
+        })
+    }
+
+    fn discard_layout_plan(&self) {
+        MEASURED_PLANS.with(|cache| {
+            if let Some(plans) = cache.borrow_mut().as_mut() {
+                plans.remove(&self.id);
+            }
+        });
     }
 
     /// 校验四边留白后启用 Slot 路径，使下次布局使用新的内容框。
     pub(crate) fn set_padding_insets(&mut self, padding: Insets) -> Result<(), LayoutError> {
         padding.validate()?;
         self.slot_padding = Some(padding);
+        self.discard_layout_plan();
         self.dirty = true;
         Ok(())
     }
@@ -693,10 +784,12 @@ impl LinearPanel {
         }
         let main = self.main_axis();
         let cross = 1 - main;
-        let items = self.prepare_items(
-            content.size(),
-            [Some(content.width()), Some(content.height())],
-        )?;
+        let max = content.size();
+        let basis = [Some(max.x), Some(max.y)];
+        let items = match self.take_layout_plan(max, basis) {
+            Some(items) => items,
+            None => self.prepare_items(max, basis)?,
+        };
         let used: f64 = gap_total(self.spacing, items.len())
             + items
                 .iter()
@@ -1287,6 +1380,57 @@ mod slot_tests {
         let inner = outer.children()[0].as_any().downcast_ref::<VBox>().unwrap();
         assert_eq!(inner.bounds().width(), 400.0);
         assert_eq!(inner.children()[0].bounds().width(), 200.0);
+    }
+
+    #[test]
+    fn measurement_plan_is_consumed_once_only_under_matching_constraints() {
+        let child = Probe::new(20., 12.);
+        let measurements = child.measurements.clone();
+        let mut panel = VBox::new();
+        panel.set_padding(Vec2::ZERO);
+        panel
+            .add_child_with_slot(
+                Box::new(child),
+                size_slot(LayoutLength::Pixels(20.), LayoutLength::Pixels(12.)),
+            )
+            .unwrap();
+
+        with_linear_layout_plans(|| {
+            panel.measure(LayoutConstraints::loose(Vec2::new(120., 200.)));
+            assert_eq!(measurements.borrow().len(), 1);
+            panel.arrange_checked(rect(120., 200.)).unwrap();
+            assert_eq!(measurements.borrow().len(), 1);
+            assert_eq!(panel.children()[0].bounds().size(), Vec2::new(20., 12.));
+            panel.arrange_checked(rect(120., 200.)).unwrap();
+            assert_eq!(measurements.borrow().len(), 2);
+        });
+
+        with_linear_layout_plans(|| {
+            panel.measure(LayoutConstraints::loose(Vec2::new(120., 200.)));
+            panel.arrange_checked(rect(110., 200.)).unwrap();
+            assert_eq!(measurements.borrow().len(), 4);
+        });
+    }
+
+    #[test]
+    fn measurement_plan_is_rebuilt_when_a_percentage_basis_becomes_known() {
+        let mut panel = VBox::new();
+        panel.set_padding(Vec2::ZERO);
+        panel
+            .add_child_with_slot(
+                Box::new(Probe::new(20., 12.)),
+                size_slot(LayoutLength::Percent(0.5), LayoutLength::Pixels(12.)),
+            )
+            .unwrap();
+
+        with_linear_layout_plans(|| {
+            let width = panel
+                .measure(LayoutConstraints::loose(Vec2::new(120., 200.)))
+                .x;
+            assert_eq!(width, 20.);
+            panel.arrange_checked(rect(120., 200.)).unwrap();
+            assert_eq!(panel.children()[0].bounds().width(), 60.);
+        });
     }
 
     #[test]

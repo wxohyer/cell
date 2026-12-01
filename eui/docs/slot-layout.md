@@ -68,3 +68,7 @@ slot_style_diagnostics；来源配置不成为第二份可写几何。
 
 `Visibility` 提供单内容的 Visible/Hidden/Collapsed；子控件身份保留，隐藏状态同时作用于绘制、
 命中、焦点和语义。声明式来源使用 SourceElementKey，与 XML id 和名称完全分开。
+
+线性容器可在一次根布局内把测量所得的 Slot 计划交给排列。两次内容尺寸上限必须一致，
+参与百分比、交叉轴 Stretch 或 Grow 的轴也必须具备相同的百分比基准。子项或约束变化
+会重新规划，结束根布局后丢弃所有尚未消费的计划。

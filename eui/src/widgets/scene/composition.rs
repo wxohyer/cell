@@ -247,12 +247,12 @@ impl UiScene {
         // 旧基础网格仍描述旧几何/可见性，因此实际布局必须退役该缓存。
         self.cached_base_checkpoint = None;
         let rect = Rect::from_min_max(Vec2::ZERO, size);
-        match self.root.layout_support() {
+        crate::layout::linear::with_linear_layout_plans(|| match self.root.layout_support() {
             crate::layout::LayoutSupport::Slot if self.root_slot_layout => {
                 self.root.arrange_in_slot(rect)
             }
             _ => self.root.arrange(rect),
-        }
+        });
     }
 
     /// 运行一次布局，并返回最终合成好的 Mesh

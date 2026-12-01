@@ -98,6 +98,13 @@ OS receipt最多保留64项。批次内复用事件index、Widget/Run/Owner身�
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交
 计数；它不包含 GPU timestamp，也不代表 GPU 实际执行耗时。
 
+macOS 的 Metal 窗口保留 FIFO 呈现。获取 drawable 等待至少 3 ms 且成功提交后，
+随后的鼠标移动最多合并一个当前显示器刷新周期内的重绘请求，给在途 drawable 释放时间。
+Input 层仍按序接收每个事件。按下、松开、滚轮和平台强制重绘继续即时调度，隐藏窗口取消待处理重绘。
+
+桌面可用 `RUST_LOG=cell_host_gpu_timing=debug` 记录 drawable 获取、编码、队列提交和
+`present` 调用这几个 CPU 侧阶段。这个日志无法观测 GPU 执行完成或屏幕实际扫描输出。
+
 ## 字体准备故障
 
 共享Host把FontAtlas容量/字体准备错误作为整候选失败处理：不上传部分mesh，不发布未呈现的

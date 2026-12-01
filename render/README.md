@@ -173,6 +173,25 @@ FrameGraph 声明 DepthSnapshot 的复制依赖和 DepthOverlay 的采样依赖�
 sRGB 输出的预乘混色由真实 GPU 回读验收；非 sRGB 输出沿用现有 UI 的显式编码后混色策略，
 本批不据 sRGB 结果外推其线性混色正确性，后续统一显示路径需要单独验证。
 
+## 二维容器离屏缓存
+
+`ui::surface_cache::UiSurfaceCache` 接收容器局部网格，复用窗口 UI 管线及已上传的图集。
+每个离屏 pass 使用独立的 viewport、顶点、索引与纹理，交给宿主同一个 encoder 和 in-flight
+账本。首次生产或代次变化时创建候选纹理。成功进入 tracked queue 后才确认就绪，
+放弃 encoder 时恢复原注册。遮住或卸载的容器可以释放注册，在途工作仍保有设备租约。
+
+缓存资格由内容代次、逻辑和物理尺寸、目标格式及实际采样的图集身份与内容 epoch 决定。
+图集添加新项或扩容时保留已烘焙像素。当前支持普通几何、字形、图集图片与解析形状。
+独立 SVG、RGBA 图像和外部纹理来源回到宿主的直绘路径。默认缓存上限为 16 项，
+单张 4 Mi 像素，每帧最多重画 8 Mi 像素。目标和缓冲以真实载荷计入既有设备预算，
+构网及缓冲初始化也消耗宿主当帧 CPU 和动态上传预算。
+
+sRGB 窗口的容器目标存储线性预乘混合结果，由纹理格式提供 sRGB 编码和解码。
+显式编码的 Unorm 窗口沿用自身显示空间混合，容器目标用 `SrgbEncodedPremultiplied` 标记
+经过显示编码后再预乘的 RGB，alpha 保持线性。合成先还原 straight RGB，再处理 tint 和
+输出编码。真实 GPU 回归 `ui::surface_cache::tests::independent_surface_passes_match_direct_paint_and_abandon_safely`
+覆盖两种窗口格式的透明叠加、裁剪、文字和相邻表面独立更新，须通过 `--ignored` 显式执行。
+
 非 sRGB 最终输出下的不透明 UI 中间层可显式使用 `ExternalImageEncoding::SrgbEncodedOpaque`；
 其 RGB 由消费者解码后才应用 tint/输出。只允许 RGBA/BGRA Unorm 且每像素 alpha=1，
 不得用于透明生产者，也不得根据格式自动猜测。默认 ExternalImage 和 sRGB 纹理仍保持

@@ -5,7 +5,9 @@
       <ColorPicker id="ui-row-color" format="rgb" size="small" show-text="true" allow-clear="false" preset-groups='[{"label":"常用颜色","default-open":true,"colors":["#FFFFFF","#000000","#FF3840","#FFD133","#52C41A","#00A8FF","#1677FF","#9254DE"]}]' class="ui-color-trigger"/>
     </SizeBox>
     <Button id="ui-color-source-toggle" text="源" class="ui-color-source-toggle" focus-policy="none" slot-x="point(1, -63px)" slot-y="point(0, 26px)" slot-width="24px" slot-height="20px"/>
-    <Button id="ui-row-reset" text="重置" class="ui-inspector-reset" focus-policy="none" slot-x="point(1, -33px)" slot-y="point(0, 26px)" slot-width="28px" slot-height="20px"/>
+    <Tooltip title="重置" placement="left" slot-x="point(1, -33px)" slot-y="point(0, 26px)" slot-width="28px" slot-height="20px">
+      <Button id="ui-row-reset" icon-ref="cell/actions/reset" semantics-label="重置" class="ui-inspector-reset" focus-policy="none"/>
+    </Tooltip>
     <Label id="ui-row-source" class="ui-inspector-source" slot-x="point(0, 12px)" slot-y="point(0, 28px)"/>
     <Visibility id="ui-color-source-editor" state="collapsed" slot-x="stretch(0, 1, 104px, 68px)" slot-y="point(0, 26px)" slot-height="20px">
       <TextInput id="ui-row-text" class="ui-color-input" submit-on-blur="true"/>

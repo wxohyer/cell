@@ -591,6 +591,17 @@ fn attribute_reset_routes_one_null_batch_and_reveals_css_without_changing_the_st
     rows.sync(&mut ui, &views, Some(owner)).unwrap();
     let input = control(&mut rows, "attribute.font-size", "ui-row-text");
     let reset = control(&mut rows, "attribute.font-size", "ui-row-reset");
+    ui.runtime()
+        .scene()
+        .with_widget(reset, |widget| {
+            let button = widget.as_any().downcast_ref::<eui::Button>().unwrap();
+            assert_eq!(
+                button.icon_ref(),
+                Some(&cell_icons::builtin::actions::RESET)
+            );
+            assert!(button.label().is_empty());
+        })
+        .unwrap();
     rows.begin_action_batch(&views);
     assert!(rows.handle_action(
         &UiAction::new(reset, UiActionKind::Activated),

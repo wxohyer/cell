@@ -368,6 +368,83 @@ struct WireCandidate {
     distance: f32,
     compatible: bool,
 }
+
+type PinEndpoint = (NodeId, BlueprintPinId);
+
+#[derive(Default)]
+struct PinHover {
+    target: Option<PinEndpoint>,
+    sampled_target: Option<PinEndpoint>,
+    tracks: Vec<(PinEndpoint, eui::InteractionMotion)>,
+}
+
+impl PinHover {
+    fn needs_frame(&self) -> bool {
+        self.target != self.sampled_target
+            || self.tracks.iter().any(|(_, motion)| motion.is_active())
+    }
+
+    fn update(&mut self, delta: f32, theme: eui::MotionTheme) -> bool {
+        let theme = eui::MotionTheme {
+            hover_out: theme.hover_in,
+            ..theme
+        };
+        self.sampled_target = self.target;
+        if let Some(target) = self.target
+            && !self.tracks.iter().any(|(pin, _)| *pin == target)
+        {
+            self.tracks
+                .push((target, eui::InteractionMotion::default()));
+        }
+        let mut changed = false;
+        self.tracks.retain_mut(|(pin, motion)| {
+            let active = Some(*pin) == self.target;
+            if theme.enabled && !theme.reduced_motion {
+                changed |= motion.update(active, false, false, delta, theme);
+            } else {
+                let before = motion.hover();
+                motion.snap_to(active, false, false);
+                changed |= before != motion.hover();
+            }
+            active || motion.hover() > 0.
+        });
+        changed
+    }
+
+    fn strength(&self, node: &BlueprintNode, pin: usize) -> f32 {
+        node.pin_id(pin)
+            .and_then(|id| self.tracks.iter().find(|(pin, _)| *pin == (node.id, id)))
+            .map_or(0., |(_, motion)| motion.hover())
+    }
+
+    fn is_visible(&self) -> bool {
+        self.tracks.iter().any(|(_, motion)| motion.hover() > 0.)
+    }
+
+    fn has_connected_wire(&self, document: &BlueprintEditor, preview: Option<WirePreview>) -> bool {
+        self.tracks.iter().any(|((node, pin), motion)| {
+            motion.hover() > 0.
+                && document
+                    .node(*node)
+                    .and_then(|node| node.pin_index(*pin))
+                    .is_some_and(|index| {
+                        presented_edges(document, preview)
+                            .any(|edge| edge_touches_pin(&edge, (*node, index)))
+                    })
+        })
+    }
+}
+
+fn edge_touches_pin(edge: &blueprint_editor::BlueprintConnection, pin: (NodeId, usize)) -> bool {
+    (edge.from_node, edge.from_pin) == pin || (edge.to_node, edge.to_pin) == pin
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WirePaint {
+    Base,
+    PinHover,
+}
+
 impl State {
     /// 选择拥有未提交手势，不拥有已接受命令；已接受展示保留到作者交付或终态拒绝。
     fn cancel_unsubmitted_move(&mut self) {
@@ -3254,6 +3331,7 @@ struct View {
     hovered_value: Option<NodeId>,
     hovered_pin: Option<(NodeId, usize)>,
     hovered_wire: Option<(NodeId, usize)>,
+    pin_hover: PinHover,
     canvas_cache: RefCell<CanvasPaintCache>,
     pan_cache: RefCell<crate::blueprint_pan_cache::PanCache>,
     wire_hit_cache: RefCell<wire_hit_cache::WireHitCache>,
@@ -3361,6 +3439,7 @@ impl View {
             hovered_value: None,
             hovered_pin: None,
             hovered_wire: None,
+            pin_hover: PinHover::default(),
             canvas_cache: RefCell::new(CanvasPaintCache::default()),
             pan_cache: Default::default(),
             wire_hit_cache: Default::default(),
@@ -3404,6 +3483,7 @@ impl View {
         self.drag = None;
         self.gesture = None;
         self.clear_hover();
+        self.pin_hover = PinHover::default();
         self.cancel_field();
         self.dirty = true;
     }
@@ -4365,6 +4445,7 @@ impl View {
     }
 
     fn clear_hover(&mut self) -> bool {
+        self.pin_hover.target = None;
         let changed = self.hovered_node.take().is_some()
             | self.hovered_value.take().is_some()
             | self.hovered_pin.take().is_some()
@@ -4380,7 +4461,25 @@ impl View {
         origin: Vec2,
         scale: f32,
     ) -> bool {
-        let pin = self.hit_pin(document, point, origin, scale);
+        let pin = self
+            .hit_pin(document, point, origin, scale)
+            .filter(|&(id, pin)| {
+                let scope = self.state.borrow().group_scope;
+                !crate::organization_view::node_visible(document, scope, id)
+                    || document.nodes.iter().enumerate().any(|(order, node)| {
+                        node.id == id
+                            && !self.pin_is_covered_by_later_node(
+                                document,
+                                order,
+                                node,
+                                self.node_position(node),
+                                pin,
+                                (origin, scale),
+                            )
+                    })
+            });
+        self.pin_hover.target =
+            pin.and_then(|(node, index)| Some((node, document.node(node)?.pin_id(index)?)));
         let wire = pin
             .is_none()
             .then(|| self.hit_wire(document, point, origin, scale))
@@ -4536,27 +4635,44 @@ impl View {
         else {
             return false;
         };
-        document.nodes[index + 1..]
-            .iter()
-            .any(|front| rects_overlap(pin_bounds, self.node_rect(front, origin, scale)))
+        let scope = self.state.borrow().group_scope;
+        document.nodes[index + 1..].iter().any(|front| {
+            crate::organization_view::node_visible(document, scope, front.id)
+                && rects_overlap(pin_bounds, self.node_rect(front, origin, scale))
+        })
     }
 
-    fn draw_hovered_pin(
+    fn draw_hovered_pins(
         &self,
         renderer: &mut Renderer,
         document: &BlueprintEditor,
         origin: Vec2,
         scale: f32,
     ) {
-        let Some((id, index)) = self.hovered_pin else {
-            return;
-        };
+        for &(pin, motion) in &self.pin_hover.tracks {
+            if motion.hover() > 0. {
+                self.draw_pin_hover(renderer, document, pin, (origin, scale), motion.hover());
+            }
+        }
+    }
+
+    fn draw_pin_hover(
+        &self,
+        renderer: &mut Renderer,
+        document: &BlueprintEditor,
+        (id, pin_id): PinEndpoint,
+        (origin, scale): (Vec2, f32),
+        strength: f32,
+    ) {
         let Some((order, node)) = document
             .nodes
             .iter()
             .enumerate()
             .find(|(_, node)| node.id == id)
         else {
+            return;
+        };
+        let Some(index) = node.pin_index(pin_id) else {
             return;
         };
         let Some(pin) = node.pin(index) else { return };
@@ -4572,10 +4688,8 @@ impl View {
             ) {
                 return;
             }
-            let connected = presented_edges(document, self.wire_preview(document)).any(|edge| {
-                (edge.from_node, edge.from_pin) == (id, index)
-                    || (edge.to_node, edge.to_pin) == (id, index)
-            });
+            let connected = presented_edges(document, self.wire_preview(document))
+                .any(|edge| edge_touches_pin(&edge, (id, index)));
             let Some(center) = BlueprintPaint::pin_screen_position(
                 node,
                 self.node_position(node),
@@ -4592,7 +4706,7 @@ impl View {
                 connected,
                 scale,
                 2.3,
-                true,
+                strength,
             );
         } else if let Some(center) =
             crate::organization_view::projected_pin(document, scope, id, index, origin, scale)
@@ -4602,7 +4716,7 @@ impl View {
                 let rect =
                     Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius));
                 let color = crate::blueprint_paint::pin_color(pin.data_type);
-                BlueprintPaint::draw_pin_glow(renderer, rect, radius, color, scale);
+                BlueprintPaint::draw_pin_glow(renderer, rect, radius, color, scale, strength);
                 renderer.draw_circle(center, radius, Some(color), None);
             } else {
                 BlueprintPaint::draw_pin_marker(
@@ -4612,7 +4726,7 @@ impl View {
                     true,
                     scale,
                     2.0,
-                    true,
+                    strength,
                 );
             }
         }
@@ -4628,20 +4742,25 @@ impl View {
         if !contains(self.bounds, point) {
             return None;
         }
+        let scope = self.state.borrow().group_scope;
         document.nodes.iter().rev().find_map(|node| {
+            let node_visible = crate::organization_view::node_visible(document, scope, node.id);
             (0..node.pin_count())
-                .find(|pin| {
-                    let scope = self.state.borrow().group_scope;
-                    let visible = crate::organization_view::node_visible(document, scope, node.id)
-                        || crate::organization_view::projected_pin(
-                            document, scope, node.id, *pin, origin, scale,
+                .filter_map(|pin| {
+                    if !node_visible
+                        && crate::organization_view::projected_pin(
+                            document, scope, node.id, pin, origin, scale,
                         )
-                        .is_some();
-                    visible
-                        && (self.pin_position(node, *pin, origin, scale) - point).length_squared()
-                            <= 12_f32.powi(2)
+                        .is_none()
+                    {
+                        return None;
+                    }
+                    let distance =
+                        (self.pin_position(node, pin, origin, scale) - point).length_squared();
+                    (distance <= 12_f32.powi(2)).then_some((pin, distance))
                 })
-                .map(|pin| (node.id, pin))
+                .min_by(|(_, left), (_, right)| left.total_cmp(right))
+                .map(|(pin, _)| (node.id, pin))
         })
     }
     fn hit_wire(
@@ -4812,6 +4931,7 @@ impl View {
         self.last_value_click = None;
         self.cancel_field();
         self.clear_hover();
+        self.pin_hover = PinHover::default();
         self.dirty = true;
     }
 
@@ -4904,10 +5024,13 @@ impl View {
         renderer: &mut Renderer,
         document: &BlueprintEditor,
         transform: (Vec2, f32),
-        moving: Option<NodeId>,
-        include_moving: bool,
+        moving: Option<(NodeId, bool)>,
         skip: Option<ReleasedFusion>,
+        paint: WirePaint,
     ) {
+        if paint == WirePaint::PinHover && !self.pin_hover.is_visible() {
+            return;
+        }
         let (origin, scale) = transform;
         let nodes: std::collections::BTreeMap<_, _> =
             document.nodes.iter().map(|n| (n.id, n)).collect();
@@ -4917,9 +5040,9 @@ impl View {
             if skip.is_some_and(|effect| effect.matches_edge(document, &connection)) {
                 continue;
             }
-            let incident = moving
-                .is_some_and(|node| connection.from_node == node || connection.to_node == node);
-            if moving.is_some() && incident != include_moving {
+            if moving.is_some_and(|(node, include)| {
+                (connection.from_node == node || connection.to_node == node) != include
+            }) {
                 continue;
             }
             let (Some(from), Some(to)) = (
@@ -4928,6 +5051,16 @@ impl View {
             ) else {
                 continue;
             };
+            let hover = if paint == WirePaint::PinHover {
+                self.pin_hover
+                    .strength(from, connection.from_pin)
+                    .max(self.pin_hover.strength(to, connection.to_pin))
+            } else {
+                0.
+            };
+            if paint == WirePaint::PinHover && hover == 0. {
+                continue;
+            }
             let start = self.pin_position(from, connection.from_pin, origin, scale);
             let end = self.pin_position(to, connection.to_pin, origin, scale);
             let Some((start, end)) = crate::organization_view::wire_endpoints_with_geometry(
@@ -4958,15 +5091,25 @@ impl View {
                 )
             });
             if route.is_some() || self.wire_visible(start, end) {
-                BlueprintPaint::draw_routed_wire(
-                    renderer,
-                    start,
-                    end,
-                    connection.data_type,
-                    route,
-                    (origin, scale),
-                    false,
-                );
+                match paint {
+                    WirePaint::Base => BlueprintPaint::draw_routed_wire(
+                        renderer,
+                        start,
+                        end,
+                        connection.data_type,
+                        route,
+                        (origin, scale),
+                        false,
+                    ),
+                    WirePaint::PinHover => BlueprintPaint::draw_pin_wire_highlight(
+                        renderer,
+                        (start, end),
+                        connection.data_type,
+                        route,
+                        (origin, scale),
+                        hover,
+                    ),
+                }
             }
         }
     }
@@ -5060,9 +5203,9 @@ impl View {
                 renderer,
                 document,
                 (origin, scale),
-                Some(moving),
-                false,
+                Some((moving, false)),
                 None,
+                WirePaint::Base,
             );
             cache.static_wires = renderer.end_capture(capture);
 
@@ -5105,9 +5248,17 @@ impl View {
             renderer,
             document,
             (origin, scale),
-            Some(moving),
-            true,
+            Some((moving, true)),
             None,
+            WirePaint::Base,
+        );
+        self.draw_connections(
+            renderer,
+            document,
+            (origin, scale),
+            None,
+            None,
+            WirePaint::PinHover,
         );
         renderer
             .draw_mesh(&cache.nodes_before_moving)
@@ -5406,6 +5557,7 @@ impl Widget for View {
     fn needs_frame(&self) -> bool {
         self.node_search.visible()
             || self.released_fusion.is_some()
+            || self.pin_hover.needs_frame()
             || (matches!(self.kind, Kind::Canvas)
                 && self
                     .state
@@ -5420,6 +5572,7 @@ impl Widget for View {
             self.close_event_once_menu();
         }
         self.apply_requested_zoom();
+        self.dirty |= self.pin_hover.update(delta, theme);
         if let Some(mut effect) = self.released_fusion {
             if !self.released_fusion_valid(effect) || !theme.enabled || theme.reduced_motion {
                 self.released_fusion = None;
@@ -5592,7 +5745,43 @@ impl Widget for View {
                         )
                     {
                         self.cache_presented.set(true);
-                        if self
+                        if self.pin_hover.has_connected_wire(d, self.wire_preview(d)) {
+                            if !self.pan_cache.borrow().paint_with_wire_overlay(
+                                r,
+                                d,
+                                self.bounds,
+                                origin,
+                                |r| {
+                                    self.draw_connections(
+                                        r,
+                                        d,
+                                        (origin, scale),
+                                        None,
+                                        None,
+                                        WirePaint::PinHover,
+                                    )
+                                },
+                            ) {
+                                self.cache_presented.set(false);
+                                self.draw_connections(
+                                    r,
+                                    d,
+                                    (origin, scale),
+                                    None,
+                                    None,
+                                    WirePaint::Base,
+                                );
+                                self.draw_connections(
+                                    r,
+                                    d,
+                                    (origin, scale),
+                                    None,
+                                    None,
+                                    WirePaint::PinHover,
+                                );
+                                self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
+                            }
+                        } else if self
                             .pan_gpu
                             .borrow()
                             .ready_for(self.pan_cache.borrow().mesh())
@@ -5609,12 +5798,34 @@ impl Widget for View {
                             .is_err()
                             {
                                 self.cache_presented.set(false);
-                                self.draw_connections(r, d, (origin, scale), None, true, None);
+                                self.draw_connections(
+                                    r,
+                                    d,
+                                    (origin, scale),
+                                    None,
+                                    None,
+                                    WirePaint::Base,
+                                );
                                 self.draw_nodes(r, d, selection, origin, scale, 0..d.nodes.len());
                             }
                         }
                     } else {
-                        self.draw_connections(r, d, (origin, scale), None, true, release);
+                        self.draw_connections(
+                            r,
+                            d,
+                            (origin, scale),
+                            None,
+                            release,
+                            WirePaint::Base,
+                        );
+                        self.draw_connections(
+                            r,
+                            d,
+                            (origin, scale),
+                            None,
+                            release,
+                            WirePaint::PinHover,
+                        );
                         if let Some(effect) = release {
                             let (from, to) = effect.wire_ends();
                             BlueprintPaint::draw_wire_at_scale(
@@ -5782,7 +5993,7 @@ impl Widget for View {
                     if pin_overlay_needed {
                         self.draw_pin_overlay(r, d, origin, scale);
                     }
-                    self.draw_hovered_pin(r, d, origin, scale);
+                    self.draw_hovered_pins(r, d, origin, scale);
                     if let Some(marquee) = &self.marquee {
                         r.draw_rect(
                             marquee.rect(),
@@ -8636,10 +8847,10 @@ mod tests {
         let origin = Vec2::new(80., 120.);
         for scale in [0.5, 1., 2.] {
             let expected = [
-                Vec2::new(0., 58.),
-                Vec2::new(0., 86.),
-                Vec2::new(node.size.x, 58.),
-                Vec2::new(node.size.x, 86.),
+                Vec2::new(0., 48.),
+                Vec2::new(0., 72.),
+                Vec2::new(node.size.x, 48.),
+                Vec2::new(node.size.x, 72.),
             ];
             for (index, offset) in expected.into_iter().enumerate() {
                 let point = origin + (node.position + offset) * scale;

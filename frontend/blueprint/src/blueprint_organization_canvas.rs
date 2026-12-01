@@ -925,6 +925,7 @@ impl View {
             self.hovered_value = None;
             self.hovered_pin = None;
             self.hovered_wire = None;
+            self.pin_hover = Default::default();
             self.gesture = None;
             self.deferred_drag = None;
             self.queued_drags.clear();

@@ -81,6 +81,34 @@ impl PanCache {
         &self.mesh
     }
 
+    /// 高亮与静态线叠加在节点后方，复用普通画布的既有网格切片。
+    pub fn paint_with_wire_overlay(
+        &self,
+        r: &mut Renderer,
+        document: &BlueprintEditor,
+        viewport: Rect,
+        origin: Vec2,
+        overlay: impl FnOnce(&mut Renderer),
+    ) -> bool {
+        let capture = r.begin_capture();
+        if r.draw_mesh_translated_clipped(&self.wire_mesh, viewport, origin)
+            .is_err()
+        {
+            return false;
+        }
+        overlay(r);
+        for node in &document.nodes {
+            if let Some(piece) = self.node_meshes.get(&node.id)
+                && r.draw_mesh_translated_clipped(&piece.mesh, viewport, origin)
+                    .is_err()
+            {
+                r.end_capture(capture);
+                return false;
+            }
+        }
+        true
+    }
+
     #[cfg(test)]
     pub fn prepare(
         &mut self,

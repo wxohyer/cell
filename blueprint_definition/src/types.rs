@@ -560,7 +560,7 @@ impl NodeTemplate {
 
     pub const fn default_size_array(self) -> [f32; 2] {
         match self {
-            Self::BeginPlay => [210.0, 112.0],
+            Self::BeginPlay => [210.0, 68.0],
             Self::Branch => [220.0, 166.0],
             Self::Boolean
             | Self::Integer
@@ -571,8 +571,8 @@ impl NodeTemplate {
             | Self::Color
             | Self::Vector
             | Self::Object => [200.0, 118.0],
-            Self::Add | Self::Multiply => [210.0, 152.0],
-            Self::PrintString => [240.0, 250.0],
+            Self::Add | Self::Multiply | Self::Subtract | Self::Divide => [210.0, 92.0],
+            Self::PrintString => [240.0, 246.0],
             Self::Delay => [210.0, 142.0],
             Self::FormatText => [230.0, 170.0],
             Self::Append => [210.0, 142.0],

@@ -6,9 +6,9 @@ use blueprint_editor::{BlueprintEditor, BlueprintNode, NodeTemplate, PinDirectio
 use eui::{Renderer, Shadow, StrokeStyle};
 use math::{Color32, Rect, Vec2};
 
-const HEADER_HEIGHT: f32 = 36.0;
-const PIN_TOP: f32 = 58.0;
-const PIN_GAP: f32 = 28.0;
+const HEADER_HEIGHT: f32 = 30.0;
+const PIN_TOP: f32 = 48.0;
+const PIN_GAP: f32 = 24.0;
 const WIRE_MIN_SEGMENTS: usize = 24;
 const WIRE_MAX_SEGMENTS: usize = 96;
 const WIRE_TARGET_SEGMENT_LENGTH: f32 = 10.0;
@@ -110,7 +110,7 @@ impl BlueprintPaint {
         connected: bool,
         scale: f32,
     ) {
-        Self::draw_pin_marker(renderer, center, data_type, connected, scale, 2.0, false);
+        Self::draw_pin_marker(renderer, center, data_type, connected, scale, 2.0, 0.);
     }
 
     pub(super) fn draw_pin_marker(
@@ -120,21 +120,21 @@ impl BlueprintPaint {
         connected: bool,
         scale: f32,
         data_stroke: f32,
-        hovered: bool,
+        hover: f32,
     ) {
         let color = pin_color(data_type);
         if data_type == PinType::Flow {
-            if hovered {
+            if hover > 0. {
                 let rect = flow_pin_rect(center, scale);
-                Self::draw_pin_glow(renderer, rect, rect.height() * 0.44, color, scale);
+                Self::draw_pin_glow(renderer, rect, rect.height() * 0.44, color, scale, hover);
             }
             draw_flow_pin(renderer, center, scale, color, connected);
         } else {
             let radius = 5.5 * scale;
             let rect =
                 Rect::from_min_max(center - Vec2::splat(radius), center + Vec2::splat(radius));
-            if hovered {
-                Self::draw_pin_glow(renderer, rect, radius, color, scale);
+            if hover > 0. {
+                Self::draw_pin_glow(renderer, rect, radius, color, scale, hover);
             }
             renderer.draw_rounded_rect(
                 rect,
@@ -155,6 +155,7 @@ impl BlueprintPaint {
         radius: f32,
         color: Color32,
         scale: f32,
+        strength: f32,
     ) {
         renderer.draw_rounded_rect_with_shadow(
             rect,
@@ -165,7 +166,7 @@ impl BlueprintPaint {
                 offset: Vec2::ZERO,
                 spread: 1.4 * scale,
                 blur: 7.0 * scale,
-                color: color.with_alpha(185),
+                color: color.with_alpha((185. * strength).round() as u8),
             }),
         );
     }
@@ -379,19 +380,18 @@ impl BlueprintPaint {
         scale: f32,
     ) -> Option<Rect> {
         Self::inline_value_field(node)?;
-        let min_x = 16.0;
-        let max_x = node.size.x - 16.0;
-        let min_y = node.size.y - 34.0;
-        let max_y = node.size.y - 10.0;
-        if max_x - min_x <= 16.0 || min_y < 0.0 {
-            return None;
-        }
-        if node.template == NodeTemplate::PrintString {
+        let min_x = 12.0;
+        let max_x = node.size.x - 12.0;
+        let min_y = if node.template == NodeTemplate::PrintString {
             let key = (0..node.pin_count())
                 .find(|&index| node.pin(index).is_some_and(|pin| pin.id == "key"))?;
-            if min_y < Self::pin_offset(node, key)?.y + 17.0 {
-                return None;
-            }
+            Self::pin_offset(node, key)?.y + 17.0
+        } else {
+            node.size.y - 34.0
+        };
+        let max_y = min_y + 24.0;
+        if max_x - min_x <= 16.0 || min_y < 0.0 || max_y > node.size.y - 4.0 {
+            return None;
         }
         let min = origin + position * scale;
         Some(Rect::from_min_max(
@@ -416,9 +416,6 @@ impl BlueprintPaint {
                 .filter(|candidate| candidate.direction == pin.direction)
                 .count();
             Self::interface_pin_y(node.size.y, count, directional_index as usize)
-        } else if node.template == NodeTemplate::PrintString {
-            // 打印节点用更紧凑的端口间距，在 Key 下方留出文本值行。
-            54.0 + directional_index * 24.0
         } else {
             PIN_TOP + directional_index * PIN_GAP
         };
@@ -501,6 +498,31 @@ impl BlueprintPaint {
             &points,
             StrokeStyle::new(color.with_alpha(245), WIRE_CORE_WIDTH),
         );
+    }
+
+    pub(super) fn draw_pin_wire_highlight(
+        renderer: &mut Renderer<'_>,
+        (start, end): (Vec2, Vec2),
+        data_type: PinType,
+        route: Option<&blueprint_editor::WireRoute>,
+        (origin, scale): (Vec2, f32),
+        strength: f32,
+    ) {
+        let alpha = (strength * 180.).round() as u8;
+        if alpha == 0 {
+            return;
+        }
+        let base = pin_color(data_type);
+        let brighten = |channel: u8| channel + ((255. - f32::from(channel)) * 0.16).round() as u8;
+        let color = Color32::from_rgba_unmultiplied(
+            brighten(base.r()),
+            brighten(base.g()),
+            brighten(base.b()),
+            alpha,
+        );
+        for path in crate::organization_view::wire_paths(start, end, route, origin, scale) {
+            renderer.draw_polyline_aa(&path, StrokeStyle::new(color, WIRE_CORE_WIDTH + 0.35));
+        }
     }
 
     pub fn draw_routed_wire(
@@ -723,7 +745,7 @@ impl BlueprintPaint {
         let min = origin + position * scale;
         let size = node.size * scale;
         let rect = Rect::from_min_max(min, min + size);
-        // 包含最大阴影（15 模糊 + 1 扩散 + 5 偏移）及突出 Pin；动态和保留绘制在视口边界须一致。
+        // 裁剪留出阴影和突出端口的空间，动态与保留绘制共用。
         let margin = 24. * scale + 1.;
         if rect.max.x + margin < viewport.min.x
             || rect.max.y + margin < viewport.min.y
@@ -767,13 +789,13 @@ impl BlueprintPaint {
         }
 
         let stroke_color = if selected {
-            Color32::from_rgb(124, 211, 255)
+            Color32::from_rgb(81, 202, 237)
         } else if !node.enabled {
             Color32::from_rgb(78, 82, 90)
         } else {
             Color32::from_rgb(58, 64, 74)
         };
-        let border_width = (if selected { 2.2 } else { 1.2 }) * scale;
+        let border_width = (if selected { 2.0 } else { 1.2 }) * scale;
         renderer.draw_rounded_rect_with_shadow(
             rect,
             7.0 * scale,
@@ -784,14 +806,10 @@ impl BlueprintPaint {
             }),
             Some(StrokeStyle::new(stroke_color, border_width)),
             Some(Shadow {
-                offset: Vec2::new(0.0, (if selected { 3.0 } else { 5.0 }) * scale),
-                spread: (if selected { 2.0 } else { 1.0 }) * scale,
-                blur: if selected { 20.0 } else { 9.0 } * scale,
-                color: if selected {
-                    Color32::from_rgba_unmultiplied(35, 142, 235, 112)
-                } else {
-                    Color32::from_rgba_unmultiplied(0, 0, 0, 120)
-                },
+                offset: Vec2::new(0.0, 3.0) * scale,
+                spread: 0.0,
+                blur: 6.0 * scale,
+                color: Color32::from_rgba_unmultiplied(0, 0, 0, 90),
             }),
         );
 
@@ -808,7 +826,7 @@ impl BlueprintPaint {
         );
 
         let icon_slot = if node.template == NodeTemplate::BeginPlay {
-            let min = rect.min + Vec2::new(11.0, 10.0) * scale;
+            let min = rect.min + Vec2::new(11.0, 7.0) * scale;
             renderer.draw_icon(
                 &cell_icons::builtin::editor::NODE,
                 Rect::from_min_max(min, min + Vec2::new(16.0, 16.0) * scale),
@@ -826,7 +844,7 @@ impl BlueprintPaint {
             renderer,
             Vec2::new(
                 rect.min.x + 13.0 * scale + icon_slot,
-                rect.min.y + 9.0 * scale,
+                rect.min.y + 6.0 * scale,
             ),
             &node.title,
             if node.enabled {
@@ -970,7 +988,7 @@ impl BlueprintPaint {
             is_connected(pin_index),
             scale,
             2.3,
-            false,
+            0.,
         );
 
         if draw_label && Self::is_method_boundary(node.template) {
@@ -989,7 +1007,7 @@ impl BlueprintPaint {
                 PinDirection::Input => {
                     draw_zoomed_text(
                         renderer,
-                        Vec2::new(center.x + 10.0 * scale, label_y),
+                        Vec2::new(center.x + 12.0 * scale, label_y),
                         pin.label.as_ref(),
                         Color32::from_rgb(184, 191, 202),
                         12.0,
@@ -1146,7 +1164,7 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         | NodeTemplate::EnumConst
         | NodeTemplate::EnumIs => Color32::from_rgb(56, 115, 127),
         NodeTemplate::ForEach => Color32::from_rgb(52, 71, 94),
-        NodeTemplate::BeginPlay => Color32::from_rgb(142, 40, 49),
+        NodeTemplate::BeginPlay => Color32::from_rgb(121, 49, 60),
         NodeTemplate::Branch => Color32::from_rgb(52, 71, 94),
         NodeTemplate::Boolean => Color32::from_rgb(94, 54, 57),
         NodeTemplate::Integer => Color32::from_rgb(34, 102, 111),
@@ -1157,8 +1175,8 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         NodeTemplate::Color => Color32::from_rgb(35, 77, 131),
         NodeTemplate::Vector => Color32::from_rgb(117, 85, 32),
         NodeTemplate::Object => Color32::from_rgb(47, 76, 129),
-        NodeTemplate::Add | NodeTemplate::Multiply => Color32::from_rgb(42, 97, 112),
-        NodeTemplate::PrintString => Color32::from_rgb(98, 61, 124),
+        NodeTemplate::Add | NodeTemplate::Multiply => Color32::from_rgb(37, 88, 95),
+        NodeTemplate::PrintString => Color32::from_rgb(88, 61, 106),
         NodeTemplate::Delay => Color32::from_rgb(118, 82, 37),
         NodeTemplate::FormatText | NodeTemplate::Append => Color32::from_rgb(53, 103, 138),
         NodeTemplate::GetLocal
@@ -1168,7 +1186,7 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         NodeTemplate::SelfValue | NodeTemplate::OwnerValue | NodeTemplate::GetBinding => {
             Color32::from_rgb(47, 76, 129)
         }
-        NodeTemplate::EventParameter | NodeTemplate::EmitEvent => Color32::from_rgb(142, 40, 49),
+        NodeTemplate::EventParameter | NodeTemplate::EmitEvent => Color32::from_rgb(121, 49, 60),
         NodeTemplate::WaitEvent => Color32::from_rgb(118, 82, 37),
         NodeTemplate::FunctionEntry | NodeTemplate::Return => Color32::from_rgb(84, 57, 116),
         NodeTemplate::Yield => Color32::from_rgb(52, 71, 94),
@@ -1176,14 +1194,14 @@ pub fn template_color(template: NodeTemplate, enabled: bool) -> Color32 {
         | NodeTemplate::Compare
         | NodeTemplate::Subtract
         | NodeTemplate::Divide
-        | NodeTemplate::Not => Color32::from_rgb(42, 97, 112),
+        | NodeTemplate::Not => Color32::from_rgb(37, 88, 95),
         NodeTemplate::HostQuery | NodeTemplate::HostCommand | NodeTemplate::HostTask => {
             Color32::from_rgb(53, 103, 138)
         }
         NodeTemplate::LibraryCall
         | NodeTemplate::CallFunction
         | NodeTemplate::CallTask
-        | NodeTemplate::PublicCall => Color32::from_rgb(98, 61, 124),
+        | NodeTemplate::PublicCall => Color32::from_rgb(88, 61, 106),
         NodeTemplate::GetPublicProperty | NodeTemplate::SetPublicProperty => {
             Color32::from_rgb(74, 100, 65)
         }
@@ -1380,13 +1398,13 @@ mod tests {
     }
 
     #[test]
-    fn selected_node_uses_a_bright_perimeter_stroke_and_external_glow() {
+    fn selected_node_has_distinct_perimeter_and_inset_header() {
         let mut document = BlueprintEditor::new();
         let id = document.add_node(NodeTemplate::Float, Vec2::new(12., 34.));
         let node = document.node(id).unwrap();
         let mut font = eui::FontAtlas::default();
         let normal_perimeter = Color32::from_rgb(58, 64, 74);
-        let selected_perimeter = Color32::from_rgb(124, 211, 255);
+        let selected_perimeter = Color32::from_rgb(81, 202, 237);
         let mut has_normal_perimeter = [false, false];
         let mut has_selected_perimeter = [false, false];
         for (index, selected) in [false, true].into_iter().enumerate() {
@@ -1409,7 +1427,7 @@ mod tests {
             let half = Vec2::new(header.data[0], header.data[1]);
             let fill_min = header.pos - header.uv - half;
             let node_min = Vec2::new(23., 41.) + node.position;
-            let inset = if selected { 1.1 } else { 0.6 };
+            let inset = if selected { 1.0 } else { 0.6 };
             assert!((fill_min - node_min - Vec2::splat(inset)).length() < 0.001);
             assert!((half.x * 2.0 - (node.size.x - 2.0 * inset)).abs() < 0.001);
             has_normal_perimeter[index] = mesh
@@ -1445,8 +1463,8 @@ mod tests {
                     );
                     renderer.into_mesh().vertices
                 };
-                let normal = draw(false);
-                let hovered = draw(true);
+                let normal = draw(0.);
+                let hovered = draw(1.);
                 let (shadow, face) = hovered.split_at(4);
                 assert_eq!(face, normal);
                 assert!(

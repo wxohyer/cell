@@ -255,7 +255,14 @@ fn assert_single_body(f: &Fixture, font: &mut eui::FontAtlas) {
     let (origin, scale) = v.transform(&f.graph);
     let release = v.released_fusion.filter(|e| v.released_fusion_valid(*e));
     let mut actual = Renderer::new(font, None);
-    v.draw_connections(&mut actual, &f.graph, (origin, scale), None, true, release);
+    v.draw_connections(
+        &mut actual,
+        &f.graph,
+        (origin, scale),
+        None,
+        release,
+        WirePaint::Base,
+    );
     if let Some(e) = release {
         let (a, b) = e.wire_ends();
         BlueprintPaint::draw_wire(&mut actual, a, b, e.data_type, 1.);
@@ -592,6 +599,114 @@ fn clear_hover_clears_every_overlay_even_when_node_hover_is_present() {
                 && v.hovered_value.is_none()
                 && v.hovered_pin.is_none()
                 && v.hovered_wire.is_none()
+        );
+    });
+}
+
+#[test]
+fn pin_hover_animates_and_only_highlights_presented_incident_wires() {
+    let mut f = fixture(true);
+    let mut graph = (*f.graph).clone();
+    let other = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(45., 240.));
+    let fanout = graph.add_node(blueprint_editor::NodeTemplate::Add, Vec2::new(430., 245.));
+    graph.connect(other, 0, f.to, 1).unwrap();
+    graph.connect(f.from, 0, fanout, 0).unwrap();
+    let context = f.views.state.borrow().context.unwrap();
+    let graph = Arc::new(graph);
+    f.views
+        .sync_author_snapshot(graph.clone(), context, Some(f.from), "hover-test".into());
+    f.graph = graph.clone();
+    let from = f.from;
+    let to = f.to;
+    let (start, end) = endpoints(&f);
+    let theme = eui::MotionTheme::default();
+    let mut font = eui::FontAtlas::default();
+    edit_view(&mut f, |v| {
+        let (origin, scale) = v.transform(&graph);
+        assert!(v.update_hover(&graph, start, origin, scale));
+        assert!(v.needs_frame());
+        v.update_frame(0.02, theme);
+        let strength = v.pin_hover.strength(graph.node(from).unwrap(), 0);
+        assert!(strength > 0. && strength < 1.);
+        assert!(v.pin_hover.has_connected_wire(&graph, None));
+
+        let mut actual = Renderer::new(&mut font, None);
+        v.draw_connections(
+            &mut actual,
+            &graph,
+            (origin, scale),
+            None,
+            None,
+            WirePaint::PinHover,
+        );
+        let actual = actual.into_mesh();
+        let mut expected = Renderer::new(&mut font, None);
+        BlueprintPaint::draw_pin_wire_highlight(
+            &mut expected,
+            (start, end),
+            graph.connections[0].data_type,
+            None,
+            (origin, scale),
+            strength,
+        );
+        BlueprintPaint::draw_pin_wire_highlight(
+            &mut expected,
+            (
+                start,
+                v.pin_position(graph.node(fanout).unwrap(), 0, origin, scale),
+            ),
+            graph.connections[2].data_type,
+            None,
+            (origin, scale),
+            strength,
+        );
+        let expected = expected.into_mesh();
+        assert!(!actual.vertices.is_empty());
+        assert_eq!(actual.vertices, expected.vertices);
+
+        v.update_frame(0.10, theme);
+        assert_eq!(v.pin_hover.strength(graph.node(from).unwrap(), 0), 1.);
+        assert!(!v.needs_frame());
+        v.clear_hover();
+        v.update_frame(0.02, theme);
+        let fading = v.pin_hover.strength(graph.node(from).unwrap(), 0);
+        assert!(fading > 0. && fading < 1.);
+        v.update_frame(0.10, theme);
+        assert!(!v.pin_hover.has_connected_wire(&graph, None));
+        assert!(!v.needs_frame());
+
+        assert!(v.update_hover(&graph, end, origin, scale));
+        v.update_frame(0., eui::MotionTheme::disabled());
+        assert_eq!(v.pin_hover.strength(graph.node(to).unwrap(), 0), 1.);
+        assert!(v.pin_hover.has_connected_wire(&graph, None));
+        assert!(!v.needs_frame());
+    });
+    assert!(f.views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn unconnected_pin_glow_does_not_require_the_wire_overlay() {
+    let mut f = fixture(false);
+    let (start, _) = endpoints(&f);
+    let from = f.from;
+    let graph = f.graph.clone();
+    let mut font = eui::FontAtlas::default();
+    edit_view(&mut f, |v| {
+        let (origin, scale) = v.transform(&graph);
+        assert!(v.update_hover(&graph, start, origin, scale));
+        v.update_frame(0.03, eui::MotionTheme::default());
+        let strength = v.pin_hover.strength(graph.node(from).unwrap(), 0);
+        assert!(strength > 0. && strength < 1.);
+        assert!(!v.pin_hover.has_connected_wire(&graph, None));
+        let mut renderer = Renderer::new(&mut font, None);
+        v.draw_hovered_pins(&mut renderer, &graph, origin, scale);
+        let shadow_alpha = (185. * strength).round() as u8;
+        assert!(
+            renderer
+                .into_mesh()
+                .vertices
+                .iter()
+                .any(|vertex| { vertex.mode == -3. && vertex.color.a() == shadow_alpha })
         );
     });
 }

@@ -434,6 +434,9 @@ impl UiScene {
             .borrow_mut()
             .prepare(&requests, &mut self.images.borrow_mut());
         self.dirty |= prepared.stamp != self.prepared_icons.stamp;
+        if self.surfaces.needs_icon_repaint(&prepared) {
+            self.mark_surface_composition_dirty(true);
+        }
         self.prepared_icons = prepared;
         self.icon_pending = pending;
     }
@@ -530,12 +533,14 @@ impl UiScene {
         }
         self.last_mesh_reused = false;
         if base_dirty {
-            let icons_changed = self.cached_icon_stamp != self.prepared_icons.stamp;
+            let icon_sources_changed = !self
+                .cached_icon_stamp
+                .same_sources(self.prepared_icons.stamp);
             let portals_changed = portal_owners != self.cached_portal_owners;
-            if icons_changed || portals_changed {
+            if icon_sources_changed || portals_changed {
                 if self.surfaces.has_boundaries() {
                     log::debug!(target: "cell_ui_surface",
-                        "shared paint invalidation icons_changed={icons_changed} portals_changed={portals_changed}");
+                        "shared paint invalidation icon_sources_changed={icon_sources_changed} portals_changed={portals_changed}");
                 }
                 self.surfaces.block_all_reuse();
             }

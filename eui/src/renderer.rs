@@ -14,6 +14,7 @@ use crate::frame::Shadow;
 use crate::font::{
     FontAtlas, FontFamilyList, FontId, FontRequest, FontRole, TextLayout, TextLayoutOptions,
 };
+use crate::icon_resources::IconPaintReads;
 use crate::image::{ImageHandle, ImageInfo, NineSlice, UiTextureAtlas};
 
 mod sampling;
@@ -187,6 +188,7 @@ pub struct Renderer<'a> {
     portal_owners: HashSet<Uuid>,
     forced_portal_root: Option<Uuid>,
     surfaces: Option<(&'a mut crate::surface::UiSurfaces, Rect, f32)>,
+    surface_icon_reads: Option<IconPaintReads>,
     inside_surface: bool,
     transformed_paint_depth: usize,
 }
@@ -243,6 +245,7 @@ impl<'a> Renderer<'a> {
             portal_owners: HashSet::new(),
             forced_portal_root: None,
             surfaces: None,
+            surface_icon_reads: None,
             inside_surface: false,
             transformed_paint_depth: 0,
         }
@@ -273,12 +276,21 @@ impl<'a> Renderer<'a> {
     }
     /// 读取当前预备图标的缓存资格戳。
     pub fn icon_paint_stamp(&self) -> Option<crate::IconPaintStamp> {
+        if let Some(reads) = self.surface_icon_reads.as_ref() {
+            reads.mark_opaque();
+        }
         self.icons.map(|i| i.stamp)
     }
 
     /// 只读查询预备图标；缺失或超预算图标采用几何后备图形。
     pub fn draw_icon(&mut self, icon: &crate::IconRef, rect: Rect, tint: Color32) {
-        if let Some((handle, mode)) = self.icons.and_then(|i| i.lookup(icon, rect))
+        let binding = self
+            .icons
+            .and_then(|icons| match self.surface_icon_reads.as_mut() {
+                Some(reads) => reads.observe(icons, icon, rect),
+                None => icons.lookup(icon, rect),
+            });
+        if let Some((handle, mode)) = binding
             && let Some(info) = self.image_info(handle)
         {
             let color = match mode {
@@ -338,7 +350,7 @@ impl<'a> Renderer<'a> {
         if first_dirty_widget.is_none()
             && self.builder.can_add_prepared_image()
             && let Some((image, rect)) = surfaces.reuse_ready(
-                owner, bounds, *viewport, clip, *dpr, &geometry, font, images,
+                owner, bounds, *viewport, clip, *dpr, &geometry, font, images, self.icons,
             )
         {
             self.draw_surface_quad(owner, image, rect);
@@ -348,7 +360,9 @@ impl<'a> Renderer<'a> {
         // remaining image capacity while collecting this subtree.
         log::debug!(target: "cell_ui_surface", "capture owner={owner:?} dirty_widget={first_dirty_widget:?}");
         let start = self.begin_capture();
+        self.surface_icon_reads = Some(IconPaintReads::new(self.icons));
         self.without_surface_capture(|renderer| widget.render(renderer));
+        let icon_reads = self.surface_icon_reads.take().expect("surface paint reads");
         let direct =
             self.builder
                 .split_since(start.vertex_start, start.index_start, start.glyph_start);
@@ -357,7 +371,7 @@ impl<'a> Renderer<'a> {
         let candidate = if self.font.last_error().is_none() {
             let mesh = sampling::finalize_mesh(direct.clone(), font, Some(images));
             surfaces.capture(
-                owner, bounds, *viewport, clip, *dpr, geometry, mesh, font, images,
+                owner, bounds, *viewport, clip, *dpr, geometry, mesh, font, images, icon_reads,
             )
         } else {
             None
@@ -486,7 +500,9 @@ impl<'a> Renderer<'a> {
         capture.icons = self.icons;
         capture.portal_owners.clone_from(&self.portal_owners);
         capture.forced_portal_root = self.forced_portal_root;
+        capture.surface_icon_reads = self.surface_icon_reads.take();
         paint(&mut capture);
+        self.surface_icon_reads = capture.surface_icon_reads.take();
         capture.into_mesh()
     }
 
@@ -596,6 +612,9 @@ impl<'a> Renderer<'a> {
             font,
             self.images.map(UiTextureAtlas::texture_version),
         )?;
+        if let Some(reads) = self.surface_icon_reads.as_ref() {
+            reads.mark_opaque();
+        }
         sampling::into_build_coordinates(&mut mesh, font);
         self.builder.append_mesh(&mesh);
         Ok(())
@@ -662,6 +681,9 @@ impl<'a> Renderer<'a> {
             glyph.clip_max = clip.max;
         }
         rebase_mesh(&mut translated, font, images)?;
+        if let Some(reads) = self.surface_icon_reads.as_ref() {
+            reads.mark_opaque();
+        }
         sampling::into_build_coordinates(&mut translated, font);
         self.builder.append_mesh(&translated);
         Ok(())

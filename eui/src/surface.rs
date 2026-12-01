@@ -10,6 +10,7 @@ use cell_graphics::{
 };
 use math::{Rect, Vec2};
 
+use crate::icon_resources::{IconPaintReads, PreparedIconFrame};
 use crate::{SharedUiMesh, TextureVersion, WidgetId, renderer};
 
 /// Rendering policy for a mounted container. A new scene draws directly unless
@@ -66,6 +67,7 @@ struct Surface {
     viewport: Option<Rect>,
     dpr: f32,
     geometry: Vec<(WidgetId, Rect)>,
+    icon_reads: IconPaintReads,
 }
 
 pub(crate) struct UiSurfaces {
@@ -110,6 +112,7 @@ impl UiSurfaces {
                     viewport: None,
                     dpr: 0.0,
                     geometry: Vec::new(),
+                    icon_reads: IconPaintReads::default(),
                 });
                 true
             }
@@ -229,6 +232,14 @@ impl UiSurfaces {
             .any(|plan| renderer::validate_mesh(&plan.mesh, font, Some(images)).is_err())
     }
 
+    pub(crate) fn needs_icon_repaint(&self, icons: &PreparedIconFrame) -> bool {
+        self.visible.iter().any(|plan| {
+            self.registered
+                .get(&plan.owner)
+                .is_some_and(|surface| !surface.icon_reads.matches(Some(icons)))
+        })
+    }
+
     pub(crate) fn fallback(&mut self, owner: WidgetId, reason: UiSurfaceFallbackReason) {
         self.fallbacks.push(UiSurfaceFallback { owner, reason });
     }
@@ -266,6 +277,7 @@ impl UiSurfaces {
         geometry: &[(WidgetId, Rect)],
         font: TextureVersion,
         images: TextureVersion,
+        icons: Option<&PreparedIconFrame>,
     ) -> Option<(ExternalImageId, Rect)> {
         let previous = self.previous.get(&owner)?;
         let surface = self.registered.get(&owner)?;
@@ -285,6 +297,8 @@ impl UiSurfaces {
             Some("child placement")
         } else if renderer::validate_mesh(&previous.mesh, font, Some(images)).is_err() {
             Some("atlas coordinates")
+        } else if !surface.icon_reads.matches(icons) {
+            Some("icon binding")
         } else {
             None
         };
@@ -310,6 +324,7 @@ impl UiSurfaces {
         mut mesh: UiMesh,
         font: TextureVersion,
         images: TextureVersion,
+        icon_reads: IconPaintReads,
     ) -> Option<(ExternalImageId, Rect, bool)> {
         use UiSurfaceFallbackReason::*;
         if mesh.is_empty() {
@@ -350,6 +365,7 @@ impl UiSurfaces {
         surface.clip = clip;
         surface.dpr = dpr;
         surface.geometry = geometry;
+        surface.icon_reads = icon_reads;
         let previous = self.previous.remove(&owner);
         let previous_mesh = previous
             .filter(|plan| {

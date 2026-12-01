@@ -3,7 +3,7 @@ use crate::{ImageHandle, LayoutParticipation, OverlayKind, UiTextureAtlas, Widge
 use cell_icons::{ColorMode, IconRef, IconRegistry, RasterKey};
 use math::{Rect, Vec2};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},
     rc::{Rc, Weak},
 };
@@ -163,6 +163,12 @@ pub struct IconPaintStamp {
     bindings: u64,
     dpr: u32,
 }
+
+impl IconPaintStamp {
+    pub(crate) fn same_sources(self, other: Self) -> bool {
+        self.context == other.context && self.source == other.source && self.dpr == other.dpr
+    }
+}
 /// 已准备图标在特定图集中的句柄与颜色模式，不拥有源图标或像素副本。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Binding {
@@ -181,6 +187,52 @@ impl PreparedIconFrame {
         self.entries
             .get(&IconRequest::new(icon, rect, self.dpr))
             .map(|b| (b.handle, b.mode))
+    }
+}
+
+/// The lookups used by one paint, including fallback reads with no binding.
+/// A cached mesh or direct stamp reader is opaque to the renderer.
+#[derive(Default)]
+pub(crate) struct IconPaintReads {
+    bindings: HashMap<IconRequest, Option<Binding>>,
+    stamp: Option<IconPaintStamp>,
+    opaque: Cell<bool>,
+}
+
+impl IconPaintReads {
+    pub(crate) fn new(frame: Option<&PreparedIconFrame>) -> Self {
+        Self {
+            stamp: frame.map(|icons| icons.stamp),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn observe(
+        &mut self,
+        frame: &PreparedIconFrame,
+        icon: &IconRef,
+        rect: Rect,
+    ) -> Option<(ImageHandle, ColorMode)> {
+        let request = IconRequest::new(icon, rect, frame.dpr);
+        let binding = frame.entries.get(&request).copied();
+        if self.bindings.len() < 4096 {
+            self.bindings.insert(request, binding);
+        } else {
+            self.mark_opaque();
+        }
+        binding.map(|value| (value.handle, value.mode))
+    }
+
+    pub(crate) fn mark_opaque(&self) {
+        self.opaque.set(true);
+    }
+
+    pub(crate) fn matches(&self, frame: Option<&PreparedIconFrame>) -> bool {
+        let stamp = frame.map(|icons| icons.stamp);
+        (!self.opaque.get() || self.stamp == stamp)
+            && self.bindings.iter().all(|(request, binding)| {
+                frame.and_then(|icons| icons.entries.get(request)).copied() == *binding
+            })
     }
 }
 

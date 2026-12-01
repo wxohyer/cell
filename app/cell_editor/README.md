@@ -800,6 +800,10 @@ Web 浏览器中的双指捏合由画布宿主识别为 `TouchpadPinch`，不会
 PrintString 沿用屏幕消息、日志、颜色、持续时间和 key 更新语义。图修改、目标关闭或切换会取消旧
 执行并清理消息，运行状态不会写回作者文档。所有上层组合都在 Cell Editor 内，模型与语义复用 `blueprint_editor`/`blueprint`，修改与恢复复用 ProjectSession。
 
+## 左右面板离屏缓存
+
+桌面工作台的层级树和 Inspector 容器声明了 `render-surface="cached"`。启动时设置 `CELL_UI_SURFACE_CACHE=1` 以启用这两个区域，设置为 `0` 可在同一构建上对照直绘。此开关不修改课件内容。诊断与真实窗口的拖动配方见[二次函数课件基线](../../docs/development/ui-surface-splitter-baseline.md)。
+
 ## UI 作者与视口工具
 
 原生实际制作记录及待开发的编辑能力／AI交互缺口见[Login 制作与 AI 操作报告](../../docs/development/login-authoring-gaps-2026-09-28.md)。

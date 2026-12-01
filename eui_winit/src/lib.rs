@@ -18,6 +18,7 @@ pub mod native_dialog;
 mod platform;
 #[cfg(not(target_arch = "wasm32"))]
 mod startup_visibility;
+mod surface_settling;
 mod ui_font_preparation;
 mod ui_preparation_retry;
 
@@ -2605,6 +2606,8 @@ struct HostState<'a, U: EuiApplication> {
     window: Arc<Window>,
     bootstrap: RenderBootstrap<'a>,
     renderer: UiMeshRenderer,
+    surface_cache: render::ui::surface_cache::UiSurfaceCache,
+    surface_settling: surface_settling::SurfaceSettling,
     app: U,
     physical_size: PhysicalSize<u32>,
     logical_size: Vec2,
@@ -2760,6 +2763,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         if let Some(error) = initial_font_error {
             return Err((error.into(), app));
         }
+        app.runtime_mut().scene_mut().invalidate_surface_residency();
         app.runtime_mut().set_scale_factor(scale);
         if let Err(error) = renderer
             .try_update_font_atlas(&bootstrap.context, &app.runtime().font_atlas())
@@ -2797,6 +2801,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             window,
             bootstrap,
             renderer,
+            surface_cache: Default::default(),
+            surface_settling: Default::default(),
             app,
             physical_size,
             logical_size,
@@ -3068,6 +3074,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
 
         let ui_started = log::log_enabled!(target: "cell_host_trace", log::Level::Debug)
             .then(frame_time_seconds);
+        if self.app.ui_debug_mode() != UiDebugMode::Normal {
+            self.app
+                .runtime_mut()
+                .scene_mut()
+                .invalidate_surface_residency();
+        }
         let frame = self.app.update(input.ui(), self.logical_size);
         if let Some(error) = self.take_font_error(Some(input)) {
             self.reject_font_candidate(error);
@@ -3564,6 +3576,15 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn render(&mut self) -> Result<HostFrameStats, HostRenderError> {
+        let result = self.encode_and_present();
+        if result.is_err() {
+            // No-op if a Web frame submitted its offscreen work before reporting surface loss.
+            self.surface_cache.finish_frame(&mut self.renderer, false);
+        }
+        result
+    }
+
+    fn encode_and_present(&mut self) -> Result<HostFrameStats, HostRenderError> {
         let timing = cfg!(not(target_arch = "wasm32"))
             && log::log_enabled!(target: "cell_host_gpu_timing", log::Level::Debug);
         let timestamp = || if timing { frame_time_seconds() } else { 0.0 };
@@ -3692,6 +3713,63 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             physical_size: (self.physical_size.width, self.physical_size.height),
             scale_factor: self.window.scale_factor() as f32,
         });
+        // The current main mesh uses direct paint until an earlier submission has
+        // produced the matching pixels. Failure here can therefore keep drawing it.
+        let scene = self.app.runtime().scene();
+        if log::log_enabled!(target: "cell_ui_surface", log::Level::Debug) {
+            for fallback in scene.surface_fallbacks() {
+                log::debug!(target: "cell_ui_surface", "direct owner={:?} reason={:?}", fallback.owner, fallback.reason);
+            }
+        }
+        let plans = scene.surface_plans();
+        self.surface_cache
+            .retain_surfaces(&mut self.renderer, |id| {
+                plans.iter().any(|plan| plan.image == id)
+            });
+        self.surface_settling
+            .retain(|owner| plans.iter().any(|plan| plan.owner == owner));
+        if plans.iter().any(|plan| !plan.sampled) {
+            // A cold optional surface cannot consume pin slots needed by the window itself.
+            self.renderer
+                .pin_frame(&mut pins)
+                .map_err(HostRenderError::Resources)?;
+        }
+        let mut surface_receipts = Vec::new();
+        for plan in plans {
+            log::debug!(target: "cell_ui_surface", "plan owner={:?} sampled={} generation={}", plan.owner, plan.sampled, plan.generation);
+            if self.surface_settling.changing(plan.owner, plan.generation) && !plan.sampled {
+                self.animations_active = true;
+                continue;
+            }
+            use render::ui::surface_cache::{UiSurfaceOutcome, UiSurfaceRequest};
+            match self.surface_cache.prepare_surface(
+                context,
+                &mut self.renderer,
+                &mut encoder,
+                &mut pins,
+                &mut resource_budget,
+                UiSurfaceRequest {
+                    id: plan.image,
+                    generation: plan.generation,
+                    mesh: &plan.mesh,
+                    logical_size: plan.logical_size,
+                    physical_size: plan.physical_size,
+                },
+            ) {
+                Ok(outcome) if outcome == UiSurfaceOutcome::Encoded || !plan.sampled => {
+                    surface_receipts.push((
+                        plan.owner,
+                        plan.image,
+                        plan.generation,
+                        plan.physical_size,
+                        outcome,
+                    ));
+                }
+                Ok(_) => {}
+                Err(error) => log::debug!(target: "cell_ui_surface",
+                    "direct owner={:?} generation={} reason={error:?}", plan.owner, plan.generation),
+            }
+        }
         if let render::core::frame_resources::RendererPreparationOutcome::Deferred(error) =
             resource_budget.renderer_preparation_outcome()
         {
@@ -3836,6 +3914,19 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.defer_gpu_submission(error);
             return Err(HostRenderError::Resources(error));
         }
+        self.surface_cache.finish_frame(&mut self.renderer, true);
+        for (owner, image, generation, size, outcome) in surface_receipts {
+            let changed = self
+                .app
+                .runtime_mut()
+                .scene_mut()
+                .set_surface_ready(image, generation, true);
+            self.animations_active |= changed;
+            if outcome == render::ui::surface_cache::UiSurfaceOutcome::Encoded {
+                log::debug!(target: "cell_ui_surface",
+                    "submitted owner={owner:?} generation={generation} pixels={}x{}", size[0], size[1]);
+            }
+        }
         let after_submit = timestamp();
         // Include the coherent UI submission itself in the retirement boundary.
         // Registering before submit can wake while that old UI frame is still
@@ -3903,6 +3994,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             ui: self.renderer.current_frame_stats(false),
             resources: resource_budget.stats(),
         };
+        if log::log_enabled!(target: "cell_ui_surface", log::Level::Debug) {
+            log::debug!(target: "cell_ui_surface",
+                "present mono_ms={:.3} interval_ms={:.3} cpu_ms={:.3} mesh_upload={} atlas_upload={}",
+                frame_time_seconds() * 1000.0, stats.frame_interval_ms, stats.cpu_frame_ms,
+                stats.ui.mesh_upload_bytes, stats.ui.atlas_upload_bytes);
+        }
         self.app.observe_host_frame(stats);
         Ok(stats)
     }

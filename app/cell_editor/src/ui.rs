@@ -621,6 +621,14 @@ impl CellEditor {
         );
         let ids = CellEditorIds::from_output(declarative.output())
             .expect("Cell Editor layout is missing required ids");
+        // The same desktop binary can compare the two marked regions with direct painting.
+        let surface_cache_enabled = cfg!(not(target_arch = "wasm32"))
+            && std::env::var("CELL_UI_SURFACE_CACHE").is_ok_and(|value| value == "1");
+        declarative
+            .runtime_mut()
+            .scene_mut()
+            .set_surface_cache_enabled(surface_cache_enabled);
+        log::debug!(target: "cell_ui_surface", "enabled={surface_cache_enabled} hierarchy={:?} inspector={:?}", ids.primary_side_bar, ids.secondary_side_bar);
         let project_controller = ProjectController::new();
         declarative.view_model_mut().insert(
             "editor.active-status".into(),

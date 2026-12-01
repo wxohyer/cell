@@ -278,6 +278,11 @@ cargo run -p widgets
 
 窗口交互、滚动、IME 和高 DPI 仍需启动应用实际检查。
 
+## 声明式容器的离屏绘制
+
+Host 在应用其他图像生产者之后，处理当前 EUI 场景的单层表面计划。首次或失效时窗口可直接绘制。只有对应纹理已经成功提交，下一次普通合成才使用该纹理。连续变化的已挂载表面等待内容代次稳定一帧再烘焙；失焦、键盘、IME 和命中继续使用同一控件树。
+可选诊断 `RUST_LOG=cell_ui_surface=debug` 分别输出 CPU 捕获、纹理采样、成功提交的离屏 pass，以及窗口提交时间。计时对照应关闭详细日志。[EUI 表面 API](../eui/README.md) · [GPU 纹理合同](../render/README.md)
+
 ## GPU 图像生产回调
 
 应用可实现 `EuiApplication::encode_gpu_frame(&mut UiGpuFrame)`，在实际取得 surface

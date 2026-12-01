@@ -94,7 +94,7 @@
         </ActivityBar>
       </ActivityBarSlot>
       <PrimarySideBar>
-        <SideBarHost id="primary-side-bar" selected-key="scene-hierarchy-view">
+        <SideBarHost id="primary-side-bar" render-surface="cached" selected-key="scene-hierarchy-view">
           <SideBarPage key="scene-hierarchy-view" title="Scene Hierarchy" icon-ref="cell/editor/scene-hierarchy">
             <!-- scene-hierarchy-template -->
           </SideBarPage>
@@ -125,7 +125,7 @@
         <WorkbenchViewGrid id="editor-document-grid"><ViewGroup key="main"/></WorkbenchViewGrid>
       </EditorArea>
       <SecondarySideBar>
-        <SideBarHost id="secondary-side-bar" selected-key="properties">
+        <SideBarHost id="secondary-side-bar" render-surface="cached" selected-key="properties">
           <SideBarPage key="blueprint-functions" title="函数" movable="true" icon-ref="cell/editor/function"><OverlayPanel id="blueprint-functions-panel"/></SideBarPage>
           <SideBarPage key="blueprint-variables" title="变量" movable="true" icon-ref="cell/editor/instance-variable"><OverlayPanel id="blueprint-variables-panel"/></SideBarPage>
           <SideBarPage key="properties" title="属性" icon-ref="cell/editor/properties">

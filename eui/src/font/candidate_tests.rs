@@ -112,6 +112,48 @@ fn candidate_ligatures_and_combining_marks_keep_all_grapheme_stops() {
 }
 
 #[test]
+fn fitting_paragraph_uses_one_shaping_pass_and_preserves_ligatures() {
+    let faces = ligature_fixture_faces();
+    let natural = measured("ffi", &faces, LayoutOptions::default());
+    assert_eq!(natural.shape_calls, 1);
+
+    let exact = measured(
+        "ffi\r\nffi",
+        &faces,
+        LayoutOptions {
+            max_width: Some(natural.width),
+            max_runs: 2,
+            ..Default::default()
+        },
+    );
+    assert_eq!(exact.shape_calls, 2);
+    assert_eq!(exact.geometry.lines.len(), 2);
+    assert_eq!(exact.glyphs.len(), 2);
+    for (line, glyph) in exact.geometry.lines.iter().zip(&exact.glyphs) {
+        assert_eq!(glyph.glyph, natural.glyphs[0].glyph);
+        assert_eq!(line.advance_width, natural.width);
+        assert_eq!(line.boundaries.len(), 4);
+    }
+
+    let wrapped = measured(
+        "ffi",
+        &faces,
+        LayoutOptions {
+            max_width: Some(natural.width - 1.0),
+            ..Default::default()
+        },
+    );
+    assert!(wrapped.geometry.lines.len() > 1);
+    assert!(wrapped.shape_calls > 1);
+    assert!(
+        wrapped
+            .glyphs
+            .iter()
+            .all(|g| g.glyph != natural.glyphs[0].glyph)
+    );
+}
+
+#[test]
 fn candidate_hard_lines_controls_and_dpr_are_logical() {
     let faces = faces(false);
     let empty = measured("", &faces, LayoutOptions::default());
@@ -359,10 +401,10 @@ fn candidate_repeated_glyph_bounds_are_sparse_and_source_access_is_batched() {
         faces.iter().map(|f| f.stats().outline_draws).sum::<u64>(),
         1
     );
-    // 一次 cmap 批查询、段落整形、最终行整形和唯一边界批查询。
+    // 一次 cmap 批查询、一次整段整形和一次唯一边界批查询。
     assert_eq!(
         faces.iter().map(|f| f.stats().source_accesses).sum::<u64>(),
-        4
+        3
     );
 }
 

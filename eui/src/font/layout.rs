@@ -417,6 +417,7 @@ fn paragraph(
                 descent: metrics.descent.floor(),
                 new_line_size: (metrics.ascent + metrics.descent + metrics.leading).ceil(),
             },
+            false,
             faces,
             instances,
             options,
@@ -426,8 +427,7 @@ fn paragraph(
             ink_cache,
         );
     }
-    // 段落整形给出固定宽度估计；最终每行按真实上下文重新整形，
-    // 不安全断点和连字内部断点不复用过期字形。
+    // 整段已具有完整上下文；仅在断行改变上下文时重新整形。
     let initial = shape_units(
         text,
         &units,
@@ -437,6 +437,15 @@ fn paragraph(
         options,
         &mut result.shape_calls,
     )?;
+    let fits = options.max_width.is_none_or(|width| {
+        let available = width * options.scale;
+        initial.width <= available && initial.boundaries.iter().all(|stop| stop.x <= available)
+    });
+    if fits && options.max_reshapes_per_line > 0 {
+        return publish_line(
+            initial, hard_break, faces, instances, options, limits, result, lines, ink_cache,
+        );
+    }
     let initial_stops = initial.boundaries;
     drop(initial.runs);
     let mut start = 0;
@@ -461,7 +470,7 @@ fn paragraph(
             }
         }
         let mut attempts = 0;
-        let mut line = loop {
+        let line = loop {
             if attempts >= options.max_reshapes_per_line {
                 return Err(BackendError::Budget("line reshaping attempts"));
             }
@@ -484,16 +493,16 @@ fn paragraph(
             }
             end -= 1;
         };
-        if hard_break && end == units.len() {
-            let metrics = first_line_metrics(faces, instances, limits)?;
-            line.ascent = line.ascent.max(metrics.ascent.ceil());
-            line.descent = line.descent.max(metrics.descent.floor());
-            line.new_line_size = line
-                .new_line_size
-                .max((metrics.ascent + metrics.descent + metrics.leading).ceil());
-        }
         publish_line(
-            line, faces, instances, options, limits, result, lines, ink_cache,
+            line,
+            hard_break && end == units.len(),
+            faces,
+            instances,
+            options,
+            limits,
+            result,
+            lines,
+            ink_cache,
         )?;
         start = end;
     }
@@ -648,7 +657,8 @@ fn first_line_metrics(
     Err(last_error)
 }
 fn publish_line(
-    line: LineShape,
+    mut line: LineShape,
+    hard_break: bool,
     faces: &[BackendFace],
     instances: &[InstanceKey],
     options: LayoutOptions,
@@ -659,6 +669,14 @@ fn publish_line(
 ) -> Result<()> {
     if lines.len() >= options.max_lines {
         return Err(BackendError::Budget("layout lines"));
+    }
+    if hard_break {
+        let metrics = first_line_metrics(faces, instances, limits)?;
+        line.ascent = line.ascent.max(metrics.ascent.ceil());
+        line.descent = line.descent.max(metrics.descent.floor());
+        line.new_line_size = line
+            .new_line_size
+            .max((metrics.ascent + metrics.descent + metrics.leading).ceil());
     }
     let top = result.next_line_top;
     let ascent = line.ascent / options.scale;

@@ -395,6 +395,12 @@ fn accessibility_changed(hint: Option<bool>, mesh_changed: bool) -> bool {
 /// that need semantic shortcuts or gestures declare an [`InputConfig`] and
 /// consume the resulting [`InputFrame`] in [`Self::process_input`].
 pub trait EuiApplication: 'static {
+    /// Whether to attach the native accessibility adapter to this application's windows.
+    /// Evaluated at window startup. Enabled by default.
+    fn native_accessibility_enabled() -> bool {
+        true
+    }
+
     fn init() -> Self
     where
         Self: Sized;
@@ -2775,7 +2781,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         input.set_pointer_scale_factor(scale);
         app.runtime_mut().scene_mut().reset_clipboard_session();
         let clipboard = clipboard::HostClipboard::new(&window);
-        let accessibility = accessibility::HostAccessibility::new(&window);
+        let accessibility =
+            accessibility::HostAccessibility::new(&window, U::native_accessibility_enabled());
         let uploads = match UploadScheduler::shared(bootstrap.context.device_resources()) {
             Ok(uploads) => uploads,
             Err(error) => return Err((error.into(), app)),

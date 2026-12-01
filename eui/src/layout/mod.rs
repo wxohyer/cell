@@ -13,6 +13,7 @@ pub mod linear_slot;
 pub(crate) mod metrics;
 pub mod panel;
 pub mod positioned;
+mod requests;
 pub mod size_box;
 pub mod slot;
 pub mod splitter;
@@ -29,6 +30,8 @@ pub use hbox::HBox;
 pub use linear_slot::{LinearDistribution, LinearSlot};
 pub use panel::{Panel, PanelStyle};
 pub use positioned::{AnchorPanel, OverlayPanel};
+pub use requests::layout_request_affects_region;
+pub(crate) use requests::with_layout_request_paths;
 pub use size_box::SizeBox;
 pub use slot::{
     Align, AnchorAxis, AnchorSlot, Insets, ItemLayout, LayoutError, LayoutLength, LayoutSize,

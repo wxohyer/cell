@@ -243,6 +243,23 @@ pub(super) fn overlay_owner_hit_path(
 impl UiScene {
     /// 全部根入口保持相同兼容边界。
     pub(super) fn arrange_root(&mut self, size: Vec2) {
+        self.arrange_root_with_requests(size, Vec::new());
+    }
+
+    pub(super) fn arrange_root_for(&mut self, size: Vec2, owners: &HashSet<WidgetId>) {
+        let paths = owners
+            .iter()
+            .map(|owner| {
+                self.widget_index
+                    .all_path(*owner)
+                    .unwrap_or_default()
+                    .to_vec()
+            })
+            .collect();
+        self.arrange_root_with_requests(size, paths);
+    }
+
+    fn arrange_root_with_requests(&mut self, size: Vec2, paths: Vec<Vec<WidgetId>>) {
         // arrange 可能消费容器 Layout 失效。即使所有 Widget 随后变干净，
         // 旧基础网格仍描述旧几何/可见性，因此实际布局必须退役该缓存。
         self.cached_base_checkpoint = None;
@@ -258,11 +275,13 @@ impl UiScene {
             self.surfaces.block_reuse(before_layout);
         }
         let rect = Rect::from_min_max(Vec2::ZERO, size);
-        crate::layout::linear::with_linear_layout_plans(|| match self.root.layout_support() {
-            crate::layout::LayoutSupport::Slot if self.root_slot_layout => {
-                self.root.arrange_in_slot(rect)
-            }
-            _ => self.root.arrange(rect),
+        crate::layout::with_layout_request_paths(paths, || {
+            crate::layout::linear::with_linear_layout_plans(|| match self.root.layout_support() {
+                crate::layout::LayoutSupport::Slot if self.root_slot_layout => {
+                    self.root.arrange_in_slot(rect)
+                }
+                _ => self.root.arrange(rect),
+            });
         });
     }
 

@@ -595,6 +595,7 @@ fn merge_event_output(frame: &mut UiFrame, output: EventOutput, owner: WidgetId,
             frame.event_paint_owners.insert(owner);
         }
         WidgetInvalidation::Layout => {
+            frame.layout_request_owners.insert(owner);
             if let Some(surface) = output.captured_move_layout_surface
                 && owner == event.target
                 && matches!(&event.kind, UiEventKind::Pointer(pointer)
@@ -658,7 +659,10 @@ pub(super) fn merge_widget_update(frame: &mut UiFrame, output: WidgetUpdate, wid
         });
     }
     frame.clipboard_intents.extend(output.clipboard_intents);
-    frame.post_interaction_layout |= output.layout_requested;
+    if output.layout_requested {
+        frame.post_interaction_layout = true;
+        frame.layout_request_owners.insert(widget_id);
+    }
     if let Some(icon) = output.cursor_icon {
         frame.cursor_icon = Some(icon);
     }

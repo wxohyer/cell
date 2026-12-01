@@ -180,6 +180,7 @@ pub struct UiFrame {
     focused_widget: Option<WidgetId>,
     focus_visible: bool,
     post_interaction_layout: bool,
+    layout_request_owners: HashSet<WidgetId>,
     captured_move_layout_surface: Option<(WidgetId, Rect)>,
     event_focus_request: Option<WidgetId>,
     pointer_capture_request: Option<PointerCaptureRequest>,
@@ -1670,8 +1671,9 @@ impl UiScene {
             if frame.post_interaction_layout {
                 let font = self.font.clone();
                 super::widget::with_font_measurement_context(&font, || {
-                    self.arrange_root(size);
+                    self.arrange_root_for(size, &frame.layout_request_owners);
                 });
+                frame.layout_request_owners.clear();
                 let viewport = Rect::from_min_max(Vec2::ZERO, size);
                 prepare_overlays(self.root.as_mut(), viewport, viewport);
                 transaction_layout_passes += 1;
@@ -1763,7 +1765,7 @@ impl UiScene {
         if frame.post_interaction_layout {
             let font = self.font.clone();
             super::widget::with_font_measurement_context(&font, || {
-                self.arrange_root(size);
+                self.arrange_root_for(size, &frame.layout_request_owners);
             });
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);

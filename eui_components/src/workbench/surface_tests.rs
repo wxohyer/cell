@@ -9,6 +9,7 @@ struct SideBarProbe {
     id: WidgetId,
     bounds: Rect,
     layout_requested: bool,
+    request_layout_on_press: bool,
     paint_requested: bool,
     counts: Rc<(Cell<u32>, Cell<u32>)>,
 }
@@ -19,6 +20,7 @@ impl SideBarProbe {
             id: Uuid::new_v4(),
             bounds: zero_rect(),
             layout_requested: false,
+            request_layout_on_press: false,
             paint_requested: false,
             counts: Rc::default(),
         }
@@ -68,6 +70,15 @@ impl Widget for SideBarProbe {
         self.paint_requested = false;
     }
 
+    fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
+        if self.request_layout_on_press
+            && ctx.phase() == UiEventPhase::Target
+            && matches!(&event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Down)
+        {
+            ctx.request_layout();
+        }
+    }
+
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
@@ -75,6 +86,39 @@ impl Widget for SideBarProbe {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+}
+
+#[test]
+fn explicit_layout_request_reaches_the_same_sidebar_slot_without_contagion() {
+    let primary = SideBarProbe::new();
+    let primary_counts = primary.counts.clone();
+    let mut secondary = SideBarProbe::new();
+    secondary.request_layout_on_press = true;
+    let secondary_id = secondary.id();
+    let secondary_counts = secondary.counts.clone();
+    let mut runtime = UiRuntime::new(UiScene::new(Workbench::new(
+        Box::new(primary),
+        Box::new(Label::new("Editor")),
+        Box::new(secondary),
+        Box::new(Label::new("Panel")),
+    )));
+    let size = Vec2::new(1400., 900.);
+    let mut input = UiInputCollector::default();
+    let frame = |runtime: &mut UiRuntime, input: &mut UiInputCollector| {
+        runtime.update_with_input(size, &input.next_frame_with_delta(None, 0.))
+    };
+    frame(&mut runtime, &mut input);
+    let bounds = runtime
+        .scene()
+        .with_widget(secondary_id, Widget::bounds)
+        .unwrap();
+    let before = (primary_counts.0.get(), secondary_counts.0.get());
+    input.pointer_moved(bounds.min + bounds.size() * 0.5);
+    input.primary_pressed();
+    let after = frame(&mut runtime, &mut input);
+    assert_eq!(after.timings.layout_passes, 1);
+    assert_eq!(primary_counts.0.get(), before.0);
+    assert_eq!(secondary_counts.0.get(), before.1 + 1);
 }
 
 #[test]

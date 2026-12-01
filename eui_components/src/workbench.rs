@@ -1405,6 +1405,17 @@ impl Widget for Workbench {
         // An unchanged sidebar slot keeps its own settled child geometry.
         let previous = (font.is_some() && self.arranged_font == font).then_some(self.geometry);
         let splitter_previous = previous.filter(|_| self.dragging_splitter.is_some());
+        let sidebar_previous = |owner| {
+            previous.filter(|_| {
+                !eui::layout::layout_request_affects_region(
+                    self.id,
+                    owner,
+                    self.dragging_splitter.is_some(),
+                )
+            })
+        };
+        let primary_previous = sidebar_previous(self.primary_side_bar.id());
+        let secondary_previous = sidebar_previous(self.secondary_side_bar.id());
         self.normalize_layout_state();
         let panel_fills_workbench = self.layout_state.panel_maximized
             && self.layout_state.panel_visible
@@ -1459,7 +1470,7 @@ impl Widget for Workbench {
         arrange_region(
             self.primary_side_bar.as_mut(),
             self.geometry.primary_side_bar,
-            previous.map(|g| g.primary_side_bar),
+            primary_previous.map(|g| g.primary_side_bar),
         );
         arrange_region(
             self.editor.as_mut(),
@@ -1469,7 +1480,7 @@ impl Widget for Workbench {
         arrange_region(
             self.secondary_side_bar.as_mut(),
             self.geometry.secondary_side_bar,
-            previous.map(|g| g.secondary_side_bar),
+            secondary_previous.map(|g| g.secondary_side_bar),
         );
         arrange_region(
             self.panel.as_mut(),

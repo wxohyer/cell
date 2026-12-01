@@ -4275,7 +4275,10 @@ fn verified_geometry_patches(
                     } = change
                         && matches!(
                             property.as_str(),
-                            "blueprint.position_x" | "blueprint.position_y"
+                            "blueprint.position_x"
+                                | "blueprint.position_y"
+                                | "blueprint.width"
+                                | "blueprint.height"
                         )
                     {
                         let Some((owner, target_graph, node)) =
@@ -4291,22 +4294,18 @@ fn verified_geometry_patches(
                         else {
                             return None;
                         };
-                        let axis = if property.as_str() == "blueprint.position_x" {
-                            0_u8
-                        } else {
-                            1_u8
+                        let (old_value, new_value) = match property.as_str() {
+                            "blueprint.position_x" => (old.position.x, new.position[0]),
+                            "blueprint.position_y" => (old.position.y, new.position[1]),
+                            "blueprint.width" => (old.size.x, new.size[0]),
+                            "blueprint.height" => (old.size.y, new.size[1]),
+                            _ => unreachable!("geometry property"),
                         };
-                        let old_value = if axis == 0 {
-                            old.position.x
-                        } else {
-                            old.position.y
-                        };
-                        let new_value = new.position[axis as usize];
                         if !before.is_finite()
                             || !after.is_finite()
                             || f64::from(old_value).to_bits() != before.to_bits()
                             || f64::from(new_value).to_bits() != after.to_bits()
-                            || !axes.insert((node, axis))
+                            || !axes.insert((node, property.clone()))
                         {
                             return None;
                         }
@@ -4534,6 +4533,8 @@ fn blueprint_local_projection_diff_scope(
                                     property.as_str(),
                                     "blueprint.position_x"
                                         | "blueprint.position_y"
+                                        | "blueprint.width"
+                                        | "blueprint.height"
                                         | "behavior.node_presentation"
                                         | "behavior.node_title"
                                         | "behavior.node_enabled"

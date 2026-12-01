@@ -83,7 +83,7 @@ fn advanced_collapse_keeps_text_and_ime_drafts_until_explicit_cancel() {
         &views,
         &mut ui,
     );
-    let x = control(&mut rows, "position.x", "blueprint-row-text");
+    let x = control(&mut rows, "print.key", "blueprint-row-text");
     ui.runtime_mut().scene_mut().request_focus(x);
     ui.runtime_mut()
         .scene_mut()
@@ -111,7 +111,7 @@ fn advanced_collapse_keeps_text_and_ime_drafts_until_explicit_cancel() {
         &mut ui,
     );
     assert!(rows.show_advanced);
-    assert_eq!(rows.current.len(), 10);
+    assert_eq!(rows.current.len(), 12);
     assert!(views.take_edit_actions().is_empty());
     assert_eq!(graph.node(node).unwrap().position.x, 10.);
     assert!(rows.cancel_focused_draft(&mut ui, &views));
@@ -131,7 +131,7 @@ fn common_print_properties_stay_within_seven_and_advanced_toggle_is_view_only() 
     assert_eq!(rows.current.len(), 7);
     assert!(rows.current.iter().all(|key| !matches!(
         key.field.as_str(),
-        "position.x" | "position.y" | "print.key"
+        "position.x" | "position.y" | "size.width" | "size.height" | "print.key"
     )));
     let toggle = rows.advanced_toggle;
     assert!(rows.handle_action(
@@ -139,9 +139,9 @@ fn common_print_properties_stay_within_seven_and_advanced_toggle_is_view_only() 
         &views,
         &mut ui
     ));
-    assert_eq!(rows.current.len(), 10);
+    assert_eq!(rows.current.len(), 12);
     assert!(views.take_edit_actions().is_empty());
-    assert_eq!(views.inspector_snapshot().unwrap().fields.len(), 10);
+    assert_eq!(views.inspector_snapshot().unwrap().fields.len(), 12);
     assert!(rows.handle_action(
         &UiAction::new(toggle, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(false)),
         &views,
@@ -869,7 +869,7 @@ fn horizontal_move_reads_only_visible_x_and_keeps_every_control_mounted() {
                 .scene_mut()
                 .update(Vec2::new(400., 600.), Default::default());
         }
-        let y_id = expanded.then(|| control(&mut inspector, "position.y", "blueprint-row-text"));
+        let y_id = expanded.then(|| control(&mut inspector, "position.y", "blueprint-row-number"));
         let title = control(&mut inspector, "title", "blueprint-row-text");
         let before = inspector.work();
         let writes = inspector.widget_writes;
@@ -900,11 +900,73 @@ fn horizontal_move_reads_only_visible_x_and_keeps_every_control_mounted() {
         );
         if let Some(id) = y_id {
             assert_eq!(
-                control(&mut inspector, "position.y", "blueprint-row-text"),
+                control(&mut inspector, "position.y", "blueprint-row-number"),
                 id
             );
         }
     }
+}
+
+#[test]
+fn inspector_tracks_width_independently_and_renaming_keeps_the_type_heading() {
+    let (views, mut ui, mut inspector, graph, node, mut context) =
+        fixture_for(NodeTemplate::PrintString);
+    inspector.handle_action(
+        &UiAction::new(inspector.advanced_toggle, UiActionKind::ValueChanged)
+            .with_value(UiActionValue::Bool(true)),
+        &views,
+        &mut ui,
+    );
+    ui.runtime_mut()
+        .scene_mut()
+        .update(Vec2::new(400., 600.), Default::default());
+    let width = control(&mut inspector, "size.width", "blueprint-row-number");
+    let height = control(&mut inspector, "size.height", "blueprint-row-number");
+    let before = inspector.work();
+    let writes = inspector.widget_writes;
+    let mut graph = (*graph).clone();
+    graph.node_mut(node).unwrap().size.x = 301.5;
+    context.document_revision += 1;
+    views.set_edit_context(Some(context), false, false);
+    views.sync_author_snapshot(Arc::new(graph.clone()), context, Some(node), String::new());
+    inspector.sync(&mut ui, &views).unwrap();
+    assert_eq!(inspector.work().values - before.values, 1);
+    assert_eq!(inspector.widget_writes - writes, 1);
+    assert_eq!(
+        control(&mut inspector, "size.width", "blueprint-row-number"),
+        width
+    );
+    assert_eq!(
+        control(&mut inspector, "size.height", "blueprint-row-number"),
+        height
+    );
+    assert_eq!(
+        ui.runtime().scene().with_widget(width, |w| {
+            w.as_any()
+                .downcast_ref::<eui::InputNumber>()
+                .unwrap()
+                .value()
+        }),
+        Some(301.5)
+    );
+    graph.node_mut(node).unwrap().title = "运行反馈".into();
+    context.document_revision += 1;
+    views.set_edit_context(Some(context), false, false);
+    views.sync_author_snapshot(Arc::new(graph), context, Some(node), String::new());
+    inspector.sync(&mut ui, &views).unwrap();
+    assert_eq!(
+        ui.runtime()
+            .scene()
+            .with_widget(inspector.title, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Label>()
+                    .unwrap()
+                    .text()
+                    .to_owned()
+            })
+            .as_deref(),
+        Some("Print String")
+    );
 }
 
 #[test]
@@ -916,20 +978,10 @@ fn equivalent_coordinate_input_finishes_without_a_command_or_pending_draft() {
         &views,
         &mut ui,
     );
-    let x = control(&mut inspector, "position.x", "blueprint-row-text");
-    ui.runtime_mut().scene_mut().request_focus(x);
-    ui.runtime_mut()
-        .scene_mut()
-        .update(Vec2::new(400., 600.), Default::default());
-    ui.runtime_mut().scene_mut().with_widget_mut(x, |w| {
-        w.as_any_mut()
-            .downcast_mut::<eui::TextInput>()
-            .unwrap()
-            .set_text("10.0");
-    });
-    for kind in [UiActionKind::ValueChanged, UiActionKind::Submitted] {
+    let x = control(&mut inspector, "position.x", "blueprint-row-number");
+    for kind in [UiActionKind::EditStarted, UiActionKind::EditConfirmed] {
         inspector.handle_action(
-            &UiAction::new(x, kind).with_value(UiActionValue::Text("10.0".into())),
+            &UiAction::new(x, kind).with_value(UiActionValue::Number(10.)),
             &views,
             &mut ui,
         );
@@ -942,7 +994,11 @@ fn equivalent_coordinate_input_finishes_without_a_command_or_pending_draft() {
         ui.runtime()
             .scene()
             .with_widget(x, |w| {
-                w.as_any().downcast_ref::<eui::TextInput>().unwrap().text() == "10"
+                w.as_any()
+                    .downcast_ref::<eui::InputNumber>()
+                    .unwrap()
+                    .value()
+                    == 10.
             })
             .unwrap()
     );

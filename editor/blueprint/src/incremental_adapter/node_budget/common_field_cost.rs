@@ -210,8 +210,8 @@ pub(super) fn geometry_wire(geometry: [f32; 4]) -> Result<u64, ProjectCommandErr
     for (name, value, mutable) in [
         ("blueprint.position_x", geometry[0], true),
         ("blueprint.position_y", geometry[1], true),
-        ("blueprint.width", geometry[2], false),
-        ("blueprint.height", geometry[3], false),
+        ("blueprint.width", geometry[2], true),
+        ("blueprint.height", geometry[3], true),
     ] {
         let number = add(NUMBER_VALUE, compact_count(&f64::from(value))?)?;
         let property = total(&[

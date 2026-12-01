@@ -1210,6 +1210,7 @@ fn validate_scoped_request(
         ));
     }
     if request.operation.as_str() == "blueprint.property_set"
+        && node_dimension(argument_text(request, "blueprint.property_name")?).is_none()
         && target_node(request)
             .ok()
             .and_then(|id| editor.node(id))
@@ -1511,6 +1512,22 @@ fn apply_scoped_reducer(
             match property {
                 "blueprint.title" => node.title = text_value(value)?.to_owned(),
                 "blueprint.enabled" => node.enabled = bool_value(value)?,
+                "blueprint.width" | "blueprint.height" => {
+                    let mut size = [node.size.x, node.size.y];
+                    if resize_node(
+                        &mut size,
+                        node_dimension(property).expect("size field"),
+                        value,
+                    )? {
+                        node.size = Vec2::new(size[0], size[1]);
+                        let id = node.id;
+                        let layout = crate::NodePresentation {
+                            position: [node.position.x, node.position.y],
+                            size,
+                        };
+                        editor.presentation.nodes.insert(id, layout);
+                    }
+                }
                 "blueprint.value" => set_node_value(&mut node.property, value)?,
                 "blueprint.print_to_screen"
                 | "blueprint.print_to_log"
@@ -1681,6 +1698,35 @@ fn bool_value(value: &SemanticValue) -> Result<bool, ProjectCommandError> {
         SemanticValue::Bool(value) => Ok(*value),
         _ => Err(invalid_request("value must be boolean")),
     }
+}
+
+pub(crate) fn node_dimension(property: &str) -> Option<usize> {
+    match property {
+        "blueprint.width" => Some(0),
+        "blueprint.height" => Some(1),
+        _ => None,
+    }
+}
+
+pub(crate) fn resize_node(
+    size: &mut [f32; 2],
+    axis: usize,
+    value: &SemanticValue,
+) -> Result<bool, ProjectCommandError> {
+    let dimension = node_dimension_value(value).ok_or_else(|| {
+        invalid_request("node size must be a finite number greater than 0 and at most 10000000")
+    })?;
+    let changed = size[axis] != dimension;
+    size[axis] = dimension;
+    Ok(changed)
+}
+
+pub(crate) fn node_dimension_value(value: &SemanticValue) -> Option<f32> {
+    let SemanticValue::Number(value) = *value else {
+        return None;
+    };
+    let dimension = value as f32;
+    (value <= 10_000_000. && dimension > 0.).then_some(dimension)
 }
 
 fn rgba_value(value: &SemanticValue) -> Result<[f32; 4], ProjectCommandError> {

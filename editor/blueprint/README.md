@@ -159,10 +159,15 @@ schema1，Snapshot仍1，无旧reader；见[ADR-0053](../../docs/adr/0053-enable
 当前S1b验证见[存储实施记录](../../docs/development/blueprint-storage-700-progress.md)；
 [连线编辑第二版](../../docs/development/blueprint-wire-editing-v2.md)保留此前界面交付范围。
 第四版将 `blueprint.property_set` 接入相同 Reference producer。普通独立蓝图可修改
-名称、启用、常量值、Print String 设置、Format Text 参数数量，以及转换、比较、集合、
+名称、启用、节点宽度和高度、常量值、Print String 设置、Format Text 参数数量，以及转换、比较、集合、
 宿主签名和既有声明的节点选择。现有 LibraryCall 的输入／参数覆盖及上下文绑定复用
 原正式稀疏规则；不新增重绑定、声明写入、独立 Library、Shared 或
 内嵌行为的持久 producer。界面与无窗口仍共用现有字段 schema、完整身份和 Command。
+
+`blueprint.width` 和 `blueprint.height` 分别接受画布坐标单位下大于 0 且不超过
+10 000 000 的有限数字。每次确认只改变所选维度，保留节点原位置和另一维度。
+转换为 `f32` 后与原尺寸相等的请求保留原展示记录和历史。尺寸变更沿用可逆
+节点展示记录，并生成对应的尺寸属性 Diff。
 
 常量和 Print String 保持拓扑，复用原 NodeDelta。改变 Pin 清单的参数采用当前
 PinShape1，冻结原语义请求、必填可空 birth 及目标NodeData/presentation的精确前后像，

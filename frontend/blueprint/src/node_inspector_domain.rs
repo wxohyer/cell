@@ -42,6 +42,7 @@ pub(crate) struct NodeInspectorCursor {
 pub(crate) struct NodeInspectorFrame {
     pub context: BlueprintEditContext,
     pub node: NodeId,
+    pub type_title: &'static str,
     pub editable: bool,
     pub pending: Option<(Field, String)>,
 }
@@ -114,6 +115,12 @@ impl NodeInspectorProjection {
                 if patch.before_position.y.to_bits() != patch.after_position.y.to_bits() {
                     affected.push(Field::Y);
                 }
+                if patch.before_size.x.to_bits() != patch.after_size.x.to_bits() {
+                    affected.push(Field::Width);
+                }
+                if patch.before_size.y.to_bits() != patch.after_size.y.to_bits() {
+                    affected.push(Field::Height);
+                }
                 NodeInspectorChange::fields(affected)
             });
         self.advance(selected, change);
@@ -154,6 +161,7 @@ impl BlueprintViews {
         Some(NodeInspectorFrame {
             context,
             node: node.id,
+            type_title: node.template.title(),
             editable: state.inspector_editable(context, node.id),
             pending: state
                 .pending_field
@@ -201,9 +209,9 @@ impl BlueprintViews {
     pub(crate) fn node_inspector_field(&self, field: Field) -> Option<FieldSpec> {
         let state = self.state.borrow();
         let (_, node) = state.qualified_inspector_target()?;
-        // These fields are intrinsic even for SDK nodes; querying X or Y must not
+        // These fields are intrinsic even for SDK nodes; querying a geometry field must not
         // enumerate declarations, choices, host operations, or other SDK inputs.
-        if matches!(field, Field::X | Field::Y | Field::Title | Field::Enabled) {
+        if field.is_geometry() || matches!(field, Field::Title | Field::Enabled) {
             return inspector_schema::field(node, field);
         }
         state.inspector_field(node, field)

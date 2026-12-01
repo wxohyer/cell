@@ -687,12 +687,12 @@ impl NodeRowSource<'_> {
             (
                 "blueprint.width",
                 S::Number(f64::from(self.geometry[2])),
-                false,
+                true,
             ),
             (
                 "blueprint.height",
                 S::Number(f64::from(self.geometry[3])),
-                false,
+                true,
             ),
             ("blueprint.enabled", S::Bool(self.enabled()), true),
             (

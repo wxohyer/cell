@@ -34,6 +34,9 @@ impl BlueprintNodeInspector {
         if self.rows.row(&key).and_then(|row| row.id(INPUT)) != Some(action.source) {
             return false;
         }
+        let Some(&field) = self.field_for.get(&key) else {
+            return false;
+        };
         match (&action.kind, &action.value) {
             (UiActionKind::EditStarted, _) => {
                 if self.editable
@@ -59,12 +62,7 @@ impl BlueprintNodeInspector {
                 };
                 let snapshot = self.field_snapshot(views, &key);
                 let result = snapshot.as_ref().map_or(Ok(false), |snapshot| {
-                    views.submit_inspector_field(
-                        context,
-                        snapshot.node,
-                        Field::PrintDuration,
-                        value.to_string(),
-                    )
+                    views.submit_inspector_field(context, snapshot.node, field, value.to_string())
                 });
                 match result {
                     Ok(true) => {
@@ -96,12 +94,13 @@ impl BlueprintNodeInspector {
         error: Option<&str>,
         ui: &mut DeclarativeUi,
     ) {
+        let field = self.field_for.get(key);
         let value = snapshot
             .and_then(|snapshot| {
                 snapshot
                     .pending
                     .as_ref()
-                    .filter(|(field, _)| *field == Field::PrintDuration)
+                    .filter(|(pending, _)| Some(pending) == field)
                     .map(|(_, value)| value)
                     .or_else(|| snapshot.fields.first().map(|spec| &spec.value))
             })

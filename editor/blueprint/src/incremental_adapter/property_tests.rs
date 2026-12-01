@@ -592,6 +592,126 @@ fn print_color_preserves_named_author_bytes_and_replays_rgba_with_alpha() {
 }
 
 #[test]
+fn node_size_preserves_presentation_history_and_rejects_unrelated_geometry() {
+    for explicit in [false, true] {
+        let (asset, mut document, graph, node) = fixture(NodeTemplate::FormatText);
+        let data = &mut document.attachment.inline_definition_mut().unwrap().graphs[0].data;
+        if !explicit {
+            data.presentation.nodes.remove(&node);
+        }
+        let data_node = data
+            .nodes
+            .iter()
+            .find(|candidate| candidate.id == node)
+            .unwrap();
+        let old = data.node_presentation(data_node);
+        let bytes = encode_program(&document).unwrap();
+        let state = open_program(asset, &bytes).unwrap().unwrap();
+        let no_change = request(
+            asset,
+            graph,
+            node,
+            "blueprint.width",
+            SemanticValue::Number(f64::from(old.size[0])),
+        );
+        let proof = state.prepare_action(asset, 0, &no_change).unwrap().unwrap();
+        assert!(state.is_noop_action(asset, 0, &no_change, &proof).unwrap());
+        assert!(validate_persisted_blueprint_delta(asset, &proof.delta).is_err());
+
+        let action = request(
+            asset,
+            graph,
+            node,
+            "blueprint.width",
+            SemanticValue::Number(375.25),
+        );
+        let prepared = state.prepare_action(asset, 0, &action).unwrap().unwrap();
+        assert_eq!(prepared.delta["edit"]["field"], "Presentation");
+        let change = |before, after| SemanticChange::PropertyChanged {
+            target: action.target.clone(),
+            property: name("blueprint.width"),
+            before: Some(SemanticValue::Number(f64::from(before))),
+            after: Some(SemanticValue::Number(f64::from(after))),
+        };
+        assert_eq!(prepared.diff.changes.len(), 2);
+        assert_eq!(prepared.reverse_diff.changes.len(), 2);
+        assert!(prepared.diff.changes.contains(&change(old.size[0], 375.25)));
+        assert!(
+            prepared
+                .reverse_diff
+                .changes
+                .contains(&change(375.25, old.size[0]))
+        );
+        let definition = working_definition_from_component(state.as_any().unwrap()).unwrap();
+        assert!(
+            definition
+                .verifies_sparse_request(0, &action, &prepared.delta)
+                .unwrap()
+        );
+        let wrong_axis = request(
+            asset,
+            graph,
+            node,
+            "blueprint.height",
+            SemanticValue::Number(375.25),
+        );
+        assert!(
+            definition
+                .verifies_sparse_request(0, &wrong_axis, &prepared.delta)
+                .is_err()
+        );
+        validate_persisted_blueprint_delta(asset, &prepared.delta).unwrap();
+        let next = state.transition(&prepared.delta, false).unwrap();
+        let persisted = next.encode();
+        let cold = open_program(asset, &persisted).unwrap().unwrap();
+        let undone = cold.transition(&prepared.delta, true).unwrap();
+        assert_eq!(undone.encode(), bytes);
+        assert_eq!(
+            undone.transition(&prepared.delta, false).unwrap().encode(),
+            persisted
+        );
+        let mut expected = document.clone();
+        expected.attachment.inline_definition_mut().unwrap().graphs[0]
+            .data
+            .presentation
+            .nodes
+            .insert(
+                node,
+                NodePresentation {
+                    position: old.position,
+                    size: [375.25, old.size[1]],
+                },
+            );
+        assert_eq!(persisted, encode_program(&expected).unwrap());
+
+        let mut foreign_position = prepared.delta.clone();
+        foreign_position["edit"]["after"]["position"][0] = serde_json::json!(111.);
+        assert!(state.transition(&foreign_position, false).is_err());
+        let mut both_axes = prepared.delta;
+        both_axes["edit"]["after"]["size"][1] = serde_json::json!(111.);
+        assert!(state.transition(&both_axes, false).is_err());
+        for size in [
+            0.,
+            -1.,
+            f64::NAN,
+            f64::INFINITY,
+            f64::MIN_POSITIVE,
+            10_000_001.,
+        ] {
+            let bad = request(
+                asset,
+                graph,
+                node,
+                "blueprint.width",
+                SemanticValue::Number(size),
+            );
+            assert!(state.prepare_action(asset, 0, &bad).is_err());
+        }
+        assert_eq!(state.encode(), bytes);
+    }
+}
+
+#[test]
 fn unchanged_properties_validate_then_return_only_ephemeral_proof() {
     for (template, field, value) in [
         (

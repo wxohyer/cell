@@ -466,6 +466,39 @@ impl BlueprintPaint {
         scale: f32,
     ) {
         let points = Self::wire_points_at_scale(start, end, scale);
+        Self::draw_wire_stroke(renderer, &points, data_type, opacity);
+    }
+
+    pub(super) fn draw_wire_drag(
+        renderer: &mut Renderer<'_>,
+        fixed: Vec2,
+        pointer: Vec2,
+        data_type: PinType,
+    ) {
+        if fixed == pointer {
+            return;
+        }
+        // 自由端跟随指针。控制点留在两端之间，避免短线反折，也避免指针跨过 Pin 时跳变。
+        let offset = pointer - fixed;
+        let mid_x = offset.x * 0.5;
+        let mut points = sample_wire_curve(
+            Vec2::ZERO,
+            Vec2::new(mid_x, 0.),
+            Vec2::new(mid_x, offset.y),
+            offset,
+        );
+        for point in &mut points {
+            *point += fixed;
+        }
+        Self::draw_wire_stroke(renderer, &points, data_type, 0.9);
+    }
+
+    fn draw_wire_stroke(
+        renderer: &mut Renderer<'_>,
+        points: &[Vec2],
+        data_type: PinType,
+        opacity: f32,
+    ) {
         let base = pin_color(data_type);
         let clamped_opacity = opacity.clamp(0.0, 1.0);
         let base_alpha = (base.a() as f32 * clamped_opacity).round() as u8;
@@ -474,8 +507,8 @@ impl BlueprintPaint {
         let core_color = base.with_alpha(base_alpha);
         let feather_color = base.with_alpha(feather_alpha);
 
-        renderer.draw_polyline_aa(&points, StrokeStyle::new(feather_color, WIRE_FEATHER_WIDTH));
-        renderer.draw_polyline_aa(&points, StrokeStyle::new(core_color, WIRE_CORE_WIDTH));
+        renderer.draw_polyline_aa(points, StrokeStyle::new(feather_color, WIRE_FEATHER_WIDTH));
+        renderer.draw_polyline_aa(points, StrokeStyle::new(core_color, WIRE_CORE_WIDTH));
     }
 
     pub fn draw_wire_hover(

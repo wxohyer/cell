@@ -1226,7 +1226,7 @@ const RAW_ACTIONS: &[ActionSource<'static>] = &[
                 name: "blueprint.property_value",
                 label: "值",
                 description: Some(
-                    "For blueprint.library_input/library_parameter use exactly {library.field: typed PortId/FieldId text, library.value: exact scalar, typed behavior AuthorValue object, or Null to reset}. Field identity must belong to this function. For blueprint.library_context use Null, exactly {library.binding: existing LocalTarget BindingId text}, or exactly {library.import: existing UI Resource public Number Property ImportId text}; the owning definition and host validate the complete retained declaration.",
+                    "For blueprint.width/blueprint.height use a finite number greater than 0 and at most 10000000 in graph units. For blueprint.library_input/library_parameter use exactly {library.field: typed PortId/FieldId text, library.value: exact scalar, typed behavior AuthorValue object, or Null to reset}. Field identity must belong to this function. For blueprint.library_context use Null, exactly {library.binding: existing LocalTarget BindingId text}, or exactly {library.import: existing UI Resource public Number Property ImportId text}; the owning definition and host validate the complete retained declaration.",
                 ),
                 schema: ValueSchemaSource {
                     kind: None,
@@ -1441,9 +1441,11 @@ const RAW_ACTIONS: &[ActionSource<'static>] = &[
         reversible: true,
     },
 ];
-const PROPERTY_NAMES: &[SchemaValueSource<'static>; 23] = &[
+const PROPERTY_NAMES: &[SchemaValueSource<'static>; 25] = &[
     SchemaValueSource::Text("blueprint.title"),
     SchemaValueSource::Text("blueprint.enabled"),
+    SchemaValueSource::Text("blueprint.width"),
+    SchemaValueSource::Text("blueprint.height"),
     SchemaValueSource::Text("blueprint.value"),
     SchemaValueSource::Text("blueprint.text"),
     SchemaValueSource::Text("blueprint.print_to_screen"),

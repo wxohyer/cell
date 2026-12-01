@@ -666,6 +666,178 @@ async fn ordinary_property_lifecycle() {
     );
     assert_eq!(bytes(&author(&readonly, a).await), final_bytes);
 }
+async fn node_size_lifecycle() {
+    let backend = Backend::new("node-size");
+    let provider = backend.provider().await;
+    let s = ProjectLifecycleCommands::trusted_local(provider.as_ref())
+        .create_empty_document_project(backend.request("Blueprint size"))
+        .await
+        .unwrap();
+    let project = s.manifest().project_id;
+    let created = s
+        .execute_project_command(
+            s.current_revision().unwrap(),
+            SystemIdGenerator.generate(),
+            ProjectCommand::CreateAsset {
+                parent: ProjectEntryRef::Project { id: project },
+                name: "Size.blueprint".into(),
+                kind: db::AssetKind::Blueprint,
+            },
+        )
+        .await
+        .unwrap();
+    let asset = created
+        .diff
+        .changes
+        .iter()
+        .find_map(|change| match change {
+            ProjectChange::EntryCreated { entry } => match entry.key {
+                ProjectEntryRef::Asset { id } => Some(id),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap();
+    s.flush_document_recovery().await.unwrap();
+    let initial = s.open_document(asset).await.unwrap();
+    let starting_bytes = initial.working.encode();
+    let program = decode_program(&starting_bytes).unwrap();
+    let definition = program.attachment.inline_definition().unwrap();
+    let graph_id = program.main_graph;
+    let graph = definition.graph(graph_id).unwrap();
+    let node = &graph.nodes[0];
+    let initial_layout = graph.node_presentation(node);
+    let node_id = node.id;
+    let target = node_semantic_ref(
+        asset.into_raw(),
+        GraphTarget::Definition {
+            definition: definition.id,
+            graph: graph_id,
+        },
+        node_id,
+    );
+    let command = |baseline: ProjectDocumentBaseline, field: &str, value: f64| {
+        ProjectCommand::ApplySemanticAction {
+            asset,
+            request: SemanticActionRequest {
+                request_id: SystemIdGenerator.generate(),
+                target: target.clone(),
+                operation: "blueprint.property_set".parse().unwrap(),
+                arguments: BTreeMap::from([
+                    (
+                        "blueprint.property_name".parse().unwrap(),
+                        SemanticValue::Text(field.into()),
+                    ),
+                    (
+                        "blueprint.property_value".parse().unwrap(),
+                        SemanticValue::Number(value),
+                    ),
+                ]),
+                expected_revision: Some(baseline.document_revision()),
+                dry_run: false,
+            },
+        }
+    };
+    let expected = |size| {
+        let mut program = program.clone();
+        let graph = program
+            .attachment
+            .inline_definition_mut()
+            .unwrap()
+            .graphs
+            .iter_mut()
+            .find(|graph| graph.id == graph_id)
+            .unwrap();
+        graph.data.presentation.nodes.insert(
+            node_id,
+            NodePresentation {
+                position: initial_layout.position,
+                size,
+            },
+        );
+        encode_program(&program).unwrap()
+    };
+    let current = || s.current_open_document(asset).unwrap().working.encode();
+    let width = s
+        .execute_document_command(
+            initial.baseline,
+            command(initial.baseline, "blueprint.width", 320.25),
+        )
+        .await
+        .unwrap()
+        .baseline;
+    let after_width = expected([320.25, initial_layout.size[1]]);
+    assert_eq!(current(), after_width);
+    s.flush_document_recovery().await.unwrap();
+    let height = s
+        .execute_document_command(width, command(width, "blueprint.height", 140.5))
+        .await
+        .unwrap()
+        .baseline;
+    let after_size = expected([320.25, 140.5]);
+    assert_eq!(current(), after_size);
+    s.flush_document_recovery().await.unwrap();
+    let no_change = s
+        .execute_document_command(height, command(height, "blueprint.height", 140.5))
+        .await
+        .unwrap();
+    assert_eq!(no_change.result.status, ProjectCommandStatus::Validated);
+    assert_eq!(no_change.baseline, height);
+    assert_eq!(s.document_history(height).unwrap().undo_len, 2);
+    let mut baseline = height;
+    for (command, expected) in [
+        (ProjectCommand::Undo, &after_width),
+        (ProjectCommand::Undo, &starting_bytes),
+        (ProjectCommand::Redo, &after_width),
+        (ProjectCommand::Redo, &after_size),
+    ] {
+        baseline = s
+            .execute_document_command(baseline, command)
+            .await
+            .unwrap()
+            .baseline;
+        assert_eq!(&current(), expected);
+        s.flush_document_recovery().await.unwrap();
+    }
+    let saved = s
+        .save_document_project(baseline, SystemIdGenerator.generate())
+        .await
+        .unwrap();
+    assert_eq!(saved.result.status, ProjectCommandStatus::Applied);
+    assert_eq!(
+        s.open_saved_document(asset).await.unwrap().working.encode(),
+        after_size
+    );
+    drop(s);
+    drop(provider);
+    let provider = backend.provider().await;
+    let reopened = provider
+        .open_document_project(backend.locator(project), ProjectAccessMode::Writable)
+        .await
+        .unwrap();
+    let restored = reopened.open_document(asset).await.unwrap();
+    assert_eq!(restored.working.encode(), after_size);
+    assert_eq!(
+        reopened
+            .document_history(restored.baseline)
+            .unwrap()
+            .undo_len,
+        0
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn formal_node_size_save_history_reopen() {
+    let _serial = CASE_LOCK.lock().unwrap();
+    pollster::block_on(node_size_lifecycle());
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test(async)]
+async fn formal_node_size_save_history_reopen() {
+    node_size_lifecycle().await;
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn formal_ordinary_properties_save_history_reopen_continue() {

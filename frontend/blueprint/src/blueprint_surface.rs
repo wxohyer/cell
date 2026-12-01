@@ -531,10 +531,8 @@ impl State {
             .map(|mut field| {
                 if field.editor == FieldEditorKind::Reference
                     || node.template.requires_definition_context()
-                        && !matches!(
-                            field.field,
-                            Field::Title | Field::Enabled | Field::X | Field::Y
-                        )
+                        && !field.field.is_geometry()
+                        && !matches!(field.field, Field::Title | Field::Enabled)
                 {
                     field.editor = FieldEditorKind::ReadOnly;
                 }
@@ -567,10 +565,8 @@ impl State {
         let mut field = blueprint_editor::inspector_schema::field(node, requested)?;
         if field_editor_kind(node, requested) == FieldEditorKind::Reference
             || node.template.requires_definition_context()
-                && !matches!(
-                    requested,
-                    Field::Title | Field::Enabled | Field::X | Field::Y
-                )
+                && !requested.is_geometry()
+                && !matches!(requested, Field::Title | Field::Enabled)
         {
             field.editor = FieldEditorKind::ReadOnly;
         }
@@ -5941,19 +5937,7 @@ impl Widget for View {
                             .map(|candidate| candidate.position)
                             .unwrap_or(*pointer);
                         // 即使融合期间，预览也始终终止于指针。
-                        let (from, to) = if definition.direction == PinDirection::Output {
-                            (fixed, *pointer)
-                        } else {
-                            (*pointer, fixed)
-                        };
-                        BlueprintPaint::draw_wire_at_scale(
-                            r,
-                            from,
-                            to,
-                            definition.data_type,
-                            0.9,
-                            scale,
-                        );
+                        BlueprintPaint::draw_wire_drag(r, fixed, *pointer, definition.data_type);
                         wire_overlay = Some((
                             *pointer,
                             endpoint,
@@ -8908,6 +8892,70 @@ mod tests {
     }
 
     #[test]
+    fn short_wire_drag_at_print_to_screen_pin_stays_between_the_endpoints() {
+        let mut graph = BlueprintEditor::new();
+        let print = graph.add_node(
+            blueprint_editor::NodeTemplate::PrintString,
+            Vec2::new(360., 160.),
+        );
+        let graph = Arc::new(graph);
+        let views = BlueprintViews::new();
+        views.sync(Some(graph.clone()), Some(print), "test".into());
+        views.set_edit_context(Some(edit_context()), false, false);
+        let mut scene = eui::UiScene::new(View::new(Kind::Canvas, views.state.clone()));
+        scene.update(Vec2::new(800., 600.), Default::default());
+        let view = scene.root().as_any().downcast_ref::<View>().unwrap();
+        view.publish_geometry();
+        let geometry = views.canvas_geometry().unwrap();
+        let print = graph.node(print).unwrap();
+        let pin = 2;
+        let definition = print.pin(pin).unwrap();
+        assert_eq!(definition.data_type, blueprint_editor::PinType::Boolean);
+        let fixed = view.pin_position(print, pin, geometry.origin, geometry.scale);
+        let wire_color = crate::blueprint_paint::pin_color(definition.data_type).with_alpha(230);
+
+        pointer_event(&mut scene, fixed, PointerEventKind::Down, false);
+        assert!(matches!(
+            scene
+                .root()
+                .as_any()
+                .downcast_ref::<View>()
+                .unwrap()
+                .gesture,
+            Some(Gesture::Wire { pin: 2, .. })
+        ));
+        let mut font = eui::FontAtlas::default();
+        for offset in [
+            Vec2::ZERO,
+            Vec2::new(-2., 0.),
+            Vec2::new(2., 0.),
+            Vec2::new(-2., 3.),
+            Vec2::new(0., 3.),
+        ] {
+            let pointer = fixed + offset;
+            if offset != Vec2::ZERO {
+                pointer_event(&mut scene, pointer, PointerEventKind::Move, false);
+            }
+            let mut painter = Renderer::new(&mut font, None);
+            scene.root().render(&mut painter);
+            let mesh = painter.into_mesh();
+            let vertices: Vec<_> = mesh
+                .vertices
+                .iter()
+                .filter(|v| v.color == wire_color && v.mode == 0.)
+                .collect();
+            assert_eq!(vertices.is_empty(), offset == Vec2::ZERO);
+            let bounds = Rect::from_center_size(
+                fixed.lerp(pointer, 0.5),
+                Vec2::new(offset.x.abs(), offset.y.abs()) + Vec2::splat(4.),
+            );
+            assert!(vertices.iter().all(|vertex| contains(bounds, vertex.pos)));
+        }
+        pointer_event(&mut scene, fixed, PointerEventKind::Up, false);
+        assert!(views.take_edit_actions().is_empty());
+    }
+
+    #[test]
     fn wire_release_inside_snap_radius_commits_the_compatible_connection() {
         let (views, mut scene, graph, first, second) = editable_fixture(Kind::Canvas);
         let geometry = views.canvas_geometry().unwrap();
@@ -8939,12 +8987,11 @@ mod tests {
         let actual = painter.into_mesh();
         let mut expected = eui::Renderer::new(&mut font, None);
         expected.push_clip(geometry.bounds);
-        BlueprintPaint::draw_wire(
+        BlueprintPaint::draw_wire_drag(
             &mut expected,
             start,
             near_target,
             graph.node(first).unwrap().pin(0).unwrap().data_type,
-            0.9,
         );
         let wire = expected.into_mesh();
         assert!(

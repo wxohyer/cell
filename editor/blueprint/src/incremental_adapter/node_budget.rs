@@ -2307,6 +2307,9 @@ pub(super) fn prepare_upper(
     if let Some(upper) = move_budget::prepare(state, request, wire)? {
         return Ok(upper);
     }
+    if let Some(upper) = move_budget::prepare_resize(state, request, wire)? {
+        return Ok(upper);
+    }
     if let Some(upper) = node_delete_budget::prepare(state, request, wire)? {
         return Ok(upper);
     }

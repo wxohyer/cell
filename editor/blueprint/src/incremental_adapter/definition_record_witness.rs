@@ -508,6 +508,14 @@ impl BlueprintWorkingDefinition {
                     .scaled(c.removed as u64 + 1)?
                     .checked_add(Shape::routes_upper(c.routes as u64, c.route_wire)?)?
             }
+            "blueprint.property_set"
+                if crate::project_adapter::argument_text(request, "blueprint.property_name")
+                    .is_ok_and(|property| {
+                        crate::project_adapter::node_dimension(property).is_some()
+                    }) =>
+            {
+                Shape::presentation_upper().scaled(2)?
+            }
             "blueprint.property_set" if matches!(request.arguments.get("blueprint.property_name"),Some(SemanticValue::Text(s)) if crate::author_signature::signature_preserving_property(s)) =>
             {
                 let (g, n) = node_budget::cost_key(path)

@@ -65,6 +65,15 @@ impl BlueprintWorkingDefinition {
         }
         cell_project::validate_domain_request(behavior::behavior_operation_schema_ref(), r)?;
         let (_, before) = self.state.image(&r.target)?;
+        let property = crate::project_adapter::argument_text(r, "blueprint.property_name")?;
+        if let Some(axis) = crate::project_adapter::node_dimension(property) {
+            let (planned, _, _) = plan_node_resize(self.asset(), r, before, axis)?
+                .ok_or_else(|| invalid("unchanged node size cannot have a field delta"))?;
+            if !exact_json_eq(&json(&planned)?, d) {
+                return Err(invalid("original node size differs"));
+            }
+            return Ok(true);
+        }
         let (_, target, id) =
             parse_node_target(&r.target).ok_or_else(|| invalid("field cause requires node"))?;
         let planned =
@@ -78,7 +87,6 @@ impl BlueprintWorkingDefinition {
                 )?
                 .into_delta()
             } else {
-                let property = crate::project_adapter::argument_text(r, "blueprint.property_name")?;
                 if !(matches!(
                     property,
                     "blueprint.library_input"

@@ -61,7 +61,7 @@ fn variant(kind: FieldEditorKind) -> &'static str {
 pub(super) fn field_variant(field: Field, kind: FieldEditorKind) -> &'static str {
     if field == Field::LibraryErrorMode {
         "library-error-mode-v1"
-    } else if field == Field::PrintDuration {
+    } else if field == Field::PrintDuration || field.is_geometry() {
         "number-v1"
     } else if matches!(field, Field::LibraryInput(_) | Field::LibraryParameter(_)) {
         if kind == FieldEditorKind::AuthorValue {

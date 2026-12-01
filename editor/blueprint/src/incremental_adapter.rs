@@ -384,6 +384,32 @@ struct NodeDelta {
     edit: FieldDelta,
 }
 
+fn validate_presentation_edit(
+    before: Option<&NodePresentation>,
+    after: &NodePresentation,
+    move_only: bool,
+) -> Result<(), ProjectCommandError> {
+    if !after.validate() || before.is_some_and(|before| !before.validate()) {
+        return Err(invalid("invalid node presentation"));
+    }
+    if let Some(before) = before
+        && before.size != after.size
+    {
+        let same_position = before.position.map(f32::to_bits) == after.position.map(f32::to_bits);
+        let same_axis = before
+            .size
+            .iter()
+            .zip(after.size)
+            .any(|(old, new)| *old == new);
+        if move_only || !same_position || !same_axis {
+            return Err(invalid(
+                "node presentation resize must change only one dimension",
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MoveDelta {
@@ -1208,6 +1234,14 @@ impl Working {
         crate::author_signature::target_editor(&image.node, image.presentation.as_ref())
     }
     fn apply(&self, delta: &NodeDelta, reverse: bool) -> Result<Self, ProjectCommandError> {
+        self.apply_field(delta, reverse, false)
+    }
+    fn apply_field(
+        &self,
+        delta: &NodeDelta,
+        reverse: bool,
+        move_batch: bool,
+    ) -> Result<Self, ProjectCommandError> {
         if delta.schema_version != 1
             || delta.asset != self.base.asset
             || json_len(delta) > MAX_DELTA_BYTES
@@ -1332,27 +1366,14 @@ impl Working {
                 }
             }
             FieldDelta::Presentation { before, after } => {
-                let expected_size = before
+                let original = before
                     .clone()
-                    .unwrap_or_else(|| NodePresentation::for_node(&image.node, [0., 0.]))
-                    .size;
-                if after
+                    .unwrap_or_else(|| NodePresentation::for_node(&image.node, [0., 0.]));
+                let replacement = after
                     .as_ref()
-                    .is_none_or(|presentation| presentation.size != expected_size)
-                {
-                    return Err(invalid("node move must retain the exact presentation size"));
-                }
+                    .ok_or_else(|| invalid("node presentation is required"))?;
+                validate_presentation_edit(Some(&original), replacement, move_batch)?;
                 assign!(image.presentation, before, after);
-                if let Some(presentation) = &image.presentation
-                    && (presentation
-                        .position
-                        .iter()
-                        .chain(&presentation.size)
-                        .any(|value| !value.is_finite() || value.abs() > 10_000_000.)
-                        || presentation.size.iter().any(|value| *value <= 0.))
-                {
-                    return Err(invalid("invalid incremental node presentation"));
-                }
             }
         }
         // The exact current typed record was validated when this immutable
@@ -1684,7 +1705,7 @@ impl Working {
             if target_owner != owner || target_graph != graph || !seen.insert(node) {
                 return Err(invalid("move batch contains a foreign or repeated node"));
             }
-            state = state.apply(
+            state = state.apply_field(
                 &NodeDelta {
                     schema_version: 1,
                     asset: batch.asset,
@@ -1695,6 +1716,7 @@ impl Working {
                     },
                 },
                 reverse,
+                true,
             )?;
             collection_work = collection_work
                 .checked_add(state.collection_edit_stats)
@@ -2886,7 +2908,102 @@ impl Working {
     }
 }
 
+fn plan_node_resize(
+    asset: AssetId,
+    request: &SemanticActionRequest,
+    image: NodeImage,
+    axis: usize,
+) -> Result<Option<(NodeDelta, f32, f32)>, ProjectCommandError> {
+    let mut layout = image
+        .presentation
+        .clone()
+        .unwrap_or_else(|| NodePresentation::for_node(&image.node, [0., 0.]));
+    let old_dimension = layout.size[axis];
+    let value = crate::project_adapter::argument(request, "blueprint.property_value")?;
+    if !crate::project_adapter::resize_node(&mut layout.size, axis, value)? {
+        return Ok(None);
+    }
+    let new_dimension = layout.size[axis];
+    let delta = NodeDelta {
+        schema_version: 1,
+        asset,
+        target: request.target.clone(),
+        edit: FieldDelta::Presentation {
+            before: image.presentation,
+            after: Some(layout),
+        },
+    };
+    Ok(Some((delta, old_dimension, new_dimension)))
+}
+
 impl Working {
+    fn prepare_resize(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        request: &SemanticActionRequest,
+        property: &str,
+        axis: usize,
+        image: NodeImage,
+        candidate: Option<&mut Option<Working>>,
+    ) -> Result<ProjectDomainDeltaResult, ProjectCommandError> {
+        let Some((delta, old_dimension, new_dimension)) =
+            plan_node_resize(asset, request, image, axis)?
+        else {
+            return Ok(ProjectDomainDeltaResult {
+                delta: serde_json::json!({
+                    "property_noop": { "revision": revision, "request": request }
+                }),
+                diff: SemanticDiff::default(),
+                reverse_diff: SemanticDiff::default(),
+            });
+        };
+        revision
+            .checked_add(1)
+            .ok_or_else(|| invalid("author revision exhausted"))?;
+        let next = self.apply(&delta, false)?;
+        let FieldDelta::Presentation { before, after } = &delta.edit else {
+            unreachable!("node resize produces a presentation delta");
+        };
+        let appearance_value = |layout: &Option<NodePresentation>| {
+            SemanticValue::Text(serde_json::to_string(layout).expect("typed node presentation"))
+        };
+        let old_appearance = appearance_value(before);
+        let new_appearance = appearance_value(after);
+        let property_change = |property, before, after| SemanticChange::PropertyChanged {
+            target: request.target.clone(),
+            property: name(property),
+            before: Some(before),
+            after: Some(after),
+        };
+        let diff = |old_dimension, new_dimension, old_appearance, new_appearance| SemanticDiff {
+            changes: vec![
+                property_change(
+                    property,
+                    SemanticValue::Number(f64::from(old_dimension)),
+                    SemanticValue::Number(f64::from(new_dimension)),
+                ),
+                property_change("behavior.node_presentation", old_appearance, new_appearance),
+            ],
+        };
+        let diff_forward = diff(
+            old_dimension,
+            new_dimension,
+            old_appearance.clone(),
+            new_appearance.clone(),
+        );
+        let diff_reverse = diff(new_dimension, old_dimension, new_appearance, old_appearance);
+        if json_len(&diff_forward) + json_len(&diff_reverse) > MAX_DIFF_BYTES {
+            return Err(invalid("node resize diff budget exceeded"));
+        }
+        capture_definition_candidate(candidate, next);
+        Ok(ProjectDomainDeltaResult {
+            delta: json(&delta)?,
+            diff: diff_forward,
+            reverse_diff: diff_reverse,
+        })
+    }
+
     /// Apply the selected property through the ordinary author reducer. This
     /// projects one field without snapshots or reopening the graph.
     fn project_scalar_edit(
@@ -3085,6 +3202,11 @@ impl Working {
             else {
                 return Err(invalid("property name must be text"));
             };
+            if let Some(axis) = crate::project_adapter::node_dimension(property) {
+                return self
+                    .prepare_resize(asset, revision, request, property, axis, before, candidate)
+                    .map(Some);
+            }
             if matches!(before.node.property, NodeProperty::PrintString(_))
                 && !self.indexed_definition()
                 && !matches!(property.as_str(), "blueprint.title" | "blueprint.enabled")
@@ -3418,8 +3540,12 @@ impl ProjectDomainWorkingState for Working {
         request: &SemanticActionRequest,
         prepared: &ProjectDomainDeltaResult,
     ) -> Result<bool, ProjectCommandError> {
-        if self.indexed_definition()
-            && request.operation.as_str() == "blueprint.property_set"
+        if request.operation.as_str() == "blueprint.property_set"
+            && (self.indexed_definition()
+                || crate::project_adapter::argument_text(request, "blueprint.property_name")
+                    .is_ok_and(|property| {
+                        crate::project_adapter::node_dimension(property).is_some()
+                    }))
             && !crate::function_library::is_override_request(request)
             && !crate::function_library::is_context_request(request)
         {

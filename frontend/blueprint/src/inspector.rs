@@ -482,11 +482,11 @@ impl BlueprintNodeInspector {
         self.frame = frame;
         self.source = cursor;
         self.structure_dirty = false;
-        if structure || paint.contains(&Field::Title) {
+        if structure {
             let title = self
-                .bindings
-                .get(&Field::Title)
-                .map_or("请选择节点", |b| b.spec.value.as_str());
+                .frame
+                .as_ref()
+                .map_or("请选择节点", |frame| frame.type_title);
             updates.label(ui, self.title, title, "header");
         }
         for field in paint {

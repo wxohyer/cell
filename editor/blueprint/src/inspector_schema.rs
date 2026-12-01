@@ -9,6 +9,8 @@ pub enum Field {
     Enabled,
     X,
     Y,
+    Width,
+    Height,
     Arguments,
     Value,
     PrintText,
@@ -38,10 +40,15 @@ pub enum Field {
 impl Field {
     /// Presentation only. Advanced rows keep the same author command and identity.
     pub const fn is_advanced(self) -> bool {
-        matches!(
-            self,
-            Self::X | Self::Y | Self::PrintKey | Self::HostVersion | Self::LibraryDiagnostic
-        )
+        self.is_geometry()
+            || matches!(
+                self,
+                Self::PrintKey | Self::HostVersion | Self::LibraryDiagnostic
+            )
+    }
+
+    pub const fn is_geometry(self) -> bool {
+        matches!(self, Self::X | Self::Y | Self::Width | Self::Height)
     }
 
     /// Stable row identity. Labels and author revisions are not row keys.
@@ -51,6 +58,8 @@ impl Field {
             Self::Enabled => "enabled",
             Self::X => "position.x",
             Self::Y => "position.y",
+            Self::Width => "size.width",
+            Self::Height => "size.height",
             Self::Arguments => "format.arguments",
             Self::Value => "value",
             Self::PrintText => "print.text",
@@ -106,7 +115,7 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
     if matches!(
         node.template,
         crate::NodeTemplate::FunctionEntry | crate::NodeTemplate::Return
-    ) && !matches!(field, Field::X | Field::Y)
+    ) && !field.is_geometry()
     {
         return FieldEditorKind::ReadOnly;
     }
@@ -130,7 +139,9 @@ pub fn field_editor_kind(node: &BlueprintNode, field: Field) -> FieldEditorKind 
         Field::Enabled | Field::PrintScreen | Field::PrintLog => FieldEditorKind::Boolean,
         Field::PrintColor => FieldEditorKind::Color,
         Field::Arguments | Field::CollectionCount => FieldEditorKind::Integer,
-        Field::X | Field::Y | Field::PrintDuration => FieldEditorKind::Decimal,
+        Field::X | Field::Y | Field::Width | Field::Height | Field::PrintDuration => {
+            FieldEditorKind::Decimal
+        }
         Field::Value => match node.property {
             P::Boolean(_) => FieldEditorKind::Boolean,
             P::Integer(_) => FieldEditorKind::Integer,
@@ -199,6 +210,12 @@ pub fn value_effects(before: &BlueprintNode, after: &BlueprintNode) -> Option<Ve
     }
     if before.position.y.to_bits() != after.position.y.to_bits() {
         changed.push(Field::Y);
+    }
+    if before.size.x.to_bits() != after.size.x.to_bits() {
+        changed.push(Field::Width);
+    }
+    if before.size.y.to_bits() != after.size.y.to_bits() {
+        changed.push(Field::Height);
     }
     use crate::NodeProperty as P;
     match (&before.property, &after.property) {
@@ -303,6 +320,8 @@ fn field_values(
     row!(Field::Enabled, "启用", node.enabled.to_string());
     row!(Field::X, "位置 X", node.position.x.to_string());
     row!(Field::Y, "位置 Y", node.position.y.to_string());
+    row!(Field::Width, "宽度", node.size.x.to_string());
+    row!(Field::Height, "高度", node.size.y.to_string());
     if node.template == crate::NodeTemplate::FormatText {
         row!(
             Field::Arguments,
@@ -509,6 +528,18 @@ pub fn parse_field(
                 node: node.id,
                 position,
             });
+        }
+        Field::Width | Field::Height => {
+            let name = if field == Field::Width {
+                "blueprint.width"
+            } else {
+                "blueprint.height"
+            };
+            let axis = usize::from(field == Field::Height);
+            let mut size = [node.size.x, node.size.y];
+            crate::project_adapter::resize_node(&mut size, axis, &V::Number(number(value)?))
+                .map_err(|_| "宽高必须大于 0，且不超过 10000000".to_owned())?;
+            (name, V::Number(f64::from(size[axis])))
         }
         Field::Arguments => {
             let count = number(value)?;

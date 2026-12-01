@@ -3703,6 +3703,31 @@ fn apply_content_request<R: Clone + Serialize, L: Clone + Serialize>(
             }
             if operation == "blueprint.property_set" {
                 let property = required_text(request, "blueprint.property_name")?;
+                if let Some(axis) = crate::project_adapter::node_dimension(property) {
+                    let (_, _, id) = crate::parse_node_target(&request.target)
+                        .ok_or_else(|| failure("complete property node target required"))?;
+                    let data = &mut behavior
+                        .definition
+                        .graphs
+                        .iter_mut()
+                        .find(|graph| graph.id == graph_id)
+                        .ok_or_else(|| failure("graph missing"))?
+                        .data;
+                    let node = data
+                        .nodes
+                        .iter()
+                        .find(|node| node.id == id)
+                        .ok_or_else(|| failure("node missing"))?;
+                    let mut layout = data.node_presentation(node);
+                    if crate::project_adapter::resize_node(
+                        &mut layout.size,
+                        axis,
+                        argument(request, "blueprint.property_value")?,
+                    )? {
+                        data.presentation.nodes.insert(id, layout);
+                    }
+                    return Ok(());
+                }
                 if property == "blueprint.arguments" {
                     let (_, _, node) = crate::parse_node_target(&request.target)
                         .ok_or_else(|| failure("complete property node target required"))?;

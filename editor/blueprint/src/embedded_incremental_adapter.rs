@@ -261,13 +261,7 @@ pub fn validate_persisted_blueprint_delta(
     };
     validate_scoped_blueprint_delta(asset, definition, delta, true)?;
     let presentation = |value: &NodePresentation| -> Result<(), ProjectCommandError> {
-        if value
-            .position
-            .iter()
-            .chain(&value.size)
-            .any(|v| !v.is_finite() || v.abs() > 10_000_000.)
-            || value.size.iter().any(|v| *v <= 0.)
-        {
+        if !value.validate() {
             return Err(invalid("invalid persistent node presentation"));
         }
         Ok(())
@@ -277,13 +271,7 @@ pub fn validate_persisted_blueprint_delta(
             serde_json::from_value(delta.clone()).map_err(|e| invalid(e.to_string()))?;
         let mut moved = std::collections::BTreeSet::new();
         for movement in &batch.moves {
-            if let Some(before) = &movement.before {
-                presentation(before)?;
-                if before.size != movement.after.size {
-                    return Err(invalid("persistent move changes node size"));
-                }
-            }
-            presentation(&movement.after)?;
+            validate_presentation_edit(movement.before.as_ref(), &movement.after, true)?;
             moved.insert(
                 parse_node_target(&movement.target)
                     .ok_or_else(|| invalid("persistent move target invalid"))?
@@ -352,19 +340,10 @@ pub fn validate_persisted_blueprint_delta(
     match node.edit {
         FieldDelta::Title { .. } | FieldDelta::Enabled { .. } => {}
         FieldDelta::Presentation { before, after } => {
-            if let Some(before) = &before {
-                presentation(before)?;
-            }
             let after = after
                 .as_ref()
-                .ok_or_else(|| invalid("persistent node move after missing"))?;
-            presentation(after)?;
-            if before
-                .as_ref()
-                .is_some_and(|before| before.size != after.size)
-            {
-                return Err(invalid("persistent node move size differs"));
-            }
+                .ok_or_else(|| invalid("persistent node presentation after missing"))?;
+            validate_presentation_edit(before.as_ref(), after, false)?;
         }
         FieldDelta::Property { before, after } => {
             for property in [&before, &after] {

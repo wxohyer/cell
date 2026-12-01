@@ -170,6 +170,88 @@ fn avoids_initial_payload_compare(
             || before.size.map(f32::to_bits) != after.size.map(f32::to_bits))
 }
 
+// A size edit shares the same presentation record, member paths and receipt
+// shape as a one-node move, with no group or graph planner.
+pub(super) fn prepare_resize(
+    state: &Working,
+    request: &SemanticActionRequest,
+    wire: u64,
+) -> Result<Option<Upper>, ProjectCommandError> {
+    if !state.indexed_definition()
+        || request.operation.as_str() != "blueprint.property_set"
+        || request.dry_run
+        || request.expected_revision.is_none()
+        || request.arguments.len() != 2
+        || request.target.kind.as_str() != "blueprint.node"
+    {
+        return Ok(None);
+    }
+    let Some(SemanticValue::Text(property)) = argument(request, "blueprint.property_name") else {
+        return Ok(None);
+    };
+    let Some(axis) = crate::project_adapter::node_dimension(property) else {
+        return Ok(None);
+    };
+    let Some(value) = argument(request, "blueprint.property_value")
+        .and_then(crate::project_adapter::node_dimension_value)
+    else {
+        return Ok(None);
+    };
+    let Some(key) = path(state, &request.target).and_then(cost_key) else {
+        return Ok(None);
+    };
+    let Some(image) = state
+        .node_tables
+        .get(&key.0)
+        .and_then(|members| members.get(&key.1))
+    else {
+        return Ok(None);
+    };
+    let Some(target) = reference_cost(&request.target)? else {
+        return Ok(None);
+    };
+    let mut after = image
+        .presentation
+        .clone()
+        .unwrap_or_else(|| NodePresentation::for_node(&image.node, [0., 0.]));
+    if after.size[axis] != value {
+        after.size[axis] = value;
+        if !avoids_initial_payload_compare(state, key, image, &after) {
+            return Ok(None);
+        }
+    }
+    let paths = total(&[
+        state.common_field_paths_upper(key)?.staged_shallow_bytes,
+        state
+            .indexes()
+            .presentation_path_upper(key.0)?
+            .staged_shallow_bytes,
+        caller_arc_shallow::<Working>()?,
+        caller_arc_shallow::<NodeImage>()?,
+    ])?;
+    let (stage, work) = move_envelope(
+        1,
+        target,
+        target.native,
+        target.wire,
+        0,
+        paths,
+        0,
+        wire,
+        state.base.document.definition().graphs.len(),
+    )?;
+    let shell = cell_project::project_domain_delta_shell_upper_bound(
+        "cell.blueprint",
+        PROGRAM_SCHEMA,
+        4096,
+    )?;
+    Ok(Some(Upper {
+        work_units: add(work, shell)?,
+        staged_bytes: add(stage, shell)?,
+        resident_bytes: add(stage, shell)?,
+    }))
+}
+
 /// A borrowed preflight over the actual selected references. Missing cached
 /// source facts, group movement, or any unproved request shape keeps the old
 /// generic upper. Returning Some never admits the request's semantics.

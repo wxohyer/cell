@@ -239,6 +239,16 @@ opt-level = 2
 [profile.test.package.eui]
 opt-level = 0
 
+# Text shaping and outline decoding share the desktop UI frame budget.
+[profile.dev.package.harfrust]
+opt-level = 2
+
+[profile.dev.package.skrifa]
+opt-level = 2
+
+[profile.dev.package.read-fonts]
+opt-level = 2
+
 # Keep the interactive research viewer's 200k+ point CPU ordering responsive in dev builds.
 [profile.dev.package.gaussian_splatting]
 opt-level = 3

@@ -4,6 +4,7 @@
 import argparse
 import re
 import time
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -14,14 +15,33 @@ def summarize(log, start, end):
     layout, mesh, preparation, presents = [], [], [], []
     mesh_bytes = atlas_bytes = 0
     last_update = None
+    monotonic_presents = []
+    captures, passes, pixels = Counter(), Counter(), Counter()
+    owners = {}
     for line in log.read_text().splitlines():
-        match = re.match(r"\[([^ ]+) DEBUG (cell_host_trace|cell_host_gpu_timing)\] ", line)
+        match = re.match(r"\[([^ ]+) DEBUG (cell_host_trace|cell_ui_surface)\] (.*)", line)
         if not match:
             continue
+        message = match[3]
+        registration = re.match(r"enabled=\S+ hierarchy=(\S+) inspector=(\S+)", message)
+        if registration:
+            owners = {registration[1]: "hierarchy", registration[2]: "inspector"}
         timestamp = datetime.fromisoformat(match[1]).timestamp()
         if not start <= timestamp <= end:
             continue
-        values = dict(re.findall(r"(\w+)=([0-9.]+)", line))
+        if match[2] == "cell_ui_surface":
+            present = re.match(r"present mono_ms=([0-9.]+)", message)
+            capture = re.match(r"capture owner=(\S+)", message)
+            submission = re.match(r"submitted owner=(\S+) generation=\d+ pixels=(\d+)x(\d+)", message)
+            if present:
+                monotonic_presents.append(float(present[1]))
+            elif capture:
+                captures[capture[1]] += 1
+            elif submission:
+                passes[submission[1]] += 1
+                pixels[submission[1]] += int(submission[2]) * int(submission[3])
+            continue
+        values = dict(re.findall(r"(\w+)=([0-9.]+)", message))
         if " update_ui " in line:
             last_update = timestamp
             layout.append(float(values["layout_ms"]))
@@ -35,14 +55,25 @@ def summarize(log, start, end):
         elif " present result=Ok" in line:
             presents.append(timestamp)
 
-    print(f"{log.parent.name} presents={len(presents)} UI={len(layout)} "
+    print(f"{log.parent.name} presents={len(monotonic_presents or presents)} UI={len(layout)} "
           f"mesh_bytes={mesh_bytes} atlas_bytes={atlas_bytes}")
-    intervals = [
-        (current - previous) * 1000
-        for previous, current in zip(presents, presents[1:])
-    ]
+    if monotonic_presents:
+        intervals = [
+            current - previous
+            for previous, current in zip(monotonic_presents, monotonic_presents[1:])
+        ]
+        interval_name = "host_monotonic_interval_ms"
+    else:
+        intervals = [
+            (current - previous) * 1000
+            for previous, current in zip(presents, presents[1:])
+        ]
+        interval_name = "host_log_interval_ms"
+    for owner, side in owners.items():
+        print(f"  {side} CPU_captures={captures[owner]} GPU_passes={passes[owner]} pixels={pixels[owner]}")
+
     for name, values in [
-        ("host_interval_ms", intervals),
+        (interval_name, intervals),
         ("layout_ms", layout),
         ("mesh_ms", mesh),
         ("post_update_to_upload_log_ms", preparation),

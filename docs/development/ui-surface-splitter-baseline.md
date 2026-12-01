@@ -39,6 +39,36 @@ ScreenCaptureKit 以固定探针横截线识别真实窗口中的蓝色分隔条
 
 本机证据在采集目录下的 `surfaces-baseline-022647-*`。各轮包含窗口前景坐标、事件时间、探针轨迹、拖动前后截图，另有独立 Host 日志与运行态课件截图。
 
+## 阶段 1 首轮同一二进制开关验收
+
+该轮候选 SHA-256 为
+`4b023251113be644c9843f7c8058a101f5856b043e5fca69c22e65f3b5f38c95`。
+实机证据目录为 `/Volumes/App/codex/cell-splitter-phases/live` 下的
+`surface-candidate-final-024257-*`。缓存打开时，静止左右表面分别以 520×1686 和 600×1686 物理像素输出。中央画布空白区的 90 Hz 指针事件驱动 359 次窗口提交，期间左右都继续被采样，离屏 GPU pass 与 CPU 子树捕获均为零。
+
+| 关注窗口 | Host 提交 | 左侧 / 右侧离屏 GPU pass | 左侧 / 右侧 CPU 子树捕获 |
+| --- | ---: | ---: | ---: |
+| 中央驱动，面板静止 | 359 | 0 / 0 | 0 / 0 |
+| 只折叠左层级的课程导航分支 | 7 | 1 / 0 | 6 / 1 |
+| 只折叠右 Inspector 的 Slot 属性组 | 12 | 0 / 2 | 7 / 10 |
+
+进入单侧计数窗口前将鼠标移至中央画布并等待两侧稳定。另一侧始终复用已提交的 GPU 纹理。折叠触发布局及其保守捕获，CPU 捕获计数与成功提交离屏 pass 的计数分别来自 `capture owner` 和 `submitted owner`。
+
+缓存开关两组各比对九组同态截图，覆盖静态、左右折叠、中文插入及取消、颜色弹层打开及关闭、拖出窗口释放。右侧 1,005,836 像素全部相同，左侧 874,640 像素每张最多 38 个像素改变，单通道最大值差为 2（8 位 sRGB）。微信拼音输入法在 Inspector 名称插入“中”，按 Esc 后恢复原名称，两组各收到 10 条平台 IME 事件。颜色弹层以已选的课题 Label 文字颜色打开，按 Esc 后回到 Inspector。在窗口局部坐标 x=-10 释放后左栏收起，继续移动鼠标时窗口边缘探针的 37,180 像素不变。两个副本的 422 个项目内容文件逐文件一致。
+
+无日志计时共 18 轮，分别为每条分隔条在缓存关闭、开启时各三轮。表中数值取各轮统计的中位数。
+
+| 分隔条 | 缓存 | 可见更新间隔 P50 / P95 / P99（ms） | 三轮 P95 范围（ms） | >16.67 / >33.33 ms |
+| --- | --- | ---: | ---: | ---: |
+| 左侧层级树 | 关 | 16.64 / 18.98 / 20.91 | 18.92–19.62 | 49.56% / 0.00% |
+| 左侧层级树 | 开 | 16.68 / 18.90 / 19.88 | 18.53–19.15 | 50.44% / 0.00% |
+| 右侧 Inspector | 关 | 16.65 / 18.64 / 19.23 | 18.43–18.68 | 49.56% / 0.00% |
+| 右侧 Inspector | 开 | 16.65 / 18.66 / 19.93 | 18.66–19.07 | 48.68% / 0.00% |
+| 底部 Project | 关 | 16.59 / 18.93 / 19.66 | 18.80–19.01 | 48.25% / 0.00% |
+| 底部 Project | 开 | 16.63 / 19.00 / 19.97 | 18.00–19.48 | 47.58% / 0.00% |
+
+三方向 P95 差值小于各轮波动。缓存开启的底部首轮 P99 为 33.07 ms，2 个间隔超过 33.33 ms（0.90%）；另外两轮的 P99 为 19.55、19.97 ms。全部 18 轮的探针落点为 380、1068、526 px，根 VBox 均选中，每个项目副本的 422 个内容文件均与源项目相同。源课件本身的 422 文件清单前后复验一致。
+
 ## 复跑配方
 
 采集依赖 macOS 屏幕录制和辅助功能权限以及原生前台会话。本机源课件和 ScreenCaptureKit 测量工具在 `/Volumes/App/codex/cell-splitter-phases/live`。其中 `qa60-run.sh` 为窗口启动和隔离配方，`qa60-measure.swift`、`measure.swift` 提供轨迹和截图采集，`project-compare.py` 验证项目内容。
@@ -56,7 +86,9 @@ python3 scripts/report_ui_surface_drag.py "$live"/"$tag"-[123]-*
 python3 "$live/project-compare.py" "$live/Parabola-QA.cell" "$live"/"$tag"-[123]-*
 ```
 
-候选使用同一个二进制，在两组相同轨迹中分别设 `CELL_UI_SURFACE_CACHE=0` 和 `CELL_UI_SURFACE_CACHE=1`。计时轮关闭 `RUST_LOG`，窗口层布局、构网及上传总字节另启 `RUST_LOG=cell_host_trace=debug,cell_host_gpu_timing=debug` 独立采样。三条分隔条的释放点与最后一次移动不同，从 `window-pre-release.png`、`window-after.png` 或末个探针坐标检查真正的释放落点。项目校验覆盖项目清单、发布头和内容段，忽略会话锁及租约。
+候选使用同一个二进制，在每轮、每条轨迹的相邻运行分别设 `CELL_UI_SURFACE_CACHE=0` 和 `CELL_UI_SURFACE_CACHE=1`。用采集目录的 `surface-compare-modes.sh <tag> <binary>` 自动交替模式，开跑前用截图确认根 VBox 选中。计时轮关闭 `RUST_LOG`，窗口层布局、构网及上传总字节另启 `RUST_LOG=cell_host_trace=debug,cell_host_gpu_timing=debug` 独立采样。三条分隔条的释放点与最后一次移动不同，从 `window-pre-release.png`、`window-after.png` 或末个探针坐标检查真正的释放落点。项目校验覆盖项目清单、发布头和内容段，忽略会话锁及租约。
+
+独立 Host 时间使用 [日志汇总脚本](../../scripts/report_ui_surface_host.py)，开关组可运行采集目录的 `surface-host-compare.sh <tag> <binary>`。同一次开机内，分隔条日志可将 `events.txt` 的 `start` 和 `start+6` 作为参数，配合 `--uptime` 读取；静止、焦点光标及系数操作使用脚本记录的 Unix 时间。独立的运行态采集入口为采集目录的 `surfaces-supplement.sh <tag> <binary> full`，启动测试界面后在 (283, 611) 聚焦数字框，在 (185, 611) 以 90 Hz 轨迹拖动 a 滑块 6 秒。
 
 
-独立 Host 时间使用 [日志汇总脚本](../../scripts/report_ui_surface_host.py)。同一次开机内，分隔条日志可将 `events.txt` 的 `start` 和 `start+6` 作为参数，配合 `--uptime` 读取；静止、焦点光标及系数操作使用脚本记录的 Unix 时间。独立的运行态采集入口为采集目录的 `surfaces-supplement.sh <tag> <binary> full`，启动测试界面后在 (283, 611) 聚焦数字框，在 (185, 611) 以 90 Hz 轨迹拖动 a 滑块 6 秒。
+缓存隔离和截图比对入口为采集目录的 `surface-isolation-compare.sh <tag> <binary>`。它以 `cell_ui_surface` 记录采样、CPU 捕获和离屏提交，以 `cell_input_trace` 保留平台 IME 收件和输入路径。运行前准备启用的中文输入源，可通过 `CELL_QA_IME_SOURCE` 向配方传入其 macOS 输入源 ID。

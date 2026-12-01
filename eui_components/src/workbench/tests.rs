@@ -3923,6 +3923,30 @@ fn primary_splitter_tracks_fast_drag_into_tree_and_collapses_one_pixel_below_min
 }
 
 #[test]
+fn region_reuses_its_assigned_rect_until_content_needs_layout() {
+    let rect = rect_xywh(50., 20., 180., 200.);
+    let mut label = Label::new("short");
+    arrange_region(&mut label, rect, None);
+    label.mark_clean();
+    let original = label.bounds();
+    assert!(original.width() > 0.);
+    arrange_region(&mut label, rect, Some(rect));
+    assert!(
+        !label.is_dirty(),
+        "a clean region should not be laid out again"
+    );
+
+    label.set_text("a much wider label");
+    arrange_region(&mut label, rect, Some(rect));
+    assert!(label.bounds().width() > original.width());
+
+    label.mark_clean();
+    let moved = rect_xywh(60., 30., 180., 200.);
+    arrange_region(&mut label, moved, Some(rect));
+    assert_eq!(label.bounds().min, moved.min);
+}
+
+#[test]
 fn captured_workbench_move_burst_arranges_once_and_keeps_every_resize() {
     use eui::{ApplicationLayerHost, UiRuntime};
     use input::UiInputCollector;

@@ -303,6 +303,9 @@ workbench.reset_layout();
 workbench.restore(&saved);
 ```
 
+分隔条捕获期间，工作台仍重新计算全部区域和热区几何。分配矩形和字体测量环境
+相同、且活动子树没有布局失效的区域可以沿用已有排列。浮层和模态继续按正常路径布局。
+
 声明式根节点使用 `<Workbench>`，四个必需 Slot 为 `PrimarySideBar`、`EditorArea`、
 `SecondarySideBar` 和 `PanelRegion`，可选 `ActivityBarSlot`、`TitleBar` 与 `BottomBar`。完整可运行组合见
 [`examples/eui/workbench`](../examples/eui/workbench/README.md)。

@@ -84,7 +84,8 @@ pub(crate) fn with_font_measurement_service<R>(
     operation(&measurement_service())
 }
 
-pub(crate) fn active_font_measurement_stamp() -> Option<MeasurementStamp> {
+/// Identity of the active font catalog and device scale for geometry reuse.
+pub fn active_font_measurement_stamp() -> Option<MeasurementStamp> {
     with_active_font_measurement_service(|service| service.measurement_stamp())
 }
 

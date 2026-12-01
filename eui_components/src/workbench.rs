@@ -1,6 +1,8 @@
 mod chrome;
 mod dragging;
 mod layout;
+use eui::font::MeasurementStamp;
+use eui::widgets::widget::text_measure::active_font_measurement_stamp;
 use eui::{
     CursorIcon, EventContext, EventState, IconRequestCollector, OverlayDescriptor,
     OverlayDismissPolicy, OverlayKind, OverlayPointerPolicy, PointerButton, PointerEvent,
@@ -503,6 +505,7 @@ pub struct Workbench {
     /// Transient runtime attachment; never part of the persisted Dock layout.
     exclusive_auxiliary_region: Option<WorkbenchRegion>,
     geometry: WorkbenchGeometry,
+    arranged_font: Option<MeasurementStamp>,
     splitters: Vec<WorkbenchSplitter>,
     hovered_splitter: Option<SplitterKind>,
     splitter_pointer: Option<Vec2>,
@@ -513,6 +516,22 @@ pub struct Workbench {
     theme_managed: bool,
     dirty: bool,
     layout_dirty: bool,
+}
+
+/// A clean parent can contain a child that changed its intrinsic geometry.
+fn region_needs_layout(widget: &dyn Widget) -> bool {
+    if widget.invalidation().needs_layout() {
+        return true;
+    }
+    let mut needs_layout = false;
+    widget.visit_children(&mut |child| needs_layout |= region_needs_layout(child));
+    needs_layout
+}
+
+fn arrange_region(widget: &mut dyn Widget, next: Rect, previous: Option<Rect>) {
+    if previous != Some(next) || region_needs_layout(widget) {
+        widget.layout(next.min, next.size());
+    }
 }
 
 impl Workbench {
@@ -601,6 +620,7 @@ impl Workbench {
             editor_maximized: false,
             exclusive_auxiliary_region: None,
             geometry: WorkbenchGeometry::default(),
+            arranged_font: None,
             splitters: Vec::new(),
             hovered_splitter: None,
             splitter_pointer: None,
@@ -809,6 +829,7 @@ impl Workbench {
 
     pub fn set_activity_bar(&mut self, activity_bar: Option<WidgetRef>) {
         self.activity_bar = activity_bar;
+        self.arranged_font = None;
         self.sync_activity_from_layout();
         self.dirty = true;
         self.layout_dirty = true;
@@ -842,6 +863,7 @@ impl Workbench {
 
     pub fn set_title_bar(&mut self, title_bar: WorkbenchTitleBar) {
         self.title_bar = title_bar;
+        self.arranged_font = None;
         self.dirty = true;
         self.layout_dirty = true;
     }
@@ -858,6 +880,7 @@ impl Workbench {
 
     pub fn set_bottom_bar(&mut self, bottom_bar: WorkbenchBottomBar) {
         self.bottom_bar = bottom_bar;
+        self.arranged_font = None;
         self.dirty = true;
         self.layout_dirty = true;
     }
@@ -1359,6 +1382,7 @@ impl Widget for Workbench {
             self.layout_dirty = true;
         }
         if self.exclusive_body.is_some() {
+            self.arranged_font = None;
             // Runtime chrome keeps the title bar even when the covered panel was maximized.
             let title_height = self.style.title_bar_height.min(max_size.y.max(0.));
             self.geometry.title_bar = rect_xywh(origin.x, origin.y, max_size.x, title_height);
@@ -1376,6 +1400,10 @@ impl Widget for Workbench {
                 .layout(runtime.min, runtime.size());
             return;
         }
+        let font = active_font_measurement_stamp();
+        let previous =
+            (self.dragging_splitter.is_some() && font.is_some() && self.arranged_font == font)
+                .then_some(self.geometry);
         self.normalize_layout_state();
         let panel_fills_workbench = self.layout_state.panel_maximized
             && self.layout_state.panel_visible
@@ -1421,29 +1449,43 @@ impl Widget for Workbench {
         self.refresh_splitter_hover();
 
         if let Some(activity) = &mut self.activity_bar {
-            activity.layout(
-                self.geometry.activity_bar.min,
-                self.geometry.activity_bar.size(),
+            arrange_region(
+                activity.as_mut(),
+                self.geometry.activity_bar,
+                previous.map(|g| g.activity_bar),
             );
         }
-        self.primary_side_bar.layout(
-            self.geometry.primary_side_bar.min,
-            self.geometry.primary_side_bar.size(),
+        arrange_region(
+            self.primary_side_bar.as_mut(),
+            self.geometry.primary_side_bar,
+            previous.map(|g| g.primary_side_bar),
         );
-        self.editor
-            .layout(self.geometry.editor.min, self.geometry.editor.size());
-        self.secondary_side_bar.layout(
-            self.geometry.secondary_side_bar.min,
-            self.geometry.secondary_side_bar.size(),
+        arrange_region(
+            self.editor.as_mut(),
+            self.geometry.editor,
+            previous.map(|g| g.editor),
         );
-        self.panel
-            .layout(self.geometry.panel.min, self.geometry.panel.size());
-        self.title_bar
-            .layout(self.geometry.title_bar.min, self.geometry.title_bar.size());
-        self.bottom_bar.layout(
-            self.geometry.status_bar.min,
-            self.geometry.status_bar.size(),
+        arrange_region(
+            self.secondary_side_bar.as_mut(),
+            self.geometry.secondary_side_bar,
+            previous.map(|g| g.secondary_side_bar),
         );
+        arrange_region(
+            self.panel.as_mut(),
+            self.geometry.panel,
+            previous.map(|g| g.panel),
+        );
+        arrange_region(
+            &mut self.title_bar,
+            self.geometry.title_bar,
+            previous.map(|g| g.title_bar),
+        );
+        arrange_region(
+            &mut self.bottom_bar,
+            self.geometry.status_bar,
+            previous.map(|g| g.status_bar),
+        );
+        self.arranged_font = font;
         if let Some(overlay) = &mut self.overlay {
             let preferred = overlay.preferred_size();
             let size = Vec2::new(

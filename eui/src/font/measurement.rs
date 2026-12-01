@@ -21,7 +21,7 @@ pub(super) type SharedFontError = Arc<Mutex<Option<FontLoadError>>>;
 /// 上下文身份、目录代次与精确 hint 墨迹使用的物理倍率。
 /// 像素裁减/扩容不改变该戳。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct MeasurementStamp {
+pub struct MeasurementStamp {
     context: uuid::Uuid,
     catalog_revision: u64,
     scale_bits: u32,

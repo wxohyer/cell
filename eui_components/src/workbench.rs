@@ -1668,7 +1668,25 @@ impl Widget for Workbench {
                 PointerEventKind::Up | PointerEventKind::Cancel => ctx.release_pointer(),
                 PointerEventKind::Enter | PointerEventKind::Move | PointerEventKind::Leave => {}
             }
-            ctx.apply_widget_update(self.update_splitters(*pointer));
+            let drag_before = self.dragging_splitter;
+            let update = self.update_splitters(*pointer);
+            let deferred_surface = if pointer.kind == PointerEventKind::Move
+                && update.layout_requested
+                && !update
+                    .actions
+                    .iter()
+                    .any(|action| action.kind == UiActionKind::ViewChanged)
+                && let (Some(before), Some(after)) = (drag_before, self.dragging_splitter)
+                && before.was_collapsed == after.was_collapsed
+            {
+                self.pending_splitter_hit(after.kind)
+            } else {
+                None
+            };
+            ctx.apply_widget_update(update);
+            if let Some(hit) = deferred_surface {
+                ctx.coalesce_captured_move_layout_in(hit);
+            }
             if pointer.kind == PointerEventKind::Move && !pointer.pressed {
                 ctx.release_pointer();
             }

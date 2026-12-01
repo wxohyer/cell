@@ -5,7 +5,7 @@ pub(super) fn rect_contains(rect: Rect, point: Vec2) -> bool {
 }
 
 pub(super) fn blocks_host_pointer_at(root: &dyn Widget, position: Vec2) -> bool {
-    match hit_result(root, position, Vec2::ZERO, true, false) {
+    match hit_result(root, position, Vec2::ZERO, true, false, None) {
         HitResult::Blocked => true,
         HitResult::Miss => false,
         HitResult::Target(path) => {
@@ -14,7 +14,7 @@ pub(super) fn blocks_host_pointer_at(root: &dyn Widget, position: Vec2) -> bool 
     }
 }
 pub(super) fn blocks_host_wheel_at(root: &dyn Widget, position: Vec2) -> bool {
-    match hit_result(root, position, Vec2::ZERO, true, false) {
+    match hit_result(root, position, Vec2::ZERO, true, false, None) {
         HitResult::Blocked => true,
         HitResult::Miss => false,
         HitResult::Target(path) => wheel_input_on_path(root, &path, position, Vec2::ZERO),
@@ -80,7 +80,7 @@ fn host_pointer_interaction_on_path(
 }
 
 pub(super) fn pointer_event_path(root: &dyn Widget, position: Vec2) -> Vec<WidgetId> {
-    match hit_result(root, position, Vec2::ZERO, false, false) {
+    match hit_result(root, position, Vec2::ZERO, false, false, None) {
         HitResult::Target(path) => path,
         HitResult::Blocked => Vec::new(),
         HitResult::Miss if root.hit_test_behavior() == crate::HitTestBehavior::SelfAndChildren => {
@@ -88,6 +88,20 @@ pub(super) fn pointer_event_path(root: &dyn Widget, position: Vec2) -> Vec<Widge
         }
         HitResult::Miss => Vec::new(),
     }
+}
+
+/// Check that the pending target's own priority surface wins. Its children
+/// still have their old bounds, so a miss inside this branch cannot qualify.
+pub(super) fn hits_pending_capture_surface(
+    root: &dyn Widget,
+    position: Vec2,
+    surface: (WidgetId, Rect),
+    capture: &[WidgetId],
+) -> bool {
+    matches!(
+        hit_result(root, position, Vec2::ZERO, false, false, Some(surface)),
+        HitResult::Target(path) if path == capture
+    )
 }
 
 pub(super) fn dispatch_pointer_event_on_path(
@@ -580,7 +594,19 @@ fn merge_event_output(frame: &mut UiFrame, output: EventOutput, owner: WidgetId,
             frame.event_paint_requested = true;
             frame.event_paint_owners.insert(owner);
         }
-        WidgetInvalidation::Layout => frame.post_interaction_layout = true,
+        WidgetInvalidation::Layout => {
+            if let Some(surface) = output.captured_move_layout_surface
+                && owner == event.target
+                && matches!(&event.kind, UiEventKind::Pointer(pointer)
+                    if pointer.kind == PointerEventKind::Move
+                        && pointer.button == PointerButton::Primary
+                        && pointer.pressed)
+            {
+                frame.captured_move_layout_surface = Some((owner, surface));
+            } else {
+                frame.post_interaction_layout = true;
+            }
+        }
     }
     if let Some(cursor_icon) = output.cursor_icon {
         frame.cursor_icon = Some(cursor_icon);
@@ -770,7 +796,7 @@ pub(super) fn hit_test_path_with_translation(
     position: Vec2,
     translation: Vec2,
 ) -> Option<Vec<WidgetId>> {
-    match hit_result(widget, position, translation, false, false) {
+    match hit_result(widget, position, translation, false, false, None) {
         HitResult::Target(path) => Some(path),
         HitResult::Blocked | HitResult::Miss => None,
     }
@@ -789,6 +815,7 @@ fn hit_result(
     translation: Vec2,
     block_disabled: bool,
     ancestor_disabled: bool,
+    pending_surface: Option<(WidgetId, Rect)>,
 ) -> HitResult {
     let state = widget.widget_state();
     let local_position = position - translation;
@@ -808,6 +835,15 @@ fn hit_result(
     if disabled && behavior == crate::HitTestBehavior::SelfAndChildren {
         return HitResult::Blocked;
     }
+    if let Some((owner, surface)) = pending_surface
+        && widget.id() == owner
+    {
+        return if rect_contains(surface, local_position) {
+            HitResult::Target(vec![owner])
+        } else {
+            HitResult::Miss
+        };
+    }
     if widget.captures_pointer_before_children(local_position) {
         return HitResult::Target(vec![widget.id()]);
     }
@@ -824,6 +860,7 @@ fn hit_result(
             child_translation,
             block_disabled,
             disabled,
+            pending_surface,
         ) {
             HitResult::Target(mut path) => {
                 path.insert(0, widget.id());

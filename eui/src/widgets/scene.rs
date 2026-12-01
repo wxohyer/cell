@@ -128,6 +128,7 @@ pub struct UiInput {
 /// 保序输入流中的一次事务；旧快照入口也使用同一路由器。
 pub(crate) struct UiInputTransaction {
     pub input: UiInput,
+    pub pointer_move: bool,
     pub focus: Option<UiFocusRequest>,
     pub semantic: Option<Vec<UiEventKind>>,
     pub accessibility: Option<crate::semantics::QueuedSemanticsAction>,
@@ -176,6 +177,7 @@ pub struct UiFrame {
     focused_widget: Option<WidgetId>,
     focus_visible: bool,
     post_interaction_layout: bool,
+    captured_move_layout_surface: Option<(WidgetId, Rect)>,
     event_focus_request: Option<WidgetId>,
     pointer_capture_request: Option<PointerCaptureRequest>,
     // Only this primary gesture owner may release capture from a hover notification.
@@ -732,6 +734,7 @@ impl UiScene {
         self.update_transactions(
             size,
             vec![UiInputTransaction {
+                pointer_move: false,
                 accessibility: None,
                 input,
                 focus: None,
@@ -748,6 +751,7 @@ impl UiScene {
         self.update_transactions(
             size,
             vec![UiInputTransaction {
+                pointer_move: false,
                 accessibility: None,
                 input,
                 focus: None,
@@ -769,6 +773,7 @@ impl UiScene {
         self.update_transactions(
             size,
             vec![UiInputTransaction {
+                pointer_move: false,
                 input,
                 focus: None,
                 semantic: None,
@@ -904,6 +909,7 @@ impl UiScene {
         let mut input_base_changed = false;
         self.refresh_overlay_keyboard_owner();
         let mut announced_focus = self.focus.current();
+        let mut deferred_capture_surface = None;
         for (transaction_index, transaction) in inputs.iter().enumerate() {
             // 布局可能测量了失败文本；不得对其后备空几何做命中测试，
             // 即使此前事务已重新布局也一样。
@@ -918,7 +924,10 @@ impl UiScene {
                     .as_ref()
                     .is_some_and(|events| !events.is_empty())
                 || !input_is_idle(input, self.last_pointer_position, self.window_focused);
-            if content_transaction {
+            // A continued resize only reaches the already captured surface.
+            // The settled geometry and normal preparation gate are required
+            // for every other transaction.
+            if content_transaction && deferred_capture_surface.is_none() {
                 self.refresh_resource_dirtiness();
                 self.dirty |=
                     tree_invalidation(self.root.as_ref()).needs_paint() || pending_paint_requested;
@@ -1147,7 +1156,11 @@ impl UiScene {
             announced_focus = current_focus;
 
             if let Some(pointer) = input.pointer {
-                let hover_path = if frame.blocking_overlay_path.is_empty() {
+                let hover_path = if deferred_capture_surface.is_some() {
+                    // The previous transaction verified that this position
+                    // still hits the same captured surface after its resize.
+                    self.pointer_hover_path.clone()
+                } else if frame.blocking_overlay_path.is_empty() {
                     pointer_event_path(self.root(), pointer.position)
                 } else {
                     frame.blocking_overlay_path.clone()
@@ -1173,6 +1186,7 @@ impl UiScene {
                     .as_ref()
                     .filter(|_| self.pointer_capture_button == PointerButton::Primary)
                     .and_then(|path| path.last().copied());
+                let index_was_dirty = self.widget_index_dirty;
                 dispatch_pointer_boundary_events(
                     self.root_mut(),
                     &previous_hover_path,
@@ -1266,6 +1280,13 @@ impl UiScene {
                         input.modifiers,
                         &mut frame,
                     );
+                    if frame.captured_move_layout_surface.is_some()
+                        && previous_hover_path == hover_path
+                    {
+                        // No boundary callbacks ran, and the capture owner
+                        // declared that the size change preserves routing.
+                        self.widget_index_dirty = index_was_dirty;
+                    }
                     if let Some(request) = frame.pointer_capture_request.take() {
                         self.pointer_capture = pointer_capture_path(&path, request);
                     }
@@ -1513,7 +1534,37 @@ impl UiScene {
             }
             self.resolve_clipboard_intents(&mut frame);
 
-            // 下一事件之前提交交互几何和作用域，
+            let capture_surface = frame
+                .captured_move_layout_surface
+                .take()
+                .or(deferred_capture_surface);
+            deferred_capture_surface = capture_surface.filter(|surface| {
+                transaction.pointer_move
+                    && !frame.post_interaction_layout
+                    && !frame.event_paint_requested
+                    && !self.widget_index_dirty
+                    && self.overlays.entries().is_empty()
+                    && self.pointer_capture_button == PointerButton::Primary
+                    && frame.pointer_capture_request.is_none()
+                    && self.pointer_capture.as_deref() == Some(self.pointer_hover_path.as_slice())
+                    && self.pointer_hover_path.last() == Some(&surface.0)
+                    && inputs.get(transaction_index + 1).is_some_and(|next| {
+                        next.pointer_move
+                            && next.input.pointer.is_some_and(|pointer| {
+                                pointer.pressed
+                                    && hits_pending_capture_surface(
+                                        self.root(),
+                                        pointer.position,
+                                        *surface,
+                                        &self.pointer_hover_path,
+                                    )
+                            })
+                    })
+            });
+            frame.post_interaction_layout |=
+                capture_surface.is_some() && deferred_capture_surface.is_none();
+
+            // 下一事件之前提交它会读取的交互几何和作用域，
             // 不推进动画时钟，也不生成中间网格。
             let transaction_layout_started = Instant::now();
             if frame.post_interaction_layout {
@@ -2302,6 +2353,7 @@ mod font_measurement_input_gate_tests {
     }
     fn down() -> UiInputTransaction {
         UiInputTransaction {
+            pointer_move: false,
             input: UiInput {
                 pointer: Some(PointerState {
                     position: Vec2::new(20.0, 20.0),
@@ -2355,6 +2407,7 @@ mod font_measurement_input_gate_tests {
         let frame = scene.update_transactions(
             Vec2::new(200.0, 80.0),
             vec![UiInputTransaction {
+                pointer_move: false,
                 input: UiInput {
                     text_edit: Some(crate::TextEditState {
                         insert: Some("X".into()),
@@ -2456,6 +2509,7 @@ mod font_measurement_input_gate_tests {
         let frame = scene.update_transactions(
             Vec2::new(200., 80.),
             vec![UiInputTransaction {
+                pointer_move: false,
                 input: UiInput {
                     window_focused: Some(true),
                     pointer: Some(PointerState {
@@ -2664,6 +2718,7 @@ mod font_source_mesh_recovery_repro {
             scene.update_transactions(
                 Vec2::new(260.0, 80.0),
                 vec![UiInputTransaction {
+                    pointer_move: false,
                     input: UiInput {
                         pointer: Some(PointerState {
                             position: Vec2::new(

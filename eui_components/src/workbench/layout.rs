@@ -75,23 +75,52 @@ impl Workbench {
     }
 
     pub(super) fn arrange_content(&mut self, content: Rect) {
+        let mut geometry = self.geometry;
+        let mut splitters = std::mem::take(&mut self.splitters);
+        splitters.clear();
+        self.content_layout(content, &mut geometry, |splitter| splitters.push(splitter));
+        self.geometry = geometry;
+        self.splitters = splitters;
+    }
+
+    /// Ordinary size updates leave the chrome and the Workbench's assigned bounds
+    /// unchanged. Use the same layout math to predict where its sash captures hits.
+    pub(super) fn pending_splitter_hit(&self, kind: SplitterKind) -> Option<Rect> {
+        let content = Rect::from_min_max(
+            Vec2::new(self.bounds.min.x, self.geometry.title_bar.max.y),
+            Vec2::new(self.bounds.max.x, self.geometry.status_bar.min.y),
+        );
+        let mut geometry = self.geometry;
+        let mut hit = None;
+        self.content_layout(content, &mut geometry, |splitter| {
+            if splitter.kind == kind {
+                hit = Some(splitter.hit);
+            }
+        });
+        hit
+    }
+
+    fn content_layout(
+        &self,
+        content: Rect,
+        geometry: &mut WorkbenchGeometry,
+        mut push_splitter: impl FnMut(WorkbenchSplitter),
+    ) {
         if self.editor_maximized {
-            self.geometry.activity_bar = zero_at(content.min);
-            self.geometry.primary_side_bar = zero_at(content.min);
-            self.geometry.secondary_side_bar = zero_at(content.min);
-            self.geometry.panel = zero_at(content.min);
-            self.geometry.editor = content;
-            self.splitters.clear();
+            geometry.activity_bar = zero_at(content.min);
+            geometry.primary_side_bar = zero_at(content.min);
+            geometry.secondary_side_bar = zero_at(content.min);
+            geometry.panel = zero_at(content.min);
+            geometry.editor = content;
             return;
         }
-        self.splitters.clear();
         if self.layout_state.panel_maximized && self.layout_state.panel_visible {
             let hidden = zero_at(content.min);
-            self.geometry.activity_bar = hidden;
-            self.geometry.primary_side_bar = hidden;
-            self.geometry.editor = hidden;
-            self.geometry.secondary_side_bar = hidden;
-            self.geometry.panel = content;
+            geometry.activity_bar = hidden;
+            geometry.primary_side_bar = hidden;
+            geometry.editor = hidden;
+            geometry.secondary_side_bar = hidden;
+            geometry.panel = content;
             return;
         }
 
@@ -186,33 +215,38 @@ impl Workbench {
             (secondary, sash)
         };
 
-        self.geometry.activity_bar = activity_rect;
-        self.geometry.primary_side_bar = primary_rect;
-        self.geometry.secondary_side_bar = secondary_rect;
+        geometry.activity_bar = activity_rect;
+        geometry.primary_side_bar = primary_rect;
+        geometry.secondary_side_bar = secondary_rect;
         if primary_width > 0.0 || activity_width > 0.0 {
-            self.push_splitter(
+            push_splitter(self.make_splitter(
                 SplitterKind::Primary,
                 primary_splitter,
                 CursorIcon::EwResize,
                 primary_width <= 0.0,
-            );
+            ));
         }
         if secondary_width > 0.0 {
-            self.push_splitter(
+            push_splitter(self.make_splitter(
                 SplitterKind::Secondary,
                 secondary_splitter,
                 CursorIcon::EwResize,
                 false,
-            );
+            ));
         }
 
-        self.arrange_editor_and_panel(main);
+        self.arrange_editor_and_panel(main, geometry, push_splitter);
     }
 
-    pub(super) fn arrange_editor_and_panel(&mut self, main: Rect) {
+    fn arrange_editor_and_panel(
+        &self,
+        main: Rect,
+        geometry: &mut WorkbenchGeometry,
+        mut push_splitter: impl FnMut(WorkbenchSplitter),
+    ) {
         if !self.layout_state.panel_visible {
-            self.geometry.panel = zero_at(main.max);
-            self.geometry.editor = self.centered_editor_rect(main);
+            geometry.panel = zero_at(main.max);
+            geometry.editor = self.centered_editor_rect(main);
             return;
         }
         let splitter = self.style.splitter_size;
@@ -233,9 +267,14 @@ impl Workbench {
                 );
                 let sash = horizontal_splitter(panel.min.y - splitter, main, splitter);
                 let editor = Rect::from_min_max(main.min, Vec2::new(main.max.x, sash.min.y));
-                self.geometry.panel = panel;
-                self.geometry.editor = self.centered_editor_rect(editor);
-                self.push_splitter(SplitterKind::Panel, sash, CursorIcon::NsResize, false);
+                geometry.panel = panel;
+                geometry.editor = self.centered_editor_rect(editor);
+                push_splitter(self.make_splitter(
+                    SplitterKind::Panel,
+                    sash,
+                    CursorIcon::NsResize,
+                    false,
+                ));
             }
             WorkbenchPanelPosition::Left => {
                 let max_panel = (main.width() - self.style.editor_min_width - splitter).max(0.0);
@@ -248,9 +287,14 @@ impl Workbench {
                 let panel = rect_xywh(main.min.x, main.min.y, panel_size, main.height());
                 let sash = vertical_splitter(panel.max.x, main, splitter);
                 let editor = Rect::from_min_max(Vec2::new(sash.max.x, main.min.y), main.max);
-                self.geometry.panel = panel;
-                self.geometry.editor = self.centered_editor_rect(editor);
-                self.push_splitter(SplitterKind::Panel, sash, CursorIcon::EwResize, false);
+                geometry.panel = panel;
+                geometry.editor = self.centered_editor_rect(editor);
+                push_splitter(self.make_splitter(
+                    SplitterKind::Panel,
+                    sash,
+                    CursorIcon::EwResize,
+                    false,
+                ));
             }
             WorkbenchPanelPosition::Right => {
                 let max_panel = (main.width() - self.style.editor_min_width - splitter).max(0.0);
@@ -268,9 +312,14 @@ impl Workbench {
                 );
                 let sash = vertical_splitter(panel.min.x - splitter, main, splitter);
                 let editor = Rect::from_min_max(main.min, Vec2::new(sash.min.x, main.max.y));
-                self.geometry.panel = panel;
-                self.geometry.editor = self.centered_editor_rect(editor);
-                self.push_splitter(SplitterKind::Panel, sash, CursorIcon::EwResize, false);
+                geometry.panel = panel;
+                geometry.editor = self.centered_editor_rect(editor);
+                push_splitter(self.make_splitter(
+                    SplitterKind::Panel,
+                    sash,
+                    CursorIcon::EwResize,
+                    false,
+                ));
             }
         }
     }
@@ -289,13 +338,13 @@ impl Workbench {
         rect_xywh(left, editor.min.y, width, editor.height())
     }
 
-    pub(super) fn push_splitter(
-        &mut self,
+    fn make_splitter(
+        &self,
         kind: SplitterKind,
         visual: Rect,
         cursor: CursorIcon,
         collapsed: bool,
-    ) {
+    ) -> WorkbenchSplitter {
         let extension = self.style.splitter_hit_extend.max(0.0);
         let hit = match cursor {
             CursorIcon::EwResize => Rect::from_min_max(
@@ -308,13 +357,13 @@ impl Workbench {
             ),
             _ => visual,
         };
-        self.splitters.push(WorkbenchSplitter {
+        WorkbenchSplitter {
             kind,
             visual,
             hit,
             cursor,
             collapsed,
-        });
+        }
     }
 
     fn splitter_at(&self, position: Vec2) -> Option<WorkbenchSplitter> {

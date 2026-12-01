@@ -3921,3 +3921,201 @@ fn primary_splitter_tracks_fast_drag_into_tree_and_collapses_one_pixel_below_min
     frame(&mut runtime, &mut input);
     assert_eq!(root(&runtime).hovered_splitter, None);
 }
+
+#[test]
+fn captured_workbench_move_burst_arranges_once_and_keeps_every_resize() {
+    use eui::{ApplicationLayerHost, UiRuntime};
+    use input::UiInputCollector;
+
+    let size = Vec2::new(1400., 900.);
+    for (kind, step) in [
+        (SplitterKind::Primary, Vec2::new(1., 0.)),
+        (SplitterKind::Secondary, Vec2::new(-1., 0.)),
+        (SplitterKind::Panel, Vec2::new(0., -1.)),
+    ] {
+        let shell = workbench();
+        let id = shell.id();
+        let mut runtime = UiRuntime::new(UiScene::new(ApplicationLayerHost::new(Box::new(shell))));
+        let mut input = UiInputCollector::default();
+        let frame = |runtime: &mut UiRuntime, input: &mut UiInputCollector| {
+            runtime.update_with_input(size, &input.next_frame_with_delta(None, 0.))
+        };
+        frame(&mut runtime, &mut input);
+        let (start, base, region) = runtime
+            .scene()
+            .with_widget(id, |widget| {
+                let shell = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                let sash = shell
+                    .splitters
+                    .iter()
+                    .find(|sash| sash.kind == kind)
+                    .unwrap();
+                (
+                    (sash.visual.min + sash.visual.max) * 0.5,
+                    shell.size_for_splitter(kind),
+                    shell.ui_region_for_splitter(kind),
+                )
+            })
+            .unwrap();
+        input.pointer_moved(start);
+        input.primary_pressed();
+        frame(&mut runtime, &mut input);
+
+        let expected = (1..=28)
+            .map(|index| (start + step * index as f32, base + index as f32))
+            .collect::<Vec<_>>();
+        for &(position, _) in &expected {
+            input.pointer_moved(position);
+        }
+        let moved = frame(&mut runtime, &mut input);
+        assert_eq!(moved.timings.layout_passes, 1, "{kind:?}");
+        let points = moved
+            .ui_events
+            .iter()
+            .filter_map(|record| match record.event.kind {
+                UiEventKind::Pointer(pointer)
+                    if record.widget == id
+                        && record.phase == UiEventPhase::Target
+                        && pointer.kind == PointerEventKind::Move =>
+                {
+                    Some(pointer.position)
+                }
+                _ => None,
+            });
+        assert!(points.eq(expected.iter().map(|(position, _)| *position)));
+        let resizes = moved.actions.iter().map(|action| {
+            assert_eq!(action.source, id);
+            assert_eq!(action.kind, UiActionKind::Resized);
+            let UiActionValue::DockSize {
+                region: target,
+                size,
+            } = action.value
+            else {
+                panic!("expected resize action");
+            };
+            assert_eq!(target, region);
+            size
+        });
+        assert!(resizes.eq(expected.iter().map(|(_, size)| *size)));
+        assert_eq!(
+            moved.cursor_icon,
+            Some(if kind == SplitterKind::Panel {
+                CursorIcon::NsResize
+            } else {
+                CursorIcon::EwResize
+            })
+        );
+
+        input.primary_released();
+        let released = frame(&mut runtime, &mut input);
+        assert!(released.actions.is_empty());
+        runtime
+            .scene()
+            .with_widget(id, |widget| {
+                let shell = widget.as_any().downcast_ref::<Workbench>().unwrap();
+                let sash = shell
+                    .splitters
+                    .iter()
+                    .find(|sash| sash.kind == kind)
+                    .unwrap();
+                assert!(rect_contains(sash.hit, expected.last().unwrap().0));
+                assert_eq!(shell.hovered_splitter, Some(kind));
+                assert!(shell.dragging_splitter.is_none());
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn captured_workbench_burst_preserves_collapse_wheel_and_cancel_boundaries() {
+    use eui::{UiRuntime, UiWheelEvent};
+    use input::UiInputCollector;
+
+    let size = Vec2::new(1400., 900.);
+    let mut shell = workbench();
+    shell.set_activity_bar(Some(Box::new(ActivityBar::new())));
+    let id = shell.id();
+    let mut runtime = UiRuntime::new(UiScene::new(shell));
+    let mut input = UiInputCollector::default();
+    let frame = |runtime: &mut UiRuntime, input: &mut UiInputCollector| {
+        runtime.update_with_input(size, &input.next_frame_with_delta(None, 0.))
+    };
+    frame(&mut runtime, &mut input);
+    let (start, width, min) = runtime
+        .scene()
+        .with_widget(id, |widget| {
+            let shell = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            let sash = shell
+                .splitters
+                .iter()
+                .find(|sash| sash.kind == SplitterKind::Primary)
+                .unwrap();
+            (
+                (sash.visual.min + sash.visual.max) * 0.5,
+                shell.geometry.primary_side_bar.width(),
+                shell.style.primary_min_size,
+            )
+        })
+        .unwrap();
+    input.pointer_moved(start);
+    input.primary_pressed();
+    frame(&mut runtime, &mut input);
+
+    let point = |next: f32| start + Vec2::new(next - width, 0.);
+    for next in [width - 1., width - 2., min, min - 1., min + 2., min + 3.] {
+        input.pointer_moved(point(next));
+    }
+    input.scroll(Vec2::new(0., 9.));
+    input.pointer_moved(point(min + 4.));
+    input.pointer_moved(point(min + 5.));
+    input.focus_lost();
+    let burst = frame(&mut runtime, &mut input);
+
+    let changes = burst
+        .actions
+        .iter()
+        .filter(|action| action.kind == UiActionKind::ViewChanged)
+        .map(|action| &action.value)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        changes,
+        [
+            &UiActionValue::Text("primary-side-bar:false".into()),
+            &UiActionValue::Text("primary-side-bar:true".into()),
+        ]
+    );
+    let targets = burst
+        .ui_events
+        .iter()
+        .filter(|record| record.phase == UiEventPhase::Target);
+    let events = targets
+        .map(|record| (record.widget, &record.event.kind))
+        .collect::<Vec<_>>();
+    let wheel = events
+        .iter()
+        .position(|(widget, kind)| {
+            *widget == id
+                && matches!(kind, UiEventKind::Wheel(UiWheelEvent { position, .. })
+            if *position == point(min + 3.))
+        })
+        .expect("wheel must hit the sash in the newly settled geometry");
+    assert!(matches!(events[wheel + 1].1, UiEventKind::Pointer(pointer)
+        if pointer.kind == PointerEventKind::Move && pointer.position == point(min + 4.)));
+    assert!(
+        events[wheel + 1..]
+            .iter()
+            .any(|(widget, kind)| *widget == id
+                && matches!(kind, UiEventKind::Pointer(pointer)
+            if pointer.kind == PointerEventKind::Cancel && pointer.position == point(min + 5.)))
+    );
+    runtime
+        .scene()
+        .with_widget(id, |widget| {
+            let shell = widget.as_any().downcast_ref::<Workbench>().unwrap();
+            assert_eq!(shell.geometry.primary_side_bar.width(), min + 5.);
+            assert!(shell.layout_state.primary_side_bar_visible);
+            assert!(shell.dragging_splitter.is_none());
+            assert!(shell.hovered_splitter.is_none());
+        })
+        .unwrap();
+}

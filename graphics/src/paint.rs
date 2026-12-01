@@ -932,6 +932,10 @@ impl UiMeshBuilder {
         result
     }
 
+    pub fn can_add_prepared_image(&self) -> bool {
+        self.mesh.paint_images.len() < 4096
+    }
+
     pub fn add_prepared_image(
         &mut self,
         image: crate::paint_image::PaintImage,
@@ -940,7 +944,7 @@ impl UiMeshBuilder {
         clip: Option<Rect>,
         radians: f32,
     ) {
-        if self.mesh.paint_images.len() >= 4096
+        if !self.can_add_prepared_image()
             || !radians.is_finite()
             || !rect.min.x.is_finite()
             || !rect.min.y.is_finite()

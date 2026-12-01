@@ -157,7 +157,7 @@ impl RetainerPanel {
         } else {
             false
         };
-        self.content.render(renderer);
+        renderer.without_surface_capture(|renderer| renderer.render_widget(self.content.as_ref()));
         if pushed_clip {
             renderer.pop_clip();
         }

@@ -246,6 +246,17 @@ impl UiScene {
         // arrange 可能消费容器 Layout 失效。即使所有 Widget 随后变干净，
         // 旧基础网格仍描述旧几何/可见性，因此实际布局必须退役该缓存。
         self.cached_base_checkpoint = None;
+        if self.surfaces.has_boundaries() {
+            let before_layout = self
+                .surfaces
+                .owners()
+                .filter(|owner| {
+                    self.with_widget(*owner, |widget| tree_invalidation(widget).needs_paint())
+                        .unwrap_or(true)
+                })
+                .collect::<Vec<_>>();
+            self.surfaces.block_reuse(before_layout);
+        }
         let rect = Rect::from_min_max(Vec2::ZERO, size);
         crate::layout::linear::with_linear_layout_plans(|| match self.root.layout_support() {
             crate::layout::LayoutSupport::Slot if self.root_slot_layout => {
@@ -379,6 +390,12 @@ impl UiScene {
             self.font.borrow().texture_version(),
             Some(self.images.borrow().texture_version()),
         );
+        if self.surfaces.needs_resource_repaint(
+            self.font.borrow().texture_version(),
+            self.images.borrow().texture_version(),
+        ) {
+            self.mark_surface_composition_dirty(true);
+        }
     }
 
     pub(super) fn prepare_icons_after_layout(&mut self) {
@@ -463,6 +480,7 @@ impl UiScene {
             })
         });
         let base_dirty = explicit_base_paint
+            || self.surface_composition_dirty
             || crate::renderer::validate_mesh(
                 &self.cached_mesh,
                 self.font.borrow().texture_version(),
@@ -492,6 +510,21 @@ impl UiScene {
             return Arc::clone(&self.cached_mesh);
         }
         self.last_mesh_reused = false;
+        if base_dirty {
+            if self.cached_icon_stamp != self.prepared_icons.stamp
+                || portal_owners != self.cached_portal_owners
+            {
+                self.surfaces.block_all_reuse();
+            }
+            if let Some(owners) = paint_owners {
+                for owner in owners {
+                    if !portal_owners.contains(owner) {
+                        self.block_surface_reuse_for(*owner);
+                    }
+                }
+            }
+            self.surfaces.begin_frame();
+        }
         let mut font = self.font.borrow_mut();
         let images = self.images.borrow();
         if base_dirty {
@@ -500,7 +533,11 @@ impl UiScene {
             renderer.set_portal_owners(portal_owners.iter().copied());
             let viewport_clipped = self.last_size.is_some();
             if let Some(size) = self.last_size {
-                renderer.push_clip(Rect::from_min_max(Vec2::ZERO, size));
+                let viewport = Rect::from_min_max(Vec2::ZERO, size);
+                renderer.push_clip(viewport);
+                if self.surfaces.has_boundaries() {
+                    renderer.set_surfaces(&mut self.surfaces, viewport, self.icon_dpr);
+                }
             }
             renderer.render_widget(self.root.as_ref());
             if viewport_clipped {
@@ -548,6 +585,13 @@ impl UiScene {
         self.cached_icon_stamp = self.prepared_icons.stamp;
         composition.font = font.texture_version();
         composition.images = images.texture_version();
+        if base_dirty {
+            self.surfaces
+                .finish_frame(composition.font, composition.images);
+            self.surface_composition_dirty = false;
+        } else {
+            self.surfaces.rebase(composition.font, composition.images);
+        }
         self.cached_final_composition = Some(composition);
         self.dirty = false;
         Arc::clone(&self.cached_mesh)

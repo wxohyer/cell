@@ -5,22 +5,7 @@ fn builder<'a>(
     factories: &'a WidgetFactoryRegistry,
     theme: &'a Theme,
 ) -> Builder<'a> {
-    Builder {
-        transform: None,
-        styles,
-        factories,
-        theme,
-        ids: HashMap::new(),
-        source_widgets: HashMap::new(),
-        attachment_widgets: HashMap::new(),
-        source_keys: SourceKeys::default(),
-        bindings: Vec::new(),
-        binding_adapters: HashMap::new(),
-        style_bindings: HashMap::new(),
-        slot_style_bindings: HashMap::new(),
-        style_diagnostics: Vec::new(),
-        commands: CommandMap::default(),
-    }
+    Builder::new(styles, factories, theme, None)
 }
 
 #[test]

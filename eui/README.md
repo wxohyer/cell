@@ -38,6 +38,22 @@ Inspector、浮动 Window、RetainerPanel 和 Descriptions 通过独立 Cargo fe
   分开；它们不包含完整 Builder、属性／Slot／绑定、元素子树与工厂费用，也不授予预算。
   接口边界和验证见[样式作者费用形状](docs/style-authoring-shape.md)。
 
+## 容器离屏绘制
+
+声明式容器可设置 `render-surface="cached"`，Rust 调用方可通过
+`UiScene::set_surface_policy` 按挂载控件 ID 登记。使用 `BuildOutput` 自行组装
+Scene 时，挂载完成后调用 `apply_surface_policies`。Scene 同时提供全局开关
+`set_surface_cache_enabled`。
+
+Scene 按原绘制顺序生成局部网格及像素对齐的目标范围。视图继续使用同一控件树及
+命中路径，Portal 继续由窗口独立合成。GPU 宿主成功提交烘焙命令后通过
+`set_surface_ready` 确认内容代次，Scene 随后可按 GPU 队列顺序采样该表面。
+当前代次等待确认期间采用直绘。
+干净边界复用纹理并跳过子树绘制，几何、裁剪或像素变化时重新检查该区域。
+当前支持单层捕获，子树中的外部纹理、独立图源、带变换的边界以及超出捕获预算的
+范围继续直绘。没有合格表面的帧不会产生该容器的离屏工作。
+[设计与验证阶段](../docs/architecture/ui-render-surfaces.md)
+
 ## 验证
 
 先按[验证矩阵](../docs/development/validation-matrix.md)检查 LFS 字体实体化，再从仓库根运行：

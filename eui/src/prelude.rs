@@ -25,5 +25,6 @@ pub use crate::style::{
     ThemeDefinition, ThemeDensity, ThemeMetrics, ThemeMode, ThemePalette, ThemePaletteDefinition,
     ThemeTypography, TypographyToken, color_from_srgb, color_from_srgb_rgba,
 };
+pub use crate::{UiSurfaceFallback, UiSurfaceFallbackReason, UiSurfacePlan, UiSurfacePolicy};
 
 pub use crate::widget_api::*;

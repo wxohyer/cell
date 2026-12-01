@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
 };
 
+use cell_graphics::paint_image::ExternalImageId;
 use cell_graphics::{UiMesh, UiMeshCheckpoint};
 use input::UiModifiers;
 use math::{Rect, Vec2};
@@ -83,6 +84,8 @@ pub struct UiScene {
     overlays: OverlayManager,
     cached_mesh: SharedUiMesh,
     cached_base_checkpoint: Option<UiMeshCheckpoint>,
+    surfaces: crate::surface::UiSurfaces,
+    surface_composition_dirty: bool,
     cached_portal_owners: HashSet<WidgetId>,
     cached_final_composition: Option<FinalCompositionState>,
     last_mesh_reused: bool,
@@ -311,6 +314,8 @@ impl UiScene {
             overlays: OverlayManager::default(),
             cached_mesh: Arc::new(UiMesh::default()),
             cached_base_checkpoint: None,
+            surfaces: Default::default(),
+            surface_composition_dirty: false,
             cached_portal_owners: HashSet::new(),
             cached_final_composition: None,
             last_mesh_reused: false,
@@ -353,6 +358,12 @@ impl UiScene {
 
     /// 可变借用根，并先使路径索引和场景绘制失效；结构或交互修改需在后续更新重新落定。
     pub fn root_mut(&mut self) -> &mut dyn Widget {
+        self.surfaces.block_all_reuse();
+        self.surface_composition_dirty |= self.surfaces.has_boundaries();
+        self.root_mut_for_input()
+    }
+
+    fn root_mut_for_input(&mut self) -> &mut dyn Widget {
         self.widget_index_dirty = true;
         self.dirty = true;
         self.root.as_mut()
@@ -360,7 +371,80 @@ impl UiScene {
 
     fn rebuild_widget_index(&mut self) {
         self.widget_index = WidgetTreeIndex::build(self.root.as_ref());
+        let removed = self
+            .surfaces
+            .retain_mounted(|owner| self.widget_index.all_path(owner).is_some());
+        self.mark_surface_composition_dirty(removed);
         self.widget_index_dirty = false;
+    }
+
+    /// Opt a mounted widget's normal paint subtree into the scene's surface cache.
+    pub fn set_surface_policy(&mut self, owner: WidgetId, policy: crate::UiSurfacePolicy) -> bool {
+        let changed = self.surfaces.set_policy(owner, policy);
+        self.mark_surface_composition_dirty(changed);
+        changed
+    }
+
+    /// Set the scene-wide switch for all opt-in surface policies.
+    pub fn set_surface_cache_enabled(&mut self, enabled: bool) -> bool {
+        let changed = self.surfaces.set_enabled(enabled);
+        self.mark_surface_composition_dirty(changed);
+        changed
+    }
+
+    /// The plans from the last composed base paint, in original painter order.
+    pub fn surface_plans(&self) -> &[crate::UiSurfacePlan] {
+        self.surfaces.plans()
+    }
+
+    /// Diagnoses visible boundaries whose paint stayed in the main mesh.
+    pub fn surface_fallbacks(&self) -> &[crate::UiSurfaceFallback] {
+        self.surfaces.fallbacks()
+    }
+
+    /// Acknowledge or withdraw the matching generation's host texture residency.
+    /// Returns whether the next scene update needs to change the main mesh.
+    pub fn set_surface_ready(
+        &mut self,
+        image: ExternalImageId,
+        generation: u64,
+        ready: bool,
+    ) -> bool {
+        let changed = self.surfaces.set_ready(image, generation, ready);
+        self.mark_surface_composition_dirty(changed);
+        changed
+    }
+
+    /// Withdraw all device residency when the scene's rendering host changes.
+    pub fn invalidate_surface_residency(&mut self) -> bool {
+        let changed = self.surfaces.invalidate_residency();
+        self.mark_surface_composition_dirty(changed);
+        changed
+    }
+
+    fn mark_surface_composition_dirty(&mut self, changed: bool) {
+        self.dirty |= changed;
+        self.surface_composition_dirty |= changed;
+    }
+
+    fn block_surface_reuse_for(&mut self, changed: WidgetId) {
+        if !self.surfaces.has_boundaries() {
+            return;
+        }
+        let Some(path) = self.widget_index.all_path(changed) else {
+            self.surfaces.block_all_reuse();
+            return;
+        };
+        let affected = self
+            .surfaces
+            .owners()
+            .filter(|owner| {
+                self.widget_index
+                    .all_path(*owner)
+                    .is_none_or(|target| target.starts_with(path) || path.starts_with(target))
+            })
+            .collect::<Vec<_>>();
+        self.surfaces.block_reuse(affected);
     }
 
     /// 重复 ID 会使路由路径含糊，场景服务会拒绝它们。
@@ -433,7 +517,8 @@ impl UiScene {
 
     /// 控件是否正在过渡，或目标已被外部修改、仍需下一次场景更新观察。
     pub fn needs_frame(&self) -> bool {
-        !self.clipboard_completions.is_empty()
+        self.surface_composition_dirty
+            || !self.clipboard_completions.is_empty()
             || self.images.borrow().limits_revision() != self.observed_image_limits_revision
             || self.icon_pending
             || self
@@ -519,7 +604,7 @@ impl UiScene {
             let button = self.pointer_capture_button;
             let mut cancelled = UiFrame::default();
             dispatch_pointer_event_on_path(
-                self.root_mut(),
+                self.root_mut_for_input(),
                 pointer,
                 button,
                 PointerEventKind::Cancel,
@@ -575,6 +660,7 @@ impl UiScene {
             let mut atlas = self.font.borrow_mut();
             configure(atlas.font_manager_mut())
         };
+        self.surfaces.block_all_reuse();
         self.dirty = true;
         self.last_size = None;
         result
@@ -636,6 +722,8 @@ impl UiScene {
     /// 先校验主题，再沿保留树应用并标记场景脏；失败时保留原主题和控件状态。
     pub fn set_theme(&mut self, theme: Theme) -> Result<(), ThemeValidationError> {
         theme.validate()?;
+        self.surfaces.block_all_reuse();
+        self.surface_composition_dirty |= self.surfaces.has_boundaries();
         self.theme = theme;
         apply_theme_to_tree(self.root.as_mut(), &theme);
         self.dirty = true;
@@ -674,6 +762,10 @@ impl UiScene {
         let path = (!self.widget_index_dirty)
             .then(|| self.widget_index.all_path(id).map(<[_]>::to_vec))
             .flatten();
+        self.block_surface_reuse_for(id);
+        if self.surfaces.has_boundaries() {
+            self.surface_composition_dirty = true;
+        }
         self.widget_index_dirty = true;
         self.dirty = true;
         if let Some(path) = path {
@@ -995,7 +1087,7 @@ impl UiScene {
                     return false;
                 };
                 dispatch_event_along_path(
-                    self.root_mut(),
+                    self.root_mut_for_input(),
                     &path,
                     &UiEvent {
                         kind: UiEventKind::FocusNavigation(direction),
@@ -1188,7 +1280,7 @@ impl UiScene {
                     .and_then(|path| path.last().copied());
                 let index_was_dirty = self.widget_index_dirty;
                 dispatch_pointer_boundary_events(
-                    self.root_mut(),
+                    self.root_mut_for_input(),
                     &previous_hover_path,
                     &hover_path,
                     pointer,
@@ -1205,7 +1297,7 @@ impl UiScene {
                         let path = self.pointer_capture.take().unwrap();
                         let button = self.pointer_capture_button;
                         dispatch_pointer_event_on_path(
-                            self.root_mut(),
+                            self.root_mut_for_input(),
                             pointer,
                             button,
                             PointerEventKind::Cancel,
@@ -1218,7 +1310,7 @@ impl UiScene {
                     // 按下时记录命中路径；抬起和移动优先复用该路径，实现指针捕获。
                     let path = hover_path.clone();
                     dispatch_pointer_event_on_path(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         pointer,
                         PointerButton::Primary,
                         PointerEventKind::Down,
@@ -1241,7 +1333,7 @@ impl UiScene {
                         .take()
                         .unwrap_or_else(|| hover_path.clone());
                     dispatch_pointer_event_on_path(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         pointer,
                         PointerButton::Primary,
                         PointerEventKind::Up,
@@ -1272,7 +1364,7 @@ impl UiScene {
                         PointerButton::Primary
                     };
                     dispatch_pointer_event_on_path(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         pointer,
                         button,
                         PointerEventKind::Move,
@@ -1299,7 +1391,7 @@ impl UiScene {
                         let path = self.pointer_capture.take().unwrap();
                         let button = self.pointer_capture_button;
                         dispatch_pointer_event_on_path(
-                            self.root_mut(),
+                            self.root_mut_for_input(),
                             pointer,
                             button,
                             PointerEventKind::Cancel,
@@ -1310,7 +1402,7 @@ impl UiScene {
                         frame.pointer_capture_request = None;
                     }
                     dispatch_pointer_event_on_path(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         pointer,
                         PointerButton::Secondary,
                         PointerEventKind::Down,
@@ -1333,7 +1425,7 @@ impl UiScene {
                         .take()
                         .unwrap_or_else(|| hover_path.clone());
                     dispatch_pointer_event_on_path(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         pointer,
                         PointerButton::Secondary,
                         PointerEventKind::Up,
@@ -1355,7 +1447,7 @@ impl UiScene {
                     let position = self.last_pointer_position.unwrap_or(Vec2::ZERO);
                     let button = self.pointer_capture_button;
                     dispatch_pointer_event_on_path(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         PointerState {
                             position,
                             pressed: false,
@@ -1378,7 +1470,7 @@ impl UiScene {
                     };
                     frame.boundary_release_owner = None;
                     dispatch_pointer_boundary_events(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         &previous_hover_path,
                         &[],
                         pointer,
@@ -1408,10 +1500,18 @@ impl UiScene {
                             }),
                             target,
                         };
-                        let stopped =
-                            dispatch_event_along_path(self.root_mut(), &path, &event, &mut frame);
+                        let stopped = dispatch_event_along_path(
+                            self.root_mut_for_input(),
+                            &path,
+                            &event,
+                            &mut frame,
+                        );
                         frame.wheel_consumed |= stopped
-                            || scroll_along_path(self.root_mut(), &path, input.scroll_delta);
+                            || scroll_along_path(
+                                self.root_mut_for_input(),
+                                &path,
+                                input.scroll_delta,
+                            );
                     }
                 }
             }
@@ -1461,7 +1561,7 @@ impl UiScene {
                         };
                         if let Some(&target) = path.last() {
                             let stopped = dispatch_event_along_path(
-                                self.root_mut(),
+                                self.root_mut_for_input(),
                                 &path,
                                 &UiEvent {
                                     target,

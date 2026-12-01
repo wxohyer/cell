@@ -511,9 +511,13 @@ impl UiScene {
         }
         self.last_mesh_reused = false;
         if base_dirty {
-            if self.cached_icon_stamp != self.prepared_icons.stamp
-                || portal_owners != self.cached_portal_owners
-            {
+            let icons_changed = self.cached_icon_stamp != self.prepared_icons.stamp;
+            let portals_changed = portal_owners != self.cached_portal_owners;
+            if icons_changed || portals_changed {
+                if self.surfaces.has_boundaries() {
+                    log::debug!(target: "cell_ui_surface",
+                        "shared paint invalidation icons_changed={icons_changed} portals_changed={portals_changed}");
+                }
                 self.surfaces.block_all_reuse();
             }
             if let Some(owners) = paint_owners {

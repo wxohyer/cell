@@ -43,15 +43,17 @@ fn collect_surface_geometry(
     widget: &dyn Widget,
     portals: &HashSet<Uuid>,
     geometry: &mut Vec<(Uuid, Rect)>,
-) -> bool {
+) -> Option<&'static str> {
     geometry.push((widget.id(), widget.bounds()));
-    let mut clean = !widget.invalidation().needs_paint() && !widget.needs_frame();
+    let mut first_dirty_widget =
+        (widget.invalidation().needs_paint() || widget.needs_frame()).then(|| widget.type_name());
     widget.visit_children(&mut |child| {
         if !portals.contains(&child.id()) {
-            clean &= collect_surface_geometry(child, portals, geometry);
+            let child_dirty_widget = collect_surface_geometry(child, portals, geometry);
+            first_dirty_widget = first_dirty_widget.or(child_dirty_widget);
         }
     });
-    clean
+    first_dirty_widget
 }
 
 fn color_paint_rect_valid(rect: Rect) -> bool {
@@ -331,8 +333,9 @@ impl<'a> Renderer<'a> {
             return;
         }
         let mut geometry = Vec::new();
-        let clean = collect_surface_geometry(widget, &self.portal_owners, &mut geometry);
-        if clean
+        let first_dirty_widget =
+            collect_surface_geometry(widget, &self.portal_owners, &mut geometry);
+        if first_dirty_widget.is_none()
             && self.builder.can_add_prepared_image()
             && let Some((image, rect)) = surfaces.reuse_ready(
                 owner, bounds, *viewport, clip, *dpr, &geometry, font, images,
@@ -343,7 +346,7 @@ impl<'a> Renderer<'a> {
         }
         // Keep the absolute clip, normal paint order, and the main builder's
         // remaining image capacity while collecting this subtree.
-        log::debug!(target: "cell_ui_surface", "capture owner={owner:?}");
+        log::debug!(target: "cell_ui_surface", "capture owner={owner:?} dirty_widget={first_dirty_widget:?}");
         let start = self.begin_capture();
         self.without_surface_capture(|renderer| widget.render(renderer));
         let direct =

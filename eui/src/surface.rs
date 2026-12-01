@@ -269,16 +269,27 @@ impl UiSurfaces {
     ) -> Option<(ExternalImageId, Rect)> {
         let previous = self.previous.get(&owner)?;
         let surface = self.registered.get(&owner)?;
-        if self.all_blocked
-            || self.blocked.contains(&owner)
-            || !surface.ready
-            || surface.bounds != Some(bounds)
+        let reason = if self.all_blocked {
+            Some("global invalidation")
+        } else if self.blocked.contains(&owner) {
+            Some("paint invalidation")
+        } else if !surface.ready {
+            Some("waiting for residency")
+        } else if surface.bounds != Some(bounds)
             || surface.viewport != Some(viewport)
             || surface.dpr != dpr
             || surface.clip != clip
-            || surface.geometry != geometry
-            || renderer::validate_mesh(&previous.mesh, font, Some(images)).is_err()
         {
+            Some("surface placement")
+        } else if surface.geometry != geometry {
+            Some("child placement")
+        } else if renderer::validate_mesh(&previous.mesh, font, Some(images)).is_err() {
+            Some("atlas coordinates")
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            log::debug!(target: "cell_ui_surface", "reuse deferred owner={owner:?} reason={reason}");
             return None;
         }
         let mut plan = self.previous.remove(&owner).expect("reusable plan");

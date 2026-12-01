@@ -1401,9 +1401,10 @@ impl Widget for Workbench {
             return;
         }
         let font = active_font_measurement_stamp();
-        let previous =
-            (self.dragging_splitter.is_some() && font.is_some() && self.arranged_font == font)
-                .then_some(self.geometry);
+        // A descendant collapse can request root layout on every animation frame.
+        // An unchanged sidebar slot keeps its own settled child geometry.
+        let previous = (font.is_some() && self.arranged_font == font).then_some(self.geometry);
+        let splitter_previous = previous.filter(|_| self.dragging_splitter.is_some());
         self.normalize_layout_state();
         let panel_fills_workbench = self.layout_state.panel_maximized
             && self.layout_state.panel_visible
@@ -1452,7 +1453,7 @@ impl Widget for Workbench {
             arrange_region(
                 activity.as_mut(),
                 self.geometry.activity_bar,
-                previous.map(|g| g.activity_bar),
+                splitter_previous.map(|g| g.activity_bar),
             );
         }
         arrange_region(
@@ -1463,7 +1464,7 @@ impl Widget for Workbench {
         arrange_region(
             self.editor.as_mut(),
             self.geometry.editor,
-            previous.map(|g| g.editor),
+            splitter_previous.map(|g| g.editor),
         );
         arrange_region(
             self.secondary_side_bar.as_mut(),
@@ -1473,17 +1474,17 @@ impl Widget for Workbench {
         arrange_region(
             self.panel.as_mut(),
             self.geometry.panel,
-            previous.map(|g| g.panel),
+            splitter_previous.map(|g| g.panel),
         );
         arrange_region(
             &mut self.title_bar,
             self.geometry.title_bar,
-            previous.map(|g| g.title_bar),
+            splitter_previous.map(|g| g.title_bar),
         );
         arrange_region(
             &mut self.bottom_bar,
             self.geometry.status_bar,
-            previous.map(|g| g.status_bar),
+            splitter_previous.map(|g| g.status_bar),
         );
         self.arranged_font = font;
         if let Some(overlay) = &mut self.overlay {
@@ -2096,5 +2097,7 @@ fn rect_contains(rect: Rect, point: Vec2) -> bool {
     point.x >= rect.min.x && point.x <= rect.max.x && point.y >= rect.min.y && point.y <= rect.max.y
 }
 
+#[cfg(test)]
+mod surface_tests;
 #[cfg(test)]
 mod tests;

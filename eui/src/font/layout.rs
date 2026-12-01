@@ -70,6 +70,8 @@ pub(super) struct MeasuredText {
     pub width: f32,
     pub height: f32,
     pub shape_calls: usize,
+    /// 整段完整整形的物理宽度阈值；仅单行结果可用于跨约束复用。
+    pub single_line_fit_px: Option<f32>,
     next_line_top: f32,
     pub missing_clusters: Vec<Range<usize>>,
     pub compatibility_clusters: Vec<Range<usize>>,
@@ -132,6 +134,7 @@ pub(super) fn measure(
             width: 0.0,
             height: 0.0,
             shape_calls: 0,
+            single_line_fit_px: None,
             next_line_top: 0.0,
             missing_clusters: Vec::new(),
             compatibility_clusters: Vec::new(),
@@ -196,6 +199,7 @@ pub(super) fn measure_with_instances(
             width: 0.0,
             height: 0.0,
             shape_calls: 0,
+            single_line_fit_px: None,
             next_line_top: 0.0,
             missing_clusters: Vec::new(),
             compatibility_clusters: Vec::new(),
@@ -234,6 +238,7 @@ pub(super) fn measure_with_instances(
         width: 0.0,
         height: 0.0,
         shape_calls: 0,
+        single_line_fit_px: None,
         next_line_top: 0.0,
         missing_clusters: Vec::new(),
         compatibility_clusters: Vec::new(),
@@ -288,6 +293,9 @@ pub(super) fn measure_with_instances(
     // caret(text.len()) 自然钳制到此；同 x 增加第二停点会破坏 caret → hit_test 往返。
     if !result.height.is_finite() {
         return Err(BackendError::Budget("layout height"));
+    }
+    if lines.len() != 1 {
+        result.single_line_fit_px = None;
     }
     result.geometry = Arc::new(TextGeometry { lines });
     Ok(result)
@@ -437,11 +445,17 @@ fn paragraph(
         options,
         &mut result.shape_calls,
     )?;
-    let fits = options.max_width.is_none_or(|width| {
-        let available = width * options.scale;
-        initial.width <= available && initial.boundaries.iter().all(|stop| stop.x <= available)
-    });
+    let fit_width = initial
+        .boundaries
+        .iter()
+        .fold(initial.width, |w, stop| w.max(stop.x));
+    let fits = options
+        .max_width
+        .is_none_or(|width| fit_width <= width * options.scale);
     if fits && options.max_reshapes_per_line > 0 {
+        if lines.is_empty() {
+            result.single_line_fit_px = Some(fit_width);
+        }
         return publish_line(
             initial, hard_break, faces, instances, options, limits, result, lines, ink_cache,
         );

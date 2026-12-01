@@ -10,7 +10,8 @@ fn faces(platform: bool) -> Vec<BackendFace> {
     };
     manager
         .resolve_chain(&FontRequest::default())
-        .into_iter()
+        .iter()
+        .copied()
         .map(|id| BackendFace::new(fresh_source(manager.candidate_source(id).unwrap())))
         .collect()
 }
@@ -750,7 +751,8 @@ fn candidate_pipeline_probe() {
             )]));
         let math_faces: Vec<_> = math_manager
             .resolve_chain(&math_request)
-            .into_iter()
+            .iter()
+            .copied()
             .map(|id| BackendFace::new(math_manager.candidate_source(id).unwrap()))
             .collect();
         for (name, input) in [

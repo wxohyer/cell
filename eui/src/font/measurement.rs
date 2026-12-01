@@ -624,7 +624,6 @@ impl LogicalMeasurementService {
                     "font measurement catalog snapshot is stale",
                 ));
             }
-            let chain = chain.to_vec();
             if text.is_empty() || state.manager.database().is_empty() || chain.is_empty() {
                 return Ok(Arc::new(MeasuredText {
                     geometry: Default::default(),
@@ -671,7 +670,7 @@ impl LogicalMeasurementService {
                 font_size_bits: font_size.to_bits(),
                 max_width_bits: max_width.map(f32::to_bits),
                 line_height_bits: line_height.to_bits(),
-                chain: chain.clone().into(),
+                chain: chain.into(),
             };
             if let Some(cached) = state.layouts.get(&key) {
                 let value = cached.value.clone();
@@ -688,7 +687,7 @@ impl LogicalMeasurementService {
             let mut leases = Vec::new();
             let mut source_diagnostics = Vec::new();
             let mut last_source_error = FontLoadError::Invalid("no usable font face is registered");
-            for id in &chain {
+            for id in chain {
                 match state.manager.backend_face(*id) {
                     Ok(face) => {
                         valid_ids.push(*id);
@@ -909,7 +908,7 @@ mod tests {
                 font_size_bits: 19.0f32.to_bits(),
                 max_width_bits: None,
                 line_height_bits: options.line_height.to_bits(),
-                chain: state.manager.resolve_chain(&request).into(),
+                chain: state.manager.resolve_chain(&request).as_ref().into(),
             };
             let bytes = fallback.conservative_bytes();
             let glyphs = fallback.glyphs.len();

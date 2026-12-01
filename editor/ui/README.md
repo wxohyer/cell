@@ -88,7 +88,9 @@ Cold Resident 共用 2 GiB。存储层的通用职责见
 `slot_inspector` 发布稳定字段及解析校验，同一注册表约束 Palette、创建、父边布局与提交。
 Grid 每格一个子项，Dock 每区域一个子项；重排保留显式位置。
 单内容容器通过 `ui.widget_replace_content` 一次候选替换整棵子树，Undo 恢复完整旧内容。
-`ui.properties_set`、批量布局、删除、复制、重排和重设父级均发布一次完整 Project Diff。
+`ui.properties_set`、批量布局、删除、重排和重设父级均发布一次完整 Project Diff。
+当前文档工程支持从组件库新建控件。粘贴、生成副本和克隆现有控件
+（`ui.widget_paste`、`ui.widget_duplicate`、`ui.widget_clone`）在此工程格式中返回 `Unsupported`。
 
 Plot 通过共享注册表进入 Palette 和 Inspector。默认范围、轴平移／缩放和等比例策略使用普通
 属性命令。`plot_curves` 保存系列、目标控件、附件、函数、端口和变量映射，空列表在作者 JSON

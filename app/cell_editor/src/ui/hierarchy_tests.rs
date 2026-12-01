@@ -654,6 +654,218 @@ fn ui_node(
         .unwrap()
 }
 
+#[cfg(feature = "memory-first-authoring")]
+#[test]
+fn palette_catalog_widgets_create_and_preview() {
+    use std::collections::{BTreeMap, BTreeSet};
+    use ui_editor::layout_document::{
+        LayoutBudget, StoredSlot, author_registry, author_widget_tags,
+    };
+
+    let settle_document = |editor: &mut CellEditor, outcome| {
+        settle(editor, outcome);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while editor.project_controller.project_open_recovery_pending() {
+            settle(editor, None);
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Palette document recovery did not settle"
+            );
+        }
+    };
+    let temp = tempfile::tempdir().unwrap();
+    let mut editor = app(&temp);
+    editor
+        .project_controller
+        .set_product_user_state_provider_for_test(temp.path().join("product-state"));
+    let outcome = editor
+        .project_controller
+        .create_project(ProjectSelection::NativePath(
+            temp.path()
+                .join("Palette.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle_document(&mut editor, Some(outcome));
+    let asset = create_asset(&mut editor, ProjectAssetTemplate::Ui);
+    open(&mut editor, asset);
+    settle_document(&mut editor, None);
+    let registry = author_registry();
+    let mut tags = author_widget_tags(&registry);
+    tags.sort();
+    assert!(!tags.is_empty());
+    let mut other_registered_tags: Vec<_> = registry
+        .iter_descriptors()
+        .map(|descriptor| &descriptor.tag)
+        .filter(|tag| tags.binary_search(tag).is_err())
+        .collect();
+    other_registered_tags.sort();
+    eprintln!("registered outside the Palette: {other_registered_tags:?}");
+    let root = editor
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap()
+        .root;
+    let mut first_instances = BTreeMap::new();
+    for (tag_index, tag) in tags.iter().enumerate() {
+        eprintln!("checking Palette widget {tag}");
+        for instance in 0..2 {
+            let previous_selection = editor.project_controller.ui_selected_node();
+            let outcome = if instance == 0 {
+                editor.project_controller.ui_create_widget(tag, Some(root))
+            } else {
+                editor
+                    .project_controller
+                    .ui_create_widget_from_palette(tag, root)
+            };
+            assert!(
+                outcome.error_code.is_none(),
+                "{tag} #{instance}: {outcome:?}"
+            );
+            assert_eq!(
+                editor.project_controller.ui_selected_node(),
+                previous_selection,
+                "{tag} #{instance}: selection changed before acceptance"
+            );
+            settle_document(&mut editor, Some(outcome));
+            let snapshot = editor.project_controller.ui_snapshot().unwrap();
+            let document = snapshot.document.as_ref().unwrap();
+            assert_eq!(
+                document.nodes[&root].children.len(),
+                2 * tag_index + instance + 1
+            );
+            let id = document.nodes[&root].children.last().unwrap().child;
+            let node = &document.nodes[&id];
+            assert_eq!(node.tag, *tag);
+            if instance == 0 {
+                first_instances.insert(tag.as_str(), id);
+            } else {
+                let first = &document.nodes[&first_instances[tag.as_str()]];
+                assert_ne!(first.id, node.id, "{tag}");
+                assert_ne!(first.name, node.name, "{tag}");
+            }
+            if registry.descriptor(tag).unwrap().child_policy == eui::WidgetChildPolicy::Single {
+                let [content] = node.children.as_slice() else {
+                    panic!("{tag} must have exactly one default content child");
+                };
+                assert_eq!(content.slot, StoredSlot::Content {});
+                assert_eq!(document.nodes[&content.child].tag, "AnchorPanel");
+            }
+            if instance == 0 {
+                assert_eq!(
+                    editor.project_controller.ui_selected_node(),
+                    previous_selection,
+                    "{tag}: programmatic creation changed the selection"
+                );
+                let outcome = editor.project_controller.ui_select_node(id);
+                settle(&mut editor, Some(outcome));
+            } else {
+                assert_eq!(
+                    editor.project_controller.ui_selected_nodes(),
+                    &[id],
+                    "{tag}: select the accepted widget, including for default-content wrappers"
+                );
+            }
+            let inspector = editor.author_views.inspector_snapshot().unwrap();
+            assert_eq!(inspector.selected, id, "{tag}");
+            assert!(
+                inspector
+                    .fields
+                    .iter()
+                    .any(|field| field.key == "widget.name"),
+                "{tag}"
+            );
+            assert!(inspector.editable, "{tag}");
+            assert!(inspector.error.is_none(), "{tag}: {:?}", inspector.error);
+            assert!(inspector.geometry.is_some(), "{tag}");
+        }
+    }
+    let canvas = first_instances["Canvas"];
+    let canvas_content = ui_node(&mut editor, "AnchorPanel", Some(canvas));
+    settle_document(&mut editor, None);
+    let rejected = editor
+        .project_controller
+        .ui_create_widget("Button", Some(canvas));
+    let rejected = if rejected.error_code.is_some() {
+        rejected
+    } else {
+        editor.apply_project_outcome(rejected);
+        editor
+            .project_controller
+            .complete_pending_for_test(Default::default())
+    };
+    assert!(rejected.error_code.is_some(), "{rejected:?}");
+    assert!(
+        rejected.status.contains("at most one child allowed"),
+        "{rejected:?}"
+    );
+    editor.apply_project_outcome(rejected);
+    settle(&mut editor, None);
+    let document = editor
+        .project_controller
+        .ui_snapshot()
+        .unwrap()
+        .document
+        .as_ref()
+        .unwrap();
+    assert_eq!(document.nodes[&canvas].children.len(), 1);
+    assert_eq!(document.nodes[&canvas].children[0].child, canvas_content);
+    let scroll = first_instances["ScrollView"];
+    let scroll_content = document.nodes[&scroll].children[0].child;
+    for (tag, parent) in [
+        ("AnchorPanel", first_instances["AnchorPanel"]),
+        ("HBox", first_instances["HBox"]),
+        ("VBox", first_instances["VBox"]),
+        ("GridPanel", first_instances["GridPanel"]),
+        ("UniformGridPanel", first_instances["UniformGridPanel"]),
+        ("DockPanel", first_instances["DockPanel"]),
+        ("WrapBox", first_instances["WrapBox"]),
+        ("Canvas content", canvas_content),
+        ("ScrollView content", scroll_content),
+    ] {
+        let first = ui_node(&mut editor, "Button", Some(parent));
+        settle_document(&mut editor, None);
+        let second = ui_node(&mut editor, "Button", Some(parent));
+        settle_document(&mut editor, None);
+        let snapshot = editor.project_controller.ui_snapshot().unwrap();
+        let document = snapshot.document.as_ref().unwrap();
+        let [a, b] = document.nodes[&parent].children.as_slice() else {
+            panic!("{tag} must have two separately attached children");
+        };
+        assert_eq!((a.child, b.child), (first, second), "{tag}");
+        if matches!(tag, "GridPanel" | "UniformGridPanel" | "DockPanel") {
+            assert_ne!(a.slot, b.slot, "{tag}");
+        }
+    }
+    let snapshot = editor.project_controller.ui_snapshot().unwrap();
+    let document = snapshot.document.as_ref().unwrap();
+    document
+        .validate_tree(&registry, LayoutBudget::default())
+        .unwrap();
+    let preview = editor.author_views.observe_preview_automation().unwrap();
+    assert_eq!(preview.document_revision, snapshot.document_revision);
+    let mut targets = BTreeSet::new();
+    let mut sources = BTreeSet::new();
+    for node in &preview.nodes {
+        assert!(targets.insert(node.target));
+        assert!(sources.insert(node.source));
+        assert_eq!(node.parent, document.parent_of(node.source));
+        assert!(node.bounds.min.x.is_finite());
+        assert!(node.bounds.min.y.is_finite());
+        assert!(node.bounds.max.x.is_finite());
+        assert!(node.bounds.max.y.is_finite());
+    }
+    assert_eq!(sources, document.nodes.keys().copied().collect());
+    eprintln!(
+        "checked {} Palette entries and {} preview nodes",
+        tags.len(),
+        sources.len()
+    );
+}
+
 #[test]
 fn scene_tree_pointer_reparents_reorders_and_cancels_stale_or_readonly_drag() {
     let (temp, mut editor, asset) = fixture(ProjectAssetTemplate::Scene);

@@ -435,15 +435,9 @@ impl PaletteRow {
     }
     fn lease(&self) -> Option<Lease> {
         let s = self.state.borrow();
-        if s.surface != UiAuthorSurface::Layout || s.read_only || s.busy {
-            return None;
-        }
-        let d = s.document.as_ref()?;
-        let parent = s.selected.unwrap_or(d.root);
-        d.nodes.get(&parent)?;
         Some(Lease {
-            root: d.root,
-            parent,
+            root: s.document.as_ref()?.root,
+            parent: s.palette_parent()?,
             revision: s.revision,
             epoch: s.author_target_generation(),
         })
@@ -643,6 +637,40 @@ mod tests {
         views.set_document(Some(Arc::new(document)), 4);
         views
     }
+    #[test]
+    fn palette_card_uses_the_selected_leafs_parent_and_keeps_its_press_lease() {
+        use ui_editor::layout_document::UiLayoutNode;
+        let views = UiAuthorViews::new();
+        let registry = ui_editor::layout_document::author_registry();
+        let mut doc = LayoutDocument::new("GUI", UiLayoutNode::new("OverlayPanel"));
+        let add = |doc: &mut LayoutDocument, parent, tag| {
+            doc.add_node(
+                parent,
+                doc.nodes[&parent].children.len(),
+                UiLayoutNode::new(tag),
+                doc.default_slot(parent, &registry).unwrap(),
+                &registry,
+                LayoutBudget::default(),
+            )
+            .unwrap()
+        };
+        let root = doc.root;
+        let group = add(&mut doc, root, "VBox");
+        let first = add(&mut doc, group, "Button");
+        let second = add(&mut doc, group, "Label");
+        views.set_document(Some(Arc::new(doc)), 3);
+        let row = PaletteRow::new("TextInput".into(), views.state.clone());
+        views.set_selection(Some(first));
+        let press = row.lease().unwrap();
+        assert_eq!(press.parent, group);
+        views.set_selection(Some(second));
+        row.activate(press);
+        assert!(views.drain_actions().is_empty());
+        row.activate(row.lease().unwrap());
+        assert!(matches!(views.drain_actions().as_slice(),
+            [UiAuthorAction::Create { parent, tag, revision: 3 }] if *parent == group && tag == "TextInput"));
+    }
+
     #[test]
     fn painted_palette_stays_clean_on_unrelated_input_but_filter_and_resize_layout() {
         let views = fixture();

@@ -167,6 +167,8 @@ fn dock_regions_limits_and_unknown_dto_fields_are_strict_and_atomic() {
         );
     }
     assert!(doc.default_slot(doc.root, &registry).is_err());
+    assert_eq!(doc.insertion_parent(Some(center), &registry), None);
+    assert_eq!(doc.insertion_parent(Some(doc.root), &registry), None);
     let before = doc.clone();
     assert!(
         doc.set_layout(

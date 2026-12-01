@@ -664,6 +664,18 @@ fn node_by_key<'a>(roots: &'a [TreeNode], key: &str) -> Option<&'a TreeNode> {
     }
     None
 }
+fn collect_ancestor_keys(roots: &[TreeNode], key: &str, expanded: &mut Vec<String>) -> bool {
+    for node in roots {
+        if node.key == key {
+            return true;
+        }
+        if collect_ancestor_keys(&node.children, key, expanded) {
+            expanded.push(node.key.clone());
+            return true;
+        }
+    }
+    false
+}
 fn same_selection(tree: &TreeView, keys: &[String], primary: Option<&str>) -> bool {
     let selected = tree.selected_keys().into_iter().collect::<BTreeSet<_>>();
     let expected = keys
@@ -913,7 +925,14 @@ impl Hierarchy {
         let changed = !same_document || !same_roots(self.tree().roots(), roots);
         if changed {
             self.cancel();
-            let state = self.tree().state();
+            let mut state = self.tree().state();
+            if self.kind == HierarchyKind::Ui
+                && same_document
+                && let Some(key) = primary
+                && node_by_key(self.tree().roots(), key).is_none()
+            {
+                collect_ancestor_keys(roots, key, &mut state.expanded_keys);
+            }
             if !same_document {
                 self.ids.clear();
                 self.scroll.set_scroll_offset(Vec2::ZERO);
@@ -1575,6 +1594,32 @@ mod tests {
         let mut scene = eui::UiScene::new(widget);
         scene.update(Vec2::new(240., 280.), Default::default());
         (views, scene, context)
+    }
+    #[test]
+    fn selected_new_ui_child_reveals_its_path_after_insertion() {
+        let (views, mut scene, context) = fixture(HierarchyKind::Ui);
+        let tree = views.tree_id(HierarchyKind::Ui).unwrap();
+        scene.with_widget_mut_preserving_structure(tree, |widget| {
+            let tree = widget.as_any_mut().downcast_mut::<TreeView>().unwrap();
+            tree.set_node_expanded(tree.roots()[0].id, false);
+        });
+        let mut updated = roots();
+        updated[0].children[0].add_child(TreeNode::new("Button").with_key("new"));
+        views.sync(
+            &mut scene,
+            HierarchyFrame {
+                kind: HierarchyKind::Ui,
+                context: Some(context),
+                roots: updated,
+                writable: true,
+                paste_targets: Default::default(),
+            },
+            Some("new"),
+        );
+        scene.update(Vec2::new(240., 280.), Default::default());
+        let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        assert_eq!(view.tree().primary_key(), Some("new"));
+        assert!(view.tree().row_bounds_for_key("new").is_some());
     }
     fn point(scene: &eui::UiScene, key: &str, fraction: f32) -> Vec2 {
         let w = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();

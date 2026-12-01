@@ -544,6 +544,8 @@ mod tests {
         };
         doc.public_slots.insert(slot.id, slot.clone());
         doc.validate_tree(&registry, budget).unwrap();
+        assert_eq!(doc.insertion_parent(Some(target), &registry), None);
+        assert_eq!(doc.insertion_parent(Some(default_id), &registry), None);
         let mut missing_default = doc.clone();
         missing_default.nodes.remove(&default_id);
         assert!(missing_default.validate_tree(&registry, budget).is_err());

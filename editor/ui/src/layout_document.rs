@@ -739,6 +739,55 @@ impl LayoutDocument {
         }
         result
     }
+    /// Resolve a palette target from the current selection.
+    /// A leaf gets a sibling. An occupied content wrapper forwards insertion to
+    /// its existing content if that content can accept a child.
+    pub fn insertion_parent(
+        &self,
+        selection: Option<UiNodeId>,
+        registry: &WidgetFactoryRegistry,
+    ) -> Option<UiNodeId> {
+        let mut node = self.nodes.get(&selection.unwrap_or(self.root))?;
+        if node.resource_instance.is_some()
+            || registry.descriptor_ref(&node.tag)?.child_policy == WidgetChildPolicy::None
+        {
+            node = self.nodes.get(&self.parent_of(node.id)?)?;
+        }
+        for _ in 0..self.nodes.len() {
+            if node.resource_instance.is_some() {
+                return None;
+            }
+            match registry.descriptor_ref(&node.tag)?.child_policy {
+                WidgetChildPolicy::None => return None,
+                WidgetChildPolicy::Single | WidgetChildPolicy::OptionalSingle
+                    if !node.children.is_empty() =>
+                {
+                    let [content] = node.children.as_slice() else {
+                        return None;
+                    };
+                    node = self.nodes.get(&content.child)?;
+                }
+                _ => {
+                    // A published single slot reserves its empty default content panel.
+                    if self.public_slots.values().any(|slot| {
+                        slot.cardinality == UiSlotCardinality::Single
+                            && self
+                                .nodes
+                                .get(&slot.target)
+                                .and_then(|owner| owner.children.first())
+                                .is_some_and(|link| link.child == node.id)
+                    }) {
+                        return None;
+                    }
+                    return Self::default_slot_for_node(node, registry)
+                        .ok()
+                        .map(|_| node.id);
+                }
+            }
+        }
+        None
+    }
+
     pub fn default_slot(
         &self,
         parent: UiNodeId,
@@ -878,11 +927,13 @@ impl LayoutDocument {
 /// Built-in author widgets that can be created atomically by the current adapter.
 /// This is the shared Palette/discovery/creation contract; no factories are invoked.
 pub fn author_widget_tags(registry: &WidgetFactoryRegistry) -> Vec<String> {
-    registry
+    let mut tags: Vec<_> = registry
         .iter_descriptors()
         .filter(|descriptor| palette_descriptor(registry, descriptor))
         .map(|d| d.tag.clone())
-        .collect()
+        .collect();
+    tags.sort_unstable();
+    tags
 }
 fn palette_descriptor(
     registry: &WidgetFactoryRegistry,

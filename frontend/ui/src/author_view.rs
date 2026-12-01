@@ -25,7 +25,11 @@ use eui::{
     UiFocusEventKind, Widget, WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
 #[cfg(test)]
 use ui_editor::layout_document::{StoredAlign, StoredDockRegion, StoredDockSize};
 #[cfg(test)]
@@ -274,6 +278,7 @@ pub(super) struct State {
     revision: u64,
     author_cursor: Option<cell_project::ProjectEditCursor>,
     author_target_generation: u64,
+    palette_parent_cache: Cell<Option<(u64, Option<UiNodeId>)>>,
     selected: Option<UiNodeId>,
     selected_nodes: Vec<UiNodeId>,
     read_only: bool,
@@ -343,6 +348,25 @@ pub struct UiInspectorLease {
 impl State {
     pub(super) fn author_target_generation(&self) -> u64 {
         self.author_target_generation
+    }
+    fn palette_parent(&self) -> Option<UiNodeId> {
+        if self.surface != UiAuthorSurface::Layout || self.read_only || self.busy {
+            return None;
+        }
+        // Every visible card shares the same target. Resolve parent links and slot
+        // capacity once per author context, including when insertion is unavailable.
+        if let Some((generation, parent)) = self.palette_parent_cache.get()
+            && generation == self.author_target_generation
+        {
+            return parent;
+        }
+        let parent = self
+            .document
+            .as_ref()?
+            .insertion_parent(self.selected, &self.registry);
+        self.palette_parent_cache
+            .set(Some((self.author_target_generation, parent)));
+        parent
     }
     pub(super) fn toolbar_save_enabled(&self) -> bool {
         !self.read_only && !self.busy && self.document.is_some()
@@ -450,6 +474,7 @@ impl UiAuthorViews {
                 author_cursor: None,
                 revision: 0,
                 author_target_generation: 0,
+                palette_parent_cache: Cell::new(None),
                 selected: None,
                 selected_nodes: vec![],
                 read_only: false,
@@ -2494,14 +2519,8 @@ fn cycle_viewport(state: &mut State) {
     }
 }
 fn palette_command(s: &State, index: usize) -> Option<UiAuthorAction> {
-    if s.surface != UiAuthorSurface::Layout || s.read_only || s.busy {
-        return None;
-    }
-    let document = s.document.as_ref()?;
-    let parent = s.selected.unwrap_or(document.root);
-    document.nodes.get(&parent)?;
     Some(UiAuthorAction::Create {
-        parent,
+        parent: s.palette_parent()?,
         tag: s.palette.get(index)?.clone(),
         revision: s.revision,
     })

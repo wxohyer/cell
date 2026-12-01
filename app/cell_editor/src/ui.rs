@@ -1545,9 +1545,9 @@ impl CellEditor {
                     parent,
                     tag,
                     revision,
-                } if valid(parent, revision) => {
-                    self.project_controller.ui_create_widget(&tag, Some(parent))
-                }
+                } if valid(parent, revision) => self
+                    .project_controller
+                    .ui_create_widget_from_palette(&tag, parent),
                 UiAuthorAction::Clone { node, revision } if valid(node, revision) => {
                     self.project_controller.ui_clone_node(node)
                 }

@@ -1747,6 +1747,29 @@ impl ProjectController {
             BTreeMap::from([(name("ui.widget_kind"), SemanticValue::Text(kind.into()))]),
         )
     }
+
+    pub(crate) fn ui_create_widget_from_palette(
+        &mut self,
+        tag: &str,
+        parent: UiNodeId,
+    ) -> ProjectControllerOutcome {
+        let result = self.ui_create_widget(tag, Some(parent));
+        self.select_created_after(result)
+    }
+
+    fn select_created_after(
+        &mut self,
+        result: ProjectControllerOutcome,
+    ) -> ProjectControllerOutcome {
+        if result.error_code.is_none() {
+            self.ui_author.select_created = self
+                .ui_author
+                .pending
+                .map(|key| UiCreatedSelection { key, applied: None });
+        }
+        result
+    }
+
     pub fn ui_clone_node(&mut self, node: UiNodeId) -> ProjectControllerOutcome {
         self.ui_action("ui.widget_clone", Some(node), BTreeMap::new())
     }
@@ -1804,13 +1827,7 @@ impl ProjectController {
             Some(parent),
             BTreeMap::from([(name("ui.fragment"), SemanticValue::Text(payload))]),
         );
-        if result.error_code.is_none() {
-            self.ui_author.select_created = self
-                .ui_author
-                .pending
-                .map(|key| UiCreatedSelection { key, applied: None });
-        }
-        result
+        self.select_created_after(result)
     }
     pub fn ui_duplicate_nodes(&mut self, nodes: Vec<UiNodeId>) -> ProjectControllerOutcome {
         let root = self
@@ -1822,13 +1839,7 @@ impl ProjectController {
             root,
             nodes,
         ));
-        if result.error_code.is_none() {
-            self.ui_author.select_created = self
-                .ui_author
-                .pending
-                .map(|key| UiCreatedSelection { key, applied: None });
-        }
-        result
+        self.select_created_after(result)
     }
     #[cfg(test)]
     pub fn ui_paste_node(
@@ -3696,7 +3707,11 @@ impl ProjectController {
                     self.ui_author.select_created = match result.as_ref() {
                         Ok(result)
                             if current
-                                && result.status == cell_project::ProjectCommandStatus::Applied =>
+                                && matches!(
+                                    result.status,
+                                    cell_project::ProjectCommandStatus::Applied
+                                        | cell_project::ProjectCommandStatus::AcceptedInSession
+                                ) =>
                         {
                             let added = added_ui_nodes(&result.diff.changes, key.asset);
                             Some(UiCreatedSelection {

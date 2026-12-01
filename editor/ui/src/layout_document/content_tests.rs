@@ -52,6 +52,19 @@ fn content_edges_roundtrip_without_external_layout_fields() {
 }
 
 #[test]
+fn insertion_into_content_targets_the_existing_layout_and_preserves_an_occupied_leaf() {
+    let registry = WidgetFactoryRegistry::new();
+    let (mut doc, content) = content_document("ScrollView");
+    assert_eq!(doc.insertion_parent(Some(doc.root), &registry), None);
+    assert_eq!(doc.insertion_parent(Some(content), &registry), None);
+    doc.nodes.get_mut(&content).unwrap().tag = "AnchorPanel".into();
+    assert_eq!(
+        doc.insertion_parent(Some(doc.root), &registry),
+        Some(content)
+    );
+}
+
+#[test]
 fn content_contract_rejects_leaf_layout_parents_and_multiple_children() {
     let registry = WidgetFactoryRegistry::new();
     for tag in [

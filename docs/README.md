@@ -26,6 +26,8 @@
 
 ## 架构
 
+- [EUI 离屏表面与三维交互设计（待评审）](architecture/ui-render-surfaces.md)
+
 - [按编辑文档加载的项目存储、事务设计与实施计划（已批准）](architecture/document-scoped-project-storage.md)
 - [下一代 Cell 工程存储格式设计（设计稿）](architecture/packed-project-format-design.md)
 - [600～700 节点蓝图编辑与存储设计（当前接续）](architecture/blueprint-storage-700-design.md)

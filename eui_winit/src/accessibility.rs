@@ -53,7 +53,7 @@ impl HostAccessibility {
             // tree is unnecessary when its cached native projection is current.
             if adapter.should_publish(changed) {
                 let tree = tree();
-                adapter.publish(tree.as_ref(), changed);
+                adapter.publish(tree);
             }
         }
     }

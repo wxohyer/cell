@@ -896,15 +896,34 @@ impl UiMeshRenderer {
         images: &SharedImageAtlas,
         mesh: Option<&UiMesh>,
     ) -> Result<(), ResourceBudgetError> {
-        let font_changed = self.uploaded_font != Some(font.borrow().texture_version());
-        let images_changed = self.uploaded_images != Some(images.borrow().texture_version());
-        if mesh.is_none()
-            && (font.borrow().texture_dimensions() != self.glyph_size
-                || images.borrow().texture_dimensions() != self.image_size)
-        {
+        if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        let (font_changed, font_resized) = {
+            let font = font.borrow();
+            (
+                self.uploaded_font != Some(font.texture_version()),
+                font.texture_dimensions() != self.glyph_size,
+            )
+        };
+        let (images_changed, images_resized) = {
+            let images = images.borrow();
+            (
+                self.uploaded_images != Some(images.texture_version()),
+                images.texture_dimensions() != self.image_size,
+            )
+        };
+        if mesh.is_none() && (font_resized || images_resized) {
             return Err(ResourceBudgetError::LimitExceeded(
                 "atlas resize requires matching UI mesh",
             ));
+        }
+        if !font_changed && !images_changed && !font_resized && !images_resized {
+            // The normal geometry-only update can keep both committed atlas
+            // bindings in place, with no rollback handles to clone or retire.
+            let result = mesh.map_or(Ok(()), |mesh| self.try_upload_mesh(ctx, mesh));
+            self.resource_error = result.as_ref().err().copied();
+            return result;
         }
         let old_font = (
             self.glyph_texture.clone(),

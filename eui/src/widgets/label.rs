@@ -286,10 +286,8 @@ impl Widget for Label {
     }
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
-        let size = Vec2::new(
-            self.preferred_size().x.min(max_size.x),
-            self.preferred_size().y.min(max_size.y),
-        );
+        let preferred = self.preferred_size();
+        let size = Vec2::new(preferred.x.min(max_size.x), preferred.y.min(max_size.y));
         self.set_layout_rect(Rect::from_min_max(origin, origin + size));
     }
 

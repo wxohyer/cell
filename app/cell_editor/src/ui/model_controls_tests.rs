@@ -107,6 +107,110 @@ fn idle_model_installs_environment_on_host_wake() {
 #[cfg(feature = "pathtrace")]
 #[test]
 #[ignore = "requires the imported petrol.glb fixture in CELL_MODEL_HIERARCHY_PROJECT_PATH"]
+fn petrol_animation_controls_select_play_pause_loop_and_change_speed() {
+    use asset_preview::model_controls::ControlTab;
+
+    let preferences = tempfile::tempdir().unwrap();
+    let mut app = open_petrol(
+        &petrol_project_path(),
+        preferences.path(),
+        ProjectAccessMode::ReadOnly,
+    );
+    open_petrol_model(&mut app);
+    let before = app.project_controller.image_authority_for_test();
+    let activate = |app: &mut CellEditor, label: &str| {
+        let control = model_control(app, label);
+        perform(app, control.id, SemanticsAction::Activate);
+        control.id
+    };
+    let details = |app: &mut CellEditor| {
+        app.editor_documents
+            .active_model_mut()
+            .unwrap()
+            .control_details()
+    };
+    let advance = |app: &mut CellEditor, frames: usize| {
+        for _ in 0..frames {
+            assert!(
+                app.editor_documents
+                    .tick_preview_animations(&mut app.declarative, 0.25)
+            );
+            app.sync_model_controls();
+        }
+        present(app);
+    };
+
+    activate(&mut app, "动画");
+    assert_eq!(
+        app.editor_documents
+            .active_model_mut()
+            .unwrap()
+            .control_state()
+            .tab,
+        ControlTab::Animation
+    );
+    let names = details(&mut app).clips;
+    assert_eq!(names.len(), 5);
+    for (name, duration) in [
+        ("Compression", 2.),
+        ("Cycle_720", 8.),
+        ("Exhaust", 2.),
+        ("Intake", 2.),
+        ("Power", 2.),
+    ] {
+        assert!(names.contains(&(name.into(), duration)));
+        model_control(&app, &format!("选择 {name}"));
+        model_control(&app, &format!("播放 {name}"));
+    }
+
+    activate(&mut app, "选择 Exhaust");
+    assert!(!details(&mut app).playing);
+    model_control(&app, "0.00 / 2.00 s");
+    let play_button = activate(&mut app, "播放 Exhaust");
+    advance(&mut app, 2);
+    let halfway = details(&mut app).clip_time;
+    assert!((0.50..0.60).contains(&halfway), "{halfway}");
+    assert_eq!(model_control(&app, "暂停 Exhaust").id, play_button);
+    activate(&mut app, "暂停 Exhaust");
+    let stopped = details(&mut app).clip_time;
+    assert!(
+        !app.editor_documents
+            .tick_preview_animations(&mut app.declarative, 0.25)
+    );
+    assert_eq!(details(&mut app).clip_time, stopped);
+
+    let root = app.declarative.runtime().scene().semantics_tree().unwrap();
+    let speed = find_model_control(&root, &|node| {
+        node.semantics.role == SemanticsRole::ComboBox
+            && node.semantics.value.as_deref() == Some("1×")
+    })
+    .unwrap();
+    perform(&mut app, speed.id, SemanticsAction::SetValue("2×".into()));
+    assert_eq!(details(&mut app).speed, 2.);
+    activate(&mut app, "播放 Exhaust");
+    advance(&mut app, 1);
+    assert!((0.50..0.60).contains(&(details(&mut app).clip_time - stopped)));
+    advance(&mut app, 3);
+    assert!(details(&mut app).playing);
+    assert!((0.50..0.66).contains(&details(&mut app).clip_time));
+
+    activate(&mut app, "选择 Power");
+    assert!(details(&mut app).playing);
+    assert!(details(&mut app).clip_time < 0.12);
+    activate(&mut app, "循环当前片段");
+    assert!(!details(&mut app).looping);
+    advance(&mut app, 4);
+    assert!(!details(&mut app).playing);
+    assert_eq!(details(&mut app).clip_time, 2.);
+    model_control(&app, "2.00 / 2.00 s");
+    activate(&mut app, "播放 Power");
+    assert!(details(&mut app).clip_time < 0.12);
+    assert_eq!(app.project_controller.image_authority_for_test(), before);
+}
+
+#[cfg(feature = "pathtrace")]
+#[test]
+#[ignore = "requires the imported petrol.glb fixture in CELL_MODEL_HIERARCHY_PROJECT_PATH"]
 fn petrol_material_panel_tracks_the_selected_mesh_and_slot() {
     let preferences = tempfile::tempdir().unwrap();
     let mut app = open_petrol(

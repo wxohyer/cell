@@ -61,6 +61,8 @@ enum Binding {
     Choice(TraceField),
     TraceProgress,
     TraceStatus,
+    ClipProgress,
+    ClipTime,
     Speed,
     Loop,
     Color,
@@ -274,7 +276,7 @@ impl ModelControlsPanel {
                 }
                 ControlTab::Stage => state.stage != self.state.stage,
                 ControlTab::Camera => details.camera_range != self.details.camera_range,
-                ControlTab::Animation => details != self.details,
+                ControlTab::Animation => details.clips != self.details.clips,
             };
         if rebuild {
             if self.art.presets.is_empty()
@@ -299,6 +301,9 @@ impl ModelControlsPanel {
             });
         } else {
             for &(id, binding) in &self.bindings {
+                if state.tab == ControlTab::Animation {
+                    self.sync_animation_widget(scene, id, binding, &details);
+                }
                 if let Binding::Button(ModelControlAction::CameraPreset(index)) = binding {
                     let selected = camera_preset_selected(index, details.camera);
                     if selected != camera_preset_selected(index, self.details.camera) {
@@ -351,6 +356,74 @@ impl ModelControlsPanel {
         self.document = id;
         self.state = state;
         self.details = details;
+    }
+
+    fn sync_animation_widget(
+        &self,
+        scene: &mut UiScene,
+        id: WidgetId,
+        binding: Binding,
+        details: &ModelControlDetails,
+    ) {
+        let old = &self.details;
+        match binding {
+            Binding::Button(ModelControlAction::SelectClip(index))
+                if (details.active_clip == Some(index)) != (old.active_clip == Some(index)) =>
+            {
+                scene.with_widget_mut_preserving_structure(id, |widget| {
+                    pages::set_button_selected(
+                        widget.as_any_mut().downcast_mut::<eui::Button>().unwrap(),
+                        details.active_clip == Some(index),
+                    );
+                });
+            }
+            Binding::Button(ModelControlAction::PlayClip(index))
+                if pages::clip_playing(details, index) != pages::clip_playing(old, index) =>
+            {
+                scene.with_widget_mut_preserving_structure(id, |widget| {
+                    pages::set_clip_play_button(
+                        widget.as_any_mut().downcast_mut::<eui::Button>().unwrap(),
+                        &details.clips[index].0,
+                        pages::clip_playing(details, index),
+                    );
+                });
+            }
+            Binding::ClipProgress | Binding::ClipTime
+                if details.active_clip != old.active_clip || details.clip_time != old.clip_time =>
+            {
+                scene.with_widget_mut_preserving_structure(id, |widget| match binding {
+                    Binding::ClipProgress => widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::ProgressBar>()
+                        .unwrap()
+                        .set_value(pages::clip_progress(details)),
+                    _ => widget
+                        .as_any_mut()
+                        .downcast_mut::<Label>()
+                        .unwrap()
+                        .set_text(pages::clip_time_label(details)),
+                });
+            }
+            Binding::Speed if details.speed != old.speed => {
+                scene.with_widget_mut_preserving_structure(id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Select>()
+                        .unwrap()
+                        .set_selected(Some(pages::clip_speed_index(details)));
+                });
+            }
+            Binding::Loop if details.looping != old.looping => {
+                scene.with_widget_mut_preserving_structure(id, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<eui::Checkbox>()
+                        .unwrap()
+                        .set_checked(details.looping);
+                });
+            }
+            _ => {}
+        }
     }
 
     pub fn action(&self, event: &UiAction) -> Option<ModelControlAction> {

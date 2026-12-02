@@ -4501,7 +4501,7 @@ impl EuiApplication for CellEditor {
         }
         if self
             .editor_documents
-            .tick_model_animations(&mut self.declarative, delta_seconds)
+            .tick_preview_animations(&mut self.declarative, delta_seconds)
         {
             self.sync_model_controls();
         }

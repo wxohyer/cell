@@ -101,6 +101,47 @@ pub(super) fn set_button_selected(b: &mut Button, selected: bool) {
     }
 }
 
+pub(super) fn clip_playing(details: &ModelControlDetails, index: usize) -> bool {
+    details.active_clip == Some(index) && details.playing
+}
+
+pub(super) fn set_clip_play_button(button: &mut Button, name: &str, playing: bool) {
+    let (verb, icon) = if playing {
+        ("暂停", "cell/actions/pause")
+    } else {
+        ("播放", "cell/actions/play")
+    };
+    button.set_icon_ref(Some(IconRef::from_static(icon)));
+    button.set_semantics_label(Some(format!("{verb} {name}")));
+}
+
+fn clip_duration(details: &ModelControlDetails) -> f64 {
+    details
+        .active_clip
+        .and_then(|index| details.clips.get(index))
+        .map_or(0., |clip| clip.1)
+}
+
+pub(super) fn clip_progress(details: &ModelControlDetails) -> f32 {
+    let duration = clip_duration(details);
+    if duration > 0. {
+        (details.clip_time / duration).clamp(0., 1.) as f32
+    } else {
+        0.
+    }
+}
+
+pub(super) fn clip_time_label(details: &ModelControlDetails) -> String {
+    format!("{:.2} / {:.2} s", details.clip_time, clip_duration(details))
+}
+
+pub(super) fn clip_speed_index(details: &ModelControlDetails) -> usize {
+    SPEEDS
+        .iter()
+        .position(|&speed| speed == details.speed)
+        .unwrap_or(2)
+}
+
 impl<'a> Page<'a> {
     pub(super) fn build(
         state: &'a ModelControlState,
@@ -497,33 +538,39 @@ impl<'a> Page<'a> {
             return;
         }
         for (i, (name, duration)) in self.data.clips.iter().enumerate() {
-            let active = self.data.active_clip == Some(i);
-            let playing = active && self.data.playing;
-            let icon = if playing {
-                "cell/actions/pause"
-            } else {
-                "cell/actions/play"
-            };
-            let verb = if playing { "暂停" } else { "播放" };
-            let mut b = self.command(
+            let mut select = self.command(
                 &format!("{name}    {duration:.2} s"),
-                Some(icon),
-                active,
-                ModelControlAction::PlayClip(i),
+                None,
+                self.data.active_clip == Some(i),
+                ModelControlAction::SelectClip(i),
             );
-            b.set_semantics_label(Some(format!("{verb} {name}")));
-            block(&mut self.body, b, 34.);
+            select.set_semantics_label(Some(format!("选择 {name}")));
+            let mut play = self.command("", None, false, ModelControlAction::PlayClip(i));
+            set_clip_play_button(&mut play, name, clip_playing(self.data, i));
+            play.set_enabled(*duration > 0.);
+            let mut row = HBox::new();
+            row.set_padding(Vec2::ZERO);
+            row.set_spacing(5.);
+            flexible(&mut row, select, 34.);
+            row.push(sized(play, Some(36.), 34.));
+            block(&mut self.body, row, 34.);
         }
         self.rule();
-        self.section("播放设置");
-        let speed = SPEEDS
-            .iter()
-            .position(|x| (self.data.speed - x).abs() < 0.001)
-            .unwrap_or(2);
+        let mut time = field_label("播放进度");
+        let value = label(clip_time_label(self.data), 12., false);
+        self.bindings.push((value.id(), Binding::ClipTime));
+        flexible(&mut time, value, 24.);
+        block(&mut self.body, time, 24.);
+        let mut bar = ProgressBar::new(0., 1.);
+        bar.set_show_info(false);
+        bar.set_animate(false);
+        bar.set_value(clip_progress(self.data));
+        self.bindings.push((bar.id(), Binding::ClipProgress));
+        block(&mut self.body, bar, 10.);
         self.select(
             "速度",
             &["0.25×", "0.5×", "1×", "2×"],
-            speed,
+            clip_speed_index(self.data),
             Binding::Speed,
         );
         let mut looping = Checkbox::new("循环当前片段");

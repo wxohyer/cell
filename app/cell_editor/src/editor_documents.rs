@@ -6,6 +6,7 @@ use crate::{
     project_controller::{ProjectController, ProjectControllerOutcome},
     ui_author_view::UiAuthorViews,
 };
+use asset_preview::{document::PreviewDocument, model_controls::ControlTab};
 use cell_3d::document::SceneEntityId;
 use cell_3d::projection::ProjectedEntityId;
 use cell_graphics::paint_image::ExternalImageId;
@@ -1853,19 +1854,19 @@ impl EditorDocuments {
         })
     }
 
-    pub fn tick_model_animations(&mut self, ui: &mut DeclarativeUi, dt: f32) -> bool {
-        let mut playback_ended = false;
+    pub fn tick_preview_animations(&mut self, ui: &mut DeclarativeUi, dt: f32) -> bool {
+        let mut model_playback_changed = false;
         for record in self.records.values_mut() {
             if record.spatial_logic_active() {
                 continue;
             }
             if let Surface::Preview(document) = &mut record.surface {
-                let playing = document.is_playing();
+                model_playback_changed |= matches!(document.as_ref(), PreviewDocument::Model(model)
+                    if model.is_playing() && model.control_state().tab == ControlTab::Animation);
                 document.tick(ui, dt);
-                playback_ended |= playing && !document.is_playing();
             }
         }
-        playback_ended
+        model_playback_changed
     }
 
     #[cfg(test)]

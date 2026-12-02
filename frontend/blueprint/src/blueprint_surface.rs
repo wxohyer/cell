@@ -8,6 +8,9 @@ mod p1_independent_qa;
 use crate::blueprint_actions::{
     BlueprintAppliedReceipt, BlueprintEditAction, BlueprintEditContext, BlueprintEditKind,
 };
+use crate::blueprint_availability::{
+    InspectorEditability, operation_for_edit, operation_for_inspector_field,
+};
 use crate::blueprint_debug::DebugProjection;
 pub use crate::blueprint_debug::{
     BlueprintBreakpointMarker, BlueprintDebugAction, BlueprintDebugContext, BlueprintDebugRequest,
@@ -105,6 +108,7 @@ struct State {
     selection_actions: Vec<(Vec<NodeId>, Option<NodeId>)>,
     status: String,
     availability: Option<crate::blueprint_availability::BlueprintAvailability>,
+    inspector_draft_grants: Option<(BlueprintEditContext, InspectorEditability)>,
     operation_feedback: Option<(Option<BlueprintEditContext>, String)>,
     ui_feedback: Vec<String>,
     node_search_open: bool,
@@ -242,7 +246,10 @@ pub struct BlueprintInspectorSnapshot {
     pub node: NodeId,
     pub fields: Vec<blueprint_editor::inspector_schema::FieldSpec>,
     pub pending: Option<(Field, String)>,
+    /// 普通属性的确认能力，包括节点宽高。
     pub editable: bool,
+    /// X/Y 的确认能力。
+    pub position_editable: bool,
     /// 绑定版本、图和节点的不透明选择键；值保持类型化直到 Command 规划。
     pub choices: Vec<(Field, Vec<BlueprintInspectorChoice>)>,
 }
@@ -573,16 +580,20 @@ impl State {
         Some(field)
     }
 
-    fn inspector_editable(&self, context: BlueprintEditContext, node: NodeId) -> bool {
-        self.operation_reason("blueprint.property_set").is_none()
-            && !self.presentation_suspended
+    fn inspector_editability(
+        &self,
+        context: BlueprintEditContext,
+        node: NodeId,
+    ) -> InspectorEditability {
+        let editable = !self.presentation_suspended
             && self.author_context == Some(context)
             && self.selected_nodes.as_slice() == [node]
             && !self.read_only
             && !self.busy
             && self.pending_field.is_none()
             && self.pending_wire.is_none()
-            && self.pending_move.is_none()
+            && self.pending_move.is_none();
+        InspectorEditability::for_operations(|op| editable && self.operation_reason(op).is_none())
     }
 
     fn inspector_choices(
@@ -747,6 +758,14 @@ impl BlueprintViews {
     ) {
         let mut state = self.state.borrow_mut();
         if state.availability.as_ref() != Some(&value) {
+            if !value.pending {
+                state.inspector_draft_grants = value.context.map(|context| {
+                    let grants = InspectorEditability::for_operations(|op| {
+                        value.reason(Some(context), op).is_none()
+                    });
+                    (context, grants)
+                });
+            }
             state.availability = Some(value);
             state.epoch = state.epoch.wrapping_add(1);
         }
@@ -1248,20 +1267,31 @@ impl BlueprintViews {
             && state.selected == Some(node)
             && state.selected_nodes.as_slice() == [node]
     }
-    pub(crate) fn inspector_draft_editable(
+    pub(crate) fn inspector_draft_editability(
         &self,
         context: BlueprintEditContext,
         node: NodeId,
-    ) -> bool {
+    ) -> InspectorEditability {
         let s = self.state.borrow();
-        !s.read_only
-            && (s.operation_reason("blueprint.property_set").is_none()
-                || s.availability
-                    .as_ref()
-                    .is_some_and(|availability| availability.pending))
+        let editable = !s.read_only
             && s.context.is_some_and(|current| current.same_graph(context))
             && s.selected == Some(node)
-            && s.selected_nodes.as_slice() == [node]
+            && s.selected_nodes.as_slice() == [node];
+        if !editable {
+            return InspectorEditability::default();
+        }
+        if s.availability
+            .as_ref()
+            .is_some_and(|availability| availability.pending)
+        {
+            // 保留同一图最近确认的草稿能力；提交仍核对当前能力及版本。
+            return s
+                .inspector_draft_grants
+                .filter(|(previous, _)| previous.same_graph(context))
+                .map(|(_, grants)| grants)
+                .unwrap_or_default();
+        }
+        InspectorEditability::for_operations(|op| s.operation_reason(op).is_none())
     }
 
     pub fn inspector_snapshot(&self) -> Option<BlueprintInspectorSnapshot> {
@@ -1283,6 +1313,7 @@ impl BlueprintViews {
             })
             .map(|field| (field.field, s.inspector_choices(author, field.field)))
             .collect();
+        let editability = s.inspector_editability(context, node);
         Some(BlueprintInspectorSnapshot {
             context,
             node,
@@ -1293,7 +1324,8 @@ impl BlueprintViews {
                 .as_ref()
                 .filter(|pending| pending.lease.node == node)
                 .map(|pending| (pending.lease.field, pending.value.clone())),
-            editable: s.inspector_editable(context, node),
+            editable: editability.property,
+            position_editable: editability.position,
         })
     }
 
@@ -1495,9 +1527,6 @@ impl BlueprintViews {
         {
             return Ok(false);
         }
-        if s.deny_operation("blueprint.property_set") {
-            return Err(s.operation_reason("blueprint.property_set").unwrap());
-        }
         let author = s
             .document
             .as_ref()
@@ -1532,6 +1561,10 @@ impl BlueprintViews {
         let unchanged = parse(&specification.value)
             .ok()
             .is_some_and(|current| field_feedback::same_field_edit(&current, &kind));
+        let operation = operation_for_edit(&kind);
+        if s.deny_operation(operation) {
+            return Err(s.operation_reason(operation).unwrap());
+        }
         if !unchanged {
             s.queue_field(
                 FieldLease {
@@ -2816,7 +2849,7 @@ impl BlueprintViews {
         edits
             .into_iter()
             .filter(|edit| {
-                let op = crate::blueprint_availability::operation_for_edit(&edit.kind);
+                let op = operation_for_edit(&edit.kind);
                 if state.deny_operation(op) {
                     // 尚未交给 Host 的本地候选才退役；已提交回执不在此队列中。
                     if state
@@ -4043,7 +4076,7 @@ impl View {
         if self
             .state
             .borrow_mut()
-            .deny_operation("blueprint.property_set")
+            .deny_operation(operation_for_inspector_field(lease.field))
         {
             ctx.request_paint();
             return;
@@ -4135,6 +4168,15 @@ impl View {
                     })
                 })
         };
+        let result = result.and_then(|(kind, unchanged)| {
+            let mut state = self.state.borrow_mut();
+            let operation = operation_for_edit(&kind);
+            if state.deny_operation(operation) {
+                Err(state.operation_reason(operation).unwrap())
+            } else {
+                Ok((kind, unchanged))
+            }
+        });
         match result {
             Ok((kind, unchanged)) => {
                 if !unchanged {

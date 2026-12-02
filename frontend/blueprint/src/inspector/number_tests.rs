@@ -1,5 +1,6 @@
 use super::*;
 use crate::blueprint_actions::BlueprintEditAction;
+use crate::blueprint_availability::{BlueprintAvailability, BlueprintOperationState};
 use blueprint_editor::{BlueprintEditKind, BlueprintEditor, NodeId, NodeTemplate};
 use cell_id::IdGeneratorExt;
 use cell_semantics::SemanticValue;
@@ -76,6 +77,43 @@ impl Fixture {
         self.rows.sync(&mut self.ui, &self.views).unwrap();
     }
 
+    fn show_advanced(&mut self) {
+        self.rows.handle_action(
+            &UiAction::new(self.rows.advanced_toggle, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Bool(true)),
+            &self.views,
+            &mut self.ui,
+        );
+        self.frame();
+    }
+
+    fn control(&mut self, field: Field) -> WidgetId {
+        crate::inspector::tests::control(&mut self.rows, &field.key(), INPUT)
+    }
+
+    fn allow(&self, move_nodes: bool, set_property: bool) {
+        self.views
+            .set_operation_availability(BlueprintAvailability {
+                context: Some(self.context),
+                operations: [
+                    ("blueprint.nodes_move", move_nodes),
+                    ("blueprint.property_set", set_property),
+                ]
+                .into_iter()
+                .map(|(operation, enabled)| {
+                    (
+                        operation.into(),
+                        BlueprintOperationState {
+                            enabled,
+                            reason: Some(format!("denied {operation}")),
+                        },
+                    )
+                })
+                .collect(),
+                ..Default::default()
+            });
+    }
+
     fn assert_command(&self, context: BlueprintEditContext, value: f64) -> BlueprintEditAction {
         let edits = self.views.take_edit_actions();
         assert!(
@@ -86,6 +124,142 @@ impl Fixture {
             "{edits:?}"
         );
         edits.into_iter().next().unwrap()
+    }
+}
+
+#[test]
+fn inspector_geometry_rows_follow_their_own_capabilities_and_confirm_once() {
+    for (field, move_nodes, set_property) in [
+        (Field::X, true, false),
+        (Field::Y, true, false),
+        (Field::Width, false, true),
+        (Field::Height, false, true),
+    ] {
+        let mut f = Fixture::new();
+        f.show_advanced();
+        let controls = [Field::X, Field::Y, Field::Width, Field::Height]
+            .map(|field| (field, f.control(field)));
+        let assert_editability = |f: &mut Fixture| {
+            for (row_field, widget) in controls {
+                assert_eq!(f.control(row_field), widget);
+                assert_eq!(
+                    f.ui.runtime().scene().with_widget(widget, |w| {
+                        w.as_any()
+                            .downcast_ref::<eui::InputNumber>()
+                            .unwrap()
+                            .is_read_only()
+                    }),
+                    Some(if matches!(row_field, Field::X | Field::Y) {
+                        !move_nodes
+                    } else {
+                        !set_property
+                    }),
+                );
+            }
+        };
+        let work = f.rows.work();
+        // Swap the two grants on the very same project and document revision.
+        f.allow(!move_nodes, !set_property);
+        f.sync();
+        f.id = f.control(field);
+        assert!(f.widget(eui::InputNumber::is_read_only));
+        f.text("125.5");
+        assert!(!f.draft());
+        assert!(f.rows.draft_leases.is_empty());
+        f.key(UiInputKey::Enter);
+        assert!(f.views.take_edit_actions().is_empty());
+
+        f.allow(move_nodes, set_property);
+        f.sync();
+        assert_eq!(f.rows.work(), work);
+        assert_editability(&mut f);
+        let snapshot = f.views.inspector_snapshot().unwrap();
+        assert_eq!(snapshot.position_editable, move_nodes);
+        assert_eq!(snapshot.editable, set_property);
+        let before = f.graph.node(f.node).unwrap().position;
+        f.text("125.5");
+        assert!(f.draft());
+        f.views.set_operation_availability(BlueprintAvailability {
+            context: Some(f.context),
+            pending: true,
+            ..Default::default()
+        });
+        f.sync();
+        assert_editability(&mut f);
+        assert_eq!(f.rows.work(), work);
+        assert!(f.draft());
+        let snapshot = f.views.inspector_snapshot().unwrap();
+        assert!(!snapshot.position_editable && !snapshot.editable);
+        assert_eq!(
+            f.rows.draft_leases.values().copied().collect::<Vec<_>>(),
+            vec![f.context]
+        );
+        assert!(f.views.take_edit_actions().is_empty());
+        f.allow(move_nodes, set_property);
+        f.key(UiInputKey::Enter);
+        let actions = f.views.take_edit_actions();
+        let [action] = actions.as_slice() else {
+            panic!("{field:?}: {actions:?}")
+        };
+        assert_eq!(action.context, f.context);
+        match (field, &action.kind) {
+            (Field::X, BlueprintEditKind::Move { node, position }) => {
+                assert_eq!((*node, *position), (f.node, Vec2::new(125.5, before.y)));
+            }
+            (Field::Y, BlueprintEditKind::Move { node, position }) => {
+                assert_eq!((*node, *position), (f.node, Vec2::new(before.x, 125.5)));
+            }
+            (
+                Field::Width | Field::Height,
+                BlueprintEditKind::SetProperty { node, name, value },
+            ) => {
+                assert_eq!(*node, f.node);
+                let expected = if field == Field::Width {
+                    "blueprint.width"
+                } else {
+                    "blueprint.height"
+                };
+                assert_eq!(name, expected);
+                assert_eq!(*value, SemanticValue::Number(125.5));
+            }
+            _ => panic!("{field:?}: {action:?}"),
+        }
+        f.key(UiInputKey::Enter);
+        assert!(f.views.take_edit_actions().is_empty());
+    }
+}
+
+#[test]
+fn inspector_geometry_rechecks_same_context_capabilities_at_confirm_and_dispatch() {
+    for (field, move_nodes, set_property) in [(Field::X, true, false), (Field::Width, false, true)]
+    {
+        let mut f = Fixture::new();
+        f.show_advanced();
+        f.allow(move_nodes, set_property);
+        f.sync();
+        f.id = f.control(field);
+        let before = f.widget(eui::InputNumber::value);
+
+        f.text("125.5");
+        assert!(f.draft());
+        // The availability can change after the last rendered frame.
+        f.allow(!move_nodes, !set_property);
+        f.key(UiInputKey::Enter);
+        assert!(f.views.take_edit_actions().is_empty());
+        assert!(f.views.inspector_snapshot().unwrap().pending.is_none());
+        assert_eq!(f.widget(eui::InputNumber::value), before);
+
+        f.allow(move_nodes, set_property);
+        f.sync();
+        f.text("125.5");
+        f.key(UiInputKey::Enter);
+        assert!(f.views.inspector_snapshot().unwrap().pending.is_some());
+        f.allow(!move_nodes, !set_property);
+        assert!(f.views.take_edit_actions().is_empty());
+        assert!(f.views.inspector_snapshot().unwrap().pending.is_none());
+        f.sync();
+        assert!(f.widget(eui::InputNumber::is_read_only));
+        assert_eq!(f.widget(eui::InputNumber::value), before);
     }
 }
 

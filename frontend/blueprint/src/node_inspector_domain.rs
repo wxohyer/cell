@@ -1,7 +1,8 @@
 //! Selected-node effects from installed author projections. Canvas redraws, zoom, pointer
 //! motion and transient status have no bearing on this cursor.
 use super::{
-    BlueprintEditContext, BlueprintEditor, BlueprintNode, BlueprintViews, Field, NodeId, State,
+    BlueprintEditContext, BlueprintEditor, BlueprintNode, BlueprintViews, Field,
+    InspectorEditability, NodeId, State,
 };
 use blueprint_editor::inspector_schema::{self, FieldSpec};
 use std::{
@@ -43,7 +44,7 @@ pub(crate) struct NodeInspectorFrame {
     pub context: BlueprintEditContext,
     pub node: NodeId,
     pub type_title: &'static str,
-    pub editable: bool,
+    pub editability: InspectorEditability,
     pub pending: Option<(Field, String)>,
 }
 
@@ -162,7 +163,7 @@ impl BlueprintViews {
             context,
             node: node.id,
             type_title: node.template.title(),
-            editable: state.inspector_editable(context, node.id),
+            editability: state.inspector_editability(context, node.id),
             pending: state
                 .pending_field
                 .as_ref()

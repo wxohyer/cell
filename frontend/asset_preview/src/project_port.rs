@@ -7,7 +7,7 @@ use db::AssetId;
 use std::sync::Arc;
 
 pub trait PreviewProjectPort {
-    /// 已授权项目设置；None 表示暂不可用，不表示授予启用权限。
+    /// 获取已授权项目的默认光追设置，None 表示项目设置尚未读取。
     fn model_trace_enabled(&mut self) -> Result<Option<bool>, String> {
         Ok(Some(false))
     }
@@ -18,6 +18,8 @@ pub trait PreviewProjectPort {
         _parameters: &cell_3d::render_recipe::RenderRecipeParameters,
         _pose: &crate::model_data::ModelTracePose,
         _generation: u64,
+        _activation: crate::model_data::ModelTraceActivation,
+        _environment: Option<&Arc<crate::model_lighting::ModelEnvironment>>,
     ) -> bool {
         false
     }

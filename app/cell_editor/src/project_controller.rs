@@ -1395,6 +1395,14 @@ impl ProjectController {
         .then_some(asset)
     }
 
+    /// Use the already-authorized document catalog for imported material slot labels.
+    pub(crate) fn preview_asset_name(&self, asset: AssetId) -> Option<&str> {
+        self.document_metadata
+            .iter()
+            .find(|(id, _, _)| *id == asset)
+            .map(|(_, title, _)| title.as_str())
+    }
+
     /// Document tabs use their authorized source independently of Browser paging.
     pub fn document_catalog(&self) -> Result<Vec<(AssetId, String, EditorKind)>, String> {
         if self.session.is_none() {

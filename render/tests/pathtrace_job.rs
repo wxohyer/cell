@@ -106,6 +106,39 @@ fn until(job: &mut RenderJob, admission: &GpuWorkClient, done: impl Fn(&RenderJo
 }
 
 #[test]
+fn completed_readback_keeps_polling_idle_and_checks_replaced_images() {
+    let domain = domain();
+    let scheduler = domain.shared(GpuWorkScheduler::default);
+    let admission = scheduler.register(GpuWorkPriority::Interactive);
+    let mut job = job(domain, 2);
+    until(&mut job, &admission, RenderJob::is_complete);
+
+    let completed = job.image.as_ref().unwrap();
+    assert_eq!(completed.min_spp(), 2);
+    assert!(
+        Arc::weak_count(completed) > 0,
+        "published sample coverage retains its identity"
+    );
+    for _ in 0..10 {
+        assert!(job.is_complete());
+        assert!(!job.retire_completed().unwrap());
+        assert!(!job.pending() && !job.needs_encode());
+    }
+
+    // Replacing the compatibility field or using copy-on-write to change its
+    // samples must invalidate the prior publication's minimum sample count.
+    Arc::make_mut(job.image.as_mut().unwrap()).samples[0] = 1;
+    assert!(!job.is_complete());
+    let mut replacement = job.image.as_ref().unwrap().as_ref().clone();
+    replacement.samples.fill(2);
+    job.image = Some(Arc::new(replacement));
+    assert!(job.is_complete());
+    job.reset(job.camera, job.settings);
+    assert!(job.image.is_none());
+    assert!(!job.is_complete());
+}
+
+#[test]
 fn environment_combination_overflow_is_rejected_before_uniform_upload() {
     let domain = domain();
     for rotation in [false, true] {

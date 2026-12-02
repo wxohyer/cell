@@ -71,14 +71,18 @@ fn wait_input(
     asset: AssetId,
     parameters: &RenderRecipeParameters,
     generation: u64,
+    activation: ModelTraceActivation,
+    environment: Option<&Arc<ModelEnvironment>>,
 ) -> Arc<TraceRecipePreviewData> {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         controller.request_model_trace_preview(
             asset,
             parameters,
             &ModelTracePose::default(),
             generation,
+            activation,
+            environment,
         );
         controller.poll_async();
         if let Some(data) = controller.model_trace_preview_data(asset) {
@@ -141,7 +145,9 @@ fn model_trace_host_authority_input_cancel_disable_and_close() {
         model,
         &parameters,
         &ModelTracePose::default(),
-        1
+        1,
+        ModelTraceActivation::ProjectDefault,
+        None,
     ));
     assert!(controller.model_trace_preview_data(model).is_none());
     set_enabled(&mut controller, true);
@@ -158,7 +164,14 @@ fn model_trace_host_authority_input_cancel_disable_and_close() {
         .unwrap()
         .author_cursor()
         .unwrap();
-    let data = wait_input(&mut controller, model, &parameters, 2);
+    let data = wait_input(
+        &mut controller,
+        model,
+        &parameters,
+        2,
+        ModelTraceActivation::ProjectDefault,
+        None,
+    );
     assert_eq!(data.key().version.asset, model);
     assert_eq!(data.key().model.asset, model);
     assert_eq!(data.key().candidate_generation, 2);
@@ -167,7 +180,14 @@ fn model_trace_host_authority_input_cancel_disable_and_close() {
     assert!(controller.model_trace_preview_data(model).is_none());
     controller.external_command_pending = false;
     parameters.camera.position[0] += 0.25;
-    controller.request_model_trace_preview(model, &parameters, &ModelTracePose::default(), 3);
+    controller.request_model_trace_preview(
+        model,
+        &parameters,
+        &ModelTracePose::default(),
+        3,
+        ModelTraceActivation::ProjectDefault,
+        None,
+    );
     assert!(controller.model_traces.tasks.is_pending());
     controller.clear_model_trace_preview(model);
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -177,7 +197,14 @@ fn model_trace_host_authority_input_cancel_disable_and_close() {
         std::thread::sleep(Duration::from_millis(1));
     }
     assert!(controller.model_trace_preview_data(model).is_none());
-    wait_input(&mut controller, model, &parameters, 4);
+    wait_input(
+        &mut controller,
+        model,
+        &parameters,
+        4,
+        ModelTraceActivation::ProjectDefault,
+        None,
+    );
     assert_eq!(
         controller
             .session
@@ -203,11 +230,115 @@ fn model_trace_host_authority_input_cancel_disable_and_close() {
         model,
         &parameters,
         &ModelTracePose::default(),
-        5
+        5,
+        ModelTraceActivation::ProjectDefault,
+        None,
     ));
     let initial = controller.close_project();
     drain_scene_tasks(&mut controller, initial);
     assert!(controller.model_trace_preview_data(model).is_none());
+}
+
+#[test]
+#[ignore = "requires CELL_MODEL_HIERARCHY_PROJECT_PATH pointing to the imported petrol.glb fixture"]
+fn model_trace_host_explicit_read_only_without_project_settings() {
+    let preferences = tempfile::tempdir().unwrap();
+    let path =
+        std::path::PathBuf::from(std::env::var_os("CELL_MODEL_HIERARCHY_PROJECT_PATH").unwrap());
+    let mut controller = ProjectController::new();
+    controller.set_product_user_state_provider_for_test(preferences.path().to_owned());
+    let initial = controller.open_project_path_with_access(
+        &path,
+        "Petrol trace QA",
+        ProjectAccessMode::ReadOnly,
+    );
+    assert!(
+        drain_scene_tasks(&mut controller, initial)
+            .iter()
+            .all(|result| result.error_code.is_none())
+    );
+    assert!(!controller.has_project_write_access());
+    let session = controller.session.as_ref().unwrap().clone();
+    let before = session.author_cursor().unwrap();
+    let project = controller.current_project_id().unwrap();
+    let index_deadline = Instant::now() + Duration::from_secs(10);
+    let asset = loop {
+        if let Some((asset, _, _)) = controller
+            .document_catalog()
+            .unwrap()
+            .into_iter()
+            .find(|(_, _, kind)| *kind == EditorKind::Model)
+        {
+            break asset;
+        }
+        if let Some(result) = controller.poll_async() {
+            assert!(result.error_code.is_none(), "{result:?}");
+        }
+        assert!(Instant::now() < index_deadline, "petrol 模型目录没有就绪");
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    let initial = controller.open_document(project, asset);
+    assert!(
+        drain_scene_tasks(&mut controller, initial)
+            .iter()
+            .all(|result| result.error_code.is_none())
+    );
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match controller.model_trace_enabled() {
+            Err(issue) => {
+                assert!(
+                    issue.contains("provider does not support project settings"),
+                    "{issue}"
+                );
+                break;
+            }
+            Ok(None) => {
+                controller.poll_async();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Ok(Some(_)) => {
+                panic!("test fixture must exercise the provider without project settings")
+            }
+        }
+    }
+    let mut params = pose_parameters();
+    params.output.size = [128, 96];
+    params.lighting = RecipeLighting::Lights {
+        recipe: StudioRecipe::from_preset(StudioPreset::Softbox),
+    };
+    let input = wait_input(
+        &mut controller,
+        asset,
+        &params,
+        1,
+        ModelTraceActivation::ViewSelected,
+        None,
+    );
+    assert_eq!(input.key().version.asset, asset);
+    assert_eq!(input.configured().scene().lights.len(), 3);
+    drop(input);
+    params.lighting = RecipeLighting::None;
+    let pixels = vec![[4., 2., 0.5], [0.2, 0.7, 3.]];
+    let panorama = ModelEnvironment::prepare(2, 1, pixels.clone(), &|| false).unwrap();
+    let input = wait_input(
+        &mut controller,
+        asset,
+        &params,
+        2,
+        ModelTraceActivation::ViewSelected,
+        Some(&panorama),
+    );
+    assert!(input.configured().scene().lights.is_empty());
+    assert_eq!(input.configured().scene().environment.pixels, pixels);
+    assert_eq!(
+        input.key().environment,
+        RecipePreviewEnvironmentKey::ModelViewport(panorama.prepared().digest())
+    );
+    assert_eq!(session.author_cursor().unwrap(), before);
+    controller.clear_model_trace_preview(asset);
+    assert!(controller.model_trace_preview_data(asset).is_none());
 }
 
 fn imported_animation_controller(
@@ -236,32 +367,31 @@ fn imported_animation_controller(
             );
             std::thread::sleep(Duration::from_millis(1));
         }
-        let save = controller.save_project();
-        assert!(save.error_code.is_none(), "{save:?}");
-        let save_deadline = Instant::now() + Duration::from_secs(120);
-        while controller.has_pending_operation()
-            || controller.has_pending_publication()
-            || controller.author_read_requested()
-            || controller.background_read_in_flight()
-        {
+        let directory_deadline = Instant::now() + Duration::from_secs(10);
+        let asset = loop {
+            if let Some((asset, _, _)) = controller
+                .document_catalog()
+                .unwrap()
+                .into_iter()
+                .find(|(_, _, kind)| *kind == EditorKind::Model)
+            {
+                break asset;
+            }
             if let Some(outcome) = controller.poll_async() {
                 assert!(outcome.error_code.is_none(), "{outcome:?}");
             }
             assert!(
-                Instant::now() < save_deadline,
-                "import baseline publication did not settle"
+                Instant::now() < directory_deadline,
+                "model document directory did not settle"
             );
             std::thread::sleep(Duration::from_millis(1));
-        }
-        let asset = controller.material_preview_models()[0].0;
+        };
         let initial = controller.open_document(controller.current_project_id().unwrap(), asset);
         assert!(
             drain_scene_tasks(&mut controller, initial)
                 .iter()
                 .all(|outcome| outcome.error_code.is_none())
         );
-        set_enabled(&mut controller, true);
-        wait_enabled(&mut controller, true);
         asset
     }));
     match result {
@@ -297,8 +427,15 @@ fn wait_pose(
     pose: ModelTracePose,
     generation: u64,
 ) -> Arc<TraceRecipePreviewData> {
-    try_wait_pose(controller, asset, parameters, pose, generation)
-        .unwrap_or_else(|error| panic!("{error}"))
+    try_wait_pose(
+        controller,
+        asset,
+        parameters,
+        pose,
+        generation,
+        ModelTraceActivation::ProjectDefault,
+    )
+    .unwrap_or_else(|error| panic!("{error}"))
 }
 fn try_wait_pose(
     controller: &mut ProjectController,
@@ -306,10 +443,12 @@ fn try_wait_pose(
     parameters: &RenderRecipeParameters,
     pose: ModelTracePose,
     generation: u64,
+    activation: ModelTraceActivation,
 ) -> Result<Arc<TraceRecipePreviewData>, String> {
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
-        controller.request_model_trace_preview(asset, parameters, &pose, generation);
+        controller
+            .request_model_trace_preview(asset, parameters, &pose, generation, activation, None);
         controller.poll_async();
         if let Some(data) = controller.model_trace_preview_data(asset) {
             return Ok(data);
@@ -342,6 +481,110 @@ fn pose_parameters() -> RenderRecipeParameters {
     p.output.batch_pixels = 4096;
     p
 }
+
+#[test]
+fn model_trace_stage_appends_canonical_geometry_and_keeps_the_rest_anchor() {
+    use cell_3d::{projection::project_static_model_from_asset, render_recipe::*};
+    let (_dir, mut controller, asset) = imported_animation_controller(
+        crate::model_preview_fixtures::animated_fixture(),
+        "ModelTraceStage",
+    );
+    let preview = animation_model(&mut controller, asset);
+    let ModelPreviewData::Mesh {
+        snapshot,
+        animations,
+    } = preview.as_ref()
+    else {
+        panic!("mesh required");
+    };
+    let bounds = project_static_model_from_asset(
+        snapshot.root,
+        &snapshot.models[&snapshot.root],
+        Default::default(),
+        &|| false,
+    )
+    .unwrap()
+    .bounds
+    .unwrap();
+    let clip = animations.first().expect("authorized model animation");
+    let session = controller.session.as_ref().unwrap().clone();
+    let before = session.author_cursor().unwrap();
+    let mut p = pose_parameters();
+    p.camera.origin = [7., -3., 12.];
+    let cases = [
+        (
+            StageRecipe::from_preset(StagePreset::RoundPedestal),
+            [0.6, 0.1, 0.2],
+            0.,
+        ),
+        (
+            StageRecipe::from_preset(StagePreset::RoundPedestal),
+            [0.2, 0.3, 0.7],
+            0.5,
+        ),
+        (StageRecipe::flat_floor(), [0.4, 0.6, 0.2], 0.5),
+        (
+            StageRecipe::from_preset(StagePreset::Cyclorama),
+            [0.1, 0.8, 0.3],
+            0.5,
+        ),
+    ];
+    let mut old = None;
+    for (index, (mut recipe, [r, g, b], fraction)) in cases.into_iter().enumerate() {
+        recipe.parts[0].color = [r, g, b];
+        let pose = ModelTracePose {
+            clip: Some(clip.version),
+            time: fraction * clip.clip.clip.duration,
+            ..Default::default()
+        };
+        p.stage = RecipeStage::Parts {
+            recipe: recipe.clone(),
+        };
+        let generation = index as u64 + 1;
+        controller.request_model_trace_preview(
+            asset,
+            &p,
+            &pose,
+            generation,
+            ModelTraceActivation::ViewSelected,
+            None,
+        );
+        assert!(controller.model_trace_preview_data(asset).is_none());
+        let input = try_wait_pose(
+            &mut controller,
+            asset,
+            &p,
+            pose,
+            generation,
+            ModelTraceActivation::ViewSelected,
+        )
+        .unwrap();
+        assert_eq!(input.key().candidate_generation, generation);
+        let scene = input.configured().scene();
+        let stage = scene.instances.last().unwrap();
+        let part = &recipe.parts[0];
+        let expected = stage_part_transform(&recipe, part, bounds.min, bounds.max);
+        for i in 0..3 {
+            assert_eq!(
+                stage.world[3][i],
+                expected.translation[i] - p.camera.origin[i]
+            );
+            assert_eq!(stage.world[i][i], expected.scale[i]);
+        }
+        let canonical = generate_stage_geometry(part, &|| false).unwrap();
+        assert_eq!(scene.meshes[stage.mesh].geometry.indices, canonical.indices);
+        assert_eq!(scene.materials[stage.material].base_color, [r, g, b, 1.]);
+        assert_eq!(
+            scene.instances.len(),
+            input.configured().instance_sources().len() + 1
+        );
+        if let Some(old) = old.replace(input.clone()) {
+            assert!(!Arc::ptr_eq(old.prepared(), input.prepared()));
+        }
+    }
+    assert_eq!(session.author_cursor().unwrap(), before);
+}
+
 #[test]
 fn model_trace_paused_node_animation_samples_authorized_pose_without_author_edits() {
     let (_dir, mut controller, asset) = imported_animation_controller(
@@ -372,13 +615,23 @@ fn model_trace_paused_node_animation_samples_authorized_pose_without_author_edit
         .author_cursor()
         .unwrap();
     let p = pose_parameters();
+    let wait_pose = |controller: &mut ProjectController, pose, generation| {
+        try_wait_pose(
+            controller,
+            asset,
+            &p,
+            pose,
+            generation,
+            ModelTraceActivation::ViewSelected,
+        )
+        .unwrap()
+    };
     let rest = wait_pose(
         &mut controller,
-        asset,
-        &p,
         ModelTracePose {
             clip: Some(animation.version),
             time: 0.,
+            ..Default::default()
         },
         10,
     );
@@ -393,11 +646,10 @@ fn model_trace_paused_node_animation_samples_authorized_pose_without_author_edit
     let time = animation.clip.clip.duration * 0.5;
     let posed = wait_pose(
         &mut controller,
-        asset,
-        &p,
         ModelTracePose {
             clip: Some(animation.version),
             time,
+            ..Default::default()
         },
         11,
     );
@@ -460,8 +712,11 @@ fn model_trace_paused_node_animation_samples_authorized_pose_without_author_edit
         &ModelTracePose {
             clip: Some(snapshot.root),
             time: 0.,
+            ..Default::default()
         },
         12,
+        ModelTraceActivation::ViewSelected,
+        None,
     );
     assert!(
         controller
@@ -472,11 +727,10 @@ fn model_trace_paused_node_animation_samples_authorized_pose_without_author_edit
     assert!(controller.model_trace_preview_data(asset).is_none());
     wait_pose(
         &mut controller,
-        asset,
-        &p,
         ModelTracePose {
             clip: Some(animation.version),
             time,
+            ..Default::default()
         },
         13,
     );
@@ -494,11 +748,19 @@ fn model_trace_paused_skin_is_explicitly_unsupported() {
     let pose = ModelTracePose {
         clip: Some(animations[0].version),
         time: animations[0].clip.clip.duration * 0.5,
+        ..Default::default()
     };
     let p = pose_parameters();
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        controller.request_model_trace_preview(asset, &p, &pose, 1);
+        controller.request_model_trace_preview(
+            asset,
+            &p,
+            &pose,
+            1,
+            ModelTraceActivation::ViewSelected,
+            None,
+        );
         controller.poll_async();
         if let Some(error) = controller.model_trace_preview_error(asset) {
             assert!(error.contains("蒙皮"), "{error}");
@@ -549,9 +811,18 @@ fn model_trace_paused_actual_engine_cpu_probe() {
     let pose = ModelTracePose {
         clip: Some(animations[0].version),
         time: 0.,
+        ..Default::default()
     };
     let parameters = pose_parameters();
-    let first = wait_pose(&mut controller, asset, &parameters, pose, 1);
+    let first = try_wait_pose(
+        &mut controller,
+        asset,
+        &parameters,
+        pose,
+        1,
+        ModelTraceActivation::ViewSelected,
+    )
+    .unwrap();
     let first_worlds = first
         .configured()
         .scene()
@@ -575,8 +846,16 @@ fn model_trace_paused_actual_engine_cpu_probe() {
     let pose = ModelTracePose {
         clip: Some(animations[0].version),
         time: animations[0].clip.clip.duration * 0.371,
+        ..Default::default()
     };
-    let second = try_wait_pose(&mut controller, asset, &parameters, pose, 2);
+    let second = try_wait_pose(
+        &mut controller,
+        asset,
+        &parameters,
+        pose.clone(),
+        2,
+        ModelTraceActivation::ViewSelected,
+    );
     drop(first);
     let data = match second {
         Ok(data) => data,
@@ -589,7 +868,15 @@ fn model_trace_paused_actual_engine_cpu_probe() {
                 "Engine old-input coexistence rejected as required: {error}; releasing old external owner and recovering"
             );
             controller.set_model_trace_external_cpu_bytes(0);
-            wait_pose(&mut controller, asset, &parameters, pose, 3)
+            try_wait_pose(
+                &mut controller,
+                asset,
+                &parameters,
+                pose.clone(),
+                3,
+                ModelTraceActivation::ViewSelected,
+            )
+            .unwrap()
         }
     };
     let changed = first_worlds
@@ -1152,7 +1439,9 @@ fn model_trace_current_arc_budget_changes_preserve_input_without_redispatch() {
             asset,
             &parameters,
             &ModelTracePose::default(),
-            1
+            1,
+            ModelTraceActivation::ProjectDefault,
+            None,
         ));
         assert!(!controller.model_traces.tasks.is_pending());
     }

@@ -217,6 +217,15 @@ fn pick_native(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_model_environment(
+    path: std::path::PathBuf,
+) -> Result<ProjectImportFile, String> {
+    read_native_sources(&[path], HDR_TEXTURE)?
+        .pop()
+        .ok_or_else(|| "请选择一个 HDR 环境文件".into())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn read_native_sources(
     paths: &[std::path::PathBuf],
     policy: SourcePolicy,
@@ -323,6 +332,33 @@ async fn pick_web(
     if selected.is_empty() {
         return Ok(None);
     }
+    let files = read_web_sources(selected, policy).await?;
+    Ok(Some(SelectedImages {
+        project,
+        destination,
+        files,
+    }))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn pick_model_environment() -> Result<Option<ProjectImportFile>, String> {
+    let Some(file) = crate::web_resource_file_dialog::select_file_with_help(
+        "选择 HDR 预览环境",
+        ".hdr,.exr",
+        "选择 Radiance HDR 或 OpenEXR 全景图作为当前模型的光照环境。",
+    )
+    .await?
+    else {
+        return Ok(None);
+    };
+    Ok(read_web_sources(vec![file], HDR_TEXTURE).await?.pop())
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn read_web_sources(
+    selected: Vec<web_sys::File>,
+    policy: SourcePolicy,
+) -> Result<Vec<ProjectImportFile>, String> {
     if selected.len() > policy.max_files {
         return Err(format!(
             "一次最多选择 {} 个文件，请分批导入",
@@ -364,11 +400,7 @@ async fn pick_web(
             bytes: array.to_vec(),
         });
     }
-    Ok(Some(SelectedImages {
-        project,
-        destination,
-        files,
-    }))
+    Ok(files)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

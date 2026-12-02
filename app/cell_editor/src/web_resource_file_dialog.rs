@@ -10,6 +10,19 @@ pub(crate) async fn select_file(
     title: &str,
     accept: &str,
 ) -> Result<Option<web_sys::File>, String> {
+    select_file_with_help(
+        title,
+        accept,
+        "请选择本机文件。选择后开始读取并导入到当前项目。",
+    )
+    .await
+}
+
+pub(crate) async fn select_file_with_help(
+    title: &str,
+    accept: &str,
+    help: &str,
+) -> Result<Option<web_sys::File>, String> {
     let document = web_sys::window()
         .and_then(|window| window.document())
         .ok_or("浏览器页面不可用")?;
@@ -46,7 +59,7 @@ pub(crate) async fn select_file(
         #cell-resource-file-dialog #cell-resource-file-choose { background:#39a9ed; border-color:#39a9ed; color:#081b29; }
       </style>
       <h2 id="cell-resource-file-title"></h2>
-      <p id="cell-resource-file-help">请选择本机文件。选择后开始读取并导入到当前项目。</p>
+      <p id="cell-resource-file-help"></p>
       <div class="actions">
         <button id="cell-resource-file-cancel" type="button">取消</button>
         <button id="cell-resource-file-choose" type="button" autofocus>选择文件…</button>
@@ -57,6 +70,11 @@ pub(crate) async fn select_file(
         .map_err(error)?
         .ok_or("文件选择标题不可用")?
         .set_text_content(Some(title));
+    dialog
+        .query_selector("#cell-resource-file-help")
+        .map_err(error)?
+        .ok_or("文件选择说明不可用")?
+        .set_text_content(Some(help));
     let choose: web_sys::HtmlElement = dialog
         .query_selector("#cell-resource-file-choose")
         .map_err(error)?

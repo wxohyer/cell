@@ -1,0 +1,264 @@
+// Drives retained widget activations through the same semantic input path as the desktop app.
+
+#[cfg(feature = "pathtrace")]
+fn model_control_semantics(node: &eui::SemanticsNode, label: &str) -> Option<eui::SemanticsNode> {
+    find_model_control(node, &|n| n.semantics.label.as_deref() == Some(label))
+}
+
+#[cfg(feature = "pathtrace")]
+fn find_model_control(
+    node: &eui::SemanticsNode,
+    matches: &impl Fn(&eui::SemanticsNode) -> bool,
+) -> Option<eui::SemanticsNode> {
+    if matches(node) {
+        return Some(node.clone());
+    }
+    node.children
+        .iter()
+        .find_map(|child| find_model_control(child, matches))
+}
+
+#[cfg(feature = "pathtrace")]
+fn model_control(app: &CellEditor, label: &str) -> eui::SemanticsNode {
+    let root = app.declarative.runtime().scene().semantics_tree().unwrap();
+    model_control_semantics(&root, label).unwrap_or_else(|| panic!("missing control {label}"))
+}
+
+#[cfg(feature = "pathtrace")]
+fn model_tab_containing(node: &eui::SemanticsNode, viewport: WidgetId) -> Option<WidgetId> {
+    if node.semantics.role == SemanticsRole::TabList && node.find(viewport).is_some() {
+        return Some(node.id);
+    }
+    node.children
+        .iter()
+        .find_map(|child| model_tab_containing(child, viewport))
+}
+
+#[cfg(feature = "pathtrace")]
+fn capture_model_controls(app: &mut CellEditor, filename: &str, description: &str) {
+    let Some(dir) = std::env::var_os("CELL_MODEL_CONTROLS_CAPTURE_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    assert!(dir.is_absolute(), "capture directory must be absolute");
+    std::fs::create_dir_all(&dir).unwrap();
+    super::visual_regression::capture_workbench_page_gpu(
+        app,
+        dir.join(filename).to_str().unwrap(),
+        description,
+    );
+    present(app);
+}
+
+#[cfg(feature = "pathtrace")]
+#[test]
+#[ignore = "requires the imported petrol.glb fixture in CELL_MODEL_HIERARCHY_PROJECT_PATH"]
+fn idle_model_installs_environment_on_host_wake() {
+    let state = tempfile::tempdir().unwrap();
+    let mut app = open_petrol(
+        &petrol_project_path(),
+        state.path(),
+        ProjectAccessMode::ReadOnly,
+    );
+    open_petrol_model(&mut app);
+    let (send, receive) = std::sync::mpsc::channel();
+    app.model_controls.set_waker(std::sync::Arc::new(move || {
+        let _ = send.send(());
+    }));
+    let root = app.declarative.runtime().scene().semantics_tree().unwrap();
+    let overcast = find_model_control(&root, &|n| {
+        n.semantics.role == SemanticsRole::Button
+            && n.semantics.label.as_deref() == Some("阴天柔光")
+    })
+    .unwrap();
+    perform(&mut app, overcast.id, SemanticsAction::Activate);
+    receive
+        .recv_timeout(Duration::from_secs(30))
+        .expect("environment worker wake");
+    assert!(
+        app.service_host_work(),
+        "the idle host must request a frame for the new environment"
+    );
+    assert_eq!(
+        app.editor_documents
+            .active_model_mut()
+            .unwrap()
+            .control_state()
+            .light,
+        3
+    );
+}
+
+#[cfg(feature = "pathtrace")]
+#[test]
+#[ignore = "opens a writable copy of the petrol.glb fixture in CELL_MODEL_HIERARCHY_PROJECT_PATH"]
+fn model_controls_existing_petrol_project_preserve_authority() {
+    use asset_preview::model_controls::ControlTab;
+
+    let qa = tempfile::tempdir().unwrap();
+    let project = qa.path().join("PetrolControlsQA.cell");
+    super::application_run_project_concurrency_tests::copy_project(
+        &petrol_project_path(),
+        &project,
+    )
+    .unwrap();
+    let mut app = open_petrol(
+        &project,
+        &qa.path().join("preferences"),
+        ProjectAccessMode::Writable,
+    );
+    assert!(app.project_controller.has_project_write_access());
+    let session = app.project_controller.automation_session().unwrap();
+    assert!(!session.has_unsaved_author_changes().unwrap());
+    let authority = app.project_controller.image_authority_for_test();
+    open_petrol_model(&mut app);
+
+    let tabs = model_control(&app, "模型控制页");
+    assert_eq!(
+        tabs.children
+            .iter()
+            .map(|tab| tab.semantics.label.as_deref().unwrap())
+            .collect::<Vec<_>>(),
+        ["光追", "灯光", "材质", "展台", "相机", "动画"]
+    );
+    model_control(&app, "灯光环境");
+    capture_model_controls(
+        &mut app,
+        "petrol-lighting",
+        "Imported petrol model with four viewport mode icons and six dock tabs.",
+    );
+    for (label, section, expected) in [
+        ("光追", "光追参数", ControlTab::Ray),
+        ("材质", "网格材质", ControlTab::Material),
+        ("展台", "模型展台", ControlTab::Stage),
+        ("相机", "相机参数", ControlTab::Camera),
+        ("动画", "动画片段", ControlTab::Animation),
+        ("灯光", "灯光环境", ControlTab::Light),
+    ] {
+        let tab = model_control_semantics(&tabs, label).unwrap();
+        assert!(
+            tab.enabled,
+            "{label} must be available for an imported Model"
+        );
+        perform(&mut app, tab.id, SemanticsAction::Activate);
+        model_control(&app, section);
+        assert_eq!(
+            app.editor_documents
+                .active_model_mut()
+                .unwrap()
+                .control_state()
+                .tab,
+            expected
+        );
+    }
+
+    let search = app.model_hierarchy.search_id();
+    perform(
+        &mut app,
+        search,
+        SemanticsAction::SetValue("compression ring.001".into()),
+    );
+    let leaf = model_control(&app, "Piston • compression ring.001");
+    assert_eq!(leaf.semantics.role, SemanticsRole::TreeItem);
+    perform(&mut app, leaf.id, SemanticsAction::Activate);
+    model_control(&app, "网格材质");
+    assert_eq!(
+        model_control(&app, "M09_Oxidized_Steel").semantics.role,
+        SemanticsRole::Button
+    );
+
+    capture_model_controls(
+        &mut app,
+        "petrol-material",
+        "Piston mesh selected in the hierarchy and displaying M09_Oxidized_Steel.",
+    );
+
+    let modes = model_control(&app, "视口显示模式");
+    let viewport = app.editor_documents.active_model_mut().unwrap().viewport;
+    let scene = app.declarative.runtime().scene();
+    let semantics = scene.semantics_tree().unwrap();
+    let tab_id = model_tab_containing(&semantics, viewport).expect("Model document tab");
+    let tab = semantics.find(tab_id).unwrap();
+    for label in ["适应", "复位", "更多", "播放", "循环"] {
+        assert!(
+            model_control_semantics(tab, label).is_none(),
+            "the legacy viewport transport must not expose {label}"
+        );
+    }
+    let content = scene
+        .with_widget(tab_id, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::TabView>()
+                .unwrap()
+                .content_bounds()
+        })
+        .unwrap();
+    let viewport_bounds = scene
+        .with_widget(viewport, |widget| widget.bounds())
+        .unwrap();
+    assert_eq!(viewport_bounds, content, "the model viewport fills its tab");
+    assert_eq!(modes.children.len(), 4);
+    app.declarative
+        .runtime()
+        .scene()
+        .with_widget(modes.id, |widget| {
+            let segmented = widget
+                .as_any()
+                .downcast_ref::<eui::SegmentedControl>()
+                .unwrap();
+            for (item, icon) in segmented.segments().iter().zip([
+                "cell/editor/view-wire",
+                "cell/editor/view-clay",
+                "cell/editor/view-material",
+                "cell/editor/view-trace",
+            ]) {
+                assert_eq!(item.icon, Some(eui::IconRef::from_static(icon)));
+            }
+        })
+        .unwrap();
+    for (segment, (label, expected)) in modes.children.iter().zip([
+        ("线框", "wire"),
+        ("白膜", "clay"),
+        ("材质", "material"),
+        ("光追", "trace"),
+    ]) {
+        assert_eq!(segment.semantics.role, SemanticsRole::RadioButton);
+        assert_eq!(segment.semantics.label.as_deref(), Some(label));
+        assert!(segment.enabled);
+        perform(&mut app, segment.id, SemanticsAction::Activate);
+        let document = app.editor_documents.active_model_mut().unwrap();
+        assert_eq!(document.viewport_mode(), expected);
+        let details = document.control_details();
+        assert_eq!(details.trace_preview, expected == "trace");
+        if expected == "trace" {
+            assert_eq!(document.control_state().tab, ControlTab::Ray);
+            assert_eq!(
+                details.trace_progress.0, 0,
+                "the test has not encoded a trace frame"
+            );
+            assert!(!details.trace_status.is_empty());
+            assert_ne!(details.trace_status, "在视口选择“光追”开始采样");
+        }
+        assert_eq!(
+            semantic_node(&app, segment.id).unwrap().semantics.checked,
+            Some(eui::CheckedState::True)
+        );
+    }
+    let material = model_control_semantics(&modes, "材质").unwrap();
+    perform(&mut app, material.id, SemanticsAction::Activate);
+    let document = app.editor_documents.active_model_mut().unwrap();
+    assert_eq!(document.viewport_mode(), "material");
+    let details = document.control_details();
+    assert!(!details.trace_preview);
+    assert_eq!(details.trace_progress.0, 0);
+    assert_eq!(details.trace_status, "在视口选择“光追”开始采样");
+    assert_eq!(
+        semantic_node(&app, material.id).unwrap().semantics.checked,
+        Some(eui::CheckedState::True)
+    );
+    assert_eq!(app.project_controller.image_authority_for_test(), authority);
+    assert!(!session.has_unsaved_author_changes().unwrap());
+    assert!(!app.project_controller.has_pending_author_operation());
+    assert!(!app.project_controller.has_pending_publication());
+}

@@ -1,10 +1,11 @@
 //! Pure CPU Trace derivation from an already sealed Recipe input.
 //! No IO, Session, permission grant, GPU submission or author/history mutation.
 use crate::render_recipe_input::{FrozenRecipeInput, RecipeEnvironmentProvenance};
+use asset_preview::model_lighting::ModelEnvironment;
 use cell_3d::{
     asset::*,
     projection::{PrimitiveKey, ResourceVersion},
-    render_recipe::RecipeOutput,
+    render_recipe::{RecipeOutput, RecipeStage},
 };
 use render::{
     pathtrace::{
@@ -15,9 +16,10 @@ use render::{
         input::{TraceCamera, TraceEnvironment, TraceResult},
         model_bridge::{
             ConfiguredModelTraceInput, ModelTraceBridgeOptions,
-            estimate_texture_descriptor_scratch, model_trace_recipe_lights,
-            plan_model_trace_recipe_input_with_admission,
+            estimate_texture_descriptor_scratch, model_trace_lights,
+            plan_model_trace_recipe_input_with_admission, project_model_preview_stage_bounds,
         },
+        model_stage::{estimate_model_preview_stage, stage_parameter_copy_upper_bytes},
         prepare::{PreparedScene, estimate_preparation_preflight_bytes},
         recipe_input::{camera_at, trace_settings_at},
         recipe_lighting::{author_lighting_copy_upper_bytes, estimate_recipe_lighting},
@@ -58,6 +60,7 @@ pub struct TraceRecipeStatistics {
     pub model_copy_peak_bytes: u64,
     pub recipe_parameters_upper_bytes: u64,
     pub lighting_composition_peak_bytes: u64,
+    pub stage_composition_peak_bytes: u64,
     pub environment_descriptor_peak_bytes: u64,
     pub environment_decode_peak_bytes: u64,
     pub configured_input_retained_bytes: u64,
@@ -68,6 +71,7 @@ pub struct TraceRecipeStatistics {
     pub reused_phase_base: bool,
 }
 struct PhaseBase {
+    model_environment_digest: Option<[u8; 32]>,
     original: Arc<FrozenRecipeInput>,
     configured: Arc<ConfiguredModelTraceInput>,
     prepared: Arc<PreparedScene>,
@@ -186,25 +190,29 @@ impl TraceRecipeInput {
         {
             return Err("Trace preview key differs from factory author/model identity".into());
         }
-        let environment_matches = match (&key.environment, self.source.environment_provenance()) {
-            (RecipePreviewEnvironmentKey::Black, RecipeEnvironmentProvenance::Black)
-            | (
-                RecipePreviewEnvironmentKey::BuiltinNeutral,
-                RecipeEnvironmentProvenance::BuiltinNeutral,
-            ) => true,
-            (
-                RecipePreviewEnvironmentKey::Texture {
-                    version: a,
-                    content_hash: b,
-                    mip_fingerprint: c,
-                },
-                RecipeEnvironmentProvenance::Texture {
-                    version: x,
-                    content_hash: y,
-                    mip_fingerprint: z,
-                },
-            ) => a == x && b == y && c == z,
-            _ => false,
+        let environment_matches = if let Some(digest) = self.base.model_environment_digest {
+            key.environment == RecipePreviewEnvironmentKey::ModelViewport(digest)
+        } else {
+            match (&key.environment, self.source.environment_provenance()) {
+                (RecipePreviewEnvironmentKey::Black, RecipeEnvironmentProvenance::Black)
+                | (
+                    RecipePreviewEnvironmentKey::BuiltinNeutral,
+                    RecipeEnvironmentProvenance::BuiltinNeutral,
+                ) => true,
+                (
+                    RecipePreviewEnvironmentKey::Texture {
+                        version: a,
+                        content_hash: b,
+                        mip_fingerprint: c,
+                    },
+                    RecipeEnvironmentProvenance::Texture {
+                        version: x,
+                        content_hash: y,
+                        mip_fingerprint: z,
+                    },
+                ) => a == x && b == y && c == z,
+                _ => false,
+            }
         };
         if !environment_matches {
             return Err("Trace preview key differs from factory environment provenance".into());
@@ -547,20 +555,22 @@ pub fn build_trace_recipe_input(
     budget: TraceRecipeBudget,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<TraceRecipeInput> {
-    build_input(source, budget, cancelled, false)
+    build_input(source, budget, cancelled, false, None)
 }
 pub fn build_model_trace_preview_input(
     source: Arc<FrozenRecipeInput>,
+    environment: Option<&ModelEnvironment>,
     budget: TraceRecipeBudget,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<TraceRecipeInput> {
-    build_input(source, budget, cancelled, true)
+    build_input(source, budget, cancelled, true, environment)
 }
 fn build_input(
     source: Arc<FrozenRecipeInput>,
     budget: TraceRecipeBudget,
     cancelled: &dyn Fn() -> bool,
     interactive: bool,
+    model_environment: Option<&ModelEnvironment>,
 ) -> TraceResult<TraceRecipeInput> {
     checkpoint(cancelled)?;
     validate_budget(budget)?;
@@ -584,12 +594,13 @@ fn build_input(
     checkpoint(cancelled)?;
     source_identity(&source)?;
     let definition = source.definition();
-    // Stage and legacy rigs remain separate slices. Bound explicit author
-    // lights before validation or parameters() may clone their variable Vec.
+    let stage = match &definition.settings.stage {
+        RecipeStage::None => None,
+        RecipeStage::Parts { recipe } if interactive => Some(recipe),
+        _ => return Err("Unsupported Trace Recipe Stage/lighting composition".into()),
+    };
+    // Bound variable parameters before validation or parameters() clones their Vecs.
     if !matches!(
-        definition.settings.stage,
-        cell_3d::render_recipe::RecipeStage::None
-    ) || !matches!(
         definition.settings.lighting,
         cell_3d::render_recipe::RecipeLighting::Source
             | cell_3d::render_recipe::RecipeLighting::None
@@ -597,13 +608,18 @@ fn build_input(
     ) {
         return Err("Unsupported Trace Recipe Stage/lighting composition".into());
     }
-    stats.recipe_parameters_upper_bytes = bytes(author_lighting_copy_upper_bytes(
-        &definition.settings.lighting,
-    )?)?;
+    stats.recipe_parameters_upper_bytes = add(
+        bytes(author_lighting_copy_upper_bytes(
+            &definition.settings.lighting,
+        )?)?,
+        bytes(stage_parameter_copy_upper_bytes(
+            &definition.settings.stage,
+        )?)?,
+    )?;
     let base_bytes = add(base_bytes, stats.recipe_parameters_upper_bytes)?;
     admit(base_bytes, 0, budget, &mut stats, managed)?;
     definition.validate().map_err(|e| e.to_string())?;
-    let lights = model_trace_recipe_lights(&definition.settings)?;
+    let lights = model_trace_lights(&definition.settings.lighting)?;
     let parameters = definition.settings.parameters();
     let origin = parameters.camera.origin;
     let scene_camera = camera_at(&parameters, origin, [0.; 3])?;
@@ -612,6 +628,36 @@ fn build_input(
         .max_managed_cpu_bytes
         .checked_sub(base_bytes)
         .ok_or("Trace Recipe no metadata allowance")?;
+    let rest_bounds = if stage.is_some() {
+        let root = source.model().root;
+        let posed = source
+            .model()
+            .models
+            .get(&root)
+            .ok_or("Missing posed model")?;
+        let rest = source
+            .model_preview_rest()
+            .models
+            .get(&root)
+            .ok_or("Missing rest model for viewport stage")?;
+        if Arc::ptr_eq(posed, rest) {
+            None
+        } else {
+            Some(project_model_preview_stage_bounds(
+                root,
+                rest,
+                limit(remaining)?,
+                cancelled,
+                &mut |peak| {
+                    stats.model_projection_peak_bytes =
+                        admit(base_bytes, bytes(peak)?, budget, &mut stats, managed)?;
+                    Ok(())
+                },
+            )?)
+        }
+    } else {
+        None
+    };
     let plan = plan_model_trace_recipe_input_with_admission(
         source.model().root,
         &SnapshotSource(source.model()),
@@ -626,13 +672,14 @@ fn build_input(
         },
     )?;
     let forecast = plan.forecast();
-    stats.model_projection_peak_bytes = admit(
+    let projection_peak = admit(
         base_bytes,
         bytes(forecast.projection_metadata_peak_bytes)?,
         budget,
         &mut stats,
         managed,
     )?;
+    stats.model_projection_peak_bytes = stats.model_projection_peak_bytes.max(projection_peak);
     stats.model_copy_peak_bytes = admit(
         base_bytes,
         bytes(forecast.managed_copy_peak_bytes)?,
@@ -641,6 +688,7 @@ fn build_input(
         managed,
     )?;
     checkpoint(cancelled)?;
+    let stage_bounds = rest_bounds.or_else(|| plan.world_bounds());
     let model = plan.build(limit(remaining)?, cancelled)?;
     let actual_model = bytes(model.retained_bytes()?)?;
     let model_base = add(base_bytes, actual_model)?;
@@ -675,9 +723,39 @@ fn build_input(
     } else {
         model
     };
+    let model = if let Some(stage) = stage {
+        let bounds = stage_bounds.ok_or("Missing model bounds for viewport stage")?;
+        let additional = estimate_model_preview_stage(model.unconfigured_scene(), stage)?;
+        let model_base = add(base_bytes, bytes(model.retained_bytes()?)?)?;
+        stats.stage_composition_peak_bytes =
+            admit(model_base, bytes(additional)?, budget, &mut stats, managed)?;
+        model.compose_model_preview_stage(stage, bounds, additional, cancelled)?
+    } else {
+        model
+    };
     let model_base = add(base_bytes, bytes(model.retained_bytes()?)?)?;
     admit(model_base, 0, budget, &mut stats, managed)?;
-    let env = environment(&source, model_base, budget, &mut stats, cancelled, managed)?;
+    let env = if let Some(view) = model_environment {
+        // Source and convolved raster storage are already charged by the model host.
+        // Preflight this independent Vec before copying it into the configured trace scene.
+        let layout = bytes(size_of::<TraceEnvironment>() + std::mem::size_of_val(view.pixels()))?;
+        stats.environment_decode_peak_bytes =
+            admit(model_base, layout, budget, &mut stats, managed)?;
+        let mut pixels = render::pathtrace::input_layout::reserve(view.pixels().len())?;
+        for chunk in view.pixels().chunks(16384) {
+            checkpoint(cancelled)?;
+            pixels.extend_from_slice(chunk);
+        }
+        TraceEnvironment {
+            width: view.width(),
+            height: view.height(),
+            pixels,
+            intensity: 1.,
+            rotation: 0.,
+        }
+    } else {
+        environment(&source, model_base, budget, &mut stats, cancelled, managed)?
+    };
     checkpoint(cancelled)?;
     let configured = model.configure(scene_camera, env);
     stats.configured_input_retained_bytes = bytes(configured.retained_bytes()?)?;
@@ -721,6 +799,7 @@ fn build_input(
     let settings = trace_settings_at(&parameters, origin, prepared_origin)?;
     let output = parameters.output;
     let base = Arc::new(PhaseBase {
+        model_environment_digest: model_environment.map(|env| env.prepared().digest()),
         original: source.clone(),
         configured: Arc::new(configured),
         prepared,

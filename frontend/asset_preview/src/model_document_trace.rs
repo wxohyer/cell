@@ -1,60 +1,69 @@
 //! 可丢弃的模型视图光追状态；任务、预算与 GPU 调度复用配方生产者。
 use super::*;
-use crate::{model_data::ModelTracePose, render_recipe_document::RecipeTraceView};
+use crate::{
+    model_controls::TraceField,
+    model_data::{ModelTraceActivation, ModelTracePose},
+    render_recipe_document::RecipeTraceView,
+};
 use cell_3d::render_recipe::*;
 
 /// 模型视图的临时光追开关、姿态与相机候选，复用配方任务和预算路径。
 pub(super) struct ModelTrace {
     pub view: RecipeTraceView,
-    visibility: WidgetId,
     project_enabled: bool,
+    activation: ModelTraceActivation,
     authorized: bool,
     generation: u64,
     parameters: Option<RenderRecipeParameters>,
     pose: Option<ModelTracePose>,
-    pub resume_after_playback: bool,
+    environment_digest: Option<[u8; 32]>,
+    discard_image: bool,
+    view_size: Option<Vec2>,
+    issue: Option<String>,
+    gpu_failed: bool,
     pub resync_after_fit: bool,
     qualification_pending: bool,
     budget_resync_pending: bool,
 }
 impl ModelTrace {
-    pub fn mount(row: &mut eui::WrapBox) -> Self {
-        let mut tools = eui::WrapBox::new();
-        tools.set_spacing(Vec2::new(5., 4.));
-        let buttons = [
-            ("光栅", "cell/editor/preview"),
-            ("光追", "cell/editor/preview"),
-            ("暂停", "cell/actions/pause"),
-            ("取消", "cell/actions/stop"),
-        ]
-        .map(|(label, icon)| {
-            let b = eui_components::edit_toolbar_button(label, icon);
-            let id = b.id();
-            tools.push(b);
-            id
-        });
-        let mut visibility = eui::Visibility::new(eui::WidgetVisibility::Collapsed);
-        let id = visibility.id();
-        visibility.set_child(Box::new(tools));
-        row.push(visibility);
+    pub fn new() -> Self {
         Self {
-            view: RecipeTraceView::new(buttons),
-            visibility: id,
+            view: RecipeTraceView::new(),
             project_enabled: false,
+            activation: ModelTraceActivation::ProjectDefault,
             authorized: false,
             generation: 0,
             parameters: None,
             pose: None,
-            resume_after_playback: false,
+            environment_digest: None,
+            discard_image: false,
+            view_size: None,
+            issue: None,
+            gpu_failed: false,
             resync_after_fit: false,
             qualification_pending: false,
             budget_resync_pending: false,
         }
     }
+    pub fn select_mode_explicitly(&mut self) {
+        self.activation = ModelTraceActivation::ViewSelected;
+    }
+
     pub fn invalidate_view(&mut self) {
+        self.discard_image |= self.view.enabled;
         self.parameters = None;
+        self.issue = None;
+        self.gpu_failed = false;
         self.view.invalidate("模型视图已变化，等待当前相机重新采样");
     }
+    fn fail(&mut self, reason: String) {
+        if self.view.qualified || self.issue.as_ref() != Some(&reason) {
+            self.discard_image = true;
+            self.view.invalidate(reason.clone());
+            self.issue = Some(reason);
+        }
+    }
+
     pub fn source_changed(&mut self) {
         self.invalidate_view();
     }
@@ -62,33 +71,47 @@ impl ModelTrace {
 impl ModelDocument {
     pub(super) fn model_trace_status(&self) -> String {
         use crate::trace_recipe_preview::TraceRecipeState as State;
-        if self.trace.view.cancelled {
-            return "光追已取消；点击光追重新开始".into();
+        if self.mode != DisplayMode::Trace {
+            return "选择光追模式开始采样".into();
         }
-        let state = self.trace.view.producer.status();
-        if let Some(error) = state.error {
+        if self.all_meshes_hidden {
+            return "模型网格均已隐藏".into();
+        }
+        if let Some(error) = &self.trace.issue {
             return format!("光追不可用：{error}");
         }
         if !self.trace.view.qualified {
             return "正在准备模型光追…".into();
         }
-        let label = if self.trace.view.paused {
-            "已暂停"
-        } else {
-            match state.state {
-                State::Complete => "采样完成",
-                State::Failed => "不可用",
-                State::Paused => "已暂停",
-                State::Cancelled => "已取消",
-                State::Running | State::Partial => "采样中",
-                _ => "准备中",
-            }
-        };
-        format!(
-            "光追 · {label} · {}/{} SPP · 交互贴图≤256",
-            state.completed_spp, state.target_spp
-        )
+        let state = self.trace.view.producer.status();
+        if let Some(error) = state.error {
+            return format!("光追不可用：{error}");
+        }
+        match state.state {
+            State::Complete => "采样完成",
+            State::Failed => "光追不可用",
+            State::Paused => "已暂停",
+            State::Cancelled => "已取消",
+            State::Running | State::Partial => "采样中",
+            _ => "正在准备模型光追…",
+        }
+        .into()
     }
+
+    pub(super) fn model_trace_progress(&self) -> (u32, u32) {
+        let target = self.requested_trace_samples();
+        if !self.trace.view.enabled || !self.trace.view.qualified {
+            return (0, target);
+        }
+        let state = self.trace.view.producer.status();
+        (state.completed_spp, state.target_spp)
+    }
+
+    fn requested_trace_samples(&self) -> u32 {
+        const SAMPLES: [u32; 4] = [16, 64, 256, 1024];
+        SAMPLES[self.controls.trace_choices[TraceField::Samples as usize]]
+    }
+
     pub fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
         self.trace.view.set_host_waker(wake);
     }
@@ -107,11 +130,7 @@ impl ModelDocument {
             .collect()
     }
     pub fn request_trace_budget_sync(&mut self) {
-        if self.active
-            && self.trace.view.enabled
-            && !self.trace.view.cancelled
-            && !self.trace.view.qualified
-        {
+        if self.active && self.trace.view.enabled && !self.trace.view.qualified {
             self.trace.budget_resync_pending = true;
         }
     }
@@ -119,7 +138,7 @@ impl ModelDocument {
     /// Host 在 UI 轮次消费一次待处理同步。
     pub fn notify_raster_fit_completed(&mut self) {
         self.preview.fit_requested = false;
-        if self.active && self.trace.view.enabled && !self.trace.view.cancelled {
+        if self.active && self.trace.view.enabled {
             let first = !self.trace.resync_after_fit;
             self.trace.resync_after_fit = true;
             if first {
@@ -138,7 +157,7 @@ impl ModelDocument {
         port: &mut impl PreviewProjectPort,
         asset: AssetId,
     ) -> bool {
-        if !self.active || !self.trace.view.enabled || self.trace.view.cancelled {
+        if !self.active || !self.trace.view.enabled {
             self.trace.resync_after_fit = false;
             self.trace.budget_resync_pending = false;
             self.trace.qualification_pending = false;
@@ -160,8 +179,14 @@ impl ModelDocument {
     }
     pub fn retire_trace_after_host_poll(&mut self) -> Result<bool, String> {
         let result = self.trace.view.retire_after_host_poll();
-        if result.as_ref().is_ok_and(|v| *v) || result.is_err() {
-            self.feedback_pending = true;
+        match &result {
+            Ok(true) => self.feedback_pending = true,
+            Err(error) if self.trace.view.enabled => {
+                self.trace.gpu_failed = true;
+                self.trace.fail(error.clone());
+                self.feedback_pending = true;
+            }
+            _ => {}
         }
         result
     }
@@ -181,28 +206,61 @@ impl ModelDocument {
         };
         p.camera.fov_y_degrees = orbit.field_of_view().to_degrees() as f32;
         p.camera.aspect_ratio = Some((size.x / size.y).clamp(0.01, 100.));
-        let (near, far) = orbit.clip_range(0.);
+        let (near, far) = orbit.clip_range(self.preview.minimum_far());
         p.camera.near = near as f32;
         p.camera.far = Some(far as f32);
         // 限制交互工作量，同时保持显示的光学宽高比。
-        let scale = (512. / size.x.max(size.y)).min(1.);
+        let choice = |field: TraceField| self.controls.trace_choices[field as usize];
+        let max_edge = [256., 512., 768., 1024.][choice(TraceField::Resolution)];
+        let scale = (max_edge / size.x.max(size.y)).min(1.);
         p.output.size = [
             (size.x * scale).round().max(1.) as u32,
             (size.y * scale).round().max(1.) as u32,
         ];
         // 视口策略须符合现有受控材质域资格；
         // 这些只是临时采样控制，不是作者值。
+        p.trace.max_bounces = u32::from(self.controls.trace_bounces);
         p.trace.diffuse_bounces = p.trace.max_bounces;
         p.trace.glossy_bounces = p.trace.max_bounces;
         p.trace.roulette_start = p.trace.max_bounces;
+        p.output.samples_per_pixel = self.requested_trace_samples();
+        p.output.batch_pixels = [4_096, 65_536, 262_144, 1_048_576][choice(TraceField::Batch)];
+        p.output.display_profile = RecipeDisplayProfile::ALL[choice(TraceField::Display)];
         p.output.exposure_ev = self.exposure;
-        p.trace.environment_intensity = self.environment_intensity;
-        p.trace.environment_rotation_radians = self.environment_rotation;
-        p.trace.background = if self.environment_background {
-            RecipeBackground::Environment
-        } else {
-            RecipeBackground::Black
+        p.stage = RecipeStage::Parts {
+            recipe: crate::model_stage::stage_recipe(
+                self.controls.stage,
+                self.controls.stage_color,
+                self.preview.rest_bounds(),
+            ),
         };
+        p.lighting = crate::model_lighting::studio_recipe(
+            self.controls.light,
+            self.environment_rotation,
+            self.environment_intensity,
+        )
+        .map_or(RecipeLighting::None, |recipe| RecipeLighting::Lights {
+            recipe,
+        });
+        p.trace.sampling = RecipeSampling::ALL[choice(TraceField::Sampling)];
+        p.trace.normal_filter = RecipeNormalFilter::ALL[choice(TraceField::Normal)];
+        p.trace.mask_filter = RecipeMaskFilter::ALL[choice(TraceField::Mask)];
+        p.trace.diagnostic = [
+            RecipeDiagnostic::Beauty,
+            RecipeDiagnostic::Normals,
+            RecipeDiagnostic::Depth,
+        ][choice(TraceField::Diagnostic)];
+        p.trace.environment_intensity = self.environment_intensity;
+        // Raster samples its cube with R(-angle); the trace shader's world-to-environment
+        // lookup uses R(+angle). Preserve the same highlight and horizon direction.
+        p.trace.environment_rotation_radians = -self.environment_rotation;
+        p.trace.background = [
+            RecipeBackground::Black,
+            RecipeBackground::Environment,
+            RecipeBackground::White,
+            RecipeBackground::Gray,
+            RecipeBackground::Transparent,
+        ][choice(TraceField::Background)];
         p.validate().map_err(str::to_owned)?;
         Ok(p)
     }
@@ -214,127 +272,61 @@ impl ModelDocument {
     ) {
         self.trace.resync_after_fit = false;
         self.trace.qualification_pending = false;
-        let setting = port.model_trace_enabled();
-        self.trace.authorized = matches!(setting, Ok(Some(true)));
+        let mesh = matches!(self.data.as_deref(), Some(ModelPreviewData::Mesh { .. }));
+        let automatic = self.trace.activation == ModelTraceActivation::ProjectDefault;
+        let setting = if automatic {
+            port.model_trace_enabled()
+        } else {
+            Ok(Some(self.trace.project_enabled))
+        };
         if let Ok(Some(enabled)) = setting {
-            if enabled && !self.trace.project_enabled {
-                self.trace.view.enabled = true;
-                self.trace.view.cancelled = false;
-                self.trace.view.paused = false;
+            self.trace.project_enabled = enabled;
+            if automatic
+                && enabled
+                && mesh
+                && !self.playback.playing
+                && self.mode != DisplayMode::Trace
+            {
+                self.set_display_mode(ui, DisplayMode::Trace);
+            } else if automatic && (!enabled || !mesh) && self.mode == DisplayMode::Trace {
+                self.set_display_mode(ui, DisplayMode::Material);
+            }
+        }
+        if self.playback.playing && self.mode == DisplayMode::Trace {
+            self.trace.select_mode_explicitly();
+            self.set_display_mode(ui, DisplayMode::Material);
+        }
+        self.trace.authorized = !automatic || matches!(setting, Ok(Some(true)));
+        if self.mode != DisplayMode::Trace {
+            if self.trace.view.enabled {
                 self.trace.invalidate_view();
-            } else if !enabled {
-                self.trace.resume_after_playback = false;
                 self.trace.view.enabled = false;
-                self.trace.view.invalidate("项目已关闭光追");
                 port.clear_model_trace_preview(asset);
             }
-            self.trace.project_enabled = enabled;
-        } else {
-            self.trace.qualification_pending = true;
-            self.trace.view.hold_for_qualification();
-            if let Err(error) = &setting {
-                self.trace.view.invalidate(error);
-            }
+            return;
         }
-        if self.playback.playing && self.trace.view.enabled {
-            self.trace.resume_after_playback = !self.trace.view.cancelled;
+        if !mesh {
             self.trace.view.enabled = false;
-            self.trace.invalidate_view();
             port.clear_model_trace_preview(asset);
-        } else if !self.playback.playing
-            && self.trace.resume_after_playback
-            && self.trace.authorized
-            && self.trace.project_enabled
-        {
-            self.trace.resume_after_playback = false;
-            self.trace.view.enabled = true;
-            self.trace.view.cancelled = false;
-            self.trace.view.paused = false;
-            self.trace.invalidate_view();
-        }
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut(self.trace.visibility, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Visibility>()
-                    .unwrap()
-                    .set_visibility(if self.trace.project_enabled {
-                        eui::WidgetVisibility::Visible
-                    } else {
-                        eui::WidgetVisibility::Collapsed
-                    });
-            });
-        self.trace
-            .view
-            .sync_buttons(ui, self.active && self.trace.authorized);
-        let unsupported = self.trace.project_enabled
-            && self
-                .data
-                .as_deref()
-                .is_some_and(|data| !matches!(data, ModelPreviewData::Mesh { .. }));
-        if unsupported {
-            self.trace.view.enabled = false;
-            self.trace
-                .view
-                .invalidate("模型光追当前支持 Mesh 与暂停的节点动画");
-            port.clear_model_trace_preview(asset);
-        }
-        for id in [self.light, self.environment] {
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(id, |w| {
-                    w.as_any_mut()
-                        .downcast_mut::<eui::Select>()
-                        .unwrap()
-                        .set_enabled(
-                            id != self.light
-                                || (!self.trace.view.enabled
-                                    && !matches!(
-                                        self.data.as_deref(),
-                                        Some(ModelPreviewData::Gaussian(_))
-                                    )),
-                        );
-                });
-        }
-        ui.runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.ground, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Checkbox>()
-                    .unwrap()
-                    .set_enabled(!self.trace.view.enabled);
-            });
-        if !self.trace.view.enabled {
-            port.clear_model_trace_preview(asset);
-            if self.playback.playing && self.trace.resume_after_playback {
-                self.set_message(ui, "动画播放中，使用光栅预览；暂停后继续光追".into());
-            } else if unsupported {
-                self.set_message(ui, "此模型类型暂不支持光追，正在使用光栅预览".into());
+            if self.data.is_some() {
+                self.trace
+                    .fail("此预览类型暂不支持光追，当前使用光栅预览".into());
             }
             return;
         }
+        self.trace.view.enabled = true;
         if !self.trace.authorized {
-            self.set_message(ui, "正在核实项目光追设置，采样已暂停".into());
-            return;
-        }
-        if self.trace.view.cancelled {
+            self.trace.discard_image |= self.trace.view.qualified;
+            self.trace.view.hold_for_qualification();
+            match setting {
+                Err(error) => {
+                    self.trace.parameters = None;
+                    self.trace.fail(error);
+                }
+                _ => self.trace.qualification_pending = true,
+            }
             self.set_message(ui, self.model_trace_status());
             return;
-        }
-        match self.data.as_deref() {
-            Some(ModelPreviewData::Mesh { .. }) => {}
-            None => {
-                self.trace.view.hold_for_qualification();
-                return;
-            }
-            _ => {
-                port.clear_model_trace_preview(asset);
-                self.trace
-                    .view
-                    .invalidate("模型光追当前支持 Mesh 与暂停的节点动画；动画和高斯请使用光栅预览");
-                self.set_message(ui, self.model_trace_status());
-                return;
-            }
         }
         if self.preview.fit_requested {
             self.trace.view.hold_for_qualification();
@@ -349,14 +341,21 @@ impl ModelDocument {
             self.trace.view.hold_for_qualification();
             return;
         }
+        self.trace.view_size = Some(size);
         let parameters = match self.trace_parameters(size) {
-            Ok(p) => p,
-            Err(e) => {
-                self.trace.view.invalidate(e);
+            Ok(parameters) => parameters,
+            Err(error) => {
+                self.trace.fail(error);
                 return;
             }
         };
+        if self.all_meshes_hidden {
+            self.trace.invalidate_view();
+            port.clear_model_trace_preview(asset);
+            return;
+        }
         let pose = ModelTracePose {
+            hidden_nodes: Arc::clone(&self.preview.hidden_nodes),
             clip: self.selected_clip,
             time: if self.selected_clip.is_some() {
                 self.playback.time
@@ -364,119 +363,70 @@ impl ModelDocument {
                 0.
             },
         };
-        if self.trace.parameters.as_ref() != Some(&parameters) || self.trace.pose != Some(pose) {
+        let environment = self.active_light_environment().cloned();
+        let environment_digest = environment.as_ref().map(|e| e.prepared().digest());
+        if self.trace.environment_digest != environment_digest
+            || self.trace.parameters.as_ref() != Some(&parameters)
+            || self.trace.pose.as_ref() != Some(&pose)
+        {
             self.trace.generation = self
                 .trace
                 .generation
                 .checked_add(1)
                 .expect("model trace generation exhausted");
+            self.trace.invalidate_view();
             self.trace.parameters = Some(parameters.clone());
-            self.trace.pose = Some(pose);
-            self.trace.view.invalidate("模型相机或显示参数已变化");
+            self.trace.pose = Some(pose.clone());
+            self.trace.environment_digest = environment_digest;
         }
         port.set_model_trace_cpu_residency(
             self.trace_external_cpu_upper_bytes()
                 .saturating_add(self.trace.view.other_document_cpu),
             &self.model_trace_retained_inputs(),
         );
-        port.request_model_trace_preview(asset, &parameters, &pose, self.trace.generation);
+        port.request_model_trace_preview(
+            asset,
+            &parameters,
+            &pose,
+            self.trace.generation,
+            self.trace.activation,
+            environment.as_ref(),
+        );
         if let Some(error) = port.model_trace_preview_error(asset) {
-            self.trace.view.invalidate(error);
+            self.trace.fail(error.into());
         } else if let Some(data) = port.model_trace_preview_data(asset) {
-            if data.key().candidate_generation == self.trace.generation
+            if !self.trace.gpu_failed
+                && data.key().candidate_generation == self.trace.generation
                 && data.definition().settings.parameters() == parameters
             {
                 match self.trace.view.producer.set_data(Some(data)) {
                     Ok(()) => {
+                        self.trace.issue = None;
                         self.trace.view.qualified = true;
-                        self.trace.view.producer.set_paused(self.trace.view.paused);
+                        self.trace.view.producer.set_paused(false);
                     }
-                    Err(error) => self.trace.view.invalidate(error),
+                    Err(error) => {
+                        self.trace.gpu_failed = true;
+                        self.trace.fail(error);
+                    }
                 }
             } else {
                 self.trace.view.hold_for_qualification();
-                self.set_message(ui, "正在等待当前模型视图的光追输入…".into());
-                return;
             }
         } else {
             self.trace.view.hold_for_qualification();
-            self.set_message(ui, "正在准备模型光追…".into());
-            return;
         }
-        self.set_message(
-            ui,
-            format!(
-                "{} · 模型灯光 / 中性环境 · 无展示地面",
-                self.model_trace_status()
-            ),
-        );
-    }
-    pub(super) fn model_trace_action(
-        &mut self,
-        ui: &mut DeclarativeUi,
-        port: &mut impl PreviewProjectPort,
-        asset: AssetId,
-        a: &UiAction,
-    ) -> bool {
-        if a.kind != UiActionKind::Activated || !self.trace.view.buttons.contains(&a.source) {
-            return false;
-        }
-        if !self.trace.authorized {
-            return true;
-        }
-        let [raster, trace, pause, cancel] = self.trace.view.buttons;
-        if a.source == raster {
-            self.trace.resume_after_playback = false;
-            self.trace.view.enabled = false;
-            self.trace.invalidate_view();
-            port.clear_model_trace_preview(asset);
-        } else if a.source == trace {
-            self.playback.pause();
-            self.update_playback_widgets(ui);
-            self.trace.resume_after_playback = false;
-            self.trace.view.enabled = true;
-            self.trace.view.cancelled = false;
-            self.trace.view.paused = false;
-            self.trace.invalidate_view();
-            port.clear_model_trace_preview(asset);
-        } else if a.source == pause {
-            self.trace.view.paused = !self.trace.view.paused;
-            self.trace
-                .view
-                .producer
-                .set_paused(self.trace.view.paused || !self.trace.view.qualified);
-            if self.trace.view.paused {
-                self.trace.view.withdraw();
-            }
-        } else if a.source == cancel {
-            self.trace.resume_after_playback = false;
-            self.trace.view.cancelled = true;
-            self.trace.view.producer.cancel();
-            self.trace.view.invalidate("光追已取消");
-            port.clear_model_trace_preview(asset);
-        }
-        self.sync_model_trace(ui, port, asset);
-        true
-    }
-    /// 光栅 pass 可能同步完成适配；下一次 sync 须先捕获其相机，
-    /// 光追生产者才能接管帧需求。
-    fn model_trace_needs_raster_fit(&mut self) -> bool {
-        let needed = self.trace.view.enabled
-            && self.preview.fit_requested
-            && self.trace.authorized
-            && !self.trace.view.cancelled;
-        needed
+        self.set_message(ui, self.model_trace_status());
     }
     pub(super) fn encode_model_trace(
         &mut self,
         ui: &DeclarativeUi,
         frame: &mut eui_winit::UiGpuFrame<'_>,
     ) -> bool {
-        if !self.trace.view.enabled {
-            return false;
+        if std::mem::take(&mut self.trace.discard_image) {
+            frame.images.unregister(self.image);
         }
-        // 首次适配由现有光栅准备提供，不能把它当成光追结果。
-        if self.model_trace_needs_raster_fit() {
+        if !self.trace.view.enabled || self.all_meshes_hidden || self.preview.fit_requested {
             return false;
         }
         let bounds = ui
@@ -484,10 +434,25 @@ impl ModelDocument {
             .scene()
             .with_widget(self.viewport, |w| w.bounds())
             .unwrap_or(Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
-        let eligible = self.active && self.trace.authorized && self.trace.view.qualified;
-        if let Err(error) = self.trace.view.encode(frame, self.image, bounds, eligible) {
-            self.trace.view.invalidate(error);
+        if self.trace.view_size != Some(bounds.size()) {
+            let first = !self.trace.resync_after_fit;
+            self.trace.resync_after_fit = true;
+            if self.trace.view.qualified {
+                frame.images.unregister(self.image);
+            }
+            self.trace.view.hold_for_qualification();
+            if first && let Some(wake) = &self.trace.view.wake {
+                wake();
+            }
+        }
+        if !self.active || !self.trace.authorized || !self.trace.view.qualified {
+            return false;
+        }
+        if let Err(error) = self.trace.view.encode(frame, self.image, bounds, true) {
+            self.trace.gpu_failed = true;
+            self.trace.fail(error);
             self.feedback_pending = true;
+            return false;
         }
         true
     }

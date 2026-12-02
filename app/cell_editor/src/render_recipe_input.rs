@@ -146,6 +146,10 @@ impl FrozenRecipeInput {
     pub fn model(&self) -> &Arc<AssetResourceSnapshot> {
         &self.model
     }
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn model_preview_rest(&self) -> &AssetResourceSnapshot {
+        self.raster_keepalive.as_deref().unwrap_or(&self.model)
+    }
     pub fn environment_snapshot(&self) -> Option<&Arc<AssetResourceSnapshot>> {
         self.environment.as_ref()
     }
@@ -1060,18 +1064,15 @@ pub(crate) fn model_preview_animations_upper_bytes(
 #[cfg(feature = "pathtrace")]
 pub(crate) fn derive_model_preview_pose(
     mut source: FrozenRecipeInput,
-    animation: &asset_preview::model_data::ModelPreviewAnimation,
-    time: f64,
+    animation: Option<&asset_preview::model_data::ModelPreviewAnimation>,
+    pose: &asset_preview::model_data::ModelTracePose,
     session: &ProjectSessionHandle,
     context: &OperationContext,
     additional_front_bytes: u64,
 ) -> Result<FrozenRecipeInput, Error> {
     check(context)?;
-    if !time.is_finite() || time < 0. || time > animation.clip.clip.duration {
-        return Err(error(
-            Code::InvalidRequest,
-            "动画暂停时刻必须在当前片段范围内",
-        ));
+    if animation.is_none() && pose.hidden_nodes.is_empty() {
+        return Ok(source);
     }
     if !source.belongs_to_session(session) || session.author_cursor()? != source.key.author_cursor {
         return Err(error(
@@ -1079,24 +1080,34 @@ pub(crate) fn derive_model_preview_pose(
             "暂停姿态所属会话或作者状态已改变",
         ));
     }
-    let catalog = session.current_catalog()?;
-    if catalog.project_id != source.key.project
-        || catalog
-            .assets
-            .get(&animation.version.asset)
-            .is_none_or(|a| a.kind != AssetKind::Animation)
-    {
-        return Err(error(
-            Code::InvalidTarget,
-            "暂停姿态动画来源类型或项目不匹配",
-        ));
-    }
-    let clip_hash = content(&catalog, animation.version)?;
-    session.authorize_asset_views(
-        source.key.project,
-        &[animation.version.asset],
-        source.key.project_revision,
-    )?;
+    let animation_source = if let Some(animation) = animation {
+        if !pose.time.is_finite() || pose.time < 0. || pose.time > animation.clip.clip.duration {
+            return Err(error(
+                Code::InvalidRequest,
+                "动画暂停时刻必须在当前片段范围内",
+            ));
+        }
+        let catalog = session.current_catalog()?;
+        if catalog.project_id != source.key.project
+            || catalog
+                .assets
+                .get(&animation.version.asset)
+                .is_none_or(|a| a.kind != AssetKind::Animation)
+        {
+            return Err(error(
+                Code::InvalidTarget,
+                "暂停姿态动画来源类型或项目不匹配",
+            ));
+        }
+        session.authorize_asset_views(
+            source.key.project,
+            &[animation.version.asset],
+            source.key.project_revision,
+        )?;
+        Some((animation.version, content(&catalog, animation.version)?))
+    } else {
+        None
+    };
     let root = source.model.root;
     let model = source
         .model
@@ -1123,10 +1134,8 @@ pub(crate) fn derive_model_preview_pose(
     let scratch = add(
         model.nodes.len() as u64 * 256,
         animation
-            .clip
-            .clip
-            .tracks
-            .iter()
+            .into_iter()
+            .flat_map(|a| a.clip.clip.tracks.iter())
             .map(|track| 512 + track.node.heap_capacity_bytes() as u64)
             .sum(),
     )?;
@@ -1148,27 +1157,34 @@ pub(crate) fn derive_model_preview_pose(
     }
     check(context)?;
     let mut posed = model.as_ref().clone();
-    animation
-        .clip
-        .clip
-        .apply_model_pose(&mut posed, time)
-        .map_err(invalid)?;
+    if let Some(animation) = animation {
+        animation
+            .clip
+            .clip
+            .apply_model_pose(&mut posed, pose.time)
+            .map_err(invalid)?;
+    }
+    if !pose.hidden_nodes.is_empty() {
+        asset_preview::model_data::apply_model_visibility(&mut posed, model, &pose.hidden_nodes);
+    }
     check(context)?;
     let mut snapshot = source.model.as_ref().clone();
     snapshot.models.insert(root, Arc::new(posed));
     source.model = Arc::new(snapshot);
-    let mut sources = source.sources.as_ref().clone();
-    sources.insert(animation.version, clip_hash);
-    source.sources = Arc::new(sources);
-    let mut assets = source.authorized_assets.to_vec();
-    if !assets.contains(&animation.version.asset) {
-        assets.push(animation.version.asset);
+    if let Some((version, hash)) = animation_source {
+        let mut sources = source.sources.as_ref().clone();
+        sources.insert(version, hash);
+        source.sources = Arc::new(sources);
+        let mut assets = source.authorized_assets.to_vec();
+        if !assets.contains(&version.asset) {
+            assets.push(version.asset);
+        }
+        source.authorized_assets = Arc::from(assets);
+        source.model_pose = Some((version, pose.time.to_bits()));
     }
-    source.authorized_assets = Arc::from(assets);
     source.stats.retained_layout_upper_bytes =
         add(source.stats.retained_layout_upper_bytes, derived_upper)?;
     source.owned_layout_upper_bytes = add(source.owned_layout_upper_bytes, derived_upper)?;
-    source.model_pose = Some((animation.version, time.to_bits()));
     if session.author_cursor()? != source.key.author_cursor {
         return Err(error(Code::RevisionConflict, "暂停姿态期间作者状态已改变"));
     }
@@ -1184,11 +1200,23 @@ pub(crate) fn derive_model_preview_pose(
 #[cfg(feature = "pathtrace")]
 pub(crate) fn model_preview_control_upper_bytes(
     animations: &Vec<asset_preview::model_data::ModelPreviewAnimation>,
+    pose: &asset_preview::model_data::ModelTracePose,
+    environment: Option<&asset_preview::model_lighting::ModelEnvironment>,
 ) -> Result<u64, Error> {
-    add(
+    let base = add(
         model_preview_animations_upper_bytes(animations)?,
         size_of::<asset_preview::model_data::ModelPreviewData>() as u64 + ARC,
-    )
+    )?;
+    let base = if let Some(env) = environment {
+        add(base, env.retained_bytes() as u64)?
+    } else {
+        base
+    };
+    // The tab and reader share the visibility set; allow for B-tree node slack
+    // as well as each stable ID's heap-owned text.
+    pose.hidden_nodes.iter().try_fold(base, |bytes, node| {
+        add(bytes, 256 + node.heap_capacity_bytes() as u64)
+    })
 }
 
 /// Standalone source reference for the exact-overlap regression below. Production

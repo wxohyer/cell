@@ -8,6 +8,8 @@ struct Port {
     setting: Result<Option<bool>, String>,
     mesh: Arc<ModelPreviewData>,
     requests: Vec<(RenderRecipeParameters, u64)>,
+    activations: Vec<ModelTraceActivation>,
+    panoramas: Vec<Option<[u8; 32]>>,
     poses: Vec<crate::model_data::ModelTracePose>,
     clears: usize,
     external: Vec<u64>,
@@ -23,8 +25,13 @@ impl PreviewProjectPort for Port {
         p: &RenderRecipeParameters,
         pose: &crate::model_data::ModelTracePose,
         g: u64,
+        activation: ModelTraceActivation,
+        environment: Option<&Arc<crate::model_lighting::ModelEnvironment>>,
     ) -> bool {
         self.requests.push((p.clone(), g));
+        self.activations.push(activation);
+        self.panoramas
+            .push(environment.map(|env| env.prepared().digest()));
         self.poses.push(pose.clone());
         true
     }
@@ -109,6 +116,8 @@ fn fixture() -> (DeclarativeUi, ModelDocument, Port, AssetId) {
             animations: vec![],
         }),
         requests: vec![],
+        activations: vec![],
+        panoramas: vec![],
         poses: vec![],
         clears: 0,
         external: vec![],
@@ -142,16 +151,6 @@ fn fixture() -> (DeclarativeUi, ModelDocument, Port, AssetId) {
     doc.preview.fit_requested = false;
     (ui, doc, port, asset)
 }
-fn press(
-    ui: &mut DeclarativeUi,
-    doc: &mut ModelDocument,
-    port: &mut Port,
-    asset: AssetId,
-    index: usize,
-) {
-    let id = doc.trace.view.buttons[index];
-    assert!(doc.action(ui, port, asset, &UiAction::new(id, UiActionKind::Activated)));
-}
 #[test]
 fn project_setting_automatically_enables_readonly_model_and_pending_blocks_requests() {
     let (mut ui, mut doc, mut port, asset) = fixture();
@@ -161,17 +160,20 @@ fn project_setting_automatically_enables_readonly_model_and_pending_blocks_reque
     port.setting = Ok(Some(true));
     doc.sync(&mut ui, &mut port, asset, true);
     assert!(doc.trace.view.enabled);
+    assert_eq!(doc.viewport_mode(), "trace");
+    assert_eq!(port.activations, [ModelTraceActivation::ProjectDefault]);
     assert_eq!(port.requests.len(), 1);
     assert!(!port.external.is_empty());
     let p = &port.requests[0].0;
     assert!(p.output.size.iter().all(|v| *v > 0 && *v <= 512));
+    assert!(matches!(p.lighting, RecipeLighting::Lights { .. }));
     p.validate().unwrap();
     port.setting = Ok(None);
     doc.sync(&mut ui, &mut port, asset, true);
     assert_eq!(port.requests.len(), 1);
     assert!(!doc.trace.authorized);
     assert!(!doc.trace.view.qualified);
-    press(&mut ui, &mut doc, &mut port, asset, 1);
+    doc.set_display_mode(&mut ui, DisplayMode::Trace);
     assert_eq!(
         port.requests.len(),
         1,
@@ -207,28 +209,6 @@ fn navigation_requalifies_camera_and_hidden_tab_does_not_request() {
     doc.sync(&mut ui, &mut port, asset, true);
     assert!(port.requests.len() > requests);
 }
-#[test]
-fn cancel_requires_explicit_trace_restart_and_pause_is_disposable() {
-    let (mut ui, mut doc, mut port, asset) = fixture();
-    let source = port.mesh.clone();
-    port.setting = Ok(Some(true));
-    doc.sync(&mut ui, &mut port, asset, true);
-    press(&mut ui, &mut doc, &mut port, asset, 2);
-    assert!(doc.trace.view.paused);
-    press(&mut ui, &mut doc, &mut port, asset, 2);
-    assert!(!doc.trace.view.paused);
-    press(&mut ui, &mut doc, &mut port, asset, 3);
-    assert!(doc.trace.view.cancelled);
-    let requests = port.requests.len();
-    doc.sync(&mut ui, &mut port, asset, true);
-    assert_eq!(port.requests.len(), requests);
-    press(&mut ui, &mut doc, &mut port, asset, 1);
-    assert!(!doc.trace.view.cancelled);
-    assert!(port.requests.len() > requests);
-    assert!(Arc::ptr_eq(&source, &port.mesh));
-    assert!(!port.can_modify_project());
-}
-
 #[test]
 fn stale_host_completion_never_qualifies_camera_or_setting_pending() {
     let (mut ui, mut doc, mut port, asset) = fixture();
@@ -279,7 +259,7 @@ fn first_fit_and_shared_cpu_residency_bound_request_admission() {
 }
 
 #[test]
-fn gaussian_project_opt_in_preserves_raster_and_disables_studio_light() {
+fn gaussian_project_opt_in_preserves_raster_when_switching_ui_modes() {
     use cell_3d::gaussian::{GaussianCloud, GaussianSplat};
     let (mut ui, mut doc, mut port, asset) = fixture();
     let ModelPreviewData::Mesh { snapshot, .. } = port.mesh.as_ref() else {
@@ -312,42 +292,17 @@ fn gaussian_project_opt_in_preserves_raster_and_disables_studio_light() {
     );
     assert!(!doc.trace.view.qualified);
     assert!(port.requests.is_empty());
-    assert!(doc.message.contains("暂不支持光追"));
-    assert!(doc.message.contains("正在使用光栅预览"));
-    assert!(
-        !ui.runtime()
-            .scene()
-            .with_widget(doc.light, |widget| widget
-                .as_any()
-                .downcast_ref::<eui::Select>()
-                .unwrap()
-                .is_enabled())
-            .unwrap()
-    );
-    assert!(
-        ui.runtime()
-            .scene()
-            .with_widget(doc.environment, |widget| widget
-                .as_any()
-                .downcast_ref::<eui::Select>()
-                .unwrap()
-                .is_enabled())
-            .unwrap()
-    );
-    // 对不支持数据明确选择光追时，仍保留光栅可用。
-    press(&mut ui, &mut doc, &mut port, asset, 1);
+    assert_eq!(doc.viewport_mode(), "material");
+    assert!(!select_mode(
+        &mut doc,
+        &mut ui,
+        &mut port,
+        asset,
+        DisplayMode::Trace
+    ));
+    assert_eq!(doc.viewport_mode(), "material");
     assert!(!doc.trace.view.enabled);
     assert!(port.requests.is_empty());
-    assert!(
-        !ui.runtime()
-            .scene()
-            .with_widget(doc.light, |widget| widget
-                .as_any()
-                .downcast_ref::<eui::Select>()
-                .unwrap()
-                .is_enabled())
-            .unwrap()
-    );
 }
 
 #[test]
@@ -359,7 +314,7 @@ fn first_raster_fit_hands_off_exactly_one_sync_before_host_wake_takes_over() {
     assert!(port.requests.is_empty());
     assert!(!doc.trace.resync_after_fit);
     // 与生产光栅编码前使用同一个判断入口。
-    assert!(doc.model_trace_needs_raster_fit());
+    assert!(doc.trace.view.enabled && doc.preview.fit_requested);
     assert!(!doc.trace.resync_after_fit);
     let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let observed = wakes.clone();
@@ -383,7 +338,7 @@ fn first_raster_fit_hands_off_exactly_one_sync_before_host_wake_takes_over() {
         eui_winit::FrameDemand::default(),
         "after requesting Host input, its completion waker must replace repeated CPU redraws"
     );
-    assert!(!doc.model_trace_needs_raster_fit());
+    assert!(!doc.preview.fit_requested);
     assert_eq!(doc.gpu_frame_demand(), eui_winit::FrameDemand::default());
     assert!(!doc.service_trace_view(&mut ui, &mut port, asset));
     assert!(!doc.trace.resync_after_fit);
@@ -503,84 +458,38 @@ fn paused_node_animation_traces_exact_selected_pose_and_playback_stays_raster() 
     port.setting = Ok(Some(true));
     doc.sync(&mut ui, &mut port, asset, true);
     doc.preview.fit_requested = false;
-    let choose = UiAction::new(doc.clips, UiActionKind::SelectionChanged).with_value(
-        UiActionValue::Selection {
-            index: 1,
-            key: Some(UiSelectionKey::Text("1".into())),
-        },
-    );
-    assert!(doc.action(&mut ui, &mut port, asset, &choose));
-    let seek = UiAction::new(doc.timeline, UiActionKind::ValueChanged)
-        .with_value(UiActionValue::Number(0.375));
-    assert!(doc.action(&mut ui, &mut port, asset, &seek));
-    doc.sync(&mut ui, &mut port, asset, true);
-    assert!(
-        doc.trace.view.enabled,
-        "an animation asset does not prohibit a paused pose"
-    );
-    assert!(!doc.is_playing());
-    assert_eq!(port.poses.last().unwrap().clip, Some(second_clip));
-    assert_eq!(port.poses.last().unwrap().time, 0.75);
-    let generation = port.requests.last().unwrap().1;
+    use crate::model_controls::ModelControlAction::PlayClip;
     let clears_before_play = port.clears;
-    let play = doc
-        .commands
-        .iter()
-        .find(|(_, key)| *key == "play")
-        .unwrap()
-        .0;
-    assert!(doc.action(
-        &mut ui,
-        &mut port,
-        asset,
-        &UiAction::new(play, UiActionKind::Activated)
-    ));
-    let requests = port.requests.len();
-    doc.sync(&mut ui, &mut port, asset, true);
+    assert!(doc.handle_control_action(&mut ui, PlayClip(1), &mut port, asset));
     assert!(doc.is_playing());
     assert!(!doc.trace.view.enabled);
-    assert!(
-        port.clears > clears_before_play,
-        "playing withdraws the current pose input"
-    );
+    assert!(port.clears > clears_before_play);
+    let requests = port.requests.len();
+    for _ in 0..3 {
+        doc.tick(0.25);
+    }
     assert_eq!(port.requests.len(), requests);
-    let clears = port.clears;
-    doc.tick(&mut ui, 0.25);
-    doc.sync(&mut ui, &mut port, asset, true);
-    assert_eq!(port.requests.len(), requests);
-    assert!(port.clears >= clears);
-    assert!(doc.action(
+    assert!(doc.handle_control_action(&mut ui, PlayClip(1), &mut port, asset));
+    assert!(!doc.is_playing());
+    assert!(!doc.trace.view.enabled);
+    assert_eq!(doc.viewport_mode(), "material");
+    assert!(select_mode(
+        &mut doc,
         &mut ui,
         &mut port,
         asset,
-        &UiAction::new(play, UiActionKind::Activated)
+        DisplayMode::Trace
     ));
-    doc.sync(&mut ui, &mut port, asset, true);
-    assert!(!doc.is_playing());
     assert!(doc.trace.view.enabled);
-    assert!(port.requests.last().unwrap().1 > generation);
     assert_eq!(port.poses.last().unwrap().clip, Some(second_clip));
-    assert_eq!(port.poses.last().unwrap().time, 1.);
-    // 播放中明确选择光追会暂停播放，并冻结同一精确姿态。
-    assert!(doc.action(
-        &mut ui,
-        &mut port,
-        asset,
-        &UiAction::new(play, UiActionKind::Activated)
-    ));
-    doc.sync(&mut ui, &mut port, asset, true);
-    assert!(doc.is_playing());
-    press(&mut ui, &mut doc, &mut port, asset, 1);
-    assert!(!doc.is_playing());
-    assert!(doc.trace.view.enabled);
-    assert_eq!(port.poses.last().unwrap().time, 1.);
+    assert_eq!(port.poses.last().unwrap().time, 0.75);
     assert!(Arc::ptr_eq(&source, &port.mesh));
     assert!(Arc::ptr_eq(&before_model, &snapshot.models[&snapshot.root]));
     assert!(!port.can_modify_project());
 }
 
 #[test]
-fn surface_unavailability_preserves_sampling_and_explicit_user_pause_policy() {
+fn surface_unavailability_preserves_sampling_policy() {
     let (mut ui, mut doc, mut port, asset) = fixture();
     port.setting = Ok(Some(true));
     doc.sync(&mut ui, &mut port, asset, true);
@@ -602,17 +511,287 @@ fn surface_unavailability_preserves_sampling_and_explicit_user_pause_policy() {
     assert!(!crate::trace_recipe_preview::tests::producer_paused(
         &doc.trace.view.producer
     ));
+}
 
-    press(&mut ui, &mut doc, &mut port, asset, 2);
-    assert!(doc.trace.view.paused);
-    assert!(crate::trace_recipe_preview::tests::producer_paused(
-        &doc.trace.view.producer
-    ));
-    doc.suspend_gpu_preparation();
-    assert!(!doc.service_trace_view(&mut ui, &mut port, asset));
-    assert!(doc.trace.view.paused);
-    assert!(
-        crate::trace_recipe_preview::tests::producer_paused(&doc.trace.view.producer),
-        "surface recovery must not resume an explicit user pause"
+#[test]
+fn hiding_one_instance_refreshes_trace_and_restoring_all_keeps_original_source() {
+    use crate::model_hierarchy::ModelHierarchyAction::ToggleVisibility;
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    let ModelPreviewData::Mesh { snapshot, .. } = Arc::make_mut(&mut port.mesh) else {
+        unreachable!()
+    };
+    let snapshot = Arc::make_mut(snapshot);
+    let model = Arc::make_mut(snapshot.models.get_mut(&snapshot.root).unwrap());
+    let first = model.nodes[0].id.clone();
+    let mut other = model.nodes[0].clone();
+    let second = cell_3d::asset::LocalId::new("second").unwrap();
+    other.id = second.clone();
+    model.nodes.push(other);
+    doc.sync(&mut ui, &mut port, asset, true);
+    doc.notify_raster_fit_completed();
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, true);
+    let generation = port.requests.last().unwrap().1;
+    assert!(doc.handle_hierarchy_action(ToggleVisibility(first.clone())));
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert_eq!(
+        *port.poses.last().unwrap().hidden_nodes,
+        [first.clone()].into()
     );
+    assert!(port.requests.last().unwrap().1 > generation);
+    assert!(doc.handle_hierarchy_action(ToggleVisibility(second.clone())));
+    let requests = port.requests.len();
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert!(doc.all_meshes_hidden);
+    assert_eq!(port.requests.len(), requests);
+    assert!(doc.handle_hierarchy_action(ToggleVisibility(first)));
+    assert!(doc.handle_hierarchy_action(ToggleVisibility(second)));
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert!(!doc.all_meshes_hidden);
+    assert!(port.poses.last().unwrap().hidden_nodes.is_empty());
+    assert!(
+        doc.hierarchy_model()
+            .unwrap()
+            .nodes
+            .iter()
+            .all(|node| node.mesh.is_some())
+    );
+}
+
+fn select_mode(
+    doc: &mut ModelDocument,
+    ui: &mut DeclarativeUi,
+    port: &mut Port,
+    asset: AssetId,
+    mode: DisplayMode,
+) -> bool {
+    let action = UiAction::new(doc.mode_switch, UiActionKind::SelectionChanged)
+        .with_value(UiActionValue::Text(mode.key().into()));
+    doc.action(ui, port, asset, &action)
+}
+
+#[test]
+fn explicit_trace_uses_view_only_qualification_and_each_raster_mode_retires_it() {
+    use crate::model_controls::{CameraField, ModelControlAction};
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    for mode in [DisplayMode::Wire, DisplayMode::Clay, DisplayMode::Material] {
+        port.setting = Ok(Some(false));
+        assert!(select_mode(
+            &mut doc,
+            &mut ui,
+            &mut port,
+            asset,
+            DisplayMode::Trace
+        ));
+        assert_eq!(doc.viewport_mode(), "trace");
+        assert!(doc.trace.view.enabled);
+        assert!(!port.can_modify_project());
+        assert_eq!(
+            port.activations.last(),
+            Some(&ModelTraceActivation::ViewSelected)
+        );
+        let requests = port.requests.len();
+        assert!(doc.handle_control_action(
+            &mut ui,
+            ModelControlAction::Camera(CameraField::Fov, 63.),
+            &mut port,
+            asset,
+        ));
+        assert_eq!(port.requests.len(), requests + 1);
+        assert!((port.requests.last().unwrap().0.camera.fov_y_degrees - 63.).abs() < 0.01);
+        let clears = port.clears;
+        assert!(select_mode(&mut doc, &mut ui, &mut port, asset, mode));
+        assert!(doc.trace.discard_image);
+        assert!(!doc.trace.view.enabled);
+        assert!(port.clears > clears);
+        let requests = port.requests.len();
+        port.setting = Ok(Some(true));
+        doc.sync(&mut ui, &mut port, asset, true);
+        assert_eq!(doc.viewport_mode(), mode.key());
+        assert_eq!(port.requests.len(), requests);
+    }
+}
+
+#[test]
+fn explicit_trace_works_without_a_project_settings_provider() {
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    port.setting = Err("provider does not support project settings".into());
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert!(port.requests.is_empty());
+    assert_eq!(doc.viewport_mode(), "material");
+    assert!(select_mode(
+        &mut doc,
+        &mut ui,
+        &mut port,
+        asset,
+        DisplayMode::Trace,
+    ));
+    assert_eq!(port.activations, [ModelTraceActivation::ViewSelected]);
+    assert_eq!(port.requests.len(), 1);
+    assert!(doc.trace.authorized);
+    assert!(doc.trace.issue.is_none());
+}
+
+#[test]
+fn selected_studio_rig_and_its_rotation_are_in_the_trace_request() {
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    assert!(select_mode(
+        &mut doc,
+        &mut ui,
+        &mut port,
+        asset,
+        DisplayMode::Trace
+    ));
+    for (index, rotation, intensity) in [(0, 0., 1.), (1, 0.6, 2.), (2, -0.25, 0.5)] {
+        doc.controls.light = index;
+        doc.environment_rotation = rotation;
+        doc.environment_intensity = intensity;
+        doc.sync_model_trace(&mut ui, &mut port, asset);
+        let expected = crate::model_lighting::studio_recipe(index, rotation, intensity).unwrap();
+        assert_eq!(
+            port.requests.last().unwrap().0.lighting,
+            RecipeLighting::Lights { recipe: expected }
+        );
+    }
+}
+
+#[test]
+fn stage_shape_and_color_changes_request_fresh_trace_samples() {
+    use crate::model_controls::ModelControlAction;
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    assert!(select_mode(
+        &mut doc,
+        &mut ui,
+        &mut port,
+        asset,
+        DisplayMode::Trace
+    ));
+    let mut generation = port.requests.last().unwrap().1;
+    let color = math::Color32::from_rgb(203, 77, 25);
+    for action in [
+        ModelControlAction::Stage(1),
+        ModelControlAction::Stage(2),
+        ModelControlAction::StageColor(color),
+        ModelControlAction::Stage(0),
+    ] {
+        assert!(doc.handle_control_action(&mut ui, action, &mut port, asset));
+        let (parameters, next) = port.requests.last().unwrap();
+        assert!(*next > generation);
+        assert!(!doc.trace.view.qualified);
+        assert_eq!(doc.model_trace_progress().0, 0);
+        assert_eq!(
+            parameters.stage,
+            RecipeStage::Parts {
+                recipe: crate::model_stage::stage_recipe(
+                    doc.controls.stage,
+                    doc.controls.stage_color,
+                    doc.preview.rest_bounds(),
+                ),
+            }
+        );
+        generation = *next;
+    }
+}
+
+#[test]
+fn replacing_the_same_named_panorama_restarts_sampling_with_the_new_linear_pixels() {
+    use crate::model_controls::ModelControlAction;
+    use crate::model_lighting::ModelEnvironment;
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    assert!(select_mode(
+        &mut doc,
+        &mut ui,
+        &mut port,
+        asset,
+        DisplayMode::Trace
+    ));
+    let first =
+        ModelEnvironment::prepare(2, 1, vec![[8., 1., 0.], [0.2, 0.4, 1.]], &|| false).unwrap();
+    let second =
+        ModelEnvironment::prepare(2, 1, vec![[0.2, 0.4, 1.], [8., 1., 0.]], &|| false).unwrap();
+    doc.apply_light_environment(
+        &mut ui,
+        &mut port,
+        asset,
+        6,
+        Some("studio.hdr".into()),
+        first.clone(),
+    );
+    let (first_parameters, first_generation) = port.requests.last().unwrap().clone();
+    assert!(matches!(first_parameters.lighting, RecipeLighting::None));
+    assert_eq!(
+        port.panoramas.last(),
+        Some(&Some(first.prepared().digest()))
+    );
+    doc.apply_light_environment(
+        &mut ui,
+        &mut port,
+        asset,
+        6,
+        Some("studio.hdr".into()),
+        second.clone(),
+    );
+    let (parameters, generation) = port.requests.last().unwrap();
+    assert_eq!(*parameters, first_parameters);
+    assert!(*generation > first_generation);
+    assert_eq!(
+        port.panoramas.last(),
+        Some(&Some(second.prepared().digest()))
+    );
+    for action in [
+        ModelControlAction::Rotation(90.),
+        ModelControlAction::Intensity(0.75),
+        ModelControlAction::Exposure(1.),
+    ] {
+        assert!(doc.handle_control_action(&mut ui, action, &mut port, asset));
+    }
+    let parameters = &port.requests.last().unwrap().0;
+    assert_eq!(
+        parameters.trace.environment_rotation_radians,
+        -std::f32::consts::FRAC_PI_2
+    );
+    assert_eq!(parameters.trace.environment_intensity, 0.75);
+    assert_eq!(parameters.output.exposure_ev, 1.);
+}
+
+#[test]
+fn trace_parameters_change_the_submitted_recipe() {
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    assert!(select_mode(
+        &mut doc,
+        &mut ui,
+        &mut port,
+        asset,
+        DisplayMode::Trace
+    ));
+    use crate::model_controls::ModelControlAction::{TraceBounces, TraceChoice};
+    for action in [
+        TraceChoice(TraceField::Samples, 0),
+        TraceChoice(TraceField::Resolution, 0),
+        TraceChoice(TraceField::Batch, 1),
+        TraceChoice(TraceField::Display, 1),
+        TraceChoice(TraceField::Sampling, 1),
+        TraceChoice(TraceField::Normal, 1),
+        TraceChoice(TraceField::Mask, 1),
+        TraceChoice(TraceField::Diagnostic, 2),
+        TraceChoice(TraceField::Background, 4),
+        TraceBounces(3),
+    ] {
+        assert!(doc.handle_control_action(&mut ui, action, &mut port, asset));
+    }
+    let p = &port.requests.last().unwrap().0;
+    assert_eq!(p.output.samples_per_pixel, 16);
+    assert_eq!(p.output.size.into_iter().max(), Some(256));
+    assert_eq!(p.output.batch_pixels, 65_536);
+    assert_eq!(p.output.display_profile, RecipeDisplayProfile::LinearClamp);
+    assert_eq!(p.output.denoise, RecipeDenoise::Off);
+    assert_eq!(p.trace.sampling, RecipeSampling::Sobol4);
+    assert_eq!(p.trace.normal_filter, RecipeNormalFilter::UnitMeanVmfGgx);
+    assert_eq!(p.trace.mask_filter, RecipeMaskFilter::PrimaryBase);
+    assert_eq!(p.trace.diagnostic, RecipeDiagnostic::Depth);
+    assert_eq!(p.trace.background, RecipeBackground::Transparent);
+    assert_eq!(p.trace.max_bounces, 3);
+    assert_eq!(p.trace.diffuse_bounces, 3);
+    assert_eq!(p.trace.glossy_bounces, 3);
+    assert_eq!(doc.model_trace_progress(), (0, 16));
 }

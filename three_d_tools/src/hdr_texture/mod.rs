@@ -142,23 +142,7 @@ pub async fn import_hdr_texture<S: BlobSink>(
     let estimate = header.estimate;
     meter.reserve(estimate.working_bytes - bytes.len() as u64)?;
     meter.decoded(estimate.decoded_bytes)?;
-    let reader = ControlledReader {
-        cursor: Cursor::new(bytes),
-        control,
-    };
-    let rgb = match estimate.format {
-        HdrSourceFormat::RadianceRgbe => {
-            let decoder = image::codecs::hdr::HdrDecoder::new(reader)
-                .map_err(|e| decode_error(e, control))?;
-            decode(decoder, estimate, control)?
-        }
-        HdrSourceFormat::OpenExr => {
-            let decoder =
-                image::codecs::openexr::OpenExrDecoder::with_alpha_preference(reader, Some(false))
-                    .map_err(|e| decode_error(e, control))?;
-            decode(decoder, estimate, control)?
-        }
-    };
+    let rgb = decode_source(bytes, estimate, control)?;
     require(
         rgb.as_raw().len() as u64 * 4 == estimate.rgb32_bytes,
         "HDR decoded RGB32 length mismatch",
@@ -288,6 +272,49 @@ pub async fn import_hdr_texture<S: BlobSink>(
         estimate,
         quantized_components,
     })
+}
+/// Decode a selected HDR environment as linear RGB32F after the same source
+/// validation and memory admission used for project texture import.
+pub fn decode_hdr_environment(
+    bytes: &[u8],
+    limits: &ImportLimits,
+    control: &ImportControl<'_>,
+) -> ImportResult<image::Rgb32FImage> {
+    control.check()?;
+    Meter::new(limits, bytes.len())?;
+    let estimate = preflight::inspect_environment(bytes, limits, control)?.estimate;
+    let rgb = decode_source(bytes, estimate, control)?;
+    for values in rgb.as_raw().chunks(4096) {
+        control.check()?;
+        require(
+            values.iter().all(|v| v.is_finite() && *v >= 0.),
+            "HDR environment radiance must be finite and nonnegative",
+        )?;
+    }
+    Ok(rgb)
+}
+fn decode_source(
+    bytes: &[u8],
+    estimate: HdrTextureEstimate,
+    control: &ImportControl<'_>,
+) -> ImportResult<image::Rgb32FImage> {
+    let reader = ControlledReader {
+        cursor: Cursor::new(bytes),
+        control,
+    };
+    match estimate.format {
+        HdrSourceFormat::RadianceRgbe => {
+            let decoder = image::codecs::hdr::HdrDecoder::new(reader)
+                .map_err(|e| decode_error(e, control))?;
+            decode(decoder, estimate, control)
+        }
+        HdrSourceFormat::OpenExr => {
+            let decoder =
+                image::codecs::openexr::OpenExrDecoder::with_alpha_preference(reader, Some(false))
+                    .map_err(|e| decode_error(e, control))?;
+            decode(decoder, estimate, control)
+        }
+    }
 }
 fn decode(
     decoder: impl ImageDecoder,

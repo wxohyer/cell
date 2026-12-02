@@ -65,6 +65,7 @@
             </SubMenu>
             <SubMenu key="menu.view" label="视图">
               <MenuItem key="view.scene-hierarchy" icon-ref="cell/editor/scene-hierarchy" label="场景层级"/>
+              <MenuItem key="view.model-hierarchy" icon-ref="cell/editor/model-hierarchy" label="模型层级"/>
               <MenuItem key="view.ui-hierarchy" icon-ref="cell/editor/ui-hierarchy" label="UI 层级"/>
               <MenuItem key="view.blueprint-hierarchy" icon-ref="cell/editor/blueprint-hierarchy" label="蓝图层级"/>
               <MenuItem key="view.blueprint-functions" icon-ref="cell/editor/function" label="当前蓝图函数"/>
@@ -83,6 +84,7 @@
       <ActivityBarSlot>
         <ActivityBar id="activity-bar" class="ce-activity" selected-key="project">
           <ActivityItem key="scene-hierarchy-view" label="Scene Hierarchy" icon-ref="cell/editor/scene-hierarchy"/>
+          <ActivityItem key="model-hierarchy-view" label="Model Hierarchy" icon-ref="cell/editor/model-hierarchy"/>
           <ActivityItem key="ui-hierarchy-view" label="UI Hierarchy" icon-ref="cell/editor/ui-hierarchy"/>
           <ActivityItem key="blueprint-hierarchy-view" label="Blueprint Hierarchy" icon-ref="cell/editor/blueprint-hierarchy"/>
           <ActivityItem key="ui-resource-author" label="UI 资源组合" icon-ref="cell/navigation/layout-grid"/>
@@ -97,6 +99,9 @@
         <SideBarHost id="primary-side-bar" render-surface="cached" selected-key="scene-hierarchy-view">
           <SideBarPage key="scene-hierarchy-view" title="Scene Hierarchy" icon-ref="cell/editor/scene-hierarchy">
             <!-- scene-hierarchy-template -->
+          </SideBarPage>
+          <SideBarPage key="model-hierarchy-view" title="Model Hierarchy" icon-ref="cell/editor/model-hierarchy">
+            <!-- model-hierarchy-template -->
           </SideBarPage>
           <SideBarPage key="ui-hierarchy-view" title="UI Hierarchy" icon-ref="cell/editor/ui-hierarchy">
             <!-- ui-hierarchy-template -->

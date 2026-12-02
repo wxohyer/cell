@@ -243,7 +243,7 @@ fn presentation32_pack_filters_epochs_and_leaves_all96_raw_bytes_unchanged() {
     }
     let mapped = readback.slice(..).get_mapped_range().unwrap();
     let raw_bytes = input_bytes as usize;
-    assert_eq!(&mapped[..raw_bytes], bytemuck::cast_slice(&pixels));
+    assert_eq!(&mapped[..raw_bytes], bytemuck::cast_slice::<_, u8>(&pixels));
     let packed = mapped[raw_bytes..]
         .chunks_exact(PRESENTATION_PIXEL_BYTES)
         .map(bytemuck::pod_read_unaligned::<PresentationPixel>)

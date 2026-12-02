@@ -7,7 +7,8 @@ use crate::render_recipe_input::{
     model_preview_control_upper_bytes,
 };
 use crate::trace_recipe_input::{TraceRecipeBudget, build_model_trace_preview_input};
-use asset_preview::model_data::ModelTracePose;
+use asset_preview::model_data::{ModelTraceActivation, ModelTracePose};
+use asset_preview::model_lighting::ModelEnvironment;
 use asset_preview::render_recipe_data::{
     RecipePreviewBaseline, RecipePreviewEnvironmentKey, RecipePreviewKey,
 };
@@ -41,6 +42,8 @@ struct Wanted {
     parameters: RenderRecipeParameters,
     pose: ModelTracePose,
     generation: u64,
+    activation: ModelTraceActivation,
+    environment: Option<Arc<ModelEnvironment>>,
 }
 enum Reply {
     Settings(Scope, Result<bool, ProjectSessionPortError>),
@@ -257,6 +260,8 @@ impl ProjectController {
         parameters: &RenderRecipeParameters,
         pose: &ModelTracePose,
         generation: u64,
+        activation: ModelTraceActivation,
+        environment: Option<&Arc<ModelEnvironment>>,
     ) -> bool {
         if self.active_document() != Some((asset, EditorKind::Model)) {
             self.model_traces.clear();
@@ -265,8 +270,10 @@ impl ProjectController {
         let wanted = Wanted {
             asset,
             parameters: parameters.clone(),
-            pose: *pose,
+            pose: pose.clone(),
             generation,
+            activation,
+            environment: environment.cloned(),
         };
         if self.model_traces.wanted.as_ref() != Some(&wanted) {
             self.model_traces.clear();
@@ -358,7 +365,10 @@ impl ProjectController {
         let Some(wanted) = self.model_traces.wanted.clone() else {
             return false;
         };
-        if !matches!(self.model_trace_enabled(), Ok(Some(true))) || !self.model_trace_admitted() {
+        if (wanted.activation == ModelTraceActivation::ProjectDefault
+            && !matches!(self.model_trace_enabled(), Ok(Some(true))))
+            || !self.model_trace_admitted()
+        {
             return false;
         }
         self.model_traces.retry = None;
@@ -428,7 +438,11 @@ impl ProjectController {
             self.model_traces.error = Some("模型光追不接受临时材质覆盖".into());
             return false;
         }
-        let raster_bytes = match model_preview_control_upper_bytes(animations) {
+        let raster_bytes = match model_preview_control_upper_bytes(
+            animations,
+            &wanted.pose,
+            wanted.environment.as_deref(),
+        ) {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.model_traces.error = Some(error.to_string());
@@ -457,18 +471,26 @@ impl ProjectController {
         match self.model_traces.tasks.dispatch(move || async move {
             let result = async {
                 verify_scope(&scope)?;
-                let settings = scope
-                    .session
-                    .query_project_settings(ProjectSettingsQuery {
-                        project: scope.project,
-                        expected_revision: scope.revision,
-                    })
-                    .await?;
-                if !settings.settings.raytracing_enabled {
-                    return Err(port_error(
-                        ProjectSessionErrorCode::Unsupported,
-                        "项目未开启光追",
-                    ));
+                if wanted.activation == ModelTraceActivation::ProjectDefault {
+                    let settings = scope
+                        .session
+                        .query_project_settings(ProjectSettingsQuery {
+                            project: scope.project,
+                            expected_revision: scope.revision,
+                        })
+                        .await?;
+                    if settings.project != scope.project || settings.revision != scope.revision {
+                        return Err(port_error(
+                            ProjectSessionErrorCode::RevisionConflict,
+                            "模型光追设置读取身份已改变",
+                        ));
+                    }
+                    if !settings.settings.raytracing_enabled {
+                        return Err(port_error(
+                            ProjectSessionErrorCode::Unsupported,
+                            "项目未开启光追",
+                        ));
+                    }
                 }
                 let author = scope
                     .session
@@ -524,17 +546,14 @@ impl ProjectController {
                         "暂停姿态模型基线已改变",
                     ));
                 }
-                let source = match &animation {
-                    Some(animation) => derive_model_preview_pose(
-                        source,
-                        animation,
-                        wanted.pose.time,
-                        &scope.session,
-                        &context,
-                        additional,
-                    )?,
-                    None => source,
-                };
+                let source = derive_model_preview_pose(
+                    source,
+                    animation.as_ref(),
+                    &wanted.pose,
+                    &scope.session,
+                    &context,
+                    additional,
+                )?;
                 let a = source.author_key();
                 let key = RecipePreviewKey {
                     baseline: RecipePreviewBaseline {
@@ -557,12 +576,18 @@ impl ProjectController {
                     candidate_generation: wanted.generation,
                     kind: RecipeCandidateKind::Draft,
                     model: source.model().root,
-                    environment: RecipePreviewEnvironmentKey::BuiltinNeutral,
+                    environment: wanted
+                        .environment
+                        .as_ref()
+                        .map_or(RecipePreviewEnvironmentKey::BuiltinNeutral, |env| {
+                            RecipePreviewEnvironmentKey::ModelViewport(env.prepared().digest())
+                        }),
                 };
                 let cancelled = || context.check(0).is_err();
                 let input = Arc::new(
                     build_model_trace_preview_input(
                         Arc::new(source),
+                        wanted.environment.as_deref(),
                         TraceRecipeBudget {
                             additional_old_trace_bytes: additional,
                             ..Default::default()
@@ -697,11 +722,20 @@ impl ProjectController {
             return None;
         }
         let scope = self.model_trace_scope().ok()?;
-        let (settings, value) = self.model_traces.settings.as_ref()?;
-        if !settings.same(&scope) || !matches!(value, Ok(true)) {
+        let (attempt, wanted, budget_generation) = self.model_traces.attempted.as_ref()?;
+        if (wanted.activation == ModelTraceActivation::ProjectDefault
+            && !self
+                .model_traces
+                .settings
+                .as_ref()
+                .is_some_and(|(settings, enabled)| {
+                    settings.same(&scope) && matches!(enabled, Ok(true))
+                }))
+            || self.model_traces.wanted.as_ref() != Some(wanted)
+            || *budget_generation != self.model_traces.budget_generation
+        {
             return None;
         }
-        let (attempt, wanted, _) = self.model_traces.attempted.as_ref()?;
         if wanted.asset != asset || !attempt.same(&scope) {
             return None;
         }

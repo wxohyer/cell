@@ -20,6 +20,8 @@ pub struct RenderRecipeDocument {
     status_scroll: WidgetId,
     #[cfg(feature = "pathtrace")]
     trace: RecipeTraceView,
+    #[cfg(feature = "pathtrace")]
+    trace_buttons: [WidgetId; 4],
     retry: WidgetId,
     identity: Option<(RecipeAuthorVersion, RecipeViewLease)>,
     active: bool,
@@ -57,17 +59,17 @@ impl RenderRecipeDocument {
         row.set_padding(Vec2::new(6., 4.));
         row.push(retry);
         #[cfg(feature = "pathtrace")]
-        let trace = {
+        let trace_buttons = {
             let raster = eui_components::edit_toolbar_button("光栅", "cell/resources/mesh-box");
             let trace = eui_components::edit_toolbar_button("光追", "cell/resources/camera");
             let pause = eui_components::edit_toolbar_button("暂停", "cell/actions/pause");
             let cancel = eui_components::edit_toolbar_button("取消", "cell/actions/stop");
-            let view = RecipeTraceView::new([raster.id(), trace.id(), pause.id(), cancel.id()]);
+            let ids = [raster.id(), trace.id(), pause.id(), cancel.id()];
             row.push(raster);
             row.push(trace);
             row.push(pause);
             row.push(cancel);
-            view
+            ids
         };
         let toolbar = EditToolbar::new(Box::new(row));
         let toolbar_id = toolbar.id();
@@ -94,7 +96,9 @@ impl RenderRecipeDocument {
                 status: status_id,
                 status_scroll: status_scroll_id,
                 #[cfg(feature = "pathtrace")]
-                trace,
+                trace: RecipeTraceView::new(),
+                #[cfg(feature = "pathtrace")]
+                trace_buttons,
                 retry: retry_id,
                 identity: None,
                 active: false,
@@ -548,7 +552,7 @@ impl RenderRecipeDocument {
         asset: AssetId,
         source: WidgetId,
     ) -> bool {
-        let [raster, trace, pause, cancel] = self.trace.buttons;
+        let [raster, trace, pause, cancel] = self.trace_buttons;
         if source == raster {
             self.trace.enabled = false;
             self.trace.invalidate("已切换光栅预览");
@@ -589,7 +593,7 @@ impl RenderRecipeDocument {
     fn refresh(&self, ui: &mut DeclarativeUi) {
         #[cfg(feature = "pathtrace")]
         {
-            self.trace.refresh_buttons(ui, self.active);
+            self.refresh_trace_buttons(ui);
             let ratio = self
                 .trace
                 .enabled
@@ -1052,7 +1056,7 @@ mod tests {
                 .unwrap();
         assert!(view.image().is_some());
         assert!(!view.is_playing());
-        assert_ne!(root.id(), view.toolbar());
+        assert_ne!(root.id(), view.toolbar().expect("recipe toolbar"));
     }
 }
 
@@ -1180,7 +1184,6 @@ fn hold_trace_batch_permit(
 #[cfg(feature = "pathtrace")]
 pub(crate) struct RecipeTraceView {
     pub(crate) enabled: bool,
-    pub(crate) buttons: [WidgetId; 4],
     pub(crate) paused: bool,
     pub(crate) cancelled: bool,
     pub(crate) qualified: bool,
@@ -1193,10 +1196,9 @@ pub(crate) struct RecipeTraceView {
 }
 #[cfg(feature = "pathtrace")]
 impl RecipeTraceView {
-    pub(crate) fn new(buttons: [WidgetId; 4]) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             enabled: false,
-            buttons,
             paused: false,
             cancelled: false,
             qualified: false,
@@ -1218,9 +1220,6 @@ impl RecipeTraceView {
             admission.set_waker(Some(wake.clone()));
         }
         self.wake = Some(wake);
-    }
-    pub(crate) fn sync_buttons(&self, ui: &mut DeclarativeUi, active: bool) {
-        self.refresh_buttons(ui, active);
     }
     pub(crate) fn withdraw(&mut self) {
         if let Some((_, client)) = &self.admission {
@@ -1295,7 +1294,7 @@ impl RecipeTraceView {
         bounds: math::Rect,
         eligible: bool,
     ) -> Result<(), String> {
-        use crate::trace_recipe_preview::{TraceRecipeAllowance, TraceRecipeState};
+        use crate::trace_recipe_preview::TraceRecipeAllowance;
         use render::core::gpu_work::{GpuWorkPriority, GpuWorkScheduler};
         let generation = frame.context.device_resources().budget().generation();
         if self
@@ -1317,10 +1316,9 @@ impl RecipeTraceView {
             frame.images.unregister(image);
             return Ok(());
         }
-        let state = self.producer.status();
         // 暂停 Core 的 needs_encode 仅表示有界收尾，不是新采样。
-        let wants_work = self.producer.needs_encode()
-            || (!self.paused && state.state == TraceRecipeState::WaitingAdmission);
+        let wants_work =
+            self.producer.needs_encode() || (!self.paused && self.producer.waiting_for_admission());
         let budget = match self
             .cpu_snapshot()
             .and_then(|budget| budget.with_other_documents(self.other_document_cpu))
@@ -1372,9 +1370,7 @@ impl RecipeTraceView {
                 && !self.cancelled
                 && (self.producer.needs_encode()
                     || self.producer.has_controlled_pending_work()
-                    || (!self.paused
-                        && self.producer.status().state
-                            == crate::trace_recipe_preview::TraceRecipeState::WaitingAdmission)))
+                    || (!self.paused && self.producer.waiting_for_admission())))
                 || self.producer.has_retiring_work(),
             budget_deferred: active && self.qualified && self.deferred,
             ..self.producer.controlled_readback_demand()
@@ -1432,28 +1428,38 @@ impl RecipeTraceView {
             self.actual_batch.unwrap_or(0)
         )
     }
-    pub(crate) fn refresh_buttons(&self, ui: &mut DeclarativeUi, active: bool) {
+}
+
+#[cfg(feature = "pathtrace")]
+impl RenderRecipeDocument {
+    fn refresh_trace_buttons(&self, ui: &mut DeclarativeUi) {
         let labels = [
-            if self.enabled {
+            if self.trace.enabled {
                 "光栅"
             } else {
                 "光栅 · 当前"
             },
-            if self.enabled {
+            if self.trace.enabled {
                 "光追 · 当前"
             } else {
                 "光追"
             },
-            if self.paused { "恢复" } else { "暂停" },
+            if self.trace.paused {
+                "恢复"
+            } else {
+                "暂停"
+            },
             "取消",
         ];
-        for (i, id) in self.buttons.iter().copied().enumerate() {
+        for (i, id) in self.trace_buttons.iter().copied().enumerate() {
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |w| {
                     let button = w.as_any_mut().downcast_mut::<eui::Button>().unwrap();
                     button.set_label(labels[i]);
-                    button.set_enabled(active && (i < 2 || self.enabled && !self.cancelled));
+                    button.set_enabled(
+                        self.active && (i < 2 || self.trace.enabled && !self.trace.cancelled),
+                    );
                 });
         }
     }

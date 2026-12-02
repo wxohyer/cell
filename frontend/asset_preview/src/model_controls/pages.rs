@@ -1,0 +1,529 @@
+//! Native EUI composition for each model control page.
+use super::*;
+use eui::{
+    Align, Button, Checkbox, ColorPicker, Divider, DividerOrientation, FontRole, FontWeight, HBox,
+    Image, ImageAlignment, ImageDrawType, ImageFit, LinearSlot, OverlayPanel, OverlaySlot,
+    ProgressBar, Select, SizeBox, VBox,
+};
+
+pub(super) type Bindings = Vec<(WidgetId, Binding)>;
+pub(super) struct Page<'a> {
+    state: &'a ModelControlState,
+    data: &'a ModelControlDetails,
+    art: &'a Art,
+    bindings: &'a mut Bindings,
+    body: VBox,
+}
+
+fn label(text: impl Into<String>, size: f32, semibold: bool) -> Label {
+    let mut label = Label::new(text);
+    let style = label.style_mut();
+    style.font_size = size;
+    style.line_height = 1.35;
+    style.padding = Vec2::ZERO;
+    if semibold {
+        style.font_weight = FontWeight::SEMIBOLD;
+    }
+    label
+}
+
+fn sized(widget: impl Widget + 'static, width: Option<f32>, height: f32) -> SizeBox {
+    let mut wrapper = SizeBox::new().with_child(widget);
+    wrapper.set_padding(Vec2::ZERO);
+    wrapper.set_width(width);
+    wrapper.set_height(Some(height));
+    wrapper
+}
+
+fn block(column: &mut VBox, widget: impl Widget + 'static, height: f32) {
+    column
+        .add_child_with_slot(
+            Box::new(sized(widget, None, height)),
+            LinearSlot {
+                cross_align: Align::Stretch,
+                ..Default::default()
+            },
+        )
+        .expect("valid vertical row");
+}
+
+fn flexible(row: &mut HBox, widget: impl Widget + 'static, height: f32) {
+    row.add_child_with_slot(
+        Box::new(sized(widget, None, height)),
+        LinearSlot {
+            grow: 1.,
+            cross_align: Align::Center,
+            ..Default::default()
+        },
+    )
+    .expect("valid flexible column");
+}
+
+fn field_label(title: &str) -> HBox {
+    let mut row = HBox::new();
+    row.set_padding(Vec2::ZERO);
+    row.set_spacing(5.);
+    row.push(sized(label(title, 12., false), Some(84.), 26.));
+    row
+}
+
+fn button(text: impl Into<String>, selected: bool) -> Button {
+    let mut b = Button::new(text);
+    let style = b.style_mut();
+    style.font_size = 12.;
+    style.padding = Vec2::new(4., 2.);
+    style.min_size = Vec2::new(0., 24.);
+    set_button_selected(&mut b, selected);
+    b
+}
+
+pub(super) fn set_button_selected(b: &mut Button, selected: bool) {
+    let style = b.style_mut();
+    if selected {
+        style.normal.background = Color32::from_rgb(48, 73, 67);
+        style.normal.border_color = Some(Color32::from_rgb(117, 175, 152));
+        style.normal.text_color = Color32::from_rgb(206, 243, 224);
+    } else {
+        style.normal = eui::ButtonStyle::default().normal;
+    }
+}
+
+impl<'a> Page<'a> {
+    pub(super) fn build(
+        state: &'a ModelControlState,
+        data: &'a ModelControlDetails,
+        art: &'a Art,
+        bindings: &'a mut Bindings,
+    ) -> WidgetRef {
+        let mut body = VBox::new();
+        body.set_padding(Vec2::new(12., 14.));
+        body.set_spacing(6.);
+        let (_, english, title) = state.tab.labels();
+        let mut eyebrow = label(english, 10., true);
+        eyebrow.style_mut().font_role = FontRole::Code;
+        eyebrow.style_mut().text_color = Color32::from_rgb(133, 166, 157);
+        block(&mut body, eyebrow, 14.);
+        block(&mut body, label(title, 19., true), 32.);
+        let mut page = Self {
+            state,
+            data,
+            art,
+            bindings,
+            body,
+        };
+        match state.tab {
+            ControlTab::Light => page.lighting(),
+            ControlTab::Material => page.material(),
+            ControlTab::Stage => page.stage(),
+            ControlTab::Camera => page.camera(),
+            ControlTab::Animation => page.animation(),
+            ControlTab::Ray => page.trace(),
+        }
+        Box::new(page.body)
+    }
+
+    fn section(&mut self, title: &str) {
+        block(&mut self.body, label(title, 13., true), 24.);
+    }
+    fn note(&mut self, text: impl Into<String>) {
+        block(&mut self.body, label(text, 12., false), 23.);
+    }
+    fn rule(&mut self) {
+        block(
+            &mut self.body,
+            Divider::new(DividerOrientation::Horizontal),
+            10.,
+        );
+    }
+
+    fn command(
+        &mut self,
+        text: &str,
+        icon: Option<&'static str>,
+        selected: bool,
+        action: ModelControlAction,
+    ) -> Button {
+        let mut b = button(text, selected);
+        if let Some(icon) = icon {
+            b = b.with_icon_ref(IconRef::from_static(icon));
+        }
+        self.bindings.push((b.id(), Binding::Button(action)));
+        b
+    }
+
+    fn scalar(
+        &mut self,
+        title: &str,
+        kind: Scalar,
+        range: (f32, f32),
+        step: f32,
+        format: &str,
+        with_slider: bool,
+    ) {
+        let val = kind.read(self.state, self.data);
+        let mut row = field_label(title);
+        if with_slider {
+            let mut slider = Slider::new(range.0, range.1);
+            slider.set_step(Some(step));
+            slider.set_value(val);
+            slider.style_mut().preferred_size = Vec2::new(80., 26.);
+            self.bindings.push((slider.id(), Binding::Scalar(kind)));
+            flexible(&mut row, slider, 26.);
+        }
+        let mut number = InputNumber::new();
+        number.set_bounds(Some(range.0.into()), Some(range.1.into()));
+        number.set_step(step.into());
+        number.set_format(format);
+        number.set_value(val.into());
+        let width = if with_slider { 66. } else { 90. };
+        let style = number.style_mut();
+        style.size = Vec2::new(width, 26.);
+        style.font_size = 12.;
+        style.spinner_width = 12.;
+        self.bindings.push((number.id(), Binding::Scalar(kind)));
+        row.push(sized(number, Some(width), 26.));
+        block(&mut self.body, row, 28.);
+    }
+
+    fn select(&mut self, title: &str, choices: &[&str], index: usize, binding: Binding) {
+        let mut row = field_label(title);
+        let mut select = Select::new(choices.iter().map(|s| s.to_string()).collect());
+        select.set_selected(Some(index));
+        let style = select.style_mut();
+        style.size = Vec2::new(190., 26.);
+        style.popup_width = 190.;
+        style.font_size = 12.;
+        style.padding = Vec2::new(5., 2.);
+        self.bindings.push((select.id(), binding));
+        flexible(&mut row, select, 26.);
+        block(&mut self.body, row, 28.);
+    }
+
+    fn preset_row(&mut self, labels: [&str; 3], start: usize, stage: bool) {
+        let mut row = HBox::new();
+        row.set_padding(Vec2::ZERO);
+        row.set_spacing(5.);
+        for (i, name) in labels.into_iter().enumerate() {
+            let index = start + i;
+            let (art_index, selected, action) = if stage {
+                (6 + i, self.state.stage == i, ModelControlAction::Stage(i))
+            } else {
+                (
+                    index,
+                    self.state.light == index,
+                    ModelControlAction::Light(index),
+                )
+            };
+            let mut card = VBox::new();
+            card.set_padding(Vec2::ZERO);
+            card.set_spacing(0.);
+            let mut image = Image::new(self.art.presets.get(art_index).copied().flatten());
+            image.style_mut().draw = ImageDrawType::Simple(if stage {
+                ImageFit::Contain
+            } else {
+                ImageFit::Cover
+            });
+            image.style_mut().background = Some(Color32::from_rgb(48, 57, 53));
+            image.style_mut().desired_size = Some(Vec2::new(512., 51.));
+            block(&mut card, image, 51.);
+            let mut caption = label(name, 11., false);
+            caption.style_mut().padding = Vec2::new(4., 2.);
+            block(&mut card, caption, 21.);
+            let mut overlay = OverlayPanel::new();
+            let fill = OverlaySlot {
+                horizontal: Align::Stretch,
+                vertical: Align::Stretch,
+                ..Default::default()
+            };
+            overlay.push(card, fill).expect("card background");
+            let mut hit = self.command("", None, false, action);
+            hit.set_semantics_label(Some(name.to_owned()));
+            let style = hit.style_mut();
+            style.normal.background = Color32::transparent();
+            style.normal.border_color = Some(if selected {
+                Color32::from_rgb(134, 200, 172)
+            } else {
+                Color32::from_rgb(68, 77, 72)
+            });
+            style.border_width = if selected { 2. } else { 1. };
+            style.hover.background = Color32::from_rgba_unmultiplied(128, 180, 150, 25);
+            style.pressed.background = Color32::from_rgba_unmultiplied(128, 180, 150, 48);
+            style.focus.background = Color32::transparent();
+            style.shadow = None;
+            overlay.push(hit, fill).expect("card button");
+            flexible(&mut row, overlay, 72.);
+        }
+        block(&mut self.body, row, 72.);
+    }
+
+    fn lighting(&mut self) {
+        self.section("工作室布光");
+        self.preset_row(["三点布光", "蝴蝶光", "轮廓光"], 0, false);
+        self.section("程序化 HDR 环境");
+        self.preset_row(["阴天柔光", "日出", "天窗"], 3, false);
+        let import = self.command(
+            "导入 HDR 全景图",
+            Some("cell/actions/add"),
+            false,
+            ModelControlAction::ImportHdr,
+        );
+        block(&mut self.body, import, 28.);
+        if let Some(name) = &self.state.hdr_name {
+            let custom = self.command(
+                name,
+                None,
+                self.state.light == 6,
+                ModelControlAction::Light(6),
+            );
+            block(&mut self.body, custom, 28.);
+        }
+        self.rule();
+        if !self.data.lighting_status.is_empty() {
+            self.note(self.data.lighting_status.clone());
+        }
+        self.section("光照调整");
+        self.scalar("曝光（EV）", Scalar::Exposure, (-2., 2.), 0.1, "0.0", true);
+        self.scalar(
+            "环境旋转（°）",
+            Scalar::Rotation,
+            (-180., 180.),
+            1.,
+            "0",
+            true,
+        );
+        self.scalar("环境强度", Scalar::Intensity, (0., 3.), 0.05, "0.00", true);
+    }
+
+    fn stage(&mut self) {
+        self.section("表面形状");
+        self.preset_row(["圆形展台", "平面地面", "弧形摄影棚"], 0, true);
+        self.rule();
+        self.section("表面外观");
+        let mut row = field_label("表面颜色");
+        let mut color = ColorPicker::new();
+        color.set_color(self.state.stage_color);
+        color.set_show_alpha(false);
+        color.set_show_text(true);
+        self.bindings.push((color.id(), Binding::Color));
+        flexible(&mut row, color, 28.);
+        block(&mut self.body, row, 28.);
+    }
+
+    fn material(&mut self) {
+        if self.data.selection.is_empty() {
+            self.note("在左侧层级树中选择网格以查看材质。");
+            return;
+        }
+        self.note(&self.data.selection);
+        let Some(m) = self
+            .data
+            .materials
+            .get(self.state.material_slot)
+            .or_else(|| self.data.materials.first())
+        else {
+            self.note("当前节点没有已分配的材质槽。");
+            return;
+        };
+        let rough = (m.roughness.clamp(0., 1.) * 3.).round() as usize;
+        let tile = usize::from(m.metallic >= 0.5) * 4 + rough;
+        let mut swatch = Image::new(self.art.swatches.get(tile).copied().flatten());
+        let style = swatch.style_mut();
+        style.desired_size = Some(Vec2::new(1024., 118.));
+        style.draw = ImageDrawType::Simple(ImageFit::Contain);
+        style.alignment = ImageAlignment::CENTER;
+        style.background = Some(Color32::from_rgb(46, 51, 49));
+        style.tint = m.color.with_alpha(255);
+        block(&mut self.body, swatch, 118.);
+        self.section("材质槽");
+        for (i, material) in self.data.materials.iter().enumerate() {
+            let mut b = self.command(
+                &format!("{:02}   {}", i + 1, material.name),
+                None,
+                i == self.state.material_slot,
+                ModelControlAction::Slot(i),
+            );
+            b.set_semantics_label(Some(material.name.clone()));
+            block(&mut self.body, b, 30.);
+        }
+        self.rule();
+        self.section("PBR 通道");
+        for (name, value) in ["基础色", "金属度 / 粗糙度", "法线", "环境遮蔽"]
+            .into_iter()
+            .zip(&m.channels)
+        {
+            let mut row = field_label(name);
+            flexible(&mut row, label(value, 12., false), 24.);
+            block(&mut self.body, row, 24.);
+        }
+    }
+
+    fn camera(&mut self) {
+        self.section("观察机位");
+        let mut views = HBox::new();
+        views.set_padding(Vec2::ZERO);
+        views.set_spacing(4.);
+        for (i, (name, _, _)) in CAMERA_PRESETS.into_iter().enumerate() {
+            let selected = camera_preset_selected(i, self.data.camera);
+            let b = self.command(name, None, selected, ModelControlAction::CameraPreset(i));
+            flexible(&mut views, b, 28.);
+        }
+        block(&mut self.body, views, 28.);
+        self.rule();
+        self.section("镜头");
+        self.scalar(
+            "垂直视场角（°）",
+            Scalar::Camera(CameraField::Fov),
+            (15., 90.),
+            1.,
+            "0",
+            true,
+        );
+        self.rule();
+        self.section("轨道");
+        self.scalar(
+            "方位角（°）",
+            Scalar::Camera(CameraField::Yaw),
+            (-180., 180.),
+            1.,
+            "0",
+            true,
+        );
+        self.scalar(
+            "仰角（°）",
+            Scalar::Camera(CameraField::Pitch),
+            (-90., 90.),
+            1.,
+            "0",
+            true,
+        );
+        for (i, (name, field)) in [
+            ("观察距离", CameraField::Distance),
+            ("目标高度", CameraField::Height),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (lo, hi) = self.data.camera_range[i];
+            let range = if hi > lo { (lo, hi) } else { (0., 1.) };
+            let step = ((range.1 - range.0) / 1000.).max(0.001);
+            self.scalar(
+                name,
+                Scalar::Camera(field),
+                range,
+                step,
+                if step < 0.01 { "0.000" } else { "0.00" },
+                true,
+            );
+        }
+        let reset = self.command(
+            "恢复默认相机",
+            Some("cell/actions/reset"),
+            false,
+            ModelControlAction::CameraPreset(3),
+        );
+        block(&mut self.body, reset, 30.);
+    }
+
+    fn animation(&mut self) {
+        self.section("模型自带片段");
+        if self.data.clips.is_empty() {
+            self.note("这个模型没有动画片段。");
+            return;
+        }
+        for (i, (name, duration)) in self.data.clips.iter().enumerate() {
+            let active = self.data.active_clip == Some(i);
+            let playing = active && self.data.playing;
+            let icon = if playing {
+                "cell/actions/pause"
+            } else {
+                "cell/actions/play"
+            };
+            let verb = if playing { "暂停" } else { "播放" };
+            let mut b = self.command(
+                &format!("{name}    {duration:.2} s"),
+                Some(icon),
+                active,
+                ModelControlAction::PlayClip(i),
+            );
+            b.set_semantics_label(Some(format!("{verb} {name}")));
+            block(&mut self.body, b, 34.);
+        }
+        self.rule();
+        self.section("播放设置");
+        let speed = SPEEDS
+            .iter()
+            .position(|x| (self.data.speed - x).abs() < 0.001)
+            .unwrap_or(2);
+        self.select(
+            "速度",
+            &["0.25×", "0.5×", "1×", "2×"],
+            speed,
+            Binding::Speed,
+        );
+        let mut looping = Checkbox::new("循环当前片段");
+        looping.set_checked(self.data.looping);
+        self.bindings.push((looping.id(), Binding::Loop));
+        block(&mut self.body, looping, 28.);
+    }
+
+    fn trace_select(&mut self, field: TraceField) {
+        let (name, choices) = field.choices();
+        self.select(
+            name,
+            choices,
+            self.state.trace_choices[field as usize],
+            Binding::Choice(field),
+        );
+    }
+
+    fn trace(&mut self) {
+        self.section("采样设置");
+        self.trace_select(TraceField::Samples);
+        self.scalar("最大反弹", Scalar::Bounces, (1., 32.), 1., "0", false);
+        self.trace_select(TraceField::Resolution);
+        self.trace_select(TraceField::Batch);
+        self.rule();
+        self.section("显示设置");
+        self.trace_select(TraceField::Display);
+        self.rule();
+        self.section("采样进度");
+        let (samples, target) = self.data.trace_progress;
+        let mut progress = ProgressBar::new(0., target.max(1) as f32);
+        progress.set_value(samples as f32);
+        progress.set_show_info(false);
+        self.bindings.push((progress.id(), Binding::TraceProgress));
+        block(&mut self.body, progress, 8.);
+        let status = label(&self.data.trace_status, 12., false);
+        self.bindings.push((status.id(), Binding::TraceStatus));
+        block(&mut self.body, status, 26.);
+        self.rule();
+        let icon = if self.state.trace_advanced {
+            "cell/navigation/chevron-down"
+        } else {
+            "cell/navigation/chevron"
+        };
+        let b = self.command(
+            "高级参数",
+            Some(icon),
+            self.state.trace_advanced,
+            ModelControlAction::TraceAdvanced,
+        );
+        block(&mut self.body, b, 28.);
+        if self.state.trace_advanced {
+            for f in [
+                TraceField::Sampling,
+                TraceField::Normal,
+                TraceField::Mask,
+                TraceField::Diagnostic,
+                TraceField::Denoise,
+                TraceField::Background,
+            ] {
+                if f == TraceField::Denoise {
+                    self.note("OIDN 降噪 · 交互预览关闭");
+                } else {
+                    self.trace_select(f);
+                }
+            }
+        }
+    }
+}

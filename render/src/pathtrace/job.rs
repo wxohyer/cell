@@ -278,6 +278,10 @@ pub struct RenderJob {
     pub paused: bool,
     pub cancelled: bool,
     pub image: Option<Arc<TraceImage>>,
+    // A published image is normally read many times by frame-demand and completion
+    // polling. Weak identity keeps the result valid even for public image replacement
+    // and prevents in-place mutation of the cached Arc through Arc::get_mut.
+    published_min_spp: Option<(Weak<TraceImage>, u32)>,
     pub width: u32,
     pub height: u32,
     /// Pixel budget, independent from UI redraw rate. A 512px image fits one batch.
@@ -357,6 +361,7 @@ impl RenderJob {
             paused: false,
             cancelled: false,
             image: None,
+            published_min_spp: None,
             width,
             height,
             tile_pixels: 262144,
@@ -584,7 +589,7 @@ impl RenderJob {
         self.cancelled = true;
         self.snapshot_requested = false;
         self.raw_publish_requested = false;
-        self.image = None;
+        self.clear_image();
         self.tracer.fail_verified_sweep();
         if let Some(profile) = &self.static_profile {
             profile.drain();
@@ -720,7 +725,7 @@ impl RenderJob {
         self.settings = settings;
         self.reset_pending = true;
         self.cancelled = false;
-        self.image = None;
+        self.clear_image();
     }
     pub fn restore_raw_presentation(&mut self) {
         if let Some(p) = &self.static_profile {
@@ -780,6 +785,20 @@ impl RenderJob {
             self.completed_sweeps
         }
     }
+    fn clear_image(&mut self) {
+        self.published_min_spp = None;
+        self.image = None;
+    }
+    fn publish_image(&mut self, image: Arc<TraceImage>) {
+        self.published_min_spp = Some((Arc::downgrade(&image), image.min_spp()));
+        self.image = Some(image);
+    }
+    fn published_min_spp(&self, image: &Arc<TraceImage>) -> u32 {
+        self.published_min_spp
+            .as_ref()
+            .filter(|(known, _)| std::ptr::eq(known.as_ptr(), Arc::as_ptr(image)))
+            .map_or_else(|| image.min_spp(), |(_, spp)| *spp)
+    }
     pub fn is_complete(&self) -> bool {
         !self.static_draining()
             && !self.diagnostic_failed
@@ -794,7 +813,7 @@ impl RenderJob {
             && self
                 .image
                 .as_ref()
-                .is_some_and(|i| i.min_spp() >= self.target_spp)
+                .is_some_and(|image| self.published_min_spp(image) >= self.target_spp)
     }
     pub fn pending(&self) -> bool {
         !self.ready.load(Ordering::Acquire)
@@ -878,7 +897,7 @@ impl RenderJob {
         }
         if !self.cleanup_device_resources().budget().is_valid() {
             self.submission_failed();
-            self.image = None;
+            self.clear_image();
             self.readback = None;
             self.snapshot_requested = false;
             self.raw_publish_requested = false;
@@ -981,7 +1000,7 @@ impl RenderJob {
                 };
                 // 摘要只授予本轮发布资格，不创建假快照或消耗图像的 CPU 额度。
                 if let Some(image) = image {
-                    self.image = Some(image);
+                    self.publish_image(image);
                     self.snapshot_serial += 1;
                 }
                 changed = true;
@@ -1006,7 +1025,7 @@ impl RenderJob {
             }
             self.tile_start = 0;
             self.completed_sweeps = 0;
-            self.image = None;
+            self.clear_image();
             self.snapshot_requested = false;
             self.raw_publish_requested = false;
             self.reset_pending = false;

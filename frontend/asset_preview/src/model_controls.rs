@@ -1,0 +1,476 @@
+//! Retained controls for a model browser tab. Actions change its preview session.
+mod pages;
+mod state;
+pub use state::*;
+
+use crate::model_document::ModelDocument;
+use eui::widgets::ScrollView;
+use eui::{
+    DockItem, DockPanel, DockSize, ExternalImageId, IconRef, ImageSource, InputNumber, Label,
+    SegmentItem, SegmentedControl, Slider, UiAction, UiActionKind, UiActionValue, UiScene, Widget,
+    WidgetId, WidgetRef,
+};
+use image::GenericImageView;
+use math::{Color32, Vec2};
+use pages::{Bindings, Page};
+
+const SPEEDS: [f32; 4] = [0.25, 0.5, 1., 2.];
+const CAMERA_PRESETS: [(&str, f32, f32); 3] =
+    [("正面", 0., 0.), ("四分之三", 45., 18.), ("右侧", 90., 0.)];
+fn camera_preset_selected(preset: usize, camera: [f32; 5]) -> bool {
+    CAMERA_PRESETS.get(preset).is_some_and(|&(_, yaw, pitch)| {
+        (camera[1] - yaw).abs() < 0.5 && (camera[2] - pitch).abs() < 0.5
+    })
+}
+
+#[derive(Clone, Copy)]
+enum Scalar {
+    Exposure,
+    Rotation,
+    Intensity,
+    Camera(CameraField),
+    Bounces,
+}
+
+impl Scalar {
+    fn read(self, state: &ModelControlState, d: &ModelControlDetails) -> f32 {
+        match self {
+            Self::Exposure => d.exposure,
+            Self::Rotation => d.rotation,
+            Self::Intensity => d.intensity,
+            Self::Camera(field) => d.camera[field as usize],
+            Self::Bounces => state.trace_bounces.into(),
+        }
+    }
+    fn action(self, value: f32) -> ModelControlAction {
+        match self {
+            Self::Exposure => ModelControlAction::Exposure(value),
+            Self::Rotation => ModelControlAction::Rotation(value),
+            Self::Intensity => ModelControlAction::Intensity(value),
+            Self::Camera(field) => ModelControlAction::Camera(field, value),
+            Self::Bounces => ModelControlAction::TraceBounces(value.round().clamp(1., 32.) as u8),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Binding {
+    Button(ModelControlAction),
+    Scalar(Scalar),
+    Choice(TraceField),
+    TraceProgress,
+    TraceStatus,
+    Speed,
+    Loop,
+    Color,
+}
+impl Binding {
+    fn action(self, event: &UiAction) -> ModelControlAction {
+        use UiActionKind::*;
+        match (self, event.kind, &event.value) {
+            (Self::Button(a), Activated, _) => a,
+            (
+                Self::Scalar(s),
+                ValueChanged | Incremented | Decremented | EditConfirmed | EditCancelled,
+                UiActionValue::Number(n),
+            ) if n.is_finite() => s.action(*n as f32),
+            (Self::Choice(field), SelectionChanged, UiActionValue::Selection { index, .. }) => {
+                ModelControlAction::TraceChoice(field, *index)
+            }
+            (Self::Speed, SelectionChanged, UiActionValue::Selection { index, .. }) => SPEEDS
+                .get(*index)
+                .copied()
+                .map_or(ModelControlAction::Handled, ModelControlAction::Speed),
+            (Self::Loop, ValueChanged, UiActionValue::Bool(b)) => ModelControlAction::Loop(*b),
+            (
+                Self::Color,
+                ValueChanged | EditConfirmed | EditCancelled,
+                UiActionValue::Color {
+                    rgba: [r, g, b, a], ..
+                },
+            ) => ModelControlAction::StageColor(Color32::from_rgba_unmultiplied(*r, *g, *b, *a)),
+            _ => ModelControlAction::Handled,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Art {
+    presets: Vec<Option<ImageSource>>,
+    swatches: Vec<Option<ImageSource>>,
+}
+fn atlas_cells(scene: &UiScene, png: &[u8], cols: u32, rows: u32) -> Vec<Option<ImageSource>> {
+    let Ok(sheet) = image::load_from_memory(png) else {
+        return Vec::new();
+    };
+    let (width, height) = (sheet.width() / cols, sheet.height() / rows);
+    let atlas = scene.image_atlas();
+    let mut atlas = atlas.borrow_mut();
+    (0..cols * rows)
+        .map(|i| {
+            let pixels = sheet
+                .view((i % cols) * width, (i / cols) * height, width, height)
+                .to_image();
+            atlas
+                .try_insert_icon_rgba8(width, height, pixels.as_raw())
+                .ok()
+                .map(|handle| ImageSource::new(handle, Vec2::new(width as f32, height as f32)))
+        })
+        .collect()
+}
+
+pub struct ModelControlsPanel {
+    tabs: WidgetId,
+    scroll: WidgetId,
+    document: Option<ExternalImageId>,
+    state: ModelControlState,
+    details: ModelControlDetails,
+    bindings: Bindings,
+    art: Art,
+}
+impl ModelControlsPanel {
+    pub fn new() -> (WidgetRef, Self) {
+        let icons = [
+            "cell/resources/light-spot",
+            "cell/resources/light-sun",
+            "cell/resources/material",
+            "cell/resources/camera-planar",
+            "cell/resources/camera",
+            "cell/resources/animation",
+        ];
+        let mut tabs =
+            SegmentedControl::from_items(ControlTab::ALL.into_iter().zip(icons).enumerate().map(
+                |(i, (tab, icon))| {
+                    SegmentItem::new(tab.labels().0)
+                        .with_icon_ref(IconRef::from_static(icon))
+                        .with_selection_value(UiActionValue::Index(i))
+                },
+            ));
+        tabs.set_block(true);
+        tabs.set_controlled(true);
+        tabs.set_selected_index(ControlTab::Light as usize);
+        tabs.set_enabled(false);
+        tabs.set_semantics_label(Some("模型控制页".into()));
+        let style = tabs.style_mut();
+        style.min_segment_size = Vec2::new(22., 32.);
+        style.min_size = Vec2::new(0., 34.);
+        style.control_padding = Vec2::splat(1.);
+        style.segment_padding = Vec2::new(0.5, 2.);
+        style.segment_spacing = 0.;
+        style.font_size = 11.;
+        style.icon_size = 12.;
+        style.icon_gap = 2.;
+        let mut scroll = ScrollView::with_content(Box::new(Label::new("打开模型以查看控制面板")));
+        scroll.set_allow_horizontal_scroll(false);
+        scroll.set_padding(Vec2::ZERO);
+        let panel = Self {
+            tabs: tabs.id(),
+            scroll: scroll.id(),
+            document: None,
+            state: ModelControlState::default(),
+            details: ModelControlDetails::default(),
+            bindings: Bindings::default(),
+            art: Art::default(),
+        };
+        let mut dock = DockPanel::new();
+        dock.set_padding(eui::Insets::default())
+            .expect("zero panel insets");
+        dock.set_top(DockItem::new(tabs, DockSize::Pixels(38.)).min_size(0.));
+        dock.set_center(scroll);
+        (Box::new(dock), panel)
+    }
+
+    pub fn sync(
+        &mut self,
+        scene: &mut UiScene,
+        doc: Option<&ModelDocument>,
+        lighting_status: &str,
+        resolve_name: impl Fn(db::AssetId) -> Option<String>,
+    ) {
+        let id = doc.map(ModelDocument::image);
+        if doc.is_none() && self.document.is_none() {
+            return;
+        }
+        let state = doc
+            .map(ModelDocument::control_state)
+            .cloned()
+            .unwrap_or_default();
+        let mut details = doc.map(ModelDocument::control_details).unwrap_or_default();
+        if state.tab == ControlTab::Light {
+            details.lighting_status = lighting_status.to_owned();
+        }
+        for material in &mut details.materials {
+            if let Some(name) = material.asset.and_then(&resolve_name) {
+                material.name = name;
+            }
+        }
+        self.sync_view(scene, id, state, details);
+    }
+
+    fn sync_view(
+        &mut self,
+        scene: &mut UiScene,
+        id: Option<ExternalImageId>,
+        state: ModelControlState,
+        details: ModelControlDetails,
+    ) {
+        let new_doc = self.document != id;
+        if !new_doc && self.state == state && self.details == details {
+            return;
+        }
+        let new_tab = new_doc || state.tab != self.state.tab;
+        if new_tab {
+            scene.with_widget_mut_preserving_structure(self.tabs, |w| {
+                if let Some(t) = w.as_any_mut().downcast_mut::<SegmentedControl>() {
+                    t.set_enabled(id.is_some());
+                    t.set_selected_index(state.tab as usize);
+                }
+            });
+        }
+        // Keep slider capture, open color popups and numeric text drafts alive during value changes.
+        let rebuild = new_tab
+            || match state.tab {
+                ControlTab::Light => {
+                    state.light != self.state.light
+                        || state.hdr_name != self.state.hdr_name
+                        || details.lighting_status != self.details.lighting_status
+                }
+                ControlTab::Ray => {
+                    state.trace_advanced != self.state.trace_advanced
+                        || state.trace_choices != self.state.trace_choices
+                        || details.trace_preview != self.details.trace_preview
+                }
+                ControlTab::Material => {
+                    details.materials != self.details.materials
+                        || details.selection != self.details.selection
+                        || state.material_slot != self.state.material_slot
+                }
+                ControlTab::Stage => state.stage != self.state.stage,
+                ControlTab::Camera => details.camera_range != self.details.camera_range,
+                ControlTab::Animation => details != self.details,
+            };
+        if rebuild {
+            if self.art.presets.is_empty()
+                && matches!(state.tab, ControlTab::Light | ControlTab::Stage)
+            {
+                self.art.presets =
+                    atlas_cells(scene, include_bytes!("model_controls/presets.png"), 3, 3);
+            }
+            if self.art.swatches.is_empty()
+                && state.tab == ControlTab::Material
+                && !details.materials.is_empty()
+            {
+                self.art.swatches = atlas_cells(
+                    scene,
+                    include_bytes!("model_controls/material-swatches.png"),
+                    4,
+                    2,
+                );
+            }
+            self.bindings.clear();
+            let content = if id.is_some() {
+                Page::build(&state, &details, &self.art, &mut self.bindings)
+            } else {
+                Box::new(Label::new("打开模型以查看控制面板")) as WidgetRef
+            };
+            scene.with_widget_mut(self.scroll, |w| {
+                if let Some(scroll) = w.as_any_mut().downcast_mut::<ScrollView>() {
+                    scroll.set_content(content);
+                    if new_tab {
+                        scroll.set_scroll_offset(Vec2::ZERO);
+                    }
+                }
+            });
+        } else {
+            for &(id, binding) in &self.bindings {
+                if let Binding::Button(ModelControlAction::CameraPreset(index)) = binding {
+                    let selected = camera_preset_selected(index, details.camera);
+                    if selected != camera_preset_selected(index, self.details.camera) {
+                        scene.with_widget_mut_preserving_structure(id, |w| {
+                            if let Some(b) = w.as_any_mut().downcast_mut::<eui::Button>() {
+                                pages::set_button_selected(b, selected);
+                            }
+                        });
+                    }
+                }
+                if matches!(binding, Binding::TraceProgress)
+                    && details.trace_progress != self.details.trace_progress
+                {
+                    scene.with_widget_mut_preserving_structure(id, |w| {
+                        let bar = w.as_any_mut().downcast_mut::<eui::ProgressBar>().unwrap();
+                        let (samples, target) = details.trace_progress;
+                        bar.set_range(0., target.max(1) as f32);
+                        bar.set_value(samples as f32);
+                    });
+                }
+                if matches!(binding, Binding::TraceStatus)
+                    && details.trace_status != self.details.trace_status
+                {
+                    scene.with_widget_mut_preserving_structure(id, |w| {
+                        w.as_any_mut()
+                            .downcast_mut::<Label>()
+                            .unwrap()
+                            .set_text(&details.trace_status)
+                    });
+                }
+                if let Binding::Scalar(scalar) = binding {
+                    let value = scalar.read(&state, &details);
+                    if value == scalar.read(&self.state, &self.details) {
+                        continue;
+                    }
+                    scene.with_widget_mut_preserving_structure(id, |w| {
+                        if let Some(slider) = w.as_any_mut().downcast_mut::<Slider>() {
+                            slider.set_value(value);
+                        }
+                        if let Some(number) = w.as_any_mut().downcast_mut::<InputNumber>()
+                            && !number.has_unconfirmed_edit()
+                            && (number.value() - f64::from(value)).abs() > 0.000001
+                        {
+                            number.set_value(value.into());
+                        }
+                    });
+                }
+            }
+        }
+        self.document = id;
+        self.state = state;
+        self.details = details;
+    }
+
+    pub fn action(&self, event: &UiAction) -> Option<ModelControlAction> {
+        if event.source == self.tabs {
+            return Some(match (&event.kind, &event.value) {
+                (UiActionKind::SelectionChanged, UiActionValue::Index(i)) => ControlTab::ALL
+                    .get(*i)
+                    .copied()
+                    .map_or(ModelControlAction::Handled, ModelControlAction::Tab),
+                _ => ModelControlAction::Handled,
+            });
+        }
+        self.bindings
+            .iter()
+            .find(|(id, _)| *id == event.source)
+            .map(|(_, binding)| binding.action(event))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn camera_preset_follows_orbit_changes_without_replacing_sliders() {
+        let (root, mut panel) = ModelControlsPanel::new();
+        let doc = Some(ExternalImageId::new());
+        let mut scene = UiScene::from_boxed(root);
+        let state = ModelControlState {
+            tab: ControlTab::Camera,
+            ..Default::default()
+        };
+        let mut data = ModelControlDetails {
+            camera: [45., 0., 0., 4., 0.],
+            camera_range: [(0.2, 10.), (-2., 2.)],
+            ..Default::default()
+        };
+        panel.sync_view(&mut scene, doc, state.clone(), data.clone());
+        let control_id = |n| {
+            panel
+                .bindings
+                .iter()
+                .find_map(|(id, b)| {
+                    matches!(b,Binding::Button(ModelControlAction::CameraPreset(i)) if *i==n)
+                        .then_some(*id)
+                })
+                .unwrap()
+        };
+        let front = control_id(0);
+        let diagonal = control_id(1);
+        let slider = panel
+            .bindings
+            .iter()
+            .find_map(|(id, b)| {
+                (matches!(b, Binding::Scalar(Scalar::Camera(CameraField::Yaw)))
+                    && scene.with_widget(*id, |w| w.as_any().is::<Slider>()) == Some(true))
+                .then_some(*id)
+            })
+            .unwrap();
+        fn color(scene: &UiScene, id: WidgetId) -> Color32 {
+            scene
+                .with_widget(id, |w| {
+                    w.as_any()
+                        .downcast_ref::<eui::Button>()
+                        .unwrap()
+                        .style()
+                        .normal
+                        .background
+                })
+                .unwrap()
+        }
+        let on = color(&scene, front);
+        let off = color(&scene, diagonal);
+        assert_ne!(on, off);
+        data.camera[1] = 45.;
+        data.camera[2] = 18.;
+        panel.sync_view(&mut scene, doc, state.clone(), data.clone());
+        assert_eq!((color(&scene, front), color(&scene, diagonal)), (off, on));
+        data.camera[1] = 60.;
+        panel.sync_view(&mut scene, doc, state, data);
+        assert_eq!((color(&scene, front), color(&scene, diagonal)), (off, off));
+        assert_eq!(
+            scene.with_widget(slider, |w| w
+                .as_any()
+                .downcast_ref::<Slider>()
+                .unwrap()
+                .value()),
+            Some(60.)
+        );
+    }
+
+    #[test]
+    fn lighting_cards_fit_narrow_sidebar_and_the_image_activates_its_preset() {
+        let (root, mut panel) = ModelControlsPanel::new();
+        let (_, model) = ModelDocument::new();
+        let mut scene = UiScene::from_boxed(root);
+        scene.set_root_slot_layout(true);
+        panel.sync(&mut scene, Some(&model), "", |_| None);
+        for width in [240., 380.] {
+            scene.update(Vec2::new(width, 560.), eui::UiInput::default());
+            scene
+                .with_widget(panel.tabs, |widget| {
+                    let tabs = widget.as_any().downcast_ref::<SegmentedControl>().unwrap();
+                    for tab in tabs.segments() {
+                        assert_eq!(
+                            tabs.display_label(tab.id),
+                            Some(tab.label.as_str()),
+                            "width {width}"
+                        );
+                    }
+                })
+                .unwrap();
+            let mut previous = 0.;
+            for (id, binding) in &panel.bindings {
+                if let Binding::Button(ModelControlAction::Light(index)) = binding {
+                    let bounds = scene.with_widget(*id, |w| w.bounds()).unwrap();
+                    assert!(
+                        bounds.width() > 55. && bounds.height() > 65.,
+                        "card {index} {bounds:?}"
+                    );
+                    if index % 3 == 0 {
+                        previous = 0.;
+                    }
+                    assert!(
+                        bounds.min.x >= previous && bounds.max.x <= width,
+                        "card {index} {bounds:?}"
+                    );
+                    previous = bounds.max.x;
+                    let hit = scene.hit_test_widget(bounds.min + Vec2::splat(12.));
+                    assert_eq!(hit, Some(*id), "card image {index}");
+                    assert_eq!(
+                        panel.action(&UiAction::new(*id, UiActionKind::Activated)),
+                        Some(ModelControlAction::Light(*index))
+                    );
+                }
+            }
+        }
+    }
+}

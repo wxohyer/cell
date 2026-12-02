@@ -1,7 +1,10 @@
 //! Bounded stage geometry. Existing parametric generators own the standard primitives;
 //! the three specialized shapes below add only recipe-specific surfaces.
-use super::{StagePart, StagePartKind};
-use crate::{asset::DecodedPrimitive, parametric::*};
+use super::{StagePart, StagePartKind, StageRecipe};
+use crate::{
+    asset::{DecodedPrimitive, Transform},
+    parametric::*,
+};
 use std::f64::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
@@ -10,6 +13,32 @@ const HALO_MINOR_SEGMENTS: u32 = 12;
 const COVE_SEGMENTS: usize = 24;
 const CORNER_SEGMENTS: usize = 8;
 const ARCH_SEGMENTS: usize = 32;
+
+/// Place a validated part under the posed subject in the supplied coordinate frame.
+pub fn stage_part_transform(
+    recipe: &StageRecipe,
+    part: &StagePart,
+    min: [f64; 3],
+    max: [f64; 3],
+) -> Transform {
+    let extent = (0..3).map(|i| max[i] - min[i]).fold(0.01_f64, f64::max);
+    let scale = recipe.scale * if recipe.fit_model { extent } else { 1. };
+    let anchor = [
+        min[0].midpoint(max[0]),
+        min[1] - extent * 1e-4,
+        min[2].midpoint(max[2]),
+    ];
+    let angle = recipe.rotation_y_degrees.to_radians();
+    let (sin, cos) = angle.sin_cos();
+    let [x, y, z] = part.position.map(|value| value * scale);
+    let local = [cos * x + sin * z, y, -sin * x + cos * z];
+    let half_angle = (angle + part.rotation_y_degrees.to_radians()) * 0.5;
+    Transform {
+        translation: std::array::from_fn(|i| anchor[i] + local[i] + recipe.offset[i]),
+        rotation: [0., half_angle.sin(), 0., half_angle.cos()],
+        scale: [scale; 3],
+    }
+}
 
 /// Logical geometry allocation forecast before generation. Metadata, allocator overhead,
 /// canonical encoding/verification and the Host's other snapshots are separate budget entries.

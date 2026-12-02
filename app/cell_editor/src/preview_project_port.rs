@@ -58,8 +58,18 @@ impl PreviewProjectPort for ProjectController {
         parameters: &cell_3d::render_recipe::RenderRecipeParameters,
         pose: &asset_preview::model_data::ModelTracePose,
         generation: u64,
+        activation: asset_preview::model_data::ModelTraceActivation,
+        environment: Option<&Arc<asset_preview::model_lighting::ModelEnvironment>>,
     ) -> bool {
-        ProjectController::request_model_trace_preview(self, asset, parameters, pose, generation)
+        ProjectController::request_model_trace_preview(
+            self,
+            asset,
+            parameters,
+            pose,
+            generation,
+            activation,
+            environment,
+        )
     }
     #[cfg(feature = "pathtrace")]
     fn clear_model_trace_preview(&mut self, asset: AssetId) {

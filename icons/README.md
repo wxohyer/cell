@@ -11,7 +11,7 @@ EUI 只依赖机制；来源加载由 `IconPack::from_manifest` 的字节回调�
 Orbit、PlanarMove、Fly 三个 Camera Controller 使用自有 SVG，均包含 24 与 16 逻辑像素版本。
 
 原 `eui/assets/icons/` 的 40 个 SVG 已按类别迁入 `packs/cell/assets/`，包括 Cell 小图标
-系统 v1 的 39 个图标和公共项目身份缩略图。当前包有 175 个注册图标（含 4 个方向/收起状态引用），其中 Project Browser
+系统 v1 的 39 个图标和公共项目身份缩略图。当前包包含 4 个方向/收起状态引用，其中 Project Browser
 与 Hierarchy 的文件夹、展开文件夹、蓝图场景、UI 场景和 3D 场景提供专用尺寸变体。
 这里是运行时唯一正式源；
 [设计目录](../design/components/cell-icon-system/README.md)保存评审快照，应用不读取它。
@@ -33,6 +33,10 @@ let pixels = registry.prepare_raster(&icon, 32, 32, 16)?;
 | --- | --- | --- |
 | 收起文件夹 | `cell/navigation/folder` | `navigation::FOLDER` |
 | 展开文件夹 | `cell/navigation/folder-open` | `navigation::FOLDER_OPEN` |
+| 视口模式（线框、白膜、材质、光追） | `cell/editor/view-{wire,clay,material,trace}` | `editor::VIEW_*` |
+| 模型控制面板 | `cell/editor/model-control` | `editor::MODEL_CONTROL` |
+| 模型层级面板 | `cell/editor/model-hierarchy` | `editor::MODEL_HIERARCHY` |
+| 模型网格节点 | `cell/editor/model-mesh-node` | `editor::MODEL_MESH_NODE` |
 | 动画资源 | `cell/resources/animation` | `resources::ANIMATION` |
 | 音频资源 | `cell/resources/audio` | `resources::AUDIO` |
 | 蓝图场景 | `cell/resources/blueprint-scene` | `resources::BLUEPRINT_SCENE` |

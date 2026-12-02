@@ -119,7 +119,7 @@ fn trace_toolbar_real_widget_actions_are_view_only_and_busy_preserves_interest()
     view.sync(&mut ui, &mut port, asset, true);
     assert!(!view.trace.enabled);
     assert_eq!(port.trace_requests, 0);
-    let [raster, trace, pause, cancel] = view.trace.buttons;
+    let [raster, trace, pause, cancel] = view.trace_buttons;
     activate_trace_widget(&mut ui, &mut view, &mut port, trace);
     assert!(view.trace.enabled && view.trace.qualified);
     assert!(view.trace_external_cpu_upper_bytes() > 16 * 1024 * 1024);
@@ -201,7 +201,7 @@ fn trace_document_full_key_guards_unavailable_and_oidn_are_explicit() {
     let (mut ui, mut view, mut port) = trace_document_fixture();
     let asset = port.author.asset;
     view.sync(&mut ui, &mut port, asset, true);
-    let trace = view.trace.buttons[1];
+    let trace = view.trace_buttons[1];
     activate_trace_widget(&mut ui, &mut view, &mut port, trace);
     let data = port.trace_data.as_ref().unwrap().clone();
     let key = data.key().clone();
@@ -347,7 +347,7 @@ fn two_mounted_recipe_documents_cannot_clear_another_assets_trace_request() {
             .unwrap(),
     );
     a.sync(&mut ui_a, &mut port, asset_a, true);
-    let a_trace = a.trace.buttons[1];
+    let a_trace = a.trace_buttons[1];
     assert_eq!(
         ui_a.runtime()
             .scene()
@@ -381,7 +381,7 @@ fn two_mounted_recipe_documents_cannot_clear_another_assets_trace_request() {
     port.lease = b_port.lease;
     port.trace_data = Some(source_b.clone());
     b.sync(&mut ui_b, &mut port, asset_b, true);
-    let b_trace = b.trace.buttons[1];
+    let b_trace = b.trace_buttons[1];
     activate_trace_widget(&mut ui_b, &mut b, &mut port, b_trace);
     a.sync(&mut ui_a, &mut port, asset_a, false);
     assert_eq!(port.trace_wanted, Some(asset_b));

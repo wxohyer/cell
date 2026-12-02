@@ -217,6 +217,7 @@ pub(super) struct Geometry {
     pub vertices: GeometryBuffer,
     pub skin_vertices: GeometryBuffer,
     pub indices: GeometryBuffer,
+    pub wire_indices: Option<GeometryBuffer>,
     pub index_count: u32,
     pub uv_sets: usize,
     pub center: [f64; 3],
@@ -623,6 +624,7 @@ impl StaticSceneRenderer {
             &lights,
             source,
             false,
+            None,
         )?;
         prepared.lines = super::lines::collect(projection)?;
         prepared.stats.line_segments = prepared.lines.iter().map(|line| line.segment_count()).sum();
@@ -683,7 +685,7 @@ impl StaticSceneRenderer {
         lights: &[cell_3d::projection::ProjectedLight],
         source: &dyn SceneRenderSource,
     ) -> Result<(), StaticRenderError> {
-        let prepared = self.prepare_update(input, lights, source, false)?;
+        let prepared = self.prepare_update(input, lights, source, false, None)?;
         self.cancel_streamed_update();
         self.commit_update(prepared)
     }
@@ -693,6 +695,7 @@ impl StaticSceneRenderer {
         lights: &[cell_3d::projection::ProjectedLight],
         source: &dyn SceneRenderSource,
         require_prepared: bool,
+        wireframe_model: Option<ResourceVersion>,
     ) -> Result<PreparedUpdate, StaticRenderError> {
         self.preparation_work(|stats| stats.preparation_calls += 1);
         if lights.len() > super::area_lighting::MAX_RENDER_LIGHTS {
@@ -858,12 +861,16 @@ impl StaticSceneRenderer {
                     self.preparation_work(|stats| stats.model_metadata_validations += 1);
                 }
             }
-            let physical = self.prepare_geometry_identity(
+            let mut physical = self.prepare_geometry_identity(
                 key.model,
                 model_owners.get(&key.model),
                 model,
                 &key.primitive,
             )?;
+            let wireframe = wireframe_model == Some(key.model);
+            if wireframe {
+                physical = with_wire_indices(physical);
+            }
             physical_geometry.insert(source_key.clone(), physical);
             let cached = self
                 .geometries
@@ -890,7 +897,12 @@ impl StaticSceneRenderer {
                     .flat_map(|m| &m.primitives)
                     .find(|p| p.id == key.primitive)
                     .ok_or(StaticRenderError::Missing("primitive"))?;
-                if primitive.indices.count > u32::MAX as u64 {
+                let index_count = if wireframe {
+                    primitive.indices.count.checked_mul(2)
+                } else {
+                    Some(primitive.indices.count)
+                };
+                if index_count.is_none_or(|count| count > u32::MAX as u64) {
                     return Err(StaticRenderError::Budget("index count"));
                 }
                 let pending_decoded = self
@@ -973,7 +985,10 @@ impl StaticSceneRenderer {
                     .checked_mul(
                         (std::mem::size_of::<Vertex>() + std::mem::size_of::<SkinVertex>()) as u64,
                     )
-                    .and_then(|v| v.checked_add(decoded.indices.len() as u64 * 4))
+                    .and_then(|v| {
+                        let index_bytes = if wireframe { 12 } else { 4 };
+                        v.checked_add(decoded.indices.len() as u64 * index_bytes)
+                    })
                     .ok_or(StaticRenderError::Budget("geometry bytes"))?;
                 let center = std::array::from_fn(|i| {
                     primitive.bounds.min[i] * 0.5 + primitive.bounds.max[i] * 0.5
@@ -1392,6 +1407,10 @@ impl StaticSceneRenderer {
                     let (decoded, center, bytes) = new_geometry
                         .remove(&key)
                         .ok_or(StaticRenderError::Missing("prepared shared geometry"))?;
+                    debug_assert!(
+                        !has_wire_indices(physical),
+                        "wire index buffers upload through the stream"
+                    );
                     Ok(upload_geometry(&self.device, &decoded, center, bytes))
                 },
             )?;
@@ -2289,6 +2308,7 @@ fn upload_geometry(
                 usage: wgpu::BufferUsages::INDEX,
             },
         )),
+        wire_indices: None,
         index_count: decoded.indices.len() as u32,
         uv_sets: decoded.texcoords.len(),
         center,

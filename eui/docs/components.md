@@ -318,6 +318,7 @@ disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，�
 `Activated`。次键点击先选择目标，再输出 `ContextRequested`；应用负责打开菜单，TreeView 不
 拥有文件或业务命令。选择和 Action 在节点声明 key 时使用 `UiSelectionKey::Text`，否则回退到
 运行时 UUID。
+`TreeNode::with_row_action` 在行末添加图标按钮。指针在同一按钮上按下并释放，或辅助技术激活该按钮时，树发出携带行 key 的 `Custom` 动作，并保留行选择。
 TreeNode 的 `enabled` 仅限制该项，展开后的启用子项仍可通过指针、键盘和辅助技术操作；
 真实控件 owner 或结构祖先禁用仍统一阻断输入。
 

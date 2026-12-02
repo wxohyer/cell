@@ -804,7 +804,8 @@ impl Hierarchy {
                 s.indent = 8.;
                 s.toggle_size = 16.;
                 s.icon_size = 16.;
-                s.icon_gap = 6.;
+                s.icon_gap = 4.;
+                s.compact_indicators = true;
             } else {
                 s.row_height = 28.;
                 s.font_size = 12.;
@@ -1766,7 +1767,7 @@ mod tests {
                 style.icon_size,
                 style.icon_gap
             ),
-            (13., 8., 16., 6.)
+            (13., 8., 16., 4.)
         );
         let parent = tree.row_bounds_for_key("a").unwrap();
         let child = tree.row_bounds_for_key("child").unwrap();
@@ -1775,7 +1776,7 @@ mod tests {
         assert_eq!(child.max.x, parent.max.x);
         let parent_label = tree.label_bounds_for_key("a").unwrap();
         let child_label = tree.label_bounds_for_key("child").unwrap();
-        assert_eq!(parent_label.min.x - parent.min.x, 44.);
+        assert_eq!(parent_label.min.x - parent.min.x, 20.);
         assert_eq!(child_label.min.x - parent_label.min.x, 8.);
         assert_eq!(
             tree.key_at(Vec2::new(child.max.x - 1., child.max.y - 1.)),

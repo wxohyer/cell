@@ -817,7 +817,7 @@ impl TreeView {
         fn visit(node: &TreeNode, depth: usize, metrics: &mut (f32, usize), style: &TreeViewStyle) {
             metrics.1 += 1;
             let indent = depth as f32 * style.indent;
-            let indicator_space = (style.toggle_size.max(style.icon_size) + style.icon_gap) * 2.0;
+            let indicator_space = style.leading_width();
             let text_width = estimate_text_size(&node.label, style.font_size).x;
             let secondary_width = node
                 .secondary
@@ -903,8 +903,7 @@ impl TreeView {
                         Vec2::new(content_x + offset_x + size, min_y + size),
                     ))
                 };
-                // 父行和叶行都为展开按钮与类型图标保留独立槽，使标签始终对齐。
-                let text_x = content_x + (indicator_size + style.icon_gap) * 2.0;
+                let text_x = content_x + style.leading_width();
                 let owner_index = rows.len();
                 rows.push(RowInfo {
                     id: node.id,
@@ -921,7 +920,9 @@ impl TreeView {
                     secondary: node.secondary.clone(),
                     badge: node.badge.clone(),
                     tooltip: node.tooltip.clone(),
-                    icon: if node.expanded && !node.children.is_empty() {
+                    icon: if style.compact_indicators && toggle.is_some() {
+                        None
+                    } else if node.expanded && toggle.is_some() {
                         node.expanded_icon.clone().or_else(|| node.icon.clone())
                     } else {
                         node.icon.clone()
@@ -980,7 +981,11 @@ impl TreeView {
 // One stroke spans the whole visible subtree, including rows of nested folders.
 fn branch_guide(row: &RowInfo, style: &TreeViewStyle) -> Option<[Vec2; 2]> {
     let bottom = row.last_descendant_bottom?;
-    let x = row.content_x + style.icon_size.max(style.toggle_size) * 0.5;
+    if style.compact_indicators && row.parent.is_none() {
+        return None;
+    }
+    let guide_offset = if style.compact_indicators { -2.5 } else { 0.0 };
+    let x = row.content_x + style.icon_size.max(style.toggle_size) * 0.5 + guide_offset;
     Some([
         Vec2::new(x, row.bounds.max.y + style.row_spacing),
         Vec2::new(x, bottom),
@@ -1010,8 +1015,13 @@ fn row_chevron(toggle: Rect, expanded: bool, toggle_size: f32) -> [Vec2; 3] {
 
 fn row_icon_bounds(row: &RowInfo, style: &TreeViewStyle) -> Rect {
     let indicator_size = style.toggle_size.max(style.icon_size);
+    let icon_column = if style.compact_indicators {
+        row.content_x
+    } else {
+        row.content_x + indicator_size + style.icon_gap
+    };
     let icon_min = Vec2::new(
-        row.content_x + indicator_size + style.icon_gap + (indicator_size - style.icon_size) * 0.5,
+        icon_column + (indicator_size - style.icon_size) * 0.5,
         row.bounds.min.y + (style.row_height - style.icon_size) * 0.5,
     );
     Rect::from_min_max(icon_min, icon_min + Vec2::splat(style.icon_size))
@@ -1502,6 +1512,7 @@ impl TreeViewStyle {
             indent: 8.0,
             icon_size: 16.0,
             icon_gap: 3.0,
+            compact_indicators: false,
             trailing_gap: 6.0,
             text_color: palette.text,
             secondary_text_color: palette.muted,
@@ -1545,6 +1556,8 @@ pub struct TreeViewStyle {
     pub indent: f32,
     pub icon_size: f32,
     pub icon_gap: f32,
+    /// 使用同一个槽显示分支的展开箭头或叶项的类型图标，并省略根分支竖线。
+    pub compact_indicators: bool,
     pub trailing_gap: f32,
     pub text_color: Color32,
     pub secondary_text_color: Color32,
@@ -1693,6 +1706,15 @@ impl TreeView {
 }
 
 impl TreeViewStyle {
+    fn leading_width(&self) -> f32 {
+        let slot = self.toggle_size.max(self.icon_size) + self.icon_gap;
+        if self.compact_indicators {
+            slot
+        } else {
+            slot * 2.0
+        }
+    }
+
     /// 比较会影响测量或排列的样式字段，供调用方区分 Layout 与 Paint 失效。
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         self.border_width == other.border_width
@@ -1706,6 +1728,7 @@ impl TreeViewStyle {
             && self.indent == other.indent
             && self.icon_size == other.icon_size
             && self.icon_gap == other.icon_gap
+            && self.compact_indicators == other.compact_indicators
             && self.trailing_gap == other.trailing_gap
             && self.toggle_size == other.toggle_size
             && self.toggle_stroke_width == other.toggle_stroke_width
@@ -2187,6 +2210,40 @@ mod tests {
         assert_eq!(tree.active_guide_owners, BTreeSet::from([folder]));
         tree.clear_selection();
         assert!(tree.active_guide_owners.is_empty());
+    }
+
+    #[test]
+    fn compact_rows_share_the_indicator_slot_and_inset_guides_after_the_root() {
+        let mut root = TreeNode::new("Root");
+        let mut folder = TreeNode::new("Folder").with_icon(TreeNodeIcon::glyph("F"));
+        folder.add_child(TreeNode::new("Child").with_icon(TreeNodeIcon::glyph("C")));
+        root.add_child(folder);
+        root.add_child(TreeNode::new("Sibling").with_icon(TreeNodeIcon::glyph("S")));
+        let style = TreeViewStyle {
+            compact_indicators: true,
+            icon_gap: 4.0,
+            ..TreeViewStyle::default()
+        };
+        let mut tree = TreeView::with_style(style);
+        tree.add_root(root);
+        tree.layout(Vec2::ZERO, Vec2::new(320.0, 200.0));
+
+        let [root, folder, child, sibling] = tree.rows.as_slice() else {
+            panic!("expanded tree should contain four rows");
+        };
+        assert!(branch_guide(root, &style).is_none());
+        let guide = branch_guide(folder, &style).unwrap();
+        let toggle = folder.toggle.unwrap();
+        assert_eq!((toggle.min.x + toggle.max.x) * 0.5 - guide[0].x, 2.5);
+        assert_eq!(guide[0].y, child.bounds.min.y);
+        assert_eq!(guide[1].y, child.bounds.max.y);
+        let child_icon = row_icon_bounds(child, &style);
+        assert_eq!(child_icon.min.x - guide[0].x, 2.5);
+        assert_eq!(child.text_origin.x - child_icon.max.x, 4.0);
+        assert_eq!(row_icon_bounds(sibling, &style).min.x, toggle.min.x);
+        assert_eq!(folder.text_origin.x, sibling.text_origin.x);
+        assert!(folder.icon.is_none());
+        assert!(sibling.icon.is_some());
     }
 
     #[test]

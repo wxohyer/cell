@@ -90,6 +90,33 @@ pub(super) fn pointer_event_path(root: &dyn Widget, position: Vec2) -> Vec<Widge
     }
 }
 
+pub(super) fn pointer_target_preserves_focus(
+    widget: &dyn Widget,
+    path: &[WidgetId],
+    position: Vec2,
+    translation: Vec2,
+) -> bool {
+    let Some((&id, descendants)) = path.split_first() else {
+        return false;
+    };
+    if id != widget.id() {
+        return false;
+    }
+    let translation = overlay_owner_translation(widget, translation);
+    let Some(&child) = descendants.first() else {
+        return widget.preserves_pointer_focus_at(position - translation);
+    };
+    with_all_child(widget, child, |child| {
+        pointer_target_preserves_focus(
+            child,
+            descendants,
+            position,
+            translation + widget.children_translation(),
+        )
+    })
+    .unwrap_or(false)
+}
+
 /// Check that the pending target's own priority surface wins. Its children
 /// still have their old bounds, so a miss inside this branch cannot qualify.
 pub(super) fn hits_pending_capture_surface(

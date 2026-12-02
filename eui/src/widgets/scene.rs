@@ -926,6 +926,7 @@ impl UiScene {
             }],
             delta_seconds,
             defer_paint,
+            None,
         );
         if defer_paint {
             frame.mesh = SharedUiMesh::default();
@@ -980,19 +981,26 @@ impl UiScene {
         inputs: Vec<UiInputTransaction>,
         delta_seconds: f32,
     ) -> UiFrame {
-        self.update_transactions_with_paint_mode(size, inputs, delta_seconds, false)
+        self.update_transactions_with_paint_mode(size, inputs, delta_seconds, false, None)
     }
 
-    fn update_transactions_with_paint_mode(
+    pub(crate) fn update_transactions_with_paint_mode(
         &mut self,
         size: Vec2,
         inputs: Vec<UiInputTransaction>,
         delta_seconds: f32,
         defer_paint: bool,
+        before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
     ) -> UiFrame {
         let font = self.font.clone();
         super::widget::with_font_measurement_context(&font, || {
-            self.update_transactions_inner(size, inputs, delta_seconds, defer_paint)
+            self.update_transactions_inner(
+                size,
+                inputs,
+                delta_seconds,
+                defer_paint,
+                before_pointer_press,
+            )
         })
     }
     fn update_transactions_inner(
@@ -1001,6 +1009,7 @@ impl UiScene {
         inputs: Vec<UiInputTransaction>,
         delta_seconds: f32,
         defer_paint: bool,
+        mut before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
     ) -> UiFrame {
         if self.font.borrow().last_error().is_some() {
             return self.reject_unpresentable_transactions(&inputs);
@@ -1124,6 +1133,11 @@ impl UiScene {
                 return self.reject_unpresentable_transactions(&inputs[transaction_index..]);
             }
             let input = &transaction.input;
+            if input.pointer_pressed
+                && let Some(prepare) = before_pointer_press.as_mut()
+            {
+                prepare(self);
+            }
             let content_transaction = transaction.accessibility.is_some()
                 || transaction.focus.is_some()
                 || transaction
@@ -1244,6 +1258,7 @@ impl UiScene {
                 .unwrap_or_default();
 
             if input.pointer_pressed {
+                let position = input.pointer.map(|pointer| pointer.position);
                 if !blocking_overlay_path.is_empty() {
                     // 复合输入控件的弹层虽在输入命中边界外，仍属于同一焦点交互；
                     // 保持该后代焦点，直到选项收到 Up。
@@ -1259,8 +1274,12 @@ impl UiScene {
                                 .is_some_and(WidgetState::accepts_pointer_focus)
                         })
                     });
-                    if !preserves_activation_focus(&self.widget_index, &blocking_overlay_path)
-                        && self.focus.accepts_path(&blocking_overlay_path)
+                    if !preserves_pointer_activation_focus(
+                        self.root(),
+                        &self.widget_index,
+                        &blocking_overlay_path,
+                        position,
+                    ) && self.focus.accepts_path(&blocking_overlay_path)
                         && (candidate.is_some() || self.focus.active_scope().is_none())
                         && self.focus.set_pointer_focus(candidate)
                     {
@@ -1276,8 +1295,12 @@ impl UiScene {
                             .active_state(*id)
                             .is_some_and(WidgetState::accepts_pointer_focus)
                     });
-                    if !preserves_activation_focus(&self.widget_index, &hit_path)
-                        && self.focus.accepts_path(&hit_path)
+                    if !preserves_pointer_activation_focus(
+                        self.root(),
+                        &self.widget_index,
+                        &hit_path,
+                        position,
+                    ) && self.focus.accepts_path(&hit_path)
                         && (candidate.is_some() || self.focus.active_scope().is_none())
                         && self.focus.set_pointer_focus(candidate)
                     {

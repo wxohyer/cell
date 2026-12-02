@@ -208,6 +208,7 @@ small、medium 和 large；`bordered` 与 `ghost` 对应边框和透明样式。
 `icon-mode` 支持 `fill` 或 `stroke`。
 每个可用标题具有稳定虚拟语义身份，可 Focus/Activate/Expand/Collapse；方向键和
 Home/End 移动标题焦点，Enter/Space 操作当前标题，禁用标题被跳过。
+点击禁用标题时，当前文本输入保留焦点和草稿。点击展开正文中的输入框或按钮时，焦点遵循该控件自己的规则。
 
 Collapse 和 TreeView 的展开指示器以标题文字的可视中心为基准；展开和收起的箭头使用相同的
 光学中心，避免在不同字体、行高或展开状态下显得上下偏移。

@@ -68,6 +68,8 @@ pub enum ActivationFocusPolicy {
     #[default]
     Default,
     Preserve,
+    /// 仅在本控件自身命中时，按指针位置判断是否保留焦点。
+    TargetPosition,
 }
 
 /// 用于构建辅助功能语义树的平台无关角色。

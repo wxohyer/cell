@@ -287,6 +287,16 @@ impl UiRuntime {
     /// 这是 EUI 的主要输入边界。平台适配器生成一份 [`UiInputFrame`]，
     /// EUI 直接将其转换为场景输入，不经命令式运行时方法重放。
     pub fn update_with_input(&mut self, size: Vec2, input: &UiInputFrame) -> UiFrame {
+        self.update_with_pointer_preparation(size, input, None)
+    }
+
+    /// 在每次主键按下、焦点转移之前更新交互资格。此时同批较早的文本和 IME 事件已经生效。
+    pub fn update_with_pointer_preparation(
+        &mut self,
+        size: Vec2,
+        input: &UiInputFrame,
+        before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
+    ) -> UiFrame {
         // 本次调用前排队的应用焦点请求先于平台事件流落定。
         // 平台事件流严格按序且只消费一次。
         let mut transactions = std::mem::take(&mut self.events);
@@ -322,8 +332,13 @@ impl UiRuntime {
             transactions.push(self.idle_transaction());
         }
         self.delta_seconds = 0.0;
-        self.scene
-            .update_transactions(size, transactions, input.delta_seconds())
+        self.scene.update_transactions_with_paint_mode(
+            size,
+            transactions,
+            input.delta_seconds(),
+            false,
+            before_pointer_press,
+        )
     }
 
     /// 按调用顺序消费命令式事件，随后推进并绘制一次。

@@ -555,6 +555,7 @@ impl UiScene {
         }
         let mut font = self.font.borrow_mut();
         let images = self.images.borrow();
+        let surface_dpr = self.surfaces.pixel_scale(self.icon_dpr);
         if base_dirty {
             let mut renderer = Renderer::new(&mut font, Some(&*images));
             renderer.set_icons(&self.prepared_icons);
@@ -563,21 +564,26 @@ impl UiScene {
             if let Some(size) = self.last_size {
                 let viewport = Rect::from_min_max(Vec2::ZERO, size);
                 renderer.push_clip(viewport);
-                if self.surfaces.has_boundaries() {
-                    renderer.set_surfaces(&mut self.surfaces, viewport, self.icon_dpr);
-                }
+                let root_export = self
+                    .surfaces
+                    .registration(self.root.id())
+                    .filter(|registration| registration.exported)
+                    .map(|registration| registration.owner);
+                renderer.set_surfaces(&mut self.surfaces, viewport, surface_dpr, root_export);
             }
             renderer.render_widget(self.root.as_ref());
             if viewport_clipped {
                 renderer.pop_clip();
             }
-            let base_mesh = renderer.into_mesh();
+            let (base_mesh, export_mesh) = renderer.into_surface_meshes();
+            self.surfaces.set_root_export_base(export_mesh);
             self.cached_base_checkpoint = Some(base_mesh.checkpoint());
             self.cached_mesh = Arc::new(base_mesh);
         } else if let Some(checkpoint) = self.cached_base_checkpoint {
             Arc::make_mut(&mut self.cached_mesh).truncate(checkpoint);
         }
 
+        let mut exported_overlays = None;
         if !self.overlays.entries().is_empty() {
             let mut renderer = Renderer::new(&mut font, Some(&*images));
             renderer.set_icons(&self.prepared_icons);
@@ -600,6 +606,7 @@ impl UiScene {
             )
             .expect("base mesh was validated before composition");
             Arc::make_mut(&mut self.cached_mesh).append(&overlay_mesh);
+            exported_overlays = Some(overlay_mesh);
         }
 
         crate::renderer::rebase_mesh(
@@ -613,12 +620,23 @@ impl UiScene {
         self.cached_icon_stamp = self.prepared_icons.stamp;
         composition.font = font.texture_version();
         composition.images = images.texture_version();
+        if font.last_error().is_none()
+            && let Some(size) = self.last_size
+        {
+            self.surfaces.capture_root_export(
+                self.root.id(),
+                Rect::from_min_max(Vec2::ZERO, size),
+                surface_dpr,
+                &self.cached_mesh,
+                exported_overlays.as_ref(),
+                composition.font,
+                composition.images,
+            );
+        }
+        self.surfaces
+            .finish_frame(composition.font, composition.images);
         if base_dirty {
-            self.surfaces
-                .finish_frame(composition.font, composition.images);
             self.surface_composition_dirty = false;
-        } else {
-            self.surfaces.rebase(composition.font, composition.images);
         }
         self.cached_final_composition = Some(composition);
         self.dirty = false;

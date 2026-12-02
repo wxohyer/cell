@@ -1762,6 +1762,7 @@ impl UiMeshRenderer {
         target: &ExternalImageTarget,
         logical_size: Vec2,
         mesh: CompiledUiMesh,
+        paint_images: &[PaintImage],
     ) -> Result<(), ResourceBudgetError> {
         if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
             return Err(ResourceBudgetError::WrongDomain);
@@ -1769,6 +1770,12 @@ impl UiMeshRenderer {
         let target_lease = target
             .allocation()
             .ok_or(ResourceBudgetError::WrongDomain)?;
+        for image in paint_images {
+            let PaintImage::External(id) = image else {
+                unreachable!("surface cache validates the surface dependencies");
+            };
+            self.external_images.pin_image(*id, pins)?;
+        }
         let buffers = if mesh.indices.is_empty() {
             pins.retain_resource(target_lease)?;
             None
@@ -1845,7 +1852,47 @@ impl UiMeshRenderer {
             pass.set_bind_group(2, &self.image_bind_group, &[]);
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.indices.len() as u32, 0, 0..1);
+            if paint_images.is_empty() {
+                pass.draw_indexed(0..mesh.indices.len() as u32, 0, 0..1);
+            } else {
+                let image_for = |face: &[u32; 3]| {
+                    let vertex = &mesh.vertices[face[0] as usize];
+                    if prepared_image_mode(vertex.mode)
+                        && let Some(PaintImage::External(id)) =
+                            paint_images.get(vertex.data[0] as usize)
+                    {
+                        return Some(*id);
+                    }
+                    None
+                };
+                let triangles = mesh.indices.as_chunks::<3>().0;
+                let mut start = 0;
+                while start < triangles.len() {
+                    let id = image_for(&triangles[start]);
+                    let mut end = start + 1;
+                    while end < triangles.len() && image_for(&triangles[end]) == id {
+                        end += 1;
+                    }
+                    let (binding, encoded) = id.map_or((&self.image_bind_group, false), |id| {
+                        let binding = self
+                            .external_images
+                            .bind_group(id)
+                            .expect("validated surface dependency");
+                        let encoded = self.external_images.get(id).is_some_and(|target| {
+                            target.encoding() != ExternalImageEncoding::LinearPremultiplied
+                        });
+                        (binding, encoded)
+                    });
+                    pass.set_pipeline(if encoded {
+                        &self.pipeline_external_srgb
+                    } else {
+                        &self.pipeline_main
+                    });
+                    pass.set_bind_group(2, binding, &[]);
+                    pass.draw_indexed((start * 3) as u32..(end * 3) as u32, 0, 0..1);
+                    start = end;
+                }
+            }
         }
         Ok(())
     }

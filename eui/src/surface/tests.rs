@@ -107,6 +107,156 @@ fn contains_image(mesh: &UiMesh, image: ExternalImageId) -> bool {
 }
 
 #[test]
+fn nested_surfaces_stage_together_and_invalidate_only_the_parent_chain() {
+    let leaf = PaintProbe::new();
+    let leaf_id = leaf.id();
+    let leaf_box = SizeBox::new().with_child(leaf);
+    let child = leaf_box.id();
+    let neighbor = SizeBox::new().with_child(PaintProbe::new());
+    let neighbor_id = neighbor.id();
+    let mut root = HBox::new();
+    root.push(leaf_box);
+    root.push(neighbor);
+    let parent = root.id();
+    let mut scene = UiScene::new(root);
+    for owner in [child, neighbor_id, parent] {
+        scene.set_surface_policy(owner, UiSurfacePolicy::Cached);
+    }
+    let size = Vec2::new(180.0, 100.0);
+    let cold = scene.render(size);
+    let child_plan = plan(&scene, child);
+    let neighbor_plan = plan(&scene, neighbor_id);
+    let parent_plan = plan(&scene, parent);
+    assert!(cold.paint_images.is_empty());
+    assert_eq!(
+        scene
+            .surface_plans()
+            .iter()
+            .map(|plan| plan.owner)
+            .collect::<Vec<_>>(),
+        [child, neighbor_id, parent],
+    );
+    assert_eq!(
+        parent_plan.dependencies,
+        [
+            UiSurfaceDependency {
+                image: child_plan.image,
+                generation: child_plan.generation
+            },
+            UiSurfaceDependency {
+                image: neighbor_plan.image,
+                generation: neighbor_plan.generation
+            },
+        ]
+    );
+    for plan in [
+        child_plan.clone(),
+        neighbor_plan.clone(),
+        parent_plan.clone(),
+    ] {
+        assert!(scene.set_surface_ready(plan.image, plan.generation, true));
+    }
+    let warm = scene.render(size);
+    assert!(contains_image(&warm, parent_plan.image));
+    assert!(!contains_image(&warm, child_plan.image));
+    assert_eq!(plan(&scene, parent).generation, parent_plan.generation);
+
+    scene.with_widget_mut_preserving_structure(leaf_id, |widget| {
+        let probe = widget.as_any_mut().downcast_mut::<PaintProbe>().unwrap();
+        probe.color = Color32::white();
+        probe.dirty = true;
+    });
+    let changed = scene.render(size);
+    assert!(!contains_image(&changed, parent_plan.image));
+    assert!(contains_image(&changed, neighbor_plan.image));
+    let new_child = plan(&scene, child);
+    let new_parent = plan(&scene, parent);
+    assert!(new_child.generation > child_plan.generation);
+    assert!(new_parent.generation > parent_plan.generation);
+    assert_eq!(
+        plan(&scene, neighbor_id).generation,
+        neighbor_plan.generation
+    );
+    assert_eq!(new_parent.dependencies[0].generation, new_child.generation);
+    assert!(!scene.set_surface_ready(parent_plan.image, parent_plan.generation, true));
+
+    scene.set_surface_export(parent, true);
+    let fallback = scene.render(size);
+    let exported = plan(&scene, parent);
+    let child = plan(&scene, child);
+    let neighbor = plan(&scene, neighbor_id);
+    assert!(!contains_image(&fallback, exported.image));
+    assert_eq!(
+        exported.dependencies,
+        [
+            UiSurfaceDependency {
+                image: child.image,
+                generation: child.generation
+            },
+            UiSurfaceDependency {
+                image: neighbor.image,
+                generation: neighbor.generation
+            },
+        ],
+    );
+    scene.set_surface_ready(child.image, child.generation, true);
+    scene.set_surface_ready(neighbor.image, neighbor.generation, true);
+    scene.set_surface_ready(exported.image, exported.generation, true);
+    assert!(!contains_image(&scene.render(size), exported.image));
+    assert_eq!(plan(&scene, parent).generation, exported.generation);
+}
+
+#[test]
+fn exported_window_includes_portals_and_subtree_output_can_stay_direct() {
+    let child = PaintProbe::new();
+    let child_id = child.id();
+    let mut portal = PaintProbe::new();
+    let portal_color = Color32::from_rgb(252, 102, 173);
+    portal.color = portal_color;
+    portal.portal = true;
+    let mut root = HBox::new();
+    root.push(child);
+    root.push(portal);
+    let owner = root.id();
+    let mut scene = UiScene::new(root);
+    scene.set_surface_export(owner, true);
+    scene.set_surface_export(child_id, true);
+    scene.set_surface_cache_enabled(false);
+    let size = Vec2::new(160.0, 100.0);
+    let main = scene.render(size);
+    let entire = scene.surface_output(owner).unwrap();
+    let subtree = scene.surface_output(child_id).unwrap();
+    assert_ne!(entire.image, subtree.image);
+    assert_eq!(entire.logical_size, size);
+    assert!(main.paint_images.is_empty());
+    assert!(
+        plan(&scene, owner)
+            .mesh
+            .vertices
+            .iter()
+            .any(|vertex| vertex.color == portal_color)
+    );
+    assert!(
+        plan(&scene, child_id)
+            .mesh
+            .vertices
+            .iter()
+            .all(|vertex| vertex.color != portal_color)
+    );
+    scene.set_surface_export(child_id, false);
+    scene.render(size);
+    assert!(scene.surface_output(child_id).is_none());
+    assert_eq!(scene.surface_output(owner).unwrap(), entire);
+    assert!(scene.set_surface_pixel_scale(1.5));
+    let resized = scene.render(size);
+    assert_eq!(main.vertices, resized.vertices);
+    let resized_output = scene.surface_output(owner).unwrap();
+    assert_eq!(resized_output.logical_size, entire.logical_size);
+    assert_eq!(resized_output.physical_size, [240, 150]);
+    assert!(resized_output.generation > entire.generation);
+}
+
+#[test]
 fn clean_neighbor_skips_cpu_paint_during_changes_and_resize() {
     let right_probe = PaintProbe::new();
     let right_renders = right_probe.renders.clone();

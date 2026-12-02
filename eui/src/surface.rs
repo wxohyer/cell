@@ -1,4 +1,4 @@
-//! CPU paint plans for opt-in, single-level UI surfaces.
+//! CPU paint plans for opt-in UI surfaces in dependency order.
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -34,8 +34,40 @@ pub struct UiSurfacePlan {
     pub physical_size: [u32; 2],
     /// Paint in surface-local coordinates, ready for the usual UI atlas sampling.
     pub mesh: SharedUiMesh,
-    /// The current main mesh contains the resident image's sampling quad.
+    /// Exact UI surface generations associated with the mesh image table.
+    pub dependencies: Vec<UiSurfaceDependency>,
+    /// An explicit consumer can request the output independently of window paint.
+    pub exported: bool,
+    /// Actual fallback or window paint uses a resident quad for this producer.
     pub sampled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UiSurfaceDependency {
+    pub image: ExternalImageId,
+    pub generation: u64,
+}
+
+/// Identity and geometry of a planned surface. A device host resolves residency.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiSurfaceOutput {
+    pub image: ExternalImageId,
+    pub generation: u64,
+    pub rect: Rect,
+    pub logical_size: Vec2,
+    pub physical_size: [u32; 2],
+}
+
+impl UiSurfacePlan {
+    pub fn output(&self) -> UiSurfaceOutput {
+        UiSurfaceOutput {
+            image: self.image,
+            generation: self.generation,
+            rect: self.rect,
+            logical_size: self.logical_size,
+            physical_size: self.physical_size,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +77,7 @@ pub enum UiSurfaceFallbackReason {
     CaptureBudget,
     InvalidGeometry,
     Transformed,
+    NestedDepth,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,9 +90,18 @@ const MAX_SURFACE_SIDE: u32 = 4096;
 const MAX_SURFACE_PIXELS: u32 = 8 * 1024 * 1024;
 const MAX_CAPTURE_ELEMENTS: usize = 1_000_000;
 const MAX_VISIBLE_SURFACES: usize = 32;
+pub(crate) const MAX_SURFACE_DEPTH: usize = 8;
+
+#[derive(Clone, Copy)]
+pub(crate) struct SurfaceRegistration {
+    pub owner: WidgetId,
+    pub image: ExternalImageId,
+    pub cached: bool,
+    pub exported: bool,
+}
 
 struct Surface {
-    image: ExternalImageId,
+    registration: SurfaceRegistration,
     generation: u64,
     ready: bool,
     bounds: Option<Rect>,
@@ -68,13 +110,34 @@ struct Surface {
     dpr: f32,
     geometry: Vec<(WidgetId, Rect)>,
     icon_reads: IconPaintReads,
+    contains_surfaces: bool,
+}
+
+impl Surface {
+    fn new(registration: SurfaceRegistration) -> Self {
+        Self {
+            registration,
+            generation: 0,
+            ready: false,
+            bounds: None,
+            clip: None,
+            viewport: None,
+            dpr: 0.0,
+            geometry: Vec::new(),
+            icon_reads: IconPaintReads::default(),
+            contains_surfaces: false,
+        }
+    }
 }
 
 pub(crate) struct UiSurfaces {
     enabled: bool,
+    pixel_scale: Option<f32>,
     registered: HashMap<WidgetId, Surface>,
     visible: Vec<UiSurfacePlan>,
-    previous: HashMap<WidgetId, UiSurfacePlan>,
+    root_export_base: Option<UiMesh>,
+    imports: HashMap<ExternalImageId, Surface>,
+    previous: HashMap<ExternalImageId, UiSurfacePlan>,
     fallbacks: Vec<UiSurfaceFallback>,
     blocked: HashSet<WidgetId>,
     all_blocked: bool,
@@ -84,8 +147,11 @@ impl Default for UiSurfaces {
     fn default() -> Self {
         Self {
             enabled: true,
+            pixel_scale: None,
             registered: HashMap::new(),
             visible: Vec::new(),
+            root_export_base: None,
+            imports: HashMap::new(),
             previous: HashMap::new(),
             fallbacks: Vec::new(),
             blocked: HashSet::new(),
@@ -96,27 +162,96 @@ impl Default for UiSurfaces {
 
 impl UiSurfaces {
     pub(crate) fn set_policy(&mut self, owner: WidgetId, policy: UiSurfacePolicy) -> bool {
-        match policy {
-            UiSurfacePolicy::Direct => self.registered.remove(&owner).is_some(),
-            UiSurfacePolicy::Cached => {
-                let std::collections::hash_map::Entry::Vacant(entry) = self.registered.entry(owner)
-                else {
-                    return false;
-                };
-                entry.insert(Surface {
-                    image: ExternalImageId::new(),
-                    generation: 0,
-                    ready: false,
-                    bounds: None,
-                    clip: None,
-                    viewport: None,
-                    dpr: 0.0,
-                    geometry: Vec::new(),
-                    icon_reads: IconPaintReads::default(),
-                });
-                true
-            }
+        self.set_registration(owner, |registration| {
+            registration.cached = policy == UiSurfacePolicy::Cached;
+        })
+    }
+
+    pub(crate) fn set_export(&mut self, owner: WidgetId, enabled: bool) -> bool {
+        self.set_registration(owner, |registration| registration.exported = enabled)
+    }
+
+    fn set_registration(
+        &mut self,
+        owner: WidgetId,
+        update: impl FnOnce(&mut SurfaceRegistration),
+    ) -> bool {
+        let mut registration = self.registered.get(&owner).map_or_else(
+            || SurfaceRegistration {
+                owner,
+                image: ExternalImageId::new(),
+                cached: false,
+                exported: false,
+            },
+            |surface| surface.registration,
+        );
+        let before = (registration.cached, registration.exported);
+        update(&mut registration);
+        if before == (registration.cached, registration.exported) {
+            return false;
         }
+        if registration.cached || registration.exported {
+            self.registered
+                .entry(owner)
+                .or_insert_with(|| Surface::new(registration))
+                .registration = registration;
+        } else {
+            self.registered.remove(&owner);
+        }
+        self.block_all_reuse();
+        true
+    }
+
+    pub(crate) fn registration(&self, owner: WidgetId) -> Option<SurfaceRegistration> {
+        let mut registration = self.registered.get(&owner)?.registration;
+        registration.cached &= self.enabled;
+        (registration.cached || registration.exported).then_some(registration)
+    }
+
+    pub(crate) fn import_registrations(
+        &mut self,
+        source: &Self,
+    ) -> HashMap<WidgetId, SurfaceRegistration> {
+        let mut registrations = HashMap::new();
+        for owner in source.owners() {
+            let Some(registration) = source.registration(owner) else {
+                continue;
+            };
+            // A source scene may also be submitted independently. Its embedded
+            // paint uses this host's atlas and clip, so give it a separate output.
+            let surface = self.imports.entry(registration.image).or_insert_with(|| {
+                Surface::new(SurfaceRegistration {
+                    image: ExternalImageId::new(),
+                    ..registration
+                })
+            });
+            surface.registration.cached = registration.cached;
+            surface.registration.exported = registration.exported;
+            registrations.insert(owner, surface.registration);
+        }
+        registrations
+    }
+
+    fn surface(&self, owner: WidgetId, image: ExternalImageId) -> Option<&Surface> {
+        self.registered
+            .get(&owner)
+            .filter(|surface| surface.registration.image == image)
+            .or_else(|| {
+                self.imports
+                    .values()
+                    .find(|surface| surface.registration.image == image)
+            })
+    }
+
+    fn surface_mut(&mut self, owner: WidgetId, image: ExternalImageId) -> Option<&mut Surface> {
+        self.registered
+            .get_mut(&owner)
+            .filter(|surface| surface.registration.image == image)
+            .or_else(|| {
+                self.imports
+                    .values_mut()
+                    .find(|surface| surface.registration.image == image)
+            })
     }
 
     pub(crate) fn set_enabled(&mut self, enabled: bool) -> bool {
@@ -126,6 +261,18 @@ impl UiSurfaces {
         self.enabled = enabled;
         self.invalidate_residency();
         true
+    }
+
+    pub(crate) fn set_pixel_scale(&mut self, scale: f32) -> bool {
+        if !scale.is_finite() || scale <= 0.0 || self.pixel_scale == Some(scale) {
+            return false;
+        }
+        self.pixel_scale = Some(scale);
+        true
+    }
+
+    pub(crate) fn pixel_scale(&self, default: f32) -> f32 {
+        self.pixel_scale.unwrap_or(default)
     }
 
     pub(crate) fn set_ready(
@@ -141,18 +288,23 @@ impl UiSurfaces {
         else {
             return false;
         };
-        let Some(surface) = self.registered.get_mut(&plan.owner) else {
+        let (owner, sampled) = (plan.owner, plan.sampled);
+        let Some(surface) = self.surface_mut(owner, image) else {
             return false;
         };
-        if surface.image != image || surface.generation != generation || surface.ready == ready {
+        if surface.generation != generation || surface.ready == ready {
             return false;
         }
         surface.ready = ready;
-        plan.sampled != ready
+        sampled != ready
     }
 
     pub(crate) fn invalidate_residency(&mut self) -> bool {
-        for surface in self.registered.values_mut() {
+        for surface in self
+            .registered
+            .values_mut()
+            .chain(self.imports.values_mut())
+        {
             surface.ready = false;
         }
         self.visible.iter().any(|plan| plan.sampled)
@@ -162,16 +314,68 @@ impl UiSurfaces {
         &self.visible
     }
 
+    pub(crate) fn set_root_export_base(&mut self, mesh: Option<UiMesh>) {
+        self.root_export_base = mesh;
+    }
+
+    pub(crate) fn capture_root_export(
+        &mut self,
+        owner: WidgetId,
+        viewport: Rect,
+        dpr: f32,
+        mesh: &UiMesh,
+        overlays: Option<&UiMesh>,
+        font: TextureVersion,
+        images: TextureVersion,
+    ) {
+        let Some(mut registration) = self.registration(owner).filter(|r| r.exported) else {
+            return;
+        };
+        if let Some(index) = self
+            .visible
+            .iter()
+            .position(|plan| plan.image == registration.image)
+        {
+            let plan = self.visible.remove(index);
+            self.previous.insert(plan.image, plan);
+        }
+        registration.cached = false;
+        if self.can_capture(registration, viewport, viewport, dpr) {
+            let mut candidate = self.root_export_base.as_ref().and_then(|base| {
+                let mut mesh = base.clone();
+                renderer::rebase_mesh(&mut mesh, font, Some(images)).ok()?;
+                Some(mesh)
+            });
+            if let Some(candidate) = &mut candidate
+                && let Some(overlays) = overlays
+            {
+                candidate.append(overlays);
+            }
+            self.capture(
+                registration,
+                viewport,
+                viewport,
+                Some(viewport),
+                dpr,
+                Vec::new(),
+                candidate.unwrap_or_else(|| mesh.clone()),
+                font,
+                images,
+                IconPaintReads::default(),
+                true,
+            );
+        }
+    }
+
     pub(crate) fn fallbacks(&self) -> &[UiSurfaceFallback] {
         &self.fallbacks
     }
 
     pub(crate) fn has_boundaries(&self) -> bool {
-        self.enabled && !self.registered.is_empty()
-    }
-
-    pub(crate) fn contains(&self, owner: WidgetId) -> bool {
-        self.enabled && self.registered.contains_key(&owner)
+        !self.imports.is_empty()
+            || self
+                .owners()
+                .any(|owner| self.registration(owner).is_some())
     }
 
     pub(crate) fn owners(&self) -> impl Iterator<Item = WidgetId> + '_ {
@@ -196,18 +400,23 @@ impl UiSurfaces {
     pub(crate) fn begin_frame(&mut self) {
         debug_assert!(self.previous.is_empty());
         self.previous
-            .extend(self.visible.drain(..).map(|plan| (plan.owner, plan)));
+            .extend(self.visible.drain(..).map(|plan| (plan.image, plan)));
         self.fallbacks.clear();
     }
 
     pub(crate) fn finish_frame(&mut self, font: TextureVersion, images: TextureVersion) {
         self.blocked.clear();
         self.all_blocked = false;
-        for (owner, _) in self.previous.drain() {
-            if let Some(surface) = self.registered.get_mut(&owner) {
+        for (_, plan) in std::mem::take(&mut self.previous) {
+            if let Some(surface) = self.surface_mut(plan.owner, plan.image) {
                 surface.ready = false;
             }
         }
+        self.imports.retain(|_, surface| {
+            self.visible
+                .iter()
+                .any(|plan| plan.image == surface.registration.image)
+        });
         self.rebase(font, images);
     }
 
@@ -234,8 +443,7 @@ impl UiSurfaces {
 
     pub(crate) fn needs_icon_repaint(&self, icons: &PreparedIconFrame) -> bool {
         self.visible.iter().any(|plan| {
-            self.registered
-                .get(&plan.owner)
+            self.surface(plan.owner, plan.image)
                 .is_some_and(|surface| !surface.icon_reads.matches(Some(icons)))
         })
     }
@@ -246,12 +454,17 @@ impl UiSurfaces {
 
     pub(crate) fn can_capture(
         &mut self,
-        owner: WidgetId,
+        registration: SurfaceRegistration,
         bounds: Rect,
         viewport: Rect,
         dpr: f32,
     ) -> bool {
-        if self.visible.iter().any(|plan| plan.owner == owner) {
+        let owner = registration.owner;
+        if self
+            .visible
+            .iter()
+            .any(|plan| plan.image == registration.image)
+        {
             return false;
         }
         if self.visible.len() >= MAX_VISIBLE_SURFACES {
@@ -269,7 +482,7 @@ impl UiSurfaces {
 
     pub(crate) fn reuse_ready(
         &mut self,
-        owner: WidgetId,
+        registration: SurfaceRegistration,
         bounds: Rect,
         viewport: Rect,
         clip: Option<Rect>,
@@ -279,8 +492,9 @@ impl UiSurfaces {
         images: TextureVersion,
         icons: Option<&PreparedIconFrame>,
     ) -> Option<(ExternalImageId, Rect)> {
-        let previous = self.previous.get(&owner)?;
-        let surface = self.registered.get(&owner)?;
+        let owner = registration.owner;
+        let previous = self.previous.get(&registration.image)?;
+        let surface = self.surface(owner, registration.image)?;
         let reason = if self.all_blocked {
             Some("global invalidation")
         } else if self.blocked.contains(&owner) {
@@ -306,7 +520,15 @@ impl UiSurfaces {
             log::debug!(target: "cell_ui_surface", "reuse deferred owner={owner:?} reason={reason}");
             return None;
         }
-        let mut plan = self.previous.remove(&owner).expect("reusable plan");
+        // Parents must encounter their descendants every composition so the
+        // host retains and validates the exact dependency generations.
+        if surface.contains_surfaces || !registration.cached {
+            return None;
+        }
+        let mut plan = self
+            .previous
+            .remove(&registration.image)
+            .expect("reusable plan");
         let quad = (plan.image, plan.rect);
         plan.sampled = false;
         self.visible.push(plan);
@@ -315,7 +537,7 @@ impl UiSurfaces {
 
     pub(crate) fn capture(
         &mut self,
-        owner: WidgetId,
+        registration: SurfaceRegistration,
         bounds: Rect,
         viewport: Rect,
         clip: Option<Rect>,
@@ -325,27 +547,44 @@ impl UiSurfaces {
         font: TextureVersion,
         images: TextureVersion,
         icon_reads: IconPaintReads,
+        contains_surfaces: bool,
     ) -> Option<(ExternalImageId, Rect, bool)> {
         use UiSurfaceFallbackReason::*;
-        if mesh.is_empty() {
+        let owner = registration.owner;
+        if mesh.is_empty() && !registration.exported {
+            return None;
+        }
+        if self.visible.len() >= MAX_VISIBLE_SURFACES {
+            self.fallback(owner, CaptureBudget);
             return None;
         }
         if mesh.vertices.len() + mesh.indices.len() + mesh.glyphs.len() > MAX_CAPTURE_ELEMENTS {
             self.fallback(owner, CaptureBudget);
             return None;
         }
-        if mesh
+        let dependencies = mesh
             .paint_images
             .iter()
-            .any(|source| matches!(source, PaintImage::External(_)))
-        {
-            self.fallback(owner, ExternalImage);
-            return None;
-        }
-        if !mesh.paint_images.is_empty() {
-            self.fallback(owner, PreparedImage);
-            return None;
-        }
+            .map(|source| match source {
+                PaintImage::External(image) => self
+                    .visible
+                    .iter()
+                    .find(|plan| plan.image == *image)
+                    .map(|plan| UiSurfaceDependency {
+                        image: *image,
+                        generation: plan.generation,
+                    })
+                    .ok_or(ExternalImage),
+                _ => Err(PreparedImage),
+            })
+            .collect::<Result<Vec<_>, _>>();
+        let dependencies = match dependencies {
+            Ok(dependencies) => dependencies,
+            Err(reason) => {
+                self.fallback(owner, reason);
+                return None;
+            }
+        };
 
         let capture = capture_rect(&mesh, bounds, viewport, dpr);
         let (rect, logical_size, physical_size) = match capture {
@@ -358,7 +597,10 @@ impl UiSurfaces {
         };
         localize(&mut mesh, rect.min, logical_size);
 
-        let surface = self.registered.get_mut(&owner).expect("registered surface");
+        let previous = self.previous.remove(&registration.image);
+        let surface = self
+            .surface_mut(owner, registration.image)
+            .expect("registered surface");
         let same_dpr = surface.dpr == dpr;
         surface.bounds = Some(bounds);
         surface.viewport = Some(viewport);
@@ -366,48 +608,73 @@ impl UiSurfaces {
         surface.dpr = dpr;
         surface.geometry = geometry;
         surface.icon_reads = icon_reads;
-        let previous = self.previous.remove(&owner);
+        surface.contains_surfaces = contains_surfaces;
         let previous_mesh = previous
+            .as_ref()
             .filter(|plan| {
                 same_dpr
-                    && plan.image == surface.image
+                    && plan.dependencies == dependencies
                     && plan.logical_size == logical_size
                     && plan.physical_size == physical_size
                     && renderer::validate_mesh(&plan.mesh, font, Some(images)).is_ok()
             })
-            .map(|plan| plan.mesh);
+            .map(|plan| &plan.mesh);
         let same_paint =
             previous_mesh.filter(|previous| paint_matches(previous, &mesh, font, images));
         let mesh = if let Some(previous) = same_paint {
             if renderer::mesh_sampling_current(&previous, font, Some(images)) {
-                previous
+                Arc::clone(previous)
             } else {
                 Arc::new(mesh)
             }
         } else {
+            let cause = if surface.generation == 0 {
+                "first_paint"
+            } else if !same_dpr {
+                "density"
+            } else if let Some(previous) = &previous {
+                if previous.logical_size != logical_size || previous.physical_size != physical_size
+                {
+                    "extent"
+                } else if previous.dependencies != dependencies {
+                    "dependencies"
+                } else if renderer::validate_mesh(&previous.mesh, font, Some(images)).is_err() {
+                    "atlas_content"
+                } else {
+                    "paint"
+                }
+            } else {
+                "visibility"
+            };
             surface.ready = false;
             surface.generation = surface
                 .generation
                 .checked_add(1)
                 .expect("UI surface generations exhausted");
+            log::debug!(target: "cell_ui_surface",
+                "dirty owner={owner:?} generation={} reason={cause}", surface.generation);
             Arc::new(mesh)
         };
+        let ready = surface.ready;
+        let generation = surface.generation;
         self.visible.push(UiSurfacePlan {
             owner,
-            image: surface.image,
-            generation: surface.generation,
+            image: registration.image,
+            generation,
             rect,
             logical_size,
             physical_size,
             mesh,
+            dependencies,
+            exported: registration.exported,
             sampled: false,
         });
-        Some((surface.image, rect, surface.ready))
+        Some((registration.image, rect, ready))
     }
 
-    pub(crate) fn mark_sampled(&mut self, owner: WidgetId) {
+    pub(crate) fn mark_sampled(&mut self, image: ExternalImageId) {
         if let Some(plan) = self.visible.last_mut()
-            && plan.owner == owner
+            && plan.image == image
         {
             plan.sampled = true;
         }

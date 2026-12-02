@@ -45,13 +45,15 @@ Inspector、浮动 Window、RetainerPanel 和 Descriptions 通过独立 Cargo fe
 Scene 时，挂载完成后调用 `apply_surface_policies`。Scene 同时提供全局开关
 `set_surface_cache_enabled`。
 
-Scene 按原绘制顺序生成局部网格及像素对齐的目标范围。视图继续使用同一控件树及
-命中路径，Portal 继续由窗口独立合成。GPU 宿主成功提交烘焙命令后通过
-`set_surface_ready` 确认内容代次，Scene 随后可按 GPU 队列顺序采样该表面。
-当前代次等待确认期间采用直绘。
-干净边界复用纹理并跳过子树绘制，几何、裁剪或像素变化时重新检查该区域。
-当前支持单层捕获，子树中的外部纹理、独立图源、带变换的边界以及超出捕获预算的
-范围继续直绘。没有合格表面的帧不会产生该容器的离屏工作。
+Scene 为容器生成像素对齐的局部网格。嵌套计划带有实际采样的子表面代次，先子后父。
+GPU 宿主成功提交后以 `set_surface_ready` 确认代次。当前代次等待确认时，
+窗口绘制等价的后备网格。交互继续使用原控件树和命中路径，窗口按原顺序绘制 Portal。
+干净的子表面可以复用纹理，几何、裁剪或采样资源变化会触发重新检查。
+
+`set_surface_export` 请求独立的子树或窗口输出，`surface_output` 提供计划代次和几何。
+窗口输出使用完整逻辑视口，包含 Portal。嵌入者可用 `Renderer::render_scene_root`
+将已布局的内层 Scene 按当前变换和裁剪绘制到宿主，注册嵌入用途的表面计划。
+独立光栅／SVG 和未在当前表面计划中声明的外部图像继续直绘。
 [设计与验证阶段](../docs/architecture/ui-render-surfaces.md)
 
 ## 验证

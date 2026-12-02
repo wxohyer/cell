@@ -386,6 +386,26 @@ impl UiScene {
         changed
     }
 
+    /// Request a GPU output independently of the normal window composition.
+    /// For the scene root this exports the full viewport, including its portals.
+    pub fn set_surface_export(&mut self, owner: WidgetId, enabled: bool) -> bool {
+        let changed = self.surfaces.set_export(owner, enabled);
+        self.mark_surface_composition_dirty(changed);
+        changed
+    }
+
+    /// Return the latest paint identity for an explicitly requested output.
+    pub fn surface_output(&self, owner: WidgetId) -> Option<crate::UiSurfaceOutput> {
+        self.surface_plans()
+            .iter()
+            .find(|plan| plan.owner == owner && plan.exported)
+            .map(crate::UiSurfacePlan::output)
+    }
+
+    pub(crate) fn paint_surfaces(&self) -> &crate::surface::UiSurfaces {
+        &self.surfaces
+    }
+
     /// Set the scene-wide switch for all opt-in surface policies.
     pub fn set_surface_cache_enabled(&mut self, enabled: bool) -> bool {
         let changed = self.surfaces.set_enabled(enabled);
@@ -393,7 +413,15 @@ impl UiScene {
         changed
     }
 
-    /// The plans from the last composed base paint, in original painter order.
+    /// Override the physical pixel scale of this scene's offscreen surface plans.
+    /// Layout, hit geometry and shared font/icon atlas scale keep their own settings.
+    pub fn set_surface_pixel_scale(&mut self, scale: f32) -> bool {
+        let changed = self.surfaces.set_pixel_scale(scale);
+        self.mark_surface_composition_dirty(changed && self.surfaces.has_boundaries());
+        changed
+    }
+
+    /// The plans from the last composition, with dependencies before consumers.
     pub fn surface_plans(&self) -> &[crate::UiSurfacePlan] {
         self.surfaces.plans()
     }

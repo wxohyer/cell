@@ -180,17 +180,20 @@ sRGB 输出的预乘混色由真实 GPU 回读验收；非 sRGB 输出沿用现�
 账本。首次生产或代次变化时创建候选纹理。成功进入 tracked queue 后才确认就绪，
 放弃 encoder 时恢复原注册。遮住或卸载的容器可以释放注册，在途工作仍保有设备租约。
 
-缓存资格由内容代次、逻辑和物理尺寸、目标格式及实际采样的图集身份与内容 epoch 决定。
-图集添加新项或扩容时保留已烘焙像素。当前支持普通几何、字形、图集图片与解析形状。
-独立 SVG、RGBA 图像和外部纹理来源回到宿主的直绘路径。默认缓存上限为 16 项，
-单张 4 Mi 像素，每帧最多重画 8 Mi 像素。目标和缓冲以真实载荷计入既有设备预算，
-构网及缓冲初始化也消耗宿主当帧 CPU 和动态上传预算。
+缓存资格由内容代次、逻辑和物理尺寸、目标格式、实际采样的图集身份和内容 epoch，
+以及依赖表面的纹理代次决定。同一 encoder 内先编码子表面，随后可由父表面采样。
+`output` 取得已提交的指定代次，`frame_output` 也可取得本 encoder 前序 pass 的产物。
+缓存分别统计编码、提交、GPU 完成、命中、回退及目标峰值字节。
+图集添加新项或扩容时保留已烘焙像素。独立 SVG、RGBA 图像和计划外纹理继续直绘。
+默认上限为 16 项、单张 8 Mi 像素、每帧 10 Mi 像素与 8 层依赖。
+目标和缓冲计入现有设备预算，构网及初始化消耗当帧 CPU 和动态上传预算。
 
 sRGB 窗口的容器目标存储线性预乘混合结果，由纹理格式提供 sRGB 编码和解码。
 显式编码的 Unorm 窗口沿用自身显示空间混合，容器目标用 `SrgbEncodedPremultiplied` 标记
 经过显示编码后再预乘的 RGB，alpha 保持线性。合成先还原 straight RGB，再处理 tint 和
 输出编码。真实 GPU 回归 `ui::surface_cache::tests::independent_surface_passes_match_direct_paint_and_abandon_safely`
-覆盖两种窗口格式的透明叠加、裁剪、文字和相邻表面独立更新，须通过 `--ignored` 显式执行。
+覆盖两种窗口格式的透明叠加、裁剪、文字、相邻表面独立更新、嵌套和弃帧，
+须通过 `--ignored` 显式执行。
 
 非 sRGB 最终输出下的不透明 UI 中间层可显式使用 `ExternalImageEncoding::SrgbEncodedOpaque`；
 其 RGB 由消费者解码后才应用 tint/输出。只允许 RGBA/BGRA Unorm 且每像素 alpha=1，

@@ -190,6 +190,7 @@ pub struct Renderer<'a> {
     forced_portal_root: Option<Uuid>,
     surfaces: Option<(&'a mut crate::surface::UiSurfaces, Rect, f32)>,
     root_export: Option<WidgetId>,
+    surface_overlays: Option<&'a SurfaceOverlayPaint<'a>>,
     imported_surfaces: Option<(
         HashMap<WidgetId, crate::surface::SurfaceRegistration>,
         Rect,
@@ -256,6 +257,8 @@ struct SurfaceReplacement {
     clip: Option<Rect>,
 }
 
+type SurfaceOverlayPaint<'a> = dyn Fn(WidgetId, &mut Renderer<'_>) + 'a;
+
 impl RenderCapture {
     fn relative_to(self, origin: Self) -> Self {
         Self {
@@ -315,6 +318,7 @@ impl<'a> Renderer<'a> {
             forced_portal_root: None,
             surfaces: None,
             root_export: None,
+            surface_overlays: None,
             imported_surfaces: None,
             surface_icon_reads: None,
             inside_surface: false,
@@ -340,6 +344,10 @@ impl<'a> Renderer<'a> {
                 samples: Vec::new(),
             });
         }
+    }
+
+    pub(crate) fn set_surface_overlay_paint(&mut self, paint: &'a SurfaceOverlayPaint<'a>) {
+        self.surface_overlays = Some(paint);
     }
 
     /// 显式诊断入口：创建记录控件跨度的绘制器，普通绘制不启用该分配。
@@ -515,8 +523,6 @@ impl<'a> Renderer<'a> {
         self.surface_depth += 1;
         widget.render(self);
         self.surface_depth -= 1;
-        let icon_reads = self.surface_icon_reads.take().expect("surface paint reads");
-        self.surface_icon_reads = parent_reads;
         let replacements = self
             .surface_replacements
             .take()
@@ -525,6 +531,20 @@ impl<'a> Renderer<'a> {
         let direct =
             self.builder
                 .split_since(start.vertex_start, start.index_start, start.glyph_start);
+        let overlay = if registration.exported
+            && self.imported_surfaces.is_none()
+            && let Some(paint) = self.surface_overlays
+        {
+            Some(self.capture_unclipped(|renderer| {
+                renderer.push_clip(viewport);
+                renderer.push_clip(bounds);
+                paint(owner, renderer);
+            }))
+        } else {
+            None
+        };
+        let icon_reads = self.surface_icon_reads.take().expect("surface paint reads");
+        self.surface_icon_reads = parent_reads;
         let font = self.font.texture_version();
         let surfaces = &mut *self.surfaces.as_mut().expect("surface capture").0;
         let contains_surfaces = surfaces.plans().len() != prior_plans;
@@ -534,7 +554,10 @@ impl<'a> Renderer<'a> {
             } else {
                 replacements.apply(&direct)
             };
-            let mesh = sampling::finalize_mesh(paint, font, Some(images));
+            let mut mesh = sampling::finalize_mesh(paint, font, Some(images));
+            if let Some(overlay) = overlay {
+                mesh.append(&overlay);
+            }
             surfaces.capture(
                 registration,
                 bounds,

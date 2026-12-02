@@ -319,6 +319,85 @@ fn exported_window_includes_portals_and_subtree_output_can_stay_direct() {
 }
 
 #[test]
+fn explicit_subtree_exports_only_owned_portals_and_hits() {
+    let mut inner_portal = PaintProbe::new();
+    let inner_color = Color32::from_rgb(239, 120, 54);
+    inner_portal.color = inner_color;
+    inner_portal.portal = true;
+    let inner_portal_id = inner_portal.id();
+    let outside_color = Color32::from_rgb(137, 246, 81);
+    let mut root = HBox::new();
+    let mut panel = HBox::new();
+    panel.push(PaintProbe::new());
+    panel.push(inner_portal);
+    let owner = panel.id();
+    root.push(panel);
+    let mut outside = PaintProbe::new();
+    outside.color = outside_color;
+    outside.portal = true;
+    let outside_portal_id = outside.id();
+    root.push(outside);
+    let root_id = root.id();
+    let mut scene = UiScene::new(root);
+    scene.set_surface_policy(owner, UiSurfacePolicy::Cached);
+    scene.set_surface_export(owner, true);
+    let size = Vec2::new(260.0, 100.0);
+    let main = scene.render(size);
+    let exported = plan(&scene, owner);
+    assert!(!exported.sampled);
+    assert!(
+        exported
+            .mesh
+            .vertices
+            .iter()
+            .any(|vertex| vertex.color == inner_color)
+    );
+    assert!(
+        exported
+            .mesh
+            .vertices
+            .iter()
+            .all(|vertex| vertex.color != outside_color)
+    );
+    assert!(!contains_image(&main, exported.image));
+    assert_eq!(
+        main.vertices
+            .iter()
+            .filter(|v| v.color == inner_color)
+            .count(),
+        4
+    );
+    let overlay_point = |id| {
+        let entry = scene
+            .overlay_manager()
+            .entries()
+            .iter()
+            .find(|entry| entry.owner == id)
+            .unwrap();
+        entry.bounds.min + entry.bounds.size() * 0.5
+    };
+    assert!(scene.hit_within(owner, overlay_point(inner_portal_id)));
+    assert!(!scene.hit_within(owner, overlay_point(outside_portal_id)));
+    assert!(scene.hit_within(root_id, overlay_point(outside_portal_id)));
+
+    scene.with_widget_mut_preserving_structure(inner_portal_id, |widget| {
+        let widget = widget.as_any_mut().downcast_mut::<PaintProbe>().unwrap();
+        widget.color = Color32::white();
+        widget.dirty = true;
+    });
+    scene.render(size);
+    let updated = plan(&scene, owner);
+    assert!(updated.generation > exported.generation);
+    assert!(
+        updated
+            .mesh
+            .vertices
+            .iter()
+            .any(|vertex| vertex.color == Color32::white())
+    );
+}
+
+#[test]
 fn clean_neighbor_skips_cpu_paint_during_changes_and_resize() {
     let right_probe = PaintProbe::new();
     let right_renders = right_probe.renders.clone();

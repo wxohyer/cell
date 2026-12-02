@@ -617,6 +617,23 @@ impl UiScene {
         path.last().copied()
     }
 
+    /// Restrict a logical hit to an exported subtree using normal Scene
+    /// stacking, Portal and focus order. A root display owns its whole viewport.
+    pub fn hit_within(&self, owner: WidgetId, position: Vec2) -> bool {
+        if !position.x.is_finite() || !position.y.is_finite() {
+            return false;
+        }
+        if owner == self.root.id() {
+            return true;
+        }
+        let Some(owner_path) = self.widget_index.active_path(owner) else {
+            return false;
+        };
+        self.hit_test_widget(position)
+            .and_then(|target| self.widget_index.active_path(target))
+            .is_some_and(|target_path| target_path.starts_with(owner_path))
+    }
+
     /// 滚轮仲裁还包含实际命中路径上已排列的滚动容器，
     /// 包括内容为标签、无法聚焦的容器。
     pub fn blocks_host_wheel_at(&self, position: Vec2) -> bool {

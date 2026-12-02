@@ -501,7 +501,16 @@ impl UiScene {
                     .is_none_or(|path| !path.iter().any(|id| portal_owners.contains(id)))
             })
         });
+        let (mut composition, overlays_clean) = self.final_composition_state();
+        let subtree_exports = self.surfaces.has_subtree_export(self.root.id());
+        let exported_overlay_dirty = subtree_exports
+            && (!overlays_clean
+                || self
+                    .cached_final_composition
+                    .as_ref()
+                    .is_none_or(|saved| saved.overlays != composition.overlays));
         let base_dirty = explicit_base_paint
+            || exported_overlay_dirty
             || self.surface_composition_dirty
             || crate::renderer::validate_mesh(
                 &self.cached_mesh,
@@ -514,7 +523,6 @@ impl UiScene {
             || portal_owners != self.cached_portal_owners
             || tree_invalidation_excluding(self.root.as_ref(), &portal_owners).needs_paint();
         self.last_base_mesh_reused = !base_dirty;
-        let (mut composition, overlays_clean) = self.final_composition_state();
         if !base_dirty
             && !explicit_paint
             && overlays_clean
@@ -557,6 +565,22 @@ impl UiScene {
         let images = self.images.borrow();
         let surface_dpr = self.surfaces.pixel_scale(self.icon_dpr);
         if base_dirty {
+            let root = self.root.as_ref();
+            let index = &self.widget_index;
+            let overlays = &self.overlays;
+            let paint_exported_overlays = |owner, renderer: &mut Renderer<'_>| {
+                let Some(owner_path) = index.active_path(owner) else {
+                    return;
+                };
+                for entry in overlays.entries() {
+                    if index
+                        .active_path(entry.owner)
+                        .is_some_and(|path| path.starts_with(owner_path))
+                    {
+                        render_overlay_entry(root, entry, renderer);
+                    }
+                }
+            };
             let mut renderer = Renderer::new(&mut font, Some(&*images));
             renderer.set_icons(&self.prepared_icons);
             renderer.set_portal_owners(portal_owners.iter().copied());
@@ -570,6 +594,9 @@ impl UiScene {
                     .filter(|registration| registration.exported)
                     .map(|registration| registration.owner);
                 renderer.set_surfaces(&mut self.surfaces, viewport, surface_dpr, root_export);
+            }
+            if subtree_exports && !overlays.entries().is_empty() {
+                renderer.set_surface_overlay_paint(&paint_exported_overlays);
             }
             renderer.render_widget(self.root.as_ref());
             if viewport_clipped {

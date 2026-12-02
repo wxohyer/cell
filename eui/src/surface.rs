@@ -215,7 +215,22 @@ impl UiSurfaces {
     }
 
     pub(crate) fn local_registration(&self, owner: WidgetId) -> Option<SurfaceRegistration> {
-        self.local_paint.then(|| self.registration(owner)).flatten()
+        if !self.local_paint {
+            return None;
+        }
+        let mut registration = self.registration(owner)?;
+        // Explicit outputs include their own popup layers. Leave ordinary
+        // window paint in place so those layers are composed there only once.
+        registration.cached &= !registration.exported;
+        Some(registration)
+    }
+
+    pub(crate) fn has_subtree_export(&self, root: WidgetId) -> bool {
+        self.local_paint
+            && self
+                .registered
+                .iter()
+                .any(|(&owner, surface)| owner != root && surface.registration.exported)
     }
 
     pub(crate) fn set_paint_delegated(&mut self, delegated: bool) -> bool {

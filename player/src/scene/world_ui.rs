@@ -18,6 +18,7 @@ pub struct WorldUiPanel {
     pub geometry: UiSurfaceGeometry,
     pub logical: Rect,
     pub generation: u64,
+    pub hit_revision: u64,
 }
 pub struct WorldUiPresentation {
     pub camera: PickCamera,

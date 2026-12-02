@@ -842,6 +842,7 @@ impl SceneExecutionView {
                     geometry: panel.surface.geometry().map_err(|e| e.to_string())?,
                     logical: out.rect,
                     generation: out.generation,
+                    hit_revision: out.hit_revision,
                 });
             }
         }

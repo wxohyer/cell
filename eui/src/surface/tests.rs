@@ -622,3 +622,28 @@ fn declarative_boundary_preserves_real_button_hit_path() {
         assert!(document.build(&StyleSheet::default(), &factories).is_err());
     }
 }
+
+#[test]
+fn exported_hit_revision_survives_paint_and_changes_on_relayout() {
+    let probe = PaintProbe::new();
+    let boundary = probe.id();
+    let mut scene = UiScene::new(probe);
+    let size = Vec2::new(100., 80.);
+    scene.set_surface_export(boundary, true);
+    scene.render(size);
+    let before = scene.surface_output(boundary).unwrap();
+    scene.with_widget_mut_preserving_structure(boundary, |widget| {
+        let probe = widget.as_any_mut().downcast_mut::<PaintProbe>().unwrap();
+        probe.color = Color32::from_rgb(200, 50, 10);
+        probe.dirty = true;
+    });
+    scene.render(size);
+    let painted = scene.surface_output(boundary).unwrap();
+    assert_ne!(before.generation, painted.generation);
+    assert_eq!(before.hit_revision, painted.hit_revision);
+    scene.render(size * 2.);
+    assert_ne!(
+        painted.hit_revision,
+        scene.surface_output(boundary).unwrap().hit_revision
+    );
+}

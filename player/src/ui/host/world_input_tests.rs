@@ -112,6 +112,7 @@ fn shared_planar_displays_route_per_event_rays_capture_and_text_input() {
                 placement: placement.clone(),
                 logical: output.rect,
                 generation: output.generation,
+                hit_revision: output.hit_revision,
             })
             .collect();
         host.world_input()

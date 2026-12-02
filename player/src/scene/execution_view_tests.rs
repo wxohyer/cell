@@ -2102,6 +2102,7 @@ fn world_ui_stereo_samples_one_texture_in_both_eye_targets() {
             eui::UiSurfaceOutput {
                 image,
                 generation: 7,
+                hit_revision: 1,
                 rect: bounds,
                 logical_size: size,
                 physical_size: [1, 1],

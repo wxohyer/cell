@@ -53,16 +53,21 @@ pub struct UiSurfaceDependency {
 pub struct UiSurfaceOutput {
     pub image: ExternalImageId,
     pub generation: u64,
+    /// Changes when the owning scene arranges controls or changes portal routing.
+    pub hit_revision: u64,
     pub rect: Rect,
     pub logical_size: Vec2,
     pub physical_size: [u32; 2],
 }
 
 impl UiSurfacePlan {
+    /// A standalone plan conservatively couples hit validity to paint.
+    /// UiScene supplies its more precise layout and portal revision.
     pub fn output(&self) -> UiSurfaceOutput {
         UiSurfaceOutput {
             image: self.image,
             generation: self.generation,
+            hit_revision: self.generation,
             rect: self.rect,
             logical_size: self.logical_size,
             physical_size: self.physical_size,

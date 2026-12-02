@@ -464,7 +464,7 @@ impl RuntimeUiHost {
         let driver = self.driver(hit.owner).ok()?;
         let (view, boundary) = driver.surface_view(hit.node)?;
         let scene = driver.view_scene(view)?;
-        if scene.surface_output(boundary)?.generation != hit.generation {
+        if scene.surface_output(boundary)?.hit_revision != hit.hit_revision {
             return None;
         }
         let point = hit.point - self.surface_view_offset(hit.owner, view)?;

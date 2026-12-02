@@ -87,6 +87,7 @@ pub struct UiScene {
     surfaces: crate::surface::UiSurfaces,
     surface_composition_dirty: bool,
     cached_portal_owners: HashSet<WidgetId>,
+    surface_hit_revision: u64,
     cached_final_composition: Option<FinalCompositionState>,
     last_mesh_reused: bool,
     last_base_mesh_reused: bool,
@@ -318,6 +319,7 @@ impl UiScene {
             surfaces: Default::default(),
             surface_composition_dirty: false,
             cached_portal_owners: HashSet::new(),
+            surface_hit_revision: 1,
             cached_final_composition: None,
             last_mesh_reused: false,
             last_base_mesh_reused: false,
@@ -406,7 +408,10 @@ impl UiScene {
         self.surface_plans()
             .iter()
             .find(|plan| plan.owner == owner && plan.exported)
-            .map(crate::UiSurfacePlan::output)
+            .map(|plan| crate::UiSurfaceOutput {
+                hit_revision: self.surface_hit_revision,
+                ..plan.output()
+            })
     }
 
     pub(crate) fn paint_surfaces(&self) -> &crate::surface::UiSurfaces {

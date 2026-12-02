@@ -13,7 +13,7 @@ pub struct WorldPointerHit {
     pub component: ProjectedComponentId,
     pub point: Vec2,
     pub(crate) node: Option<cell_ui::UiNodeId>,
-    pub(crate) generation: u64,
+    pub(crate) hit_revision: u64,
     u: f64,
 }
 #[derive(Default)]
@@ -81,7 +81,7 @@ impl WorldInput {
         Some(WorldPointerHit {
             owner: p.owner,
             node: p.placement.surface.node,
-            generation: p.generation,
+            hit_revision: p.hit_revision,
             component: p.placement.component,
             point: p.logical_at(uv),
             u: uv[0],

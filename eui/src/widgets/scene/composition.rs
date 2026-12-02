@@ -260,6 +260,7 @@ impl UiScene {
     }
 
     fn arrange_root_with_requests(&mut self, size: Vec2, paths: Vec<Vec<WidgetId>>) {
+        self.surface_hit_revision = self.surface_hit_revision.wrapping_add(1);
         // arrange 可能消费容器 Layout 失效。即使所有 Widget 随后变干净，
         // 旧基础网格仍描述旧几何/可见性，因此实际布局必须退役该缓存。
         self.cached_base_checkpoint = None;
@@ -545,6 +546,9 @@ impl UiScene {
                 .cached_icon_stamp
                 .same_sources(self.prepared_icons.stamp);
             let portals_changed = portal_owners != self.cached_portal_owners;
+            if portals_changed {
+                self.surface_hit_revision = self.surface_hit_revision.wrapping_add(1);
+            }
             if icon_sources_changed || portals_changed {
                 if self.surfaces.has_boundaries() {
                     log::debug!(target: "cell_ui_surface",

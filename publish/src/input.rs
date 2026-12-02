@@ -1,8 +1,8 @@
 //! Authorized, immutable input for an application run. No Widget or Project writer.
 use cell_project::{
-    ProjectAuthorDocumentRequest, ProjectDomainAdapter, ProjectDomainAssetReference,
-    ProjectEntrypointQuery, ProjectResourceBlobRequest, ProjectRevision, ProjectSessionErrorCode,
-    ProjectSessionPort, ProjectSessionPortError,
+    ProjectAuthorDocumentRequest, ProjectDocumentSource, ProjectDomainAdapter,
+    ProjectDomainAssetReference, ProjectEntrypointQuery, ProjectResourceBlobRequest,
+    ProjectRevision, ProjectSessionErrorCode, ProjectSessionPort, ProjectSessionPortError,
 };
 use cell_storage::OperationContext;
 use db::{AssetId, AssetKind, AssetRevisionId, BlobId, ProjectId};
@@ -125,6 +125,43 @@ fn saved_metadata(
         relative_path: record.path.clone(),
         saved_revision: record.current_revision,
     })
+}
+
+async fn saved_document_metadata(
+    session: &dyn ProjectSessionPort,
+    asset: AssetId,
+    expected: ProjectRevision,
+    context: &OperationContext,
+) -> Result<cell_project::AuthorizedAssetEntry, ProjectSessionPortError> {
+    let documents = session.document_session().expect("document source");
+    let project = session.manifest().project_id;
+    check_current_revision(session, project, expected, context, "保存文档来源已变化").await?;
+    let record = read_with_backoff(context, || {
+        documents.read_project_document_metadata(ProjectDocumentSource::Saved, asset)
+    })
+    .await?;
+    check_current_revision(session, project, expected, context, "保存文档来源已变化").await?;
+    if record.id != asset {
+        return Err(error(
+            ProjectSessionErrorCode::InvalidTarget,
+            "保存文档资产身份不一致",
+        ));
+    }
+    Ok(cell_project::AuthorizedAssetEntry {
+        asset,
+        kind: record.kind,
+        display_name: record.display_name,
+        relative_path: record.path,
+        saved_revision: record.current_revision,
+    })
+}
+
+fn required_saved_revision(
+    metadata: cell_project::AuthorizedAssetEntry,
+) -> Result<AssetRevisionId, ProjectSessionPortError> {
+    metadata
+        .saved_revision
+        .ok_or_else(|| error(ProjectSessionErrorCode::InvalidRequest, "发布资源尚未保存"))
 }
 async fn check_current_revision(
     session: &dyn ProjectSessionPort,
@@ -413,28 +450,45 @@ pub async fn resolve_main(
         expected_revision: expected,
         role: "main".into(),
     };
-    let main = if policy == RunReadPolicy::SavedPublished {
-        let snapshot = read_with_backoff(&context, || {
-            session.saved_publication_snapshot(project, expected)
-        })
-        .await?;
-        if snapshot.project_revision != expected || snapshot.catalog.project_id != project {
-            return Err(error(
-                ProjectSessionErrorCode::RevisionConflict,
-                "保存入口基线身份改变",
-            ));
-        }
-        let asset =
-            snapshot.entrypoints.get("main").copied().ok_or_else(|| {
+    let main =
+        if policy == RunReadPolicy::SavedPublished
+            && let Some(documents) = session.document_session()
+        {
+            let manifest = read_with_backoff(&context, || {
+                std::future::ready(documents.project_manifest(ProjectDocumentSource::Saved))
+            })
+            .await?;
+            if manifest.project_id != project {
+                return Err(error(
+                    ProjectSessionErrorCode::InvalidTarget,
+                    "保存工程身份不一致",
+                ));
+            }
+            let asset = manifest.entrypoints.get("main").copied().ok_or_else(|| {
                 error(ProjectSessionErrorCode::NotFound, "保存基线没有 main 入口")
             })?;
-        saved_metadata(&snapshot.catalog, asset)?
-    } else {
-        read_with_backoff(&context, || session.query_entrypoint(query.clone()))
-            .await?
-            .entry
-            .ok_or_else(|| error(ProjectSessionErrorCode::NotFound, "项目没有 main 入口"))?
-    };
+            saved_document_metadata(session, asset, expected, &context).await?
+        } else if policy == RunReadPolicy::SavedPublished {
+            let snapshot = read_with_backoff(&context, || {
+                session.saved_publication_snapshot(project, expected)
+            })
+            .await?;
+            if snapshot.project_revision != expected || snapshot.catalog.project_id != project {
+                return Err(error(
+                    ProjectSessionErrorCode::RevisionConflict,
+                    "保存入口基线身份改变",
+                ));
+            }
+            let asset = snapshot.entrypoints.get("main").copied().ok_or_else(|| {
+                error(ProjectSessionErrorCode::NotFound, "保存基线没有 main 入口")
+            })?;
+            saved_metadata(&snapshot.catalog, asset)?
+        } else {
+            read_with_backoff(&context, || session.query_entrypoint(query.clone()))
+                .await?
+                .entry
+                .ok_or_else(|| error(ProjectSessionErrorCode::NotFound, "项目没有 main 入口"))?
+        };
     if !matches!(main.kind, AssetKind::Blueprint | AssetKind::Scene)
         && main.kind != AssetKind::Custom("ui".into())
     {
@@ -483,9 +537,7 @@ pub async fn resolve_asset(
         read_with_backoff(&context, || std::future::ready(session.author_cursor())).await?;
     // Document sessions resolve metadata by ID. The browser directory is a
     // window over the catalog, and its revision table cannot describe page roots.
-    let document_session = session
-        .document_session()
-        .filter(|_| policy == RunReadPolicy::ConfirmedAuthor);
+    let document_session = session.document_session();
     let catalog = if document_session.is_some() {
         None
     } else if policy == RunReadPolicy::SavedPublished {
@@ -523,13 +575,12 @@ pub async fn resolve_asset(
     let root_key = FrozenAssetKey {
         asset: root,
         pinned: if policy == RunReadPolicy::SavedPublished {
-            Some(
-                saved_metadata(catalog.as_ref().expect("publication catalog"), root)?
-                    .saved_revision
-                    .ok_or_else(|| {
-                        error(ProjectSessionErrorCode::InvalidRequest, "发布入口尚未保存")
-                    })?,
-            )
+            let metadata = if let Some(catalog) = &catalog {
+                saved_metadata(catalog, root)?
+            } else {
+                saved_document_metadata(session, root, expected, &context).await?
+            };
+            Some(required_saved_revision(metadata)?)
         } else {
             None
         },
@@ -608,7 +659,9 @@ pub async fn resolve_asset(
                 "运行依赖闭包超出预算",
             ));
         }
-        let metadata = if document_session.is_some() {
+        let metadata = if document_session.is_some() && policy == RunReadPolicy::SavedPublished {
+            saved_document_metadata(session, key.asset, expected, &context).await?
+        } else if document_session.is_some() {
             let metadata = read_with_backoff(&context, || {
                 session.read_asset_metadata(project, key.asset, expected)
             })
@@ -762,9 +815,10 @@ pub async fn resolve_asset(
                 "运行依赖字节超出预算",
             ));
         }
+        let fingerprint = BlobId::for_bytes(&bytes);
         let mut blobs = BTreeMap::new();
         if let Some(revision) = saved_revision {
-            let document_roles;
+            let mut document_roles;
             let roles = if let Some(documents) = document_session {
                 document_roles = read_with_backoff(&context, || {
                     documents.document_blob_manifest(
@@ -776,6 +830,13 @@ pub async fn resolve_asset(
                     )
                 })
                 .await?;
+                if policy == RunReadPolicy::SavedPublished {
+                    document_roles.push(db::BlobReference {
+                        role: "content".into(),
+                        blob: fingerprint,
+                        len: bytes.len() as u64,
+                    });
+                }
                 document_roles.as_slice()
             } else {
                 &catalog
@@ -848,16 +909,17 @@ pub async fn resolve_asset(
             }
             let pinned =
                 if policy == RunReadPolicy::SavedPublished && reference.pinned_revision.is_none() {
-                    Some(
-                        saved_metadata(
-                            catalog.as_ref().expect("publication catalog"),
-                            reference.asset,
-                        )?
-                        .saved_revision
-                        .ok_or_else(|| {
-                            error(ProjectSessionErrorCode::InvalidRequest, "发布依赖尚未保存")
-                        })?,
-                    )
+                    if let Some(previous) = floating.get(&reference.asset) {
+                        previous.pinned
+                    } else {
+                        let metadata = if let Some(catalog) = &catalog {
+                            saved_metadata(catalog, reference.asset)?
+                        } else {
+                            saved_document_metadata(session, reference.asset, expected, &context)
+                                .await?
+                        };
+                        Some(required_saved_revision(metadata)?)
+                    }
                 } else {
                     reference.pinned_revision
                 };
@@ -870,7 +932,6 @@ pub async fn resolve_asset(
             }
             pending.push_back((reference_key, reference.expected_kind.clone(), depth + 1));
         }
-        let fingerprint = BlobId::for_bytes(&bytes);
         assets.insert(
             key,
             FrozenRunAsset {
@@ -977,6 +1038,45 @@ impl FrozenRunInput {
                 "运行单份载荷超出冻结预算",
             ));
         }
+        if role == "content"
+            && self.policy == RunReadPolicy::SavedPublished
+            && session.document_session().is_some()
+        {
+            // Canonical paged-document bytes have no independent physical blob.
+            // Refresh exact Saved authority and reuse the original immutable bytes.
+            let baseline = match expected_project_revision {
+                Some(revision) => revision,
+                None => {
+                    read_with_backoff(&context, || {
+                        std::future::ready(session.current_project_revision())
+                    })
+                    .await?
+                }
+            };
+            let metadata = saved_document_metadata(session, key.asset, baseline, &context).await?;
+            if metadata.saved_revision != Some(revision)
+                || asset.bytes.len() as u64 != expected.bytes
+                || BlobId::for_bytes(&asset.bytes) != expected.hash
+            {
+                return Err(error(
+                    ProjectSessionErrorCode::InvalidTarget,
+                    "冻结文档正文与保存修订不一致",
+                ));
+            }
+            if context
+                .byte_budget
+                .is_some_and(|limit| expected.bytes > limit)
+            {
+                return Err(error(
+                    ProjectSessionErrorCode::BudgetExceeded,
+                    "文档正文超出读取预算",
+                ));
+            }
+            context
+                .check(expected.bytes)
+                .map_err(|err| error(ProjectSessionErrorCode::Cancelled, err.to_string()))?;
+            return Ok(asset.bytes.as_ref().clone());
+        }
         let request = ProjectResourceBlobRequest {
             project: self.project,
             asset: key.asset,
@@ -986,7 +1086,11 @@ impl FrozenRunInput {
             expected_project_revision,
         };
         let blob = read_with_backoff(&context, || {
-            if self.policy == RunReadPolicy::SavedPublished {
+            if self.policy == RunReadPolicy::SavedPublished
+                && let Some(documents) = session.document_session()
+            {
+                documents.read_document_blob(request.clone(), context.clone())
+            } else if self.policy == RunReadPolicy::SavedPublished {
                 session.read_saved_publication_blob(request.clone(), context.clone())
             } else {
                 session.read_resource_blob(request.clone(), context.clone())

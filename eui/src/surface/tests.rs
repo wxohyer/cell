@@ -1,4 +1,7 @@
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use math::Color32;
 
@@ -16,6 +19,7 @@ struct PaintProbe {
     dirty: bool,
     renders: Rc<Cell<u32>>,
     external: Option<ExternalImageId>,
+    embedded: Option<Rc<RefCell<UiScene>>>,
     portal: bool,
 }
 
@@ -28,6 +32,7 @@ impl PaintProbe {
             dirty: true,
             renders: Rc::default(),
             external: None,
+            embedded: None,
             portal: false,
         }
     }
@@ -52,7 +57,13 @@ impl Widget for PaintProbe {
 
     fn render(&self, renderer: &mut Renderer) {
         self.renders.set(self.renders.get() + 1);
-        if let Some(image) = self.external {
+        if let Some(scene) = &self.embedded {
+            renderer
+                .render_scaled_translated_clipped(self.rect, self.rect.min, 0.75, |renderer| {
+                    renderer.render_scene_root(&scene.borrow());
+                })
+                .unwrap();
+        } else if let Some(image) = self.external {
             renderer.draw_external_image(image, self.rect, Color32::white());
         } else {
             renderer.draw_rect(self.rect, Some(self.color), None);
@@ -89,6 +100,57 @@ impl Widget for PaintProbe {
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
     }
+}
+
+#[test]
+fn delegated_preview_refreshes_host_cache_after_source_widgets_are_clean() {
+    let inner = PaintProbe::new();
+    let inner_owner = inner.id();
+    let source = Rc::new(RefCell::new(UiScene::new(inner)));
+    let size = Vec2::new(128.0, 64.0);
+    {
+        let mut source = source.borrow_mut();
+        source.set_surface_policy(inner_owner, UiSurfacePolicy::Cached);
+        source.set_surface_paint_delegated(true);
+        source.render(size);
+        assert!(source.surface_plans().is_empty());
+    }
+    let mut embedding = PaintProbe::new();
+    embedding.embedded = Some(source.clone());
+    let outer_owner = embedding.id();
+    let mut host = UiScene::new(embedding);
+    host.set_surface_policy(outer_owner, UiSurfacePolicy::Cached);
+    let direct = host.render(size);
+    assert!(direct.paint_images.is_empty());
+    let initial = plan(&host, inner_owner);
+    let outer = plan(&host, outer_owner);
+    assert_eq!(initial.physical_size, [96, 48]);
+    assert_eq!(outer.dependencies[0].image, initial.image);
+    host.set_surface_ready(initial.image, initial.generation, true);
+    host.set_surface_ready(outer.image, outer.generation, true);
+    assert!(contains_image(&host.render(size), outer.image));
+
+    {
+        let mut source = source.borrow_mut();
+        source.with_widget_mut_preserving_structure(inner_owner, |widget| {
+            let widget = widget.as_any_mut().downcast_mut::<PaintProbe>().unwrap();
+            widget.color = Color32::white();
+            widget.dirty = true;
+        });
+        source.render(size);
+        assert!(!source.root().is_dirty());
+    }
+    host.with_widget_mut_preserving_structure(outer_owner, |widget| {
+        widget
+            .as_any_mut()
+            .downcast_mut::<PaintProbe>()
+            .unwrap()
+            .dirty = true;
+    });
+    let changed = host.render(size);
+    assert!(!contains_image(&changed, outer.image));
+    assert!(plan(&host, inner_owner).generation > initial.generation);
+    assert!(plan(&host, outer_owner).generation > outer.generation);
 }
 
 fn plan(scene: &UiScene, owner: WidgetId) -> UiSurfacePlan {

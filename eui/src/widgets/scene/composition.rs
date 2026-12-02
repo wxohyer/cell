@@ -566,7 +566,7 @@ impl UiScene {
                 renderer.push_clip(viewport);
                 let root_export = self
                     .surfaces
-                    .registration(self.root.id())
+                    .local_registration(self.root.id())
                     .filter(|registration| registration.exported)
                     .map(|registration| registration.owner);
                 renderer.set_surfaces(&mut self.surfaces, viewport, surface_dpr, root_export);

@@ -53,6 +53,7 @@ GPU 宿主成功提交后以 `set_surface_ready` 确认代次。当前代次等�
 `set_surface_export` 请求独立的子树或窗口输出，`surface_output` 提供计划代次和几何。
 窗口输出使用完整逻辑视口，包含 Portal。嵌入者可用 `Renderer::render_scene_root`
 将已布局的内层 Scene 按当前变换和裁剪绘制到宿主，注册嵌入用途的表面计划。
+`set_surface_paint_delegated` 可把内层计划生成交给嵌入者。
 独立光栅／SVG 和未在当前表面计划中声明的外部图像继续直绘。
 [设计与验证阶段](../docs/architecture/ui-render-surfaces.md)
 

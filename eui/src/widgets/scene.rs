@@ -406,6 +406,10 @@ impl UiScene {
         &self.surfaces
     }
 
+    pub(crate) fn paint_identity(&self) -> &SharedUiMesh {
+        &self.cached_mesh
+    }
+
     /// Set the scene-wide switch for all opt-in surface policies.
     pub fn set_surface_cache_enabled(&mut self, enabled: bool) -> bool {
         let changed = self.surfaces.set_enabled(enabled);
@@ -418,6 +422,15 @@ impl UiScene {
     pub fn set_surface_pixel_scale(&mut self, scale: f32) -> bool {
         let changed = self.surfaces.set_pixel_scale(scale);
         self.mark_surface_composition_dirty(changed && self.surfaces.has_boundaries());
+        changed
+    }
+
+    /// Delegate surface planning to the renderer embedding this scene via
+    /// `Renderer::render_scene_root`. The local scene still lays out and paints
+    /// its original widget tree with its original input and overlay behavior.
+    pub fn set_surface_paint_delegated(&mut self, delegated: bool) -> bool {
+        let changed = self.surfaces.set_paint_delegated(delegated);
+        self.mark_surface_composition_dirty(changed);
         changed
     }
 

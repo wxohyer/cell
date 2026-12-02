@@ -436,7 +436,7 @@ impl<'a> Renderer<'a> {
             return None;
         }
         let (surfaces, viewport, dpr) = self.surfaces.as_ref()?;
-        Some((surfaces.registration(owner)?, *viewport, *dpr, 0))
+        Some((surfaces.local_registration(owner)?, *viewport, *dpr, 0))
     }
 
     /// Paint a separately laid out Scene's base root using this renderer's atlases.
@@ -450,7 +450,7 @@ impl<'a> Renderer<'a> {
             && !self.inside_surface
         {
             self.imported_surfaces = Some((
-                surfaces.import_registrations(scene.paint_surfaces()),
+                surfaces.import_registrations(scene.paint_surfaces(), scene.paint_identity()),
                 clip,
                 *dpr * self.paint_scale,
                 self.transformed_paint_depth,

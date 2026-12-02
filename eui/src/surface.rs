@@ -1,7 +1,7 @@
 //! CPU paint plans for opt-in UI surfaces in dependency order.
 use std::{
     collections::{HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 use cell_graphics::{
@@ -104,6 +104,7 @@ struct Surface {
     registration: SurfaceRegistration,
     generation: u64,
     ready: bool,
+    sample_in_window: bool,
     bounds: Option<Rect>,
     clip: Option<Rect>,
     viewport: Option<Rect>,
@@ -111,6 +112,7 @@ struct Surface {
     geometry: Vec<(WidgetId, Rect)>,
     icon_reads: IconPaintReads,
     contains_surfaces: bool,
+    embedded_paint: Option<Weak<UiMesh>>,
 }
 
 impl Surface {
@@ -119,6 +121,7 @@ impl Surface {
             registration,
             generation: 0,
             ready: false,
+            sample_in_window: false,
             bounds: None,
             clip: None,
             viewport: None,
@@ -126,12 +129,14 @@ impl Surface {
             geometry: Vec::new(),
             icon_reads: IconPaintReads::default(),
             contains_surfaces: false,
+            embedded_paint: None,
         }
     }
 }
 
 pub(crate) struct UiSurfaces {
     enabled: bool,
+    local_paint: bool,
     pixel_scale: Option<f32>,
     registered: HashMap<WidgetId, Surface>,
     visible: Vec<UiSurfacePlan>,
@@ -147,6 +152,7 @@ impl Default for UiSurfaces {
     fn default() -> Self {
         Self {
             enabled: true,
+            local_paint: true,
             pixel_scale: None,
             registered: HashMap::new(),
             visible: Vec::new(),
@@ -208,11 +214,27 @@ impl UiSurfaces {
         (registration.cached || registration.exported).then_some(registration)
     }
 
+    pub(crate) fn local_registration(&self, owner: WidgetId) -> Option<SurfaceRegistration> {
+        self.local_paint.then(|| self.registration(owner)).flatten()
+    }
+
+    pub(crate) fn set_paint_delegated(&mut self, delegated: bool) -> bool {
+        let enabled = !delegated;
+        if self.local_paint == enabled {
+            return false;
+        }
+        self.local_paint = enabled;
+        self.invalidate_residency();
+        true
+    }
+
     pub(crate) fn import_registrations(
         &mut self,
         source: &Self,
+        source_paint: &SharedUiMesh,
     ) -> HashMap<WidgetId, SurfaceRegistration> {
         let mut registrations = HashMap::new();
+        let paint = Arc::downgrade(source_paint);
         for owner in source.owners() {
             let Some(registration) = source.registration(owner) else {
                 continue;
@@ -227,6 +249,14 @@ impl UiSurfaces {
             });
             surface.registration.cached = registration.cached;
             surface.registration.exported = registration.exported;
+            if !surface
+                .embedded_paint
+                .as_ref()
+                .is_some_and(|previous| previous.ptr_eq(&paint))
+            {
+                self.blocked.insert(owner);
+                surface.embedded_paint = Some(paint.clone());
+            }
             registrations.insert(owner, surface.registration);
         }
         registrations
@@ -296,7 +326,7 @@ impl UiSurfaces {
             return false;
         }
         surface.ready = ready;
-        sampled != ready
+        surface.sample_in_window && sampled != ready
     }
 
     pub(crate) fn invalidate_residency(&mut self) -> bool {
@@ -328,7 +358,7 @@ impl UiSurfaces {
         font: TextureVersion,
         images: TextureVersion,
     ) {
-        let Some(mut registration) = self.registration(owner).filter(|r| r.exported) else {
+        let Some(mut registration) = self.local_registration(owner).filter(|r| r.exported) else {
             return;
         };
         if let Some(index) = self
@@ -375,7 +405,7 @@ impl UiSurfaces {
         !self.imports.is_empty()
             || self
                 .owners()
-                .any(|owner| self.registration(owner).is_some())
+                .any(|owner| self.local_registration(owner).is_some())
     }
 
     pub(crate) fn owners(&self) -> impl Iterator<Item = WidgetId> + '_ {
@@ -609,6 +639,7 @@ impl UiSurfaces {
         surface.geometry = geometry;
         surface.icon_reads = icon_reads;
         surface.contains_surfaces = contains_surfaces;
+        surface.sample_in_window = registration.cached;
         let previous_mesh = previous
             .as_ref()
             .filter(|plan| {

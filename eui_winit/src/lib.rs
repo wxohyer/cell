@@ -3864,6 +3864,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             ) {
                 Ok(outcome) => {
                     encoded_surface |= outcome == UiSurfaceOutcome::Encoded;
+                    if outcome == UiSurfaceOutcome::Reused {
+                        log::debug!(target: "cell_ui_surface",
+                            "reused owner={:?} generation={}", plan.owner, plan.generation);
+                    }
                     if outcome == UiSurfaceOutcome::Encoded || !plan.sampled {
                         surface_receipts.push((index, outcome));
                     }
@@ -4080,8 +4084,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                     "submitted owner={:?} generation={} pixels={width}x{height}", plan.owner, plan.generation);
             }
         }
-        self.app
-            .observe_ui_surface_stats(self.surface_cache.stats());
+        let surface_stats = self.surface_cache.stats();
+        if !plans.is_empty() {
+            log::debug!(target: "cell_ui_surface", "cache_totals {surface_stats:?}");
+        }
+        self.app.observe_ui_surface_stats(surface_stats);
         let after_submit = timestamp();
         // Include the coherent UI submission itself in the retirement boundary.
         // Registering before submit can wake while that old UI frame is still

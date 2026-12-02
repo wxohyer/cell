@@ -6,6 +6,7 @@
 作者画布在现有缩放与裁剪范围内绘制课件 Scene，并将容器和 Plot 声明的离屏表面交给外层 Scene
 调度。标尺、设计选择框与手柄继续由画布合成。Inspector 的渲染属性走原项目命令；
 接受回执更新原有控件的表面策略，保留稳定节点、布局、输入和 Plot 状态。
+拖动工作台分隔条改变画布尺寸时，作者预览更新内层布局与命中几何，由外层画布生成最终绘制网格。
 
 颜色弹层与滚动条的当前验证范围见[验收记录](docs/inspector-color-scrollbar-acceptance.md)。
 对齐控件复用 SegmentedControl 的职责、测试和实际运行结果见[对齐验收记录](docs/inspector-alignment-segmented-acceptance.md)。

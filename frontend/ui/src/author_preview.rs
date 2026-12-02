@@ -756,6 +756,17 @@ impl LayoutPreview {
     pub fn arrange(&mut self, viewport: Vec2) -> Result<UiFrame, LayoutError> {
         self.update(viewport, UiInput::default())
     }
+    /// The author canvas paints the resized tree in its own clip and transform.
+    pub(crate) fn resize_in_host(&mut self, viewport: Vec2) -> Result<UiFrame, LayoutError> {
+        self.update_inner(
+            viewport,
+            UiInput {
+                window_focused: Some(false),
+                ..Default::default()
+            },
+            Some(PreviewInput::EmbeddedResize),
+        )
+    }
     /// 预览模式输入；应用必须事先拦截设计模式手势。
     pub fn update(&mut self, viewport: Vec2, input: UiInput) -> Result<UiFrame, LayoutError> {
         self.update_inner(viewport, input, None)
@@ -795,6 +806,9 @@ impl LayoutPreview {
         }
         let previous = self.geometry.take();
         let frame = match event {
+            Some(PreviewInput::EmbeddedResize) => {
+                self.scene.update_for_embedded_paint(viewport, input)
+            }
             Some(PreviewInput::Event(event)) => {
                 self.scene.update_with_event(viewport, input, event)
             }

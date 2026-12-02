@@ -2471,13 +2471,7 @@ fn update_viewport(state: &mut State, viewport: Vec2) -> bool {
     }
     state.preview_awaits_viewport = false;
     if let Some(preview) = &mut state.preview {
-        match preview.update(
-            viewport,
-            eui::UiInput {
-                window_focused: Some(false),
-                ..Default::default()
-            },
-        ) {
+        match preview.resize_in_host(viewport) {
             Ok(frame) => state.collect_platform(frame),
             Err(error) => {
                 state.error = Some(error.to_string());
@@ -5261,9 +5255,8 @@ mod tests {
         let root = views.state.borrow().document.as_ref().unwrap().root;
         views.set_selection(Some(root));
         let rows = inspector_fields(&views.state.borrow());
-        assert_eq!(rows.len(), 3);
-        assert_eq!(rows[0].0, "名称");
-        assert_eq!(rows[1].0, "文本");
+        let labels: Vec<_> = rows.iter().map(|(label, _)| label.as_str()).collect();
+        assert_eq!(labels, ["名称", "文本", "可见", "离屏表面"]);
         assert_eq!(
             property_edit("可见", "false"),
             Some(("visible".into(), cell_semantics::SemanticValue::Bool(false)))

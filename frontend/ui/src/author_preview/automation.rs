@@ -44,6 +44,7 @@ pub struct PreviewAutomationTarget {
 }
 
 pub(super) enum PreviewInput {
+    EmbeddedResize,
     Event(eui::UiEventKind),
     Accessibility(SemanticsActionRequest),
 }

@@ -80,16 +80,17 @@ impl ProjectController {
                 Err(error) if error.code() == ProjectSessionErrorCode::PermissionDenied => continue,
                 Err(error) => return Err(error.to_string()),
             }
-            if *kind == AssetKind::Audio && asset.current_revision.is_none() {
-                continue;
-            }
-            if asset.current_revision.is_some_and(|revision| {
-                catalog
+            if *kind == AssetKind::Audio {
+                let Some(revision) = asset.current_revision else {
+                    continue;
+                };
+                if catalog
                     .revisions
                     .get(&revision)
-                    .is_none_or(|r| r.asset_id != asset.id || r.id != revision)
-            }) {
-                return Err("场景资源版本身份无效".into());
+                    .is_none_or(|record| record.asset_id != asset.id || record.id != revision)
+                {
+                    return Err("声音版本身份无效".into());
+                }
             }
             if options.len() == 2048 {
                 return Err("场景资源列表超出预算".into());

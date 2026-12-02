@@ -3245,6 +3245,39 @@ fn status_text_updates_only_paint_and_same_text_reuses_the_mesh() {
 }
 
 #[test]
+fn center_status_can_change_and_disappear_without_a_layout_pass() {
+    let workbench = workbench();
+    let id = workbench.bottom_bar().id();
+    let size = Vec2::new(1200., 800.);
+    let mut scene = UiScene::new(workbench);
+    let initial = scene.update(size, UiInput::default());
+    for (text, changed) in [
+        ("FPS 60", true),
+        ("FPS 60", false),
+        ("FPS 30", true),
+        ("", true),
+    ] {
+        scene.with_widget_mut_preserving_structure(id, |w| {
+            assert_eq!(
+                w.as_any_mut()
+                    .downcast_mut::<crate::WorkbenchBottomBar>()
+                    .unwrap()
+                    .set_center_text(text.to_owned()),
+                changed
+            );
+        });
+        let frame = scene.update(size, UiInput::default());
+        assert_eq!(frame.timings.layout_passes, 0);
+        assert_eq!(frame.timings.base_mesh_reused, !changed);
+        if text.is_empty() {
+            assert_eq!(frame.mesh.glyphs, initial.mesh.glyphs);
+        } else {
+            assert!(frame.mesh.glyphs.len() > initial.mesh.glyphs.len());
+        }
+    }
+}
+
+#[test]
 fn bounded_inspector_ancestor_slots_preserve_active_workbench_and_sidebar_structure() {
     use eui::{Button, UiRuntime, VBox, Widget};
     let mut rows = VBox::new();

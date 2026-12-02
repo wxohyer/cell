@@ -5,8 +5,12 @@ impl CellEditor {
     pub(super) fn open_global_settings(&mut self) {
         match GlobalPreferences::load() {
             Ok(preferences) => {
-                self.set_accessibility_checkbox(preferences.native_accessibility);
-                self.set_global_settings_message("更改会自动保存，重启编辑器后生效。");
+                self.set_global_checkbox(
+                    self.ids.global_settings_accessibility,
+                    preferences.native_accessibility,
+                );
+                self.set_global_checkbox(self.ids.global_settings_fps, preferences.show_status_fps);
+                self.set_global_settings_message("更改会自动保存。");
                 self.set_global_settings_visible(true);
             }
             Err(error) => {
@@ -21,42 +25,48 @@ impl CellEditor {
             self.set_global_settings_visible(false);
             return true;
         }
-        if action.source != self.ids.global_settings_accessibility
-            || action.kind != UiActionKind::ValueChanged
+        let fps = action.source == self.ids.global_settings_fps;
+        if action.kind != UiActionKind::ValueChanged
+            || (!fps && action.source != self.ids.global_settings_accessibility)
         {
             return false;
         }
-        let UiActionValue::Bool(native_accessibility) = action.value else {
+        let UiActionValue::Bool(checked) = action.value else {
             return false;
         };
-        match (GlobalPreferences {
-            native_accessibility,
-        })
-        .save()
-        {
+        let result = GlobalPreferences::load().and_then(|mut preferences| {
+            if fps {
+                preferences.show_status_fps = checked;
+            } else {
+                preferences.native_accessibility = checked;
+            }
+            preferences.save()
+        });
+        match result {
+            Ok(()) if fps => {
+                self.set_status_fps_visible(checked);
+                self.set_global_settings_message("已保存，帧率显示设置已生效。");
+            }
             Ok(()) => self.set_global_settings_message("已保存，重启编辑器后生效。"),
             Err(error) => {
-                self.set_accessibility_checkbox(!native_accessibility);
+                self.set_global_checkbox(action.source, !checked);
                 self.set_global_settings_message(&format!("保存失败：{error}"));
             }
         }
         true
     }
 
-    fn set_accessibility_checkbox(&mut self, checked: bool) {
+    fn set_global_checkbox(&mut self, id: WidgetId, checked: bool) {
         self.declarative
             .runtime_mut()
             .scene_mut()
-            .with_widget_mut_preserving_structure(
-                self.ids.global_settings_accessibility,
-                |widget| {
-                    widget
-                        .as_any_mut()
-                        .downcast_mut::<eui::Checkbox>()
-                        .unwrap()
-                        .set_checked(checked)
-                },
-            );
+            .with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Checkbox>()
+                    .unwrap()
+                    .set_checked(checked)
+            });
     }
 
     fn set_global_settings_message(&mut self, message: &str) {

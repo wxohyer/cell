@@ -9,12 +9,14 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub(crate) struct GlobalPreferences {
     pub native_accessibility: bool,
+    pub show_status_fps: bool,
 }
 
 impl Default for GlobalPreferences {
     fn default() -> Self {
         Self {
             native_accessibility: true,
+            show_status_fps: false,
         }
     }
 }
@@ -61,25 +63,39 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fresh_preferences_enable_accessibility_and_saved_changes_round_trip() {
+    fn fresh_and_legacy_preferences_hide_fps() {
         let store = cell_storage::MemoryStorage::default();
-        assert!(
-            GlobalPreferences::read(&store)
-                .unwrap()
-                .native_accessibility
-        );
-        for native_accessibility in [false, true] {
-            GlobalPreferences {
-                native_accessibility,
-            }
-            .write(&store)
+        let fresh = GlobalPreferences::read(&store).unwrap();
+        assert!(fresh.native_accessibility);
+        assert!(!fresh.show_status_fps);
+
+        store
+            .write_atomic(
+                &GlobalPreferences::path(),
+                br#"{"native_accessibility":false}"#,
+                &OperationContext::default(),
+            )
             .unwrap();
-            assert_eq!(
-                GlobalPreferences::read(&store)
-                    .unwrap()
-                    .native_accessibility,
-                native_accessibility
-            );
+        let legacy = GlobalPreferences::read(&store).unwrap();
+        assert!(!legacy.native_accessibility);
+        assert!(!legacy.show_status_fps);
+    }
+
+    #[test]
+    fn fps_and_accessibility_round_trip_independently() {
+        let store = cell_storage::MemoryStorage::default();
+        for native_accessibility in [false, true] {
+            for show_status_fps in [false, true] {
+                GlobalPreferences {
+                    native_accessibility,
+                    show_status_fps,
+                }
+                .write(&store)
+                .unwrap();
+                let saved = GlobalPreferences::read(&store).unwrap();
+                assert_eq!(saved.native_accessibility, native_accessibility);
+                assert_eq!(saved.show_status_fps, show_status_fps);
+            }
         }
     }
 }

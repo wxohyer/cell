@@ -3,6 +3,7 @@ use cell_project::{
     ProjectAuthorDocumentRequest, ProjectDocumentSource, ProjectDomainAdapter,
     ProjectDomainAssetReference, ProjectEntrypointQuery, ProjectResourceBlobRequest,
     ProjectRevision, ProjectSessionErrorCode, ProjectSessionPort, ProjectSessionPortError,
+    ProjectSessionQueryPort,
 };
 use cell_storage::OperationContext;
 use db::{AssetId, AssetKind, AssetRevisionId, BlobId, ProjectId};
@@ -128,7 +129,7 @@ fn saved_metadata(
 }
 
 async fn saved_document_metadata(
-    session: &dyn ProjectSessionPort,
+    session: &dyn ProjectSessionQueryPort,
     asset: AssetId,
     expected: ProjectRevision,
     context: &OperationContext,
@@ -164,7 +165,7 @@ fn required_saved_revision(
         .ok_or_else(|| error(ProjectSessionErrorCode::InvalidRequest, "发布资源尚未保存"))
 }
 async fn check_current_revision(
-    session: &dyn ProjectSessionPort,
+    session: &dyn ProjectSessionQueryPort,
     project: ProjectId,
     expected: ProjectRevision,
     context: &OperationContext,

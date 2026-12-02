@@ -894,6 +894,16 @@ pub fn compile_definition_with_types(
     }
     for graph in &definition.graphs {
         let mut runtime = Graph::new();
+        let nodes: BTreeMap<_, _> = graph.data.nodes.iter().map(|n| (n.id, n)).collect();
+        let connections = graph.data.connections.iter().filter_map(|edge| {
+            let from = nodes[&edge.from_node];
+            let to = nodes[&edge.to_node];
+            (from.enabled && to.enabled).then_some((edge, from, to))
+        });
+        let connected_inputs: BTreeSet<_> = connections
+            .clone()
+            .map(|(edge, _, _)| (edge.to_node, edge.to_pin))
+            .collect();
         for node in graph.data.nodes.iter().filter(|n| n.enabled) {
             if matches!(node.property,NodeProperty::Binding(Some(id)) if !program.required_bindings.contains_key(&id))
             {
@@ -1142,13 +1152,7 @@ pub fn compile_definition_with_types(
             };
             for (key, value) in defaults.drain(..) {
                 let pin_index = (0..node.pin_count()).find(|i| runtime_port(node, *i) == key);
-                if pin_index.is_some_and(|i| {
-                    graph
-                        .data
-                        .connections
-                        .iter()
-                        .any(|e| e.to_node == node.id && e.to_pin == node.pins[i])
-                }) {
+                if pin_index.is_some_and(|i| connected_inputs.contains(&(node.id, node.pins[i]))) {
                     continue;
                 }
                 let default_id = format!("{id}_{key}_default");
@@ -1172,22 +1176,7 @@ pub fn compile_definition_with_types(
             }
         }
         let mut flow_sources = BTreeSet::new();
-        for edge in &graph.data.connections {
-            let from = graph
-                .data
-                .nodes
-                .iter()
-                .find(|n| n.id == edge.from_node)
-                .unwrap();
-            let to = graph
-                .data
-                .nodes
-                .iter()
-                .find(|n| n.id == edge.to_node)
-                .unwrap();
-            if !from.enabled || !to.enabled {
-                continue;
-            }
+        for (edge, from, to) in connections {
             let fi = from.pin_index(edge.from_pin).unwrap();
             let ti = to.pin_index(edge.to_pin).unwrap();
             if to.template == NodeTemplate::LibraryCall
@@ -1557,6 +1546,13 @@ pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Pro
             )
             .ok_or_else(|| error("function graph missing"))?;
         for node in graph.nodes.iter().filter(|n| n.enabled) {
+            let child = match &node.property {
+                NodeProperty::Export(Some(id)) if node.template == NodeTemplate::CallFunction => {
+                    Some(*id)
+                }
+                NodeProperty::Collection(p) if node.template == NodeTemplate::ForEach => p.body,
+                _ => None,
+            };
             if export.purity == FunctionPurity::Pure {
                 if matches!(&node.property, NodeProperty::LibraryCall(call)
                     if call.error_mode == blueprint_definition::LibraryErrorMode::CaptureBusiness)
@@ -1568,15 +1564,6 @@ pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Pro
                             .into(),
                     });
                 }
-                let child = match &node.property {
-                    NodeProperty::Export(Some(id))
-                        if node.template == NodeTemplate::CallFunction =>
-                    {
-                        Some(*id)
-                    }
-                    NodeProperty::Collection(p) if node.template == NodeTemplate::ForEach => p.body,
-                    _ => None,
-                };
                 if child.is_some_and(|id| {
                     def.interfaces.iter().find(|i| i.id == id).is_none_or(|i| {
                         i.kind != InterfaceKind::Function || i.purity != FunctionPurity::Pure
@@ -1626,9 +1613,7 @@ pub fn validate_sync_entries(definition: &BlueprintDefinition) -> Result<(), Pro
                     message: "synchronous function cannot suspend or start a task".into(),
                 });
             }
-            if let NodeProperty::Export(Some(child)) = node.property
-                && node.template == NodeTemplate::CallFunction
-            {
+            if let Some(child) = child {
                 visit(def, child, active, done)?;
             }
         }

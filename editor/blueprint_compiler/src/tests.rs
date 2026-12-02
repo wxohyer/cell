@@ -115,6 +115,143 @@ fn pure_compiler_emits_executable_startup_without_author_mutation() {
 }
 
 #[test]
+fn full_and_trial_execution_use_defaults_when_a_connected_source_is_disabled() {
+    use blueprint::{ExecutionContext, Executor, FlowExecution};
+
+    let (mut definition, owner, source) = fixture();
+    let graph = definition.main_event_graph.unwrap();
+    let mut ids = SequenceIdGenerator::new(98_400_000);
+    let mut literal = NodeData::new(ids.generate(), NodeTemplate::String);
+    literal.property = NodeProperty::Text("wired input".into());
+    let data = &mut definition.graphs[0].data;
+    let print = &data.nodes[1];
+    data.connections.push(ConnectionData {
+        from_node: literal.id,
+        from_pin: literal.pins[0],
+        to_node: print.id,
+        to_pin: print.pins[1],
+    });
+    data.nodes.push(literal);
+
+    for (enabled, expected) in [(true, "wired input"), (false, "pure compiler output")] {
+        definition.graphs[0].data.nodes.last_mut().unwrap().enabled = enabled;
+        let trial = trial_definition(&definition, graph, None).unwrap();
+        for (mode, input) in [("full", &definition), ("trial", &trial)] {
+            let program = compile(input, owner, source).unwrap();
+            let entry = &program.entries[&program.startup[0]];
+            let mut context = ExecutionContext::default();
+            Executor::new(&program.graphs[&entry.graph])
+                .advance_flow(
+                    &mut FlowExecution::new(&entry.node),
+                    &mut context,
+                    std::time::Duration::ZERO,
+                )
+                .unwrap();
+            assert_eq!(
+                context.console_messages,
+                [expected],
+                "{mode}, enabled={enabled}"
+            );
+        }
+    }
+}
+
+#[test]
+fn foreach_body_participates_in_synchronous_function_cycle_validation() {
+    let (mut definition, owner, source) = fixture();
+    let mut ids = SequenceIdGenerator::new(98_500_000);
+    let graph = ids.generate();
+    let export = ids.generate();
+    let ty = ids.generate();
+    definition.types.push(TypeDeclaration {
+        id: ty,
+        name: "Numbers".into(),
+        body: TypeDeclarationKind::Array {
+            element: PinType::Number,
+            max_items: 1,
+            element_numeric: None,
+        },
+    });
+    definition.interfaces.push(InterfaceDeclaration {
+        id: export,
+        name: "Iterate".into(),
+        kind: InterfaceKind::Function,
+        purity: FunctionPurity::Impure,
+        visibility: InterfaceVisibility::Private,
+        inputs: vec![
+            PortDeclaration {
+                id: ids.generate(),
+                name: "item".into(),
+                data_type: PinType::Number,
+            },
+            PortDeclaration {
+                id: ids.generate(),
+                name: "index".into(),
+                data_type: PinType::Integer,
+            },
+        ],
+        outputs: vec![],
+        graph: Some(graph),
+        variable: None,
+        event: None,
+    });
+    let mut entry = NodeData::new(ids.generate(), NodeTemplate::FunctionEntry);
+    entry.property = NodeProperty::Export(Some(export));
+    let mut array = NodeData::new(ids.generate(), NodeTemplate::ArrayMake);
+    array.property = NodeProperty::Collection(CollectionProperty {
+        ty: Some(PinType::NamedType(ty)),
+        count: 1,
+        ..Default::default()
+    });
+    let mut each = NodeData::new(ids.generate(), NodeTemplate::ForEach);
+    each.property = NodeProperty::Collection(CollectionProperty {
+        ty: Some(PinType::NamedType(ty)),
+        body: Some(export),
+        ..Default::default()
+    });
+    let mut return_node = NodeData::new(ids.generate(), NodeTemplate::Return);
+    return_node.property = NodeProperty::Export(Some(export));
+    for node in [&mut entry, &mut array, &mut each, &mut return_node] {
+        node.dynamic_pins = node_signature(&definition, graph, node, &[]).unwrap();
+        node.pins = node.dynamic_pins.iter().map(|_| ids.generate()).collect();
+    }
+    let value = NodeData::new(ids.generate(), NodeTemplate::Float);
+    let pin = |node: &NodeData, name: &str| {
+        let index = (0..node.pin_count())
+            .find(|&i| node.pin(i).unwrap().id.as_ref() == name)
+            .unwrap();
+        node.pins[index]
+    };
+    let edge = |from: &NodeData, output, to: &NodeData, input| ConnectionData {
+        from_node: from.id,
+        from_pin: pin(from, output),
+        to_node: to.id,
+        to_pin: pin(to, input),
+    };
+    let connections = vec![
+        edge(&entry, "then", &each, "exec"),
+        edge(&each, "completed", &return_node, "exec"),
+        edge(&value, "value", &array, "item0"),
+        edge(&array, "out", &each, "array"),
+    ];
+    definition.graphs.push(GraphDefinition {
+        id: graph,
+        name: "Iterate".into(),
+        locals: vec![],
+        data: GraphData {
+            nodes: vec![entry, return_node, array, value, each],
+            connections,
+            presentation: Default::default(),
+        },
+    });
+
+    let error = compile(&definition, owner, source).unwrap_err();
+    assert_eq!(error.message, "recursive synchronous function cycle");
+    definition.graphs[1].data.nodes.last_mut().unwrap().enabled = false;
+    compile(&definition, owner, source).unwrap();
+}
+
+#[test]
 fn presentation_does_not_change_executable_logic_or_exact_source() {
     let (mut definition, owner, source) = fixture();
     let baseline = compile(&definition, owner, source).unwrap();

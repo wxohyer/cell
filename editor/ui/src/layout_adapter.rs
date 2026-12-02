@@ -371,6 +371,27 @@ impl UiProjectAdapter {
         })?;
         Ok(document)
     }
+    /// Spatial Scene references name nodes of this exact UI document.
+    pub fn validate_surface_targets(
+        &self,
+        document: &LayoutDocument,
+        targets: impl IntoIterator<Item = NodeId>,
+    ) -> Result<(), ProjectCommandError> {
+        with_document_registry(document, |registry, _| {
+            for target in targets {
+                let node = document
+                    .node(target)
+                    .ok_or_else(|| invalid(format!("UI 表面引用的节点 {target} 不存在")))?;
+                if !registry
+                    .descriptor_ref(cell_ui_eui::lowering::render_tag(node))
+                    .is_some_and(|descriptor| descriptor.supports_render_surface())
+                {
+                    return Err(invalid(format!("UI 节点 {target} 不支持表面输出")));
+                }
+            }
+            Ok(())
+        })
+    }
     pub fn encode_layout(&self, document: &LayoutDocument) -> Result<Vec<u8>, ProjectCommandError> {
         let budget = LayoutBudget::default();
         with_document_registry(document, |registry, local| {
@@ -1500,7 +1521,7 @@ pub(super) fn duplicate_with_sources(
     let mapping: BTreeMap<NodeId, NodeId> = document
         .nodes
         .keys()
-        .map(|id| (*id, ids.derive(format!("ui/copy/{id}"))))
+        .map(|id| (*id, cell_ui::copied_node_id(destination.into_raw(), *id)))
         .collect();
     if let Some(attachment) = document.attachment.take() {
         use blueprint_definition::BehaviorSource;

@@ -404,6 +404,45 @@ impl RuntimeSceneHost {
     pub fn active_scene(&self) -> Option<OwnerHandle> {
         self.active
     }
+    pub(crate) fn scenes_with_ui_surfaces(&self) -> impl Iterator<Item = OwnerHandle> + '_ {
+        self.records.iter().filter_map(|(owner, record)| {
+            (record.mounted
+                && record.children_prepared
+                && record
+                    .state
+                    .as_ref()
+                    .is_some_and(|s| !s.projection().ui_surfaces.is_empty()))
+            .then_some(*owner)
+        })
+    }
+    pub(crate) fn local_ui_surfaces(
+        &self,
+        owner: OwnerHandle,
+    ) -> Result<&[cell_3d::projection::ProjectedUiSurface]> {
+        Ok(&self.state(owner)?.projection().ui_surfaces)
+    }
+    pub(crate) fn surface_in_scene(
+        &self,
+        display_owner: OwnerHandle,
+        source_owner: OwnerHandle,
+        id: cell_3d::projection::ProjectedComponentId,
+    ) -> Option<cell_3d::projection::ProjectedComponentId> {
+        use cell_3d::projection::ProjectedComponentId;
+        if display_owner == source_owner {
+            return Some(id);
+        }
+        if self.owners.get(&source_owner)?.parent != Some(display_owner) {
+            return None;
+        }
+        let instance = self.records.get(&source_owner)?.prefix?;
+        match id {
+            ProjectedComponentId::Author(component) => Some(ProjectedComponentId::Prefab {
+                instance,
+                component,
+            }),
+            _ => None,
+        }
+    }
     pub fn owner_asset(&self, owner: OwnerHandle) -> Result<FrozenAssetKey> {
         self.records
             .get(&owner)
@@ -2333,6 +2372,18 @@ fn append_prefab_projection_candidate(
             section.owner = entity(section.owner)?;
         }
         output.draws.push(draw);
+    }
+    if output.ui_surfaces.len() + source.ui_surfaces.len() > cell_3d::ui_surface::MAX_UI_SURFACES {
+        return Err(RuntimeSceneHostError::Budget);
+    }
+    for panel in &source.ui_surfaces {
+        let mut panel = panel.clone();
+        panel.component = component(panel.component)?;
+        panel.entity = entity(panel.entity)?;
+        if let Some(plane) = &mut panel.section_plane {
+            plane.owner = entity(plane.owner)?;
+        }
+        output.ui_surfaces.push(panel);
     }
     for line in &source.lines {
         let mut line = line.clone();

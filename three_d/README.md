@@ -70,6 +70,11 @@ Model 静态层级在实际遍历时惰性准备，只有整次投影成功且�
 来源 decoder 与容量预检，工具与发布运行资源读取共享该实现，不引入文件或 Project IO。
 这些模块不拥有作品写入或运行时钟。
 
+`ui_surface` 保存 UI 资源及可选容器的稳定身份、实例模式、逻辑尺寸、世界宽度和分辨率档位。
+Scene／Prefab 投影保留活跃组件及其完整实例身份、世界变换和继承剖切。平面和圆弧共用
+同一份三角位置及左上起点 UV。设备无关射线与 UV 反投影使用这些三角形。
+见[空间 UI 表面](docs/ui-surfaces.md)。
+
 `render_recipe` 提供当前渲染请求的纯参数DTO、临时工作室灯光与展示构件、8灯组／8展示预设和有界几何生成。
 它还提供独立 `RenderRecipeAsset` 作者 envelope 与稳定 Model/环境 AssetRef，settings 复用五组已有参数，
 不保存 prepared material index；它不拥有项目写入、资源 locator 或会话。见[展示与作者配方](docs/render-recipes.md)。

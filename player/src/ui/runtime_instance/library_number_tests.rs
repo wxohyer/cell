@@ -178,6 +178,60 @@ fn render_refresh_keeps_private_empty_preedit_receipt_until_text_commit() {
     assert!(driver.get_text(node).unwrap().contains("中文"));
 }
 
+#[test]
+fn renderer_replacement_withdraws_all_view_surfaces_without_retiring_focus() {
+    let (main, main_root) = instance("TextInput");
+    let (partition, partition_root) = instance("TextInput");
+    let mut prepared = main.prepared.clone();
+    prepared.parts.push(partition.prepared);
+    let mut driver = RuntimeUiInstance::build(
+        &prepared,
+        &WidgetFactoryRegistry::new(),
+        eui::FontAtlas::default_shared(),
+        eui::UiTextureAtlas::default_shared(),
+        Theme::dark(),
+    )
+    .unwrap();
+    let views = [main_root, partition_root];
+    let size = Vec2::new(200., 40.);
+    for view in views {
+        driver.arrange_view(view, size).unwrap();
+        driver
+            .with_view(view, |driver| {
+                let scene = &mut driver.built.scene;
+                assert!(scene.set_surface_policy(scene.root().id(), eui::UiSurfacePolicy::Cached));
+                Ok(())
+            })
+            .unwrap();
+    }
+    driver.set_input_gate(RuntimeInputGate::Running).unwrap();
+    driver.set_host_focus(true).unwrap();
+    driver.focus(main_root).unwrap();
+    let plans = views.map(|view| {
+        driver.refresh_view(view, None).unwrap();
+        let plan = &driver.view_scene(view).unwrap().surface_plans()[0];
+        (plan.image, plan.generation)
+    });
+    for (view, (image, generation)) in views.into_iter().zip(plans) {
+        assert!(driver.set_surface_ready(image, generation, true));
+        driver.refresh_view(view, None).unwrap();
+        assert!(driver.view_scene(view).unwrap().surface_plans()[0].sampled);
+    }
+    let focused = driver.view_lease(main_root).unwrap();
+    assert_eq!(focused.focused, driver.widget_for(main_root));
+
+    driver.invalidate_surface_residency();
+
+    for (view, (image, generation)) in views.into_iter().zip(plans) {
+        driver.refresh_view(view, None).unwrap();
+        let plan = &driver.view_scene(view).unwrap().surface_plans()[0];
+        assert!(!plan.sampled);
+        assert_eq!((plan.image, plan.generation), (image, generation));
+        assert!(driver.set_surface_ready(image, generation, true));
+    }
+    assert_eq!(driver.view_lease(main_root).unwrap(), focused);
+}
+
 #[cfg(feature = "math-formula")]
 #[test]
 fn formula_runtime_write_validates_before_mutating_model_widget_or_retained_accounting() {

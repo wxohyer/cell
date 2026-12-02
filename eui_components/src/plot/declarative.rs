@@ -15,6 +15,7 @@ pub(crate) fn register(registry: &mut WidgetFactoryRegistry) -> Result<(), Decla
         "zoom-axes",
         "equal-units",
         "tick-placement",
+        WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE,
     ]
     .into_iter()
     .map(str::to_owned)

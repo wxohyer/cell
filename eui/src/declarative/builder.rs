@@ -968,6 +968,7 @@ impl Builder<'_> {
     > {
         // 先解析 CSS，再按标签选择内置构造器或应用注册的自定义工厂。
         let mut style = self.styles.resolve_with_theme(element, self.theme)?;
+        reject_surface_style(element, &style)?;
         validate_child_count_value(element, registration.descriptor.child_policy, child_count)?;
         if !matches!(
             element.tag.as_str(),
@@ -1071,24 +1072,10 @@ impl Builder<'_> {
         {
             return Err(DeclarativeError::DuplicateId(id.to_string()));
         }
-        if let Some(policy) = element.attribute("render-surface") {
-            if descriptor.child_policy == WidgetChildPolicy::None {
-                return Err(build_error(element, "render-surface requires a container"));
-            }
-            match policy {
-                "cached" => self
-                    .surface_policies
-                    .push((widget, UiSurfacePolicy::Cached)),
-                "direct" => {}
-                _ => {
-                    return Err(build_error(
-                        element,
-                        "render-surface must be direct or cached",
-                    ));
-                }
-            }
+        let (binding, command, surface) = parse_metadata(element, descriptor, binding_adapter)?;
+        if surface == UiSurfacePolicy::Cached {
+            self.surface_policies.push((widget, surface));
         }
-        let (binding, command) = parse_metadata(element, descriptor, binding_adapter)?;
         if let Some((path, property, adapter)) = binding {
             self.bindings.push(UiBinding {
                 widget,
@@ -1105,11 +1092,12 @@ impl Builder<'_> {
 }
 
 type ParsedBinding<'a> = (&'a str, BindingProperty, WidgetBindingAdapter);
+type ParsedMetadata<'a> = (Option<ParsedBinding<'a>>, Option<&'a str>, UiSurfacePolicy);
 fn parse_metadata<'a>(
     element: &'a UiElement,
     descriptor: &WidgetDescriptor,
     binding_adapter: Option<WidgetBindingAdapter>,
-) -> Result<(Option<ParsedBinding<'a>>, Option<&'a str>), DeclarativeError> {
+) -> Result<ParsedMetadata<'a>, DeclarativeError> {
     let binding = if let Some(path) = element.attribute("bind") {
         let property = match element.attribute("bind-property") {
             Some("text") => BindingProperty::Text,
@@ -1158,7 +1146,20 @@ fn parse_metadata<'a>(
     let command = element
         .attribute("on-click")
         .or_else(|| element.attribute("on-activate"));
-    Ok((binding, command))
+    Ok((binding, command, descriptor.render_surface_policy(element)?))
+}
+
+fn reject_surface_style(
+    element: &UiElement,
+    style: &ResolvedStyle,
+) -> Result<(), DeclarativeError> {
+    if style
+        .sources()
+        .contains_key(WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE)
+    {
+        return Err(build_error(element, "render-surface is a widget attribute"));
+    }
+    Ok(())
 }
 /// 在调用工厂前校验描述合同中的子节点数量；KeyedMultiple 的数据行由父工厂继续校验。
 fn validate_child_count(

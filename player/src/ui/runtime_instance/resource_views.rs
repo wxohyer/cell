@@ -96,7 +96,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
             // Mounted proxies receive projections through shared cells. Notify the
             // retained scene before its idle-cache fast path can reuse old geometry.
             if driver.view_needs_frame(root) {
-                let _ = driver.built.scene.root_mut();
+                driver.built.scene.notify_widget_state_change();
             }
             let result = driver.update_with_lease(
                 driver.viewport,

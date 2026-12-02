@@ -20,10 +20,12 @@ impl Backend {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let id: ProjectCommandId = SystemIdGenerator.generate();
-            let directory = std::path::Path::new(
-                "/Volumes/App/codex/cell-r4d-domain-full-20261029/qa/projects",
-            )
-            .join(id.to_string());
+            let directory = std::env::var_os("CELL_UI_QA_PROJECTS")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| {
+                    "/Volumes/App/codex/cell-r4d-domain-full-20261029/qa/projects".into()
+                })
+                .join(id.to_string());
             std::fs::create_dir_all(&directory).unwrap();
             Self { directory }
         }
@@ -503,6 +505,125 @@ async fn rejection_case() {
         assert_eq!(file_hashes(&b.directory.join("ui.cell")), files);
     }
 }
+
+async fn render_surface_case() {
+    use ui_editor::author_commands::{UiAuthorCommandPlan, UiPropertyEdit};
+    const FIELD: &str = "attribute.render-surface";
+    const KEY: &str = "render-surface";
+    let backend = Backend::new();
+    let provider = backend.provider().await;
+    let session = backend.create(&provider).await;
+    let project = session.manifest().project_id;
+    let asset = create_ui(&session).await;
+    let root = UiProjectAdapter::initial_root(asset);
+    let plot = create_node(&session, asset, root, "Plot").await;
+    let label = create_node(&session, asset, root, "Label").await;
+    let before = document(&session, asset).await;
+    let batch = |targets: [NodeId; 2]| {
+        UiAuthorCommandPlan::properties_set(
+            Some(asset),
+            targets
+                .into_iter()
+                .map(|node| UiPropertyEdit {
+                    node,
+                    property: FIELD.into(),
+                    value: SemanticValue::Text("cached".into()),
+                })
+                .collect(),
+        )
+        .unwrap()
+    };
+    let invalid = batch([root, label]);
+    let rejection = action(
+        &session,
+        asset,
+        invalid.target,
+        invalid.operation,
+        invalid.arguments,
+    )
+    .await;
+    let cursor = session.edit_cursor().unwrap();
+    let history = session.history_state().unwrap();
+    let result = session
+        .accept_session_edit(
+            SystemIdGenerator.generate(),
+            rejection,
+            "Invalid surface batch".into(),
+            session.current_project_revision().unwrap(),
+            cursor,
+        )
+        .await;
+    assert!(
+        !result
+            .as_ref()
+            .is_ok_and(|result| result.status == ProjectSessionEditStatus::AcceptedInSession)
+    );
+    assert_eq!(cursor, session.edit_cursor().unwrap());
+    assert_eq!(history, session.history_state().unwrap());
+    assert_eq!(before, document(&session, asset).await);
+
+    let plan = batch([root, plot]);
+    let command = action(&session, asset, plan.target, plan.operation, plan.arguments).await;
+    let accepted = edit(&session, command).await;
+    assert_eq!(accepted.history.undo_len, history.undo_len + 1);
+    let cached = document(&session, asset).await;
+    assert_eq!(cached.nodes[&root].attributes[KEY], "cached");
+    assert_eq!(cached.nodes[&plot].attributes[KEY], "cached");
+    assert_eq!(cached.nodes[&label], before.nodes[&label]);
+    save(&session, ProjectSessionSaveHistory::Preserve).await;
+    let cached_revision = session.current_catalog().unwrap().assets[&asset]
+        .current_revision
+        .unwrap();
+    drop(session);
+    drop(provider);
+
+    let provider = backend.provider().await;
+    let session = provider
+        .open_project(backend.locator(project), ProjectAccessMode::Writable)
+        .await
+        .unwrap();
+    assert_eq!(document(&session, asset).await, cached);
+    let clear = action(
+        &session,
+        asset,
+        plot,
+        "ui.property_set",
+        prop(FIELD, SemanticValue::Null),
+    )
+    .await;
+    edit(&session, clear).await;
+    let cleared = document(&session, asset).await;
+    assert!(!cleared.nodes[&plot].attributes.contains_key(KEY));
+    assert_eq!(cleared.nodes[&root].attributes[KEY], "cached");
+    save(&session, ProjectSessionSaveHistory::Preserve).await;
+    let previous = saved(&session, asset, cached_revision).await;
+    assert_eq!(
+        UiProjectAdapter::new().decode_layout(&previous).unwrap(),
+        cached
+    );
+    drop(session);
+    drop(provider);
+
+    let provider = backend.provider().await;
+    let session = provider
+        .open_project(backend.locator(project), ProjectAccessMode::Writable)
+        .await
+        .unwrap();
+    assert_eq!(document(&session, asset).await, cleared);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn render_surface_author_command_survives_exact_save_and_reopen() {
+    pollster::block_on(render_surface_case());
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test(async)]
+async fn render_surface_author_command_survives_exact_save_and_reopen() {
+    render_surface_case().await;
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn domain_full_ui_tree_history_saved_and_reopen() {

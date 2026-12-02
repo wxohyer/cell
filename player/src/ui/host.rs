@@ -209,6 +209,8 @@ impl RuntimeUiPlan {
 type Pending = RuntimeUiPlan;
 /// A single frozen closure and registered region table. All objects use runtime owner generations.
 pub struct RuntimeUiHost {
+    world_regions: BTreeMap<OwnerHandle, String>,
+    world_input: super::world_input::WorldInput,
     plot_cursor: usize,
     input: Arc<PreparedRunInput>,
     preparation_error: Option<String>,
@@ -296,6 +298,8 @@ impl RuntimeUiHost {
             preparation_error: None,
             accessibility_namespace: eui::WidgetId::new_v4(),
             canonical_accessibility_actions: VecDeque::new(),
+            world_regions: BTreeMap::new(),
+            world_input: Default::default(),
             canonical_region_capture: BTreeMap::new(),
             canonical_focused_region: None,
             canonical_window_focused: initial_window_focused,
@@ -443,9 +447,108 @@ impl RuntimeUiHost {
     pub fn frozen_input(&self) -> &Arc<PreparedRunInput> {
         &self.input
     }
+    pub(crate) fn surface_view_offset(&self, owner: OwnerHandle, view: UiNodeId) -> Option<Vec2> {
+        Some(
+            self.target_rect(resource_input::Target { owner, view }, 0)
+                .ok()?
+                .min,
+        )
+    }
+    fn valid_world_hit(
+        &self,
+        hit: super::world_input::WorldPointerHit,
+    ) -> Option<super::world_input::WorldPointerHit> {
+        if self.world_input.is_captured() {
+            return Some(hit);
+        }
+        let driver = self.driver(hit.owner).ok()?;
+        let (view, boundary) = driver.surface_view(hit.node)?;
+        let scene = driver.view_scene(view)?;
+        if scene.surface_output(boundary)?.hit_revision != hit.hit_revision {
+            return None;
+        }
+        let point = hit.point - self.surface_view_offset(hit.owner, view)?;
+        scene.hit_within(boundary, point).then_some(hit)
+    }
+    pub fn world_pointer_at(&mut self, p: Vec2) -> Option<super::world_input::WorldPointerHit> {
+        let hit = self.world_input.hit(p)?;
+        self.valid_world_hit(hit)
+    }
+    fn world_ray_at(
+        &mut self,
+        ray: Option<cell_3d::picking::PickRay>,
+    ) -> Option<super::world_input::WorldPointerHit> {
+        let hit = self.world_input.sample_ray(ray)?;
+        self.valid_world_hit(hit)
+    }
+    pub fn world_input(&mut self) -> &mut super::world_input::WorldInput {
+        &mut self.world_input
+    }
+    pub fn world_ui_caret(&self, owner: OwnerHandle, point: Vec2) -> Option<Vec2> {
+        self.world_input.caret(owner, point)
+    }
+    pub fn world_ui_size(&self, owner: OwnerHandle) -> Option<Vec2> {
+        self.regions
+            .get(self.world_regions.get(&owner)?)
+            .map(|r| r.size)
+    }
+    pub fn world_ui_owners(&self) -> impl Iterator<Item = OwnerHandle> + '_ {
+        self.world_regions.keys().copied()
+    }
+    pub(crate) fn begin_world_mount(&mut self, owner: OwnerHandle, extent: [u32; 2]) -> Result<()> {
+        if self.world_regions.len() >= self.limits.instances || self.mount_target.is_some() {
+            return Err(RuntimeUiHostError::Budget);
+        }
+        let name = format!("$surface/{owner:?}");
+        self.regions.insert(
+            name.clone(),
+            Region {
+                size: Vec2::new(extent[0] as f32, extent[1] as f32),
+                generation: 0,
+                occupant: None,
+                reserved: Some(owner),
+            },
+        );
+        self.mount_target = Some((owner, name.clone()));
+        self.world_regions.insert(owner, name);
+        Ok(())
+    }
+    /// Collect detached and embedded widget scenes for the window GPU scheduler.
+    pub fn export_gpu_plans(&self, plans: &mut Vec<eui::UiSurfacePlan>) {
+        for record in self
+            .ui
+            .values()
+            .filter(|r| !r.close_pending && (r.region.is_some() || r.internal_mount.is_some()))
+        {
+            for view in record.driver.view_roots() {
+                if let Some(scene) = record.driver.view_scene(view) {
+                    plans.extend_from_slice(scene.surface_plans());
+                }
+            }
+        }
+    }
+    pub fn accept_gpu_surface(
+        &mut self,
+        image: eui::ExternalImageId,
+        generation: u64,
+        ready: bool,
+    ) -> bool {
+        self.ui
+            .values_mut()
+            .any(|r| r.driver.set_surface_ready(image, generation, ready))
+    }
+
+    /// The display host replaced its renderer and all detached texture allocations.
+    pub fn invalidate_gpu_surface_residency(&mut self) {
+        for record in self.ui.values_mut() {
+            record.driver.invalidate_surface_residency();
+        }
+    }
+
     pub fn renderables(&self) -> Vec<RuntimeUiRenderable> {
         self.ui
             .iter()
+            .filter(|(owner, _)| !self.world_regions.contains_key(owner))
             .filter_map(|(owner, record)| {
                 record
                     .region
@@ -1671,6 +1774,10 @@ impl HostDispatcher for RuntimeUiHost {
         .map_err(|e| e.to_string())
     }
     fn retire_owner(&mut self, owner: OwnerHandle) {
+        if let Some(region) = self.world_regions.remove(&owner) {
+            self.regions.remove(&region);
+        }
+        self.world_input.retire(owner);
         self.canonical_region_capture.remove(&owner);
         self.canonical_accessibility_actions
             .retain(|action| action.root != owner);
@@ -2084,3 +2191,7 @@ mod input_frame_tests;
 #[cfg(all(test, feature = "functions"))]
 #[path = "host/plot_tests.rs"]
 mod plot_tests;
+
+#[cfg(test)]
+#[path = "host/world_input_tests.rs"]
+mod world_input_tests;

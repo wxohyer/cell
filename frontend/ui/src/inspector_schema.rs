@@ -1,5 +1,6 @@
 //! 从唯一作者文档生成类型化、只读的 UI 属性字段投影。
 //! 控件身份、焦点和编辑租约由已挂载的前端视图管理。
+use eui::WidgetDescriptor;
 use std::collections::BTreeSet;
 #[allow(unused_imports)]
 use ui_editor::layout_document::EuiSlotExt;
@@ -9,6 +10,8 @@ use ui_editor::{
     layout_document::{LayoutDocument, StoredAnchorAxis, StoredSlot},
     slot_inspector::{SlotFieldEditorKind, slot_field_keys, slot_field_spec},
 };
+
+pub(super) const RENDER_SURFACE_FIELD: &str = "attribute.render-surface";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 /// 字段所需的展示编辑器种类，不包含命令执行或作者存储规则。
@@ -156,6 +159,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
         .collect();
         let attrs = attribute_definitions()
             .iter()
+            .filter(|definition| definition.key != WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE)
             .filter_map(|definition| self.attribute(definition, values))
             .collect::<Vec<_>>();
         if !attrs.is_empty() {
@@ -167,6 +171,7 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
             ));
             rows.extend(attrs);
         }
+        rows.extend(self.field(RENDER_SURFACE_FIELD, values));
         let Some(slot) = (self.slot)(self.selected) else {
             return rows;
         };
@@ -479,6 +484,14 @@ fn attribute_definitions() -> &'static [AttributeDefinition] {
 
 fn build_attribute_definitions() -> Vec<AttributeDefinition> {
     let mut definitions = vec![
+        AttributeDefinition {
+            key: WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE,
+            label: "离屏表面",
+            tags: &[],
+            choices: &[("direct", "关闭"), ("cached", "开启")],
+            default: "direct",
+            text: false,
+        },
         AttributeDefinition {
             key: "x-min",
             label: "X 最小值",
@@ -908,23 +921,14 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
         let mut styles = None;
         for id in self.targets() {
             let node = self.document.nodes.get(id)?;
-            if !definition.tags.contains(&node.tag.as_str()) {
+            if !definition.supports(self.registry, &node.tag) {
                 return None;
             }
-            let descriptor = self.registry.descriptor(&node.tag)?;
             let supported_styles = self
                 .registry
                 .supported_style_fields(&node.tag)
                 .unwrap_or_default();
             let styled = supported_styles.iter().any(|key| key == definition.key);
-            if !styled
-                && !descriptor
-                    .properties
-                    .iter()
-                    .any(|key| key == definition.key)
-            {
-                return None;
-            }
             if !project_value {
                 continue;
             }
@@ -1039,16 +1043,26 @@ pub(super) fn is_color_attribute(key: &str) -> bool {
         )
 }
 
+impl AttributeDefinition {
+    fn supports(&self, registry: &eui::WidgetFactoryRegistry, tag: &str) -> bool {
+        let Some(descriptor) = registry.descriptor_ref(tag) else {
+            return false;
+        };
+        if self.key == WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE {
+            return descriptor.supports_render_surface();
+        }
+        self.tags.contains(&tag)
+            && (descriptor.properties.iter().any(|value| value == self.key)
+                || registry
+                    .supported_style_field_names(tag)
+                    .is_some_and(|mut fields| fields.any(|value| value == self.key)))
+    }
+}
+
 pub fn attribute_is_supported(registry: &eui::WidgetFactoryRegistry, tag: &str, key: &str) -> bool {
     attribute_definitions()
-        .into_iter()
-        .any(|definition| definition.key == key && definition.tags.contains(&tag))
-        && registry.descriptor(tag).is_some_and(|descriptor| {
-            descriptor.properties.iter().any(|value| value == key)
-                || registry
-                    .supported_style_fields(tag)
-                    .is_some_and(|fields| fields.iter().any(|value| value == key))
-        })
+        .iter()
+        .any(|definition| definition.key == key && definition.supports(registry, tag))
 }
 
 #[cfg(test)]

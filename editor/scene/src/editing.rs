@@ -169,6 +169,14 @@ pub enum SceneEditRequest {
         entity: SceneEntityId,
         camera: SceneCamera,
     },
+    AddUiSurface {
+        entity: SceneEntityId,
+        surface: cell_3d::ui_surface::UiSurface,
+    },
+    SetUiSurface {
+        component: SceneComponentId,
+        surface: cell_3d::ui_surface::UiSurface,
+    },
     AddCameraController {
         entity: SceneEntityId,
         config: cell_3d::camera_controller::CameraControllerConfig,
@@ -598,6 +606,31 @@ async fn prepare_scene_edit_impl<G: IdGenerator>(
                     .map_err(adapter_error)?,
             );
             (reference, "scene.audio_source_create", args)
+        }
+        SceneEditRequest::AddUiSurface { entity, surface } => (
+            {
+                require_entity(&scene, entity)?;
+                entity_ref(target.scene, entity)
+            },
+            "scene.ui_surface_add",
+            crate::ui_surface_editing::arguments(&surface).map_err(adapter_error)?,
+        ),
+        SceneEditRequest::SetUiSurface { component, surface } => {
+            let stored = scene
+                .components
+                .get(&component)
+                .ok_or_else(|| error(Code::InvalidTarget, "missing UI surface component"))?;
+            if !matches!(stored.kind, SceneComponentKind::UiSurface(_)) {
+                return Err(error(
+                    Code::InvalidTarget,
+                    "target is not a UI surface component",
+                ));
+            }
+            (
+                component_ref(target.scene, stored.entity, component),
+                "scene.ui_surface_set",
+                crate::ui_surface_editing::arguments(&surface).map_err(adapter_error)?,
+            )
         }
         SceneEditRequest::AddAudioSource { entity, source } => {
             require_entity(&scene, entity)?;

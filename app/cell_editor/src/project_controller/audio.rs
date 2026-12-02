@@ -29,18 +29,48 @@ impl ProjectController {
             .map_err(|error| error.to_string())
     }
     pub fn scene_audio_options(&self) -> Result<Vec<AudioClipOption>, String> {
+        self.scene_source_options(&AssetKind::Audio)
+    }
+    pub(crate) fn scene_surface_sources(
+        &self,
+    ) -> Result<Vec<scene_editor_frontend::inspector_ui_surface::SurfaceSourceOption>, String> {
+        let snapshot = self.current_scene_snapshot().map_err(|e| e.status)?;
+        if !self
+            .scene_selected_entity()
+            .and_then(|id| snapshot.scene.entities.get(&id))
+            .is_some_and(|entity| {
+                entity.components.iter().any(|id| {
+                    matches!(
+                        snapshot.scene.components[id].kind,
+                        cell_3d::document::SceneComponentKind::UiSurface(_)
+                    )
+                })
+            })
+        {
+            return Ok(Vec::new());
+        }
+        self.scene_source_options(&cell_3d::ui_surface::ui_asset_kind())
+            .map(|sources| {
+                sources
+                    .into_iter()
+                    .map(|source| {
+                        scene_editor_frontend::inspector_ui_surface::SurfaceSourceOption {
+                            asset: source.asset,
+                            label: source.label,
+                        }
+                    })
+                    .collect()
+            })
+    }
+    fn scene_source_options(&self, kind: &AssetKind) -> Result<Vec<AudioClipOption>, String> {
         let snapshot = self.current_scene_snapshot().map_err(|e| e.status)?;
         let session = self.session.as_ref().ok_or("项目会话未就绪")?;
         let catalog = self.current_catalog()?;
         if catalog.project_id != snapshot.project {
-            return Err("声音列表项目已改变".into());
+            return Err("场景资源列表项目已改变".into());
         }
         let mut options = Vec::new();
-        for asset in catalog
-            .assets
-            .values()
-            .filter(|asset| asset.kind == AssetKind::Audio)
-        {
+        for asset in catalog.assets.values().filter(|asset| &asset.kind == kind) {
             match session.authorize_asset_views(
                 snapshot.project,
                 &[asset.id],
@@ -50,18 +80,20 @@ impl ProjectController {
                 Err(error) if error.code() == ProjectSessionErrorCode::PermissionDenied => continue,
                 Err(error) => return Err(error.to_string()),
             }
-            let Some(revision) = asset.current_revision else {
-                continue;
-            };
-            if catalog
-                .revisions
-                .get(&revision)
-                .is_none_or(|r| r.asset_id != asset.id || r.id != revision)
-            {
-                return Err("声音版本身份无效".into());
+            if *kind == AssetKind::Audio {
+                let Some(revision) = asset.current_revision else {
+                    continue;
+                };
+                if catalog
+                    .revisions
+                    .get(&revision)
+                    .is_none_or(|record| record.asset_id != asset.id || record.id != revision)
+                {
+                    return Err("声音版本身份无效".into());
+                }
             }
             if options.len() == 2048 {
-                return Err("声音资源列表超出预算".into());
+                return Err("场景资源列表超出预算".into());
             }
             let label = if asset.display_name.trim().is_empty() {
                 asset
@@ -69,7 +101,7 @@ impl ProjectController {
                     .as_str()
                     .rsplit('/')
                     .next()
-                    .unwrap_or("声音")
+                    .unwrap_or("资源")
                     .to_owned()
             } else {
                 asset.display_name.clone()

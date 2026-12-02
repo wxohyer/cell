@@ -20,6 +20,71 @@ pub struct SceneExecutionView {
     initialization_deferred: bool,
     camera_plan: Option<crate::scene::camera::RunCameraPlan>,
 }
+/// Each eye owns its render target and camera. Both consume the exact same
+/// immutable surface outputs produced earlier in this frame.
+#[derive(Default)]
+pub struct StereoSceneExecutionView {
+    pub eyes: [SceneExecutionView; 2],
+}
+#[derive(Clone, Copy)]
+pub struct StereoEye {
+    pub image: ExternalImageId,
+    pub bounds: Rect,
+    pub pose: crate::scene::camera::ViewCameraPose,
+}
+impl StereoSceneExecutionView {
+    pub fn encode(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        runtime: &dyn SceneRenderSource,
+        eyes: [StereoEye; 2],
+        textures: &WorldTextures,
+    ) -> Result<(), String> {
+        if eyes[0].image == eyes[1].image {
+            return Err("stereo eyes require distinct target images".into());
+        }
+        for (view, eye) in self.eyes.iter_mut().zip(eyes) {
+            view.encode_camera(
+                frame,
+                eye.image,
+                eye.bounds,
+                runtime,
+                ViewCameraSource::Eye(eye.pose),
+                textures,
+            )?;
+        }
+        Ok(())
+    }
+}
+enum ViewCameraSource {
+    Observer(OrbitCamera),
+    Eye(crate::scene::camera::ViewCameraPose),
+}
+
+pub type WorldTextures = std::collections::BTreeMap<
+    cell_3d::projection::ProjectedComponentId,
+    (
+        blueprint::OwnerHandle,
+        eui::UiSurfaceOutput,
+        Arc<render::ui::external_image::ExternalImageTarget>,
+    ),
+>;
+pub fn resolve_world_textures(
+    frame: &mut eui_winit::UiSurfaceGpuFrame<'_>,
+    outputs: super::world_ui::WorldUiOutputs,
+) -> Result<WorldTextures, String> {
+    let mut textures = WorldTextures::new();
+    for (id, (owner, output)) in outputs {
+        if let Some(target) = frame
+            .ui_surface(output.image, output.generation)
+            .map_err(|e| e.to_string())?
+        {
+            textures.insert(id, (owner, output, target));
+        }
+    }
+    Ok(textures)
+}
+
 type CommitRejectionKey = (Vec<SourceEpoch>, u64, u64);
 type RenderedFrameKey = (
     u64,
@@ -46,6 +111,14 @@ struct RuntimeGpu {
     rendered_target: std::sync::Weak<render::ui::external_image::ExternalImageTarget>,
     commit_rejection: Option<(CommitRejectionKey, String)>,
     rendered: Option<RenderedFrameKey>,
+    awaiting_world_present: bool,
+    world_renderer: Option<render::three_d::ui_surface::UiWorldRenderer>,
+    world_keys: Vec<(
+        cell_3d::projection::ProjectedComponentId,
+        blueprint::OwnerHandle,
+        eui::UiSurfaceOutput,
+    )>,
+    world_input: Option<Arc<super::world_ui::WorldUiPresentation>>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SourceEpoch {
@@ -390,6 +463,52 @@ impl SceneExecutionView {
         runtime: &dyn SceneRenderSource,
         observer: OrbitCamera,
     ) -> Result<(), String> {
+        self.encode_with_world_ui(
+            frame,
+            image,
+            bounds,
+            runtime,
+            observer,
+            &WorldTextures::new(),
+        )
+    }
+    /// Confirm that the window (or XR swapchain) presented the encoded view.
+    /// Without this receipt the next encoder must retry an abandoned scene draw.
+    pub fn world_view_presented(&mut self) -> Option<Arc<super::world_ui::WorldUiPresentation>> {
+        let gpu = self.gpu.as_mut()?;
+        gpu.awaiting_world_present = false;
+        gpu.world_input.clone()
+    }
+    pub fn world_ui_presentation(&self) -> Option<Arc<super::world_ui::WorldUiPresentation>> {
+        self.gpu.as_ref()?.world_input.clone()
+    }
+    pub fn encode_with_world_ui(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        image: ExternalImageId,
+        bounds: Rect,
+        runtime: &dyn SceneRenderSource,
+        observer: OrbitCamera,
+        textures: &WorldTextures,
+    ) -> Result<(), String> {
+        self.encode_camera(
+            frame,
+            image,
+            bounds,
+            runtime,
+            ViewCameraSource::Observer(observer),
+            textures,
+        )
+    }
+    fn encode_camera(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        image: ExternalImageId,
+        bounds: Rect,
+        runtime: &dyn SceneRenderSource,
+        view_camera: ViewCameraSource,
+        textures: &WorldTextures,
+    ) -> Result<(), String> {
         self.initialization_deferred = false;
         let Some(snapshot) = runtime.render_snapshot() else {
             self.clear();
@@ -480,6 +599,10 @@ impl SceneExecutionView {
                 deferred_frame: true,
                 plan,
                 rendered: None,
+                awaiting_world_present: false,
+                world_renderer: None,
+                world_keys: Vec::new(),
+                world_input: None,
                 rendered_target: Default::default(),
                 commit_rejection: None,
             });
@@ -584,13 +707,19 @@ impl SceneExecutionView {
                 .min(frame.context.device().limits().max_texture_dimension_2d),
             StaticViewLimits::default(),
         )?;
-        let plan = self.camera_plan.as_ref().ok_or("运行视图未安装相机计划")?;
-        let camera_pose = plan.resolve_pose(
-            &source.scene,
-            projection,
-            observer,
-            Vec2::new(width as f32, height as f32),
-        )?;
+        let camera_pose = match view_camera {
+            ViewCameraSource::Eye(pose) => pose,
+            ViewCameraSource::Observer(observer) => self
+                .camera_plan
+                .as_ref()
+                .ok_or("运行视图未安装相机计划")?
+                .resolve_pose(
+                    &source.scene,
+                    projection,
+                    observer,
+                    Vec2::new(width as f32, height as f32),
+                )?,
+        };
         let camera = camera_pose.scene;
         let render_key = (
             gpu.renderer.stats().update_generation,
@@ -599,7 +728,17 @@ impl SceneExecutionView {
             camera,
             (width, height),
         );
-        if gpu.rendered == Some(render_key)
+        let world_keys = textures
+            .iter()
+            .map(|(id, (owner, out, _))| (*id, *owner, *out))
+            .collect::<Vec<_>>();
+        if !gpu.awaiting_world_present
+            && gpu.world_keys == world_keys
+            && gpu
+                .world_input
+                .as_ref()
+                .is_none_or(|p| p.viewport == bounds)
+            && gpu.rendered == Some(render_key)
             && gpu.effects.pending_resources() == 0
             && !gpu.gaussian.cpu_preparation_pending()
             && frame.images.get(image).is_some_and(|target| {
@@ -692,17 +831,48 @@ impl SceneExecutionView {
             camera,
             clear: [0.018, 0.021, 0.028, 1.],
         };
+        let mut panels = Vec::new();
+        let mut input_panels = Vec::new();
+        for panel in &projection.ui_surfaces {
+            if let Some((owner, out, texture)) = textures.get(&panel.component) {
+                panels.push((panel, texture.clone()));
+                input_panels.push(super::world_ui::WorldUiPanel {
+                    owner: *owner,
+                    placement: panel.clone(),
+                    geometry: panel.surface.geometry().map_err(|e| e.to_string())?,
+                    logical: out.rect,
+                    generation: out.generation,
+                    hit_revision: out.hit_revision,
+                });
+            }
+        }
+        let world_draw = if !panels.is_empty() {
+            gpu.world_renderer
+                .get_or_insert_with(|| {
+                    render::three_d::ui_surface::UiWorldRenderer::new(frame.context.device())
+                })
+                .prepare(
+                    frame.context,
+                    gpu.renderer.consumer(),
+                    camera,
+                    &panels,
+                    frame.resources,
+                    frame.pins,
+                )?
+        } else {
+            None
+        };
         let mut overlay_error = None;
-        let result = if effects.has_volumes() {
+        let result = if effects.has_volumes() || world_draw.is_some() {
             gpu.renderer.encode_with_linear_depth_overlay(
                 &mut gpu.view,
                 frame.encoder,
                 scene_frame,
                 None,
                 |encoder, hdr, depth| {
-                    if gaussian_prepared.is_some() {
+                    if gaussian_prepared.is_some() || world_draw.is_some() {
                         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                            label: Some("run.gaussian.volume-overlay"),
+                            label: Some("run.depth-tested-overlays"),
                             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                                 view: hdr,
                                 resolve_target: None,
@@ -723,7 +893,15 @@ impl SceneExecutionView {
                             occlusion_query_set: None,
                             multiview_mask: None,
                         });
-                        gpu.gaussian.encode_in_linear_pass(&mut pass);
+                        if let Some(world) = &world_draw {
+                            gpu.world_renderer
+                                .as_ref()
+                                .unwrap()
+                                .encode(&mut pass, world);
+                        }
+                        if gaussian_prepared.is_some() {
+                            gpu.gaussian.encode_in_linear_pass(&mut pass);
+                        }
                     }
                     if let Err(error) = gpu.effects.encode_with_depth(&effects, encoder, hdr, depth)
                     {
@@ -753,6 +931,22 @@ impl SceneExecutionView {
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         if result.is_ok() {
             gpu.rendered = Some(render_key);
+            gpu.awaiting_world_present = !world_keys.is_empty() || !gpu.world_keys.is_empty();
+            gpu.world_keys = world_keys;
+            gpu.world_input = (!input_panels.is_empty()).then(|| {
+                Arc::new(super::world_ui::WorldUiPresentation {
+                    viewport: bounds,
+                    camera: cell_3d::picking::PickCamera {
+                        origin: camera.origin,
+                        view_projection: camera.view_projection,
+                    },
+                    panels: input_panels,
+                    projection: projection.clone(),
+                    sources: std::iter::once(snapshot.source.clone())
+                        .chain(snapshot.additional_sources.iter().map(|s| Arc::clone(s)))
+                        .collect(),
+                })
+            });
             gpu.rendered_target = Arc::downgrade(&target);
             gpu.deferred_frame = false;
         }

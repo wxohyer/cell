@@ -95,9 +95,18 @@ impl UiWidgetInspector {
             (
                 self.attribute_visible,
                 "attribute.section",
+                self.schema.iter().any(|f| {
+                    f.key.starts_with("attribute.")
+                        && f.key != "attribute.section"
+                        && f.key != crate::inspector_schema::RENDER_SURFACE_FIELD
+                }),
+            ),
+            (
+                self.render_visible,
+                "render.section",
                 self.schema
                     .iter()
-                    .any(|f| f.key.starts_with("attribute.") && f.key != "attribute.section"),
+                    .any(|f| f.key == crate::inspector_schema::RENDER_SURFACE_FIELD),
             ),
             (
                 self.padding_visible,

@@ -1666,9 +1666,9 @@ impl CellEditor {
             }
         }
     }
-    pub(super) fn encode_application_scene(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+    pub(super) fn encode_application_scene(&mut self, post: &mut eui_winit::UiSurfaceGpuFrame<'_>) {
         for image in self.application_run_ui.retired_scene_images.drain(..) {
-            frame.images.unregister(image);
+            post.frame.images.unregister(image);
         }
         let mut shared = self.application_run_ui.shared.borrow_mut();
         let Some(live) = shared.as_mut() else {
@@ -1676,7 +1676,7 @@ impl CellEditor {
         };
         let Some(owner) = live.host.scene_host.active_scene() else {
             if live.scene_presentation_owner.take().is_some() {
-                live.scene_presentation.release_image(frame);
+                live.scene_presentation.release_image(&mut post.frame);
             }
             return;
         };
@@ -1725,7 +1725,26 @@ impl CellEditor {
         }
         let receipt = source.presentation_receipt();
         let waiting = source.waiting_animators();
-        match live.scene_presentation.encode(frame, live.bounds, &source) {
+        let textures = match cell_player::scene::execution_view::resolve_world_textures(
+            post,
+            live.host.world_ui_outputs(owner),
+        ) {
+            Ok(t) => t,
+            Err(error) => {
+                retain_scene_render_failure(
+                    &mut self.run_output,
+                    &mut self.application_run_ui.visible_diagnostic,
+                    &mut self.application_run_ui.status,
+                    live,
+                    error,
+                );
+                return;
+            }
+        };
+        match live
+            .scene_presentation
+            .encode(&mut post.frame, live.bounds, &source, &textures)
+        {
             Err(error) => {
                 retain_scene_render_failure(
                     &mut self.run_output,
@@ -1848,11 +1867,9 @@ impl CellEditor {
                 .host
                 .renderables()
                 .into_iter()
-                .map(|entry| {
-                    live.host
-                        .effective_focused_owner(entry.owner)
-                        .unwrap_or(entry.owner)
-                })
+                .map(|entry| entry.owner)
+                .chain(live.host.world_ui_owners())
+                .map(|owner| live.host.effective_focused_owner(owner).unwrap_or(owner))
                 .collect::<std::collections::BTreeSet<_>>();
             for owner in owners {
                 let _ = live.host.finish_input_batch(owner);

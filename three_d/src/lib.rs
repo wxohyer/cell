@@ -6,6 +6,7 @@ pub mod document;
 pub mod gaussian;
 pub mod parametric;
 pub mod skinning;
+pub mod ui_surface;
 
 pub mod asset;
 pub mod import_record;

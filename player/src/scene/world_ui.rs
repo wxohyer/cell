@@ -1,0 +1,168 @@
+//! The last displayed scene geometry drives both spatial input and caret placement.
+use blueprint::OwnerHandle;
+use cell_3d::{
+    picking::*,
+    projection::{ProjectedComponentId, ProjectedUiSurface, SceneProjection},
+    ui_surface::UiSurfaceGeometry,
+};
+use cell_resources::{scene::SceneRuntimeSnapshot, scene_picking::SnapshotPickGeometry};
+use math::{Rect, Vec2};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+pub type WorldUiOutputs = BTreeMap<ProjectedComponentId, (OwnerHandle, eui::UiSurfaceOutput)>;
+
+pub struct WorldUiPanel {
+    pub owner: OwnerHandle,
+    pub placement: ProjectedUiSurface,
+    pub geometry: UiSurfaceGeometry,
+    pub logical: Rect,
+    pub generation: u64,
+    pub hit_revision: u64,
+}
+pub struct WorldUiPresentation {
+    pub camera: PickCamera,
+    pub viewport: Rect,
+    pub panels: Vec<WorldUiPanel>,
+    pub projection: SceneProjection,
+    pub sources: Vec<Arc<SceneRuntimeSnapshot>>,
+}
+struct Sources<'a>(&'a [Arc<SceneRuntimeSnapshot>]);
+impl PickGeometrySource for Sources<'_> {
+    fn primitive(
+        &self,
+        key: &cell_3d::projection::GeometrySourceKey,
+    ) -> Result<Arc<PickPrimitive>, PickError> {
+        self.primitive_with_budget(key, 128 * 1024 * 1024)
+    }
+    fn primitive_with_budget(
+        &self,
+        key: &cell_3d::projection::GeometrySourceKey,
+        bytes: u64,
+    ) -> Result<Arc<PickPrimitive>, PickError> {
+        let mut last = PickError::Budget;
+        for s in self.0 {
+            match SnapshotPickGeometry::new(s).primitive_with_budget(key, bytes) {
+                Ok(p) => return Ok(p),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
+    }
+}
+impl WorldUiPresentation {
+    pub fn screen_ray(&self, p: Vec2) -> Option<PickRay> {
+        let local = p - self.viewport.min;
+        PickService::ray_for_screen(&PickRequest {
+            camera: self.camera,
+            viewport: [self.viewport.width(), self.viewport.height()],
+            screen_point: [local.x, local.y],
+            backface: PickBackfaceMode::CullBackFaces,
+            max_hits: 1,
+        })
+        .ok()
+    }
+    /// A device-independent ray uses the same visible triangles as window pointers.
+    pub fn hit_ray(
+        &self,
+        picker: &mut PickService,
+        ray: PickRay,
+    ) -> Option<(&WorldUiPanel, [f64; 2])> {
+        let (panel, hit) = self
+            .panels
+            .iter()
+            .filter_map(|p| p.placement.hit(&p.geometry, ray).map(|hit| (p, hit)))
+            .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance))?;
+        if !panel.placement.surface.interactive {
+            return None;
+        }
+        let opaque = picker
+            .pick_ray_with(&self.projection, ray, 1, &Sources(&self.sources), |draw| {
+                let material = draw.material.and_then(|reference| {
+                    self.sources.iter().find_map(|source| {
+                        source.materials.get(&source.resolve_version(reference)?)
+                    })
+                });
+                if material.is_some_and(|material| {
+                    matches!(material.alpha, cell_3d::asset::AlphaMode::Blend)
+                }) {
+                    return None;
+                }
+                Some(if material.is_some_and(|material| material.double_sided) {
+                    PickBackfaceMode::IncludeBackFaces
+                } else {
+                    PickBackfaceMode::CullBackFaces
+                })
+            })
+            .ok()?;
+        if opaque
+            .nearest()
+            .is_some_and(|blocker| blocker.distance + 1e-7 < hit.distance)
+        {
+            return None;
+        }
+        Some((panel, hit.uv))
+    }
+    /// Include cylinder strip boundaries so a curved control's screen bounds
+    /// contain the same faceted silhouette that was actually displayed.
+    pub fn window_bounds(&self, panel: &WorldUiPanel, rect: Rect) -> Option<Rect> {
+        let left = rect.min.x.max(panel.logical.min.x);
+        let right = rect.max.x.min(panel.logical.max.x);
+        let top = rect.min.y.max(panel.logical.min.y);
+        let bottom = rect.max.y.min(panel.logical.max.y);
+        if right <= left || bottom <= top {
+            return None;
+        }
+        let mut min = Vec2::splat(f32::INFINITY);
+        let mut max = Vec2::splat(f32::NEG_INFINITY);
+        for x in [left, right].into_iter().chain(
+            panel
+                .geometry
+                .uvs
+                .chunks_exact(2)
+                .map(|column| panel.logical.min.x + column[0][0] * panel.logical.width())
+                .filter(|x| *x > left && *x < right),
+        ) {
+            for y in [top, bottom] {
+                if let Some(point) = self.window_point(panel, Vec2::new(x, y)) {
+                    min = Vec2::new(min.x.min(point.x), min.y.min(point.y));
+                    max = Vec2::new(max.x.max(point.x), max.y.max(point.y));
+                }
+            }
+        }
+        min = Vec2::new(
+            min.x.max(self.viewport.min.x),
+            min.y.max(self.viewport.min.y),
+        );
+        max = Vec2::new(
+            max.x.min(self.viewport.max.x),
+            max.y.min(self.viewport.max.y),
+        );
+        (max.x > min.x && max.y > min.y).then(|| Rect::from_min_max(min, max))
+    }
+    pub fn window_point(&self, panel: &WorldUiPanel, logical: Vec2) -> Option<Vec2> {
+        let uv = [
+            f64::from((logical.x - panel.logical.min.x) / panel.logical.width()),
+            f64::from((logical.y - panel.logical.min.y) / panel.logical.height()),
+        ];
+        let world = panel.geometry.world_at_uv(panel.placement.world, uv)?;
+        if panel.placement.section_plane.is_some_and(|s| {
+            world.iter().zip(s.plane).map(|(a, b)| a * b).sum::<f64>() + s.plane[3] < 0.
+        }) {
+            return None;
+        }
+        let [x, y] = self
+            .camera
+            .project_point(world, [self.viewport.width(), self.viewport.height()])?;
+        Some(self.viewport.min + Vec2::new(x, y))
+    }
+}
+impl WorldUiPanel {
+    pub fn logical_at(&self, uv: [f64; 2]) -> Vec2 {
+        self.logical.min
+            + Vec2::new(
+                uv[0] as f32 * self.logical.width(),
+                uv[1] as f32 * self.logical.height(),
+            )
+    }
+}

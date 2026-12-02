@@ -643,6 +643,78 @@ impl<R: Clone> RuntimeUiInstance<R> {
     pub fn scene(&self) -> &UiScene {
         &self.built.scene
     }
+    /// Resolve a stable author node into the owning view and its actual paint
+    /// boundary. The complete document always resolves to its main view.
+    pub fn surface_view(&self, node: Option<UiNodeId>) -> Option<(UiNodeId, WidgetId)> {
+        let node = node.unwrap_or(self.prepared.root);
+        if node == self.prepared.root {
+            return Some((node, self.main_scene().root().id()));
+        }
+        let view = self.view_for_node(node)?;
+        let built = if view == self.view_root {
+            &self.built
+        } else {
+            self.other_views.get(&view)?
+        };
+        Some((view, *built.surface_owners.get(&node)?))
+    }
+
+    pub fn surface_owner(&self, node: Option<UiNodeId>) -> Option<WidgetId> {
+        self.surface_view(node).map(|(_, owner)| owner)
+    }
+
+    /// Request a runtime export without replacing the scene or its input owner.
+    pub fn set_surface_export(
+        &mut self,
+        node: Option<UiNodeId>,
+        enabled: bool,
+    ) -> Result<bool, LayoutError> {
+        self.live()?;
+        let (view, owner) = self
+            .surface_view(node)
+            .ok_or_else(|| error("runtime.surface", "UI surface target has no paint boundary"))?;
+        self.with_view(view, |driver| {
+            Ok(driver.built.scene.set_surface_export(owner, enabled))
+        })
+    }
+
+    /// Set the shared physical pixel scale of the view that paints this source.
+    /// Its logical layout and the runtime input lease retain their coordinates.
+    pub fn set_surface_pixel_scale(
+        &mut self,
+        node: Option<UiNodeId>,
+        scale: f32,
+    ) -> Result<bool, LayoutError> {
+        self.live()?;
+        let (view, _) = self
+            .surface_view(node)
+            .ok_or_else(|| error("runtime.surface", "UI surface target has no paint boundary"))?;
+        self.with_view(view, |driver| {
+            Ok(driver.built.scene.set_surface_pixel_scale(scale))
+        })
+    }
+
+    /// Publish one exact texture readiness receipt without changing the focused view.
+    pub fn set_surface_ready(
+        &mut self,
+        image: eui::ExternalImageId,
+        generation: u64,
+        ready: bool,
+    ) -> bool {
+        self.built.scene.set_surface_ready(image, generation, ready)
+            || self
+                .other_views
+                .values_mut()
+                .any(|view| view.scene.set_surface_ready(image, generation, ready))
+    }
+
+    pub(crate) fn invalidate_surface_residency(&mut self) {
+        self.built.scene.invalidate_surface_residency();
+        for view in self.other_views.values_mut() {
+            view.scene.invalidate_surface_residency();
+        }
+    }
+
     pub fn state(&self) -> &RuntimeUiState {
         &self.state
     }

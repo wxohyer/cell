@@ -87,6 +87,7 @@ pub struct UiScene {
     surfaces: crate::surface::UiSurfaces,
     surface_composition_dirty: bool,
     cached_portal_owners: HashSet<WidgetId>,
+    surface_hit_revision: u64,
     cached_final_composition: Option<FinalCompositionState>,
     last_mesh_reused: bool,
     last_base_mesh_reused: bool,
@@ -318,6 +319,7 @@ impl UiScene {
             surfaces: Default::default(),
             surface_composition_dirty: false,
             cached_portal_owners: HashSet::new(),
+            surface_hit_revision: 1,
             cached_final_composition: None,
             last_mesh_reused: false,
             last_base_mesh_reused: false,
@@ -365,9 +367,16 @@ impl UiScene {
     }
 
     fn root_mut_for_input(&mut self) -> &mut dyn Widget {
+        self.notify_widget_state_change();
+        self.root.as_mut()
+    }
+
+    /// Observe state changed through a retained widget's shared projection.
+    /// The widget reports its own paint or layout invalidation and keeps its
+    /// identity and child structure. Refresh the routing index at the next update.
+    pub fn notify_widget_state_change(&mut self) {
         self.widget_index_dirty = true;
         self.dirty = true;
-        self.root.as_mut()
     }
 
     fn rebuild_widget_index(&mut self) {
@@ -386,6 +395,33 @@ impl UiScene {
         changed
     }
 
+    /// Request a GPU output independently of the normal window composition.
+    /// For the scene root this exports the full viewport, including its portals.
+    pub fn set_surface_export(&mut self, owner: WidgetId, enabled: bool) -> bool {
+        let changed = self.surfaces.set_export(owner, enabled);
+        self.mark_surface_composition_dirty(changed);
+        changed
+    }
+
+    /// Return the latest paint identity for an explicitly requested output.
+    pub fn surface_output(&self, owner: WidgetId) -> Option<crate::UiSurfaceOutput> {
+        self.surface_plans()
+            .iter()
+            .find(|plan| plan.owner == owner && plan.exported)
+            .map(|plan| crate::UiSurfaceOutput {
+                hit_revision: self.surface_hit_revision,
+                ..plan.output()
+            })
+    }
+
+    pub(crate) fn paint_surfaces(&self) -> &crate::surface::UiSurfaces {
+        &self.surfaces
+    }
+
+    pub(crate) fn paint_identity(&self) -> &SharedUiMesh {
+        &self.cached_mesh
+    }
+
     /// Set the scene-wide switch for all opt-in surface policies.
     pub fn set_surface_cache_enabled(&mut self, enabled: bool) -> bool {
         let changed = self.surfaces.set_enabled(enabled);
@@ -393,7 +429,24 @@ impl UiScene {
         changed
     }
 
-    /// The plans from the last composed base paint, in original painter order.
+    /// Override the physical pixel scale of this scene's offscreen surface plans.
+    /// Layout, hit geometry and shared font/icon atlas scale keep their own settings.
+    pub fn set_surface_pixel_scale(&mut self, scale: f32) -> bool {
+        let changed = self.surfaces.set_pixel_scale(scale);
+        self.mark_surface_composition_dirty(changed && self.surfaces.has_boundaries());
+        changed
+    }
+
+    /// Delegate surface planning to the renderer embedding this scene via
+    /// `Renderer::render_scene_root`. The local scene still lays out and paints
+    /// its original widget tree with its original input and overlay behavior.
+    pub fn set_surface_paint_delegated(&mut self, delegated: bool) -> bool {
+        let changed = self.surfaces.set_paint_delegated(delegated);
+        self.mark_surface_composition_dirty(changed);
+        changed
+    }
+
+    /// The plans from the last composition, with dependencies before consumers.
     pub fn surface_plans(&self) -> &[crate::UiSurfacePlan] {
         self.surfaces.plans()
     }
@@ -574,6 +627,23 @@ impl UiScene {
             return None;
         }
         path.last().copied()
+    }
+
+    /// Restrict a logical hit to an exported subtree using normal Scene
+    /// stacking, Portal and focus order. A root display owns its whole viewport.
+    pub fn hit_within(&self, owner: WidgetId, position: Vec2) -> bool {
+        if !position.x.is_finite() || !position.y.is_finite() {
+            return false;
+        }
+        if owner == self.root.id() {
+            return true;
+        }
+        let Some(owner_path) = self.widget_index.active_path(owner) else {
+            return false;
+        };
+        self.hit_test_widget(position)
+            .and_then(|target| self.widget_index.active_path(target))
+            .is_some_and(|target_path| target_path.starts_with(owner_path))
     }
 
     /// 滚轮仲裁还包含实际命中路径上已排列的滚动容器，

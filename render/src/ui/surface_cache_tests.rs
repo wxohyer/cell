@@ -160,6 +160,7 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
             id: ExternalImageId::new(),
             generation: 1,
             mesh: &left_mesh,
+            dependencies: &[],
             logical_size: left_size,
             physical_size: [46, 43],
         };
@@ -167,6 +168,7 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
             id: ExternalImageId::new(),
             generation: 1,
             mesh: &right_mesh,
+            dependencies: &[],
             logical_size: right_size,
             physical_size: [54, 50],
         };
@@ -174,6 +176,24 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
         let positions = [Vec2::new(2.5, 3.5), Vec2::new(31.5, 1.5)];
         let direct = window_mesh(&font, &requests, &positions, false);
         let composite = window_mesh(&font, &requests, &positions, true);
+        let root_dependencies = requests.map(|request| UiSurfaceDependency {
+            image: request.id,
+            generation: request.generation,
+        });
+        let root = UiSurfaceRequest {
+            id: ExternalImageId::new(),
+            generation: 1,
+            mesh: &composite,
+            dependencies: &root_dependencies,
+            logical_size: LOGICAL_SIZE,
+            physical_size: [WIDTH, HEIGHT],
+        };
+        let root_composite = {
+            let mut font = font.borrow_mut();
+            let mut paint = Renderer::new(&mut font, None);
+            paint.draw_external_image(root.id, rect(Vec2::ZERO, LOGICAL_SIZE), Color32::white());
+            paint.into_mesh()
+        };
 
         for format in [TextureFormat::Bgra8UnormSrgb, TextureFormat::Rgba8Unorm] {
             let validation = ctx.device().push_error_scope(wgpu::ErrorFilter::Validation);
@@ -335,6 +355,93 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
             assert_eq!(cache.stats().submitted_passes, 3);
             cache.retain_surfaces(&mut renderer, |id| id == right.id);
             assert!(renderer.external_images().get(left.id).is_none());
+
+            // A fresh dependency graph must never encode its parent against a
+            // missing child, a mismatched generation, or a recursive reference.
+            renderer
+                .prepare_frame(&ctx, &font, &images, Some(&root_composite))
+                .unwrap();
+            let mut nested_encoder = encoder();
+            let mut nested_pins = pins();
+            let mut resources = FrameResourceBudget::default();
+            assert!(matches!(
+                cache.prepare_surface(&ctx, &mut renderer, &mut nested_encoder, &mut nested_pins,
+                    &mut resources, root),
+                Err(UiSurfaceError::DependencyUnavailable(id)) if id == left.id
+            ));
+            let cycle = UiSurfaceRequest {
+                id: left.id,
+                ..root
+            };
+            assert!(matches!(
+                cache.prepare_surface(
+                    &ctx,
+                    &mut renderer,
+                    &mut nested_encoder,
+                    &mut nested_pins,
+                    &mut resources,
+                    cycle
+                ),
+                Err(UiSurfaceError::DependencyDepth)
+            ));
+            assert_eq!(
+                cache
+                    .prepare_surface(
+                        &ctx,
+                        &mut renderer,
+                        &mut nested_encoder,
+                        &mut nested_pins,
+                        &mut resources,
+                        left
+                    )
+                    .unwrap(),
+                UiSurfaceOutcome::Encoded,
+            );
+            let wrong = [
+                UiSurfaceDependency {
+                    generation: left.generation + 1,
+                    ..root_dependencies[0]
+                },
+                root_dependencies[1],
+            ];
+            assert!(matches!(
+                cache.prepare_surface(&ctx, &mut renderer, &mut nested_encoder, &mut nested_pins,
+                    &mut resources, UiSurfaceRequest { dependencies: &wrong, ..root }),
+                Err(UiSurfaceError::DependencyUnavailable(id)) if id == left.id
+            ));
+            assert_eq!(
+                cache
+                    .prepare_surface(
+                        &ctx,
+                        &mut renderer,
+                        &mut nested_encoder,
+                        &mut nested_pins,
+                        &mut resources,
+                        root
+                    )
+                    .unwrap(),
+                UiSurfaceOutcome::Encoded,
+            );
+            assert!(cache.output(&renderer, root.id, root.generation).is_none());
+            assert!(
+                cache
+                    .frame_output(renderer.external_images(), root.id, root.generation)
+                    .is_some()
+            );
+            let actual_nested = read_pixels(&ctx, &renderer, nested_encoder, nested_pins);
+            cache.mark_submitted(&mut renderer, &ctx);
+            wait(&ctx);
+            assert!(cache.output(&renderer, root.id, root.generation).is_some());
+            assert_eq!(cache.stats().completed_passes, 2);
+            let max_nested_difference = actual_nested
+                .iter()
+                .zip(&actual)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max();
+            assert!(
+                max_nested_difference <= Some(1),
+                "{format:?}: {max_nested_difference:?}"
+            );
             assert!(validation.pop().await.is_none());
         }
     });

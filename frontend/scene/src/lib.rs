@@ -17,6 +17,7 @@ pub mod inspector_material;
 pub mod inspector_parameters;
 pub mod inspector_parametric;
 pub mod inspector_transform;
+pub mod inspector_ui_surface;
 pub mod inspector_widgets;
 pub mod scene_create_menu;
 pub mod scene_display;

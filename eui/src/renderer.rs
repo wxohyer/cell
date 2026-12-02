@@ -4,13 +4,14 @@
 
 use cell_graphics::{GlyphQuad, SvgIcon, SvgIconError, SvgIconOptions, UiMesh, UiMeshBuilder};
 use math::{Circle, Color32, CornerRadii, Rect, RoundedRect, Stroke, Vec2};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 use crate::widgets::Widget;
 
 use crate::frame::Shadow;
 
+use crate::WidgetId;
 use crate::font::{
     FontAtlas, FontFamilyList, FontId, FontRequest, FontRole, TextLayout, TextLayoutOptions,
 };
@@ -188,9 +189,20 @@ pub struct Renderer<'a> {
     portal_owners: HashSet<Uuid>,
     forced_portal_root: Option<Uuid>,
     surfaces: Option<(&'a mut crate::surface::UiSurfaces, Rect, f32)>,
+    root_export: Option<WidgetId>,
+    surface_overlays: Option<&'a SurfaceOverlayPaint<'a>>,
+    imported_surfaces: Option<(
+        HashMap<WidgetId, crate::surface::SurfaceRegistration>,
+        Rect,
+        f32,
+        usize,
+    )>,
     surface_icon_reads: Option<IconPaintReads>,
     inside_surface: bool,
+    surface_depth: usize,
+    surface_replacements: Option<SurfaceReplacements>,
     transformed_paint_depth: usize,
+    paint_scale: f32,
 }
 
 /// 当前捕获中的控件绘制范围及父跨度索引，记录原始网格顺序。
@@ -232,6 +244,66 @@ pub struct RenderCapture {
     glyph_start: usize,
 }
 
+struct SurfaceReplacements {
+    origin: RenderCapture,
+    samples: Vec<SurfaceReplacement>,
+}
+
+struct SurfaceReplacement {
+    from: RenderCapture,
+    to: RenderCapture,
+    image: cell_graphics::paint_image::ExternalImageId,
+    rect: Rect,
+    clip: Option<Rect>,
+}
+
+type SurfaceOverlayPaint<'a> = dyn Fn(WidgetId, &mut Renderer<'_>) + 'a;
+
+impl RenderCapture {
+    fn relative_to(self, origin: Self) -> Self {
+        Self {
+            vertex_start: self.vertex_start - origin.vertex_start,
+            index_start: self.index_start - origin.index_start,
+            glyph_start: self.glyph_start - origin.glyph_start,
+        }
+    }
+}
+
+impl SurfaceReplacements {
+    fn apply(self, direct: &UiMesh) -> UiMesh {
+        let mut prefix = UiMeshBuilder::new();
+        prefix.append_mesh(direct);
+        let mut tail = Vec::with_capacity(self.samples.len());
+        for sample in self.samples.into_iter().rev() {
+            let to = sample.to.relative_to(self.origin);
+            let suffix = prefix.split_since(to.vertex_start, to.index_start, to.glyph_start);
+            let from = sample.from.relative_to(self.origin);
+            prefix.split_since(from.vertex_start, from.index_start, from.glyph_start);
+            tail.push((sample, suffix));
+        }
+        for (sample, suffix) in tail.into_iter().rev() {
+            add_surface_quad(&mut prefix, sample.image, sample.rect, sample.clip);
+            prefix.append_mesh(&suffix);
+        }
+        prefix.finish()
+    }
+}
+
+fn add_surface_quad(
+    builder: &mut UiMeshBuilder,
+    image: cell_graphics::paint_image::ExternalImageId,
+    rect: Rect,
+    clip: Option<Rect>,
+) {
+    builder.add_prepared_image(
+        cell_graphics::paint_image::PaintImage::External(image),
+        rect,
+        Color32::white(),
+        clip,
+        0.0,
+    );
+}
+
 impl<'a> Renderer<'a> {
     /// 创建本轮 CPU 绘制器，借用字体与可选图片图集并初始化独立网格和裁剪栈。
     pub fn new(font: &'a mut FontAtlas, images: Option<&'a UiTextureAtlas>) -> Self {
@@ -245,9 +317,15 @@ impl<'a> Renderer<'a> {
             portal_owners: HashSet::new(),
             forced_portal_root: None,
             surfaces: None,
+            root_export: None,
+            surface_overlays: None,
+            imported_surfaces: None,
             surface_icon_reads: None,
             inside_surface: false,
+            surface_depth: 0,
+            surface_replacements: None,
             transformed_paint_depth: 0,
+            paint_scale: 1.0,
         }
     }
 
@@ -256,8 +334,20 @@ impl<'a> Renderer<'a> {
         surfaces: &'a mut crate::surface::UiSurfaces,
         viewport: Rect,
         dpr: f32,
+        root_export: Option<WidgetId>,
     ) {
         self.surfaces = Some((surfaces, viewport, dpr));
+        self.root_export = root_export;
+        if root_export.is_some() {
+            self.surface_replacements = Some(SurfaceReplacements {
+                origin: self.begin_capture(),
+                samples: Vec::new(),
+            });
+        }
+    }
+
+    pub(crate) fn set_surface_overlay_paint(&mut self, paint: &'a SurfaceOverlayPaint<'a>) {
+        self.surface_overlays = Some(paint);
     }
 
     /// 显式诊断入口：创建记录控件跨度的绘制器，普通绘制不启用该分配。
@@ -312,25 +402,79 @@ impl<'a> Renderer<'a> {
             return;
         }
         self.render_widget_part(widget, |renderer| {
-            if !renderer.inside_surface
-                && renderer
-                    .surfaces
-                    .as_ref()
-                    .is_some_and(|(surfaces, _, _)| surfaces.contains(widget.id()))
+            if let Some((registration, viewport, dpr, transform_depth)) =
+                renderer.surface_boundary(widget.id())
             {
-                if renderer.transformed_paint_depth == 0 {
-                    renderer.render_surface(widget);
+                let fallback = if renderer.transformed_paint_depth != transform_depth {
+                    Some(crate::UiSurfaceFallbackReason::Transformed)
+                } else if renderer.surface_depth == crate::surface::MAX_SURFACE_DEPTH {
+                    Some(crate::UiSurfaceFallbackReason::NestedDepth)
+                } else {
+                    None
+                };
+                if let Some(reason) = fallback {
+                    renderer
+                        .surfaces
+                        .as_mut()
+                        .expect("surface context")
+                        .0
+                        .fallback(widget.id(), reason);
+                } else {
+                    renderer.render_surface(widget, registration, viewport, dpr);
                     return;
-                }
-                if let Some((surfaces, _, _)) = renderer.surfaces.as_mut() {
-                    surfaces.fallback(widget.id(), crate::UiSurfaceFallbackReason::Transformed);
                 }
             }
             widget.render(renderer);
         });
     }
 
-    fn render_surface(&mut self, widget: &dyn Widget) {
+    fn surface_boundary(
+        &self,
+        owner: WidgetId,
+    ) -> Option<(crate::surface::SurfaceRegistration, Rect, f32, usize)> {
+        if self.inside_surface {
+            return None;
+        }
+        if let Some((registrations, viewport, dpr, transform_depth)) = &self.imported_surfaces {
+            return registrations
+                .get(&owner)
+                .map(|registration| (*registration, *viewport, *dpr, *transform_depth));
+        }
+        if self.root_export == Some(owner) {
+            return None;
+        }
+        let (surfaces, viewport, dpr) = self.surfaces.as_ref()?;
+        Some((surfaces.local_registration(owner)?, *viewport, *dpr, 0))
+    }
+
+    /// Paint a separately laid out Scene's base root using this renderer's atlases.
+    /// Its cached boundaries receive host-local storage and use the current paint
+    /// transform and clip. The embedding widget continues to own overlay policy.
+    pub fn render_scene_root(&mut self, scene: &crate::UiScene) {
+        let root = scene.root();
+        let clip = self.current_clip().unwrap_or(root.bounds());
+        let previous = self.imported_surfaces.take();
+        if let Some((surfaces, _, dpr)) = self.surfaces.as_mut()
+            && !self.inside_surface
+        {
+            self.imported_surfaces = Some((
+                surfaces.import_registrations(scene.paint_surfaces(), scene.paint_identity()),
+                clip,
+                *dpr * self.paint_scale,
+                self.transformed_paint_depth,
+            ));
+        }
+        self.render_widget(root);
+        self.imported_surfaces = previous;
+    }
+
+    fn render_surface(
+        &mut self,
+        widget: &dyn Widget,
+        registration: crate::surface::SurfaceRegistration,
+        viewport: Rect,
+        dpr: f32,
+    ) {
         let owner = widget.id();
         let bounds = widget.bounds();
         let clip = self.current_clip();
@@ -339,8 +483,8 @@ impl<'a> Renderer<'a> {
             .images
             .expect("surface capture is available in a scene with an image atlas")
             .texture_version();
-        let (surfaces, viewport, dpr) = self.surfaces.as_mut().expect("surface capture");
-        if !surfaces.can_capture(owner, bounds, *viewport, *dpr) {
+        let surfaces = &mut *self.surfaces.as_mut().expect("surface capture").0;
+        if !surfaces.can_capture(registration, bounds, viewport, dpr) {
             widget.render(self);
             return;
         }
@@ -350,55 +494,122 @@ impl<'a> Renderer<'a> {
         if first_dirty_widget.is_none()
             && self.builder.can_add_prepared_image()
             && let Some((image, rect)) = surfaces.reuse_ready(
-                owner, bounds, *viewport, clip, *dpr, &geometry, font, images, self.icons,
+                registration,
+                bounds,
+                viewport,
+                clip,
+                dpr,
+                &geometry,
+                font,
+                images,
+                self.icons,
             )
         {
-            self.draw_surface_quad(owner, image, rect);
+            self.draw_surface_quad(image, rect);
             return;
         }
+        let prior_plans = surfaces.plans().len();
         // Keep the absolute clip, normal paint order, and the main builder's
         // remaining image capacity while collecting this subtree.
         log::debug!(target: "cell_ui_surface", "capture owner={owner:?} dirty_widget={first_dirty_widget:?}");
         let start = self.begin_capture();
-        self.surface_icon_reads = Some(IconPaintReads::new(self.icons));
-        self.without_surface_capture(|renderer| widget.render(renderer));
-        let icon_reads = self.surface_icon_reads.take().expect("surface paint reads");
+        let parent_reads = self
+            .surface_icon_reads
+            .replace(IconPaintReads::new(self.icons));
+        let parent_replacements = self.surface_replacements.replace(SurfaceReplacements {
+            origin: start,
+            samples: Vec::new(),
+        });
+        self.surface_depth += 1;
+        widget.render(self);
+        self.surface_depth -= 1;
+        let replacements = self
+            .surface_replacements
+            .take()
+            .expect("active surface paint");
+        self.surface_replacements = parent_replacements;
         let direct =
             self.builder
                 .split_since(start.vertex_start, start.index_start, start.glyph_start);
+        let overlay = if registration.exported
+            && self.imported_surfaces.is_none()
+            && let Some(paint) = self.surface_overlays
+        {
+            Some(self.capture_unclipped(|renderer| {
+                renderer.push_clip(viewport);
+                renderer.push_clip(bounds);
+                paint(owner, renderer);
+            }))
+        } else {
+            None
+        };
+        let icon_reads = self.surface_icon_reads.take().expect("surface paint reads");
+        self.surface_icon_reads = parent_reads;
         let font = self.font.texture_version();
-        let (surfaces, viewport, dpr) = self.surfaces.as_mut().expect("surface capture");
+        let surfaces = &mut *self.surfaces.as_mut().expect("surface capture").0;
+        let contains_surfaces = surfaces.plans().len() != prior_plans;
         let candidate = if self.font.last_error().is_none() {
-            let mesh = sampling::finalize_mesh(direct.clone(), font, Some(images));
+            let paint = if replacements.samples.is_empty() {
+                direct.clone()
+            } else {
+                replacements.apply(&direct)
+            };
+            let mut mesh = sampling::finalize_mesh(paint, font, Some(images));
+            if let Some(overlay) = overlay {
+                mesh.append(&overlay);
+            }
             surfaces.capture(
-                owner, bounds, *viewport, clip, *dpr, geometry, mesh, font, images, icon_reads,
+                registration,
+                bounds,
+                viewport,
+                clip,
+                dpr,
+                geometry,
+                mesh,
+                font,
+                images,
+                icon_reads,
+                contains_surfaces,
             )
         } else {
             None
         };
-        if let Some((image, rect, true)) = candidate
-            && self.draw_surface_quad(owner, image, rect)
+        if registration.cached
+            && let Some((image, rect, true)) = candidate
+            && self.draw_surface_quad(image, rect)
         {
             return;
         }
+        if let Some(reads) = self.surface_icon_reads.as_ref()
+            && !direct.is_empty()
+        {
+            // The parent may retain our direct fallback while our own tile is cold.
+            reads.mark_opaque();
+        }
         self.builder.append_mesh(&direct);
+        let to = self.begin_capture();
+        if registration.cached
+            && let Some((image, rect, false)) = candidate
+            && let Some(parent) = &mut self.surface_replacements
+        {
+            parent.samples.push(SurfaceReplacement {
+                from: start,
+                to,
+                image,
+                rect,
+                clip: None,
+            });
+        }
     }
 
     fn draw_surface_quad(
         &mut self,
-        owner: Uuid,
         image: cell_graphics::paint_image::ExternalImageId,
         rect: Rect,
     ) -> bool {
         let start = self.builder.index_count();
         // Ancestor clipping is already recorded in the tile's alpha.
-        self.builder.add_prepared_image(
-            cell_graphics::paint_image::PaintImage::External(image),
-            rect,
-            Color32::white(),
-            None,
-            0.0,
-        );
+        add_surface_quad(&mut self.builder, image, rect, None);
         if self.builder.index_count() == start {
             return false;
         }
@@ -406,11 +617,12 @@ impl<'a> Renderer<'a> {
             .as_mut()
             .expect("surface capture")
             .0
-            .mark_sampled(owner);
+            .mark_sampled(image);
         true
     }
 
     /// CPU-retained meshes may outlive the host's GPU surface residency.
+    #[cfg(feature = "retainer")]
     pub(crate) fn without_surface_capture(&mut self, paint: impl FnOnce(&mut Self)) {
         let previous = self.inside_surface;
         self.inside_surface = true;
@@ -522,6 +734,7 @@ impl<'a> Renderer<'a> {
             Rect::from_min_max(destination_clip.min - delta, destination_clip.max - delta);
         self.clip_stack.push(source_clip);
         let capture = self.begin_capture();
+        let replacements = self.replacement_count();
         self.transformed_paint_depth += usize::from(delta != Vec2::ZERO);
         paint(self);
         self.transformed_paint_depth -= usize::from(delta != Vec2::ZERO);
@@ -531,6 +744,7 @@ impl<'a> Renderer<'a> {
             delta,
             Some(destination_clip),
         );
+        self.transform_replacements(replacements, delta, 1.0, destination_clip);
         self.clip_stack.pop();
     }
 
@@ -573,10 +787,14 @@ impl<'a> Renderer<'a> {
         let clip_depth = self.clip_stack.len();
         self.clip_stack.push(source_clip);
         let capture = self.begin_capture();
+        let replacements = self.replacement_count();
         let transformed = usize::from(scale != 1.0 || delta != Vec2::ZERO);
+        let previous_scale = self.paint_scale;
+        self.paint_scale *= scale;
         self.transformed_paint_depth += transformed;
         paint(self);
         self.transformed_paint_depth -= transformed;
+        self.paint_scale = previous_scale;
         self.clip_stack.truncate(clip_depth);
         if let Err(reason) = self.builder.scale_translate_since(
             capture.vertex_start,
@@ -587,9 +805,35 @@ impl<'a> Renderer<'a> {
         ) {
             self.builder.truncate(checkpoint);
             self.widget_capture = widget_capture;
+            if let Some(pending) = &mut self.surface_replacements {
+                pending.samples.truncate(replacements);
+            }
             return Err(invalid(reason));
         }
+        self.transform_replacements(replacements, delta, scale, destination_clip);
         Ok(())
+    }
+
+    fn replacement_count(&self) -> usize {
+        self.surface_replacements
+            .as_ref()
+            .map_or(0, |pending| pending.samples.len())
+    }
+
+    fn transform_replacements(&mut self, start: usize, delta: Vec2, scale: f32, clip: Rect) {
+        let Some(pending) = &mut self.surface_replacements else {
+            return;
+        };
+        let transform =
+            |rect: Rect| Rect::from_min_max(rect.min * scale + delta, rect.max * scale + delta);
+        for sample in &mut pending.samples[start..] {
+            sample.rect = transform(sample.rect);
+            sample.clip = Some(
+                sample
+                    .clip
+                    .map_or(clip, |previous| intersect_rect(clip, transform(previous))),
+            );
+        }
     }
 
     /// 只读检查保留网格的字体/图片采样来源是否仍可复用。
@@ -1352,6 +1596,22 @@ impl<'a> Renderer<'a> {
             self.font.texture_version(),
             self.images.map(UiTextureAtlas::texture_version),
         )
+    }
+
+    /// A whole-scene export may consume same-encoder child targets even while
+    /// the window needs their direct fallback. Both streams share one traversal.
+    pub(crate) fn into_surface_meshes(self) -> (UiMesh, Option<UiMesh>) {
+        if self.font.last_error().is_some() {
+            return (UiMesh::default(), None);
+        }
+        let font = self.font.texture_version();
+        let images = self.images.map(UiTextureAtlas::texture_version);
+        let direct = self.builder.finish();
+        let export = self
+            .surface_replacements
+            .filter(|replacements| !replacements.samples.is_empty())
+            .map(|replacements| sampling::finalize_mesh(replacements.apply(&direct), font, images));
+        (sampling::finalize_mesh(direct, font, images), export)
     }
 
     /// 消费诊断绘制器，返回最终网格和控件跨度；准备失败时二者均不发布。

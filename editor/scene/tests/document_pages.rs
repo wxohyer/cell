@@ -645,7 +645,46 @@ fn document_pages_edit_empty_scene_and_blueprint_through_save_and_reopen() {
                 .map(|(key, value)| (key, SemanticValue::Number(value))),
         )
         .await;
+        let surface = cell_3d::ui_surface::UiSurface::default();
+        edit(
+            &session,
+            scene_asset,
+            &mut ids,
+            "scene.ui_surface_add",
+            target.clone(),
+            [(
+                "scene.ui_surface",
+                SemanticValue::Text(serde_json::to_string(&surface).unwrap()),
+            )],
+        )
+        .await;
+        let component = current_scene()
+            .components
+            .values()
+            .find(|row| matches!(row.kind, SceneComponentKind::UiSurface(_)))
+            .unwrap()
+            .id;
+        let edited = cell_3d::ui_surface::UiSurface {
+            world_width: 2.5,
+            ..surface
+        };
+        edit(
+            &session,
+            scene_asset,
+            &mut ids,
+            "scene.ui_surface_set",
+            scene_editor::component_ref(scene_asset, entity, component),
+            [(
+                "scene.ui_surface",
+                SemanticValue::Text(serde_json::to_string(&edited).unwrap()),
+            )],
+        )
+        .await;
         let authored_scene = current_scene();
+        assert_eq!(
+            authored_scene.components[&component].kind,
+            SceneComponentKind::UiSurface(edited)
+        );
         assert!(authored_scene.components.values().any(|row| matches!(
             &row.kind, SceneComponentKind::Transform(value) if value.translation[0] == 3.0
         )));

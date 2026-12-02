@@ -192,7 +192,8 @@ impl ApplicationRunSurface {
             })
             .collect::<BTreeMap<_, _>>();
         if live.focused.is_some_and(|owner| {
-            !next.contains_key(&owner) || live.regions.get(&owner) != next.get(&owner)
+            live.host.world_ui_size(owner).is_none()
+                && (!next.contains_key(&owner) || live.regions.get(&owner) != next.get(&owner))
         }) {
             Self::blur(live);
         }
@@ -206,15 +207,22 @@ impl ApplicationRunSurface {
             }
         }
         if self.capture.is_some_and(|(lease, rect)| {
-            next.get(&lease.owner) != Some(&rect)
+            next.get(&lease.owner).copied().or_else(|| {
+                live.host
+                    .world_ui_size(lease.owner)
+                    .map(|size| Rect::from_min_max(Vec2::ZERO, size))
+            }) != Some(rect)
                 || live.host.input_lease(lease.owner).ok() != Some(lease)
         }) {
             self.capture = None;
         }
-        self.pointers.retain(|owner, _| next.contains_key(owner));
+        self.pointers.retain(|owner, _| {
+            next.contains_key(owner) || live.host.world_ui_size(*owner).is_some()
+        });
         live.regions = next;
     }
     fn blur(live: &mut LiveApplicationUi) {
+        live.host.world_input().reset();
         live.host.scene_host.cancel_camera_navigation();
         live.scene_presentation.retire_input();
         Self::blur_ui(live);
@@ -228,6 +236,13 @@ impl ApplicationRunSurface {
         live.platform.clipboard_text = None;
         live.platform.clipboard_requests.clear();
         live.platform.clipboard_reports.clear();
+    }
+    fn input_rect(live: &LiveApplicationUi, owner: OwnerHandle) -> Option<Rect> {
+        live.regions.get(&owner).copied().or_else(|| {
+            live.host
+                .world_ui_size(owner)
+                .map(|size| Rect::from_min_max(Vec2::ZERO, size))
+        })
     }
     fn region_at(live: &LiveApplicationUi, point: Vec2) -> Option<OwnerHandle> {
         // Region geometry is disjoint. Stable ordering also covers border hit ties.
@@ -253,7 +268,13 @@ impl ApplicationRunSurface {
             return;
         }
         live.platform.cursor_icon = frame.cursor_icon;
-        live.platform.ime_position = frame.ime_position.map(|point| point + rect.min);
+        live.platform.ime_position = frame.ime_position.and_then(|point| {
+            if live.host.world_ui_size(owner).is_some() {
+                live.host.world_ui_caret(owner, point)
+            } else {
+                Some(point + rect.min)
+            }
+        });
         if frame.clipboard_text.is_some() {
             live.platform.clipboard_text = frame.clipboard_text;
         }
@@ -316,6 +337,11 @@ impl Widget for ApplicationRunSurface {
                 && live.authorized
                 && live.run.observe().state == RunState::Running
                 && (live.flush_input
+                    || live.host.world_ui_owners().any(|o| {
+                        live.host
+                            .driver(o)
+                            .is_ok_and(|driver| driver.any_view_needs_frame())
+                    })
                     || live.host.renderables().iter().any(|entry| {
                         live.host
                             .scene(entry.owner)
@@ -377,6 +403,36 @@ impl Widget for ApplicationRunSurface {
                     Self::collect_platform(live, entry.owner, rect, result.frame);
                 }
             }
+            let owners = live.host.world_ui_owners().collect::<Vec<_>>();
+            for owner in owners {
+                let Some(rect) = Self::input_rect(live, owner) else {
+                    continue;
+                };
+                let focused = live.focused == Some(owner) && live.window_focused;
+                if !live
+                    .host
+                    .driver(owner)
+                    .is_ok_and(|d| d.any_view_needs_frame())
+                    && !(focused && flush)
+                {
+                    continue;
+                }
+                if let Ok(lease) = live.host.input_lease(owner)
+                    && let Ok(result) = live.host.update_with_lease(
+                        live.run.session_mut(),
+                        rect.size(),
+                        UiInput {
+                            window_focused: Some(focused),
+                            delta_seconds,
+                            ..Default::default()
+                        },
+                        None,
+                        lease,
+                    )
+                {
+                    Self::collect_platform(live, owner, rect, result.frame);
+                }
+            }
             live.flush_input = false;
         }
         drop(shared);
@@ -411,6 +467,14 @@ impl Widget for ApplicationRunSurface {
                 if let (Some(rect), Ok(scene)) =
                     (live.regions.get(&entry.owner), live.host.scene(entry.owner))
                 {
+                    if !scene.surface_plans().is_empty()
+                        && let Ok(driver) = live.host.driver(entry.owner)
+                        && renderer
+                            .draw_mesh_translated_clipped(&driver.cached_mesh(), *rect, rect.min)
+                            .is_ok()
+                    {
+                        continue;
+                    }
                     let _ = renderer.render_scaled_translated_clipped(
                         *rect,
                         rect.min,
@@ -486,6 +550,12 @@ impl Widget for ApplicationRunSurface {
                 .iter()
                 .map(|(owner, rect)| (*owner, *rect))
                 .collect::<Vec<_>>();
+            if let Some(owner) = live.focused
+                && live.host.world_ui_size(owner).is_some()
+                && let Some(rect) = Self::input_rect(live, owner)
+            {
+                regions.push((owner, rect));
+            }
             regions.sort_by(|a, b| {
                 a.1.min
                     .x
@@ -559,13 +629,25 @@ impl Widget for ApplicationRunSurface {
             }),
             _ => region.is_some(),
         };
+        let position = match &event.kind {
+            UiEventKind::Pointer(p) => Some(p.position),
+            UiEventKind::Wheel(w) => Some(w.position),
+            _ => None,
+        };
+        let world_hit = if !hud_hit || live.host.world_input().is_captured() {
+            position.and_then(|p| live.host.world_pointer_at(p))
+        } else {
+            None
+        };
         live.scene_presentation
             .set_controller_mode(live.host.scene_host.camera_controller_kind());
         let camera_consumed = live.run.observe().state == RunState::Running
             && live.host.scene_host.active_scene().is_some()
-            && live
-                .scene_presentation
-                .handle_event(ctx, event, hud_hit || self.capture.is_some());
+            && live.scene_presentation.handle_event(
+                ctx,
+                event,
+                world_hit.is_some() || hud_hit || self.capture.is_some(),
+            );
         let navigation = live.scene_presentation.take_navigation();
         if let Err(error) = live.host.scene_host.camera_navigation(navigation) {
             self.diagnostic = Some(error.to_string());
@@ -585,11 +667,12 @@ impl Widget for ApplicationRunSurface {
         let owner = match &event.kind {
             UiEventKind::Pointer(pointer) => {
                 let captured = self.capture.filter(|(lease, rect)| {
-                    live.regions.get(&lease.owner) == Some(rect)
+                    Self::input_rect(live, lease.owner) == Some(*rect)
                         && live.host.input_lease(lease.owner).ok() == Some(*lease)
                 });
                 let candidate = captured
                     .map(|(lease, _)| lease.owner)
+                    .or_else(|| world_hit.map(|h| h.owner))
                     .or_else(|| Self::region_at(live, pointer.position));
                 let Some(owner) = candidate else { return };
                 if pointer.kind == PointerEventKind::Down {
@@ -597,13 +680,16 @@ impl Widget for ApplicationRunSurface {
                         Self::blur(live);
                         self.pointers.clear();
                     }
+                    live.host.world_input().press(world_hit);
                     live.focused = Some(owner);
                     ctx.request_focus();
                     ctx.capture_pointer();
                 }
-                let rect = live.regions[&owner];
+                let Some(rect) = Self::input_rect(live, owner) else {
+                    return;
+                };
                 let state = PointerState {
-                    position: pointer.position - rect.min,
+                    position: world_hit.map_or(pointer.position - rect.min, |h| h.point),
                     pressed: pointer.pressed && pointer.button == PointerButton::Primary,
                     released: pointer.kind == PointerEventKind::Up
                         && pointer.button == PointerButton::Primary,
@@ -625,6 +711,7 @@ impl Widget for ApplicationRunSurface {
                     PointerEventKind::Up | PointerEventKind::Cancel
                 ) {
                     self.capture = None;
+                    live.host.world_input().release();
                     ctx.release_pointer();
                 } else if pointer.kind == PointerEventKind::Down {
                     self.capture = live.host.input_lease(owner).ok().map(|lease| (lease, rect));
@@ -632,11 +719,15 @@ impl Widget for ApplicationRunSurface {
                 owner
             }
             UiEventKind::Wheel(wheel) => {
-                let Some(owner) = Self::region_at(live, wheel.position) else {
+                let Some(owner) = world_hit
+                    .map(|h| h.owner)
+                    .or_else(|| Self::region_at(live, wheel.position))
+                else {
                     return;
                 };
                 input.pointer = Some(PointerState {
-                    position: wheel.position - live.regions[&owner].min,
+                    position: world_hit
+                        .map_or_else(|| wheel.position - live.regions[&owner].min, |h| h.point),
                     ..Default::default()
                 });
                 input.scroll_delta = wheel.delta;
@@ -652,7 +743,7 @@ impl Widget for ApplicationRunSurface {
                 }
                 let Some(owner) = live
                     .focused
-                    .filter(|owner| live.regions.contains_key(owner))
+                    .filter(|owner| Self::input_rect(live, *owner).is_some())
                 else {
                     return;
                 };
@@ -665,7 +756,9 @@ impl Widget for ApplicationRunSurface {
             }
             _ => return,
         };
-        let rect = live.regions[&owner];
+        let Some(rect) = Self::input_rect(live, owner) else {
+            return;
+        };
         if let Ok(lease) = live.host.input_lease(owner) {
             let input_origin = live
                 .host

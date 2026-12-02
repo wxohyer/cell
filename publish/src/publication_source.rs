@@ -3,8 +3,8 @@
 use super::{FrozenAssetKey, FrozenRunInput, RunReadPolicy};
 use crate::input::FrozenBlob;
 use cell_project::{
-    ProjectEditCursor, ProjectRevision, ProjectSessionErrorCode as Code, ProjectSessionPort,
-    ProjectSessionPortError,
+    ProjectDocumentSource, ProjectEditCursor, ProjectRevision, ProjectSessionErrorCode as Code,
+    ProjectSessionPort, ProjectSessionPortError,
 };
 use cell_storage::{OperationContext, StorageError};
 use db::{AssetId, AssetKind, AssetPath, BlobId, ProjectId};
@@ -130,11 +130,34 @@ impl PublicationSourceEvidence {
         session: &dyn ProjectSessionPort,
     ) -> Result<(), ProjectSessionPortError> {
         self.verify_identity(session)?;
-        session.authorize_saved_publication_asset_views(
-            self.project,
-            &self.assets,
-            self.revision,
-        )?;
+        if let Some(documents) = session.document_session() {
+            documents.authorize_project_view()?;
+            let state = documents.state()?;
+            if state.publication_uncertain {
+                return Err(error(
+                    Code::RecoveryRequired,
+                    "recover before saved publication",
+                ));
+            }
+            if state.save_in_flight {
+                return Err(error(Code::Busy, "saved publication is in flight"));
+            }
+            if state.author != self.revision.value() {
+                return Err(error(
+                    Code::RevisionConflict,
+                    "original document source changed",
+                ));
+            }
+            for asset in &self.assets {
+                documents.authorize_asset_view(*asset)?;
+            }
+        } else {
+            session.authorize_saved_publication_asset_views(
+                self.project,
+                &self.assets,
+                self.revision,
+            )?;
+        }
         // Authorization providers may yield different metadata/permissions; retain
         // the same exact source after this formal permission observation too.
         self.verify_identity(session)
@@ -150,6 +173,58 @@ impl PublicationSourceEvidence {
     ) -> Result<(), ProjectSessionPortError> {
         check_context(context)?;
         self.verify_current(session)?;
+        if let Some(documents) = session.document_session() {
+            for resource in &self.resources {
+                check_context(context)?;
+                let revision = resource.key.pinned.ok_or_else(|| {
+                    error(
+                        Code::InvalidTarget,
+                        "publication evidence has no exact saved revision",
+                    )
+                })?;
+                let asset = documents
+                    .read_project_document_metadata(
+                        ProjectDocumentSource::Saved,
+                        resource.key.asset,
+                    )
+                    .await?;
+                if asset.id != resource.key.asset
+                    || asset.kind != resource.kind
+                    || asset.path != resource.path
+                    || asset.current_revision != Some(revision)
+                {
+                    return Err(error(
+                        Code::RevisionConflict,
+                        "original saved document metadata changed",
+                    ));
+                }
+                // Primary content was materialized and hashed from this immutable
+                // revision when freezing. Only the separate role index needs a read.
+                let roles = documents
+                    .document_blob_manifest(
+                        self.project,
+                        resource.key.asset,
+                        revision,
+                        self.revision,
+                        context.clone(),
+                    )
+                    .await?;
+                if roles.len() + 1 != resource.blobs.len()
+                    || roles.iter().any(|blob| {
+                        resource.blobs.get(&blob.role).is_none_or(|expected| {
+                            expected.hash != blob.blob || expected.bytes != blob.len
+                        })
+                    })
+                {
+                    return Err(error(
+                        Code::RevisionConflict,
+                        "original saved document role inventory changed",
+                    ));
+                }
+            }
+            check_context(context)?;
+            return self.verify_current(session);
+        }
         let saved = session
             .saved_publication_snapshot(self.project, self.revision)
             .await?;

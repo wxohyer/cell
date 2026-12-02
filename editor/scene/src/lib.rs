@@ -11,6 +11,7 @@ mod document_pages;
 mod material_bindings;
 mod material_editing;
 mod package_remap;
+mod ui_surface_editing;
 pub use material_editing::{SceneMaterialTarget, SceneMaterialValue};
 mod material_slots;
 pub use material_slots::SceneMaterialSlot;

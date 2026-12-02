@@ -3,6 +3,10 @@
 `ui_editor_frontend`（`frontend/ui`）提供 UI 作品的设计画布、层级、组件库、属性编辑和作者预览。
 它呈现作者状态、管理临时交互，将确认的编辑意图交给 Host 的正式命令路径。
 
+作者画布在现有缩放与裁剪范围内绘制课件 Scene，并将容器和 Plot 声明的离屏表面交给外层 Scene
+调度。标尺、设计选择框与手柄继续由画布合成。Inspector 的渲染属性走原项目命令；
+接受回执更新原有控件的表面策略，保留稳定节点、布局、输入和 Plot 状态。
+
 颜色弹层与滚动条的当前验证范围见[验收记录](docs/inspector-color-scrollbar-acceptance.md)。
 对齐控件复用 SegmentedControl 的职责、测试和实际运行结果见[对齐验收记录](docs/inspector-alignment-segmented-acceptance.md)。
 

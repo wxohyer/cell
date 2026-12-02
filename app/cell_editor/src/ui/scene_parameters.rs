@@ -205,6 +205,34 @@ impl CellEditor {
     }
 
     pub(super) fn scene_parameter_action(&mut self, ui_action: &eui::UiAction) -> bool {
+        if let Some((action, result)) = self
+            .scene_ui
+            .ui_surface_action(&mut self.declarative, ui_action)
+        {
+            let result = result.and_then(|candidate| {
+                if candidate.is_some() && !self.scene_parameter_target_valid(&action) {
+                    return Err("UI 表面目标已变化，请重新输入".into());
+                }
+                Ok(candidate)
+            });
+            match result {
+                Ok(Some(surface)) if !matches!(&action.kind, SceneComponentKind::UiSurface(previous) if *previous == surface) =>
+                {
+                    let outcome = self.project_controller.scene_submit_edit(
+                        SceneEditRequest::SetUiSurface {
+                            component: action.component,
+                            surface,
+                        },
+                        "修改 UI 表面",
+                        false,
+                    );
+                    self.apply_project_outcome(outcome);
+                }
+                Err(error) => self.apply_project_outcome(crate::scene_ui::status(error)),
+                _ => {}
+            }
+            return true;
+        }
         let Some(action) = self.scene_ui.parameter_action(ui_action) else {
             return false;
         };
@@ -428,6 +456,13 @@ impl CellEditor {
             return true;
         }
         let discrete = match action.intent {
+            ParameterIntent::AddUiSurface => Some((
+                SceneEditRequest::AddUiSurface {
+                    entity: action.entity,
+                    surface: Default::default(),
+                },
+                "添加 UI 表面",
+            )),
             ParameterIntent::AddAudioSource => Some((
                 SceneEditRequest::AddAudioSource {
                     entity: action.entity,
@@ -655,6 +690,7 @@ fn apply_intent(kind: &mut SceneComponentKind, intent: ParameterIntent) -> Resul
         | ParameterIntent::SetMainAudioListener(_)
         | ParameterIntent::AudioPreview(_) => return Err("声音管理不属于参数草稿".into()),
         ParameterIntent::AddCamera
+        | ParameterIntent::AddUiSurface
         | ParameterIntent::AddCameraController(_)
         | ParameterIntent::ReplaceCameraController(_)
         | ParameterIntent::RemoveComponent => return Err("组件管理不属于参数草稿".into()),

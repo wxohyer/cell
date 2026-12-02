@@ -84,7 +84,8 @@ pub struct SceneRuntimeData {
     pub behavior: Option<RuntimeBehaviorLink>,
     /// Exact selections for AssetId-only/floating domain references. No live catalog fallback.
     pub current_versions: Vec<RuntimeResourceVersion>,
-    /// Complete direct geometry/audio/FX closure; compiled behavior resources live in its plan.
+    /// Complete direct geometry, audio, effect and UI surface closure.
+    /// Compiled behavior resources live in the binding plan.
     pub dependencies: Vec<RuntimeResourceDependency>,
 }
 
@@ -336,6 +337,44 @@ impl PrefabRuntimeData {
 mod tests {
     use super::*;
     use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+
+    #[test]
+    fn ui_surface_uses_the_exact_ui_version_and_preserves_the_container_identity() {
+        let mut ids = SequenceIdGenerator::new(86_009);
+        let mut scene = SceneDocument::new("Wall");
+        let entity = scene.create_entity(&mut ids, None, "UI surface").unwrap();
+        let asset = ids.generate();
+        let version = ResourceVersion {
+            asset,
+            revision: ids.generate(),
+        };
+        let surface = crate::ui_surface::UiSurface {
+            source: Some(crate::asset::AssetRef {
+                asset,
+                revision: None,
+            }),
+            node: Some(ids.generate()),
+            ..Default::default()
+        };
+        scene
+            .add_component(&mut ids, entity, SceneComponentKind::UiSurface(surface))
+            .unwrap();
+        assert!(SceneRuntimeData::from_scene(&scene, &BTreeMap::new()).is_err());
+        let data =
+            SceneRuntimeData::from_scene(&scene, &BTreeMap::from([(asset, version)])).unwrap();
+        assert_eq!(
+            data.dependencies[0].expected_kind,
+            Some(crate::ui_surface::ui_asset_kind())
+        );
+        assert_eq!(data.current_version_map().unwrap()[&asset], version);
+        let bytes = data.encode(Default::default()).unwrap();
+        let decoded = SceneRuntimeData::decode(&bytes, Default::default()).unwrap();
+        assert_eq!(decoded.to_scene().unwrap(), scene);
+        let mut incorrect = decoded;
+        incorrect.dependencies.clear();
+        assert!(incorrect.encode(Default::default()).is_err());
+    }
+
     fn fixture() -> (
         SceneDocument,
         BTreeMap<AssetId, ResourceVersion>,

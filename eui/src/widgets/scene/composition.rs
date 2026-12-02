@@ -260,6 +260,7 @@ impl UiScene {
     }
 
     fn arrange_root_with_requests(&mut self, size: Vec2, paths: Vec<Vec<WidgetId>>) {
+        self.surface_hit_revision = self.surface_hit_revision.wrapping_add(1);
         // arrange 可能消费容器 Layout 失效。即使所有 Widget 随后变干净，
         // 旧基础网格仍描述旧几何/可见性，因此实际布局必须退役该缓存。
         self.cached_base_checkpoint = None;
@@ -501,7 +502,16 @@ impl UiScene {
                     .is_none_or(|path| !path.iter().any(|id| portal_owners.contains(id)))
             })
         });
+        let (mut composition, overlays_clean) = self.final_composition_state();
+        let subtree_exports = self.surfaces.has_subtree_export(self.root.id());
+        let exported_overlay_dirty = subtree_exports
+            && (!overlays_clean
+                || self
+                    .cached_final_composition
+                    .as_ref()
+                    .is_none_or(|saved| saved.overlays != composition.overlays));
         let base_dirty = explicit_base_paint
+            || exported_overlay_dirty
             || self.surface_composition_dirty
             || crate::renderer::validate_mesh(
                 &self.cached_mesh,
@@ -514,7 +524,6 @@ impl UiScene {
             || portal_owners != self.cached_portal_owners
             || tree_invalidation_excluding(self.root.as_ref(), &portal_owners).needs_paint();
         self.last_base_mesh_reused = !base_dirty;
-        let (mut composition, overlays_clean) = self.final_composition_state();
         if !base_dirty
             && !explicit_paint
             && overlays_clean
@@ -537,6 +546,9 @@ impl UiScene {
                 .cached_icon_stamp
                 .same_sources(self.prepared_icons.stamp);
             let portals_changed = portal_owners != self.cached_portal_owners;
+            if portals_changed {
+                self.surface_hit_revision = self.surface_hit_revision.wrapping_add(1);
+            }
             if icon_sources_changed || portals_changed {
                 if self.surfaces.has_boundaries() {
                     log::debug!(target: "cell_ui_surface",
@@ -555,7 +567,24 @@ impl UiScene {
         }
         let mut font = self.font.borrow_mut();
         let images = self.images.borrow();
+        let surface_dpr = self.surfaces.pixel_scale(self.icon_dpr);
         if base_dirty {
+            let root = self.root.as_ref();
+            let index = &self.widget_index;
+            let overlays = &self.overlays;
+            let paint_exported_overlays = |owner, renderer: &mut Renderer<'_>| {
+                let Some(owner_path) = index.active_path(owner) else {
+                    return;
+                };
+                for entry in overlays.entries() {
+                    if index
+                        .active_path(entry.owner)
+                        .is_some_and(|path| path.starts_with(owner_path))
+                    {
+                        render_overlay_entry(root, entry, renderer);
+                    }
+                }
+            };
             let mut renderer = Renderer::new(&mut font, Some(&*images));
             renderer.set_icons(&self.prepared_icons);
             renderer.set_portal_owners(portal_owners.iter().copied());
@@ -563,21 +592,29 @@ impl UiScene {
             if let Some(size) = self.last_size {
                 let viewport = Rect::from_min_max(Vec2::ZERO, size);
                 renderer.push_clip(viewport);
-                if self.surfaces.has_boundaries() {
-                    renderer.set_surfaces(&mut self.surfaces, viewport, self.icon_dpr);
-                }
+                let root_export = self
+                    .surfaces
+                    .local_registration(self.root.id())
+                    .filter(|registration| registration.exported)
+                    .map(|registration| registration.owner);
+                renderer.set_surfaces(&mut self.surfaces, viewport, surface_dpr, root_export);
+            }
+            if subtree_exports && !overlays.entries().is_empty() {
+                renderer.set_surface_overlay_paint(&paint_exported_overlays);
             }
             renderer.render_widget(self.root.as_ref());
             if viewport_clipped {
                 renderer.pop_clip();
             }
-            let base_mesh = renderer.into_mesh();
+            let (base_mesh, export_mesh) = renderer.into_surface_meshes();
+            self.surfaces.set_root_export_base(export_mesh);
             self.cached_base_checkpoint = Some(base_mesh.checkpoint());
             self.cached_mesh = Arc::new(base_mesh);
         } else if let Some(checkpoint) = self.cached_base_checkpoint {
             Arc::make_mut(&mut self.cached_mesh).truncate(checkpoint);
         }
 
+        let mut exported_overlays = None;
         if !self.overlays.entries().is_empty() {
             let mut renderer = Renderer::new(&mut font, Some(&*images));
             renderer.set_icons(&self.prepared_icons);
@@ -600,6 +637,7 @@ impl UiScene {
             )
             .expect("base mesh was validated before composition");
             Arc::make_mut(&mut self.cached_mesh).append(&overlay_mesh);
+            exported_overlays = Some(overlay_mesh);
         }
 
         crate::renderer::rebase_mesh(
@@ -613,12 +651,23 @@ impl UiScene {
         self.cached_icon_stamp = self.prepared_icons.stamp;
         composition.font = font.texture_version();
         composition.images = images.texture_version();
+        if font.last_error().is_none()
+            && let Some(size) = self.last_size
+        {
+            self.surfaces.capture_root_export(
+                self.root.id(),
+                Rect::from_min_max(Vec2::ZERO, size),
+                surface_dpr,
+                &self.cached_mesh,
+                exported_overlays.as_ref(),
+                composition.font,
+                composition.images,
+            );
+        }
+        self.surfaces
+            .finish_frame(composition.font, composition.images);
         if base_dirty {
-            self.surfaces
-                .finish_frame(composition.font, composition.images);
             self.surface_composition_dirty = false;
-        } else {
-            self.surfaces.rebase(composition.font, composition.images);
         }
         self.cached_final_composition = Some(composition);
         self.dirty = false;

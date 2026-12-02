@@ -15,6 +15,7 @@ pub enum ParameterIntent {
     Controller(crate::inspector_camera_controller::ControllerIntent),
     Audio(crate::inspector_audio::AudioIntent),
     AddAudioSource,
+    AddUiSurface,
     AddAudioListener,
     SetMainAudioListener(bool),
     AudioPreview(bool),

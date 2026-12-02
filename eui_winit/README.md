@@ -9,6 +9,8 @@ Web 嵌入可调用 `run_web_app::<U>(spec, canvas)`，复用同一 WebHost 与 
 候选完成退休后才成立，随后可在同页创建新 Host。调用方 Canvas 不被删除，Host 的窗口、
 surface 和监听器随退出释放。每页同时仅支持一个活跃或正在退休的 Host，多个实例使用 iframe。
 旧初始化、首帧验证和设备错误回调不能发布到新 Host；默认 `run_app` 的创建 Canvas 路径保留。
+安装新 Renderer 时，Host 撤销主场景和应用内独立 UI 场景的纹理驻留标记。独立场景通过
+`invalidate_detached_ui_surface_residency` 接收通知并保留控件焦点与输入租约。
 
 窗口激活/失焦同样只经 `InputFrame` 进入 EUI：Host 不另存 Widget 焦点。失焦时 EUI
 保留逻辑焦点用于返回窗口后的恢复，同时停止 IME 平台定位并隐藏焦点视觉。
@@ -280,8 +282,16 @@ cargo run -p widgets
 
 ## 声明式容器的离屏绘制
 
-Host 在应用其他图像生产者之后，处理当前 EUI 场景的单层表面计划。首次或失效时窗口可直接绘制。只有对应纹理已经成功提交，下一次普通合成才使用该纹理。连续变化的已挂载表面等待内容代次稳定一帧再烘焙；失焦、键盘、IME 和命中继续使用同一控件树。
-可选诊断 `RUST_LOG=cell_ui_surface=debug` 分别输出 CPU 捕获、纹理采样、成功提交的离屏 pass，以及窗口提交时间。计时对照应关闭详细日志。[EUI 表面 API](../eui/README.md) · [GPU 纹理合同](../render/README.md)
+Host 在应用普通 GPU 生产者之后处理 EUI 表面。独立布局的 Scene 使用宿主的字体和
+图像图集，应用通过 `gpu_ui_surface_plans` 添加它的计划，经 `gpu_ui_surface_ready`
+转发生效代次。Host 先处理显式导出及其依赖，拒绝循环或缺失代次。首次或失效时窗口
+可使用直绘；连续变化的可选表面等代次稳定一帧后烘焙。
+
+`encode_gpu_frame_after_ui_surfaces` 可在同一 encoder 后续 pass 通过
+`UiSurfaceGpuFrame::ui_surface` 读取目标并保留提交租约。`gpu_frame_presented`
+在主窗口已提交呈现后触发，可发布匹配的命中快照。可选诊断
+`RUST_LOG=cell_ui_surface=debug` 输出 CPU 捕获、依赖、回退、提交和窗口帧间隔。
+[EUI 表面 API](../eui/README.md) · [GPU 纹理合同](../render/README.md)
 
 ## GPU 图像生产回调
 

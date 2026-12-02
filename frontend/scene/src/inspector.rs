@@ -11,6 +11,7 @@ pub fn component_name(kind: &SceneComponentKind) -> &str {
         SceneComponentKind::Transform(_) => "Transform",
         SceneComponentKind::Effect(_) => "Effect",
         SceneComponentKind::AudioSource(_) => "声音源（AudioSource）",
+        SceneComponentKind::UiSurface(_) => "UI 表面",
         SceneComponentKind::AudioListener(_) => "声音监听器（AudioListener）",
         SceneComponentKind::MeshRenderer { .. } => "MeshRenderer",
         SceneComponentKind::SkinnedMeshRenderer { .. } => "SkinnedMeshRenderer",

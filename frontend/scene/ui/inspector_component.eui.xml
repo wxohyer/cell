@@ -90,6 +90,47 @@
             </Visibility>
           </VBox>
         </Visibility>
+        <Visibility id="scene-ui-surface-parameters" state="collapsed" slot-cross-align="stretch">
+          <VBox class="ce-material-row">
+            <Label class="ce-material-label" text="UI 资源"/>
+            <Select id="scene-ui-surface-source"/>
+            <Label class="ce-material-label" text="固定版本 AssetRevisionId（可选）"/>
+            <TextInput id="scene-ui-surface-revision" placeholder="留空跟随当前版本"/>
+            <Label class="ce-material-label" text="容器节点 UiNodeId（可选）"/>
+            <TextInput id="scene-ui-surface-node" placeholder="留空使用整份 UI"/>
+            <Label class="ce-material-label" text="共享实例名称（可选）"/>
+            <TextInput id="scene-ui-surface-instance" placeholder="留空使用独立实例"/>
+            <Label class="ce-material-label" text="表面形状"/>
+            <Select id="scene-ui-surface-shape">
+              <Option value="plane" label="平面"/>
+              <Option value="arc" label="圆弧"/>
+            </Select>
+            <Label class="ce-material-label" text="圆弧角度（度）和分段数"/>
+            <HBox spacing="6">
+              <TextInput id="scene-ui-surface-angle"/>
+              <TextInput id="scene-ui-surface-segments"/>
+            </HBox>
+            <Label class="ce-material-label" text="UI 逻辑宽度和高度"/>
+            <HBox spacing="6">
+              <TextInput id="scene-ui-surface-width"/>
+              <TextInput id="scene-ui-surface-height"/>
+            </HBox>
+            <Label class="ce-material-label" text="世界宽度（米）"/>
+            <TextInput id="scene-ui-surface-world-width"/>
+            <Label class="ce-material-label" text="分辨率倍数"/>
+            <Select id="scene-ui-surface-scale">
+              <Option value="1" label="1×"/>
+              <Option value="2" label="2×"/>
+              <Option value="3" label="3×"/>
+              <Option value="4" label="4×"/>
+            </Select>
+            <Checkbox id="scene-ui-surface-interactive" text="允许交互"/>
+            <HBox spacing="6">
+              <Button id="scene-ui-surface-apply" text="应用"/>
+              <Button id="scene-ui-surface-reset" text="取消修改"/>
+            </HBox>
+          </VBox>
+        </Visibility>
         <Visibility id="scene-controller-parameters" state="collapsed" slot-cross-align="stretch">
           <VBox padding="0" spacing="6">
             <Checkbox id="scene-controller-enabled" text="启用控制器"/>

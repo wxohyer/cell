@@ -18,6 +18,30 @@ pub struct PickCamera {
     pub origin: [f64; 3],
 }
 
+impl PickCamera {
+    /// Map a world point through the displayed WebGPU camera to logical pixels.
+    pub fn project_point(self, world: [f64; 3], viewport: [f32; 2]) -> Option<[f32; 2]> {
+        if !viewport.iter().all(|v| v.is_finite() && *v > 0.) {
+            return None;
+        }
+        let [x, y, z] = sub(world, self.origin);
+        let point = [x, y, z, 1.];
+        let [x, y, z, w] = std::array::from_fn(|row| {
+            (0..4)
+                .map(|i| f64::from(self.view_projection[i][row]) * point[i])
+                .sum::<f64>()
+        });
+        if w <= 0. || !(0. ..=w).contains(&z) {
+            return None;
+        }
+        let pixel = [
+            ((0.5 + x / (2. * w)) * f64::from(viewport[0])) as f32,
+            ((0.5 - y / (2. * w)) * f64::from(viewport[1])) as f32,
+        ];
+        pixel.iter().all(|v| v.is_finite()).then_some(pixel)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PickRay {
     pub origin: [f64; 3],
@@ -390,13 +414,12 @@ impl PickService {
         ];
         let near = unproject(inverse, [ndc[0], ndc[1], 0., 1.])?;
         let far = unproject(inverse, [ndc[0], ndc[1], 1., 1.])?;
-        let near = add(near, request.camera.origin);
-        let far = add(far, request.camera.origin);
         let direction = normalize(sub(far, near))?;
-        Ok(PickRay {
-            origin: near,
-            direction,
-        })
+        let origin = add(near, request.camera.origin);
+        if !finite3(origin) {
+            return Err(PickError::InvalidRay);
+        }
+        Ok(PickRay { origin, direction })
     }
 
     pub fn pick<S: PickGeometrySource>(
@@ -409,6 +432,70 @@ impl PickService {
             return Err(PickError::Budget);
         }
         let ray = Self::ray_for_screen(request)?;
+        let mut hits = self.pick_triangles(projection, ray, source, &|_| Some(request.backface))?;
+        hits.extend(pick_world_lines(projection, request, ray)?);
+        finish_hits(hits, request.max_hits)
+    }
+
+    /// Scene mesh hits for a device-independent world ray, sorted by world distance.
+    /// World lines are screen-space tools and continue to use the screen entry point.
+    pub fn pick_ray<S: PickGeometrySource>(
+        &mut self,
+        projection: &SceneProjection,
+        ray: PickRay,
+        backface: PickBackfaceMode,
+        max_hits: usize,
+        source: &S,
+    ) -> Result<PickResult, PickError> {
+        self.pick_ray_where(projection, ray, backface, max_hits, source, |_| true)
+    }
+
+    /// Select eligible static blockers before applying the result limit.
+    pub fn pick_ray_where<S: PickGeometrySource>(
+        &mut self,
+        projection: &SceneProjection,
+        ray: PickRay,
+        backface: PickBackfaceMode,
+        max_hits: usize,
+        source: &S,
+        accepts: impl Fn(&crate::projection::StaticDraw) -> bool,
+    ) -> Result<PickResult, PickError> {
+        self.pick_ray_with(projection, ray, max_hits, source, |draw| {
+            accepts(draw).then_some(backface)
+        })
+    }
+
+    /// The display can choose the same sidedness it uses for each solid mesh.
+    /// Returning None excludes a draw from the ray query.
+    pub fn pick_ray_with<S: PickGeometrySource>(
+        &mut self,
+        projection: &SceneProjection,
+        ray: PickRay,
+        max_hits: usize,
+        source: &S,
+        sidedness: impl Fn(&crate::projection::StaticDraw) -> Option<PickBackfaceMode>,
+    ) -> Result<PickResult, PickError> {
+        if max_hits == 0 || max_hits > 4096 {
+            return Err(PickError::Budget);
+        }
+        if !finite3(ray.origin) {
+            return Err(PickError::InvalidRay);
+        }
+        let ray = PickRay {
+            direction: normalize(ray.direction)?,
+            ..ray
+        };
+        let hits = self.pick_triangles(projection, ray, source, &sidedness)?;
+        finish_hits(hits, max_hits)
+    }
+
+    fn pick_triangles<S: PickGeometrySource>(
+        &mut self,
+        projection: &SceneProjection,
+        ray: PickRay,
+        source: &S,
+        sidedness: &impl Fn(&crate::projection::StaticDraw) -> Option<PickBackfaceMode>,
+    ) -> Result<Vec<PickHit>, PickError> {
         self.ensure_scene_index(projection, source)?;
         let mut hits = Vec::new();
         let mut candidates = Vec::new();
@@ -421,6 +508,9 @@ impl PickService {
             let index = self.scene_index.as_ref().expect("scene index exists");
             let entry = &index.entries[entry_index];
             let draw = &projection.draws[entry.draw_index];
+            let Some(backface) = sidedness(draw) else {
+                continue;
+            };
             let primitive = &entry.primitive;
             if draw.section_plane.is_some_and(|section| {
                 let p = section.plane;
@@ -457,7 +547,7 @@ impl PickService {
                 else {
                     continue;
                 };
-                if request.backface == PickBackfaceMode::CullBackFaces && !front {
+                if backface == PickBackfaceMode::CullBackFaces && !front {
                     continue;
                 }
                 let local_position = add3(add3(scale3(a, 1. - u - v), scale3(b, u)), scale3(c, v));
@@ -511,15 +601,7 @@ impl PickService {
                 });
             }
         }
-        hits.extend(pick_world_lines(projection, request, ray)?);
-        hits.sort_by(|a, b| {
-            a.distance
-                .total_cmp(&b.distance)
-                .then_with(|| a.draw.cmp(&b.draw))
-                .then_with(|| a.triangle_index.cmp(&b.triangle_index))
-        });
-        hits.truncate(request.max_hits);
-        Ok(PickResult { hits })
+        Ok(hits)
     }
 
     fn ensure_scene_index<S: PickGeometrySource>(
@@ -703,7 +785,21 @@ impl PickService {
     }
 }
 
-fn ray_triangle(
+fn finish_hits(mut hits: Vec<PickHit>, max_hits: usize) -> Result<PickResult, PickError> {
+    if max_hits == 0 || max_hits > 4096 {
+        return Err(PickError::Budget);
+    }
+    hits.sort_by(|a, b| {
+        a.distance
+            .total_cmp(&b.distance)
+            .then_with(|| a.draw.cmp(&b.draw))
+            .then_with(|| a.triangle_index.cmp(&b.triangle_index))
+    });
+    hits.truncate(max_hits);
+    Ok(PickResult { hits })
+}
+
+pub(crate) fn ray_triangle(
     origin: [f64; 3],
     direction: [f64; 3],
     a: [f64; 3],
@@ -714,24 +810,24 @@ fn ray_triangle(
     let edge2 = sub(c, a);
     let p = cross(direction, edge2);
     let determinant = dot(edge1, p);
-    let scale = length(edge1).max(length(edge2)).max(1.);
-    let epsilon = 1e-12 * scale;
-    if !determinant.is_finite() || determinant.abs() <= epsilon {
+    let parallel_tolerance = 1e-12 * length(edge1) * length(edge2) * length(direction);
+    if !determinant.is_finite() || determinant.abs() <= parallel_tolerance {
         return None;
     }
     let inverse = 1. / determinant;
     let q = sub(origin, a);
     let u = dot(q, p) * inverse;
-    if u < -epsilon || u > 1. + epsilon {
+    const EDGE_TOLERANCE: f64 = 1e-10;
+    if !(-EDGE_TOLERANCE..=1. + EDGE_TOLERANCE).contains(&u) {
         return None;
     }
     let r = cross(q, edge1);
     let v = dot(direction, r) * inverse;
-    if v < -epsilon || u + v > 1. + epsilon {
+    if v < -EDGE_TOLERANCE || u + v > 1. + EDGE_TOLERANCE {
         return None;
     }
     let t = dot(edge2, r) * inverse;
-    (t >= -epsilon && t.is_finite()).then_some((t.max(0.), u, v, determinant > 0.))
+    (t >= -1e-12 && t.is_finite()).then_some((t.max(0.), u, v, determinant > 0.))
 }
 
 fn world_bounds(world: Affine3d, bounds: Bounds) -> Option<[[f64; 3]; 2]> {
@@ -1024,7 +1120,7 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 fn length(a: [f64; 3]) -> f64 {
     dot(a, a).sqrt()
 }
-fn normalize(a: [f64; 3]) -> Result<[f64; 3], PickError> {
+pub(crate) fn normalize(a: [f64; 3]) -> Result<[f64; 3], PickError> {
     let length = length(a);
     if !length.is_finite() || length <= 1e-15 {
         return Err(PickError::InvalidRay);
@@ -1138,6 +1234,38 @@ mod tests {
         assert_eq!(result.hits.len(), 1);
         assert_eq!(result.nearest().unwrap().triangle_index, 0);
         assert!((result.nearest().unwrap().distance - 0.5).abs() < 1e-9);
+        let ray = PickRay {
+            origin: [0.; 3],
+            direction: [0., 0., 9.],
+        };
+        assert_eq!(
+            picker
+                .pick_ray(
+                    &projection,
+                    ray,
+                    PickBackfaceMode::IncludeBackFaces,
+                    1,
+                    &source
+                )
+                .unwrap(),
+            result,
+        );
+        assert!(
+            picker
+                .pick_ray_with(&projection, ray, 1, &source, |_| None)
+                .unwrap()
+                .hits
+                .is_empty()
+        );
+        assert!(
+            picker
+                .pick_ray_with(&projection, ray, 1, &source, |_| Some(
+                    PickBackfaceMode::CullBackFaces
+                ),)
+                .unwrap()
+                .hits
+                .is_empty()
+        );
     }
     #[test]
     fn section_hides_front_hit_without_losing_visible_back_of_same_draw_or_rebuilding_bvh() {

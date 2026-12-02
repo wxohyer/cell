@@ -4,4 +4,4 @@ pub mod mesh_renderer;
 pub mod surface_cache;
 pub mod vector;
 
-mod resources;
+pub(crate) mod resources;

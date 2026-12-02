@@ -580,7 +580,8 @@ impl SceneProjectAdapter {
                             "scene.camera_set" => node.kind.as_str() == "scene.component.camera",
                             "scene.camera_main_set" => !is_prefab,
                             "scene.audio_listener_main_set" => !is_prefab,
-                            "scene.audio_source_create" | "scene.audio_source_add" => true,
+                            "scene.audio_source_create" | "scene.audio_source_add" | "scene.ui_surface_add" => true,
+                            "scene.ui_surface_set" => node.kind.as_str() == "scene.component.ui_surface",
                             "scene.audio_source_set" => node.kind.as_str() == "scene.component.audio_source",
                             "scene.audio_listener_set" => node.kind.as_str() == "scene.component.audio_listener",
                             "scene.audio_listener_add" => target_entity(&node.reference).ok().and_then(|id| scene.entities.get(&id))
@@ -1226,6 +1227,9 @@ fn apply_request(
         | "scene.curve_make_editable"
         | "scene.curve_closed_set" => {
             crate::parametric_editing::apply(scene, request, &mut ids)?;
+        }
+        "scene.ui_surface_add" | "scene.ui_surface_set" => {
+            crate::ui_surface_editing::apply(scene, request, &mut ids)?;
         }
         "scene.audio_source_create"
         | "scene.audio_source_add"
@@ -2014,6 +2018,9 @@ fn component_node(asset: AssetId, component: &SceneComponent) -> SemanticNode {
 fn component_properties(
     kind: &SceneComponentKind,
 ) -> (SemanticName, BTreeMap<SemanticName, SemanticProperty>) {
+    if let Some(value) = crate::ui_surface_editing::properties(kind) {
+        return value;
+    }
     if let Some(value) = crate::audio_editing::properties(kind) {
         return value;
     }
@@ -2449,6 +2456,7 @@ fn semantic_value(value: &SceneValue) -> SemanticValue {
 fn component_label(kind: &SceneComponentKind) -> &'static str {
     match kind {
         SceneComponentKind::AudioSource(_) => return "AudioSource",
+        SceneComponentKind::UiSurface(_) => return "UiSurface",
         SceneComponentKind::AudioListener(_) => return "AudioListener",
         _ => {}
     }

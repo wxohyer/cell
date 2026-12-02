@@ -18,6 +18,7 @@ pub mod native_dialog;
 mod platform;
 #[cfg(not(target_arch = "wasm32"))]
 mod startup_visibility;
+mod surface_graph;
 mod surface_settling;
 mod ui_font_preparation;
 mod ui_preparation_retry;
@@ -386,6 +387,33 @@ pub struct UiGpuFrame<'a> {
     pub scale_factor: f32,
 }
 
+/// GPU consumer phase after UI surface producers have encoded in the same frame.
+pub struct UiSurfaceGpuFrame<'a> {
+    pub frame: UiGpuFrame<'a>,
+    surfaces: &'a render::ui::surface_cache::UiSurfaceCache,
+}
+
+impl UiSurfaceGpuFrame<'_> {
+    /// Exact generation already submitted, or produced earlier in this encoder.
+    /// It remains leased through the tracked submission.
+    pub fn ui_surface(
+        &mut self,
+        image: eui::ExternalImageId,
+        generation: u64,
+    ) -> Result<
+        Option<Arc<render::ui::external_image::ExternalImageTarget>>,
+        render::core::resource_budget::ResourceBudgetError,
+    > {
+        let target = self
+            .surfaces
+            .frame_output(self.frame.images, image, generation);
+        if let Some(target) = target {
+            target.pin_frame(self.frame.pins)?;
+        }
+        Ok(target.cloned())
+    }
+}
+
 fn accessibility_changed(hint: Option<bool>, mesh_changed: bool) -> bool {
     hint.unwrap_or(mesh_changed)
 }
@@ -514,6 +542,31 @@ pub trait EuiApplication: 'static {
     /// Web acquires after preparation. Encoding is not submission; a transient
     /// Web acquisition failure still submits admitted offscreen work for retirement.
     fn encode_gpu_frame(&mut self, _frame: &mut UiGpuFrame<'_>) {}
+
+    /// Append plans from independently laid out UI scenes that share this host's atlases.
+    fn gpu_ui_surface_plans(&self, _plans: &mut Vec<eui::UiSurfacePlan>) {}
+
+    /// Withdraw detached UI scenes' residency when a new renderer is installed.
+    /// This affects paint only. Resizing a surface or changing DPI does not call it.
+    fn invalidate_detached_ui_surface_residency(&mut self) {}
+
+    /// Route detached scene residency. True requests another layout/paint turn.
+    fn gpu_ui_surface_ready(
+        &mut self,
+        _image: eui::ExternalImageId,
+        _generation: u64,
+        _ready: bool,
+    ) -> bool {
+        false
+    }
+
+    /// Encode consumers of UI surfaces after their exact GPU outputs are available.
+    fn encode_gpu_frame_after_ui_surfaces(&mut self, _frame: &mut UiSurfaceGpuFrame<'_>) {}
+
+    /// Publish a successfully queued window image's matching interaction snapshot.
+    fn gpu_frame_presented(&mut self) {}
+
+    fn observe_ui_surface_stats(&mut self, _stats: render::ui::surface_cache::UiSurfaceStats) {}
 
     fn gpu_frame_resource_limits(&self) -> FrameResourceLimits {
         FrameResourceLimits::default()
@@ -818,6 +871,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                                 scheduler.set_frame_policy(FramePolicy::Dirty);
                                 scheduler.set_continuous_redraw(false);
                             }
+                            Err(HostRenderError::SurfaceRepaint) => {}
                             Err(HostRenderError::Resources(error)) => {
                                 log::error!("GPU frame submission rejected: {error}");
                             }
@@ -1059,7 +1113,8 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                                     host.scheduler.set_frame_policy(FramePolicy::Dirty);
                                     host.scheduler.set_continuous_redraw(false);
                                 }
-                                Err(HostRenderError::Resources(error)) => {
+                                Err(HostRenderError::SurfaceRepaint) => {}
+                            Err(HostRenderError::Resources(error)) => {
                                     log::error!("GPU frame submission rejected: {error}");
                                 }
                                 Err(HostRenderError::Surface(error)) => match surface_error_action(&error) {
@@ -1464,6 +1519,35 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
 
     fn encode_gpu_frame(&mut self, frame: &mut UiGpuFrame<'_>) {
         self.app.encode_gpu_frame(frame);
+    }
+
+    fn gpu_ui_surface_plans(&self, plans: &mut Vec<eui::UiSurfacePlan>) {
+        self.app.gpu_ui_surface_plans(plans);
+    }
+
+    fn invalidate_detached_ui_surface_residency(&mut self) {
+        self.app.invalidate_detached_ui_surface_residency();
+    }
+
+    fn gpu_ui_surface_ready(
+        &mut self,
+        image: eui::ExternalImageId,
+        generation: u64,
+        ready: bool,
+    ) -> bool {
+        self.app.gpu_ui_surface_ready(image, generation, ready)
+    }
+
+    fn encode_gpu_frame_after_ui_surfaces(&mut self, frame: &mut UiSurfaceGpuFrame<'_>) {
+        self.app.encode_gpu_frame_after_ui_surfaces(frame);
+    }
+
+    fn gpu_frame_presented(&mut self) {
+        self.app.gpu_frame_presented();
+    }
+
+    fn observe_ui_surface_stats(&mut self, stats: render::ui::surface_cache::UiSurfaceStats) {
+        self.app.observe_ui_surface_stats(stats);
     }
 
     fn gpu_frame_resource_limits(&self) -> FrameResourceLimits {
@@ -2043,6 +2127,7 @@ mod web {
                                 self.scheduler.set_frame_policy(FramePolicy::Dirty);
                                 self.scheduler.set_continuous_redraw(false);
                             }
+                            Err(HostRenderError::SurfaceRepaint) => {}
                             Err(HostRenderError::Resources(error)) => {
                                 if state.gpu_submission_deferred {
                                     // A tracked in-flight frame owns the retry wake. This is
@@ -2451,6 +2536,7 @@ impl OverlayTitleBarInteraction {
 #[derive(Debug)]
 enum HostRenderError {
     Surface(CurrentSurfaceTexture),
+    SurfaceRepaint,
     Font,
     Resources(render::core::resource_budget::ResourceBudgetError),
 }
@@ -2764,6 +2850,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return Err((error.into(), app));
         }
         app.runtime_mut().scene_mut().invalidate_surface_residency();
+        app.invalidate_detached_ui_surface_residency();
         app.runtime_mut().set_scale_factor(scale);
         if let Err(error) = renderer
             .try_update_font_atlas(&bootstrap.context, &app.runtime().font_atlas())
@@ -3563,6 +3650,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let domain = self.bootstrap.context.device_resources();
         self.gpu_submission_deferred =
             host_submission_backpressure(error, domain.has_pending_frames());
+        if self.gpu_submission_deferred {
+            self.surface_cache.record_submission_deferred();
+        }
         #[cfg(target_arch = "wasm32")]
         if self.gpu_submission_deferred {
             // Real queue completion only. Ordinary pending work does not request new frames.
@@ -3721,55 +3811,125 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 log::debug!(target: "cell_ui_surface", "direct owner={:?} reason={:?}", fallback.owner, fallback.reason);
             }
         }
-        let plans = scene.surface_plans();
+        let mut plans = scene.surface_plans().to_vec();
+        self.app.gpu_ui_surface_plans(&mut plans);
+        let graph = surface_graph::SurfaceGraph::build(&plans);
+        let visible = graph
+            .order
+            .iter()
+            .map(|index| plans[*index].image)
+            .collect::<std::collections::HashSet<_>>();
         self.surface_cache
-            .retain_surfaces(&mut self.renderer, |id| {
-                plans.iter().any(|plan| plan.image == id)
-            });
-        self.surface_settling
-            .retain(|owner| plans.iter().any(|plan| plan.owner == owner));
-        if plans.iter().any(|plan| !plan.sampled) {
-            // A cold optional surface cannot consume pin slots needed by the window itself.
+            .retain_surfaces(&mut self.renderer, |id| visible.contains(&id));
+        self.surface_settling.retain(|id| visible.contains(&id));
+        if !plans.is_empty() {
+            // Optional surfaces cannot consume pin slots needed by the window itself.
             self.renderer
                 .pin_frame(&mut pins)
                 .map_err(HostRenderError::Resources)?;
         }
         let mut surface_receipts = Vec::new();
-        for plan in plans {
-            log::debug!(target: "cell_ui_surface", "plan owner={:?} sampled={} generation={}", plan.owner, plan.sampled, plan.generation);
-            if self.surface_settling.changing(plan.owner, plan.generation) && !plan.sampled {
+        let mut lost_sampled_surface = false;
+        for index in graph.rejected {
+            let plan = &plans[index];
+            log::debug!(target: "cell_ui_surface",
+                "direct owner={:?} generation={} reason=invalid_dependency_graph", plan.owner, plan.generation);
+            self.surface_cache.record_graph_rejection();
+            if plan.sampled {
+                let changed = self.app.runtime_mut().scene_mut().set_surface_ready(
+                    plan.image,
+                    plan.generation,
+                    false,
+                );
+                let detached_changed =
+                    self.app
+                        .gpu_ui_surface_ready(plan.image, plan.generation, false);
+                self.animations_active |= changed || detached_changed;
+                lost_sampled_surface |= changed;
+            }
+        }
+        let mut encoded_surface = false;
+        let mut frame_pixel_deferred = false;
+        for index in graph.order {
+            let plan = &plans[index];
+            log::debug!(target: "cell_ui_surface",
+                "plan owner={:?} sampled={} generation={} dependencies={}", plan.owner, plan.sampled,
+                plan.generation, plan.dependencies.len());
+            if self.surface_settling.changing(plan.image, plan.generation)
+                && !plan.sampled
+                && !graph.required.contains(&plan.image)
+            {
                 self.animations_active = true;
                 continue;
             }
-            use render::ui::surface_cache::{UiSurfaceOutcome, UiSurfaceRequest};
+            use render::ui::surface_cache::{UiSurfaceError, UiSurfaceOutcome};
             match self.surface_cache.prepare_surface(
                 context,
                 &mut self.renderer,
                 &mut encoder,
                 &mut pins,
                 &mut resource_budget,
-                UiSurfaceRequest {
-                    id: plan.image,
-                    generation: plan.generation,
-                    mesh: &plan.mesh,
-                    logical_size: plan.logical_size,
-                    physical_size: plan.physical_size,
-                },
+                plan.into(),
             ) {
-                Ok(outcome) if outcome == UiSurfaceOutcome::Encoded || !plan.sampled => {
-                    surface_receipts.push((
-                        plan.owner,
-                        plan.image,
-                        plan.generation,
-                        plan.physical_size,
-                        outcome,
-                    ));
+                Ok(outcome) => {
+                    encoded_surface |= outcome == UiSurfaceOutcome::Encoded;
+                    if outcome == UiSurfaceOutcome::Reused {
+                        log::debug!(target: "cell_ui_surface",
+                            "reused owner={:?} generation={}", plan.owner, plan.generation);
+                    }
+                    if outcome == UiSurfaceOutcome::Encoded || !plan.sampled {
+                        surface_receipts.push((index, outcome));
+                    }
                 }
-                Ok(_) => {}
-                Err(error) => log::debug!(target: "cell_ui_surface",
-                    "direct owner={:?} generation={} reason={error:?}", plan.owner, plan.generation),
+                Err(error) => {
+                    frame_pixel_deferred |= matches!(error, UiSurfaceError::FramePixels);
+                    log::debug!(target: "cell_ui_surface",
+                        "direct owner={:?} generation={} reason={error:?}", plan.owner, plan.generation);
+                    if plan.sampled
+                        && self
+                            .surface_cache
+                            .frame_output(
+                                self.renderer.external_images(),
+                                plan.image,
+                                plan.generation,
+                            )
+                            .is_none()
+                    {
+                        // Keep the previous presented window until its CPU mesh can
+                        // fall back to direct paint against this device.
+                        let changed = self.app.runtime_mut().scene_mut().set_surface_ready(
+                            plan.image,
+                            plan.generation,
+                            false,
+                        );
+                        let detached_changed =
+                            self.app
+                                .gpu_ui_surface_ready(plan.image, plan.generation, false);
+                        self.animations_active |= changed || detached_changed;
+                        lost_sampled_surface |= changed;
+                    }
+                }
             }
         }
+        self.animations_active |= frame_pixel_deferred && encoded_surface;
+        if lost_sampled_surface {
+            self.window.request_redraw();
+            return Err(HostRenderError::SurfaceRepaint);
+        }
+        self.app
+            .encode_gpu_frame_after_ui_surfaces(&mut UiSurfaceGpuFrame {
+                frame: UiGpuFrame {
+                    context,
+                    encoder: &mut encoder,
+                    pins: &mut pins,
+                    images: self.renderer.external_images_mut(),
+                    resources: &mut resource_budget,
+                    logical_size: self.logical_size,
+                    physical_size: (self.physical_size.width, self.physical_size.height),
+                    scale_factor: self.window.scale_factor() as f32,
+                },
+                surfaces: &self.surface_cache,
+            });
         if let render::core::frame_resources::RendererPreparationOutcome::Deferred(error) =
             resource_budget.renderer_preparation_outcome()
         {
@@ -3914,19 +4074,30 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.defer_gpu_submission(error);
             return Err(HostRenderError::Resources(error));
         }
-        self.surface_cache.finish_frame(&mut self.renderer, true);
-        for (owner, image, generation, size, outcome) in surface_receipts {
-            let changed = self
+        self.surface_cache
+            .mark_submitted(&mut self.renderer, context);
+        for (index, outcome) in surface_receipts {
+            let plan = &plans[index];
+            let changed = self.app.runtime_mut().scene_mut().set_surface_ready(
+                plan.image,
+                plan.generation,
+                true,
+            );
+            let detached_changed = self
                 .app
-                .runtime_mut()
-                .scene_mut()
-                .set_surface_ready(image, generation, true);
-            self.animations_active |= changed;
+                .gpu_ui_surface_ready(plan.image, plan.generation, true);
+            self.animations_active |= changed || detached_changed;
             if outcome == render::ui::surface_cache::UiSurfaceOutcome::Encoded {
+                let [width, height] = plan.physical_size;
                 log::debug!(target: "cell_ui_surface",
-                    "submitted owner={owner:?} generation={generation} pixels={}x{}", size[0], size[1]);
+                    "submitted owner={:?} generation={} pixels={width}x{height}", plan.owner, plan.generation);
             }
         }
+        let surface_stats = self.surface_cache.stats();
+        if !plans.is_empty() {
+            log::debug!(target: "cell_ui_surface", "cache_totals {surface_stats:?}");
+        }
+        self.app.observe_ui_surface_stats(surface_stats);
         let after_submit = timestamp();
         // Include the coherent UI submission itself in the retirement boundary.
         // Registering before submit can wake while that old UI frame is still
@@ -3956,6 +4127,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         let before_present = timestamp();
         if let Some(output) = output {
             context.queue().present(output);
+            self.app.gpu_frame_presented();
         }
         let after_present = timestamp();
         #[cfg(target_os = "macos")]

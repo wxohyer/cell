@@ -76,6 +76,7 @@ mod widget_api;
 /// 各种交互控件与复合组件。
 pub mod widgets;
 
+pub use cell_graphics::paint_image::ExternalImageId;
 /// 声明式 UI 的常用入口。
 pub use declarative::{
     AuthoringLeaf, BindingProperty, BuildOutput, CommandMap, DeclarativeBuildStage,
@@ -118,7 +119,10 @@ pub use style::{
     ThemeTypography, ThemeValidationError, TypographyToken, color_from_srgb, color_from_srgb_rgba,
     contrast_ratio,
 };
-pub use surface::{UiSurfaceFallback, UiSurfaceFallbackReason, UiSurfacePlan, UiSurfacePolicy};
+pub use surface::{
+    UiSurfaceDependency, UiSurfaceFallback, UiSurfaceFallbackReason, UiSurfaceOutput,
+    UiSurfacePlan, UiSurfacePolicy,
+};
 /// 控件集合的快捷导出，便于直接访问常用 Widget。
 pub use widget_api::*;
 

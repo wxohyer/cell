@@ -1,9 +1,18 @@
-//! Single-layer container targets prepared and consumed in the host's frame.
+//! Dependency-ordered surface targets prepared and consumed in one host frame.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
-use cell_graphics::{UiMesh, paint_image::ExternalImageId};
-use eui::TextureVersion;
+use cell_graphics::{
+    UiMesh,
+    paint_image::{ExternalImageId, PaintImage},
+};
+use eui::{TextureVersion, UiSurfaceDependency, UiSurfacePlan};
 use math::Vec2;
 use wgpu::TextureFormat;
 
@@ -30,8 +39,8 @@ impl Default for UiSurfaceLimits {
     fn default() -> Self {
         Self {
             max_surfaces: 16,
-            max_pixels_per_surface: 4 * 1024 * 1024,
-            max_rendered_pixels_per_frame: 8 * 1024 * 1024,
+            max_pixels_per_surface: 8 * 1024 * 1024,
+            max_rendered_pixels_per_frame: 10 * 1024 * 1024,
         }
     }
 }
@@ -42,8 +51,22 @@ pub struct UiSurfaceRequest<'a> {
     pub generation: u64,
     /// Vertices and clip rectangles are in surface-local logical coordinates.
     pub mesh: &'a UiMesh,
+    pub dependencies: &'a [UiSurfaceDependency],
     pub logical_size: Vec2,
     pub physical_size: [u32; 2],
+}
+
+impl<'a> From<&'a UiSurfacePlan> for UiSurfaceRequest<'a> {
+    fn from(plan: &'a UiSurfacePlan) -> Self {
+        Self {
+            id: plan.image,
+            generation: plan.generation,
+            mesh: &plan.mesh,
+            dependencies: &plan.dependencies,
+            logical_size: plan.logical_size,
+            physical_size: plan.physical_size,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,8 +79,12 @@ pub enum UiSurfaceOutcome {
 pub enum UiSurfaceError {
     #[error("invalid UI surface extent")]
     InvalidSize,
-    #[error("UI surface content uses an independent image source")]
+    #[error("UI surface paint does not declare its sampled UI surface sources")]
     UnsupportedPaint,
+    #[error("UI surface dependency {0:?} is missing or belongs to a different generation")]
+    DependencyUnavailable(ExternalImageId),
+    #[error("UI surface dependency graph is recursive or exceeds its depth limit")]
+    DependencyDepth,
     #[error("UI debug rendering uses direct paint")]
     DebugMode,
     #[error("UI surface paint was produced against a different atlas mapping")]
@@ -93,11 +120,17 @@ pub struct UiSurfaceStats {
     pub encoded_passes: u64,
     pub submitted_passes: u64,
     pub submitted_pixels: u64,
+    pub completed_passes: u64,
+    pub completed_pixels: u64,
     pub abandoned_passes: u64,
     pub fallbacks: u64,
+    pub pending_retries: u64,
+    pub peak_cached_bytes: u64,
+    pub peak_device_managed_bytes: u64,
+    pub submission_deferrals: u64,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct SurfaceKey {
     generation: u64,
     logical_size: Vec2,
@@ -105,10 +138,15 @@ struct SurfaceKey {
     format: TextureFormat,
     font: Option<(u128, u64)>,
     image: Option<(u128, u64)>,
+    dependencies: Vec<(ExternalImageId, u64)>,
 }
 
 impl SurfaceKey {
-    fn from_request(renderer: &UiMeshRenderer, request: &UiSurfaceRequest<'_>) -> Self {
+    fn from_request(
+        renderer: &UiMeshRenderer,
+        request: &UiSurfaceRequest<'_>,
+        dependencies: Vec<(ExternalImageId, u64)>,
+    ) -> Self {
         let (font, image) = renderer.surface_texture_versions();
         // Both atlases append in untouched slots, and growth preserves existing pixels.
         // A changed identity or content epoch can change previously sampled pixels.
@@ -122,10 +160,11 @@ impl SurfaceKey {
             format: renderer.surface_format(),
             font: request.mesh.font_mapping.and(identity(font)),
             image: request.mesh.image_mapping.and(identity(image)),
+            dependencies,
         }
     }
 
-    fn pixels(self) -> u64 {
+    fn pixels(&self) -> u64 {
         u64::from(self.physical_size[0]) * u64::from(self.physical_size[1])
     }
 }
@@ -133,6 +172,15 @@ impl SurfaceKey {
 struct ReadySurface {
     key: SurfaceKey,
     target: Arc<ExternalImageTarget>,
+    revision: u64,
+    depth: usize,
+    ancestors: BTreeSet<ExternalImageId>,
+}
+
+struct ResolvedDependencies {
+    revisions: Vec<(ExternalImageId, u64)>,
+    depth: usize,
+    ancestors: BTreeSet<ExternalImageId>,
 }
 
 struct StagedSurface {
@@ -149,6 +197,14 @@ pub struct UiSurfaceCache {
     ready: BTreeMap<ExternalImageId, ReadySurface>,
     staged: BTreeMap<ExternalImageId, StagedSurface>,
     stats: UiSurfaceStats,
+    completions: Arc<SurfaceCompletions>,
+    revision: u64,
+}
+
+#[derive(Default)]
+struct SurfaceCompletions {
+    passes: AtomicU64,
+    pixels: AtomicU64,
 }
 
 impl UiSurfaceCache {
@@ -160,7 +216,137 @@ impl UiSurfaceCache {
     }
 
     pub fn stats(&self) -> UiSurfaceStats {
-        self.stats
+        UiSurfaceStats {
+            completed_passes: self.completions.passes.load(Ordering::Relaxed),
+            completed_pixels: self.completions.pixels.load(Ordering::Relaxed),
+            ..self.stats
+        }
+    }
+
+    pub fn record_graph_rejection(&mut self) {
+        self.stats.fallbacks = self.stats.fallbacks.saturating_add(1);
+    }
+
+    pub fn record_submission_deferred(&mut self) {
+        self.stats.submission_deferrals = self.stats.submission_deferrals.saturating_add(1);
+    }
+
+    /// Attach only after the shared encoder has entered the tracked queue.
+    pub fn mark_submitted(&mut self, renderer: &mut UiMeshRenderer, ctx: &RenderContext) {
+        if !self.ready.is_empty() || !self.staged.is_empty() {
+            self.stats.peak_device_managed_bytes =
+                ctx.device_resources().budget().peaks().physical_bytes;
+        }
+        if !self.staged.is_empty() {
+            let passes = self.staged.len() as u64;
+            let pixels = self
+                .staged
+                .values()
+                .map(|surface| surface.candidate.key.pixels())
+                .sum::<u64>();
+            self.finish_frame(renderer, true);
+            let completions = self.completions.clone();
+            let consumer = renderer.consumer().downgrade();
+            ctx.queue().on_submitted_work_done(move || {
+                if consumer
+                    .upgrade()
+                    .is_some_and(|consumer| consumer.is_valid())
+                {
+                    completions.passes.fetch_add(passes, Ordering::Relaxed);
+                    completions.pixels.fetch_add(pixels, Ordering::Relaxed);
+                }
+            });
+        }
+    }
+
+    /// The last completely submitted output for this exact producer generation.
+    pub fn output(
+        &self,
+        renderer: &UiMeshRenderer,
+        image: ExternalImageId,
+        generation: u64,
+    ) -> Option<&Arc<ExternalImageTarget>> {
+        if self.staged.contains_key(&image) {
+            return None;
+        }
+        self.frame_output(renderer.external_images(), image, generation)
+    }
+
+    /// An exact output for a later pass in this frame, including its staged producer.
+    pub fn frame_output(
+        &self,
+        images: &super::external_image::ExternalImageRegistry,
+        image: ExternalImageId,
+        generation: u64,
+    ) -> Option<&Arc<ExternalImageTarget>> {
+        let surface = self.current_surface(image)?;
+        (surface.key.generation == generation
+            && images
+                .get(image)
+                .is_some_and(|target| Arc::ptr_eq(target, &surface.target))
+            && surface.key.dependencies.iter().all(|&(id, revision)| {
+                self.current_surface(id).is_some_and(|child| {
+                    child.revision == revision
+                        && images
+                            .get(id)
+                            .is_some_and(|target| Arc::ptr_eq(target, &child.target))
+                })
+            }))
+        .then_some(&surface.target)
+    }
+
+    fn current_surface(&self, image: ExternalImageId) -> Option<&ReadySurface> {
+        self.staged
+            .get(&image)
+            .map(|surface| &surface.candidate)
+            .or_else(|| self.ready.get(&image))
+    }
+
+    fn dependencies(
+        &self,
+        renderer: &UiMeshRenderer,
+        request: &UiSurfaceRequest<'_>,
+    ) -> Result<ResolvedDependencies, UiSurfaceError> {
+        const MAX_DEPTH: usize = 8;
+        let mut depth = 1;
+        let mut revisions = Vec::with_capacity(request.dependencies.len());
+        let mut ancestors = BTreeSet::new();
+        if request.mesh.paint_images.len() != request.dependencies.len() {
+            return Err(UiSurfaceError::UnsupportedPaint);
+        }
+        for (image, dependency) in request.mesh.paint_images.iter().zip(request.dependencies) {
+            let PaintImage::External(image) = image else {
+                return Err(UiSurfaceError::UnsupportedPaint);
+            };
+            if *image == request.id {
+                return Err(UiSurfaceError::DependencyDepth);
+            }
+            if dependency.image != *image {
+                return Err(UiSurfaceError::DependencyUnavailable(*image));
+            }
+            let child = self
+                .current_surface(*image)
+                .filter(|_| {
+                    self.frame_output(renderer.external_images(), *image, dependency.generation)
+                        .is_some()
+                })
+                .ok_or(UiSurfaceError::DependencyUnavailable(*image))?;
+            if child.ancestors.contains(&request.id) {
+                return Err(UiSurfaceError::DependencyDepth);
+            }
+            depth = depth.max(child.depth + 1);
+            revisions.push((*image, child.revision));
+            ancestors.insert(*image);
+            ancestors.extend(child.ancestors.iter().copied());
+        }
+        if depth > MAX_DEPTH {
+            return Err(UiSurfaceError::DependencyDepth);
+        }
+        Ok(ResolvedDependencies {
+            revisions,
+            depth,
+            ancestors,
+        })
     }
 
     /// Drop allocations for surfaces that lost their window consumer. The
@@ -185,7 +371,11 @@ impl UiSurfaceCache {
     pub fn is_ready(&self, renderer: &UiMeshRenderer, request: &UiSurfaceRequest<'_>) -> bool {
         !self.staged.contains_key(&request.id)
             && self.ready.get(&request.id).is_some_and(|ready| {
-                ready.key == SurfaceKey::from_request(renderer, request)
+                self.dependencies(renderer, request)
+                    .is_ok_and(|dependencies| {
+                        ready.key
+                            == SurfaceKey::from_request(renderer, request, dependencies.revisions)
+                    })
                     && renderer
                         .external_images()
                         .get(request.id)
@@ -209,6 +399,7 @@ impl UiSurfaceCache {
             if let Some(error @ ResourceBudgetError::Busy) = error.resource_error()
                 && domain.has_pending_frames()
             {
+                self.stats.pending_retries = self.stats.pending_retries.saturating_add(1);
                 resources.report_renderer_preparation(RendererPreparationOutcome::Deferred(error));
             }
         }
@@ -237,12 +428,16 @@ impl UiSurfaceCache {
         if self.staged.contains_key(&request.id) {
             return Err(ExternalImageError::DuplicateIdentity.into());
         }
-        if self.is_ready(renderer, &request) {
+        let dependencies = self.dependencies(renderer, &request)?;
+        let key = SurfaceKey::from_request(renderer, &request, dependencies.revisions);
+        if self.ready.get(&request.id).is_some_and(|ready| {
+            ready.key == key
+                && self
+                    .output(renderer, request.id, request.generation)
+                    .is_some()
+        }) {
             self.stats.cache_hits = self.stats.cache_hits.saturating_add(1);
             return Ok(UiSurfaceOutcome::Reused);
-        }
-        if !request.mesh.paint_images.is_empty() {
-            return Err(UiSurfaceError::UnsupportedPaint);
         }
         if !request.logical_size.x.is_finite()
             || !request.logical_size.y.is_finite()
@@ -252,7 +447,6 @@ impl UiSurfaceCache {
         {
             return Err(UiSurfaceError::InvalidSize);
         }
-        let key = SurfaceKey::from_request(renderer, &request);
         let pixels = key.pixels();
         if pixels > self.limits.max_pixels_per_surface
             || pixels > self.limits.max_rendered_pixels_per_frame
@@ -315,6 +509,7 @@ impl UiSurfaceCache {
             &target,
             request.logical_size,
             compiled,
+            &request.mesh.paint_images,
         );
         if let Err(error) = encoded {
             renderer
@@ -322,13 +517,37 @@ impl UiSurfaceCache {
                 .restore_registration(request.id, previous);
             return Err(error.into());
         }
+        self.revision = self
+            .revision
+            .checked_add(1)
+            .expect("UI surface revisions exhausted");
         self.staged.insert(
             request.id,
             StagedSurface {
-                candidate: ReadySurface { key, target },
+                candidate: ReadySurface {
+                    key,
+                    target,
+                    revision: self.revision,
+                    depth: dependencies.depth,
+                    ancestors: dependencies.ancestors,
+                },
                 previous,
             },
         );
+        let cached_bytes = self
+            .ready
+            .values()
+            .map(|surface| surface.target.estimated_bytes())
+            .sum::<u64>();
+        let staged_bytes = self
+            .staged
+            .values()
+            .map(|surface| surface.candidate.target.estimated_bytes())
+            .sum::<u64>();
+        self.stats.peak_cached_bytes = self
+            .stats
+            .peak_cached_bytes
+            .max(cached_bytes.saturating_add(staged_bytes));
         self.stats.encoded_passes = self.stats.encoded_passes.saturating_add(1);
         Ok(UiSurfaceOutcome::Encoded)
     }

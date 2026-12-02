@@ -2,11 +2,15 @@
 #[allow(unused_imports)]
 use crate::layout_document::IntoStoredSlot;
 use crate::layout_document::bypass_attribute_for;
-use eui::WidgetFactoryRegistry;
+use eui::{WidgetDescriptor, WidgetFactoryRegistry};
 use serde_json::{Value, json};
 fn contract(tag: &str, key: &str, style: bool) -> Value {
     let mut v = json!({"field":format!("attribute.{key}"),"wire_type":"Text","reset_type":"Null","operation":"ui.property_set","batch_operation":"ui.properties_set","semantic_storage":"ui.attributes","token_allowed":style,"validation":"registered EUI build; missing tokens and invalid literals reject the whole candidate"});
     let choices = match key {
+        WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE => {
+            v["default"] = json!("direct");
+            Some(vec!["direct", "cached"])
+        }
         "type" if tag == "ProgressBar" => Some(vec!["line", "circle", "dashboard"]),
         "status" if tag == "ProgressBar" => {
             Some(vec!["auto", "normal", "active", "exception", "success"])
@@ -392,6 +396,9 @@ fn visit_allowed_fields(
     let Some(descriptor) = registry.descriptor_ref(tag) else {
         return;
     };
+    if descriptor.supports_render_surface() {
+        visit(WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE, false);
+    }
     let properties = descriptor.properties.iter().map(|k| (k.as_str(), false));
     let styles = registry
         .supported_style_field_names(tag)
@@ -400,6 +407,7 @@ fn visit_allowed_fields(
         .map(|k| (k, true));
     for (key, style) in properties.chain(styles) {
         if !bypass_attribute_for(tag, key)
+            && key != WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE
             && key != "bind"
             && !key.starts_with("bind-")
             && (!key.starts_with("on-") || key == "on-color")

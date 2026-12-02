@@ -278,6 +278,7 @@ pub struct PreparedUiScene {
     pub slot_widgets: BTreeMap<UiNodeId, WidgetId>,
     pub visibility: BTreeMap<UiNodeId, WidgetId>,
     pub resource_views: BTreeMap<UiNodeId, super::resource_proxy::UiResourceProxyView>,
+    pub(crate) surface_owners: BTreeMap<UiNodeId, WidgetId>,
 }
 impl PreparedUiScene {
     pub fn build<R>(
@@ -425,6 +426,17 @@ impl PreparedUiScene {
             })
             .collect::<Result<BTreeMap<_, _>, _>>()?;
         let mut scene = UiScene::from_boxed_with_shared_resources(output.take_root(), font, images);
+        output.apply_surface_policies(&mut scene);
+        let mut surface_owners = widgets
+            .iter()
+            .filter_map(|(node, widget)| {
+                registry
+                    .descriptor_ref(&prepared.nodes[node].tag)
+                    .is_some_and(|descriptor| descriptor.supports_render_surface())
+                    .then(|| (*node, output.attachment_widget(*widget)))
+            })
+            .collect::<BTreeMap<_, _>>();
+        surface_owners.insert(prepared.root, scene.root().id());
         scene
             .set_theme(theme)
             .map_err(|error| LayoutError::new("theme", error.to_string()))?;
@@ -462,6 +474,7 @@ impl PreparedUiScene {
             slot_widgets,
             visibility,
             resource_views,
+            surface_owners,
         })
     }
 }
@@ -469,6 +482,93 @@ impl PreparedUiScene {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_render_surface_hints_resolve_real_root_and_plot_boundaries() {
+        use cell_ui::{ChildLink, StoredAlign, StoredItemLayout};
+        use math::Vec2;
+
+        let mut root: UiLayoutNode<()> = UiLayoutNode::new("OverlayPanel");
+        let mut plot = UiLayoutNode::new("Plot");
+        let mut button = UiLayoutNode::new("Button");
+        root.attributes
+            .insert("render-surface".into(), "cached".into());
+        plot.attributes
+            .insert("render-surface".into(), "cached".into());
+        button.visible = false;
+        let (root_id, plot_id, button_id) = (root.id, plot.id, button.id);
+        root.children
+            .extend([plot_id, button_id].map(|child| ChildLink {
+                child,
+                slot: StoredSlot::Overlay {
+                    item: StoredItemLayout::default(),
+                    horizontal: StoredAlign::Stretch,
+                    vertical: StoredAlign::Stretch,
+                },
+                public_slot: None,
+            }));
+        let data = cell_ui::runtime::UiRuntimeData {
+            root: root_id,
+            nodes: BTreeMap::from([(root_id, root), (plot_id, plot), (button_id, button)]),
+            stylesheet: String::new(),
+            public_slots: BTreeMap::new(),
+            plot_curves: Vec::new(),
+        };
+        let registry = cell_ui_eui::author_registry();
+        let bytes = cell_ui::runtime_codec::encode_runtime(&data, Default::default()).unwrap();
+        let decoded =
+            cell_ui::runtime_codec::decode_runtime::<()>(&bytes, Default::default()).unwrap();
+        let prepared = PreparedUiDocument::from_runtime_data(
+            &decoded,
+            7,
+            None,
+            &registry,
+            LayoutBudget::default(),
+        )
+        .unwrap();
+        let mut instance = super::super::runtime_instance::RuntimeUiInstance::build(
+            &prepared,
+            &registry,
+            eui::FontAtlas::default_shared(),
+            eui::UiTextureAtlas::default_shared(),
+            Theme::default(),
+        )
+        .unwrap();
+        let root_owner = instance.surface_owner(None).unwrap();
+        let plot_owner = instance.surface_owner(Some(plot_id)).unwrap();
+        assert_eq!(
+            instance.surface_view(Some(root_id)),
+            Some((root_id, root_owner))
+        );
+        assert_eq!(
+            instance.surface_view(Some(plot_id)),
+            Some((root_id, plot_owner))
+        );
+        assert_eq!(instance.scene().root().id(), root_owner);
+        assert_ne!(instance.widget_for(plot_id), Some(plot_owner));
+        assert!(instance.surface_owner(Some(button_id)).is_none());
+        let input_lease = instance.input_lease();
+        assert!(instance.set_surface_export(None, true).unwrap());
+        assert!(instance.set_surface_export(Some(plot_id), true).unwrap());
+        assert!(!instance.set_surface_export(Some(root_id), true).unwrap());
+        assert_eq!(instance.input_lease(), input_lease);
+        instance
+            .arrange_view(root_id, Vec2::new(480., 320.))
+            .unwrap();
+        let root_output = instance.scene().surface_output(root_owner).unwrap();
+        let plot_output = instance.scene().surface_output(plot_owner).unwrap();
+        assert_ne!(root_output.image, plot_output.image);
+        assert!(instance.set_surface_export(Some(plot_id), false).unwrap());
+        instance.refresh_view(root_id, None).unwrap();
+        assert!(instance.scene().surface_output(plot_owner).is_none());
+        assert!(
+            instance
+                .scene()
+                .surface_plans()
+                .iter()
+                .any(|plan| plan.owner == plot_owner)
+        );
+    }
 
     #[cfg(not(feature = "color-picker"))]
     #[test]

@@ -89,6 +89,9 @@ Cold Resident 共用 2 GiB。存储层的通用职责见
 Grid 每格一个子项，Dock 每区域一个子项；重排保留显式位置。
 单内容容器通过 `ui.widget_replace_content` 一次候选替换整棵子树，Undo 恢复完整旧内容。
 `ui.properties_set`、批量布局、删除、重排和重设父级均发布一次完整 Project Diff。
+容器和 Plot 的「渲染 → 离屏表面」通过同一属性命令写入 `attribute.render-surface`。
+`cached` 启用离屏绘制，`direct` 关闭，`Null` 清除覆盖并恢复缺省直绘。
+属性合同由 EUI 注册表判定；保存和发布保留节点身份与作品属性，GPU 缓存由当前视图重新建立。
 当前文档工程支持从组件库新建控件。粘贴、生成副本和克隆现有控件
 （`ui.widget_paste`、`ui.widget_duplicate`、`ui.widget_clone`）在此工程格式中返回 `Unsupported`。
 

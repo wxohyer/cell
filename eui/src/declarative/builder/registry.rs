@@ -222,6 +222,8 @@ pub struct WidgetDescriptor {
 }
 
 impl WidgetDescriptor {
+    pub const RENDER_SURFACE_ATTRIBUTE: &'static str = "render-surface";
+
     /// 创建不带绑定、样式和子节点能力的自定义描述；扩展能力须在注册前显式声明。
     pub fn custom(tag: impl Into<String>) -> Self {
         Self {
@@ -233,6 +235,39 @@ impl WidgetDescriptor {
             actions: Vec::new(),
             child_policy: WidgetChildPolicy::None,
             builtin: false,
+        }
+    }
+
+    /// Containers can isolate their subtree. A leaf that paints a complete
+    /// region can explicitly opt in through its registered properties.
+    pub fn supports_render_surface(&self) -> bool {
+        self.child_policy != WidgetChildPolicy::None
+            || self
+                .properties
+                .iter()
+                .any(|field| field == Self::RENDER_SURFACE_ATTRIBUTE)
+    }
+
+    pub(super) fn render_surface_policy(
+        &self,
+        element: &UiElement,
+    ) -> Result<UiSurfacePolicy, DeclarativeError> {
+        let Some(value) = element.attribute(Self::RENDER_SURFACE_ATTRIBUTE) else {
+            return Ok(UiSurfacePolicy::Direct);
+        };
+        if !self.supports_render_surface() {
+            return Err(build_error(
+                element,
+                "render-surface requires a paint boundary",
+            ));
+        }
+        match value {
+            "cached" => Ok(UiSurfacePolicy::Cached),
+            "direct" => Ok(UiSurfacePolicy::Direct),
+            _ => Err(build_error(
+                element,
+                "render-surface must be direct or cached",
+            )),
         }
     }
 }
@@ -672,6 +707,16 @@ impl WidgetFactoryRegistry {
             .is_some_and(|d| d.builtin || self.author_validator(tag).is_some())
     }
 
+    /// The same literal rendering hint used by XML and full widget builds.
+    pub fn render_surface_policy(
+        &self,
+        element: &UiElement,
+    ) -> Result<UiSurfacePolicy, DeclarativeError> {
+        self.descriptor_ref(&element.tag)
+            .ok_or_else(|| Self::unavailable_widget_error(&element.tag))?
+            .render_surface_policy(element)
+    }
+
     fn author_validator(&self, tag: &str) -> Option<AuthorValidator> {
         self.registrations
             .get(tag)
@@ -706,6 +751,7 @@ impl WidgetFactoryRegistry {
         let descriptor = self
             .descriptor_ref(&element.tag)
             .ok_or_else(|| Self::unavailable_widget_error(&element.tag))?;
+        descriptor.render_surface_policy(element)?;
         if let Some(validate) = self.author_validator(&element.tag) {
             return validate(element);
         }
@@ -756,6 +802,7 @@ impl WidgetFactoryRegistry {
         element: &UiElement,
         style: &ResolvedStyle,
     ) -> Result<(), DeclarativeError> {
+        reject_surface_style(element, style)?;
         if !self.contains(&element.tag) && Self::unavailable_feature(&element.tag).is_some() {
             return Err(Self::unavailable_widget_error(&element.tag));
         }

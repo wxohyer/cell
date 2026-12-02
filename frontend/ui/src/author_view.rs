@@ -3413,7 +3413,7 @@ impl Widget for AuthorView {
                         viewport,
                         viewport.min + s.pan,
                         s.zoom,
-                        |r| r.render_widget(p.scene().root()),
+                        |r| r.render_scene_root(p.scene()),
                     );
                     if design_mode && let Some(g) = p.geometry() {
                         if let Some(document) = &s.document {
@@ -5736,6 +5736,116 @@ mod tests {
             selected_nodes: snapshot.selected_nodes,
             geometry: snapshot.geometry,
         }
+    }
+
+    #[test]
+    fn render_surface_inspector_confirms_once_and_updates_the_embedded_scene_in_place() {
+        use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+        use cell_project::{ProjectEditCursor, ProjectRevision};
+        use cell_semantics::SemanticValue;
+        const FIELD: &str = crate::inspector_schema::RENDER_SURFACE_FIELD;
+        let (views, mut host, button) = canvas_fixture();
+        let viewport = Vec2::new(960., 720.);
+        host.set_surface_cache_enabled(false);
+        host.update(viewport, Default::default());
+        views.set_selection(Some(button));
+        assert!(views.inspector_field(FIELD).is_none());
+        let original = views.state.borrow().document.as_ref().unwrap().clone();
+        views.set_selection(Some(original.root));
+        let field = views.inspector_field(FIELD).unwrap();
+        assert_eq!(field.value, "direct");
+        assert!(!field.attribute.unwrap().resettable);
+        assert!(
+            views
+                .submit_inspector_field(inspector_lease(&views), FIELD, "cached")
+                .unwrap()
+        );
+        assert!(matches!(views.drain_actions().as_slice(),
+            [UiAuthorAction::SetProperties { edits, revision: 7 }]
+            if edits.len() == 1 && edits[0].node == original.root
+            && edits[0].property == FIELD && edits[0].value == SemanticValue::Text("cached".into())));
+        assert_eq!(views.inspector_field(FIELD).unwrap().value, "direct");
+        assert!(host.surface_plans().is_empty());
+
+        let before = original.nodes[&original.root].clone();
+        let mut after = before.clone();
+        after
+            .attributes
+            .insert("render-surface".into(), "cached".into());
+        let mut ids = SequenceIdGenerator::new(183_526_200);
+        let cursor = ProjectEditCursor {
+            session: ids.generate(),
+            seq: 7,
+        };
+        let next = ProjectEditCursor { seq: 8, ..cursor };
+        views.bind_author_cursor(Some(cursor));
+        let receipt = crate::UiPropertyReceipt {
+            project: ids.generate(),
+            asset: ids.generate(),
+            project_revision: ProjectRevision::new(7),
+            before_revision: 7,
+            after_revision: 8,
+            before_cursor: cursor,
+            after_cursor: next,
+            nodes: vec![crate::UiPropertyNodePatch {
+                before: before.clone(),
+                after: after.clone(),
+            }],
+        };
+        let inner_root = views
+            .state
+            .borrow()
+            .preview
+            .as_ref()
+            .unwrap()
+            .scene()
+            .root()
+            .id();
+        assert!(views.apply_property_receipt(&receipt));
+        views.invalidate_changed_views(&mut host);
+        host.update(viewport, Default::default());
+        assert!(
+            host.surface_plans()
+                .iter()
+                .any(|plan| plan.owner == inner_root)
+        );
+        assert_eq!(views.inspector_field(FIELD).unwrap().value, "cached");
+        assert!(
+            views
+                .reset_inspector_attribute(inspector_lease(&views), FIELD)
+                .unwrap()
+        );
+        assert!(matches!(views.drain_actions().as_slice(),
+            [UiAuthorAction::SetProperties { edits, revision: 8 }]
+            if edits.len() == 1 && edits[0].property == FIELD && edits[0].value == SemanticValue::Null));
+        let clear = crate::UiPropertyReceipt {
+            before_revision: 8,
+            after_revision: 9,
+            before_cursor: next,
+            after_cursor: ProjectEditCursor { seq: 9, ..cursor },
+            nodes: vec![crate::UiPropertyNodePatch {
+                before: after,
+                after: before,
+            }],
+            ..receipt
+        };
+        assert!(views.apply_property_receipt(&clear));
+        views.invalidate_changed_views(&mut host);
+        host.update(viewport, Default::default());
+        assert!(host.surface_plans().is_empty());
+        assert_eq!(
+            views
+                .state
+                .borrow()
+                .preview
+                .as_ref()
+                .unwrap()
+                .scene()
+                .root()
+                .id(),
+            inner_root
+        );
+        assert_eq!(views.inspector_field(FIELD).unwrap().value, "direct");
     }
 
     #[test]

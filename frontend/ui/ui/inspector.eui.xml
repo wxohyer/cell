@@ -34,6 +34,13 @@
     </CollapseItem>
   </Collapse>
 </Visibility>
+<Visibility id="ui-render-visible" state="collapsed" slot-cross-align="stretch">
+  <Collapse class="ui-inspector-group" bordered="false">
+    <CollapseItem key="render" label="渲染" expanded="false">
+      <VBox id="ui-inspector-render-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
+    </CollapseItem>
+  </Collapse>
+</Visibility>
 <Visibility id="ui-event-visible" state="collapsed" slot-cross-align="stretch">
   <Collapse id="ui-event-group" class="ui-inspector-group" bordered="false">
     <CollapseItem key="events" label="事件 Events" expanded="true">

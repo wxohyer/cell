@@ -10,6 +10,7 @@ Plot仍是独立的eui_components控件，以custom身份注册纯属性校验�
 - `slot` 拥有 Slot 数值到 EUI 的唯一转换、EUI 正式数值校验，以及父边到 EUI 属性的 lowering。
 - `lowering::UiTree` 借用中立 UI 节点，复用 EUI 注册表/CSS/布局验证，生成原有来源映射、
   隐藏包装、Dock 区域和资源挂载分区。作者与运行准备使用同一份算法。
+  `render-surface` 按通用属性降低，发布器保留该字面值；挂载时经来源映射找到真实绘制边界。
 - `validate_public_slots` 复用真实容器描述，检查公开槽的布局、基数、目标与默认空内容。
 - `plot::set_saved_curve_legend` 在只读预览中显示已保存的曲线名称、颜色和「运行时绘制」状态。
   曲线点由运行实例计算并投影到同一 Plot 控件。

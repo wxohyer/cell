@@ -5,7 +5,7 @@ use eui_components::inspector::InspectorPanel;
 
 use super::{Key, is_coordinate, templates};
 
-const CONTAINERS: [&str; 7] = [
+const CONTAINERS: [&str; 8] = [
     "ui-inspector-basic-rows",
     "ui-inspector-slot-rows",
     "ui-inspector-padding-rows",
@@ -13,11 +13,13 @@ const CONTAINERS: [&str; 7] = [
     "ui-inspector-attribute-rows",
     "ui-inspector-event-rows",
     "ui-inspector-coordinate-rows",
+    "ui-inspector-render-rows",
 ];
 
 fn group(field: &str) -> usize {
     match field {
         "slot.item.margin" => 3,
+        crate::inspector_schema::RENDER_SURFACE_FIELD => 7,
         _ if is_coordinate(field) => 6,
         _ if field.starts_with("behavior.event:") => 5,
         _ if field.starts_with("attribute.") => 4,

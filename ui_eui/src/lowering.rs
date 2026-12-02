@@ -3,7 +3,7 @@ use crate::{EuiSlot, EuiSlotExt};
 use cell_ui::{LayoutBudget, StoredSlot, UiLayoutNode, UiNodeId, UiResourceMountPlan};
 use eui::declarative::{
     LayoutChildTopology, SlotParentKind, SourceElementKey, StyleSheet, UiDocument, UiElement,
-    WidgetChildPolicy, WidgetFactoryRegistry, WidgetLayoutCapability,
+    WidgetChildPolicy, WidgetDescriptor, WidgetFactoryRegistry, WidgetLayoutCapability,
 };
 use eui::layout::{LayoutError, LayoutLength};
 use std::collections::{BTreeMap, BTreeSet};
@@ -374,6 +374,16 @@ fn validate_record<'a, R: 'a>(
     lookup: impl Fn(UiNodeId) -> Option<&'a UiLayoutNode<R>>,
 ) -> Result<(), LayoutError> {
     let id = node.id;
+    if node.resource_instance.is_some()
+        && node
+            .attributes
+            .contains_key(WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE)
+    {
+        return Err(error(
+            format!("node.{id}.attributes.render-surface"),
+            "the source UI owns its render-surface hints",
+        ));
+    }
     for key in node.attributes.keys() {
         if bypass_attribute_for(&node.tag, key) {
             return Err(error(

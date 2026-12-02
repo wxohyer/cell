@@ -292,6 +292,13 @@ impl LayoutPreview {
                 text: patch.after.text.clone(),
                 children: Vec::new(),
             };
+            let surface_field = eui::WidgetDescriptor::RENDER_SURFACE_ATTRIBUTE;
+            let surface_changed = patch.before.attributes.get(surface_field)
+                != patch.after.attributes.get(surface_field);
+            let surface = surface_changed
+                .then(|| registry.render_surface_policy(&element))
+                .transpose()
+                .map_err(|error| LayoutError::new(surface_field, error.to_string()))?;
             let resolved = self
                 .stylesheet
                 .resolve_with_theme(&element, &self.scene.theme())
@@ -312,7 +319,15 @@ impl LayoutPreview {
                     sources.push((field.clone(), source));
                 }
             }
-            let attributes_changed = patch.before.attributes != patch.after.attributes;
+            let attributes_changed = patch
+                .before
+                .attributes
+                .keys()
+                .chain(patch.after.attributes.keys())
+                .any(|field| {
+                    field != surface_field
+                        && patch.before.attributes.get(field) != patch.after.attributes.get(field)
+                });
             if attributes_changed {
                 for field in patch
                     .before
@@ -321,6 +336,7 @@ impl LayoutPreview {
                     .chain(patch.after.attributes.keys())
                 {
                     if patch.before.attributes.get(field) == patch.after.attributes.get(field)
+                        || field == surface_field
                         || fields.contains(field)
                     {
                         continue;
@@ -392,9 +408,9 @@ impl LayoutPreview {
             } else {
                 None
             };
-            prepared.push((widget, patch, sources, plot));
+            prepared.push((widget, patch, sources, plot, surface, attributes_changed));
         }
-        for (widget, patch, sources, plot) in prepared {
+        for (widget, patch, sources, plot, surface, attributes_changed) in prepared {
             for (field, source) in sources {
                 self.output
                     .update_style_field(&mut self.scene, widget, &field, source)
@@ -434,7 +450,7 @@ impl LayoutPreview {
                             radio.set_label(&patch.after.text);
                         }
                     }
-                    if patch.before.attributes != patch.after.attributes {
+                    if attributes_changed {
                         let attr = |key: &str| patch.after.attributes.get(key).map(String::as_str);
                         let boolean = |key: &str| attr(key) == Some("true");
                         if let Some(label) = widget.as_any_mut().downcast_mut::<eui::Label>() {
@@ -486,6 +502,10 @@ impl LayoutPreview {
                         }
                     }
                 });
+            if let Some(policy) = surface {
+                self.scene
+                    .set_surface_policy(self.output.attachment_widget(widget), policy);
+            }
             if patch.before.visible != patch.after.visible {
                 let wrapper = self.visibility[&patch.after.id];
                 self.scene

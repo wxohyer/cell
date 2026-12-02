@@ -54,6 +54,10 @@ GPU 宿主成功提交后以 `set_surface_ready` 确认代次。当前代次等�
 窗口输出使用完整逻辑视口，包含 Portal。嵌入者可用 `Renderer::render_scene_root`
 将已布局的内层 Scene 按当前变换和裁剪绘制到宿主，注册嵌入用途的表面计划。
 `set_surface_paint_delegated` 可把内层计划生成交给嵌入者。
+在只需布局和平台事件的宿主重排中，`update_for_embedded_paint` 配合委托绘制返回空网格，
+由宿主调用 `render_scene_root` 绘制。普通 `update` 和 `render` 仍可取得独立网格。
+委托表面按子树核对绘制状态和几何。已就绪的静态分区可在宿主访问子控件前采样。
+自定义控件默认保守处理裁剪与祖先绘制状态；实现绘制范围契约时应覆盖阴影、描边及子控件的可见溢出。
 独立子树输出包含裁剪到子树视口的所属浮层，交互可通过 `hit_within` 校验范围。
 独立光栅／SVG 和未在当前表面计划中声明的外部图像继续直绘。
 [设计与验证阶段](../docs/architecture/ui-render-surfaces.md)

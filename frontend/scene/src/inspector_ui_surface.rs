@@ -239,7 +239,7 @@ impl SurfaceControls {
                 .map(|value| value.to_string())
                 .unwrap_or_default(),
             instance,
-            degrees.to_string(),
+            display_degrees(degrees),
             segments.to_string(),
             surface.logical_size[0].to_string(),
             surface.logical_size[1].to_string(),
@@ -315,7 +315,7 @@ impl SurfaceControls {
         let shape = if selected(self.shape) == "arc" {
             let angle_radians = match self.current.as_ref().map(|surface| surface.shape) {
                 Some(UiSurfaceShape::Arc { angle_radians, .. })
-                    if angle == angle_radians.to_degrees().to_string() =>
+                    if angle == display_degrees(angle_radians.to_degrees()) =>
                 {
                     angle_radians
                 }
@@ -355,6 +355,16 @@ impl SurfaceControls {
         };
         surface.validate().map_err(|error| error.to_string())?;
         Ok(surface)
+    }
+}
+
+fn display_degrees(degrees: f64) -> String {
+    let rounded = (degrees * 1e9).round() / 1e9;
+    // Suppress floating-point conversion noise while retaining authored precision.
+    if (degrees - rounded).abs() <= degrees.abs() * f64::EPSILON {
+        rounded.to_string()
+    } else {
+        degrees.to_string()
     }
 }
 

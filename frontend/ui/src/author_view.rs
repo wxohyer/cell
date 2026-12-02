@@ -1024,6 +1024,18 @@ impl UiAuthorViews {
         })
     }
 
+    /// 按实时渲染偏好刷新已显示的作者画布，沿用保留布局与其它面板的缓存。
+    pub fn request_canvas_repaint(&self, scene: &mut eui::UiScene) -> bool {
+        self.canvas_widget_id(scene).is_some_and(|id| {
+            scene
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    let canvas = widget.as_any_mut().downcast_mut::<AuthorView>().unwrap();
+                    canvas.local_dirty = true;
+                })
+                .is_some()
+        })
+    }
+
     /// 观察画布局部交互草稿。属性输入草稿由 `UiWidgetInspector` 检查。
     pub fn has_unconfirmed_canvas_draft(&self, scene: &eui::UiScene) -> bool {
         self.state.borrow().view_ids.iter().any(|id| {
@@ -5671,6 +5683,22 @@ mod tests {
             selected_nodes: snapshot.selected_nodes,
             geometry: snapshot.geometry,
         }
+    }
+
+    #[test]
+    fn realtime_canvas_repaint_keeps_the_author_state_clean() {
+        let (views, mut host, _) = canvas_fixture();
+        let viewport = Vec2::new(960., 720.);
+        host.update(viewport, Default::default());
+        let id = views.canvas_widget_id(&host).unwrap();
+        let before = views.state.borrow().revision;
+
+        assert!(views.request_canvas_repaint(&mut host));
+        assert!(host.with_widget(id, |canvas| canvas.is_dirty()).unwrap());
+        host.update(viewport, Default::default());
+        assert!(!host.with_widget(id, |canvas| canvas.is_dirty()).unwrap());
+        assert_eq!(views.state.borrow().revision, before);
+        assert!(views.drain_actions().is_empty());
     }
 
     #[test]

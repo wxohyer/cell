@@ -22,6 +22,7 @@ use scene_editor_frontend::scene_document_view::{SceneDocumentView, SceneViewFra
 #[cfg(test)]
 use scene_editor_frontend::scene_preview::ScenePreview;
 use std::{collections::BTreeMap, sync::Arc};
+use ui_editor_frontend::author_view::UiAuthorSurface;
 
 #[cfg(test)]
 #[path = "editor_document_clock_tests.rs"]
@@ -81,6 +82,19 @@ impl Record {
         self.spatial.as_ref().is_some_and(|view| {
             view.surface.get() == crate::spatial_author_document::SceneAuthorSurface::Logic
         })
+    }
+}
+
+/// 只影响可见编辑视图的帧调度，作者数据与运行实例保持独立。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct RealtimeRendering {
+    pub ui: bool,
+    pub scene: bool,
+}
+
+impl RealtimeRendering {
+    pub fn enabled(self) -> bool {
+        self.ui || self.scene
     }
 }
 
@@ -2019,6 +2033,38 @@ impl EditorDocuments {
         }
         demand
     }
+    pub(crate) fn needs_realtime_redraw(
+        &self,
+        ui: &DeclarativeUi,
+        preferences: RealtimeRendering,
+    ) -> bool {
+        self.visible_keys(ui).iter().any(|key| {
+            self.records
+                .get(key)
+                .is_some_and(|record| match &record.surface {
+                    Surface::Ui(document) => {
+                        preferences.ui && document.views.surface() == UiAuthorSurface::Layout
+                    }
+                    Surface::Scene(_) => preferences.scene && !record.spatial_logic_active(),
+                    _ => false,
+                })
+        })
+    }
+
+    pub(crate) fn repaint_visible_ui_canvases(&self, ui: &mut DeclarativeUi) {
+        for key in self.visible_keys(ui) {
+            if let Some(record) = self.records.get(&key)
+                && let Surface::Ui(document) = &record.surface
+                && document.views.surface() == UiAuthorSurface::Layout
+                && document
+                    .views
+                    .request_canvas_repaint(ui.runtime_mut().scene_mut())
+            {
+                log::debug!(target: "cell_editor_realtime", "ui canvas repaint asset={}", record.asset);
+            }
+        }
+    }
+
     fn visible_keys(&self, ui: &DeclarativeUi) -> Vec<String> {
         ui.runtime()
             .scene()
@@ -3079,8 +3125,11 @@ impl EditorDocuments {
                         .scene()
                         .with_widget(ids.viewport, |w| w.bounds())
                         .unwrap_or(math::Rect::from_min_max(Vec2::ZERO, Vec2::ZERO));
-                    if bounds.width() > 0. && bounds.height() > 0. {
-                        preview.encode(frame, *image, bounds, snapshot.as_ref())?;
+                    if bounds.width() > 0.
+                        && bounds.height() > 0.
+                        && preview.encode(frame, *image, bounds, snapshot.as_ref())?
+                    {
+                        log::trace!(target: "cell_editor_realtime", "scene viewport encoded asset={}", record.asset);
                         encoded = true;
                     }
                 }

@@ -319,6 +319,7 @@ struct EditorInputState {
 pub struct CellEditor {
     #[cfg(target_os = "macos")]
     status_fps: Option<status_fps::FrameRate>,
+    realtime_rendering: crate::editor_documents::RealtimeRendering,
     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
     #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
     browser_lifecycle: browser_lifecycle::BrowserLifecycleBridge,
@@ -628,9 +629,18 @@ impl CellEditor {
         );
         let ids = CellEditorIds::from_output(declarative.output())
             .expect("Cell Editor layout is missing required ids");
-        // The same desktop binary can compare the two marked regions with direct painting.
-        let surface_cache_enabled = cfg!(not(target_arch = "wasm32"))
-            && std::env::var("CELL_UI_SURFACE_CACHE").is_ok_and(|value| value == "1");
+        #[cfg(target_os = "macos")]
+        let preferences = crate::global_preferences::GlobalPreferences::load()
+            .inspect_err(|error| log::warn!("无法读取编辑器偏好：{error}"))
+            .unwrap_or_default();
+        // 保留环境变量作为单次性能诊断覆盖，普通启动使用设备上的用户偏好。
+        let surface_cache_override = std::env::var("CELL_UI_SURFACE_CACHE").ok();
+        #[cfg(target_os = "macos")]
+        let surface_cache_enabled =
+            preferences.ui_surface_cache_enabled(surface_cache_override.as_deref());
+        #[cfg(not(target_os = "macos"))]
+        let surface_cache_enabled =
+            cfg!(not(target_arch = "wasm32")) && surface_cache_override.as_deref() == Some("1");
         declarative
             .runtime_mut()
             .scene_mut()
@@ -699,6 +709,7 @@ impl CellEditor {
         let mut app = Self {
             #[cfg(target_os = "macos")]
             status_fps: None,
+            realtime_rendering: Default::default(),
             #[cfg(feature = "read-scale-benchmark")]
             read_scale_benchmark: read_scale_benchmark::Driver::from_environment(),
             authoring_observations: crate::authoring_diagnostics::UiObservations::from_environment(
@@ -829,10 +840,9 @@ impl CellEditor {
             });
         });
         #[cfg(target_os = "macos")]
-        if crate::global_preferences::GlobalPreferences::load()
-            .is_ok_and(|preferences| preferences.show_status_fps)
         {
-            app.set_status_fps_visible(true);
+            app.set_status_fps_visible(preferences.show_status_fps);
+            app.apply_global_rendering_preferences(&preferences);
         }
         app.restore_project_panel(restored_browser_state.as_ref());
         app.declarative.runtime_mut().scene_mut().with_widget_mut(
@@ -4183,6 +4193,14 @@ impl EuiApplication for CellEditor {
     }
 
     fn needs_continuous_redraw(&self) -> bool {
+        if self.realtime_rendering.enabled()
+            && self.editor_area_visible()
+            && self
+                .editor_documents
+                .needs_realtime_redraw(&self.declarative, self.realtime_rendering)
+        {
+            return true;
+        }
         #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
         if self.browser_lifecycle.needs_frame() {
             return true;
@@ -4752,6 +4770,10 @@ impl EuiApplication for CellEditor {
         self.sync_editor_titlebar();
         #[cfg(all(unix, not(target_arch = "wasm32")))]
         self.editor_ui_before_input(input);
+        if self.realtime_rendering.ui && self.editor_area_visible() {
+            self.editor_documents
+                .repaint_visible_ui_canvases(&mut self.declarative);
+        }
         if input.cancel_requested() {
             self.sync_blueprint_inspector_group_interaction();
         }
@@ -5773,6 +5795,17 @@ impl EuiApplication for CellEditor {
 }
 
 impl CellEditor {
+    #[cfg(target_os = "macos")]
+    fn apply_global_rendering_preferences(
+        &mut self,
+        preferences: &crate::global_preferences::GlobalPreferences,
+    ) {
+        self.realtime_rendering = crate::editor_documents::RealtimeRendering {
+            ui: preferences.ui_realtime_rendering,
+            scene: preferences.scene_realtime_rendering,
+        };
+    }
+
     fn poll_package_file_result(&mut self) -> bool {
         if let Some(result) = self.package_picker.poll() {
             use crate::resource_package_picker::PackageFileResult;

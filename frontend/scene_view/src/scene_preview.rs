@@ -712,13 +712,14 @@ impl ScenePreview {
             c.reset();
         }
     }
+    /// 返回本次是否成功编码了一张新的视口画面。
     pub fn encode(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
         image: ExternalImageId,
         bounds: Rect,
         snapshot: Option<&Arc<SceneResourceSnapshot>>,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         self.gpu_budget_deferred = false;
         let gizmo_candidate = self.interaction.visual_component_edit();
         let parametric = snapshot.and_then(|source| {
@@ -750,12 +751,12 @@ impl ScenePreview {
             };
         if parametric.is_some() && transient.is_none() && self.parametric_preparation.pending() {
             // 已接受外部图像、CPU 来源与拾取数据保持同一冻结代际。
-            return Ok(());
+            return Ok(false);
         }
         let snapshot = transient.as_ref().or(snapshot);
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
-            return Ok(());
+            return Ok(false);
         }
         let plan = self.resolved_display_plan()?;
         let device = frame.context.shared_device();
@@ -805,7 +806,7 @@ impl ScenePreview {
             .map_err(|e| e.to_string())?
             else {
                 self.gpu_budget_deferred = true;
-                return Ok(());
+                return Ok(false);
             };
             let view = StaticSceneView::try_new(&renderer, StaticViewLimits::default())
                 .map_err(|e| e.to_string())?;
@@ -1060,7 +1061,7 @@ impl ScenePreview {
                 .map_err(|e| e.to_string())?
         {
             self.gpu_budget_deferred = true;
-            return Ok(());
+            return Ok(false);
         }
         if self.fit_requested {
             self.orbit
@@ -1239,7 +1240,7 @@ impl ScenePreview {
             Ok(()) => {}
             Err(render::core::frame_resources::FrameResourceError::UploadBudgetExceeded) => {
                 self.gpu_budget_deferred = true;
-                return Ok(());
+                return Ok(false);
             }
             Err(error) => return Err(error.to_string()),
         }
@@ -1287,7 +1288,7 @@ impl ScenePreview {
             )
             .map_err(|e| e.to_string())?;
         let Some(prepared) = prepared else {
-            return Ok(());
+            return Ok(false);
         };
         prepared.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         if let Some(gaussian) = &gaussian_prepared {
@@ -1378,7 +1379,7 @@ impl ScenePreview {
             });
             self.picker.retain_for_projection(&gpu.presented_projection);
         }
-        result
+        result.map(|()| true)
     }
 }
 

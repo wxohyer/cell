@@ -1434,7 +1434,7 @@ mod tests {
         assert_eq!(view.style().background, Some(light.palette.surface));
         assert_eq!(
             view.style().scrollbar.thumb_pressed_color,
-            light.palette.accent
+            light.palette.accent.with_alpha(176)
         );
         assert!(view.style().shadow.is_none());
     }

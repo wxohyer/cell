@@ -447,7 +447,7 @@ fn managed_panel_follows_theme_while_complete_custom_style_is_preserved() {
     assert_eq!(managed.style().background, Some(light.palette.surface));
     assert_eq!(
         managed.style().scrollbar.thumb_pressed_color,
-        light.palette.accent
+        light.palette.accent.with_alpha(176)
     );
 
     let custom_background = Color32::from_rgb(1, 2, 3);

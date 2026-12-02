@@ -11,9 +11,9 @@
     <CollapseItem key="slot" label="Slot" expanded="true">
       <VBox padding="0" spacing="0">
         <Visibility id="ui-padding-visible" state="collapsed" slot-cross-align="stretch">
-          <Collapse id="ui-padding-group" class="ui-inspector-group ui-inspector-subgroup" bordered="false" size="medium">
+          <Collapse id="ui-padding-group" class="ui-inspector-group ui-inspector-subgroup" bordered="false" size="medium" header-padding="6 12">
             <CollapseItem key="padding" label="边距" expanded="false">
-              <HeaderExtra start="104" end="8">
+              <HeaderExtra start="92" end="12">
                 <VBox id="ui-inspector-margin-summary" padding="0" spacing="0"/>
               </HeaderExtra>
               <Content>

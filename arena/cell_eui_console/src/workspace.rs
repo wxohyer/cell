@@ -1,3 +1,4 @@
+use eui::layout::panel::ScrollbarStyle;
 use eui::{
     AutoCompleteStyle, Button, ButtonStyle, Inspector, ListItem, ListView, ListViewStyle, Modal,
     ModalStyle, Renderer, StrokeStyle, TextInput, TextInputStyle, TreeView, Widget, WidgetId,
@@ -61,9 +62,12 @@ pub fn build_workspace(
         style.scrollbar.thickness = 9.0;
         style.scrollbar.padding = 2.0;
         style.scrollbar.track_color = Color32::from_rgba_unmultiplied(40, 40, 40, 150);
-        style.scrollbar.thumb_color = Color32::from_rgba_unmultiplied(112, 112, 112, 190);
-        style.scrollbar.thumb_hover_color = Color32::from_rgba_unmultiplied(142, 142, 142, 220);
-        style.scrollbar.thumb_pressed_color = Color32::from_rgb(22, 139, 210);
+        style.scrollbar.thumb_color =
+            Color32::from_rgba_unmultiplied(112, 112, 112, ScrollbarStyle::IDLE_ALPHA);
+        style.scrollbar.thumb_hover_color =
+            Color32::from_rgba_unmultiplied(142, 142, 142, ScrollbarStyle::HOVER_ALPHA);
+        style.scrollbar.thumb_pressed_color =
+            Color32::from_rgba_unmultiplied(22, 139, 210, ScrollbarStyle::PRESSED_ALPHA);
         style.scrollbar.track_corner_radii = CornerRadii::same(2.0);
         style.scrollbar.thumb_corner_radii = CornerRadii::same(2.0);
     }

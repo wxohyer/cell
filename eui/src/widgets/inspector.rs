@@ -17,7 +17,7 @@ use super::{
         WidgetId, WidgetInvalidation, WidgetSemantics, WidgetUpdate,
     },
 };
-use crate::{renderer::Renderer, style::Theme};
+use crate::{layout::panel::ScrollbarStyle, renderer::Renderer, style::Theme};
 
 /// 描述属性行可呈现的类型化值及选择项，实际模型由应用持有。
 #[derive(Clone, Debug, PartialEq)]
@@ -1367,7 +1367,8 @@ fn apply_scroll_style(scroll: &mut ScrollView, style: InspectorStyle) {
     target.border_width = 0.0;
     target.corner_radii = math::CornerRadii::ZERO;
     target.shadow = None;
-    target.scrollbar.thumb_pressed_color = style.accent_color;
+    target.scrollbar.thumb_pressed_color =
+        style.accent_color.with_alpha(ScrollbarStyle::PRESSED_ALPHA);
 }
 
 fn empty_style(style: InspectorStyle, theme: &Theme) -> TypographyStyle {

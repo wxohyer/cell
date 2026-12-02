@@ -66,6 +66,10 @@ impl Default for ScrollbarStyle {
 }
 
 impl ScrollbarStyle {
+    pub const IDLE_ALPHA: u8 = 96;
+    pub const HOVER_ALPHA: u8 = 144;
+    pub const PRESSED_ALPHA: u8 = 176;
+
     pub fn from_theme(theme: &Theme) -> Self {
         Self {
             overlay: false,
@@ -75,20 +79,15 @@ impl ScrollbarStyle {
             // 参考 VS Code 保持轨道低干扰；
             // 指针进入滚动容器后由滑块提供可操作提示。
             track_color: Color32::transparent(),
-            thumb_color: with_alpha(theme.palette.muted, 132),
-            thumb_hover_color: with_alpha(theme.palette.muted, 205),
-            thumb_pressed_color: theme.palette.accent,
+            thumb_color: theme.palette.muted.with_alpha(Self::IDLE_ALPHA),
+            thumb_hover_color: theme.palette.muted.with_alpha(Self::HOVER_ALPHA),
+            thumb_pressed_color: theme.palette.accent.with_alpha(Self::PRESSED_ALPHA),
             track_corner_radii: CornerRadii::same(4.0),
             thumb_corner_radii: CornerRadii::same(4.0),
             border_color: None,
             border_width: 0.0,
         }
     }
-}
-
-fn with_alpha(color: Color32, alpha: u8) -> Color32 {
-    let [red, green, blue, _] = color.to_rgba();
-    Color32::from_rgba_unmultiplied(red, green, blue, alpha)
 }
 
 impl PanelStyle {

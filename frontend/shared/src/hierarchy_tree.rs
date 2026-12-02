@@ -780,7 +780,7 @@ impl Hierarchy {
             s.background = None;
             s.border_color = None;
             s.border_width = 0.;
-            s.padding = Vec2::new(6., 6.);
+            s.padding = Vec2::new(if kind == HierarchyKind::Ui { 12. } else { 6. }, 6.);
             s.row_height = 28.;
             s.row_spacing = 0.;
             s.font_size = 12.;
@@ -797,10 +797,15 @@ impl Hierarchy {
         let mut scroll = ScrollView::with_content(Box::new(tree));
         scroll.set_padding(Vec2::ZERO);
         scroll.set_allow_horizontal_scroll(false);
-        scroll.style_mut().background = None;
-        scroll.style_mut().border_color = None;
-        scroll.style_mut().border_width = 0.;
-        scroll.style_mut().shadow = None;
+        let style = scroll.style_mut();
+        style.background = None;
+        style.border_color = None;
+        style.border_width = 0.;
+        style.shadow = None;
+        if kind == HierarchyKind::Ui {
+            // 滚动条使用行外的右侧留白，行背景保持对称。
+            style.scrollbar.overlay = true;
+        }
         Self {
             id,
             kind,
@@ -1142,6 +1147,7 @@ impl Hierarchy {
         let point = pointer.position;
         use editor_input::PointerPhase;
         if pointer.button != eui::PointerButton::Primary
+            || ctx.target() == self.context_menu.id()
             || matches!(pointer.phase, PointerPhase::Enter | PointerPhase::Leave)
         {
             return;
@@ -1150,6 +1156,12 @@ impl Hierarchy {
             // A previous release may have been delivered outside this hierarchy.
             self.suppress_pointer = false;
             self.release_pending = false;
+            if ctx.target() == self.scroll.id()
+                && self.scroll.captures_pointer_before_children(point)
+            {
+                self.pressed = false;
+                return;
+            }
         } else if ctx.target() == self.id {
             self.release_cancelled_drag(ctx);
         }
@@ -1585,6 +1597,70 @@ mod tests {
             assert_eq!(widget.context, Some(context));
             assert!(views.take_actions().is_empty());
         }
+    }
+    #[test]
+    fn ui_hierarchy_row_insets_stay_equal_when_the_scrollbar_appears() {
+        let views = HierarchyViews::new();
+        let mut widget = Hierarchy::new(HierarchyKind::Ui, views.shared.clone());
+        let nodes: Vec<_> = (0..8)
+            .map(|index| TreeNode::new("Button").with_key(format!("node-{index}")))
+            .collect();
+        widget.sync(
+            Some(context()),
+            &nodes,
+            Some("node-0"),
+            false,
+            Default::default(),
+        );
+
+        let mut scene = eui::UiScene::new(widget);
+        for (height, overflows) in [(320., false), (120., true)] {
+            let size = Vec2::new(240., height);
+            scene.update(size, Default::default());
+            let widget = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+            assert_eq!(widget.tree().primary_key(), Some("node-0"));
+            let row = widget.tree().row_bounds_for_key("node-0").unwrap();
+            let scrollbar = &widget.scroll.style().scrollbar;
+            let viewport = widget.scroll.viewport_rect();
+            assert_eq!(row.min.x - widget.bounds().min.x, 12.);
+            assert_eq!(widget.bounds().max.x - row.max.x, 12.);
+            assert!(row.max.x < viewport.max.x - scrollbar.padding - scrollbar.thickness);
+            assert_eq!(
+                widget.tree().bounds().height() > viewport.height(),
+                overflows
+            );
+        }
+
+        let widget = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        let viewport = widget.scroll.viewport_rect();
+        let scrollbar = &widget.scroll.style().scrollbar;
+        let thumb = Vec2::new(
+            viewport.max.x - scrollbar.padding - scrollbar.thickness * 0.5,
+            viewport.min.y + scrollbar.padding + 12.,
+        );
+        let end = thumb + Vec2::new(0., 60.);
+        for (position, pressed, down, up) in [
+            (thumb, false, false, false),
+            (thumb, true, true, false),
+            (end, true, false, false),
+            (end, false, false, true),
+        ] {
+            scene.update(
+                Vec2::new(240., 120.),
+                eui::UiInput {
+                    pointer: Some(eui::PointerState {
+                        position,
+                        pressed,
+                        released: up,
+                    }),
+                    pointer_pressed: down,
+                    ..Default::default()
+                },
+            );
+        }
+        let widget = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        assert!(widget.scroll.scroll_offset().y > 0.);
+        assert_eq!(widget.tree().primary_key(), Some("node-0"));
     }
     fn fixture(kind: HierarchyKind) -> (HierarchyViews, eui::UiScene, HierarchyContext) {
         let views = HierarchyViews::new();
@@ -2246,22 +2322,7 @@ mod tests {
     #[test]
     fn secondary_click_opens_context_menu_and_routes_command_to_target_key() {
         let (views, mut scene, _context) = fixture(HierarchyKind::Ui);
-        let position = point(&scene, "b", 0.5);
-        let frame = scene.update(
-            Vec2::new(240., 280.),
-            eui::UiInput {
-                pointer: Some(eui::PointerState {
-                    position,
-                    pressed: true,
-                    ..Default::default()
-                }),
-                secondary_pointer_pressed: true,
-                ..Default::default()
-            },
-        );
-        for action in frame.actions {
-            views.handle_action(&action, &scene);
-        }
+        open_menu(&views, &mut scene, "b");
         let menu_position = {
             let view = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
             let index = view
@@ -2272,21 +2333,8 @@ mod tests {
                 .unwrap();
             view.context_menu.item_bounds(index).unwrap().min + Vec2::new(12., 12.)
         };
-        let frame = scene.update(
-            Vec2::new(240., 280.),
-            eui::UiInput {
-                pointer: Some(eui::PointerState {
-                    position: menu_position,
-                    released: true,
-                    ..Default::default()
-                }),
-                secondary_pointer_released: true,
-                ..Default::default()
-            },
-        );
-        for action in frame.actions {
-            views.handle_action(&action, &scene);
-        }
+        pointer(&views, &mut scene, menu_position, true, false);
+        pointer(&views, &mut scene, menu_position, false, true);
         assert!(views.take_actions().iter().any(|action| matches!(
             action,
             HierarchyAction::ContextCommand {

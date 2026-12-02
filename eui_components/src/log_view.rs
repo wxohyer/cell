@@ -1,5 +1,6 @@
 use std::{cell::Cell, collections::HashMap, ops::Range};
 
+use eui::layout::panel::ScrollbarStyle;
 use eui::widgets::widget::{
     EventContext, PointerEventKind, SemanticsRole, UiCommand, UiEvent, UiEventKind, UiEventPhase,
     UiFocusEventKind, WidgetSemantics, estimate_text_size_with_font,
@@ -919,9 +920,12 @@ fn apply_scroll_theme(scroll: &mut ScrollView, theme: &Theme) {
     style.border_width = 0.0;
     style.shadow = None;
     style.scrollbar.track_color = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
-    style.scrollbar.thumb_color = with_alpha(theme.palette.muted, 112);
-    style.scrollbar.thumb_hover_color = with_alpha(theme.palette.muted, 190);
-    style.scrollbar.thumb_pressed_color = theme.palette.accent;
+    style.scrollbar.thumb_color = theme.palette.muted.with_alpha(ScrollbarStyle::IDLE_ALPHA);
+    style.scrollbar.thumb_hover_color = theme.palette.muted.with_alpha(ScrollbarStyle::HOVER_ALPHA);
+    style.scrollbar.thumb_pressed_color = theme
+        .palette
+        .accent
+        .with_alpha(ScrollbarStyle::PRESSED_ALPHA);
 }
 
 /// Scrollable, virtualized application log built from EUI's retained

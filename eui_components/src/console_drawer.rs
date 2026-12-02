@@ -1,5 +1,6 @@
 //! Reusable runtime console composed on top of EUI's production Drawer.
 
+use eui::layout::panel::ScrollbarStyle;
 use eui::{
     AutoCompleteStyle, Drawer, DrawerPlacement, DrawerStyle, LayoutParticipation, Margin, Renderer,
     SemanticsRole, StrokeStyle, TextInput, TextInputStyle, Theme, Widget, WidgetId,
@@ -99,9 +100,12 @@ impl ConsoleDrawerContent {
             output_style.scrollbar.thickness = 9.0;
             output_style.scrollbar.padding = 2.0;
             output_style.scrollbar.track_color = srgb_alpha(42, 42, 44, 180);
-            output_style.scrollbar.thumb_color = srgb_alpha(116, 118, 123, 205);
-            output_style.scrollbar.thumb_hover_color = srgb(148, 150, 155);
-            output_style.scrollbar.thumb_pressed_color = style.accent;
+            output_style.scrollbar.thumb_color =
+                srgb_alpha(116, 118, 123, ScrollbarStyle::IDLE_ALPHA);
+            output_style.scrollbar.thumb_hover_color =
+                srgb_alpha(148, 150, 155, ScrollbarStyle::HOVER_ALPHA);
+            output_style.scrollbar.thumb_pressed_color =
+                style.accent.with_alpha(ScrollbarStyle::PRESSED_ALPHA);
             output_style.scrollbar.track_corner_radii = CornerRadii::same(2.0);
             output_style.scrollbar.thumb_corner_radii = CornerRadii::same(2.0);
         }
@@ -157,7 +161,8 @@ impl ConsoleDrawerContent {
         command_style.secondary_color = style.muted_text;
         let output_style = self.output.scroll_style_mut();
         output_style.background = Some(style.background);
-        output_style.scrollbar.thumb_pressed_color = style.accent;
+        output_style.scrollbar.thumb_pressed_color =
+            style.accent.with_alpha(ScrollbarStyle::PRESSED_ALPHA);
         self.dirty = true;
         self.layout_dirty = true;
     }

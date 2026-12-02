@@ -5,6 +5,10 @@ use eui::widgets::ScrollView;
 use eui::{Collapse, CollapseItem, CollapseStyle, TextInput};
 use std::cell::Cell;
 
+const PANEL_INSET: f32 = 12.;
+const MIN_CARD_WIDTH: f32 = 120.;
+const CARD_GAP: f32 = 4.;
+
 fn rect() -> Rect {
     Rect::from_min_max(Vec2::ZERO, Vec2::ZERO)
 }
@@ -34,10 +38,13 @@ impl UiWidgetPalette {
         let mut scroll = ScrollView::new();
         scroll.set_padding(Vec2::ZERO);
         scroll.set_allow_horizontal_scroll(false);
-        scroll.style_mut().background = Some(Color32::from_rgba_unmultiplied(0, 0, 0, 0));
-        scroll.style_mut().border_color = None;
-        scroll.style_mut().border_width = 0.;
-        scroll.style_mut().shadow = None;
+        let style = scroll.style_mut();
+        style.background = Some(Color32::from_rgba_unmultiplied(0, 0, 0, 0));
+        style.border_color = None;
+        style.border_width = 0.;
+        style.shadow = None;
+        // 滚动条使用组件卡片外侧的右留白，搜索和列表保持同宽。
+        style.scrollbar.overlay = true;
         let mut result = Self {
             id: WidgetId::new_v4(),
             bounds: rect(),
@@ -60,8 +67,8 @@ impl UiWidgetPalette {
         let mut style = CollapseStyle::default();
         style.min_width = self.bounds.width().max(120.);
         style.header_height = 32.;
-        style.header_padding = Vec2::new(8., 4.);
-        style.body_padding = Vec2::new(12., 0.);
+        style.header_padding = Vec2::new(PANEL_INSET, 4.);
+        style.body_padding = Vec2::new(PANEL_INSET, 0.);
         style.font_size = 11.;
         style.extra_font_size = 11.;
         style.border_width = 0.;
@@ -92,6 +99,7 @@ impl UiWidgetPalette {
                     id: WidgetId::new_v4(),
                     bounds: rect(),
                     rows,
+                    columns: 1,
                     dirty: true,
                     rendered: Cell::new(false),
                 },
@@ -213,23 +221,29 @@ impl Widget for UiWidgetPalette {
     fn arrange_in_slot(&mut self, r: Rect) {
         self.rendered.set(false);
         self.bounds = r;
+        let inset = PANEL_INSET.min(r.width() * 0.5);
         self.search.arrange_in_slot(Rect::from_min_max(
-            r.min + Vec2::new(12., 8.),
-            Vec2::new((r.max.x - 12.).max(r.min.x + 12.), r.min.y + 38.),
+            r.min + Vec2::new(inset, 8.),
+            Vec2::new(r.max.x - inset, r.min.y + 38.),
         ));
+        let content_width = self.search.bounds().width();
         if let Some(c) = self
             .scroll
             .content_mut()
             .and_then(|w| w.as_any_mut().downcast_mut::<Collapse>())
         {
-            c.style_mut().min_width = r.width().max(0.);
+            let style = c.style_mut();
+            style.min_width = r.width().max(0.);
+            style.header_padding.x = inset;
+            style.body_padding.x = inset;
             for item in c.items_mut() {
                 if let Some(rows) = item
                     .content_mut()
                     .as_any_mut()
                     .downcast_mut::<PaletteRows>()
                 {
-                    rows.bounds.max.x = rows.bounds.min.x + (r.width() - 24.).max(0.);
+                    // Collapse 在排列分类内容前先读取其首选高度。
+                    rows.columns = rows.columns_for_width(content_width);
                 }
             }
         }
@@ -320,9 +334,21 @@ struct PaletteRows {
     id: WidgetId,
     bounds: Rect,
     rows: Vec<PaletteRow>,
+    columns: usize,
     dirty: bool,
     rendered: Cell<bool>,
 }
+
+impl PaletteRows {
+    fn columns_for_width(&self, width: f32) -> usize {
+        if self.rows.len() > 1 && width >= MIN_CARD_WIDTH * 2. + CARD_GAP {
+            2
+        } else {
+            1
+        }
+    }
+}
+
 impl Widget for PaletteRows {
     fn id(&self) -> WidgetId {
         self.id
@@ -332,28 +358,28 @@ impl Widget for PaletteRows {
     }
     fn preferred_size(&self) -> Vec2 {
         Vec2::new(
-            236.,
-            self.rows
-                .len()
-                .div_ceil(if self.bounds.width() >= 236. { 2 } else { 1 }) as f32
-                * 48.,
+            MIN_CARD_WIDTH * 2. + CARD_GAP,
+            self.rows.len().div_ceil(self.columns) as f32 * 48.,
         )
     }
     fn measure(&self, c: eui::LayoutConstraints) -> Vec2 {
-        let columns = if c.max.x >= 236. { 2 } else { 1 };
         Vec2::new(
-            c.max.x.min(236.),
-            self.rows.len().div_ceil(columns) as f32 * 48.,
+            c.max.x.min(MIN_CARD_WIDTH * 2. + CARD_GAP),
+            self.rows.len().div_ceil(self.columns_for_width(c.max.x)) as f32 * 48.,
         )
     }
     fn layout(&mut self, p: Vec2, size: Vec2) {
         self.rendered.set(false);
         self.bounds = Rect::from_min_max(p, p + size);
-        let columns = if size.x >= 236. { 2 } else { 1 };
+        self.columns = self.columns_for_width(size.x);
+        let width = (size.x - CARD_GAP * (self.columns - 1) as f32) / self.columns as f32;
         for (i, row) in self.rows.iter_mut().enumerate() {
             row.layout(
-                p + Vec2::new((i % columns) as f32 * 120., (i / columns) as f32 * 48.),
-                Vec2::new(size.x.min(116.), 40.),
+                p + Vec2::new(
+                    (i % self.columns) as f32 * (width + CARD_GAP),
+                    (i / self.columns) as f32 * 48.,
+                ),
+                Vec2::new(width, 40.),
             );
         }
         self.dirty = true;
@@ -847,9 +873,10 @@ mod tests {
         assert_eq!(flattened, expected);
 
         let mut palette = UiWidgetPalette::new(views.state.clone());
-        // 竖向轨道预留后以真实内容宽度决定列数，不能用容器外宽推断双列。
+        // 以搜索栏和卡片共用的可用宽度决定列数。
         for (width, columns) in [(280., 2), (260., 1), (210., 1)] {
-            palette.layout(Vec2::ZERO, Vec2::new(width, 500.));
+            let origin = Vec2::new(32., 96.);
+            palette.layout(origin, Vec2::new(width, 500.));
             let collapse = palette
                 .scroll
                 .content()
@@ -864,25 +891,34 @@ mod tests {
                 .downcast_ref::<PaletteRows>()
                 .unwrap();
             let viewport = palette.scroll.viewport_rect();
-            assert!(rows.bounds.max.x <= viewport.max.x);
-            assert!(
-                rows.rows
-                    .iter()
-                    .all(|row| row.bounds.max.x <= viewport.max.x)
-            );
-            assert_eq!(rows.rows[0].bounds.size(), Vec2::new(116., 40.));
+            assert_eq!(viewport.width(), width);
+            assert!(collapse.bounds().height() > viewport.height());
+            let search = palette.search.bounds();
+            assert_eq!(search.min.x - origin.x, 12.);
+            assert_eq!(origin.x + width - search.max.x, 12.);
+            assert_eq!(rows.bounds.min.x, search.min.x);
+            assert_eq!(rows.bounds.max.x, search.max.x);
+            assert_eq!(rows.rows[0].bounds.min.x, search.min.x);
+            assert_eq!(rows.rows[columns - 1].bounds.max.x, search.max.x);
+            let scrollbar = &palette.scroll.style().scrollbar;
+            assert!(rows.rows.iter().all(|row| {
+                row.bounds.max.x < viewport.max.x - scrollbar.thickness - scrollbar.padding
+            }));
+            assert_eq!(rows.rows[0].bounds.height(), 40.);
             assert_eq!(
                 rows.preferred_size().y,
                 rows.rows.len().div_ceil(columns) as f32 * 48.
             );
             if columns == 2 {
-                assert_eq!(rows.rows[1].bounds.min.x - rows.rows[0].bounds.min.x, 120.);
+                assert_eq!(rows.rows[1].bounds.min.x - rows.rows[0].bounds.max.x, 4.);
+                assert_eq!(rows.rows[0].bounds.width(), rows.rows[1].bounds.width());
             } else {
                 assert_eq!(rows.rows[1].bounds.min.y - rows.rows[0].bounds.min.y, 48.);
             }
         }
         palette.search.set_text("滑块");
         assert!(palette.filter());
+        palette.layout(Vec2::ZERO, Vec2::new(280., 500.));
         let collapse = palette
             .scroll
             .content()
@@ -898,6 +934,9 @@ mod tests {
             .unwrap();
         assert_eq!(rows.rows.len(), 1);
         assert_eq!(rows.rows[0].tag, "Slider");
+        assert!(collapse.bounds().height() <= palette.scroll.viewport_rect().height());
+        assert_eq!(rows.rows[0].bounds.min.x, palette.search.bounds().min.x);
+        assert_eq!(rows.rows[0].bounds.max.x, palette.search.bounds().max.x);
     }
     #[test]
     fn card_actions_reject_old_document_revision_and_busy_context() {

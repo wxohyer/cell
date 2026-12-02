@@ -1112,6 +1112,63 @@ fn pending_margin_text_waits_for_author_receipt_despite_an_existing_warning() {
 }
 
 #[test]
+fn margin_fields_align_with_the_slot_width_row() {
+    let (_, mut ui, mut rows, _, _, _) = fixture("OverlayPanel");
+    let summary = control(&mut rows, "slot.item.margin", "ui-row-text");
+    let width_label = control(&mut rows, "slot.item.width", "ui-row-label");
+    let width_input = control(&mut rows, "slot.item.width", "ui-row-text");
+    let bounds = |ui: &DeclarativeUi, id| {
+        ui.runtime()
+            .scene()
+            .with_widget(id, |widget| widget.bounds())
+            .unwrap()
+    };
+    let x_edges = |ui: &DeclarativeUi, id| {
+        let rect = bounds(ui, id);
+        (rect.min.x, rect.max.x)
+    };
+
+    let arrow_origin = ui
+        .runtime()
+        .scene()
+        .with_widget(rows.padding_group, |widget| {
+            let group = widget.as_any().downcast_ref::<eui::Collapse>().unwrap();
+            assert!(!group.item("padding").unwrap().is_expanded());
+            group.bounds().min.x + group.style().header_padding.x
+        })
+        .unwrap();
+    assert_eq!(arrow_origin, bounds(&ui, width_label).min.x);
+    assert_eq!(x_edges(&ui, summary), x_edges(&ui, width_input));
+
+    ui.runtime_mut()
+        .scene_mut()
+        .with_widget_mut(rows.padding_group, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::Collapse>()
+                .unwrap()
+                .set_expanded("padding", true);
+        });
+    ui.runtime_mut().scene_mut().update(
+        Vec2::new(360., 600.),
+        eui::UiInput {
+            delta_seconds: 1.,
+            ..Default::default()
+        },
+    );
+    let value_edges = x_edges(&ui, width_input);
+    assert_eq!(x_edges(&ui, summary), value_edges);
+    for side in ["left", "top", "right", "bottom"] {
+        let key = format!("slot.item.margin.{side}");
+        let label = control(&mut rows, &key, "ui-row-label");
+        let input = control(&mut rows, &key, "ui-row-text");
+        assert!(bounds(&ui, label).min.x > bounds(&ui, width_label).min.x);
+        assert!(bounds(&ui, input).min.y >= bounds(&ui, summary).max.y);
+        assert_eq!(x_edges(&ui, input), value_edges);
+    }
+}
+
+#[test]
 fn margin_header_edits_while_folded_without_toggling_and_uses_one_slot_intent() {
     let (views, mut ui, mut rows, document, node, owner) = fixture("OverlayPanel");
     let input = control(&mut rows, "slot.item.margin", "ui-row-text");

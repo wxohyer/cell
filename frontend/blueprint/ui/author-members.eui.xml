@@ -14,7 +14,7 @@
     <Button id="library-extract" text="将当前内嵌定义提取为蓝图库"/>
     <Label id="library-status" text="来源选择只读取授权资产；提取后请明确保存项目。"/>
     <Label text="声明"/>
-    <TreeView id="member-tree"/>
+    <TreeView compact="true" id="member-tree"/>
     <Select id="member-category"/>
     <Label id="member-scope" text="蓝图声明 · 当前定义"/>
     <Select id="member-existing"/>

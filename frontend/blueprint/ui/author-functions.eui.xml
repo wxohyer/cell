@@ -1,7 +1,7 @@
 <ScrollView>
   <VBox padding="12" spacing="8">
     <Label text="当前蓝图函数与任务"/>
-    <TreeView id="member-tree"/>
+    <TreeView compact="true" id="member-tree"/>
     <Select id="member-category"/>
     <Label id="member-scope" text="选择函数或任务查看声明"/>
     <Select id="member-existing"/>

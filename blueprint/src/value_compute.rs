@@ -1,7 +1,8 @@
 //! Value semantics shared by the legacy adapter and the resumable VM.
 //! This module does not own a graph walker, debugger, frame stack or Host controller.
 use crate::run_support::{
-    MAX_RECORDS, RunBudget, ScreenMessage, check_value_size, checked_duration, value_bytes,
+    MAX_RECORDS, MAX_VALUE_BYTES, RunBudget, ScreenMessage, check_value_size, checked_duration,
+    value_bytes,
 };
 use crate::{Node, NodeKind, Value, ValueType};
 use std::collections::HashMap;
@@ -372,24 +373,18 @@ fn compute_other(node: &Node, machine: &mut dyn ValueMachine) -> Result<Value, S
             Ok(value)
         }
         NodeKind::FormatText { arguments } => {
-            let mut text = machine.read_input(node, "format")?.to_string_lossy();
-            check_value_size(text.len())?;
+            let template = machine.read_input(node, "format")?.to_string_lossy();
+            check_value_size(template.len())?;
+            let mut replacements = Vec::new();
             for index in 0..*arguments {
                 machine.budget().step()?;
-                let value = machine
-                    .read_input(node, &format!("arg{index}"))?
-                    .to_string_lossy();
-                let placeholder = format!("{{{index}}}");
-                check_value_size(
-                    text.len().saturating_add(
-                        text.matches(&placeholder)
-                            .count()
-                            .saturating_mul(value.len()),
-                    ),
-                )?;
-                text = text.replace(&placeholder, &value);
+                replacements.push(
+                    machine
+                        .read_input(node, &format!("arg{index}"))?
+                        .to_string_lossy(),
+                );
             }
-            Ok(Value::Str(text))
+            Ok(Value::Str(format_text(&template, &replacements)?))
         }
         NodeKind::Append => {
             let a = machine.read_input(node, "a")?.to_string_lossy();
@@ -398,4 +393,40 @@ fn compute_other(node: &Node, machine: &mut dyn ValueMachine) -> Result<Value, S
             Ok(Value::Str(format!("{a}{b}")))
         }
     }
+}
+
+fn format_text(template: &str, replacements: &[String]) -> Result<String, String> {
+    let mut result = String::new();
+    let mut literal_start = 0;
+    for (start, _) in template.match_indices('{') {
+        let tail = &template[start + 1..];
+        let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+        if tail.as_bytes().get(digits) != Some(&b'}') || (digits > 1 && tail.starts_with('0')) {
+            continue;
+        }
+        if let Some(replacement) = tail[..digits]
+            .parse::<usize>()
+            .ok()
+            .and_then(|index| replacements.get(index))
+        {
+            append_format_text(&mut result, &template[literal_start..start])?;
+            append_format_text(&mut result, replacement)?;
+            literal_start = start + 1 + digits + 1;
+        }
+    }
+    append_format_text(&mut result, &template[literal_start..])?;
+    Ok(result)
+}
+
+fn append_format_text(result: &mut String, part: &str) -> Result<(), String> {
+    let len = result.len().saturating_add(part.len());
+    check_value_size(len)?;
+    if len > result.capacity() {
+        let capacity = len
+            .max(result.capacity().saturating_mul(2))
+            .min(MAX_VALUE_BYTES);
+        result.reserve_exact(capacity - result.len());
+    }
+    result.push_str(part);
+    Ok(())
 }

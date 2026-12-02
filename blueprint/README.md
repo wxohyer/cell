@@ -22,7 +22,8 @@
 - 同次运行和子图共享 100,000 步、累计 16 MiB 数据记账与取消标志；跨子图求值深度最多 64；
 - 普通单值上限 1 MiB，日志/诊断列表最多保留 4,096 条；格式替换在分配前检查增长；
 - BeginPlay、Branch、Delay、PrintString 等执行流；
-- `Format Text`、`Append` 和类型化输入；
+- `Format Text` 只替换原模板里的位置标记，按渲染结果的实际字节数检查单值上限；
+- `Append` 和类型化输入；
 - 可恢复的 `FlowExecution`，由宿主逐帧推进 Delay；
 - `Debugger` 与 `LiveValueListener` 扩展接口；
 - 独立 `ExecutionContext` 和 `run_id`。

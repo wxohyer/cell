@@ -920,14 +920,9 @@ mod tests {
         assert_eq!(context.screen_messages[0].key.as_deref(), Some("Health"));
     }
 
-    #[test]
-    fn format_text_substitutes_each_connected_argument() {
+    fn eval_format_text(template: &str, first: &str, second: &str) -> Result<Value, String> {
         let mut graph = Graph::new();
-        for (id, value) in [
-            ("format", "Hello {0}, {1}!"),
-            ("first", "Cell"),
-            ("second", "Blueprint"),
-        ] {
+        for (id, value) in [("format", template), ("first", first), ("second", second)] {
             graph.add_node(Node::new(
                 id,
                 NodeKind::Const {
@@ -949,11 +944,41 @@ mod tests {
             .connect("second", "out", "format_text", "arg1")
             .unwrap();
 
-        let mut executor = Executor::new(&graph);
-        let value = executor
-            .eval_node(&"format_text".into(), &mut ExecutionContext::default())
-            .unwrap();
-        assert_eq!(value, Value::Str("Hello Cell, Blueprint!".into()));
+        Executor::new(&graph).eval_node(&"format_text".into(), &mut ExecutionContext::default())
+    }
+
+    #[test]
+    fn format_text_substitutes_each_connected_argument() {
+        assert_eq!(
+            eval_format_text("Hello {0}, {1}!", "Cell", "Blueprint"),
+            Ok(Value::Str("Hello Cell, Blueprint!".into()))
+        );
+    }
+
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn format_text_substitutes_only_placeholders_from_the_template() {
+        assert_eq!(
+            eval_format_text("你好 {0} / {1} / {0} / {01} / {2} / {{0}}", "{1}", "世界"),
+            Ok(Value::Str(
+                "你好 {1} / 世界 / {1} / {01} / {2} / {{1}}".into()
+            ))
+        );
+    }
+
+    #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+    #[cfg_attr(not(target_arch = "wasm32"), test)]
+    fn format_text_checks_actual_result_size() {
+        let template = "{0}".repeat(262_144);
+        let Value::Str(result) = eval_format_text(&template, "😀", "").unwrap() else {
+            panic!("expected a string");
+        };
+        assert_eq!(result.len(), crate::run_support::MAX_VALUE_BYTES);
+        assert!(result.chars().all(|ch| ch == '😀'));
+        assert_eq!(
+            eval_format_text(&template, "😀x", ""),
+            Err("execution value size budget exhausted".into())
+        );
     }
 
     #[test]

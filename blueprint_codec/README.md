@@ -37,8 +37,9 @@ DefinitionSourceKey 锚点；读取时与 Manifest ResourceRecord 的精确来�
 原始字符串及数字 token 在 serde 分配前限制为 64 KiB；解码后字符串也限制为 64 KiB。
 运行值最大 32 层，SubGraph 最大 16 层；JSON 总深度可能先达到全局限制。类型、图、函数及
 PreparedProgram 索引继续接受运行内核的现有预算，不序列化内存指针、分配容量或预计算缓存。
-发行转换另外沿所有图与递归 SubGraph 共享内核 DefinitionLimits 的节点/端口累计预算，编码和解码
-执行相同限制；节点构造逐个扣除，防止紧凑高 arity JSON 先物化整批派生端口后才被内核拒绝。
+发行转换沿顶层图与递归 SubGraph 共享内核 DefinitionLimits 的图/节点/端口累计预算，编码和解码
+执行相同限制。每个内联图计入预算，共享同一内存图的多个 SubGraph 分别计数。节点构造逐个扣除，
+防止紧凑高 arity JSON 先物化整批派生端口后才被内核拒绝。
 
 解码执行原始字节预扫描、重复字段校验、私有 DTO candidate 的节点/隐式 arity 预检、DTO 转换、`CompiledProgram::validate`、图校验和
 `PreparedProgram::prepare`。输入预扫描与物化是独立的有界阶段；静态校验成功不是执行授权。

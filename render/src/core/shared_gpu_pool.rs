@@ -66,7 +66,7 @@ pub struct SharedGpuAcquire<T> {
 
 /// A staged creator owns the original reservation across asynchronous backend
 /// creation. Dropping a waiting reader never transfers its live producer ticket.
-#[cfg(any(all(feature = "pathtrace", target_arch = "wasm32"), test))]
+#[cfg(any(feature = "pathtrace", test))]
 pub(crate) struct SharedGpuCreation {
     reservation: Reservation,
 }
@@ -74,7 +74,7 @@ pub(crate) struct SharedGpuCreation {
 pub(crate) struct SharedGpuWaiting {
     reservation: Reservation,
 }
-#[cfg(any(all(feature = "pathtrace", target_arch = "wasm32"), test))]
+#[cfg(any(feature = "pathtrace", test))]
 pub(crate) enum SharedGpuStage<T> {
     Resident(SharedGpuAcquire<T>),
     Creation(SharedGpuCreation),
@@ -235,7 +235,7 @@ impl<T> SharedGpuPool<T> {
     /// Reserve without invoking a factory. No pool/ledger mutex escapes this
     /// method. Only Creation can start an asynchronous backend allocation;
     /// Waiting must drain the existing producer and Resident is an ordinary hit.
-    #[cfg(any(all(feature = "pathtrace", target_arch = "wasm32"), test))]
+    #[cfg(any(feature = "pathtrace", test))]
     pub(crate) fn reserve_staged(
         &self,
         consumer: &ConsumerLease,
@@ -301,7 +301,7 @@ impl<T> SharedGpuPool<T> {
 
     /// Publish an actual backend result, not a marker pipeline. Destruction on
     /// failed commit happens outside the pool lock and before reservation release.
-    #[cfg(any(all(feature = "pathtrace", target_arch = "wasm32"), test))]
+    #[cfg(any(feature = "pathtrace", test))]
     pub(crate) fn finish_creation(
         &self,
         creation: SharedGpuCreation,

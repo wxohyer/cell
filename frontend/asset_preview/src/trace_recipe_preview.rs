@@ -8,7 +8,6 @@ use render::pathtrace::{
     job::{RenderJob, Wake},
     tracer::{PresentedView, TraceImage, TraceResolveTarget},
 };
-#[cfg(target_arch = "wasm32")]
 use render::pathtrace::{TracePipelinePreparation, tracer::PathTracer};
 use std::sync::Arc;
 #[path = "trace_recipe_static_display.rs"]
@@ -66,20 +65,17 @@ struct Active {
     awaiting_batch_receipt: bool,
     controlled_readback_generation: Option<u64>,
     static_display: static_display::StaticDisplay,
-    #[cfg(target_arch = "wasm32")]
     _pipeline_ready: TracePipelinePreparation,
 }
 
 /// 可测试的视图侧不透明管线准备所有权；
-/// 底层 Promise 与物理预留归渲染器，不归本视图。
-#[cfg(any(target_arch = "wasm32", test))]
+/// 后台管线编译与物理预留归渲染器。
 trait PipelinePreparationOwner {
     fn poll(&mut self) -> Result<bool, String>;
     fn cancel(&mut self);
     fn is_settled(&self) -> bool;
     fn is_cancelled(&self) -> bool;
 }
-#[cfg(target_arch = "wasm32")]
 impl PipelinePreparationOwner for TracePipelinePreparation {
     fn poll(&mut self) -> Result<bool, String> {
         TracePipelinePreparation::poll(self)
@@ -94,7 +90,6 @@ impl PipelinePreparationOwner for TracePipelinePreparation {
         TracePipelinePreparation::is_cancelled(self)
     }
 }
-#[cfg(any(target_arch = "wasm32", test))]
 /// 一个管线准备 owner 及其原输入、代际和设备 domain 保活记录。
 struct PipelinePreparationEntry<P> {
     owner: P,
@@ -107,7 +102,6 @@ struct PipelinePreparationEntry<P> {
     wanted: bool,
     ready: bool,
 }
-#[cfg(any(target_arch = "wasm32", test))]
 impl<P> PipelinePreparationEntry<P> {
     fn matches(&self, generation: u64, data: Option<&Arc<TraceRecipePreviewData>>) -> bool {
         self.wanted
@@ -115,13 +109,11 @@ impl<P> PipelinePreparationEntry<P> {
             && data.is_some_and(|data| Arc::ptr_eq(&self.data, data))
     }
 }
-#[cfg(any(target_arch = "wasm32", test))]
 /// 仅保留当前/退役两槽的异步管线准备状态，等待真实完成后再回收。
 struct PipelinePreparations<P> {
     current: Option<PipelinePreparationEntry<P>>,
     retiring: Option<PipelinePreparationEntry<P>>,
 }
-#[cfg(any(target_arch = "wasm32", test))]
 impl<P> Default for PipelinePreparations<P> {
     fn default() -> Self {
         Self {
@@ -130,7 +122,6 @@ impl<P> Default for PipelinePreparations<P> {
         }
     }
 }
-#[cfg(any(target_arch = "wasm32", test))]
 impl<P: PipelinePreparationOwner> PipelinePreparations<P> {
     fn slots(&self) -> usize {
         usize::from(self.current.is_some()) + usize::from(self.retiring.is_some())
@@ -280,13 +271,11 @@ pub struct TraceRecipePreview {
     waiting_admission: bool,
     wake: Option<Wake>,
     last_encoded_batch: bool,
-    #[cfg(target_arch = "wasm32")]
     pipelines: PipelinePreparations<TracePipelinePreparation>,
 }
-#[cfg(target_arch = "wasm32")]
 impl Drop for TraceRecipePreview {
     fn drop(&mut self) {
-        // Render 保留分离任务及预留，直到真实 Promise 完成。
+        // 渲染器保留后台任务及预留，直到真实编译完成。
         self.pipelines.unwant_current();
         if let Some(retiring) = &mut self.pipelines.retiring {
             retiring.owner.cancel();
@@ -307,7 +296,6 @@ impl TraceRecipePreview {
         if change == TraceRecipeChange::Unchanged {
             return Ok(());
         }
-        #[cfg(target_arch = "wasm32")]
         self.pipelines.unwant_current();
         self.error = None;
         self.cancelled = false;
@@ -353,7 +341,6 @@ impl TraceRecipePreview {
         Ok(())
     }
     fn retire_active(&mut self) {
-        #[cfg(target_arch = "wasm32")]
         self.pipelines.unwant_current();
         if self
             .active
@@ -381,7 +368,6 @@ impl TraceRecipePreview {
     /// Host 唤醒只安排正常 poll/重绘循环，不授予 GPU 所有权。
     pub fn set_waker(&mut self, wake: Option<Wake>) {
         self.wake = wake.clone();
-        #[cfg(target_arch = "wasm32")]
         for entry in self
             .pipelines
             .current
@@ -420,7 +406,6 @@ impl TraceRecipePreview {
                 owners.push(data);
             }
         }
-        #[cfg(target_arch = "wasm32")]
         for entry in self
             .pipelines
             .current
@@ -452,7 +437,6 @@ impl TraceRecipePreview {
         mut freeze: impl FnMut(TraceImage, G) -> Result<Arc<TraceImage>, String>,
     ) -> Result<bool, String> {
         let mut changed = false;
-        #[cfg(target_arch = "wasm32")]
         match self
             .pipelines
             .poll(self.interest.generation(), self.interest.data())
@@ -506,14 +490,15 @@ impl TraceRecipePreview {
             return Ok(changed);
         }
         if let Some(active) = &mut self.active {
-            match active
-                .job
-                .retire_completed_with_owned_image_admission(&mut admit, |image, guard| {
+            match active.job.retire_completed_with_owned_image_admission(
+                &mut admit,
+                |image, guard| {
                     // 验证失败时也先释放图像数组，再归还它的准入凭据。
                     let admitted = (image, guard);
                     admitted.0.validate_diagnostics()?;
                     freeze(admitted.0, admitted.1)
-                }) {
+                },
+            ) {
                 Ok(value) => changed |= value,
                 Err(error) => {
                     self.error = Some(error.clone());
@@ -610,41 +595,30 @@ impl TraceRecipePreview {
         }
     }
     fn pipeline_preparing(&self) -> bool {
-        #[cfg(target_arch = "wasm32")]
-        {
-            let jobs = usize::from(self.active.is_some()) + usize::from(self.retiring.is_some());
-            return self.active.is_none()
-                && (self
-                    .pipelines
-                    .pending(self.interest.generation(), self.interest.data())
-                    || (self.unwanted_pipeline_work()
-                        && !self.pipelines.can_start(jobs)
-                        && !self
-                            .pipelines
-                            .ready(self.interest.generation(), self.interest.data())));
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        false
+        let jobs = usize::from(self.active.is_some()) + usize::from(self.retiring.is_some());
+        self.active.is_none()
+            && (self
+                .pipelines
+                .pending(self.interest.generation(), self.interest.data())
+                || (self.unwanted_pipeline_work()
+                    && !self.pipelines.can_start(jobs)
+                    && !self
+                        .pipelines
+                        .ready(self.interest.generation(), self.interest.data())))
     }
     fn pipeline_ready(&self) -> bool {
-        #[cfg(target_arch = "wasm32")]
-        return self.active.is_none()
+        self.active.is_none()
             && self
                 .pipelines
-                .ready(self.interest.generation(), self.interest.data());
-        #[cfg(not(target_arch = "wasm32"))]
-        false
+                .ready(self.interest.generation(), self.interest.data())
     }
     fn unwanted_pipeline_work(&self) -> bool {
-        #[cfg(target_arch = "wasm32")]
-        return self.pipelines.retiring.is_some()
+        self.pipelines.retiring.is_some()
             || self
                 .pipelines
                 .current
                 .as_ref()
-                .is_some_and(|entry| !entry.wanted);
-        #[cfg(not(target_arch = "wasm32"))]
-        false
+                .is_some_and(|entry| !entry.wanted)
     }
     pub fn has_retiring_work(&self) -> bool {
         self.retiring.is_some() || self.active.as_ref().is_some_and(|a| a.job.cancelled)
@@ -668,32 +642,25 @@ impl TraceRecipePreview {
             })
     }
     pub fn retained_job_count(&self) -> usize {
-        let jobs = usize::from(self.active.is_some()) + usize::from(self.retiring.is_some());
-        #[cfg(target_arch = "wasm32")]
-        return jobs + self.pipelines.slots();
-        #[cfg(not(target_arch = "wasm32"))]
-        jobs
+        usize::from(self.active.is_some())
+            + usize::from(self.retiring.is_some())
+            + self.pipelines.slots()
     }
     pub fn new_job_cpu_upper_bytes() -> u64 {
         // Compact4 包含三个场景缓冲句柄记录。
         // 此保守控制预留也包含有界回执/Arc 头部，不代表驱动 RSS。
         let job = std::mem::size_of::<Active>() as u64 + 64 * 1024;
-        #[cfg(target_arch = "wasm32")]
-        {
-            let preparation = TracePipelinePreparation::cpu_layout_upper_bytes()
-                .ok()
-                .and_then(|bytes| {
-                    bytes.checked_add(std::mem::size_of::<
-                        PipelinePreparationEntry<TracePipelinePreparation>,
-                    >())
-                })
-                .and_then(|bytes| u64::try_from(bytes).ok())
-                .filter(|bytes| *bytes <= 512 * 1024 * 1024)
-                .unwrap_or(512 * 1024 * 1024 + 1);
-            return job.max(preparation);
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        job
+        let preparation = TracePipelinePreparation::cpu_layout_upper_bytes()
+            .ok()
+            .and_then(|bytes| {
+                bytes.checked_add(std::mem::size_of::<
+                    PipelinePreparationEntry<TracePipelinePreparation>,
+                >())
+            })
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .filter(|bytes| *bytes <= 512 * 1024 * 1024)
+            .unwrap_or(512 * 1024 * 1024 + 1);
+        job.max(preparation)
     }
     /// 编码后立即查询，即使已记录批次后返回 Err 也必须查询。
     pub fn last_encode_had_batch(&self) -> bool {
@@ -768,8 +735,7 @@ impl TraceRecipePreview {
     pub fn budget_deferred(&self) -> bool {
         self.waiting_admission
     }
-    #[cfg(target_arch = "wasm32")]
-    fn prepare_web_pipeline(
+    fn prepare_pipeline(
         &mut self,
         domain: &Arc<render::core::device_resources::DeviceResources>,
         data: &Arc<TraceRecipePreviewData>,
@@ -898,8 +864,7 @@ impl TraceRecipePreview {
             }
             let data = self.interest.data().unwrap().clone();
             data.capability()?;
-            #[cfg(target_arch = "wasm32")]
-            if !self.prepare_web_pipeline(frame.context.device_resources(), &data)? {
+            if !self.prepare_pipeline(frame.context.device_resources(), &data)? {
                 work.waiting_admission = self.waiting_admission;
                 return Ok(work);
             }
@@ -928,7 +893,6 @@ impl TraceRecipePreview {
                 job
             };
             job.paused = self.paused;
-            #[cfg(target_arch = "wasm32")]
             let pipeline_ready = self
                 .pipelines
                 .take_ready(
@@ -943,7 +907,6 @@ impl TraceRecipePreview {
                 awaiting_batch_receipt: false,
                 static_display: Default::default(),
                 controlled_readback_generation: None,
-                #[cfg(target_arch = "wasm32")]
                 _pipeline_ready: pipeline_ready.owner,
                 data,
             });

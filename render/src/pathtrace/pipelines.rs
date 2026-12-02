@@ -1,7 +1,6 @@
 //! Device-local sharing through the formal pool. Pipeline driver sizes are unknown.
 use super::{TraceAbi, tracer::TraceTransportSpecialization};
 use crate::core::device_resources::DeviceResources;
-#[cfg(target_arch = "wasm32")]
 use crate::core::shared_gpu_pool::{SharedGpuCreation, SharedGpuStage};
 use crate::core::{
     resource_budget::{
@@ -14,10 +13,9 @@ use crate::core::{
     },
 };
 use sha2::{Digest, Sha256};
-#[cfg(target_arch = "wasm32")]
-use std::{fmt::Write, mem::size_of_val};
 use std::{
-    mem::size_of,
+    fmt::Write,
+    mem::{size_of, size_of_val},
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
@@ -46,9 +44,7 @@ pub(super) struct PipelineCache {
     display: SharedGpuPool<DisplayPipeline>,
     trace_keys: [PhysicalKey; TRACE_PIPELINE_KEY_COUNT],
     display_key: PhysicalKey,
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     preparations: Mutex<[Weak<PipelinePreparationState>; TRACE_PIPELINE_KEY_COUNT]>,
-    #[cfg(target_arch = "wasm32")]
     compile_queue: Mutex<PipelinePreparationQueue<PreparationTask>>,
 }
 /// Committed pool creations/hits, not driver compilation time or GPU byte sizes.
@@ -115,7 +111,6 @@ impl PipelineCache {
             }),
             display_key: key(6, super::RESOLVE_SOURCE),
             preparations: Mutex::new(std::array::from_fn(|_| Weak::new())),
-            #[cfg(target_arch = "wasm32")]
             compile_queue: Mutex::new(PipelinePreparationQueue::new()),
         }
     }
@@ -152,62 +147,8 @@ impl PipelineCache {
         #[cfg(not(target_arch = "wasm32"))]
         self.trace
             .acquire_with_cpu_metadata(consumer, self.trace_keys[index], info(), || {
-                let bindings = TraceLayoutBindings::new(abi);
-                let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                    label: Some("raytrace trace layout"),
-                    entries: bindings.as_slice(),
-                });
-                let pipeline_layout =
-                    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                        label: Some("raytrace trace pipeline layout"),
-                        bind_group_layouts: &[Some(&layout)],
-                        immediate_size: 0,
-                    });
-                let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some("raytrace integrator"),
-                    source: wgpu::ShaderSource::Wgsl(specialization.source(abi).into()),
-                });
-                let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                    label: Some("raytrace trace"),
-                    layout: Some(&pipeline_layout),
-                    module: &shader,
-                    entry_point: Some(specialization.entry()),
-                    compilation_options: wgpu::PipelineCompilationOptions {
-                        constants: specialization.constants(),
-                        ..Default::default()
-                    },
-                    cache: None,
-                });
-                let (pack_layout, pack_pipeline_layout, pack_shader) = pack_pipeline_parts(device);
-                let pack_pipeline =
-                    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                        label: Some("raytrace presentation pack"),
-                        layout: Some(&pack_pipeline_layout),
-                        module: &pack_shader,
-                        entry_point: Some("pack_main"),
-                        compilation_options: Default::default(),
-                        cache: None,
-                    });
-                let validation_shader = validation_shader(device);
-                let validation_pipeline =
-                    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                        label: Some("raytrace validation"),
-                        layout: Some(&pack_pipeline_layout),
-                        module: &validation_shader,
-                        entry_point: Some("validate_main"),
-                        compilation_options: Default::default(),
-                        cache: None,
-                    });
-                Ok(PoolValue::with_owned_metadata_upper(
-                    TracePipeline {
-                        layout,
-                        pipeline,
-                        pack_layout,
-                        pack_pipeline,
-                        validation_pipeline,
-                    },
-                    0,
-                ))
+                let pipeline = create_native_trace_pipeline(device, abi, specialization);
+                Ok(PoolValue::with_owned_metadata_upper(pipeline, 0))
             })
     }
     #[cfg(target_arch = "wasm32")]
@@ -241,127 +182,132 @@ impl PipelineCache {
             wanted: AtomicBool::new(true),
             wake: Mutex::new(None),
         });
-        #[cfg(target_arch = "wasm32")]
         let index = specialization.key_index(abi);
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let ready = self
-                .trace(domain.device(), &consumer, abi, specialization)
-                .map_err(|e| e.to_string())?;
-            let state = Arc::new(PipelinePreparationState::new());
-            state.register(&interest)?;
-            state.publish(PreparationStatus::Ready(ready.resource.clone()));
-            return Ok(TracePipelinePreparation {
-                cache: self.clone(),
-                state,
-                interest,
-                waiting: None,
-                ready: Some(ready),
-                _consumer: consumer,
-                cancelled: false,
-                domain_generation: domain.budget().generation(),
-                _domain: domain.clone(),
-            });
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let mut pending = self.preparations.lock().unwrap_or_else(|e| e.into_inner());
-            let stage = self
-                .trace
-                .reserve_staged(&consumer, self.trace_keys[index], info())
-                .map_err(|e| e.to_string())?;
-            let (state, waiting, ready, task, stage_name) = match stage {
-                SharedGpuStage::Resident(ready) => {
-                    let state = Arc::new(PipelinePreparationState::new());
-                    state.register(&interest)?;
-                    state.publish(PreparationStatus::Ready(ready.resource.clone()));
-                    (state, None, Some(ready), None, "Resident")
-                }
-                SharedGpuStage::Waiting(waiting) => {
-                    let state = pending[index]
-                        .upgrade()
-                        .ok_or("Trace pipeline producer is unavailable")?;
-                    state.register(&interest)?;
-                    (state, Some(waiting), None, None, "WaitingJoin")
-                }
-                SharedGpuStage::Creation(creation) => {
-                    let state = Arc::new(PipelinePreparationState::new());
-                    state.register(&interest)?;
-                    let waiting = match self
-                        .trace
-                        .reserve_staged(&consumer, self.trace_keys[index], info())
-                        .map_err(|e| e.to_string())?
-                    {
-                        SharedGpuStage::Waiting(waiting) => waiting,
-                        _ => return Err("Trace pipeline lost its unique producer ticket".into()),
-                    };
-                    pending[index] = Arc::downgrade(&state);
-                    let task = PreparationTask {
-                        domain: Arc::downgrade(domain),
-                        cache: Arc::downgrade(self),
-                        state: state.clone(),
-                        creation,
-                        abi,
-                        specialization,
-                    };
-                    (state, Some(waiting), None, Some(task), "Creation")
-                }
+        let mut pending = self.preparations.lock().unwrap_or_else(|e| e.into_inner());
+        let stage = self
+            .trace
+            .reserve_staged(&consumer, self.trace_keys[index], info())
+            .map_err(|e| e.to_string())?;
+        let (state, waiting, ready, task, stage_name) = match stage {
+            SharedGpuStage::Resident(ready) => {
+                let state = Arc::new(PipelinePreparationState::new());
+                state.register(&interest)?;
+                state.publish(PreparationStatus::Ready(ready.resource.clone()));
+                (state, None, Some(ready), None, "Resident")
+            }
+            SharedGpuStage::Waiting(waiting) => {
+                let state = pending[index]
+                    .upgrade()
+                    .ok_or("Trace pipeline producer is unavailable")?;
+                state.register(&interest)?;
+                (state, Some(waiting), None, None, "WaitingJoin")
+            }
+            SharedGpuStage::Creation(creation) => {
+                let state = Arc::new(PipelinePreparationState::new());
+                state.register(&interest)?;
+                let waiting = match self
+                    .trace
+                    .reserve_staged(&consumer, self.trace_keys[index], info())
+                    .map_err(|e| e.to_string())?
+                {
+                    SharedGpuStage::Waiting(waiting) => waiting,
+                    _ => return Err("Trace pipeline lost its unique producer ticket".into()),
+                };
+                pending[index] = Arc::downgrade(&state);
+                let task = PreparationTask {
+                    domain: Arc::downgrade(domain),
+                    cache: Arc::downgrade(self),
+                    state: state.clone(),
+                    creation,
+                    abi,
+                    specialization,
+                };
+                (state, Some(waiting), None, Some(task), "Creation")
+            }
+        };
+        drop(pending);
+        let owner = TracePipelinePreparation {
+            cache: self.clone(),
+            state,
+            interest,
+            waiting,
+            ready,
+            _consumer: consumer,
+            cancelled: false,
+            domain_generation: domain.budget().generation(),
+            _domain: domain.clone(),
+        };
+        log::debug!(
+            target: "cell_pathtrace_pipeline",
+            "CELL_PATHTRACE_PIPELINE {{\"event\":\"Stage\",\"stage\":\"{stage_name}\",\"index\":{index},\"cache\":{},\"state\":{},\"interest\":{},\"domain\":{}}}",
+            Arc::as_ptr(self) as usize,
+            Arc::as_ptr(&owner.state) as usize,
+            Arc::as_ptr(&owner.interest) as usize,
+            owner.domain_generation,
+        );
+        if let Some(task) = task {
+            let (start, active_before, head_before, len_before, head_after, len_after) = {
+                let mut queue = self.compile_queue.lock().unwrap_or_else(|e| e.into_inner());
+                let before = (queue.active, queue.head, queue.len);
+                let start = queue.push(task);
+                (start, before.0, before.1, before.2, queue.head, queue.len)
             };
-            drop(pending);
-            let owner = TracePipelinePreparation {
-                cache: self.clone(),
-                state,
-                interest,
-                waiting,
-                ready,
-                _consumer: consumer,
-                cancelled: false,
-                domain_generation: domain.budget().generation(),
-                _domain: domain.clone(),
+            let result_name = match &start {
+                Ok(Some(_)) => "Start",
+                Ok(None) => "Queued",
+                Err(_) => "Full",
             };
             log::debug!(
                 target: "cell_pathtrace_pipeline",
-                "CELL_PATHTRACE_PIPELINE {{\"event\":\"Stage\",\"stage\":\"{stage_name}\",\"index\":{index},\"cache\":{},\"state\":{},\"interest\":{},\"domain\":{}}}",
+                "CELL_PATHTRACE_PIPELINE {{\"event\":\"QueuePush\",\"result\":\"{result_name}\",\"index\":{index},\"cache\":{},\"state\":{},\"domain\":{},\"active_before\":{},\"head_before\":{head_before},\"len_before\":{len_before},\"head_after\":{head_after},\"len_after\":{len_after}}}",
                 Arc::as_ptr(self) as usize,
                 Arc::as_ptr(&owner.state) as usize,
-                Arc::as_ptr(&owner.interest) as usize,
                 owner.domain_generation,
+                u8::from(active_before),
             );
-            if let Some(task) = task {
-                let (start, active_before, head_before, len_before, head_after, len_after) = {
-                    let mut queue = self.compile_queue.lock().unwrap_or_else(|e| e.into_inner());
-                    let before = (queue.active, queue.head, queue.len);
-                    let start = queue.push(task);
-                    (start, before.0, before.1, before.2, queue.head, queue.len)
-                };
-                let result_name = match &start {
-                    Ok(Some(_)) => "Start",
-                    Ok(None) => "Queued",
-                    Err(_) => "Full",
-                };
-                log::debug!(
-                    target: "cell_pathtrace_pipeline",
-                    "CELL_PATHTRACE_PIPELINE {{\"event\":\"QueuePush\",\"result\":\"{result_name}\",\"index\":{index},\"cache\":{},\"state\":{},\"domain\":{},\"active_before\":{},\"head_before\":{head_before},\"len_before\":{len_before},\"head_after\":{head_after},\"len_after\":{len_after}}}",
-                    Arc::as_ptr(self) as usize,
-                    Arc::as_ptr(&owner.state) as usize,
-                    owner.domain_generation,
-                    u8::from(active_before),
-                );
-                match start {
-                    Ok(Some(task)) => {
-                        wasm_bindgen_futures::spawn_local(run_preparation_task(Some(task)))
-                    }
-                    Ok(None) => {}
-                    Err(task) => {
-                        let state = task.state.clone();
-                        drop(task);
-                        state.publish(PreparationStatus::Failed(
-                            "Trace pipeline compile queue is full".into(),
-                        ));
-                    }
+            match start {
+                Ok(Some(task)) => self.start_preparation_worker(task),
+                Ok(None) => {}
+                Err(task) => {
+                    let state = task.state.clone();
+                    drop(task);
+                    state.publish(PreparationStatus::Failed(
+                        "Trace pipeline compile queue is full".into(),
+                    ));
                 }
             }
-            Ok(owner)
+        }
+        Ok(owner)
+    }
+
+    fn start_preparation_worker(&self, task: PreparationTask) {
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(run_preparation_task(Some(task)));
+
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut task = task;
+            loop {
+                let state = task.state.clone();
+                match std::thread::Builder::new()
+                    .name("cell-trace-pipeline".into())
+                    .spawn(move || pollster::block_on(run_preparation_task(Some(task))))
+                {
+                    Ok(_) => return,
+                    Err(error) => {
+                        state.publish(PreparationStatus::Failed(bounded_pipeline_error(&error)))
+                    }
+                }
+                let next = self
+                    .compile_queue
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .finish();
+                match next {
+                    Some(queued) => task = queued,
+                    None => return,
+                }
+            }
         }
     }
 
@@ -410,14 +356,12 @@ impl PipelineCache {
 }
 /// One active detached producer and a fixed bounded queue. The queue never
 /// awaits; worker completion always advances after both success and failure.
-#[cfg(any(target_arch = "wasm32", test))]
 struct PipelinePreparationQueue<T> {
     active: bool,
     queued: [Option<T>; TRACE_PIPELINE_KEY_COUNT],
     head: usize,
     len: usize,
 }
-#[cfg(any(target_arch = "wasm32", test))]
 impl<T> PipelinePreparationQueue<T> {
     fn new() -> Self {
         Self {
@@ -488,7 +432,6 @@ impl PipelinePreparationState {
         let observers = self.observers.lock().unwrap_or_else(|e| e.into_inner());
         std::array::from_fn(|i| observers[i].upgrade())
     }
-    #[cfg(any(target_arch = "wasm32", test))]
     fn wanted(&self) -> bool {
         self.readers()
             .iter()
@@ -522,7 +465,7 @@ impl PipelinePreparationState {
 
 /// One renderer-only preparation interest. It retains the checked cache key,
 /// not the PreparedScene or author parameters. Cancellation only withdraws this
-/// interest; the independently spawned backend Promise keeps draining.
+/// interest; the detached backend compilation keeps draining.
 pub struct TracePipelinePreparation {
     cache: Arc<PipelineCache>,
     state: Arc<PipelinePreparationState>,
@@ -625,8 +568,8 @@ impl TracePipelinePreparation {
         Ok(true)
     }
     /// Cell-owned control/layout upper for one interest, conservatively charging
-    /// its whole shared state and unique detached Rust future. Opaque backend,
-    /// JS executor, allocator, mutex internals and HostWake captures are excluded.
+    /// its whole shared state and unique detached Rust task. Opaque backend,
+    /// executor, allocator, mutex internals and HostWake captures are excluded.
     pub fn cpu_layout_upper_bytes() -> Result<usize, String> {
         let ledger = DeviceBudget::static_registered_cpu_metadata(DeviceBudgetLimits {
             max_physical_bytes: 0,
@@ -657,10 +600,7 @@ impl TracePipelinePreparation {
         .owned_heap_upper_bytes;
         let entry =
             usize::try_from(entry).map_err(|_| "Trace preparation entry layout overflow")?;
-        #[cfg(target_arch = "wasm32")]
         let task = size_of_val(&run_preparation_task(None));
-        #[cfg(not(target_arch = "wasm32"))]
-        let task = 0;
         [
             size_of::<Self>(),
             size_of::<PipelinePreparationState>() + 2 * size_of::<usize>(),
@@ -687,7 +627,6 @@ impl Drop for TracePipelinePreparation {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
 struct PreparationTask {
     domain: Weak<DeviceResources>,
     cache: Weak<PipelineCache>,
@@ -696,7 +635,6 @@ struct PreparationTask {
     abi: TraceAbi,
     specialization: TraceTransportSpecialization,
 }
-#[cfg(target_arch = "wasm32")]
 async fn run_preparation_task(input: Option<PreparationTask>) {
     let Some(mut task) = input else {
         return;
@@ -709,7 +647,20 @@ async fn run_preparation_task(input: Option<PreparationTask>) {
         // domain/cache handles, never a registry ownership cycle.
         let previous_state = Arc::as_ptr(&task.state) as usize;
         let previous_index = task.specialization.key_index(task.abi);
+        #[cfg(target_arch = "wasm32")]
         compile_preparation_task(task).await;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let state = task.state.clone();
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                compile_native_preparation_task(task)
+            }));
+            if result.is_err() {
+                state.publish(PreparationStatus::Failed(
+                    "Trace pipeline worker panicked".into(),
+                ));
+            }
+        }
         let (next, head_before, len_before, head_after, len_after, active_after) = {
             let mut queue = cache
                 .compile_queue
@@ -741,6 +692,134 @@ async fn run_preparation_task(input: Option<PreparationTask>) {
         }
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
+fn create_native_trace_pipeline(
+    device: &wgpu::Device,
+    abi: TraceAbi,
+    specialization: TraceTransportSpecialization,
+) -> TracePipeline {
+    let bindings = TraceLayoutBindings::new(abi);
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("raytrace trace layout"),
+        entries: bindings.as_slice(),
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("raytrace trace pipeline layout"),
+        bind_group_layouts: &[Some(&layout)],
+        immediate_size: 0,
+    });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("raytrace integrator"),
+        source: wgpu::ShaderSource::Wgsl(specialization.source(abi).into()),
+    });
+    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("raytrace trace"),
+        layout: Some(&pipeline_layout),
+        module: &shader,
+        entry_point: Some(specialization.entry()),
+        compilation_options: wgpu::PipelineCompilationOptions {
+            constants: specialization.constants(),
+            ..Default::default()
+        },
+        cache: None,
+    });
+    let (pack_layout, pack_pipeline_layout, pack_shader) = pack_pipeline_parts(device);
+    let pack_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("raytrace presentation pack"),
+        layout: Some(&pack_pipeline_layout),
+        module: &pack_shader,
+        entry_point: Some("pack_main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    let validation_shader = validation_shader(device);
+    let validation_pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("raytrace validation"),
+        layout: Some(&pack_pipeline_layout),
+        module: &validation_shader,
+        entry_point: Some("validate_main"),
+        compilation_options: Default::default(),
+        cache: None,
+    });
+    TracePipeline {
+        layout,
+        pipeline,
+        pack_layout,
+        pack_pipeline,
+        validation_pipeline,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn compile_native_preparation_task(input: PreparationTask) {
+    let PreparationTask {
+        domain,
+        cache,
+        state,
+        creation,
+        abi,
+        specialization,
+    } = input;
+    let Some((domain, cache)) = domain.upgrade().zip(cache.upgrade()) else {
+        drop(creation);
+        state.publish(PreparationStatus::Failed(
+            "Trace preparation device or cache was released".into(),
+        ));
+        return;
+    };
+    {
+        // Keep a newly arriving observer from joining a ticket we are withdrawing.
+        let _pending = cache.preparations.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.wanted() {
+            drop(creation);
+            state.publish(PreparationStatus::Unwanted);
+            return;
+        }
+    }
+    if !domain.budget().is_valid() {
+        drop(creation);
+        state.publish(PreparationStatus::Failed(
+            "Trace preparation device is invalid".into(),
+        ));
+        return;
+    }
+    // Driver compilation runs on the device worker with only the staged ticket.
+    // Native wgpu error scopes must be pushed and popped on this same thread.
+    let device = domain.device();
+    let scopes = [
+        wgpu::ErrorFilter::OutOfMemory,
+        wgpu::ErrorFilter::Internal,
+        wgpu::ErrorFilter::Validation,
+    ]
+    .map(|filter| device.push_error_scope(filter));
+    let index = specialization.key_index(abi);
+    log::debug!(target: "cell_pathtrace_pipeline", "Trace native worker compiling pipeline index={index}");
+    let pipeline = create_native_trace_pipeline(device, abi, specialization);
+    let mut error = None;
+    for scope in scopes.into_iter().rev() {
+        if let Some(captured) = pollster::block_on(scope.pop()) {
+            error.get_or_insert_with(|| bounded_pipeline_error(&captured));
+        }
+    }
+    let _pending = cache.preparations.lock().unwrap_or_else(|e| e.into_inner());
+    if !state.wanted() || error.is_some() {
+        drop(pipeline);
+        drop(creation);
+        state.publish(error.map_or(PreparationStatus::Unwanted, PreparationStatus::Failed));
+        return;
+    }
+    let value = PoolValue::with_owned_metadata_upper(pipeline, 0);
+    match cache.trace.finish_creation(creation, value) {
+        Ok(ready) => {
+            let resource = ready.resource.clone();
+            drop(ready);
+            log::debug!(target: "cell_pathtrace_pipeline", "Trace native worker prepared pipeline index={index}");
+            state.publish(PreparationStatus::Ready(resource));
+        }
+        Err(error) => state.publish(PreparationStatus::Failed(error.to_string())),
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 async fn compile_preparation_task(input: PreparationTask) {
     let PreparationTask {
@@ -970,7 +1049,6 @@ pub(super) fn pack_pipeline_parts(
     });
     (layout, pipeline_layout, shader)
 }
-#[cfg(target_arch = "wasm32")]
 fn bounded_pipeline_error(error: &impl std::fmt::Display) -> String {
     struct Writer {
         bytes: [u8; PIPELINE_ERROR_BYTES],

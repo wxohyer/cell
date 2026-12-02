@@ -773,11 +773,14 @@ fn component_add_options_follow_domain_capabilities_and_reject_old_menu_leases()
     let mut f = camera_fixture(None);
     let menu = f.groups.control_id(None, "scene-component-add").unwrap();
     let commands = menu_commands(&f, menu);
-    assert_eq!(commands.len(), 5);
+    assert_eq!(commands.len(), 6);
+    assert!(commands.iter().any(|(key, label, enabled)| {
+        key.ends_with(":ui-surface") && label == "UI 表面" && *enabled
+    }));
     assert!(
         commands
             .iter()
-            .filter(|(key, _, _)| !key.contains(":audio-"))
+            .filter(|(key, _, _)| !key.contains(":audio-") && !key.ends_with(":ui-surface"))
             .all(|(_, label, _)| label.contains("控制器"))
     );
     f.groups.begin_frame(false, false, false, false, false);
@@ -810,7 +813,7 @@ fn component_add_options_follow_domain_capabilities_and_reject_old_menu_leases()
     assert!(
         menu_commands(&f, menu)
             .iter()
-            .all(|(key, _, _)| key.contains(":audio-")),
+            .all(|(key, _, _)| key.contains(":audio-") || key.ends_with(":ui-surface")),
         "domain removes mutually exclusive Add choices"
     );
     assert!(
@@ -843,6 +846,7 @@ fn component_add_options_follow_domain_capabilities_and_reject_old_menu_leases()
         vec![
             "相机 Camera",
             "声音源 AudioSource",
+            "UI 表面",
             "声音监听器 AudioListener"
         ]
     );

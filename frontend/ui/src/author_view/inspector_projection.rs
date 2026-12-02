@@ -419,6 +419,18 @@ impl UiAuthorViews {
         })
     }
 
+    pub(crate) fn inspector_selection_title(&self) -> Option<String> {
+        let state = self.state.borrow();
+        let (document, selected) = state.inspector_selection()?;
+        let tag = document.nodes.get(&selected)?.tag.as_str();
+        let mixed = state
+            .inspector_targets()
+            .iter()
+            .filter_map(|id| document.nodes.get(id))
+            .any(|node| node.tag != tag);
+        Some(if mixed { "多种控件" } else { tag }.to_owned())
+    }
+
     pub fn inspector_change(
         &self,
         previous: Option<&UiInspectorCursor>,

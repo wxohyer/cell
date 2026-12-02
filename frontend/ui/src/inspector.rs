@@ -374,7 +374,10 @@ impl UiWidgetInspector {
             } else {
                 BTreeMap::new()
             });
-            self.present_sections(ui, frame.is_some(), &mut updates);
+            let title = frame
+                .as_ref()
+                .and_then(|_| views.inspector_selection_title());
+            self.present_sections(ui, title.as_deref(), &mut updates);
         }
         let structure = refresh_schema || coordinates_expanded != self.coordinates_expanded;
         self.coordinates_expanded = coordinates_expanded;

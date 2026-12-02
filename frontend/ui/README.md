@@ -43,6 +43,7 @@
 
 `UiWidgetInspector` 使用共享 [InspectorPanel](../../eui_components/src/inspector.rs) 保留属性行和 EUI 输入控件，
 通过 [InspectorController](../shared/src/inspector.rs) 把作者变化分发给订阅该字段的行。
+顶部标题显示所选控件的类型。同类型多选共用类型标题，混合多选显示「多种控件」。
 Anchor 控件的「坐标」默认收起。水平拖动控件时，收起状态下坐标没有订阅者；展开后读取并更新横偏移，纵偏移保留原控件。
 使用拉伸锚点时以各边距的实际变化为准。名称、文本、颜色、公式和多选提交沿用 UI 领域的编辑规则。
 

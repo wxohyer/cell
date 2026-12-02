@@ -2788,6 +2788,76 @@ fn projection_cache_refreshes_mixed_choice_author_changes_and_undo() {
 }
 
 #[test]
+fn inspector_heading_shows_the_selected_widget_type() {
+    let (views, mut ui, mut rows, original, first, owner) = fixture("OverlayPanel");
+    let title = rows.title;
+    let heading = |ui: &DeclarativeUi| {
+        ui.runtime()
+            .scene()
+            .with_widget(title, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::Label>()
+                    .unwrap()
+                    .text()
+                    .to_owned()
+            })
+            .unwrap()
+    };
+    assert_eq!(heading(&ui), "Button");
+
+    let name = control(&mut rows, "widget.name", "ui-row-text");
+    let mut document = (*original).clone();
+    document.nodes.get_mut(&first).unwrap().name = "开始答题".into();
+    let root = document.root;
+    let slot = *document.layout(first).unwrap();
+    let registry = ui_editor::layout_document::author_registry();
+    let second = document
+        .add_node(
+            root,
+            1,
+            UiLayoutNode::new("Button"),
+            slot,
+            &registry,
+            Default::default(),
+        )
+        .unwrap();
+    let label = document
+        .add_node(
+            root,
+            2,
+            UiLayoutNode::new("Label"),
+            slot,
+            &registry,
+            Default::default(),
+        )
+        .unwrap();
+    views.set_document(Some(Arc::new(document)), 8);
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(heading(&ui), "Button");
+    assert_eq!(text(&ui, name).0, "开始答题");
+    assert_eq!(rows.last_work.reads, ["widget.name"]);
+    assert_eq!(rows.last_work.writes, ["widget.name"]);
+    assert_eq!((rows.last_work.mounted, rows.last_work.removed), (0, 0));
+
+    views.set_selections(Some(first), vec![first, second]);
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(heading(&ui), "Button");
+
+    views.set_selections(Some(first), vec![first, label]);
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(heading(&ui), "多种控件");
+
+    views.set_selection(Some(root));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(heading(&ui), "OverlayPanel");
+
+    views.set_selection(None);
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(heading(&ui), "请选择控件");
+}
+
+#[test]
 fn cached_projection_restores_rename_handle_after_selection_round_trip() {
     let (views, mut ui, mut rows, _, node, owner) = fixture("OverlayPanel");
     let size = Vec2::new(360., 600.);

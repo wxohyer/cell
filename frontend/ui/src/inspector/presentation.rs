@@ -71,7 +71,7 @@ impl UiWidgetInspector {
     pub(super) fn present_sections(
         &self,
         ui: &mut DeclarativeUi,
-        has_selection: bool,
+        selection_title: Option<&str>,
         updates: &mut Updates,
     ) {
         let heading = self.schema.iter().find(|spec| spec.key == "slot.section");
@@ -79,11 +79,7 @@ impl UiWidgetInspector {
             ui,
             self.title,
             "selection",
-            if has_selection {
-                "内容"
-            } else {
-                "请选择控件"
-            },
+            selection_title.unwrap_or("请选择控件"),
         );
         for (id, field, visible) in [
             (self.slot_visible, "slot.section", heading.is_some()),

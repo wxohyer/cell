@@ -188,7 +188,7 @@ cargo test --locked --workspace --all-targets
 桌面与 Web 目标的当前入口和验证方式见
 [开发指南](docs/development/desktop-and-web.md)。
 
-应用默认使用光栅。Editor 默认构建包含 `pathtrace`，macOS 版的“系统设置”提供默认关闭的
+应用默认使用光栅。Editor 默认构建包含 `pathtrace`，“系统设置”提供默认关闭的
 “模型预览光追”。开启后可光追静态网格和暂停的节点动画，播放时使用光栅。
 见[模型预览器](docs/development/model-previewer.md#模型预览光追)。
 `pathtrace` 同时提供 RenderRecipe 光追预览与 Native 单配方出图。

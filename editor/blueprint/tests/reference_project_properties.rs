@@ -666,21 +666,24 @@ async fn ordinary_property_lifecycle() {
     );
     assert_eq!(bytes(&author(&readonly, a).await), final_bytes);
 }
-async fn node_size_lifecycle() {
-    let backend = Backend::new("node-size");
-    let provider = backend.provider().await;
+async fn create_paged_blueprint(
+    backend: &Backend,
+    provider: &ProjectStoreProviderHandle,
+    name: &str,
+) -> (ProjectDocumentProjectHandle, db::AssetId) {
     let s = ProjectLifecycleCommands::trusted_local(provider.as_ref())
-        .create_empty_document_project(backend.request("Blueprint size"))
+        .create_empty_document_project(backend.request(name))
         .await
         .unwrap();
-    let project = s.manifest().project_id;
     let created = s
         .execute_project_command(
             s.current_revision().unwrap(),
             SystemIdGenerator.generate(),
             ProjectCommand::CreateAsset {
-                parent: ProjectEntryRef::Project { id: project },
-                name: "Size.blueprint".into(),
+                parent: ProjectEntryRef::Project {
+                    id: s.manifest().project_id,
+                },
+                name: format!("{name}.blueprint"),
                 kind: db::AssetKind::Blueprint,
             },
         )
@@ -699,6 +702,14 @@ async fn node_size_lifecycle() {
         })
         .unwrap();
     s.flush_document_recovery().await.unwrap();
+    (s, asset)
+}
+
+async fn node_size_lifecycle() {
+    let backend = Backend::new("node-size");
+    let provider = backend.provider().await;
+    let (s, asset) = create_paged_blueprint(&backend, &provider, "Blueprint size").await;
+    let project = s.manifest().project_id;
     let initial = s.open_document(asset).await.unwrap();
     let starting_bytes = initial.working.encode();
     let program = decode_program(&starting_bytes).unwrap();
@@ -826,6 +837,160 @@ async fn node_size_lifecycle() {
     );
 }
 
+async fn event_entry_deletion_lifecycle() {
+    let backend = Backend::new("event-entry-delete");
+    let provider = backend.provider().await;
+    let (session, asset) = create_paged_blueprint(&backend, &provider, "Event entry").await;
+    let project = session.manifest().project_id;
+    let initial = session.open_document(asset).await.unwrap();
+    let starting_bytes = initial.working.encode();
+    let initial_saved = session
+        .save_document_project(initial.baseline, SystemIdGenerator.generate())
+        .await
+        .unwrap();
+    assert_eq!(initial_saved.result.status, ProjectCommandStatus::Applied);
+    let baseline = initial_saved.baseline;
+    assert_eq!(
+        session
+            .open_saved_document(asset)
+            .await
+            .unwrap()
+            .working
+            .encode(),
+        starting_bytes
+    );
+    let mut expected = decode_program(&starting_bytes).unwrap();
+    let graph = expected.main_graph;
+    let definition = expected.attachment.inline_definition_mut().unwrap();
+    let [event] = definition.events.as_mut_slice() else {
+        panic!("default Program must have one event");
+    };
+    let entry = event.entry.take().expect("default event entry");
+    assert_eq!(definition.handlers.len(), 1);
+    assert_eq!(definition.handlers[0].entry, entry);
+    definition.handlers.clear();
+    let data = &mut definition
+        .graphs
+        .iter_mut()
+        .find(|g| g.id == graph)
+        .unwrap()
+        .data;
+    assert_eq!(data.nodes.len(), 1);
+    assert_eq!(data.nodes.pop().unwrap().id, entry);
+    data.presentation.nodes.remove(&entry);
+    let target = node_semantic_ref(
+        asset.into_raw(),
+        GraphTarget::Definition {
+            definition: definition.id,
+            graph,
+        },
+        entry,
+    );
+    let deleted_bytes = encode_program(&expected).unwrap();
+    let deleted = session
+        .execute_document_command(
+            baseline,
+            ProjectCommand::ApplySemanticAction {
+                asset,
+                request: SemanticActionRequest {
+                    request_id: SystemIdGenerator.generate(),
+                    target,
+                    operation: "blueprint.node_delete".parse().unwrap(),
+                    arguments: BTreeMap::new(),
+                    expected_revision: Some(baseline.document_revision()),
+                    dry_run: false,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        deleted.result.status,
+        ProjectCommandStatus::AcceptedInSession
+    );
+    assert_eq!(
+        session.document_history(deleted.baseline).unwrap().undo_len,
+        1
+    );
+    let current = || {
+        session
+            .current_open_document(asset)
+            .unwrap()
+            .working
+            .encode()
+    };
+    assert_eq!(current(), deleted_bytes);
+    session.flush_document_recovery().await.unwrap();
+    let restored = session
+        .execute_document_command(deleted.baseline, ProjectCommand::Undo)
+        .await
+        .unwrap();
+    assert_eq!(current(), starting_bytes);
+    session.flush_document_recovery().await.unwrap();
+    session
+        .execute_document_command(restored.baseline, ProjectCommand::Redo)
+        .await
+        .unwrap();
+    assert_eq!(current(), deleted_bytes);
+    session.flush_document_recovery().await.unwrap();
+
+    drop(session);
+    drop(provider);
+    let provider = backend.provider().await;
+    let reopened = provider
+        .open_document_project(backend.locator(project), ProjectAccessMode::Writable)
+        .await
+        .unwrap();
+    let recovered = reopened.open_document(asset).await.unwrap();
+    assert_eq!(recovered.working.encode(), deleted_bytes);
+    assert_eq!(
+        reopened
+            .open_saved_document(asset)
+            .await
+            .unwrap()
+            .working
+            .encode(),
+        starting_bytes
+    );
+    let saved = reopened
+        .save_document_project(recovered.baseline, SystemIdGenerator.generate())
+        .await
+        .unwrap();
+    assert_eq!(saved.result.status, ProjectCommandStatus::Applied);
+    assert_eq!(
+        reopened
+            .open_saved_document(asset)
+            .await
+            .unwrap()
+            .working
+            .encode(),
+        deleted_bytes
+    );
+    drop(reopened);
+    drop(provider);
+
+    let provider = backend.provider().await;
+    let reopened = provider
+        .open_document_project(backend.locator(project), ProjectAccessMode::Writable)
+        .await
+        .unwrap();
+    let author = reopened.open_document(asset).await.unwrap();
+    assert_eq!(author.working.encode(), deleted_bytes);
+    assert_eq!(
+        reopened
+            .open_saved_document(asset)
+            .await
+            .unwrap()
+            .working
+            .encode(),
+        deleted_bytes
+    );
+    assert_eq!(
+        reopened.document_history(author.baseline).unwrap().undo_len,
+        0
+    );
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn formal_node_size_save_history_reopen() {
@@ -836,6 +1001,18 @@ fn formal_node_size_save_history_reopen() {
 #[wasm_bindgen_test::wasm_bindgen_test(async)]
 async fn formal_node_size_save_history_reopen() {
     node_size_lifecycle().await;
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn formal_event_entry_delete_history_recovery_and_saved_open() {
+    let _serial = CASE_LOCK.lock().unwrap();
+    pollster::block_on(event_entry_deletion_lifecycle());
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen_test::wasm_bindgen_test(async)]
+async fn formal_event_entry_delete_history_recovery_and_saved_open() {
+    event_entry_deletion_lifecycle().await;
 }
 
 #[cfg(not(target_arch = "wasm32"))]

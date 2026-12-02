@@ -17,13 +17,12 @@
 高斯颜色通常已包含采集光照，不套用 Mesh 的 PBR 材质或重新打灯。静态 `.ply` / `.splat` / `.ksplat`
 没有时间维度；本轮不声称支持动态 4D Gaussian 格式。
 
-## 项目光追选项
+## 模型预览光追
 
-2026-10-21：项目设置 → 基本信息 → 渲染 → **开启光追**。新项目和旧文件缺失字段时均默认关闭。
-勾选只改变设置 Draft；保存后通过既有 `UpdateProjectSettings` / ProjectSession 链确认并发布，
-支持统一 Diff、Undo/Redo、冲突、只读与保存重开。设置未保存不改变模型渲染模式。
-Editor 默认构建包含光追核心，运行时只有项目开启并通过当前来源资格后才创建作业。
-显式不含 `pathtrace` 的裁剪构建保留光栅能力。
+macOS 版 Cell Editor 的“系统设置”在“渲染”分类提供“模型预览光追”，默认关闭。切换即时应用并保存为本机
+用户偏好，适用于该用户打开的各个项目。关闭会退役旧采样并回到光栅。历史项目文件的
+`raytracing_enabled` 字段继续随项目读写，模型预览使用系统设置。未包含 `pathtrace`
+的构建以及没有该设置入口的平台使用光栅预览。
 
 开启后，未播放动画的 Mesh 自动启动光追；工具栏提供光栅/光追、暂停/恢复、取消/重新启动。
 节点动画冻结当前片段与暂停时间，Raster 与 Trace 共用规范节点取样；播放切回光栅并退役
@@ -41,9 +40,10 @@ Editor 默认构建包含光追核心，运行时只有项目开启并通过当�
 Unsupported 显示具体原因；
 高斯、Effect、Prefab 和蒙皮不被冒充为普通 Mesh 光追；动画存在本身不再作为拒绝条件。
 
-临时请求不生成持久配方、Scene 或项目写入。Host 从同一 Session 查询已确认设置，
-以当前 ProjectRevision、作者 cursor/内容 hash、模型版本和视图 generation 资格化输入；
-复用现有模型依赖 resolver、冻结输入工厂与不透明 RenderPlan。
+临时请求不生成持久配方、Scene 或项目写入。Host 按应用偏好决定是否请求光追输入，
+从同一 Session 读取模型与依赖，以当前 ProjectRevision、作者 cursor/内容 hash、模型版本
+和视图 generation 核实输入。
+光追复用现有模型依赖 resolver、冻结输入工厂与不透明 RenderPlan。
 Pending/Busy 不授予新采样资格，迟到结果只消费清理；切页暂停采样，切项目撤销来源。
 首次同步Raster fit完成通过一次Host唤醒交给Model窄服务，不依赖额外用户输入。
 前端以真实retained DTO的Arc身份报告CPU存量，Host仅保留Weak身份；复用当前同Arc时去重，
@@ -52,7 +52,7 @@ Pending/Busy 不授予新采样资格，迟到结果只消费清理；切页暂�
 GPU 编码、暂停/取消、发布与退役复用 Recipe producer；所有保留 Model/Recipe 文档共用
 CPU共存上界汇总和公平 GPU 调度，隐藏页的已提交回执继续退役。
 
-实际测试与 Native 验收记录见[本轮接入记录](project-model-pathtrace-2026-10-21.md)。
+初次接入的实际测试与 Native 验收见[历史记录](project-model-pathtrace-2026-10-21.md)。
 
 ## 界面与交互
 

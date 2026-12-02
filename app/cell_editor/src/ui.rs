@@ -182,6 +182,9 @@ mod shared_event_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/spatial_logic_tests.rs"]
 mod spatial_logic_tests;
+#[cfg(target_os = "macos")]
+#[path = "ui/status_fps.rs"]
+mod status_fps;
 #[path = "ui/titlebar.rs"]
 mod titlebar;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -268,6 +271,8 @@ struct CellEditorIds {
     #[cfg(target_os = "macos")]
     global_settings_accessibility: WidgetId,
     #[cfg(target_os = "macos")]
+    global_settings_fps: WidgetId,
+    #[cfg(target_os = "macos")]
     global_settings_message: WidgetId,
     #[cfg(target_os = "macos")]
     global_settings_close: WidgetId,
@@ -312,6 +317,8 @@ struct EditorInputState {
 }
 
 pub struct CellEditor {
+    #[cfg(target_os = "macos")]
+    status_fps: Option<status_fps::FrameRate>,
     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
     #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
     browser_lifecycle: browser_lifecycle::BrowserLifecycleBridge,
@@ -690,6 +697,8 @@ impl CellEditor {
                     .expect("mount output");
             });
         let mut app = Self {
+            #[cfg(target_os = "macos")]
+            status_fps: None,
             #[cfg(feature = "read-scale-benchmark")]
             read_scale_benchmark: read_scale_benchmark::Driver::from_environment(),
             authoring_observations: crate::authoring_diagnostics::UiObservations::from_environment(
@@ -819,6 +828,12 @@ impl CellEditor {
                 ..WorkbenchStylePatch::default()
             });
         });
+        #[cfg(target_os = "macos")]
+        if crate::global_preferences::GlobalPreferences::load()
+            .is_ok_and(|preferences| preferences.show_status_fps)
+        {
+            app.set_status_fps_visible(true);
+        }
         app.restore_project_panel(restored_browser_state.as_ref());
         app.declarative.runtime_mut().scene_mut().with_widget_mut(
             app.ids.primary_side_bar,
@@ -4346,6 +4361,8 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
+        #[cfg(target_os = "macos")]
+        self.publish_status_fps();
         #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
         self.pump_browser_lifecycle();
         #[cfg(feature = "allocation-diagnostics")]
@@ -4836,6 +4853,8 @@ impl EuiApplication for CellEditor {
     }
 
     fn observe_host_frame(&mut self, stats: eui_winit::HostFrameStats) {
+        #[cfg(target_os = "macos")]
+        self.observe_status_fps();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.observe_clean_document_frame();
@@ -5907,6 +5926,8 @@ impl CellEditorIds {
             global_settings_modal: id("global-settings-modal")?,
             #[cfg(target_os = "macos")]
             global_settings_accessibility: id("global-settings-accessibility")?,
+            #[cfg(target_os = "macos")]
+            global_settings_fps: id("global-settings-fps")?,
             #[cfg(target_os = "macos")]
             global_settings_message: id("global-settings-message")?,
             #[cfg(target_os = "macos")]

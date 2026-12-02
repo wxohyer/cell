@@ -567,6 +567,7 @@ pub struct WorkbenchBottomBar {
     center: Option<WidgetRef>,
     right: Option<WidgetRef>,
     fallback_left: String,
+    fallback_center: String,
     fallback_right: String,
     style: WorkbenchBottomBarStyle,
     theme_managed: bool,
@@ -589,6 +590,7 @@ impl WorkbenchBottomBar {
             center: None,
             right: None,
             fallback_left: "main".into(),
+            fallback_center: String::new(),
             fallback_right: "Ln 1, Col 1   UTF-8".into(),
             style: WorkbenchBottomBarStyle::default(),
             theme_managed: true,
@@ -651,6 +653,16 @@ impl WorkbenchBottomBar {
         self.fallback_right.push_str(right);
         self.style = style;
         self.dirty = true;
+    }
+
+    /// Set the centered footer text when no custom center widget is mounted.
+    pub fn set_center_text(&mut self, text: String) -> bool {
+        if self.fallback_center == text {
+            return false;
+        }
+        self.fallback_center = text;
+        self.dirty = true;
+        true
     }
 
     fn layout_slot(slot: &mut Option<WidgetRef>, bounds: Rect, max_width: f32) {
@@ -741,22 +753,68 @@ impl Widget for WorkbenchBottomBar {
 
     fn render(&self, renderer: &mut Renderer) {
         renderer.draw_rect(self.bounds, Some(self.style.background), None);
-        if self.left.is_none() {
+        let center_text = self.center.is_none() && !self.fallback_center.is_empty();
+        let center_x = self.bounds.min.x + self.bounds.width() * 0.5;
+        let center_width = if center_text {
+            eui::widgets::widget::estimate_text_size(&self.fallback_center, 9.5)
+                .x
+                .min(self.bounds.width() / 3.0)
+        } else {
+            0.0
+        };
+        let center_left = center_x - center_width * 0.5;
+        let center_right = center_x + center_width * 0.5;
+        let draw = |renderer: &mut Renderer, text: &str, x: f32, left: f32, right: f32| {
+            renderer.push_clip(rect_xywh(
+                left,
+                self.bounds.min.y,
+                (right - left).max(0.0),
+                self.bounds.height(),
+            ));
             renderer.draw_text(
-                self.bounds.min + Vec2::new(10.0, 6.0),
-                &self.fallback_left,
+                Vec2::new(x, self.bounds.min.y + 6.0),
+                text,
                 self.style.text,
                 9.5,
                 None,
             );
+            renderer.pop_clip();
+        };
+        if self.left.is_none() {
+            let end = if center_text {
+                center_left - 8.0
+            } else {
+                self.bounds.max.x
+            };
+            draw(
+                renderer,
+                &self.fallback_left,
+                self.bounds.min.x + 10.0,
+                self.bounds.min.x,
+                end,
+            );
+        }
+        if center_text {
+            draw(
+                renderer,
+                &self.fallback_center,
+                center_left,
+                center_left,
+                center_right,
+            );
         }
         if self.right.is_none() {
-            renderer.draw_text(
-                Vec2::new(self.bounds.max.x - 178.0, self.bounds.min.y + 6.0),
+            let start = if center_text {
+                center_right + 8.0
+            } else {
+                self.bounds.min.x
+            };
+            draw(
+                renderer,
                 &self.fallback_right,
-                self.style.text,
-                9.5,
-                None,
+                (self.bounds.max.x - 178.0).max(start),
+                start,
+                self.bounds.max.x,
             );
         }
         for slot in [&self.left, &self.center, &self.right]

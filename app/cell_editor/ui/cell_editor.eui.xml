@@ -197,9 +197,11 @@
         <Frame class="ce-project-dialog" role="window">
           <VBox padding="0" spacing="14">
             <Label class="ce-project-dialog-title" text="全局设置"/>
+            <Label text="状态栏"/>
+            <Checkbox id="global-settings-fps" text="显示帧率（FPS）" checked="false"/>
             <Label text="辅助功能"/>
-            <Checkbox id="global-settings-accessibility" text="发布原生无障碍语义" checked="true"/>
-            <Label id="global-settings-message" class="ce-project-dialog-message" text="更改会自动保存，重启编辑器后生效。"/>
+            <Checkbox id="global-settings-accessibility" text="发布原生无障碍语义（重启后生效）" checked="true"/>
+            <Label id="global-settings-message" class="ce-project-dialog-message" text="更改会自动保存。"/>
             <HBox class="ce-project-dialog-actions">
               <Button id="global-settings-close" class="ce-project-dialog-button" text="完成"/>
             </HBox>

@@ -198,23 +198,23 @@
           <DockPanel padding="0">
             <Top size="106"><DockPanel padding="0">
               <Top size="48"><Frame class="ce-global-chrome">
-                <HBox padding="18 0" spacing="8">
+                <HBox padding="0 18 0 18" spacing="8">
                   <Icon slot-cross-align="center" class="ce-global-brand" icon-ref="cell/editor/settings"/>
                   <Label id="global-settings-title" slot-cross-align="center" class="ce-global-title" text="系统设置"/>
                   <Label slot-cross-align="center" class="ce-global-app" text="Cell Editor"/>
                 </HBox>
               </Frame></Top>
               <Center><Frame class="ce-global-toolbar">
-                <HBox padding="18 0" spacing="10">
-                  <TextInput slot-cross-align="center" id="global-settings-search" class="ce-global-search" placeholder="搜索设置" prefix-icon="cell/navigation/search" allow-clear="true" slot-grow="1"/>
-                  <Frame slot-cross-align="center" class="ce-global-filter-frame"><Checkbox id="global-settings-modified" class="ce-global-filter" text="仅已修改"/></Frame>
+                <HBox padding="0 18 0 18" spacing="10">
+                  <TextInput slot-cross-align="center" slot-height="36px" id="global-settings-search" class="ce-global-search" placeholder="搜索设置" prefix-icon="cell/navigation/search" allow-clear="true" slot-grow="1"/>
+                  <Frame slot-cross-align="center" slot-height="34px" class="ce-global-filter-frame"><Checkbox id="global-settings-modified" class="ce-global-filter" text="仅已修改"/></Frame>
                 </HBox>
               </Frame></Center>
             </DockPanel></Top>
             <Bottom size="48"><Frame class="ce-global-chrome">
-              <HBox padding="18 0" spacing="8">
+              <HBox padding="0 18 0 18" spacing="8">
                 <Label slot-cross-align="center" id="global-settings-message" class="ce-global-caption" text="更改自动保存" slot-grow="1"/>
-                <Button slot-cross-align="center" id="global-settings-close" class="ce-global-done" text="完成"/>
+                <Button slot-cross-align="center" slot-width="64px" slot-height="30px" id="global-settings-close" class="ce-global-done" text="完成"/>
               </HBox>
             </Frame></Bottom>
             <Left size="166"><Frame class="ce-global-nav">

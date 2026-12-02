@@ -634,6 +634,9 @@ mod tests {
         let viewport = bounds(ids.scroll);
         let right = bounds(ids.rows[0].switch).max.x;
         assert!(viewport.height() > 160.0);
+        assert_eq!(bounds(ids.search).height(), 36.0);
+        assert_eq!(bounds(ids.close).height(), 30.0);
+        assert_eq!(bounds(ids.close).width(), 64.0);
         assert!(bounds(title).max.y < bounds(ids.search).min.y);
         assert!(bounds(ids.search).max.y < viewport.min.y);
         assert!(bounds(ids.close).min.y >= viewport.max.y);

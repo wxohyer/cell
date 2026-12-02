@@ -107,6 +107,116 @@ fn idle_model_installs_environment_on_host_wake() {
 #[cfg(feature = "pathtrace")]
 #[test]
 #[ignore = "requires the imported petrol.glb fixture in CELL_MODEL_HIERARCHY_PROJECT_PATH"]
+fn petrol_camera_controls_follow_the_viewport_and_edit_its_orbit() {
+    use eui_components::ImageViewportAction;
+
+    let preferences = tempfile::tempdir().unwrap();
+    let mut app = open_petrol(
+        &petrol_project_path(),
+        preferences.path(),
+        ProjectAccessMode::ReadOnly,
+    );
+    open_petrol_model(&mut app);
+    let authority = app.project_controller.image_authority_for_test();
+    let activate = |app: &mut CellEditor, name: &str| {
+        let node = model_control(app, name);
+        perform(app, node.id, SemanticsAction::Activate);
+    };
+    let values = |app: &mut CellEditor| {
+        app.editor_documents
+            .active_model_mut()
+            .unwrap()
+            .control_details()
+            .camera
+    };
+    activate(&mut app, "相机");
+
+    for (label, yaw, pitch) in [("正面", 0., 0.), ("四分之三", 45., 18.), ("右侧", 90., 0.)]
+    {
+        activate(&mut app, label);
+        let camera = values(&mut app);
+        assert!(
+            (camera[1] - yaw).abs() < 0.01 && (camera[2] - pitch).abs() < 0.01,
+            "{camera:?}"
+        );
+    }
+
+    let number = |app: &CellEditor, name: &str| {
+        let root = app.declarative.runtime().scene().semantics_tree().unwrap();
+        find_model_control(&root, &|n| {
+            n.semantics.role == SemanticsRole::SpinButton
+                && n.semantics.label.as_deref() == Some(name)
+        })
+        .unwrap_or_else(|| panic!("missing camera field {name}"))
+    };
+    let initial = values(&mut app);
+    for (i, (name, new)) in [
+        ("垂直视场角（°）", 62.5),
+        ("方位角（°）", -22.5),
+        ("仰角（°）", 21.5),
+        ("观察距离", initial[3] * 1.2),
+        ("目标高度", initial[4] + 0.5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let old = values(&mut app);
+        let field = number(&app, name);
+        perform(
+            &mut app,
+            field.id,
+            SemanticsAction::SetValue(new.to_string()),
+        );
+        let camera = values(&mut app);
+        for j in 0..5 {
+            let expected = if j == i { new } else { old[j] };
+            assert!(
+                (camera[j] - expected).abs() < 0.001,
+                "{name} {j} {camera:?}"
+            );
+        }
+    }
+
+    let viewport = app.editor_documents.active_model_mut().unwrap().viewport;
+    let distance_field = number(&app, "观察距离").id;
+    for (motion, change) in [
+        (
+            ImageViewportAction::PrimaryDrag(Vec2::new(64., 35.)),
+            [false, true, true, false, false],
+        ),
+        (
+            ImageViewportAction::Wheel(Vec2::new(0., -1000.)),
+            [false, false, false, true, false],
+        ),
+        (
+            ImageViewportAction::SecondaryDrag(Vec2::new(0., 18.)),
+            [false, false, false, false, true],
+        ),
+    ] {
+        let old = values(&mut app);
+        let mut frame = app.update(&Default::default(), SIZE);
+        frame.actions.push(motion.to_ui(viewport));
+        app.process_frame(frame, SIZE);
+        present(&mut app);
+        let after = values(&mut app);
+        for (i, changed) in change.into_iter().enumerate() {
+            assert_eq!(
+                (after[i] - old[i]).abs() > 0.001,
+                changed,
+                "{motion:?}: {after:?}"
+            );
+        }
+    }
+    let distance_after_nav = number(&app, "观察距离");
+    assert_eq!(distance_after_nav.id, distance_field);
+    let displayed: f32 = distance_after_nav.semantics.value.unwrap().parse().unwrap();
+    assert!((displayed - values(&mut app)[3]).abs() < 0.001);
+    assert_eq!(app.project_controller.image_authority_for_test(), authority);
+}
+
+#[cfg(feature = "pathtrace")]
+#[test]
+#[ignore = "requires the imported petrol.glb fixture in CELL_MODEL_HIERARCHY_PROJECT_PATH"]
 fn petrol_animation_controls_select_play_pause_loop_and_change_speed() {
     use asset_preview::model_controls::ControlTab;
 

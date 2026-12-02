@@ -574,7 +574,11 @@ fn select_mode(
 fn explicit_trace_uses_view_only_qualification_and_each_raster_mode_retires_it() {
     use crate::model_controls::{CameraField, ModelControlAction};
     let (mut ui, mut doc, mut port, asset) = fixture();
-    for mode in [DisplayMode::Wire, DisplayMode::Clay, DisplayMode::Material] {
+    for (mode, fov) in [
+        (DisplayMode::Wire, 63.),
+        (DisplayMode::Clay, 64.),
+        (DisplayMode::Material, 65.),
+    ] {
         port.setting = Ok(Some(false));
         assert!(select_mode(
             &mut doc,
@@ -593,12 +597,19 @@ fn explicit_trace_uses_view_only_qualification_and_each_raster_mode_retires_it()
         let requests = port.requests.len();
         assert!(doc.handle_control_action(
             &mut ui,
-            ModelControlAction::Camera(CameraField::Fov, 63.),
+            ModelControlAction::Camera(CameraField::Fov, fov),
             &mut port,
             asset,
         ));
         assert_eq!(port.requests.len(), requests + 1);
-        assert!((port.requests.last().unwrap().0.camera.fov_y_degrees - 63.).abs() < 0.01);
+        assert!((port.requests.last().unwrap().0.camera.fov_y_degrees - fov).abs() < 0.01);
+        assert!(doc.handle_control_action(
+            &mut ui,
+            ModelControlAction::Camera(CameraField::Fov, fov),
+            &mut port,
+            asset,
+        ));
+        assert_eq!(port.requests.len(), requests + 1);
         let clears = port.clears;
         assert!(select_mode(&mut doc, &mut ui, &mut port, asset, mode));
         assert!(doc.trace.discard_image);

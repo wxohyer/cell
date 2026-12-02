@@ -4484,14 +4484,16 @@ impl EuiApplication for CellEditor {
         if let Some(demand) = self.editor_documents.active_scene_display_demand() {
             self.project_controller.set_scene_resource_demand(demand);
         }
-        #[cfg(feature = "pathtrace")]
-        let trace_feedback = self
-            .editor_documents
-            .active_model_mut()
-            .is_some_and(|model| {
-                model.control_state().tab == asset_preview::model_controls::ControlTab::Ray
-                    && model.feedback_pending()
-            });
+        let model_camera_or_trace_feedback =
+            self.editor_documents
+                .active_model_mut()
+                .is_some_and(|model| {
+                    matches!(
+                        model.control_state().tab,
+                        asset_preview::model_controls::ControlTab::Camera
+                            | asset_preview::model_controls::ControlTab::Ray
+                    ) && model.feedback_pending()
+                });
         self.editor_documents
             .flush_material_feedback(&mut self.declarative);
         self.thumbnail_activity.observe(input);
@@ -4584,15 +4586,16 @@ impl EuiApplication for CellEditor {
             self.apply_project_outcome(outcome);
         }
         #[cfg(feature = "pathtrace")]
-        {
+        let trace_serviced = {
             self.editor_documents
                 .sync_trace_cpu_budget(&mut self.project_controller);
-            let serviced = self
-                .editor_documents
-                .service_model_trace_views(&mut self.declarative, &mut self.project_controller);
-            if serviced || trace_feedback {
-                self.sync_model_controls();
-            }
+            self.editor_documents
+                .service_model_trace_views(&mut self.declarative, &mut self.project_controller)
+        };
+        #[cfg(not(feature = "pathtrace"))]
+        let trace_serviced = false;
+        if trace_serviced || model_camera_or_trace_feedback {
+            self.sync_model_controls();
         }
         if self.material_overlay.inspector_pending {
             self.sync_material_author();

@@ -73,10 +73,14 @@ fn texture_name(text: &str) -> Typography {
 }
 
 fn field_label(title: &str) -> HBox {
+    field_row(label(title, 12., false))
+}
+
+fn field_row(caption: Label) -> HBox {
     let mut row = HBox::new();
     row.set_padding(Vec2::ZERO);
     row.set_spacing(5.);
-    row.push(sized(label(title, 12., false), Some(84.), 26.));
+    row.push(sized(caption, Some(84.), 26.));
     row
 }
 
@@ -215,7 +219,9 @@ impl<'a> Page<'a> {
         with_slider: bool,
     ) {
         let val = kind.read(self.state, self.data);
-        let mut row = field_label(title);
+        let mut caption = label(title, 12., false);
+        let accessible_label = caption.field_label();
+        let mut row = field_row(caption);
         if with_slider {
             let mut slider = Slider::new(range.0, range.1);
             slider.set_step(Some(step));
@@ -225,6 +231,7 @@ impl<'a> Page<'a> {
             flexible(&mut row, slider, 26.);
         }
         let mut number = InputNumber::new();
+        number.set_field_label(accessible_label);
         number.set_bounds(Some(range.0.into()), Some(range.1.into()));
         number.set_step(step.into());
         number.set_format(format);
@@ -477,58 +484,25 @@ impl<'a> Page<'a> {
         block(&mut self.body, views, 28.);
         self.rule();
         self.section("镜头");
-        self.scalar(
-            "垂直视场角（°）",
-            Scalar::Camera(CameraField::Fov),
-            (15., 90.),
-            1.,
-            "0",
-            true,
-        );
+        self.camera_parameter("垂直视场角（°）", CameraField::Fov, "0.0");
         self.rule();
         self.section("轨道");
-        self.scalar(
-            "方位角（°）",
-            Scalar::Camera(CameraField::Yaw),
-            (-180., 180.),
-            1.,
-            "0",
-            true,
-        );
-        self.scalar(
-            "仰角（°）",
-            Scalar::Camera(CameraField::Pitch),
-            (-90., 90.),
-            1.,
-            "0",
-            true,
-        );
-        for (i, (name, field)) in [
-            ("观察距离", CameraField::Distance),
-            ("目标高度", CameraField::Height),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let (lo, hi) = self.data.camera_range[i];
-            let range = if hi > lo { (lo, hi) } else { (0., 1.) };
-            let step = ((range.1 - range.0) / 1000.).max(0.001);
-            self.scalar(
-                name,
-                Scalar::Camera(field),
-                range,
-                step,
-                if step < 0.01 { "0.000" } else { "0.00" },
-                true,
-            );
-        }
+        self.camera_parameter("方位角（°）", CameraField::Yaw, "0.0");
+        self.camera_parameter("仰角（°）", CameraField::Pitch, "0.0");
+        self.camera_parameter("观察距离", CameraField::Distance, "0.0000");
+        self.camera_parameter("目标高度", CameraField::Height, "0.0000");
         let reset = self.command(
             "恢复默认相机",
             Some("cell/actions/reset"),
             false,
-            ModelControlAction::CameraPreset(3),
+            ModelControlAction::ResetCamera,
         );
         block(&mut self.body, reset, 30.);
+    }
+
+    fn camera_parameter(&mut self, title: &str, field: CameraField, format: &str) {
+        let (range, step) = field.range_and_step(self.data.camera_range);
+        self.scalar(title, Scalar::Camera(field), range, step, format, true);
     }
 
     fn animation(&mut self) {

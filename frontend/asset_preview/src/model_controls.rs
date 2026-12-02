@@ -16,11 +16,9 @@ use math::{Color32, Vec2};
 use pages::{Bindings, Page};
 
 const SPEEDS: [f32; 4] = [0.25, 0.5, 1., 2.];
-const CAMERA_PRESETS: [(&str, f32, f32); 3] =
-    [("正面", 0., 0.), ("四分之三", 45., 18.), ("右侧", 90., 0.)];
 fn camera_preset_selected(preset: usize, camera: [f32; 5]) -> bool {
     CAMERA_PRESETS.get(preset).is_some_and(|&(_, yaw, pitch)| {
-        (camera[1] - yaw).abs() < 0.5 && (camera[2] - pitch).abs() < 0.5
+        (f64::from(camera[1]) - yaw).abs() < 0.5 && (f64::from(camera[2]) - pitch).abs() < 0.5
     })
 }
 
@@ -275,7 +273,7 @@ impl ModelControlsPanel {
                         || state.material_slot != self.state.material_slot
                 }
                 ControlTab::Stage => state.stage != self.state.stage,
-                ControlTab::Camera => details.camera_range != self.details.camera_range,
+                ControlTab::Camera => false,
                 ControlTab::Animation => details.clips != self.details.clips,
             };
         if rebuild {
@@ -336,18 +334,35 @@ impl ModelControlsPanel {
                 }
                 if let Binding::Scalar(scalar) = binding {
                     let value = scalar.read(&state, &details);
-                    if value == scalar.read(&self.state, &self.details) {
+                    let camera_domain = match scalar {
+                        Scalar::Camera(field) => {
+                            let next = field.range_and_step(details.camera_range);
+                            (next != field.range_and_step(self.details.camera_range))
+                                .then_some(next)
+                        }
+                        _ => None,
+                    };
+                    if value == scalar.read(&self.state, &self.details) && camera_domain.is_none() {
                         continue;
                     }
                     scene.with_widget_mut_preserving_structure(id, |w| {
                         if let Some(slider) = w.as_any_mut().downcast_mut::<Slider>() {
+                            if let Some(((min, max), step)) = camera_domain {
+                                slider.set_bounds(min, max);
+                                slider.set_step(Some(step));
+                            }
                             slider.set_value(value);
                         }
                         if let Some(number) = w.as_any_mut().downcast_mut::<InputNumber>()
                             && !number.has_unconfirmed_edit()
-                            && (number.value() - f64::from(value)).abs() > 0.000001
                         {
-                            number.set_value(value.into());
+                            if let Some(((min, max), step)) = camera_domain {
+                                number.set_bounds(Some(min.into()), Some(max.into()));
+                                number.set_step(step.into());
+                            }
+                            if number.value() != f64::from(value) {
+                                number.set_value(value.into());
+                            }
                         }
                     });
                 }
@@ -513,6 +528,53 @@ mod tests {
                 .value()),
             Some(60.)
         );
+    }
+
+    #[test]
+    fn expanding_camera_distance_updates_the_existing_number_and_slider() {
+        let (root, mut panel) = ModelControlsPanel::new();
+        let doc = Some(ExternalImageId::new());
+        let mut scene = UiScene::from_boxed(root);
+        let state = ModelControlState {
+            tab: ControlTab::Camera,
+            ..Default::default()
+        };
+        let mut data = ModelControlDetails {
+            camera: [50., 0., 0., 4., 0.],
+            camera_range: [(0.1, 10.), (-2., 2.)],
+            ..Default::default()
+        };
+        panel.sync_view(&mut scene, doc, state.clone(), data.clone());
+        let controls: Vec<_> = panel
+            .bindings
+            .iter()
+            .filter_map(|(id, binding)| {
+                matches!(
+                    binding,
+                    Binding::Scalar(Scalar::Camera(CameraField::Distance))
+                )
+                .then_some(*id)
+            })
+            .collect();
+        assert_eq!(controls.len(), 2);
+
+        data.camera[3] = 12.;
+        data.camera_range[0].1 = 12.;
+        panel.sync_view(&mut scene, doc, state, data);
+        for id in controls {
+            scene
+                .with_widget(id, |widget| {
+                    if let Some(slider) = widget.as_any().downcast_ref::<Slider>() {
+                        assert_eq!(slider.value(), 12.);
+                        assert_eq!(slider.normalize_value(14.), 12.);
+                    } else {
+                        let number = widget.as_any().downcast_ref::<InputNumber>().unwrap();
+                        assert_eq!(number.value(), 12.);
+                        assert_eq!(number.normalize_value(14.), 12.);
+                    }
+                })
+                .expect("distance control identity survives bounds changes");
+        }
     }
 
     #[test]

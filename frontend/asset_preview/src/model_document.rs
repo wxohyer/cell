@@ -485,6 +485,9 @@ impl ModelDocument {
                 ((distance * 0.05).max(0.0001), (distance * 4.).min(1e9)),
                 (height - distance, height + distance),
             ];
+            if self.controls.tab == ControlTab::Camera {
+                self.feedback_pending = true;
+            }
             #[cfg(feature = "pathtrace")]
             self.notify_raster_fit_completed();
         }

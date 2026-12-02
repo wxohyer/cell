@@ -50,6 +50,23 @@ pub enum CameraField {
     Height,
 }
 
+pub(crate) const CAMERA_PRESETS: [(&str, f64, f64); 3] =
+    [("正面", 0., 0.), ("四分之三", 45., 18.), ("右侧", 90., 0.)];
+
+impl CameraField {
+    pub(super) fn range_and_step(self, ranges: [(f32, f32); 2]) -> ((f32, f32), f32) {
+        let range = match self {
+            Self::Fov => return ((15., 90.), 1.),
+            Self::Yaw => return ((-180., 180.), 1.),
+            Self::Pitch => return ((-90., 90.), 1.),
+            Self::Distance => ranges[0],
+            Self::Height => ranges[1],
+        };
+        let range = if range.1 > range.0 { range } else { (0., 1.) };
+        (range, ((range.1 - range.0) / 1000.).max(0.001))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ModelControlAction {
     Tab(ControlTab),
@@ -58,6 +75,7 @@ pub enum ModelControlAction {
     StageColor(Color32),
     Slot(usize),
     CameraPreset(usize),
+    ResetCamera,
     Camera(CameraField, f32),
     Exposure(f32),
     Rotation(f32),

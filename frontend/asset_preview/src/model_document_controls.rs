@@ -2,7 +2,7 @@
 //! come from the same authorized resource snapshot used to render the viewport.
 use super::*;
 use crate::model_controls::{
-    CameraField, ControlMaterialMap, ControlTextureBinding, MATERIAL_MAP_COUNT, ModelControlAction,
+    ControlMaterialMap, ControlTextureBinding, MATERIAL_MAP_COUNT, ModelControlAction,
     ModelControlDetails, TraceField,
 };
 use crate::model_preview::ModelPreviewShading;
@@ -358,42 +358,29 @@ impl ModelDocument {
             }
             A::Camera(field, value) => {
                 let mut values = self.camera_values();
-                let i = match field {
-                    CameraField::Fov => 0,
-                    CameraField::Yaw => 1,
-                    CameraField::Pitch => 2,
-                    CameraField::Distance => 3,
-                    CameraField::Height => 4,
-                };
+                let i = field as usize;
+                if values[i] as f32 == value {
+                    return true;
+                }
                 values[i] = f64::from(value);
                 if !self.change_camera(values) {
                     return false;
                 }
             }
             A::CameraPreset(i) => {
+                let Some(&(_, yaw, pitch)) = crate::model_controls::CAMERA_PRESETS.get(i) else {
+                    return false;
+                };
                 let mut values = self.camera_values();
-                match i {
-                    0 => {
-                        values[1] = 0.;
-                        values[2] = 0.;
-                    }
-                    1 => {
-                        values[1] = 45.;
-                        values[2] = 18.;
-                    }
-                    2 => {
-                        values[1] = 90.;
-                        values[2] = 0.;
-                    }
-                    3 => {
-                        self.preview.orbit = Default::default();
-                        self.preview.fit_requested = true;
-                    }
-                    _ => return false,
-                }
-                if i != 3 && !self.change_camera(values) {
+                values[1] = yaw;
+                values[2] = pitch;
+                if !self.change_camera(values) {
                     return false;
                 }
+            }
+            A::ResetCamera => {
+                self.preview.orbit = Default::default();
+                self.preview.fit_requested = true;
             }
             A::Exposure(v) if v.is_finite() => self.exposure = v.clamp(-4., 4.),
             A::Intensity(v) if v.is_finite() => {

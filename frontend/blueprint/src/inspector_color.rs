@@ -50,7 +50,7 @@ impl BlueprintNodeInspector {
         let Some(draft) = &self.color_draft else {
             return;
         };
-        if !self.current.contains(&draft.key) || !self.editable {
+        if !self.current.contains(&draft.key) || !self.draft_editability.property {
             self.cancel_color_draft(ui);
         } else if let Some(frame) = &self.frame
             && frame.context != draft.context

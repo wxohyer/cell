@@ -39,8 +39,11 @@ impl BlueprintNodeInspector {
         };
         match (&action.kind, &action.value) {
             (UiActionKind::EditStarted, _) => {
-                if self.editable
+                if self.draft_editability.allows(field)
                     && let Some(frame) = &self.frame
+                    && views
+                        .inspector_draft_editability(frame.context, frame.node)
+                        .allows(field)
                 {
                     views.advance_inspector_draft();
                     self.draft_leases.insert(key, frame.context);

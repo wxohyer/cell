@@ -1,6 +1,7 @@
 //! Node properties in the Workbench. Only a structure change describes the selected node;
 //! accepted value changes are routed to visible fields before reading their presentation.
 use crate::blueprint_actions::BlueprintEditContext;
+use crate::blueprint_availability::InspectorEditability;
 use crate::blueprint_surface::{
     BlueprintInspectorChoice, BlueprintInspectorSnapshot, BlueprintViews,
     node_inspector_domain::{NodeInspectorChange, NodeInspectorCursor, NodeInspectorFrame},
@@ -112,8 +113,8 @@ pub struct BlueprintNodeInspector {
     work: BlueprintInspectorWork,
     structure_dirty: bool,
     show_advanced: bool,
-    editable: bool,
-    permission_label: bool,
+    draft_editability: InspectorEditability,
+    show_permission_labels: bool,
     submitted: Option<Key>,
     submitted_generation: u64,
     draft_leases: BTreeMap<Key, BlueprintEditContext>,
@@ -160,8 +161,8 @@ impl BlueprintNodeInspector {
             work: Default::default(),
             structure_dirty: true,
             show_advanced: false,
-            editable: false,
-            permission_label: false,
+            draft_editability: Default::default(),
+            show_permission_labels: false,
             submitted: None,
             submitted_generation: 0,
             draft_leases: Default::default(),
@@ -235,7 +236,7 @@ impl BlueprintNodeInspector {
                 if !views.inspector_retained_target(retained.context, retained.node) {
                     return None;
                 }
-                retained.editable = false;
+                retained.editability = Default::default();
                 retained
             }
             None => return None,
@@ -246,7 +247,8 @@ impl BlueprintNodeInspector {
         Some(BlueprintInspectorSnapshot {
             context: frame.context,
             node: frame.node,
-            editable: frame.editable,
+            editable: frame.editability.property,
+            position_editable: frame.editability.position,
             pending: frame.pending.take(),
             fields: vec![binding.spec.clone()],
             choices: vec![(binding.spec.field, binding.choices.clone())],
@@ -468,17 +470,22 @@ impl BlueprintNodeInspector {
             }
         }
         // A transient pending move changes command admission, not the appearance of unrelated rows.
-        let editable = frame
+        let has_mode_draft = self.error_mode_has_unconfirmed_draft();
+        let draft_editability = frame
             .as_ref()
-            .is_some_and(|f| views.inspector_draft_editable(f.context, f.node))
-            && !self.error_mode_has_unconfirmed_draft();
-        let permission_label =
-            frame.is_some() && !editable && !self.error_mode_has_unconfirmed_draft();
-        if structure || self.editable != editable || self.permission_label != permission_label {
+            .filter(|_| !has_mode_draft)
+            .map(|f| views.inspector_draft_editability(f.context, f.node))
+            .unwrap_or_default();
+        let show_permission_labels = frame.is_some() && !has_mode_draft;
+        if structure || self.show_permission_labels != show_permission_labels {
             paint.extend(self.bindings.keys().copied());
+        } else if self.draft_editability != draft_editability {
+            paint.extend(self.bindings.keys().copied().filter(|&field| {
+                self.draft_editability.allows(field) != draft_editability.allows(field)
+            }));
         }
-        self.editable = editable;
-        self.permission_label = permission_label;
+        self.draft_editability = draft_editability;
+        self.show_permission_labels = show_permission_labels;
         self.frame = frame;
         self.source = cursor;
         self.structure_dirty = false;

@@ -1,6 +1,40 @@
 //! Host 投影的操作能力；它不是新的授权源，最终校验仍归 ProjectSession。
 use crate::blueprint_actions::BlueprintEditContext;
+use blueprint_editor::inspector_schema::Field;
 use std::collections::BTreeMap;
+
+const NODES_MOVE: &str = "blueprint.nodes_move";
+const PROPERTY_SET: &str = "blueprint.property_set";
+
+pub(crate) fn operation_for_inspector_field(field: Field) -> &'static str {
+    match field {
+        Field::X | Field::Y => NODES_MOVE,
+        _ => PROPERTY_SET,
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct InspectorEditability {
+    pub(crate) position: bool,
+    pub(crate) property: bool,
+}
+
+impl InspectorEditability {
+    pub(crate) fn for_operations(allowed: impl Fn(&str) -> bool) -> Self {
+        Self {
+            position: allowed(NODES_MOVE),
+            property: allowed(PROPERTY_SET),
+        }
+    }
+
+    pub(crate) fn allows(self, field: Field) -> bool {
+        if operation_for_inspector_field(field) == NODES_MOVE {
+            self.position
+        } else {
+            self.property
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BlueprintOperationState {
@@ -49,8 +83,7 @@ pub(crate) fn operation_for_edit(
         CreateLibraryCall { .. } => "blueprint.library_call_create",
         RebindLibraryCall { .. } => "blueprint.library_call_rebind",
         SetLibraryErrorMode { .. } => "blueprint.library_error_mode",
-        Move { .. } => "blueprint.nodes_move",
-        MoveMany { .. } => "blueprint.nodes_move",
+        Move { .. } | MoveMany { .. } => NODES_MOVE,
         Clone { .. } => "blueprint.node_clone",
         DuplicateMany { .. } => "blueprint.nodes_duplicate",
         Delete { .. } => "blueprint.node_delete",
@@ -58,7 +91,7 @@ pub(crate) fn operation_for_edit(
         Paste { .. } => "blueprint.fragment_paste",
         Connect { .. } => "blueprint.pin_connect",
         Disconnect { .. } => "blueprint.pin_disconnect",
-        SetProperty { .. } => "blueprint.property_set",
+        SetProperty { .. } => PROPERTY_SET,
         Organize { .. } => "blueprint.organize",
         ExtractFunction { .. } => "behavior.function_extract",
         Save => "project.save",

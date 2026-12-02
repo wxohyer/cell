@@ -1,4 +1,4 @@
-//! Stable mount points for the UI editor's Inspector sections.
+//! 将属性行挂载到 UI 编辑器声明的各个分组。
 use editor_ui_shared::TemplateInstance;
 use eui::{BuildOutput, DeclarativeError, UiScene, WidgetId};
 use eui_components::inspector::InspectorPanel;

@@ -1,4 +1,4 @@
 <InspectorRow>
-  <Label id="ui-row-label" class="ui-inspector-label"/>
-  <TextInput id="ui-row-text" class="ui-inspector-text" submit-on-blur="true"/>
+  <Label id="ui-row-label" class="inspector-label"/>
+  <TextInput id="ui-row-text" class="inspector-text" submit-on-blur="true"/>
 </InspectorRow>

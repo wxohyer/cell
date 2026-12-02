@@ -1,6 +1,6 @@
 <SizeBox height="26" padding="0">
   <AnchorPanel>
-    <Label id="ui-row-label" class="ui-inspector-label" slot-x="point(0, 28px)" slot-y="point(0, 5px)"/>
-    <TextInput id="ui-row-text" class="ui-inspector-text" submit-on-blur="true" slot-x="stretch(0, 1, 92px, 12px)" slot-y="point(0, 0px)" slot-height="24px"/>
+    <Label id="ui-row-label" class="inspector-label" slot-x="point(0, 28px)" slot-y="point(0, 5px)"/>
+    <TextInput id="ui-row-text" class="inspector-text" submit-on-blur="true" slot-x="stretch(0, 1, 92px, 12px)" slot-y="point(0, 0px)" slot-height="24px"/>
   </AnchorPanel>
 </SizeBox>

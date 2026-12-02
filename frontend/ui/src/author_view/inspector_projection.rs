@@ -1,6 +1,8 @@
-//! Selected UI field projection from accepted author images and the current canvas draft.
+//! 将已接受的作者状态和当前画布草稿投影到选中控件的属性行。
 use super::*;
-use crate::inspector_schema::InspectorFields;
+use crate::inspector_schema::{
+    InspectorFields, UiInspectorFieldSpec, project_inspector_fields_with_registry,
+};
 use std::{
     collections::{BTreeSet, VecDeque},
     rc::Weak,
@@ -9,6 +11,7 @@ use ui_editor::{layout_document::UiLayoutNode, slot_inspector::slot_field_effect
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiInspectorChange {
+    /// 字段数据无变化。宿主仍可从当前 frame 读取修订、权限和诊断。
     Context,
     Fields(Vec<String>),
     Structure,
@@ -17,10 +20,11 @@ pub enum UiInspectorChange {
 #[derive(Clone)]
 pub struct UiInspectorCursor {
     owner: Weak<RefCell<State>>,
+    /// 展示代际用于定位字段变化，编辑租约使用独立的作者修订。
     projection: u64,
 }
 
-/// Selection and context for mounting rows and admitting edits. Field values are read separately.
+/// 挂载属性行和校验编辑租约所需的选择及上下文。字段值按需读取。
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiInspectorFrame {
     pub root: UiNodeId,
@@ -30,6 +34,22 @@ pub struct UiInspectorFrame {
     pub geometry: Option<PreviewGeneration>,
     pub editable: bool,
     pub can_edit: bool,
+    /// 宿主命令仍在等待结果。
+    pub busy: bool,
+    pub error: Option<String>,
+}
+
+/// 供基准与测试读取的完整属性快照。画布拖动候选由行级投影读取。
+#[derive(Clone)]
+pub struct UiInspectorSnapshot {
+    pub root: UiNodeId,
+    pub revision: u64,
+    pub selected: UiNodeId,
+    pub selected_nodes: Vec<UiNodeId>,
+    pub fields: Vec<UiInspectorFieldSpec>,
+    pub events: Vec<UiBehaviorEvent>,
+    pub geometry: Option<PreviewGeneration>,
+    pub editable: bool,
     pub busy: bool,
     pub error: Option<String>,
 }
@@ -60,6 +80,7 @@ impl UiInspectorProjection {
         if change == UiInspectorChange::Context {
             return;
         }
+        // 只保留近期变化。更早的游标在 since 中请求重建结构投影。
         const RETAINED_CHANGES: usize = 32;
         if self.changes.len() == RETAINED_CHANGES {
             self.changes.pop_front();
@@ -141,7 +162,7 @@ impl Effects {
     fn node(&mut self, before: &UiLayoutNode, after: &UiLayoutNode, styled: bool, single: bool) {
         self.structure |=
             before.tag != after.tag || before.resource_instance != after.resource_instance;
-        // Stylesheet selectors can depend on the names of any selected widget.
+        // CSS 选择器可能引用选中控件的名称，改名时重新投影属性来源。
         self.structure |= styled && before.name != after.name;
         if single {
             if before.name != after.name {
@@ -195,6 +216,39 @@ impl State {
             self.selected.as_slice()
         } else {
             &self.selected_nodes
+        }
+    }
+
+    fn inspector_frame(&self, document: &LayoutDocument, selected: UiNodeId) -> UiInspectorFrame {
+        let can_edit = self.surface == UiAuthorSurface::Layout
+            && self.mode == UiAuthorMode::Design
+            && !self.read_only;
+        UiInspectorFrame {
+            root: document.root,
+            revision: self.revision,
+            selected,
+            selected_nodes: self.selected_nodes.clone(),
+            geometry: self
+                .preview
+                .as_ref()
+                .and_then(|preview| preview.geometry())
+                .map(|geometry| geometry.generation),
+            editable: can_edit && !self.busy,
+            can_edit,
+            busy: self.busy,
+            error: self.host_error.as_ref().or(self.error.as_ref()).cloned(),
+        }
+    }
+
+    fn inspector_events(
+        &self,
+        document: &LayoutDocument,
+        selected: UiNodeId,
+    ) -> Vec<UiBehaviorEvent> {
+        if self.selected_nodes.len() > 1 || self.surface != UiAuthorSurface::Layout {
+            Vec::new()
+        } else {
+            behavior_events(document, (selected != document.root).then_some(selected))
         }
     }
 
@@ -386,8 +440,7 @@ impl State {
 }
 
 impl UiAuthorViews {
-    /// Clears a transferred display candidate when the Project command settles
-    /// without a new author image. This does not affect the dispatched command.
+    /// 命令结果未带来新作者状态时，清除确认后暂留的画布候选展示。
     pub fn discard_pending_canvas_inspector_preview(&self) {
         let mut state = self.state.borrow_mut();
         if state.inspector.pending_canvas() {
@@ -399,23 +452,32 @@ impl UiAuthorViews {
     pub fn inspector_frame(&self) -> Option<UiInspectorFrame> {
         let state = self.state.borrow();
         let (document, selected) = state.inspector_selection()?;
-        let can_edit = state.surface == UiAuthorSurface::Layout
-            && state.mode == UiAuthorMode::Design
-            && !state.read_only;
-        Some(UiInspectorFrame {
-            root: document.root,
-            revision: state.revision,
-            selected,
-            selected_nodes: state.selected_nodes.clone(),
-            geometry: state
-                .preview
-                .as_ref()
-                .and_then(|preview| preview.geometry())
-                .map(|geometry| geometry.generation),
-            editable: can_edit && !state.busy,
-            can_edit,
-            busy: state.busy,
-            error: state.host_error.as_ref().or(state.error.as_ref()).cloned(),
+        Some(state.inspector_frame(document, selected))
+    }
+
+    pub fn inspector_snapshot(&self) -> Option<UiInspectorSnapshot> {
+        let state = self.state.borrow();
+        let (document, selected) = state.inspector_selection()?;
+        let frame = state.inspector_frame(document, selected);
+        let mut fields = project_inspector_fields_with_registry(
+            document,
+            Some(selected),
+            &frame.selected_nodes,
+            state.preset_keep_rect,
+            &state.registry,
+        );
+        fields.extend(plot_bindings::fields(&state));
+        Some(UiInspectorSnapshot {
+            root: frame.root,
+            revision: frame.revision,
+            selected: frame.selected,
+            selected_nodes: frame.selected_nodes,
+            fields,
+            events: state.inspector_events(document, selected),
+            geometry: frame.geometry,
+            editable: frame.editable,
+            busy: frame.busy,
+            error: frame.error,
         })
     }
 
@@ -472,10 +534,6 @@ impl UiAuthorViews {
         let Some((document, selected)) = state.inspector_selection() else {
             return Vec::new();
         };
-        if state.selected_nodes.len() > 1 || state.surface != UiAuthorSurface::Layout {
-            Vec::new()
-        } else {
-            behavior_events(document, (selected != document.root).then_some(selected))
-        }
+        state.inspector_events(document, selected)
     }
 }

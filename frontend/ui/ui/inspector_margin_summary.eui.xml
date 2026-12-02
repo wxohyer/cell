@@ -1,5 +1,5 @@
 <SizeBox id="ui-margin-summary-row" height="24" padding="0">
   <AnchorPanel>
-    <TextInput id="ui-row-text" class="ui-inspector-text" submit-on-blur="true" placeholder="单值或左,上,右,下" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 0, 0)"/>
+    <TextInput id="ui-row-text" class="inspector-text" submit-on-blur="true" placeholder="单值或左,上,右,下" slot-x="stretch(0, 1, 0, 0)" slot-y="stretch(0, 1, 0, 0)"/>
   </AnchorPanel>
 </SizeBox>

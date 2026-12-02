@@ -399,7 +399,6 @@ fn cancelling_rejected_field_restores_author_value_and_suppresses_cancelled_blur
     assert_eq!(text(&ui, input), (original.nodes[&node].text.clone(), None));
     assert!(rows.submitted.is_empty());
     assert!(views.drain_actions().is_empty());
-    assert!(rows.cancelled_blurs.is_empty());
     // 这一次取消引起的失焦被抑制后，恢复模板的正常策略。
     ui.runtime_mut().scene_mut().request_focus(input);
     ui.runtime_mut()

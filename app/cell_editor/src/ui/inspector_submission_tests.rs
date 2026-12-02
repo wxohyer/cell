@@ -411,10 +411,6 @@ fn cancelling_inspector_preserves_a_real_pending_project_request_and_receipt() {
             .iter()
             .any(|action| action.source == name && action.kind == eui::UiActionKind::Submitted)
     );
-    editor
-        .inspector_host
-        .ui
-        .finish_cancelled_blurs(&mut editor.declarative);
     editor.process_frame(frame, SIZE);
     assert!(editor.project_controller.has_pending_operation());
     assert!(std::sync::Arc::ptr_eq(

@@ -49,23 +49,14 @@ impl UiWidgetInspector {
     /// 仅有焦点不算草稿。已发送候选值保持 Pending/Unknown，
     /// 额外的本地编辑或输入法组合才属于尚未确认的内容。
     pub fn has_unconfirmed_draft(&self, scene: &eui::UiScene) -> bool {
-        if self.formula_draft.is_some() {
-            return self.formula_has_unconfirmed_draft()
-                || scene.focused_widget().is_some_and(|id| {
-                    scene
-                        .with_widget(id, |widget| {
-                            widget
-                                .as_any()
-                                .downcast_ref::<eui::TextInput>()
-                                .is_some_and(|input| !input.preedit().is_empty())
-                        })
-                        .unwrap_or(false)
-                });
-        }
-        if self.color_draft.is_some() {
-            // 原生弹层的通道输入有独立候选基线；不与隐藏的作者源码输入比较。
-            return self.color_has_unconfirmed_draft()
-                || self.color_has_unconfirmed_native_edit(scene)
+        if self.formula_draft.is_some() || self.color_draft.is_some() {
+            // 弹层编辑使用独立候选基线，聚焦 TextInput 仍可能保有未提交的 IME 组合。
+            let modified = if self.formula_draft.is_some() {
+                self.formula_has_unconfirmed_draft()
+            } else {
+                self.color_has_unconfirmed_draft() || self.color_has_unconfirmed_native_edit(scene)
+            };
+            return modified
                 || scene.focused_widget().is_some_and(|id| {
                     scene
                         .with_widget(id, |widget| {
@@ -187,28 +178,11 @@ impl UiWidgetInspector {
                     .downcast_mut::<eui::TextInput>()
                     .unwrap();
                 input.set_text_silent(value);
+                // TextInput 自行抑制取消后的这一次失焦提交。
                 input.retire_edit_session(true);
                 input.clear_error();
-                // 正式的一次性退役只抑制本次取消引起的失焦提交。
             });
-        self.cancelled_blurs.insert(source);
         true
-    }
-
-    /// 焦点切换后清理已退役来源；声明的失焦策略保持不变，
-    /// 一次性抑制由 TextInput 自行消费。
-    pub fn finish_cancelled_blurs(&mut self, ui: &mut DeclarativeUi) {
-        self.cancelled_blurs.retain(|id| {
-            ui.runtime()
-                .scene()
-                .with_widget(*id, |widget| {
-                    widget
-                        .as_any()
-                        .downcast_ref::<eui::TextInput>()
-                        .is_some_and(eui::TextInput::is_focused)
-                })
-                .unwrap_or(false)
-        });
     }
 
     pub fn finish_dispatch(&mut self, source: WidgetId, result: UiInspectorDispatchResult) {
@@ -743,7 +717,6 @@ pub(super) fn choices(field: &UiInspectorFieldSpec) -> Vec<eui::SelectOption> {
             .collect();
     }
     let values: &[&str] = match field.editor {
-        UiInspectorEditorKind::Boolean => &["true", "false"],
         UiInspectorEditorKind::DockRegion => &["Top", "Bottom", "Left", "Right", "Center"],
         UiInspectorEditorKind::Unit => &["px", "%", "Auto"],
         _ => &[],

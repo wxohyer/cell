@@ -4780,9 +4780,6 @@ impl EuiApplication for CellEditor {
             .runtime_mut()
             .update_with_input(size, input);
         self.inspector_host
-            .ui
-            .finish_cancelled_blurs(&mut self.declarative);
-        self.inspector_host
             .blueprint
             .finish_cancelled_blurs(&mut self.declarative);
         let cursor_visible = disconnect_cursor == Some(eui::CursorIcon::Hidden);

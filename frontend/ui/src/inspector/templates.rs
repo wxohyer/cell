@@ -5,12 +5,12 @@ thread_local! {
     static FORMULA: ParsedTemplate = ParsedTemplate::parse(
         "ui", "formula", 1,
         include_str!("../../ui/inspector_formula_row.eui.xml"),
-        &format!("{}\n{}", include_str!("../../ui/inspector_row.eui.css"), include_str!("../../ui/inspector_formula.eui.css")),
+        eui_components::inspector_styles!(include_str!("../../ui/inspector_row.eui.css"), include_str!("../../ui/inspector_formula.eui.css")),
     ).expect("valid UI formula Inspector template");
     static ATTRIBUTE_COLOR: ParsedTemplate = ParsedTemplate::parse(
         "ui", "attribute-color", 1,
         include_str!("../../ui/inspector_color_row.eui.xml"),
-        &format!("{}\n{}", include_str!("../../ui/inspector_row.eui.css"), include_str!("../../ui/inspector_color.eui.css")),
+        eui_components::inspector_styles!(include_str!("../../ui/inspector_row.eui.css"), include_str!("../../ui/inspector_color.eui.css")),
     ).expect("valid UI color Inspector template");
     static ATTRIBUTE_TEXT: ParsedTemplate = parsed("attribute-text", include_str!("../../ui/inspector_attribute_text_row.eui.xml"));
     static ATTRIBUTE_CHOICE: ParsedTemplate = parsed("attribute-choice", include_str!("../../ui/inspector_attribute_choice_row.eui.xml"));
@@ -32,7 +32,7 @@ fn parsed(name: &'static str, xml: &'static str) -> ParsedTemplate {
         name,
         1,
         xml,
-        include_str!("../../ui/inspector_row.eui.css"),
+        eui_components::inspector_styles!(include_str!("../../ui/inspector_row.eui.css")),
     )
     .expect("valid UI Inspector row template")
 }

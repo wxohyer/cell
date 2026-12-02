@@ -726,11 +726,11 @@ impl<S: AsyncStorage> Session<S> {
                 source: entry,
                 asset: record,
                 adapter,
-                body: Arc::new(PageBody {
+                body: EditablePages::Stored(Arc::new(PageBody {
                     index,
                     locations,
                     pages,
-                }),
+                })),
                 working,
                 dependencies,
                 dirty: true,
@@ -778,7 +778,29 @@ impl<S: AsyncStorage> Session<S> {
             let changed = reader
                 .changed_author_entries(next.author, next.saved, &mut budget)
                 .await?;
+            let mut replaced_imports = BTreeSet::new();
             for (author, saved) in changed {
+                if let Some(old) = saved.filter(|old| old.metadata != author.metadata) {
+                    // The sole permitted metadata replacement removes the raw marker
+                    // during first edit. Identity, path, type, tags and timestamps stay exact.
+                    let before = reader
+                        .read_record(old.metadata, PAGE_LIMIT, &mut budget)
+                        .await?;
+                    let after = reader
+                        .read_record(author.metadata, PAGE_LIMIT, &mut budget)
+                        .await?;
+                    let (prior, raw) =
+                        decode_asset_with_manifest(self.project(), author.asset, &before)?;
+                    let (current, marker) =
+                        decode_asset_with_manifest(self.project(), author.asset, &after)?;
+                    let Some(pin) = raw.filter(|pin| Some(*pin) == old.saved_revision) else {
+                        return Err(damaged("unexpected changed document metadata"));
+                    };
+                    if prior != current || marker.is_some() {
+                        return Err(damaged("promoted document metadata identity changed"));
+                    }
+                    replaced_imports.insert((author.asset, pin));
+                }
                 for capability in ["asset.view", "project.domain.commit"] {
                     let required = requirement(self.project(), Some(author.asset), capability)?;
                     authorize(&self.metadata.policies, &self.principal, &required)?;
@@ -814,6 +836,10 @@ impl<S: AsyncStorage> Session<S> {
                     asset: author.asset,
                     dirty: false,
                 });
+            }
+            if !replaced_imports.is_empty() {
+                self.verify_import_replacements(reader, head, &replaced_imports, &mut budget)
+                    .await?;
             }
         }
         if !changes.is_empty() {

@@ -1,9 +1,9 @@
 //! Addressable rows of a selected Scene. The ProjectSession owns all page
 //! locations, dependency authorization and installation of a prepared root.
-use crate::SceneProjectAdapter;
+use crate::{PrefabProjectAdapter, SceneProjectAdapter};
 use cell_3d::document::{
-    SCENE_DOCUMENT_SCHEMA_VERSION, SceneBehaviorAttachment, SceneComponent, SceneComponentId,
-    SceneDocument, SceneEntity, SceneEntityId,
+    PrefabDocument, SCENE_DOCUMENT_SCHEMA_VERSION, SceneBehaviorAttachment, SceneComponent,
+    SceneComponentId, SceneDocument, SceneEntity, SceneEntityId,
 };
 use cell_project::{
     ProjectCommandError, ProjectDocumentPageChanges, ProjectDocumentPageGroup,
@@ -70,13 +70,18 @@ struct Shell {
 pub(crate) struct Working {
     asset: AssetId,
     scene: SceneDocument,
+    prefab: bool,
     references: Vec<ProjectDomainAssetReference>,
     encoded_upper: usize,
 }
 
 impl ProjectDomainWorkingState for Working {
     fn schema(&self) -> &str {
-        crate::blueprint_incremental::SCENE_EMBEDDED_BLUEPRINT_SCHEMA
+        if self.prefab {
+            crate::blueprint_incremental::PREFAB_EMBEDDED_BLUEPRINT_SCHEMA
+        } else {
+            crate::blueprint_incremental::SCENE_EMBEDDED_BLUEPRINT_SCHEMA
+        }
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
@@ -92,6 +97,11 @@ impl ProjectDomainWorkingState for Working {
     }
 
     fn encode(&self) -> Vec<u8> {
+        if self.prefab {
+            return PrefabProjectAdapter::new()
+                .encode(&prefab_from_scene(self.scene.clone()).expect("validated Prefab root"))
+                .expect("validated Prefab document");
+        }
         serde_json::to_vec_pretty(&self.scene).expect("validated Scene document")
     }
 
@@ -138,7 +148,7 @@ pub(crate) fn can_query(asset: AssetId, root: &dyn ProjectDomainWorkingState) ->
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn query(
-    adapter: &SceneProjectAdapter,
+    adapter: &dyn ProjectDomainAdapter,
     project: ProjectId,
     asset: AssetId,
     revision: u64,
@@ -155,9 +165,18 @@ pub(crate) fn query(
     }
     let source = root.encoded_size_upper_bound() as u64;
     budget_sink.reserve(source * 8, source * 6, source * 4)?;
-    let mut snapshot =
-        adapter.current_authoring_snapshot(project, asset, &root.scene, revision, false)?;
-    let profile = schema(adapter)?;
+    let mut snapshot = if root.prefab {
+        adapter.query_snapshot_with_project(project, asset, &root.encode(), revision)?
+    } else {
+        SceneProjectAdapter::new().current_authoring_snapshot(
+            project,
+            asset,
+            &root.scene,
+            revision,
+            false,
+        )?
+    };
+    let profile = adapter.document_operation_schema()?;
     for node in &mut snapshot.nodes {
         node.affordances.retain(|action| {
             profile
@@ -233,6 +252,12 @@ pub(crate) fn open(
     pages: &ProjectDocumentPages,
 ) -> Result<Arc<dyn ProjectDomainWorkingState>> {
     require_scene(kind)?;
+    let scene = decode_scene(asset, pages)?;
+    let encoded_upper = adapter.encode(&scene)?.len();
+    open_spatial(asset, scene, false, encoded_upper)
+}
+
+fn decode_scene(asset: AssetId, pages: &ProjectDocumentPages) -> Result<SceneDocument> {
     pages.validate_payload_extent(MAX_BODY)?;
     let (shell, rows) = pages
         .groups
@@ -269,8 +294,16 @@ pub(crate) fn open(
         main_audio_listener: shell.main_audio_listener,
         attachment,
     };
-    let encoded_upper = adapter.encode(&scene)?.len();
-    crate::behavior::validate_host(Some(asset), &scene, false)?;
+    Ok(scene)
+}
+
+fn open_spatial(
+    asset: AssetId,
+    scene: SceneDocument,
+    prefab: bool,
+    encoded_upper: usize,
+) -> Result<Arc<dyn ProjectDomainWorkingState>> {
+    crate::behavior::validate_host(Some(asset), &scene, prefab)?;
     if encoded_upper > MAX_BODY {
         return Err(budget("canonical Scene document exceeds body limit"));
     }
@@ -278,9 +311,99 @@ pub(crate) fn open(
     Ok(Arc::new(Working {
         asset,
         scene,
+        prefab,
         references,
         encoded_upper,
     }))
+}
+
+fn prefab_from_scene(scene: SceneDocument) -> Result<PrefabDocument> {
+    let [root] = scene.roots.as_slice() else {
+        return Err(invalid("Prefab must have a single original root"));
+    };
+    let prefab = PrefabDocument {
+        schema_id: "cell.prefab".into(),
+        schema_version: scene.schema_version,
+        root: *root,
+        scene,
+    };
+    prefab.validate().map_err(invalid)?;
+    Ok(prefab)
+}
+
+pub(crate) fn encode_prefab(
+    adapter: &PrefabProjectAdapter,
+    asset: AssetId,
+    kind: &AssetKind,
+    bytes: &[u8],
+) -> Result<ProjectDocumentPages> {
+    if *kind != AssetKind::Prefab || bytes.len() > MAX_BODY {
+        return Err(invalid("invalid Prefab document kind or extent"));
+    }
+    encode_scene(asset, &adapter.decode(bytes)?.scene, &[])
+}
+
+pub(crate) fn open_prefab(
+    adapter: &PrefabProjectAdapter,
+    asset: AssetId,
+    kind: &AssetKind,
+    pages: &ProjectDocumentPages,
+) -> Result<Arc<dyn ProjectDomainWorkingState>> {
+    if *kind != AssetKind::Prefab {
+        return Err(invalid("selected document is not a Prefab"));
+    }
+    let prefab = prefab_from_scene(decode_scene(asset, pages)?)?;
+    let len = adapter.encode(&prefab)?.len();
+    open_spatial(asset, prefab.scene, true, len)
+}
+
+pub(crate) fn prefab_schema(adapter: &PrefabProjectAdapter) -> Result<ProjectDomainSchema> {
+    let mut schema = adapter.operation_schema()?;
+    schema.operations.retain(|op| {
+        let name = op.action.operation.as_str();
+        name.starts_with("blueprint.")
+            || name.starts_with("behavior.")
+                && !matches!(name, "behavior.extract_shared" | "behavior.source_set")
+            || name.strip_prefix("prefab.").is_some_and(|suffix| {
+                OPERATIONS
+                    .iter()
+                    .any(|scene| scene.strip_prefix("scene.") == Some(suffix))
+            })
+    });
+    Ok(schema)
+}
+
+pub(crate) fn prepare_prefab(
+    adapter: &PrefabProjectAdapter,
+    asset: AssetId,
+    revision: u64,
+    source: &Arc<dyn ProjectDomainWorkingState>,
+    pages: &ProjectDocumentPages,
+    request: &SemanticActionRequest,
+) -> Result<ProjectDocumentPageChanges> {
+    let root = working(asset, source.as_ref())?;
+    if !root.prefab || !can_query(asset, source.as_ref()) {
+        return Err(unsupported("Prefab requires source-dependent authoring"));
+    }
+    let change = adapter.apply_action(asset, &root.encode(), revision, request)?;
+    let prefab = adapter.decode(&change.bytes)?;
+    let edited = encode_scene(asset, &prefab.scene, &pages.groups)?;
+    let splices = ProjectDocumentPageSplice::between(pages, edited);
+    let result = ProjectDomainDeltaResult {
+        delta: serde_json::Value::Null,
+        diff: change.diff,
+        reverse_diff: change.reverse_diff,
+    };
+    let candidate = if splices.is_empty() {
+        source.clone()
+    } else {
+        open_spatial(asset, prefab.scene, true, change.bytes.len())?
+    };
+    Ok(ProjectDocumentPageChanges {
+        candidate,
+        splices,
+        result,
+    })
 }
 
 pub(crate) fn prepare(
@@ -361,6 +484,7 @@ pub(crate) fn prepare(
         candidate: Arc::new(Working {
             asset,
             scene,
+            prefab: false,
             references,
             encoded_upper,
         }),

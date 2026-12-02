@@ -100,10 +100,51 @@ struct Opened {
     source: DocumentDirectoryEntry,
     asset: AssetRecord,
     adapter: Arc<dyn ProjectDomainAdapter>,
-    body: Arc<PageBody>,
+    body: EditablePages,
     working: Arc<dyn ProjectDomainWorkingState>,
     dependencies: Vec<AuthorizationRequirement>,
     dirty: bool,
+}
+
+#[derive(Clone)]
+enum EditablePages {
+    Stored(Arc<PageBody>),
+    // Imported content is projected to domain pages on open. Its durable root
+    // stays intact until the first effective author command is published.
+    Imported(ProjectDocumentPages),
+}
+
+impl EditablePages {
+    fn pages(&self) -> &ProjectDocumentPages {
+        match self {
+            Self::Stored(body) => &body.pages,
+            Self::Imported(pages) => pages,
+        }
+    }
+
+    fn for_edit(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        segment: &mut DocumentSegment,
+    ) -> Result<Arc<PageBody>> {
+        match self {
+            Self::Stored(body) => Ok(Arc::clone(body)),
+            Self::Imported(pages) => {
+                let locations = pages
+                    .groups
+                    .iter()
+                    .map(|group| GroupLocation::append(group, segment))
+                    .collect::<Result<Vec<_>>>()?;
+                let index = append_index(project, asset, &locations, segment)?;
+                Ok(Arc::new(PageBody {
+                    index,
+                    locations,
+                    pages: pages.clone(),
+                }))
+            }
+        }
+    }
 }
 
 struct DocumentViews {
@@ -985,9 +1026,6 @@ impl<S: AsyncStorage> Session<S> {
             .read_record(entry.metadata, PAGE_LIMIT, limit)
             .await?;
         let (mut metadata, raw) = decode_asset_with_manifest(self.project(), asset, &bytes)?;
-        if raw.is_some() {
-            return Err(unsupported("immutable resource has no paged editor"));
-        }
         metadata.current_revision = saved_entry.and_then(|entry| entry.saved_revision);
         let adapter = self
             .domains
@@ -995,15 +1033,41 @@ impl<S: AsyncStorage> Session<S> {
             .find(|adapter| adapter.supports(&metadata.kind))
             .cloned()
             .ok_or_else(|| unsupported("no domain adapter for the selected document"))?;
-        let root = reader.read_document_root(entry, limit).await?;
-        let (locations, pages) =
-            read_groups(reader, self.project(), asset, root.first_page, limit).await?;
         let mut domain_budget = crate::reference_format::Budget::cold();
         crate::domain_preparation::prepare_environment(adapter.as_ref(), &mut domain_budget)?;
+        let body = if let Some(revision) = raw {
+            if !adapter.supports_document_project_creation() {
+                return Err(unsupported("immutable resource has no paged editor"));
+            }
+            if metadata.current_revision != Some(revision) || entry.saved_revision != Some(revision)
+            {
+                return Err(damaged("raw resource author and Saved revision differ"));
+            }
+            let content = self
+                .read_imported_document_content(reader, entry, limit)
+                .await?;
+            domain_budget.work(content.len() as u64)?;
+            domain_budget.resident(content.len() as u64)?;
+            adapter.validate_resolved_import_manifest(&metadata.kind, &content, &[])?;
+            EditablePages::Imported(adapter.encode_document_pages(
+                asset,
+                &metadata.kind,
+                &content,
+            )?)
+        } else {
+            let root = reader.read_document_root(entry, limit).await?;
+            let (locations, pages) =
+                read_groups(reader, self.project(), asset, root.first_page, limit).await?;
+            EditablePages::Stored(Arc::new(PageBody {
+                index: root.first_page,
+                locations,
+                pages,
+            }))
+        };
         let supplied = limit.usage().requested_bytes;
         domain_budget.work(supplied)?;
         domain_budget.resident(supplied)?;
-        let working = adapter.open_document_pages(asset, &metadata.kind, &pages)?;
+        let working = adapter.open_document_pages(asset, &metadata.kind, body.pages())?;
         let dependencies = self
             .check_dependencies(reader, head, &working, saved, limit)
             .await?;
@@ -1011,11 +1075,7 @@ impl<S: AsyncStorage> Session<S> {
             source: entry,
             asset: metadata,
             adapter,
-            body: Arc::new(PageBody {
-                index: root.first_page,
-                locations,
-                pages,
-            }),
+            body,
             working,
             dependencies,
             dirty: !saved && saved_entry.is_none_or(|saved| saved.root != entry.root),
@@ -1267,7 +1327,7 @@ impl<S: AsyncStorage> Session<S> {
                             asset,
                             baseline.document_revision,
                             &opened.working,
-                            &opened.body.pages,
+                            opened.body.pages(),
                             &request,
                             &domain_context,
                         )?;
@@ -1288,13 +1348,25 @@ impl<S: AsyncStorage> Session<S> {
                                 "paged edit requires a compatible candidate and complete changes",
                             ));
                         }
-                        let (body, mut charge) = opened.body.splice(
-                            self.project(),
-                            asset,
-                            change.splices,
-                            &mut segment,
-                        )?;
-                        if body.index.digest == opened.body.index.digest {
+                        if matches!(opened.body, EditablePages::Imported(_)) {
+                            let revision = opened.asset.current_revision.ok_or_else(|| {
+                                damaged("imported document has no Saved revision")
+                            })?;
+                            let reader =
+                                Reader::new(self.publisher.storage(), self.project(), context);
+                            let mut limit = DocumentStorageReadBudget::new(OPEN_BYTES, OPEN_RANGES);
+                            self.verify_import_replacements(
+                                &reader,
+                                &head,
+                                &BTreeSet::from([(asset, revision)]),
+                                &mut limit,
+                            )
+                            .await?;
+                        }
+                        let before = opened.body.for_edit(self.project(), asset, &mut segment)?;
+                        let (body, mut charge) =
+                            before.splice(self.project(), asset, change.splices, &mut segment)?;
+                        if body.index.digest == before.index.digest {
                             return Err(invalid(
                                 "semantic change leaves the document page index unchanged",
                             ));
@@ -1318,7 +1390,7 @@ impl<S: AsyncStorage> Session<S> {
                             ));
                         }
                         let step = HistoryStep {
-                            before: Arc::clone(&opened.body),
+                            before,
                             after: Arc::clone(&body),
                             forward,
                             reverse,
@@ -1350,7 +1422,8 @@ impl<S: AsyncStorage> Session<S> {
                                     HistoryChange::Redo,
                                 )
                             };
-                        if expected.index != opened.body.index {
+                        if !matches!(&opened.body, EditablePages::Stored(body) if body.index == expected.index)
+                        {
                             return Err(ProjectCommandError::new(
                                 ProjectErrorCode::RevisionConflict,
                                 "history source page changed",
@@ -1379,7 +1452,15 @@ impl<S: AsyncStorage> Session<S> {
                     }
                     .encode(self.project())?,
                 )?;
+                let metadata = if matches!(opened.body, EditablePages::Imported(_)) {
+                    let mut record = opened.asset.clone();
+                    record.current_revision = None;
+                    segment.append_page(&encode_asset(self.project(), &record)?)?
+                } else {
+                    opened.source.metadata
+                };
                 let source = DocumentDirectoryEntry {
+                    metadata,
                     author_revision,
                     // The id identifies this immutable root when it becomes Saved.
                     saved_revision: Some(SystemIdGenerator.generate()),
@@ -1419,7 +1500,7 @@ impl<S: AsyncStorage> Session<S> {
                     source,
                     asset: opened.asset.clone(),
                     adapter: Arc::clone(&opened.adapter),
-                    body,
+                    body: EditablePages::Stored(body),
                     working,
                     dependencies,
                     dirty: true,
@@ -1774,6 +1855,13 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
 
     fn edit_session_id(&self) -> ProjectEditSessionId {
         self.session
+    }
+
+    fn registered_domain_names(&self) -> Vec<String> {
+        self.domains
+            .iter()
+            .map(|adapter| adapter.domain().to_string())
+            .collect()
     }
 
     fn manifest(&self) -> &ProjectManifest {

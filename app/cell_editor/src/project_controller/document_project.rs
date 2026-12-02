@@ -192,10 +192,15 @@ pub(super) fn scene_projection(
         .ok_or_else(|| fail("场景工作集与领域不一致".into()))?
         .clone();
     let baseline = source.baseline;
+    let (root_kind, domain) = match source.asset.kind {
+        AssetKind::Scene => (SceneRootKind::Scene, "cell.scene"),
+        AssetKind::Prefab => (SceneRootKind::Prefab, "cell.prefab"),
+        _ => return Err(fail("空间工作集类型不匹配".into())),
+    };
     let mut runtime = SceneRuntimeSnapshot::from_scene_document(
         baseline.project(),
         source.asset.id,
-        SceneRootKind::Scene,
+        root_kind,
         scene,
     )
     .map_err(|cause| fail(cause.to_string()))?;
@@ -227,7 +232,7 @@ pub(super) fn scene_projection(
         Err(cause) => return Err(fail(cause.to_string())),
     }
     let provenance = (!preview).then(|| SceneSnapshotProvenance {
-        root_domain: "cell.scene".into(),
+        root_domain: domain.into(),
         author: SceneSourceProvenance::Author {
             project_revision: baseline.project_revision(),
             document_revision: baseline.document_revision(),
@@ -986,14 +991,11 @@ impl ProjectSessionAdapterPort for SelectedDocumentPort {
     }
 
     fn registered_domain_adapter_count(&self) -> Result<usize, ProjectSessionPortError> {
-        Ok(3)
+        Ok(self.session.registered_domain_names().len())
     }
 
     fn registered_domain_names(&self) -> Result<Vec<String>, ProjectSessionPortError> {
-        Ok(["cell.ui", "cell.blueprint", "cell.scene"]
-            .into_iter()
-            .map(str::to_owned)
-            .collect())
+        Ok(self.session.registered_domain_names())
     }
 }
 

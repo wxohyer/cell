@@ -426,10 +426,10 @@ impl SceneResourceSnapshot {
         if catalog.project_id != project {
             return Err(error(Code::InvalidTarget, "Catalog project mismatch"));
         }
-        let expected_kind = if author.document.domain == "cell.prefab" {
-            AssetKind::Prefab
+        let (expected_kind, root_kind) = if author.document.domain == "cell.prefab" {
+            (AssetKind::Prefab, SceneRootKind::Prefab)
         } else {
-            AssetKind::Scene
+            (AssetKind::Scene, SceneRootKind::Scene)
         };
         if catalog
             .assets
@@ -467,7 +467,7 @@ impl SceneResourceSnapshot {
                 prepared: Default::default(),
                 residency_generation: 0,
                 readiness: BTreeMap::new(),
-                root_kind: editor_resources::scene::SceneRootKind::Scene,
+                root_kind,
                 source_identity: None,
                 effect_version_aliases: Default::default(),
             }),

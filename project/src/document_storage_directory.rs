@@ -277,7 +277,6 @@ fn compare_entries(
         };
         if let Some(before) = before {
             if before.saved_revision.is_none()
-                || before.metadata != author.metadata
                 || (before != author && before.author_revision >= author.author_revision)
             {
                 return Err(damaged("invalid changed document identity or revision"));

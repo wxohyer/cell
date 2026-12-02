@@ -391,3 +391,96 @@ fn asset(id: AssetId, kind: AssetKind, path: &str, bytes: &[u8]) -> AssetImport 
         bytes: bytes.to_vec(),
     }
 }
+
+#[test]
+fn content_only_import_becomes_paged_on_first_edit_and_reopens_with_history_replayed() {
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let locator = ProjectLocator::DesktopPath(temp.path().join("Imported.cell"));
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+        let session = ProjectLifecycleCommands::trusted_local(&provider)
+            .create_empty_document_project(ProjectCreateRequest {
+                locator: Some(locator.clone()),
+                name: "Imported".into(),
+            })
+            .await
+            .unwrap();
+        let id = SystemIdGenerator.generate();
+        let saved = SystemIdGenerator.generate();
+        session
+            .execute_project_command(
+                session.current_revision().unwrap(),
+                SystemIdGenerator.generate(),
+                ProjectCommand::ImportDocumentResources {
+                    resources: vec![ProjectDocumentResourceImport {
+                        asset: asset(id, AssetKind::Document, "Domain.doc", b"initial"),
+                        revision: saved,
+                        blobs: Vec::new(),
+                    }],
+                },
+            )
+            .await
+            .unwrap();
+        drop(session);
+        provider
+            .register_domain_adapters(vec![Arc::new(Adapter)])
+            .unwrap();
+        let session = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let before = session.state().unwrap();
+        let opened = session.open_document(id).await.unwrap();
+        assert_eq!(opened.working.encode(), b"initial");
+        assert_eq!(session.state().unwrap(), before);
+        let mut baseline = opened.baseline;
+        for (command, expected) in [
+            (edit(baseline), b"after".as_slice()),
+            (ProjectCommand::Undo, b"initial"),
+            (ProjectCommand::Redo, b"after"),
+        ] {
+            let receipt = session
+                .execute_document_command(baseline, command)
+                .await
+                .unwrap();
+            session.flush_document_recovery().await.unwrap();
+            baseline = receipt.baseline;
+            assert_eq!(
+                session.current_open_document(id).unwrap().working.encode(),
+                expected
+            );
+        }
+        let saved_source = session
+            .read_execution_document(
+                ProjectAuthorDocumentRequest {
+                    project: session.manifest().project_id,
+                    asset: id,
+                    expected_project_revision: session.current_revision().unwrap(),
+                    max_bytes: 256,
+                },
+                Some(saved),
+                OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(&*saved_source.document.bytes, b"initial");
+        session
+            .save_document_project(baseline, SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        drop(session);
+        let reopened = provider
+            .open_document_project(locator, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened
+                .open_saved_document(id)
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            b"after"
+        );
+    });
+}

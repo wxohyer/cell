@@ -59,8 +59,11 @@ RenderRecipe 同步提供 `cell.render_recipe.working` 根，预算为 256 KiB �
 
 实体创建、移动、复制、删除、命名、启用、变换和剖切，以及基础组件、参数网格、灯光与相机
 的创建和调整使用原 Scene 命令与 reducer，Project 接受后回显。候选在内存中验证完整的
-选中 Scene，持久化只替换正文实际变化的页组。新增外部资源引用、Prefab 与需要跨资产
-解析的 Shared Behavior 尚缺本入口的授权来源能力。
+选中 Scene，持久化只替换正文实际变化的页组。
+
+Prefab 使用同一空间页组保存单根层级和组件，内嵌蓝图保存在所属 Prefab 的 Attachment 中。
+编辑器可以从逻辑页建立 `prefab.ready`、编辑图节点，并按 Prefab 文档撤销、保存与重开。
+新增外部引用和 Shared Behavior 需要跨资产的授权来源。
 
 ## 作者能力
 

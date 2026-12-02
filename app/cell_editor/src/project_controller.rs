@@ -3695,7 +3695,7 @@ impl ProjectController {
         {
             if !matches!(
                 descriptor.kind,
-                EditorKind::Ui | EditorKind::Blueprint | EditorKind::Scene
+                EditorKind::Ui | EditorKind::Blueprint | EditorKind::Scene | EditorKind::Prefab
             ) {
                 return scene_controller_error(
                     ProjectSessionErrorCode::Unsupported,

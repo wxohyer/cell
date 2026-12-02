@@ -288,6 +288,103 @@ impl<S: AsyncStorage> Session<S> {
         Ok(Some(layout))
     }
 
+    // A V3 project retains one Saved revision per asset. Before accepting or publishing an
+    // imported document's first edit, ensure no descriptor would lose an exact
+    // target. Views, texture pixels, mesh buffers and other auxiliary roles are
+    // never loaded. The caller supplies one bounded read budget for the scan.
+    pub(super) async fn verify_import_replacements(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        replaced: &BTreeSet<(AssetId, AssetRevisionId)>,
+        limit: &mut DocumentStorageReadBudget,
+    ) -> Result<()> {
+        let mut after = None;
+        loop {
+            let rows = reader
+                .directory_entries(
+                    DocumentDirectorySource::Author(head.author_directory),
+                    after,
+                    128,
+                    limit,
+                )
+                .await?;
+            let last = rows.last().map(|row| row.asset);
+            let done = rows.len() < 128;
+            for row in rows {
+                let bytes = reader.read_record(row.metadata, PAGE_LIMIT, limit).await?;
+                let record = decode_asset(self.project(), row.asset, &bytes)?;
+                let Some(adapter) = self
+                    .domains
+                    .iter()
+                    .find(|adapter| adapter.supports(&record.kind))
+                else {
+                    continue;
+                };
+                let permission = requirement(self.project(), Some(row.asset), "asset.view")?;
+                authorize(&self.metadata.policies, &self.principal, &permission)?;
+                let request = ProjectAuthorDocumentRequest {
+                    project: self.project(),
+                    asset: row.asset,
+                    expected_project_revision: ProjectRevision::new(head.sequence),
+                    max_bytes: OPEN_BYTES,
+                };
+                let references = if let Some(raw) = self
+                    .read_raw_execution_source(reader, head, &request, None, limit)
+                    .await?
+                {
+                    raw.references
+                } else if adapter.supports_document_project_creation() {
+                    self.read_document(reader, head, row.asset, false, None, limit)
+                        .await?
+                        .working
+                        .referenced_assets()
+                        .to_vec()
+                } else {
+                    return Err(unsupported(
+                        "cannot verify exact references of this descriptor",
+                    ));
+                };
+                if references.iter().any(|reference| {
+                    reference
+                        .pinned_revision
+                        .is_some_and(|revision| replaced.contains(&(reference.asset, revision)))
+                }) {
+                    return Err(ProjectCommandError::new(
+                        ProjectErrorCode::RevisionConflict,
+                        format!(
+                            "{} 固定引用了导入资源的原始版本，无法替换该保存版本。",
+                            record.path.as_str()
+                        ),
+                    ));
+                }
+            }
+            if done {
+                return Ok(());
+            }
+            after = last;
+        }
+    }
+
+    pub(super) async fn read_imported_document_content(
+        &self,
+        reader: &Reader<'_, S>,
+        entry: DocumentDirectoryEntry,
+        limit: &mut DocumentStorageReadBudget,
+    ) -> Result<Vec<u8>> {
+        let groups = self.resource_locations(reader, entry, limit).await?;
+        let manifest = self.read_raw_manifest(reader, &groups, limit).await?;
+        if manifest.len() != 1 {
+            return Err(unsupported(
+                "paged author documents do not accept auxiliary roles",
+            ));
+        }
+        let chunks = groups
+            .get(1)
+            .map_or(&[][..], |group| group.chunks.as_slice());
+        collect_payload(reader, chunks, Some(&manifest[0]), OPEN_BYTES, limit).await
+    }
+
     pub(super) async fn read_raw_execution_source(
         &self,
         reader: &Reader<'_, S>,
@@ -364,7 +461,10 @@ impl<S: AsyncStorage> Session<S> {
             saved_revision: asset.current_revision,
             references,
             document: crate::ProjectWorkingCopy {
-                domain: "cell.opaque".into(),
+                domain: adapter.map_or_else(
+                    || "cell.opaque".into(),
+                    |adapter| adapter.domain().to_string(),
+                ),
                 revision: entry.author_revision,
                 bytes: bytes.into(),
                 dirty: false,

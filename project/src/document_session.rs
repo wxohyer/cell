@@ -284,6 +284,7 @@ pub trait ProjectDocumentSessionPort {
         &self,
     ) -> ProjectSessionFuture<'_, ProjectDocumentMaintenanceReceipt>;
     fn edit_session_id(&self) -> ProjectEditSessionId;
+    fn registered_domain_names(&self) -> Vec<String>;
     /// Mounted project identity. For revision-bound entrypoints use project_manifest.
     fn manifest(&self) -> &ProjectManifest;
     fn project_manifest(

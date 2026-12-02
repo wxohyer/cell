@@ -64,7 +64,7 @@ fn hashes(root: &Path) -> Result<BTreeMap<String, String>> {
     }
     Ok(result)
 }
-fn copy_project(source: &Path, destination: &Path) -> Result<()> {
+pub(super) fn copy_project(source: &Path, destination: &Path) -> Result<()> {
     if destination.exists() {
         return Err("probe clone already exists; choose a fresh CELL_RUN_CLONE_PATH".into());
     }

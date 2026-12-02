@@ -126,6 +126,81 @@ impl PrefabProjectAdapter {
     }
 }
 impl ProjectDomainAdapter for PrefabProjectAdapter {
+    fn supports_document_project_creation(&self) -> bool {
+        true
+    }
+
+    fn document_operation_schema(
+        &self,
+    ) -> Result<cell_project::ProjectDomainSchema, ProjectCommandError> {
+        crate::document_pages::prefab_schema(self)
+    }
+
+    fn encode_document_pages(
+        &self,
+        asset: AssetId,
+        kind: &AssetKind,
+        bytes: &[u8],
+    ) -> Result<cell_project::ProjectDocumentPages, ProjectCommandError> {
+        crate::document_pages::encode_prefab(self, asset, kind, bytes)
+    }
+
+    fn open_document_pages(
+        &self,
+        asset: AssetId,
+        kind: &AssetKind,
+        pages: &cell_project::ProjectDocumentPages,
+    ) -> Result<std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>, ProjectCommandError>
+    {
+        crate::document_pages::open_prefab(self, asset, kind, pages)
+    }
+
+    fn prepare_document_page_changes(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        source: &std::sync::Arc<dyn cell_project::ProjectDomainWorkingState>,
+        pages: &cell_project::ProjectDocumentPages,
+        request: &SemanticActionRequest,
+        context: &cell_project::ProjectDomainPrepareContext,
+    ) -> Result<cell_project::ProjectDocumentPageChanges, ProjectCommandError> {
+        let prepare =
+            || crate::document_pages::prepare_prefab(self, asset, revision, source, pages, request);
+        let operation = request.operation.as_str();
+        if operation.starts_with("behavior.") || operation.starts_with("blueprint.") {
+            blueprint_editor::behavior::author_identity::with_confirmed_behavior_ids(
+                asset, revision, request, context, prepare,
+            )
+        } else {
+            prepare()
+        }
+    }
+
+    fn supports_independent_working_read(
+        &self,
+        asset: AssetId,
+        root: &dyn cell_project::ProjectDomainWorkingState,
+    ) -> bool {
+        crate::document_pages::can_query(asset, root)
+    }
+
+    fn query_working_page(
+        &self,
+        project: db::ProjectId,
+        asset: AssetId,
+        revision: u64,
+        root: &dyn cell_project::ProjectDomainWorkingState,
+        query: &cell_semantics::SemanticQuery,
+        offset: usize,
+        limit: usize,
+        projection: Option<&cell_project::ProjectDomainProjection>,
+        budget: &mut dyn cell_project::ProjectDomainPreparationBudget,
+    ) -> Result<Option<(SemanticSnapshot, usize)>, ProjectCommandError> {
+        crate::document_pages::query(
+            self, project, asset, revision, root, query, offset, limit, projection, budget,
+        )
+    }
+
     fn persistence_descriptor(&self) -> Option<cell_project::ProjectDomainPersistenceDescriptor> {
         Some(cell_project::ProjectDomainPersistenceDescriptor {
             canonical_codec: "cell.prefab",

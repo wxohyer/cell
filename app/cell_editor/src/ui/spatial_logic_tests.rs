@@ -527,3 +527,296 @@ fn local_target_picker_creates_one_owned_binding_and_node_and_rejects_old_form()
         );
     }
 }
+
+#[test]
+#[ignore = "exercises the Prefabs of CELL_PREFAB_PREVIEW_PROJECT on a temporary writable copy"]
+fn document_project_prefab_logic_survives_save_and_reopen() {
+    use cell_project::ProjectAccessMode;
+    use std::time::{Duration, Instant};
+
+    let temp = tempfile::tempdir().unwrap();
+    let source = std::path::PathBuf::from(std::env::var_os("CELL_PREFAB_PREVIEW_PROJECT").unwrap());
+    let clone = temp.path().join("Preview.cell");
+    super::application_run_project_concurrency_tests::copy_project(&source, &clone).unwrap();
+    let launch = |access| {
+        let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
+            eui_winit::PlatformKind::MacOs,
+        ));
+        app.project_controller
+            .set_product_user_state_provider_for_test(temp.path().join("state"));
+        let result =
+            app.project_controller
+                .open_project_path_with_access(&clone, "打开验证副本", access);
+        assert!(result.error_code.is_none(), "{result:?}");
+        app.apply_project_outcome(result);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(preview) = app.project_controller.saved_open_preview() {
+                let generation = preview.generation;
+                app.project_controller
+                    .mark_saved_preview_presented(generation);
+            }
+            if let Some(result) = app.project_controller.poll_async() {
+                assert!(result.error_code.is_none(), "{result:?}");
+                app.apply_project_outcome(result);
+            }
+            let frame = app.update(&Default::default(), Vec2::new(1440., 1000.));
+            app.process_frame(frame, Vec2::new(1440., 1000.));
+            if app
+                .project_controller
+                .automation_session()
+                .is_some_and(|s| {
+                    s.current_catalog().is_ok_and(|catalog| {
+                        catalog
+                            .assets
+                            .values()
+                            .any(|record| record.kind == db::AssetKind::Prefab)
+                    })
+                })
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "project directory did not load");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        app
+    };
+
+    let mut app = launch(ProjectAccessMode::Writable);
+    let prefabs: Vec<_> = app
+        .project_controller
+        .automation_session()
+        .unwrap()
+        .current_catalog()
+        .unwrap()
+        .assets
+        .into_values()
+        .filter(|record| record.kind == db::AssetKind::Prefab)
+        .collect();
+    let adapter = scene_editor::PrefabProjectAdapter::new();
+    for record in &prefabs {
+        open(&mut app, record.id);
+        let scene = app.project_controller.scene_snapshot().unwrap_or_else(|| {
+            panic!(
+                "{}: {:?}",
+                record.path.as_str(),
+                app.project_controller.scene_error()
+            )
+        });
+        assert_eq!(scene.scene_asset, record.id);
+        assert_eq!(scene.root_kind, scene_editor::SceneRootKind::Prefab);
+        eprintln!(
+            "opened Prefab {} with {} entities",
+            record.path.as_str(),
+            scene.scene.entities.len()
+        );
+    }
+    // Edit the course definition used by Main.scene. The import record pins a different
+    // Prefab to its original conversion baseline.
+    let asset = prefabs
+        .iter()
+        .find(|r| r.path.as_str() == "Models/FourStrokeEngine.prefab")
+        .expect("course Prefab")
+        .id;
+    open(&mut app, asset);
+    let original = adapter.decode(&author(&app, asset).document.bytes).unwrap();
+    app.set_spatial_author_surface(SceneAuthorSurface::Logic)
+        .unwrap();
+    settle(&mut app, None);
+    run_toolbar(
+        &mut app,
+        crate::titlebar_toolbar::PrimaryAction::SpatialEnsure,
+    );
+    settle(&mut app, None);
+    let snapshot = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap_or_else(|| panic!("{}", app.project_controller.blueprint_status()));
+    assert_eq!(snapshot.asset, asset);
+    let count = snapshot.document.nodes.len();
+    let graph = snapshot.graph;
+    let context = app.project_controller.blueprint_edit_context().unwrap();
+    app.apply_blueprint_action(BlueprintEditAction {
+        context,
+        kind: BlueprintEditKind::Create {
+            template: blueprint_editor::NodeTemplate::Float,
+            position: Vec2::new(150., 80.),
+        },
+    });
+    let mut submitted = String::new();
+    app.with_workbench_mut(|w| submitted = w.chrome().status_left.clone());
+    settle(&mut app, None);
+    let mut resolved = String::new();
+    app.with_workbench_mut(|w| resolved = w.chrome().status_left.clone());
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .document
+            .nodes
+            .len(),
+        count + 1,
+        "node edit: {submitted} -> {resolved}; {}",
+        app.project_controller.blueprint_status()
+    );
+    run_toolbar(
+        &mut app,
+        crate::titlebar_toolbar::PrimaryAction::BlueprintSave,
+    );
+    settle(&mut app, None);
+    assert!(!author(&app, asset).document.dirty);
+    drop(app);
+
+    let mut app = launch(ProjectAccessMode::ReadOnly);
+    open(&mut app, asset);
+    app.set_spatial_author_surface(SceneAuthorSurface::Logic)
+        .unwrap();
+    settle(&mut app, None);
+    let snapshot = app
+        .project_controller
+        .blueprint_snapshot()
+        .expect("reopened owner graph");
+    assert_eq!(
+        (
+            snapshot.asset,
+            snapshot.graph,
+            snapshot.document.nodes.len()
+        ),
+        (asset, graph, count + 1)
+    );
+    let saved = adapter.decode(&author(&app, asset).document.bytes).unwrap();
+    assert_eq!(saved.root, original.root);
+    assert_eq!(saved.scene.entities, original.scene.entities);
+    assert_eq!(saved.scene.components, original.scene.components);
+}
+
+#[test]
+#[ignore = "checks original import pins on a temporary FourStroke project copy"]
+fn document_project_prefab_import_pin_rejects_first_edit_without_dirtying() {
+    use cell_id::IdGeneratorExt;
+    use cell_project::{
+        DesktopProjectStoreProvider, ProjectAccessMode, ProjectDocumentSource, ProjectLocator,
+        ProjectStoreProvider,
+    };
+
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("Pinned.cell");
+        let source = std::env::var_os("CELL_PREFAB_PREVIEW_PROJECT").unwrap();
+        super::application_run_project_concurrency_tests::copy_project(
+            std::path::Path::new(&source),
+            &path,
+        )
+        .unwrap();
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("user"));
+        crate::session_api::configure_product_provider(&provider).unwrap();
+        let locator = ProjectLocator::DesktopPath(path);
+        let session = provider
+            .open_document_project(locator.clone(), ProjectAccessMode::Writable)
+            .await
+            .unwrap();
+        let state = session.state().unwrap();
+        let listing = session
+            .list_project_documents(ProjectDocumentSource::Author, None, 128)
+            .await
+            .unwrap();
+        assert!(listing.next_after.is_none());
+        let record = listing
+            .assets
+            .iter()
+            .find(|a| {
+                a.kind == db::AssetKind::Custom(cell_3d::import_record::IMPORT_RECORD_KIND.into())
+            })
+            .unwrap();
+        let imported = session
+            .read_execution_document(
+                ProjectAuthorDocumentRequest {
+                    project: session.manifest().project_id,
+                    asset: record.id,
+                    expected_project_revision: listing.revision,
+                    max_bytes: 8 << 20,
+                },
+                None,
+                OperationContext::default(),
+            )
+            .await
+            .unwrap();
+        let owned = listing
+            .assets
+            .iter()
+            .find(|a| {
+                a.kind == db::AssetKind::Prefab
+                    && imported.references.iter().any(|r| {
+                        r.asset == a.id
+                            && r.pinned_revision.is_some()
+                            && r.pinned_revision == a.current_revision
+                    })
+            })
+            .unwrap();
+        let opened = session.open_document(owned.id).await.unwrap();
+        assert_eq!(session.state().unwrap(), state);
+        let old = opened.working.encode();
+        let original_refs = opened.working.referenced_assets().to_vec();
+        assert!(!original_refs.is_empty());
+        let edit = ProjectCommand::ApplySemanticAction {
+            asset: owned.id,
+            request: cell_semantics::SemanticActionRequest {
+                request_id: cell_id::SystemIdGenerator.generate(),
+                target: blueprint_editor::behavior::behavior_owner_ref(owned.id.into_raw()),
+                operation: "behavior.event_handler_ensure".parse().unwrap(),
+                arguments: [(
+                    "behavior.host_event".parse().unwrap(),
+                    cell_semantics::SemanticValue::Text("prefab.ready".into()),
+                )]
+                .into(),
+                expected_revision: Some(opened.baseline.document_revision()),
+                dry_run: false,
+            },
+        };
+        let failure = session
+            .execute_document_command(opened.baseline, edit)
+            .await
+            .err()
+            .expect("a revision pinned by the import record cannot be replaced");
+        assert_eq!(
+            failure.code(),
+            cell_project::ProjectSessionErrorCode::RevisionConflict,
+            "{failure}"
+        );
+        assert!(
+            failure.provider_message().contains(record.path.as_str()),
+            "{failure}"
+        );
+        assert_eq!(session.state().unwrap(), state);
+        assert_eq!(
+            session.document_history(opened.baseline).unwrap().undo_len,
+            0
+        );
+        let current = session.current_open_document(owned.id).unwrap();
+        assert_eq!(current.working.encode(), old);
+        assert_eq!(current.working.referenced_assets(), original_refs);
+        drop(session);
+        let reopened = provider
+            .open_document_project(locator, ProjectAccessMode::ReadOnly)
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened
+                .open_saved_document(owned.id)
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            old
+        );
+        assert_eq!(
+            reopened
+                .open_document(owned.id)
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            old
+        );
+    });
+}

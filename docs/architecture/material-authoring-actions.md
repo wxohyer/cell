@@ -1,11 +1,10 @@
 # Material 作者语义操作
 
-> 状态：基础 PBR 参数及三项纹理绑定后端已实现并完成无窗口项目验收；Inspector 最新 Native 重验正在进行。
-> 实现基线：`raytrace` / `5b6e4d21`。本文件同时记录已实现合同与后续规格，具体范围如下。
+> 本页记录基础 PBR 参数和纹理绑定命令的合同及首批实施范围，基线为 `raytrace` / `5b6e4d21`。
 
 本提案落实[光追实施计划 RT5](../development/path-tracing-implementation-plan-2026-10-05.md#rt5-正式材质-作者命令与来源保真)
 的基础材质作者子阶段，遵守[输入、Command 与作品权威契约](editor-interaction-command-contract.md)。
-六个 PBR 基础参数和七个纹理用途使用统一 Project Command 入口。IOR/Specular 扩展先接作者格式，当前基础 Inspector 不编辑扩展数值。
+六个 PBR 基础参数和七个纹理用途使用统一 Project Command 入口。完整材质 Inspector 也支持光学扩展，其分组和输入范围见[材质定义 Inspector](../../frontend/asset_preview/docs/material-definition-inspector.md)。
 RenderRecipe 项目资源、HDR 像素格式及高级 BSDF 按[升级设计](path-tracing-upgrade-design.md)的独立边界实施；
 本提案提供其可复用的作者合同，不将这些能力并入首批完成标准。
 
@@ -18,13 +17,13 @@ RenderRecipe 项目资源、HDR 像素格式及高级 BSDF 按[升级设计](pat
 | `cell_semantics` | [SemanticActionRequest / SemanticDiff](../../semantics/src/action.rs)、[SemanticRef](../../semantics/src/identity.rs)、[diff_complete_snapshots](../../semantics/src/diff.rs) | 复用现有协议与完整快照比较，不新增材质私有历史协议 |
 | `cell_project` | [ProjectCommand::ApplySemanticAction / CommitWorkingCopy](../../project/src/command.rs)、[validate_domain_request](../../project/src/domain_query.rs)、[ProjectDomainAdapter](../../project/src/domain.rs) | 会话授权、来源读取、并发校验、Transaction、作者版本、dirty、Undo/Redo、保存和恢复 |
 | `asset_preview` | [MaterialDocument](../../frontend/asset_preview/src/material_document.rs)、[MATERIAL registration](../../frontend/asset_preview/src/registration.rs)、[PreviewProjectPort](../../frontend/asset_preview/src/project_port.rs) | 材质 Inspector 的展示、完整身份租约与临时 Draft；保留现有预览，作者提交交给 Host |
-| `editor_ui_shared` | [KeyedFieldRows / FieldRowKey](../../frontend/shared/src/field_rows.rs)、[color_editor](../../frontend/shared/src/color_editor.rs) | 保留字段 Widget 身份与输入缓冲；复用适用控件，补明确颜色域的展示适配 |
+| `editor_ui_shared` / `eui_components` | [InspectorController / RowKey](../../frontend/shared/src/inspector.rs)、[InspectorPanel](../../eui_components/src/inspector.rs) | 按可见依赖比较展示值，保留同键字段控件。颜色空间和 HDR 范围由材质前端转换。 |
 | `cell_editor` | [ProjectController](../../app/cell_editor/src/project_controller.rs)、[material_previews](../../app/cell_editor/src/project_controller/material_previews.rs) | 使用已有唯一 ProjectSession；读取授权作者正文、提交与消费回执、供应依赖选项和 GPU 派生预览 |
 
 `ThreeDResourceAdapter::operation_schema` 与 `apply_action` 已提供 `material.pbr_parameters_set`；
 [material_actions](../../editor/scene/src/material_actions.rs) 提供完整 Material 语义投影、正反 Diff 和共享准备入口。
-纹理新增／替换／删除操作已接入同一 Adapter。Material Inspector 与 App 会话桥已接线，最新 Native 重验仍在进行；
-现有 `PreviewProjectPort` 负责只读预览，不能从预览缓存直接构造作品工作副本。
+纹理新增、替换和删除使用同一 Adapter。Material Inspector 向工作台提交完整定义，
+`PreviewProjectPort` 提供只读预览。
 
 [SceneEditRequest::SetMaterialBinding](../../editor/scene/src/editing.rs)及
 [SceneMaterialTarget / SceneMaterialValue](../../editor/scene/src/material_editing.rs)已编辑 Scene 的槽引用。

@@ -1,4 +1,4 @@
 <InspectorRow>
-  <Label id="ma-row-label" class="ma-row-label"/>
-  <Select id="ma-row-editor" class="ma-row-select" width="180" height="26"/>
+  <Label id="ma-row-label" class="inspector-label"/>
+  <Select id="ma-row-editor" class="inspector-choice"/>
 </InspectorRow>

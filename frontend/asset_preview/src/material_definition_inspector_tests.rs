@@ -1,7 +1,42 @@
 use super::*;
+use crate::material_inspector::INSPECTOR_STYLES;
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
+use cell_project::{ProjectAuthorDocument, ProjectRevision};
+use cell_semantics::SemanticValue;
 use editor_ui_shared::color_editor::srgb_to_linear;
+use std::collections::BTreeMap;
 type Decision = MaterialDefinitionInspectorDecision;
+
+#[test]
+fn material_group_headers_use_the_shared_size_and_theme_colors() {
+    let fixture = Fixture::new_collapsed();
+    let palette = fixture.ui.theme().palette;
+    for (group, height, hover) in [
+        ("base", 30., palette.elevated),
+        ("texture-base_color", 28., palette.surface),
+    ] {
+        let id = fixture
+            .view
+            .control_id(&format!("ma-group-{group}-toggle"))
+            .unwrap();
+        fixture
+            .ui
+            .runtime()
+            .scene()
+            .with_widget(id, |widget| {
+                let group = widget.as_any().downcast_ref::<eui::Collapse>().unwrap();
+                // small 会在样式高度上再乘 0.8，导致同样的标题在材质页更矮。
+                assert_eq!(group.size(), eui::widgets::CollapseSize::Medium);
+                let style = group.style();
+                assert!(!group.ghost());
+                assert_eq!(style.header_height, height);
+                assert_eq!(style.header_background, palette.field);
+                assert_eq!(style.header_hover_background, hover);
+                assert_eq!(style.body_background, math::Color32::transparent());
+            })
+            .unwrap();
+    }
+}
 
 #[test]
 fn base_pbr_spin_buttons_have_distinct_names_in_the_real_semantics_tree() {

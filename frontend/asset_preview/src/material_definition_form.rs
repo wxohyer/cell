@@ -604,6 +604,8 @@ pub(super) fn edit(
 #[cfg(test)]
 mod clearcoat_form_tests {
     use super::*;
+    use crate::material_inspector::INSPECTOR_STYLES;
+    use std::collections::BTreeMap;
     fn accepted() -> MaterialDefinitionEdit {
         MaterialDefinitionEdit {
             base: cell_3d::asset::PbrBaseParameters {

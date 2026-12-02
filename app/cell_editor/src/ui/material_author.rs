@@ -1,5 +1,4 @@
-//! Material Inspector input adaptation. Scalar Drafts belong to the frontend;
-//! author reads and confirmed writes share the existing ProjectController session.
+//! 材质属性页的宿主接入。前端保管完整定义草稿，授权读取与确认提交共用当前项目会话。
 use super::*;
 use asset_preview::material_data::MaterialPreviewSource;
 use asset_preview::material_inspector::{
@@ -11,7 +10,7 @@ impl CellEditor {
         {
             self.inspector_host.material.complete(&baseline, result);
         }
-        // Legacy commands still consume their definite Core result in the Host.
+        // 基础 PBR 命令仍有独立调用方，其回执不属于完整定义表单。
         let _ = self.project_controller.take_material_author_receipt();
         let lease = self.bind_material_preview_lease();
         self.project_controller

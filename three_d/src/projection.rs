@@ -186,6 +186,28 @@ pub struct ProjectedGaussian {
     pub source: ResourceVersion,
     pub world: Affine3d,
 }
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectedUiSurface {
+    pub component: ProjectedComponentId,
+    pub entity: ProjectedEntityId,
+    pub world: Affine3d,
+    pub section_plane: Option<ProjectedSectionPlane>,
+    pub surface: crate::ui_surface::UiSurface,
+}
+impl ProjectedUiSurface {
+    pub fn hit(
+        &self,
+        geometry: &crate::ui_surface::UiSurfaceGeometry,
+        ray: crate::picking::PickRay,
+    ) -> Option<crate::ui_surface::UiSurfaceHit> {
+        geometry.hit_where(self.world, ray, |[x, y, z]| {
+            self.section_plane.is_none_or(|section| {
+                let [a, b, c, d] = section.plane;
+                a * x + b * y + c * z + d >= 0.
+            })
+        })
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MaterialBindingSource {
     Model,
@@ -254,6 +276,7 @@ pub struct SceneProjection {
     pub lines: Vec<ProjectedLine>,
     pub generated: BTreeMap<GeneratedGeometryKey, Arc<crate::parametric::GeneratedCurve>>,
     pub gaussians: Vec<ProjectedGaussian>,
+    pub ui_surfaces: Vec<ProjectedUiSurface>,
     pub bounds: Option<WorldBounds>,
     pub unique_primitives: usize,
     pub model_nodes: usize,
@@ -1155,6 +1178,21 @@ fn project_static_scene_internal(
                 })
                 .unwrap_or(ProjectedComponentId::Author(component.id));
             match &component.kind {
+                SceneComponentKind::UiSurface(surface) if active => {
+                    if output.ui_surfaces.len() >= crate::ui_surface::MAX_UI_SURFACES {
+                        return Err(ProjectionError::Budget("scene UI surfaces"));
+                    }
+                    if surface.source.is_some() {
+                        extend_world_bounds(&mut output.bounds, surface.local_bounds(), world)?;
+                    }
+                    output.ui_surfaces.push(ProjectedUiSurface {
+                        component: component_key,
+                        entity: key,
+                        world,
+                        section_plane,
+                        surface: surface.clone(),
+                    });
+                }
                 SceneComponentKind::GaussianRenderer { source } if active => {
                     let version = resources
                         .gaussians

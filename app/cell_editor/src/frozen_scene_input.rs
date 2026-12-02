@@ -104,13 +104,25 @@ pub(crate) async fn prepare_scene_with_demand(
             .map_err(|e| e.to_string())?;
         }
     }
-    let source = Arc::new(plan.into_complete_snapshot().map_err(|e| e.to_string())?);
+    let mut source = plan.into_complete_snapshot().map_err(|e| e.to_string())?;
     if source.provenance.is_none() {
         return Err("运行场景缺少冻结来源证明".into());
     }
+    // UI payloads are prepared in the Player's UI directory, not by the mesh
+    // loader. Preserve their exact frozen floating selection on the Scene too.
+    for (version, key) in &reader.versions {
+        if input.floating.get(&key.asset) == Some(key)
+            && input
+                .assets
+                .get(key)
+                .is_some_and(|asset| asset.kind == cell_3d::ui_surface::ui_asset_kind())
+        {
+            source.current_versions.insert(version.asset, *version);
+        }
+    }
     Ok(PreparedSceneRuntimeInput {
         key,
-        source,
+        source: Arc::new(source),
         versions: reader.versions,
     })
 }

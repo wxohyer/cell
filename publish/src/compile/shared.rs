@@ -18,7 +18,7 @@ pub struct EndpointDefinition {
     /// Only a concrete attachment has a binding site; library code has no Slot.
     pub binding_owner: Option<BindingOwner>,
 }
-fn asset_for_reference(
+pub(super) fn asset_for_reference(
     input: &FrozenRunInput,
     reference: FrozenResourceRef,
 ) -> Result<&FrozenRunAsset, String> {

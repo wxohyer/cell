@@ -110,6 +110,22 @@ impl SceneUi {
     pub fn set_audio_options(&mut self, options: Vec<crate::inspector_audio::AudioClipOption>) {
         self.components.set_audio_options(options);
     }
+    pub fn set_surface_sources(
+        &mut self,
+        sources: Vec<crate::inspector_ui_surface::SurfaceSourceOption>,
+    ) {
+        self.components.set_surface_sources(sources);
+    }
+    pub fn ui_surface_action(
+        &self,
+        ui: &mut DeclarativeUi,
+        action: &UiAction,
+    ) -> Option<(
+        crate::inspector_components::ParameterAction,
+        Result<Option<cell_3d::ui_surface::UiSurface>, String>,
+    )> {
+        self.components.ui_surface_action(ui, action)
+    }
 
     pub fn inspector_outputs_mut(&mut self) -> Vec<&mut BuildOutput> {
         let mut outputs = self.components.outputs_mut();

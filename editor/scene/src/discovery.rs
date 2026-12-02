@@ -542,6 +542,7 @@ pub(crate) fn schema() -> ProjectDomainSchema {
         .operations
         .extend(blueprint_editor::behavior::behavior_operation_schema().operations);
     crate::camera_controller_editing::register(&mut schema);
+    crate::ui_surface_editing::register(&mut schema);
     crate::audio_editing::register(&mut schema);
     schema
 }

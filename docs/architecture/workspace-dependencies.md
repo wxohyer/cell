@@ -164,6 +164,7 @@ flowchart LR
     p12 -->|"normal"| p7
     p12 -->|"normal"| p28
     p12 -->|"dev"| p28
+    p12 -->|"normal"| p39
     p12 -->|"normal"| p42
     p12 -->|"normal"| p55
     p13 -->|"normal"| p12
@@ -484,6 +485,7 @@ flowchart LR
 - `blueprint_editor -> cell_storage`: Shared sealed-import orchestration carries only OperationContext cancellation/budget values through ProjectSessionPort and does not use a Storage implementation.
 - `blueprint_program_codec -> blueprint`: Stable release DTO codec reconstructs the single VM program through validated public constructors; the VM never depends on its serialization adapter.
 - `blueprint_program_codec -> cell_blueprint_function`: Release decoding reuses canonical exact library contract validation without placing SDK or serialization dependencies in the VM kernel.
+- `cell_3d -> cell_ui`: A Scene UI surface refers to the canonical stable UI node identity, which is device-independent and shared by author copies and publication.
 - `cell_blueprint_function_wasm -> blueprint_definition`: Static module sections and package manifests consume the single pure LibrarySpec and exact callable identity DTOs; platform execution does not define another function signature schema.
 - `cell_blueprint_function_wasm -> cell_blueprint_function`: WASM hosts reuse the strict scalar wire and validated SDK invocation contract; the adapter owns profile/package validation and bounded platform execution, without Project or Editor dependencies.
 - `cell_editor -> cell_audio`: Application composition binds authorized frozen audio bytes to device output, audition and runtime Owner lifecycle; author and project crates do not own devices.

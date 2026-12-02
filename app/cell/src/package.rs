@@ -505,6 +505,44 @@ impl<S: RangeSource> LoadedPackage<S> {
                 })
                 .map_err(|e| format!("{}: {}", e.field, e.reason))?;
             }
+            let spatial = match &resource.domain {
+                LoadedDomain::Scene(scene) => Some(scene),
+                LoadedDomain::Prefab(prefab) => Some(&prefab.scene),
+                _ => None,
+            };
+            if let Some(scene) = spatial {
+                let current = scene.current_version_map().map_err(|e| e.to_string())?;
+                for component in &scene.components {
+                    let cell_3d::document::SceneComponentKind::UiSurface(surface) = &component.kind
+                    else {
+                        continue;
+                    };
+                    let Some(source) = surface.source else {
+                        continue;
+                    };
+                    let revision = source
+                        .revision
+                        .or_else(|| current.get(&source.asset).map(|version| version.revision))
+                        .ok_or("UI 表面缺少确切版本")?;
+                    let key = ResourceKey {
+                        source_project: resource.record.key.source_project,
+                        asset: source.asset,
+                        revision,
+                    };
+                    if !resource.record.dependencies.contains(&key) {
+                        return Err("UI 表面来源缺少显式发行依赖".into());
+                    }
+                    let Some(LoadedDomain::Ui(ui)) = self.resources.get(&key).map(|r| &r.domain)
+                    else {
+                        return Err("UI 表面来源缺失或类型不符".into());
+                    };
+                    if let Some(node) = surface.node
+                        && !ui.nodes.contains_key(&node)
+                    {
+                        return Err(format!("UI 表面引用的节点 {node} 不在确切发行 UI 中"));
+                    }
+                }
+            }
             if let Some(behavior) = &resource.behavior {
                 self.require_definition_source(behavior.plan.definition_source)?;
                 let code = source_key(behavior.plan.definition_source.resource)?;

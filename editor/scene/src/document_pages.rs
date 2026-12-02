@@ -39,6 +39,8 @@ const OPERATIONS: &[&str] = &[
     "scene.component_add",
     "scene.component_remove",
     "scene.component_property_set",
+    "scene.ui_surface_add",
+    "scene.ui_surface_set",
     "scene.parametric_mesh_create",
     "scene.parametric_mesh_set",
     "scene.light_create",
@@ -307,10 +309,12 @@ pub(crate) fn prepare(
     let references = crate::discovery::referenced_assets(&scene);
     // Placement only adds typed asset references. ProjectSession checks each target
     // against the selected directory and binds its view permission to the transaction.
-    if request.operation.as_str() != "scene.prefab_instantiate"
-        && references
-            .iter()
-            .any(|reference| !root.references.contains(reference))
+    if !matches!(
+        request.operation.as_str(),
+        "scene.prefab_instantiate" | "scene.ui_surface_add" | "scene.ui_surface_set"
+    ) && references
+        .iter()
+        .any(|reference| !root.references.contains(reference))
     {
         return Err(unsupported(
             "adding Scene resource references requires authorized source descriptors",

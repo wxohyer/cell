@@ -279,6 +279,9 @@ impl SceneDocument {
         if let SceneComponentKind::AudioSource(source) = &kind {
             source.validate()?;
         }
+        if let SceneComponentKind::UiSurface(surface) = &kind {
+            surface.validate()?;
+        }
         let has_controller = existing.iter().any(|id| {
             crate::camera_controller::CameraControllerConfig::from_component(
                 &self.components[id].kind,
@@ -544,6 +547,7 @@ impl SceneDocument {
                 };
                 match &component.kind {
                     SceneComponentKind::AudioSource(source) => source.validate()?,
+                    SceneComponentKind::UiSurface(surface) => surface.validate()?,
                     SceneComponentKind::AudioListener(_) => audio_listeners += 1,
                     _ => {}
                 }
@@ -678,6 +682,7 @@ pub struct SceneComponent {
 #[serde(rename_all = "snake_case", tag = "component", deny_unknown_fields)]
 pub enum SceneComponentKind {
     Transform(SceneTransform),
+    UiSurface(crate::ui_surface::UiSurface),
     AudioSource(crate::audio::AudioSource),
     AudioListener(crate::audio::AudioListener),
     Effect(super::EffectComponent),
@@ -932,6 +937,8 @@ pub enum SceneDocumentError {
     InvalidCameraController(&'static str),
     #[error("invalid audio parameter: {0}")]
     InvalidAudio(&'static str),
+    #[error("invalid UI surface source, geometry or resolution")]
+    InvalidUiSurface,
     #[error("Scene entity has multiple AudioListener components: {0}")]
     DuplicateAudioListener(SceneEntityId),
     #[error("invalid main AudioListener reference")]

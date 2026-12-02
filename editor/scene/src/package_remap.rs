@@ -28,6 +28,16 @@ pub(crate) fn scene_exact_resources(
         })?;
         use cell_3d::document::SceneComponentKind as C;
         match &mut component.kind {
+            C::UiSurface(surface) => {
+                if let Some(mut source) = surface.source {
+                    let source_asset = source.asset;
+                    remap(&mut source)?;
+                    surface.source = Some(source);
+                    if source_asset != source.asset {
+                        surface.remap_copied_node(source.asset);
+                    }
+                }
+            }
             C::AudioSource(source) => {
                 if let Some(clip) = &mut source.clip {
                     remap(clip)?;

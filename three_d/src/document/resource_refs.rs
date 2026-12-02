@@ -35,6 +35,11 @@ pub fn scene_base_references(scene: &SceneDocument) -> Vec<SceneResourceReferenc
     }
     for component in scene.components.values() {
         match &component.kind {
+            C::UiSurface(surface) => {
+                if let Some(value) = surface.source {
+                    refs.push(reference(value, Some(crate::ui_surface::ui_asset_kind())));
+                }
+            }
             C::MeshRenderer { model, .. } | C::SkinnedMeshRenderer { model, .. } => {
                 refs.push(current(*model, AssetKind::Model))
             }

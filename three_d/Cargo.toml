@@ -8,6 +8,7 @@ readme = "README.md"
 [dependencies]
 blueprint_definition = { workspace = true }
 cell_id = { workspace = true }
+cell_ui = { workspace = true }
 db = { path = "../db" }
 image = { workspace = true, features = ["png", "jpeg"] }
 math = { path = "../math" }

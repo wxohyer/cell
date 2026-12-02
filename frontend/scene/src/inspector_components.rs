@@ -3,6 +3,7 @@ use crate::inspector_camera_controller::ControllerControls;
 use crate::inspector_material::*;
 use crate::inspector_parameters::{ParameterControls, ParameterIntent};
 use crate::inspector_parametric::ParametricControls;
+use crate::inspector_ui_surface::{SurfaceControls, SurfaceSourceOption};
 use cell_3d::document::{SceneComponentId, SceneComponentKind, SceneEntityId};
 use db::{AssetId, ProjectId};
 use editor_ui_shared::{ParsedTemplate, TemplateInstance, inspector::RowKey};
@@ -31,6 +32,7 @@ struct ComponentView {
     remove: WidgetId,
     controller: ControllerControls,
     audio: crate::inspector_audio::AudioControls,
+    ui_surface: SurfaceControls,
     can_remove: bool,
     frame_can_remove: bool,
     summary: WidgetId,
@@ -94,6 +96,8 @@ pub struct ComponentInspectors {
     audio_options: Vec<crate::inspector_audio::AudioClipOption>,
     audio_options_generation: u64,
     management_actions: BTreeMap<String, ParameterAction>,
+    surface_sources: Vec<SurfaceSourceOption>,
+    surface_sources_generation: u64,
     management_frame: BTreeMap<String, ParameterAction>,
     management_signature: Option<(
         ProjectId,
@@ -124,6 +128,8 @@ impl ComponentInspectors {
             capabilities: None,
             audio_options: Vec::new(),
             audio_options_generation: 0,
+            surface_sources: Vec::new(),
+            surface_sources_generation: 0,
             management_actions: BTreeMap::new(),
             management_frame: BTreeMap::new(),
             management_signature: None,
@@ -134,6 +140,12 @@ impl ComponentInspectors {
         if self.audio_options != options {
             self.audio_options = options;
             self.audio_options_generation = self.audio_options_generation.wrapping_add(1);
+        }
+    }
+    pub fn set_surface_sources(&mut self, sources: Vec<SurfaceSourceOption>) {
+        if self.surface_sources != sources {
+            self.surface_sources = sources;
+            self.surface_sources_generation = self.surface_sources_generation.wrapping_add(1);
         }
     }
     fn sync_capabilities(&mut self, snapshot: Option<&SceneResourceSnapshot>) {
@@ -249,6 +261,15 @@ impl ComponentInspectors {
                     ParameterIntent::AddAudioSource,
                 ));
             }
+            if allows("scene.ui_surface_add") {
+                add_label = "添加组件";
+                choices.push((
+                    "ui-surface",
+                    "UI 表面",
+                    "cell/resources/ui-scene",
+                    ParameterIntent::AddUiSurface,
+                ));
+            }
             if allows("scene.audio_listener_add") {
                 add_label = "添加组件";
                 choices.push((
@@ -342,7 +363,8 @@ impl ComponentInspectors {
                 .control_id(name)
                 .or_else(|| view.parametric.control_id(name))
                 .or_else(|| view.controller.control_id(name))
-                .or_else(|| view.audio.control_id(name)),
+                .or_else(|| view.audio.control_id(name))
+                .or_else(|| view.ui_surface.control_id(name)),
         }
     }
     pub fn sync_parametric_preview(
@@ -500,6 +522,7 @@ impl ComponentInspectors {
                         remove: output.id("scene-component-remove").unwrap(),
                         controller: ControllerControls::new(output)?,
                         audio: crate::inspector_audio::AudioControls::new(output)?,
+                        ui_surface: SurfaceControls::new(output)?,
                         can_remove: false,
                         frame_can_remove: false,
                         summary: output.id("scene-component-summary").unwrap(),
@@ -628,7 +651,8 @@ impl ComponentInspectors {
                 || crate::inspector_parametric::is_parametric(&component.kind)
                 || matches!(
                     component.kind,
-                    SceneComponentKind::AudioSource(_)
+                    SceneComponentKind::UiSurface(_)
+                        | SceneComponentKind::AudioSource(_)
                         | SceneComponentKind::AudioListener(_)
                         | SceneComponentKind::PointLight(_)
                         | SceneComponentKind::DirectionalLight(_)
@@ -742,6 +766,17 @@ impl ComponentInspectors {
                 main_camera: snapshot.scene.main_camera == Some(component.id),
                 can_set_main_camera: root_allows("scene.camera_main_set"),
             };
+            view.ui_surface.sync(
+                ui,
+                match &component.kind {
+                    SceneComponentKind::UiSurface(surface) => Some(surface),
+                    _ => None,
+                },
+                (snapshot.project_revision, snapshot.author_revision),
+                &self.surface_sources,
+                self.surface_sources_generation,
+                writable && allows("scene.ui_surface_set"),
+            );
             let preserve_numbers = pointer_down || status.author_pending;
             let controls_changed = kind_changed
                 || view.controls != Some(controls)
@@ -915,6 +950,31 @@ impl ComponentInspectors {
             })
         })
     }
+    pub fn ui_surface_action(
+        &self,
+        ui: &mut DeclarativeUi,
+        action: &UiAction,
+    ) -> Option<(
+        ParameterAction,
+        Result<Option<cell_3d::ui_surface::UiSurface>, String>,
+    )> {
+        self.order.iter().find_map(|key| {
+            let view = self.views.get(key)?;
+            let (revision, author_revision, kind) = view.parameter_frame.as_ref()?;
+            let (project, asset, entity, component) = key.targets[0];
+            let result = view.ui_surface.action(ui, action)?;
+            Some((
+                ParameterAction {
+                    version: (project, asset, *revision, *author_revision),
+                    entity,
+                    component,
+                    kind: kind.clone(),
+                    intent: ParameterIntent::BeginEdit,
+                },
+                result,
+            ))
+        })
+    }
     pub fn begin_frame(
         &mut self,
         previously_down: bool,
@@ -928,6 +988,7 @@ impl ComponentInspectors {
             view.frame_can_remove = view.can_remove;
             view.parametric.begin_frame();
             view.audio.begin_frame();
+            view.ui_surface.begin_frame();
             view.parameter_frame = view
                 .parameter_version
                 .map(|(revision, author)| (revision, author, view.parameter_kind.clone()));
@@ -947,6 +1008,7 @@ impl ComponentInspectors {
     }
     pub fn cancel_parameter_edits(&mut self, ui: &mut DeclarativeUi) {
         for view in self.views.values_mut() {
+            view.ui_surface.cancel(ui);
             view.parameters.cancel_author_drafts(ui);
             view.controller.cancel_author_drafts(ui);
             view.audio.cancel_author_drafts(ui);
@@ -959,6 +1021,7 @@ impl ComponentInspectors {
             view.parameters.has_unconfirmed_author_draft(scene)
                 || view.controller.has_unconfirmed_author_draft(scene)
                 || view.audio.has_unconfirmed_author_draft(scene)
+                || view.ui_surface.has_unconfirmed_author_draft(scene)
                 || view.parametric.has_unconfirmed_author_draft(scene)
         })
     }

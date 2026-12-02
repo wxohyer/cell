@@ -255,6 +255,7 @@ fn prepare_run_internal(
     let frozen_types = shared::frozen_types(&input)?;
     validate_public_interface_budget(&input, &library_catalog)?;
     let mut compiled_budget = CompiledClosureBudget::default();
+    let mut surface_targets = BTreeMap::<FrozenAssetKey, std::collections::BTreeSet<_>>::new();
     for (key, asset) in &input.assets {
         let trial_entry = trial
             .filter(|_| *key == input.root)
@@ -360,6 +361,23 @@ fn prepare_run_internal(
                         .decode(&asset.bytes)
                         .map_err(|e| e.to_string())?
                 };
+                for component in scene.components.values() {
+                    let cell_3d::document::SceneComponentKind::UiSurface(surface) = &component.kind
+                    else {
+                        continue;
+                    };
+                    let Some(source) = surface.source else {
+                        continue;
+                    };
+                    let reference = frozen_reference(&input, source.asset, source.revision)?;
+                    if reference.kind != ResourceKind::Ui {
+                        return Err(format!("UI 表面 {} 的资源不是 UI", component.id));
+                    }
+                    let asset = shared::asset_for_reference(&input, reference)?;
+                    if let Some(node) = surface.node {
+                        surface_targets.entry(asset.key).or_default().insert(node);
+                    }
+                }
                 if let Some(attachment) = &scene.attachment {
                     let prefab = asset.kind == AssetKind::Prefab;
                     let (program, plan) = shared::compile_attachment(
@@ -432,6 +450,15 @@ fn prepare_run_internal(
             }
             programs.insert(*key, program);
         }
+    }
+    for (key, targets) in surface_targets {
+        let adapter = ui_editor::UiProjectAdapter::new();
+        let document = adapter
+            .decode_layout(&input.assets[&key].bytes)
+            .map_err(|e| e.to_string())?;
+        adapter
+            .validate_surface_targets(&document, targets)
+            .map_err(|e| e.to_string())?;
     }
     let resources = input
         .assets

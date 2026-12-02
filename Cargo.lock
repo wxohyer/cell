@@ -704,6 +704,7 @@ version = "0.1.0"
 dependencies = [
  "blueprint_definition",
  "cell_id",
+ "cell_ui",
  "db",
  "image",
  "math",

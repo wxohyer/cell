@@ -45,6 +45,8 @@ impl SceneUi {
     ) {
         self.presentation
             .set_audio_options(controller.scene_audio_options().unwrap_or_default());
+        self.presentation
+            .set_surface_sources(controller.scene_surface_sources().unwrap_or_default());
         self.presentation.sync(
             ui,
             SceneUiFrame {

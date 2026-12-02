@@ -254,6 +254,7 @@
     "cell_3d": [
       "blueprint_definition",
       "cell_id",
+      "cell_ui",
       "db",
       "math"
     ],
@@ -488,6 +489,7 @@
     }
   ],
   "edge_reasons": {
+    "cell_3d -> cell_ui": "A Scene UI surface refers to the canonical stable UI node identity, which is device-independent and shared by author copies and publication.",
     "cell_editor -> cell_audio": "Application composition binds authorized frozen audio bytes to device output, audition and runtime Owner lifecycle; author and project crates do not own devices.",
     "scene_editor_frontend -> cell_semantics": "Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.",
     "asset_preview -> cell_semantics": "Material Inspector emits typed semantic requests with complete frozen author identity; ProjectSession remains the only writer.",

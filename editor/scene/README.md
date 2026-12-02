@@ -12,6 +12,11 @@
 投影、空间索引、选择、Gizmo 和 GPU Handle 都不进入持久文档或 Undo。
 所有作品修改经 ProjectSession 统一 Command；连续交互先建立临时 Draft，确认后提交一次完整候选。
 
+空间 UI 表面使用 `scene.ui_surface_add` 和 `scene.ui_surface_set`。参数
+`scene.ui_surface` 是完整配置 JSON。Scene Inspector 的「应用」一次提交整个草稿，
+「取消修改」恢复最后接受的参数。ProjectSession 校验资源身份、类型和读取权限，发行编译
+按冻结版本验证可选稳定容器。配置和运行几何见[空间 UI 表面](../../three_d/docs/ui-surfaces.md)。
+
 ## 默认项目的空白创建与基础编辑
 
 Scene／Prefab 的正式创建现提供 canonical profile、64 KiB 初始正文上界及无附件的

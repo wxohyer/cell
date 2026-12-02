@@ -622,6 +622,7 @@ impl ProjectController {
                             .collect::<Vec<_>>()
                             .into(),
                         MaterialPreviewSource::Saved(_)
+                        | MaterialPreviewSource::ModelBinding { .. }
                         | MaterialPreviewSource::AuthorParameters(_)
                         | MaterialPreviewSource::Draft { .. } => {
                             self.author_material_previews.error =

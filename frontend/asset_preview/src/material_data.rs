@@ -18,6 +18,11 @@ pub struct MaterialPreviewData {
 #[derive(Clone, Debug)]
 pub enum MaterialPreviewSource {
     Saved(Arc<AssetResourceSnapshot>),
+    /// An exact material already authorized by the model's dependency snapshot.
+    ModelBinding {
+        snapshot: Arc<AssetResourceSnapshot>,
+        version: Option<ResourceVersion>,
+    },
     /// 已授权作者根，仅具备基础 PBR uniform 资格，
     /// 不授予项目纹理读取权或完整依赖闭包资格。
     AuthorParameters(Arc<AuthorMaterialAnchor>),
@@ -30,7 +35,7 @@ pub enum MaterialPreviewSource {
 impl MaterialPreviewSource {
     pub fn snapshot_resources(&self) -> Option<&Arc<AssetResourceSnapshot>> {
         match self {
-            Self::Saved(v) => Some(v),
+            Self::Saved(v) | Self::ModelBinding { snapshot: v, .. } => Some(v),
             Self::Author(v) => Some(v.resources()),
             Self::AuthorParameters(_) | Self::Draft { .. } => None,
         }
@@ -39,7 +44,7 @@ impl MaterialPreviewSource {
         match self {
             Self::Draft { anchor, .. } => anchor.key().project,
             Self::AuthorParameters(anchor) => anchor.key().project,
-            Self::Saved(v) => v.project,
+            Self::Saved(v) | Self::ModelBinding { snapshot: v, .. } => v.project,
             Self::Author(v) => v.key().project,
         }
     }
@@ -47,7 +52,7 @@ impl MaterialPreviewSource {
         match self {
             Self::Draft { anchor, .. } => anchor.key().project_revision,
             Self::AuthorParameters(anchor) => anchor.key().project_revision,
-            Self::Saved(v) => v.project_revision,
+            Self::Saved(v) | Self::ModelBinding { snapshot: v, .. } => v.project_revision,
             Self::Author(v) => v.key().project_revision,
         }
     }
@@ -56,6 +61,7 @@ impl MaterialPreviewSource {
             Self::Draft { anchor, .. } => anchor.key().asset,
             Self::AuthorParameters(anchor) => anchor.key().asset,
             Self::Saved(v) => v.root.asset,
+            Self::ModelBinding { snapshot, version } => version.unwrap_or(snapshot.root).asset,
             Self::Author(v) => v.key().asset,
         }
     }
@@ -68,6 +74,31 @@ impl MaterialPreviewSource {
                 .materials
                 .get(&v.root)
                 .ok_or_else(|| "材质来源缺少根描述".into()),
+            Self::ModelBinding {
+                snapshot,
+                version: Some(version),
+            } => snapshot
+                .materials
+                .get(version)
+                .ok_or_else(|| "模型快照缺少绑定的材质版本".into()),
+            Self::ModelBinding { version: None, .. } => {
+                Ok(DEFAULT_MODEL_MATERIAL.get_or_init(|| {
+                    Arc::new(MaterialAsset {
+                        model: MaterialModel::Pbr {
+                            base_color: [1.; 4],
+                            metallic: 1.,
+                            roughness: 1.,
+                            emissive: [0.; 3],
+                            normal_scale: 1.,
+                            occlusion_strength: 1.,
+                            extensions: PbrExtensions::NEUTRAL,
+                        },
+                        alpha: AlphaMode::Opaque,
+                        double_sided: false,
+                        textures: Vec::new(),
+                    })
+                }))
+            }
         }
     }
     pub fn validate(&self) -> Result<(), String> {
@@ -86,6 +117,14 @@ impl MaterialPreviewSource {
             } => dependencies
                 .validate_owner(anchor)
                 .map_err(|e| e.to_string()),
+            Self::ModelBinding { snapshot, .. } => {
+                if snapshot.kind != db::AssetKind::Model
+                    || !snapshot.models.contains_key(&snapshot.root)
+                {
+                    return Err("材质绑定缺少对应模型".into());
+                }
+                self.baseline_metadata().map(|_| ())
+            }
             _ => {
                 let snapshot = self.snapshot_resources().ok_or("缺少材质快照")?;
                 if snapshot.kind != db::AssetKind::Material {
@@ -97,7 +136,9 @@ impl MaterialPreviewSource {
     }
     pub(crate) fn texture_view(&self) -> MaterialTextureView {
         match self {
-            Self::Saved(v) => MaterialTextureView::Snapshot(v.clone()),
+            Self::Saved(v) | Self::ModelBinding { snapshot: v, .. } => {
+                MaterialTextureView::Snapshot(v.clone())
+            }
             Self::Author(v) => MaterialTextureView::Snapshot(v.resources().clone()),
             Self::AuthorParameters(_) => MaterialTextureView::None,
             Self::Draft { dependencies, .. } => MaterialTextureView::Draft(dependencies.clone()),
@@ -106,6 +147,16 @@ impl MaterialPreviewSource {
     pub(crate) fn same_owner(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Saved(a), Self::Saved(b)) => Arc::ptr_eq(a, b),
+            (
+                Self::ModelBinding {
+                    snapshot: a,
+                    version: x,
+                },
+                Self::ModelBinding {
+                    snapshot: b,
+                    version: y,
+                },
+            ) => x == y && Arc::ptr_eq(a, b),
             (Self::Author(a), Self::Author(b)) => Arc::ptr_eq(a, b),
             (Self::AuthorParameters(a), Self::AuthorParameters(b)) => Arc::ptr_eq(a, b),
             (
@@ -122,6 +173,7 @@ impl MaterialPreviewSource {
         }
     }
 }
+static DEFAULT_MODEL_MATERIAL: std::sync::OnceLock<Arc<MaterialAsset>> = std::sync::OnceLock::new();
 /// 可丢弃输入包装，不是作者状态。Host 仍可使用原 Saved DTO；
 /// Author 输入只能携带正式 sealed 结果。
 #[derive(Clone, Debug)]

@@ -153,6 +153,25 @@ impl MaterialPreview {
         }
         result
     }
+    pub(crate) fn encode_model_binding(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        image: ExternalImageId,
+        bounds: Rect,
+        snapshot: &Arc<AssetResourceSnapshot>,
+        version: Option<ResourceVersion>,
+    ) -> Result<(), String> {
+        let source = MaterialPreviewSource::ModelBinding {
+            snapshot: snapshot.clone(),
+            version,
+        };
+        let result = self.encode_inner(frame, image, bounds, None, None, Some((&source, None)));
+        if result.is_err() {
+            frame.images.unregister(image);
+            self.gpu = None;
+        }
+        result
+    }
     /// 显式来源与 Host 的当前视图租约。已启用合格作者 overlay 时，
     /// 作者私有视图不能通过 Saved 编码包装入口混入。
     pub fn encode_source(
@@ -173,7 +192,7 @@ impl MaterialPreview {
                 bounds,
                 input.source.snapshot_resources(),
                 input.model.as_ref(),
-                Some((&input.source, lease)),
+                Some((&input.source, Some(lease))),
             )
         });
         if result.is_err() {
@@ -209,7 +228,7 @@ impl MaterialPreview {
         bounds: Rect,
         material: Option<&Arc<AssetResourceSnapshot>>,
         model: Option<&Arc<AssetResourceSnapshot>>,
-        explicit_source: Option<(&MaterialPreviewSource, MaterialPreviewLease)>,
+        explicit_source: Option<(&MaterialPreviewSource, Option<MaterialPreviewLease>)>,
     ) -> Result<(), String> {
         self.deferred = false;
         if let Some(error) = &self.overlay_error {
@@ -231,7 +250,7 @@ impl MaterialPreview {
         };
         validate_render_sources(&source, model, self.shape)?;
         let source_lease = explicit_source
-            .map(|(_, lease)| lease)
+            .and_then(|(_, lease)| lease)
             .or(self.overlay_lease);
         if let Some(overlay) = &self.overlay {
             overlay.validate_render_source(&source, source_lease.ok_or("材质覆盖没有当前租约")?)?;

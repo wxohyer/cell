@@ -365,9 +365,16 @@ impl UiScene {
     }
 
     fn root_mut_for_input(&mut self) -> &mut dyn Widget {
+        self.notify_widget_state_change();
+        self.root.as_mut()
+    }
+
+    /// Observe state changed through a retained widget's shared projection.
+    /// The widget reports its own paint or layout invalidation and keeps its
+    /// identity and child structure. Refresh the routing index at the next update.
+    pub fn notify_widget_state_change(&mut self) {
         self.widget_index_dirty = true;
         self.dirty = true;
-        self.root.as_mut()
     }
 
     fn rebuild_widget_index(&mut self) {

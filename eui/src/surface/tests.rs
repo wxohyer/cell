@@ -452,7 +452,10 @@ fn clean_neighbor_skips_cpu_paint_during_changes_and_resize() {
         probe.color = Color32::from_rgb(36, 84, 194);
         probe.dirty = true;
     });
-    let repainted = scene.render(size);
+    // Runtime resource views wake the retained Scene after projections change.
+    // This notification preserves the clean neighbor's retained CPU paint.
+    scene.notify_widget_state_change();
+    let repainted = scene.update(size, UiInput::default()).mesh;
     let left_repainted = plan(&scene, left_box);
     assert_eq!(right_renders.get(), 1);
     assert_eq!(plan(&scene, right_id).generation, right.generation);

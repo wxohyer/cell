@@ -899,6 +899,7 @@ impl EuiApplication for PlayerShell {
         }
         self.advance(delta, true);
         let mut ui_frames = Vec::new();
+        let mut world_platform = None;
         let mut ui_error = None;
         let mut recover_input = false;
         if self.error.is_none() {
@@ -1032,6 +1033,16 @@ impl EuiApplication for PlayerShell {
                     match update {
                         Ok(results) => {
                             for (owner, mut result) in results {
+                                if host.world_ui_size(owner).is_some() {
+                                    if host.world_input().focused() == Some(owner) {
+                                        result.frame.ime_position = result
+                                            .frame
+                                            .ime_position
+                                            .and_then(|p| host.world_ui_caret(owner, p));
+                                        world_platform = Some(result.frame);
+                                    }
+                                    continue;
+                                }
                                 let Some((_, bounds, _)) = input_regions
                                     .iter()
                                     .find(|(candidate, _, _)| *candidate == owner)
@@ -1068,7 +1079,7 @@ impl EuiApplication for PlayerShell {
         if let Some(error) = ui_error {
             self.fail(error);
         }
-        let frame = if recover_input && self.last_ui_mesh.is_some() {
+        let mut frame = if recover_input && self.last_ui_mesh.is_some() {
             self.composition.clear_regions();
             let mut frame = UiFrame::default();
             frame.mesh = self.last_ui_mesh.as_ref().unwrap().clone();
@@ -1100,6 +1111,18 @@ impl EuiApplication for PlayerShell {
             self.last_ui_mesh = Some(combined.mesh.clone());
             combined
         };
+        if let Some(mut platform) = world_platform {
+            frame.ime_position = platform.ime_position;
+            frame.cursor_icon = platform.cursor_icon.or(frame.cursor_icon);
+            frame.clipboard_text = platform.clipboard_text.or(frame.clipboard_text);
+            frame
+                .clipboard_requests
+                .append(&mut platform.clipboard_requests);
+            frame
+                .clipboard_reports
+                .append(&mut platform.clipboard_reports);
+            frame.animations_active |= platform.animations_active;
+        }
         self.frame_driver.end_frame();
         let scene = if self.error.is_none() {
             self.host.as_ref().and_then(|host| {
@@ -1176,12 +1199,34 @@ impl EuiApplication for PlayerShell {
             drop(images.unregister(id));
         });
     }
-    fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+    fn gpu_ui_surface_plans(&self, plans: &mut Vec<eui::UiSurfacePlan>) {
+        if let Some(host) = &self.host {
+            host.export_gpu_plans(plans);
+        }
+    }
+    fn gpu_ui_surface_ready(
+        &mut self,
+        image: eui::ExternalImageId,
+        generation: u64,
+        ready: bool,
+    ) -> bool {
+        self.host
+            .as_mut()
+            .is_some_and(|host| host.accept_gpu_surface(image, generation, ready))
+    }
+    fn gpu_frame_presented(&mut self) {
+        if let Some(host) = &mut self.host {
+            host.world_input()
+                .publish(self.scene_view.world_view_presented());
+        }
+    }
+    fn encode_gpu_frame_after_ui_surfaces(&mut self, post: &mut eui_winit::UiSurfaceGpuFrame<'_>) {
         if self.error.is_some() {
             return;
         }
         let Some(host) = &self.host else { return };
         let Some(owner) = host.scene_host.active_scene() else {
+            let frame = &mut post.frame;
             self.scene_view.clear();
             drop(frame.images.unregister(self.image.id()));
             self.image.observe_registered(false);
@@ -1209,12 +1254,24 @@ impl EuiApplication for PlayerShell {
                 }
             }
         }
-        let result = self.scene_view.encode_source(
+        let textures = match cell_player::scene::execution_view::resolve_world_textures(
+            post,
+            host.world_ui_outputs(owner),
+        ) {
+            Ok(t) => t,
+            Err(e) => {
+                self.fail(e);
+                return;
+            }
+        };
+        let frame = &mut post.frame;
+        let result = self.scene_view.encode_with_world_ui(
             frame,
             self.image.id(),
             Rect::from_min_max(Vec2::ZERO, self.size),
             &source,
             render::three_d::OrbitCamera::default(),
+            &textures,
         );
         // A target may have been registered before a later encoder step failed.
         // Record that fact before fail->stop, including a deferred/failed frame.

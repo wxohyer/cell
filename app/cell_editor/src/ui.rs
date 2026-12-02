@@ -5690,6 +5690,34 @@ impl EuiApplication for CellEditor {
         self.editor_documents.withdraw_recipe_trace_surface_work();
     }
 
+    fn gpu_ui_surface_plans(&self, plans: &mut Vec<eui::UiSurfacePlan>) {
+        if let Some(live) = self.application_run_ui.shared.borrow().as_ref() {
+            if live.authorized && live.surface_visible {
+                live.host.export_gpu_plans(plans);
+            }
+        }
+    }
+    fn gpu_ui_surface_ready(
+        &mut self,
+        image: eui::ExternalImageId,
+        generation: u64,
+        ready: bool,
+    ) -> bool {
+        self.application_run_ui
+            .shared
+            .borrow_mut()
+            .as_mut()
+            .is_some_and(|live| live.host.accept_gpu_surface(image, generation, ready))
+    }
+    fn gpu_frame_presented(&mut self) {
+        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+            let current = live.scene_presentation.world_ui_presentation();
+            live.host.world_input().publish(current);
+        }
+    }
+    fn encode_gpu_frame_after_ui_surfaces(&mut self, post: &mut eui_winit::UiSurfaceGpuFrame<'_>) {
+        self.encode_application_scene(post);
+    }
     fn encode_gpu_frame(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
         #[cfg(not(target_arch = "wasm32"))]
         self.saved_scene_gpu.encode(
@@ -5704,7 +5732,7 @@ impl EuiApplication for CellEditor {
         if let Some(views) = &self.shared_event_navigation.views {
             let _ = views.encode_grid(self.declarative.runtime().scene(), frame);
         }
-        self.encode_application_scene(frame);
+
         self.asset_thumbnail_host
             .set_device_resources(frame.context.device_resources().clone());
 

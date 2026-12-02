@@ -301,6 +301,11 @@ impl RuntimeScenePresentation {
         self.dirty |= changed;
         Ok(changed)
     }
+    pub fn world_ui_presentation(
+        &mut self,
+    ) -> Option<std::sync::Arc<cell_player::scene::world_ui::WorldUiPresentation>> {
+        self.view.world_view_presented()
+    }
     pub fn needs_frame(&self) -> bool {
         !self.render_failed && (self.dirty || self.view.cpu_preparation_pending())
     }
@@ -313,15 +318,20 @@ impl RuntimeScenePresentation {
         frame: &mut UiGpuFrame<'_>,
         bounds: Rect,
         source: &dyn SceneRenderSource,
+        textures: &cell_player::scene::execution_view::WorldTextures,
     ) -> Result<bool, String> {
         if self.render_failed {
             return Ok(false);
         }
         self.arrange(bounds)?;
-        if let Err(error) =
-            self.view
-                .encode_source(frame, self.image, bounds, source, self.observer)
-        {
+        if let Err(error) = self.view.encode_with_world_ui(
+            frame,
+            self.image,
+            bounds,
+            source,
+            self.observer,
+            textures,
+        ) {
             self.suspend_render();
             return Err(error);
         }

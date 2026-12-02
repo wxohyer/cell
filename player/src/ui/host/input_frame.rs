@@ -28,6 +28,7 @@ struct FrameRegion {
     bounds: math::Rect,
     focused: bool,
     spatial: bool,
+    world: bool,
 }
 
 impl RuntimeUiHost {
@@ -49,8 +50,10 @@ impl RuntimeUiHost {
                 bounds: math::Rect::from_min_max(Vec2::ZERO, size),
                 focused: true,
                 spatial: false,
+                world: false,
             }],
             input,
+            None,
             |_| RuntimeUiInputDisposition::default(),
         )?;
         Ok(batch.frames.remove(0).1)
@@ -115,9 +118,29 @@ impl RuntimeUiHost {
                 bounds,
                 focused,
                 spatial: true,
+                world: false,
             });
         }
-        self.update_canonical_regions(session, normalized, input, observer)
+        self.append_world_regions(&mut normalized);
+        self.update_canonical_regions(session, normalized, input, None, observer)
+    }
+
+    fn append_world_regions(&self, regions: &mut Vec<FrameRegion>) {
+        for (&root, name) in &self.world_regions {
+            let Some(region) = self.regions.get(name) else {
+                continue;
+            };
+            if region.occupant != Some(root) {
+                continue;
+            }
+            regions.push(FrameRegion {
+                root,
+                bounds: math::Rect::from_min_max(Vec2::ZERO, region.size),
+                focused: self.world_input.focused() == Some(root),
+                spatial: true,
+                world: true,
+            });
+        }
     }
     /// Observe OS activation while the Run is gated, without delivering any
     /// application input, AX, clipboard operation, or simulation delta. Running
@@ -246,6 +269,10 @@ impl RuntimeUiHost {
         session: &mut RunSession,
         regions: Vec<FrameRegion>,
         input: &input::UiInputFrame,
+        spatial_rays: Option<(
+            &[Option<cell_3d::picking::PickRay>],
+            Option<cell_3d::picking::PickRay>,
+        )>,
         mut observer: impl FnMut(RuntimeUiInputStep<'_>) -> RuntimeUiInputDisposition,
     ) -> Result<RuntimeUiInputBatch> {
         if input.events().len() > 4096 {
@@ -298,6 +325,7 @@ impl RuntimeUiHost {
                         .size();
                     match self.apply_accessibility_action(session, action, size) {
                         Ok(Some(frame)) => {
+                            self.world_input.focus_owner(root);
                             selected = Some(root);
                             for other in &roots {
                                 if *other != root {
@@ -318,6 +346,7 @@ impl RuntimeUiHost {
                 {
                     self.canonical_window_focused = *focused;
                     if !focused {
+                        self.world_input.reset();
                         for root in &roots {
                             self.blur_owner(*root)?;
                             self.canonical_region_capture.remove(root);
@@ -332,7 +361,8 @@ impl RuntimeUiHost {
                 let mut wheel_blocked = false;
                 let mut keyboard_blocked = false;
                 for r in &regions {
-                    if let Some(point) = point.filter(|p| !r.spatial || inside_region(r.bounds, *p))
+                    if let Some(point) =
+                        point.filter(|p| !r.world && (!r.spatial || inside_region(r.bounds, *p)))
                     {
                         let scene = self.record(r.root)?.driver.main_scene();
                         let local = if r.spatial {
@@ -355,6 +385,18 @@ impl RuntimeUiHost {
                                 && scene.is_window_focused()
                                 && scene.focused_widget().is_some());
                     }
+                }
+                let world_hit = if let Some((rays, idle)) = spatial_rays {
+                    let ray = rays.get(index).copied().unwrap_or(idle);
+                    self.world_ray_at(ray)
+                } else if self.world_input.is_captured() || !pointer_blocked && !wheel_blocked {
+                    point.and_then(|p| self.world_pointer_at(p))
+                } else {
+                    None
+                };
+                if world_hit.is_some() {
+                    pointer_blocked = true;
+                    wheel_blocked = true;
                 }
                 let captured = roots.iter().any(|r| {
                     self.internal_capture.contains_key(r)
@@ -426,6 +468,7 @@ impl RuntimeUiHost {
                         self.canonical_region_capture.remove(root);
                     }
                     selected = None;
+                    self.world_input.reset();
                 }
                 self.canonical_focused_region = selected.filter(|_| self.canonical_window_focused);
                 let Some(raw) = raw else {
@@ -438,16 +481,20 @@ impl RuntimeUiHost {
                     raw.kind,
                     input::UiInputEventKind::PointerButton { pressed: true, .. }
                 ) {
-                    let next = regions
-                        .iter()
-                        .rev()
-                        .find(|r| {
-                            !r.spatial
-                                || raw
-                                    .pointer_position
-                                    .is_some_and(|p| inside_region(r.bounds, p))
-                        })
-                        .map(|r| r.root);
+                    self.world_input.press(world_hit);
+                    let next = world_hit.map(|h| h.owner).or_else(|| {
+                        regions
+                            .iter()
+                            .rev()
+                            .find(|r| {
+                                !r.world
+                                    && (!r.spatial
+                                        || raw
+                                            .pointer_position
+                                            .is_some_and(|p| inside_region(r.bounds, p)))
+                            })
+                            .map(|r| r.root)
+                    });
                     if selected != next {
                         for root in &roots {
                             if Some(*root) != next {
@@ -464,6 +511,16 @@ impl RuntimeUiHost {
                     let focused = (selected == Some(r.root)
                         || (selected.is_none() && focus_navigation))
                         && self.canonical_window_focused;
+                    let mut routed;
+                    let raw = if r.world || world_hit.is_some() {
+                        routed = raw.clone();
+                        routed.pointer_position = world_hit
+                            .filter(|h| r.world && h.owner == r.root)
+                            .map(|h| h.point);
+                        &routed
+                    } else {
+                        raw
+                    };
                     let event = if r.spatial {
                         let Some(event) = self.region_event(r.root, r.bounds, focused, raw) else {
                             continue;
@@ -484,9 +541,21 @@ impl RuntimeUiHost {
                         semantics,
                     )?;
                     if frame.navigation_consumed {
+                        self.world_input.focus_owner(r.root);
                         selected = Some(r.root);
                     }
                     merge(frames.get_mut(&r.root).unwrap(), frame);
+                }
+                if matches!(
+                    raw.kind,
+                    input::UiInputEventKind::PointerButton { pressed: false, .. }
+                        | input::UiInputEventKind::PointerLeave
+                ) && !self
+                    .canonical_region_capture
+                    .values()
+                    .any(|(a, b)| *a || *b)
+                {
+                    self.world_input.release();
                 }
             }
             self.canonical_focused_region = selected.filter(|_| self.canonical_window_focused);
@@ -496,7 +565,19 @@ impl RuntimeUiHost {
                 let pointer = if suppress_pointer {
                     None
                 } else {
-                    input.pointer_position().and_then(|position| {
+                    (if r.world {
+                        let hit = if let Some((_, ray)) = spatial_rays {
+                            self.world_ray_at(ray)
+                        } else {
+                            input
+                                .pointer_position()
+                                .and_then(|p| self.world_pointer_at(p))
+                        };
+                        hit.filter(|h| h.owner == r.root).map(|h| h.point)
+                    } else {
+                        input.pointer_position()
+                    })
+                    .and_then(|position| {
                         (!r.spatial
                             || inside_region(r.bounds, position)
                             || self

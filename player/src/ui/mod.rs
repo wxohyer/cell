@@ -7,3 +7,5 @@ pub use runtime_instance::*;
 
 #[cfg(feature = "hosts")]
 pub mod host;
+#[cfg(feature = "hosts")]
+pub mod world_input;

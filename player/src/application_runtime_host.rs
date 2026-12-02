@@ -124,7 +124,9 @@ impl Deref for RuntimeOutput {
     }
 }
 
+mod world_ui;
 pub struct ApplicationRuntimeHost {
+    world_mounts: Vec<world_ui::WorldMount>,
     function_tasks: function_tasks::FunctionTaskHost,
     sync_number: library_sync_number::SyncNumberHost,
     diagnostics: crate::functions::diagnostics::DiagnosticState,
@@ -177,6 +179,7 @@ impl ApplicationRuntimeHost {
             object_access: library_object_access::ObjectLibraryAccess::for_input(&input),
             builtin_advance: Default::default(),
             input,
+            world_mounts: Vec::new(),
             scene_preview: false,
             ui,
             scene_host,
@@ -348,6 +351,8 @@ impl ApplicationRuntimeHost {
         for owner in closed {
             self.function_tasks.retire_owner(owner);
             self.sync_number.retire_owner(owner);
+            self.world_mounts
+                .retain(|m| m.owner != owner && m.scene != owner);
             self.diagnostics.retire_owner(owner);
             self.scene_host.retire_owner(owner);
             self.owners.remove(&owner);
@@ -628,6 +633,13 @@ impl ApplicationRuntimeHost {
                 .map_err(|e| e.to_string())?;
         }
         if identity.is_none() {
+            for owner in self
+                .scene_host
+                .scenes_with_ui_surfaces()
+                .collect::<Vec<_>>()
+            {
+                self.prepare_world_ui(session, owner)?;
+            }
             self.ui.pump_plots(session).map_err(|e| e.to_string())?;
         }
         Ok(())
@@ -829,7 +841,8 @@ impl ApplicationHost<crate::prepared::PlayerRunAsset> for ApplicationRuntimeHost
         }
         self.scene_host
             .children_ready(owner)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        self.prepare_world_ui(session, owner)
     }
 }
 impl HostDispatcher for ApplicationRuntimeHost {
@@ -1168,6 +1181,8 @@ impl HostDispatcher for ApplicationRuntimeHost {
         }
     }
     fn retire_owner(&mut self, owner: OwnerHandle) {
+        self.world_mounts
+            .retain(|m| m.owner != owner && m.scene != owner);
         self.diagnostics.retire_owner(owner);
         self.function_tasks.retire_owner(owner);
         self.sync_number.retire_owner(owner);

@@ -26,6 +26,7 @@ mod shader_source;
 mod shadow;
 mod shared_resources;
 mod studio_environment;
+pub mod ui_surface;
 mod view;
 
 pub use auxiliary::StaticAuxiliaryStats;

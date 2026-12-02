@@ -57,6 +57,47 @@ impl RuntimeUiHost {
                 ),
             });
         }
+        if let Some(frame) = &self.world_input.frame {
+            let active = self.world_input.active_display();
+            let mut panels = frame
+                .panels
+                .iter()
+                .filter(|p| p.placement.surface.interactive)
+                .collect::<Vec<_>>();
+            panels.sort_by_key(|p| active != Some((p.owner, p.placement.component)));
+            let mut exposed = std::collections::BTreeSet::new();
+            for panel in panels {
+                if exposed.contains(&panel.owner) {
+                    continue;
+                }
+                let Some(driver) = self.driver(panel.owner).ok() else {
+                    continue;
+                };
+                let Some((view, _)) = driver.surface_view(panel.placement.surface.node) else {
+                    continue;
+                };
+                let Some(mut tree) = driver.view_scene(view).and_then(UiScene::semantics_tree)
+                else {
+                    continue;
+                };
+                let Some(offset) = self.surface_view_offset(panel.owner, view) else {
+                    continue;
+                };
+                translate(&mut tree, offset);
+                if !project_node(&mut tree, frame, panel) {
+                    continue;
+                }
+                let r = tree.bounds;
+                bounds = Some(bounds.map_or(r, |b| {
+                    Rect::from_min_max(
+                        Vec2::new(r.min.x.min(b.min.x), r.min.y.min(b.min.y)),
+                        Vec2::new(r.max.x.max(b.max.x), r.max.y.max(b.max.y)),
+                    )
+                }));
+                exposed.insert(panel.owner);
+                children.push(tree);
+            }
+        }
         Some(SemanticsNode {
             id: self.accessibility_namespace,
             owner: self.accessibility_namespace,
@@ -252,4 +293,18 @@ fn translate(node: &mut SemanticsNode, offset: Vec2) {
     for child in &mut node.children {
         translate(child, offset);
     }
+}
+
+fn project_node(
+    node: &mut SemanticsNode,
+    frame: &crate::scene::world_ui::WorldUiPresentation,
+    panel: &crate::scene::world_ui::WorldUiPanel,
+) -> bool {
+    let Some(bounds) = frame.window_bounds(panel, node.bounds) else {
+        return false;
+    };
+    node.bounds = bounds;
+    node.children
+        .retain_mut(|child| project_node(child, frame, panel));
+    true
 }

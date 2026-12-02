@@ -319,15 +319,12 @@ impl LayoutPreview {
                     sources.push((field.clone(), source));
                 }
             }
-            let attributes_changed = patch
-                .before
-                .attributes
-                .keys()
-                .chain(patch.after.attributes.keys())
-                .any(|field| {
-                    field != surface_field
-                        && patch.before.attributes.get(field) != patch.after.attributes.get(field)
-                });
+            let other_fields = |(key, _): &(&String, &String)| key.as_str() != surface_field;
+            let before_fields = patch.before.attributes.iter();
+            let after_fields = patch.after.attributes.iter();
+            let attributes_changed = before_fields
+                .filter(other_fields)
+                .ne(after_fields.filter(other_fields));
             if attributes_changed {
                 for field in patch
                     .before

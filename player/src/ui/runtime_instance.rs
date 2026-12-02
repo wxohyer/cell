@@ -690,7 +690,7 @@ impl<R: Clone> RuntimeUiInstance<R> {
             .surface_view(node)
             .ok_or_else(|| error("runtime.surface", "UI surface target has no paint boundary"))?;
         self.with_view(view, |driver| {
-            Ok(driver.built.scene.set_scale_factor(scale))
+            Ok(driver.built.scene.set_surface_pixel_scale(scale))
         })
     }
 

@@ -550,6 +550,8 @@ mod tests {
         assert!(instance.set_surface_export(None, true).unwrap());
         assert!(instance.set_surface_export(Some(plot_id), true).unwrap());
         assert!(!instance.set_surface_export(Some(root_id), true).unwrap());
+        assert!(instance.set_surface_pixel_scale(None, 2.).unwrap());
+        assert_eq!(instance.scene().scale_factor(), 1.);
         assert_eq!(instance.input_lease(), input_lease);
         instance
             .arrange_view(root_id, Vec2::new(480., 320.))
@@ -557,6 +559,7 @@ mod tests {
         let root_output = instance.scene().surface_output(root_owner).unwrap();
         let plot_output = instance.scene().surface_output(plot_owner).unwrap();
         assert_ne!(root_output.image, plot_output.image);
+        assert_eq!(root_output.physical_size, [960, 640]);
         assert!(instance.set_surface_export(Some(plot_id), false).unwrap());
         instance.refresh_view(root_id, None).unwrap();
         assert!(instance.scene().surface_output(plot_owner).is_none());

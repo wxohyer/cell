@@ -142,6 +142,81 @@ fn data_demand_preserves_branch_return_requested_pin_and_sibling_outputs_once() 
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn data_demand_return_budget_failure_preserves_callee_fault_context() {
+    let (mut program, key, _) = pure_fixture();
+    let export = *program.function_purities.keys().next().unwrap();
+    let child = program.entries[&EntryKey::Function(export)].graph;
+    let source = SourceLocation {
+        owner: program.owner,
+        graph: child,
+        node: Some(cell_id::SystemIdGenerator.generate()),
+        pin: None,
+        port: None,
+    };
+    program
+        .sources
+        .nodes
+        .insert((child, "return".into()), source.clone());
+    let host = || FakeHost {
+        specs: program.required_specs.clone(),
+        ..Default::default()
+    };
+    let mut reference_host = host();
+    let mut limited_host = host();
+    let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+    let policy = crate::DebugCapturePolicy::editor();
+    let start = |retained_bytes| {
+        let mut vm = ProgramInvocation::new_prepared(
+            prepared.clone(),
+            key,
+            scope(),
+            NamedValues::new(),
+            ExecutionLimits {
+                retained_bytes,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        vm.set_debug_capture_policy(policy.clone()).unwrap();
+        vm
+    };
+    let mut reference = start(ExecutionLimits::default().retained_bytes);
+    let return_step = (0..128)
+        .find(|_| {
+            let before = reference.frames.len();
+            reference.step(&mut reference_host, 1);
+            before == 2 && reference.frames.len() == 1
+        })
+        .expect("reference completes the callee return");
+
+    let mut limited = start(reference.retained_bytes() - 1);
+    let state = limited.step(&mut limited_host, return_step + 1).state;
+    let InvocationState::Faulted(message) = state else {
+        panic!("expected a return-budget fault, got {state:?}");
+    };
+    assert_eq!(message, "execution retained data budget exhausted");
+    let fault = limited
+        .debug_failure_snapshot(&message, policy.fault_limits)
+        .unwrap();
+    assert_eq!(fault.source, Some(source.clone()));
+    assert_eq!(fault.frames.len(), 2);
+    assert_eq!(fault.frames[0].source, Some(source));
+    assert_eq!(
+        limited
+            .frames
+            .last()
+            .unwrap()
+            .eval
+            .last()
+            .unwrap()
+            .inputs
+            .len(),
+        2
+    );
+}
+
 #[test]
 fn pure_runtime_contract_rejects_external_effects_suspension_and_impure_callees() {
     for bad in [

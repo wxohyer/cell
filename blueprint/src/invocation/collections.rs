@@ -283,11 +283,14 @@ impl ProgramInvocation {
         );
         let count = Value::Int(iteration.array.items().len() as i64);
         self.budget.retain(value_bytes(&count))?;
-        self.finish_evaluation(
+        let values = BTreeMap::from([("count".into(), count)]);
+        self.reserve_evaluation_aliases(&values)?;
+        Self::finish_evaluation(
+            &mut self.frames[index],
             iteration.evaluation,
-            BTreeMap::from([("count".into(), count)]),
+            values,
             "completed",
-        )?;
+        );
         self.debug_checkpoint(cursor, true)?;
         Ok(())
     }

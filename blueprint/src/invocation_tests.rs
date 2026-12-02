@@ -1590,6 +1590,60 @@ fn runtime_print_graph() -> Graph {
     graph.connect_execution("entry", "then", "print").unwrap();
     graph
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[cfg_attr(not(target_arch = "wasm32"), test)]
+fn runtime_messages_reserve_all_output_copies_before_publication() {
+    let mut console = Graph::new();
+    console.add_node(Node::new("entry", NodeKind::BeginPlay));
+    constant(&mut console, "value", Value::Str("console output".into()));
+    console.add_node(Node::new("log", NodeKind::ConsoleLog { prefix: None }));
+    console.connect("value", "out", "log", "in").unwrap();
+    console.connect_execution("entry", "then", "log").unwrap();
+
+    for (graph, count) in [(runtime_print_graph(), 2), (console, 1)] {
+        let (program, key) = program(graph, "entry", vec![]);
+        let prepared = PreparedProgram::prepare(Arc::new(program)).unwrap();
+        let start = |retained_bytes| {
+            ProgramInvocation::new_prepared(
+                prepared.clone(),
+                key,
+                scope(),
+                NamedValues::new(),
+                ExecutionLimits {
+                    retained_bytes,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let mut reference = start(ExecutionLimits::default().retained_bytes);
+        let mut host = FakeHost::default();
+        assert!(matches!(
+            complete(&mut reference, &mut host, 32),
+            InvocationState::Completed(_)
+        ));
+        let limit = reference.retained_bytes();
+
+        let mut limited = start(limit - 1);
+        let mut host = FakeHost::default();
+        assert_eq!(
+            complete(&mut limited, &mut host, 32),
+            InvocationState::Faulted("execution retained data budget exhausted".into())
+        );
+        assert!(host.messages.is_empty());
+        assert!(host.retained_receipts.is_empty());
+
+        let mut exact = start(limit);
+        assert!(matches!(
+            complete(&mut exact, &mut host, 32),
+            InvocationState::Completed(_)
+        ));
+        assert_eq!(host.messages.len(), count);
+        assert_eq!(host.retained_receipts, vec![(exact.scope, limit)]);
+    }
+}
+
 #[test]
 fn runtime_print_messages_deliver_before_wait_with_original_fields_and_never_repeat_on_resume() {
     let mut graph = runtime_print_graph();

@@ -2589,6 +2589,7 @@ impl Builder<'_> {
                 "border-color",
                 "border-width",
                 "corner-radius",
+                "compact",
                 "padding",
                 "row-height",
                 "row-spacing",

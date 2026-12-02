@@ -1706,6 +1706,28 @@ impl TreeView {
 }
 
 impl TreeViewStyle {
+    /// 为编辑器侧栏配置紧凑的行、共享指示槽和层级线。
+    pub fn compact_from_theme(theme: &Theme) -> Self {
+        Self::from_theme(theme).with_compact_layout()
+    }
+
+    pub(crate) fn with_compact_layout(mut self) -> Self {
+        self.background = None;
+        self.border_color = None;
+        self.border_width = 0.0;
+        self.padding = Vec2::new(12.0, 6.0);
+        self.row_height = 22.0;
+        self.row_spacing = 0.0;
+        self.font_size = 13.0;
+        self.secondary_font_size = 10.0;
+        self.indent = 8.0;
+        self.toggle_size = 16.0;
+        self.icon_size = 16.0;
+        self.icon_gap = 4.0;
+        self.compact_indicators = true;
+        self
+    }
+
     fn leading_width(&self) -> f32 {
         let slot = self.toggle_size.max(self.icon_size) + self.icon_gap;
         if self.compact_indicators {

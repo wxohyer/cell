@@ -3449,6 +3449,7 @@ pub(super) fn supported_fields(tag: &str) -> &'static [&'static str] {
             "border-color",
             "border-width",
             "color",
+            "compact",
             "corner-radius",
             "font-size",
             "hover-background",
@@ -3519,6 +3520,9 @@ pub(super) fn apply_tree_view_style(
     style: &ResolvedStyle,
     target: &mut TreeViewStyle,
 ) -> Result<(), DeclarativeError> {
+    if bool_property(element, style, "compact")? == Some(true) {
+        *target = target.with_compact_layout();
+    }
     if let Some(value) = color(element, style, "background")? {
         target.background = value;
     }

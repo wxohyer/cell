@@ -1073,7 +1073,7 @@ fn builds_tree_view_and_inspector_from_xml() {
         r##"
             <DockPanel>
               <Left size="220">
-                <TreeView id="hierarchy" indent="18" indent-guide-color="#334455"
+                <TreeView id="hierarchy" compact="true" indent="18" indent-guide-color="#334455"
                           indent-guide-width="1.5" toggle-size="15"
                           toggle-color="#778899" toggle-stroke-width="1.25">
                   <TreeNode key="canvas" label="Canvas" icon="◇" secondary="Root"
@@ -1110,6 +1110,9 @@ fn builds_tree_view_and_inspector_from_xml() {
     assert_eq!(tree.roots()[0].secondary.as_deref(), Some("Root"));
     assert_eq!(tree.roots()[0].badge.as_deref(), Some("1"));
     assert_eq!(tree.roots()[0].tooltip.as_deref(), Some("Canvas root"));
+    assert!(tree.style().compact_indicators);
+    assert_eq!(tree.style().row_height, 22.0);
+    assert_eq!(tree.style().icon_gap, 4.0);
     assert_eq!(tree.style().indent, 18.0);
     assert_eq!(
         tree.style().indent_guide_color,

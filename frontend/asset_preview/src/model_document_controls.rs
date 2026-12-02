@@ -199,8 +199,9 @@ impl ModelDocument {
                         .position(|a| Some(a.version) == self.selected_clip);
                     details.clips = animations
                         .iter()
-                        .map(|a| (a.clip.clip.name.clone(), a.clip.clip.duration as f32))
+                        .map(|a| (a.clip.clip.name.clone(), a.clip.clip.duration))
                         .collect();
+                    details.clip_time = self.playback.time;
                 }
 
                 details.looping = self.playback.loop_mode == LoopMode::Loop;
@@ -406,25 +407,36 @@ impl ModelDocument {
                 self.controls.apply(&action)
             }
             A::Stage(_) | A::StageColor(_) => return true,
-            A::PlayClip(index) => {
+            A::SelectClip(index) | A::PlayClip(index) => {
                 let Some(ModelPreviewData::Mesh { animations, .. }) = self.data.as_deref() else {
                     return false;
                 };
-                let Some(version) = animations.get(index).map(|a| a.version) else {
+                let Some(animation) = animations.get(index) else {
                     return false;
                 };
-                if Some(version) == self.selected_clip && self.playback.playing {
+                let changed = self.selected_clip != Some(animation.version);
+                let duration = animation.clip.clip.duration;
+                if changed {
+                    self.selected_clip = Some(animation.version);
+                    self.playback.time = 0.;
+                    self.render_error = None;
+                }
+                if matches!(action, A::SelectClip(_)) {
+                    if !changed {
+                        return true;
+                    }
+                    if duration == 0. {
+                        self.playback.pause();
+                    }
+                } else if !changed && self.playback.playing {
                     self.playback.pause();
-                } else {
-                    if Some(version) != self.selected_clip
-                        || self
-                            .clip()
-                            .is_some_and(|clip| self.playback.time >= clip.duration)
-                    {
+                } else if duration > 0. {
+                    if self.playback.time >= duration {
                         self.playback.time = 0.;
                     }
-                    self.selected_clip = Some(version);
                     self.play_animation(ui);
+                } else {
+                    self.playback.pause();
                 }
             }
             A::Speed(v) if [0.25, 0.5, 1., 2.].contains(&v) => {

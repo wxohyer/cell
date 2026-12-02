@@ -346,16 +346,6 @@ impl ModelDocument {
             .set_view_lighting(self.controls.light, environment);
     }
 
-    fn clip(&self) -> Option<&cell_3d::animation::AnimationClip> {
-        let ModelPreviewData::Mesh { animations, .. } = self.data.as_deref()? else {
-            return None;
-        };
-        animations
-            .iter()
-            .find(|a| Some(a.version) == self.selected_clip)
-            .map(|a| &a.clip.clip)
-    }
-
     pub fn tick(&mut self, dt: f32) {
         if !self.is_playing() {
             return;

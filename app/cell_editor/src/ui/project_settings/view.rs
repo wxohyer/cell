@@ -50,7 +50,7 @@ fn icon_ref(value: &str) -> &'static str {
         "book" => "cell/resources/project-book",
         "simulation" => "cell/resources/project-simulation",
         "presentation" => "cell/editor/preview",
-        _ => "cell/resources/model",
+        _ => "cell/resources/mesh-box",
     }
 }
 impl CellEditor {

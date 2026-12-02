@@ -453,8 +453,11 @@ impl EditorDocuments {
                     EditorKind::Asset => cell_icons::builtin::resources::PROJECT_IDENTITY_THUMBNAIL,
                     EditorKind::Material => cell_icons::builtin::resources::MATERIAL,
                     EditorKind::Model => cell_icons::builtin::resources::MODEL,
-                    EditorKind::RenderRecipe => cell_icons::builtin::resources::SCENE_3D,
-                    _ => cell_icons::builtin::resources::SCENE_3D,
+                    EditorKind::Scene => cell_icons::builtin::resources::SCENE_3D,
+                    EditorKind::Prefab => cell_icons::builtin::resources::PREFAB,
+                    EditorKind::Effect | EditorKind::RenderRecipe => {
+                        cell_icons::builtin::resources::MESH_BOX
+                    }
                 };
                 let inserted = ui
                     .runtime_mut()

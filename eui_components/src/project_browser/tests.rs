@@ -206,13 +206,17 @@ fn every_browser_type_and_toolbar_icon_resolves_in_the_builtin_manifest() {
 }
 
 #[test]
-fn prefab_and_model_keep_distinct_resource_icons() {
+fn scene_prefab_and_model_keep_distinct_resource_icons() {
     assert_eq!(
         item_kind_icon(&ProjectExplorerItemKind::Prefab).as_str(),
         "cell/resources/prefab"
     );
     assert_eq!(
         item_kind_icon(&ProjectExplorerItemKind::Model).as_str(),
+        "cell/resources/model"
+    );
+    assert_eq!(
+        item_kind_icon(&ProjectExplorerItemKind::Scene).as_str(),
         "cell/resources/scene-3d"
     );
 }

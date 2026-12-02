@@ -1588,6 +1588,8 @@ fn item_icon_ref(kind: &ProjectExplorerItemKind) -> Option<IconRef> {
         ProjectExplorerItemKind::Blueprint => "cell/resources/blueprint-scene",
         ProjectExplorerItemKind::UiDocument => "cell/resources/ui-scene",
         ProjectExplorerItemKind::Scene => "cell/resources/scene-3d",
+        ProjectExplorerItemKind::Model => "cell/resources/model",
+        ProjectExplorerItemKind::Prefab => "cell/resources/prefab",
         _ => return None,
     }))
 }
@@ -1605,10 +1607,10 @@ fn drag_icon_glyph(kind: &ProjectExplorerItemKind) -> &'static str {
         ProjectExplorerItemKind::Folder
         | ProjectExplorerItemKind::Blueprint
         | ProjectExplorerItemKind::UiDocument
-        | ProjectExplorerItemKind::Scene => "",
-        ProjectExplorerItemKind::Prefab => "P",
+        | ProjectExplorerItemKind::Scene
+        | ProjectExplorerItemKind::Model
+        | ProjectExplorerItemKind::Prefab => "",
         ProjectExplorerItemKind::Code => "</>",
-        ProjectExplorerItemKind::Model => "3D",
         ProjectExplorerItemKind::Material => "M",
         ProjectExplorerItemKind::Texture | ProjectExplorerItemKind::Image => "I",
         ProjectExplorerItemKind::Font => "F",

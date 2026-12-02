@@ -2728,7 +2728,7 @@
         "3d",
         "scene",
         "hierarchy",
-        "cube"
+        "stage"
       ],
       "description": "3D 场景",
       "source": {

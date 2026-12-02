@@ -36,7 +36,7 @@
         <Tab key="basic" title="基本信息"><VBox class="ps-form" padding="22 10" spacing="12">
           <Label class="ps-section" text="项目资料"/>
           <SizeBox height="78" padding="0" slot-cross-align="stretch"><AnchorPanel>
-            <Frame class="ps-icon-frame" slot-x="point(0, 96px)" slot-y="point(0, 4px)" slot-width="64px" slot-height="64px"><Icon id="settings-icon-preview" icon-ref="cell/resources/model" class="ps-project-icon"/></Frame>
+            <Frame class="ps-icon-frame" slot-x="point(0, 96px)" slot-y="point(0, 4px)" slot-width="64px" slot-height="64px"><Icon id="settings-icon-preview" icon-ref="cell/resources/mesh-box" class="ps-project-icon"/></Frame>
             <Label class="ps-caption" text="项目图标" slot-x="point(0, 178px)" slot-y="point(0, 6px)"/>
             <SizeBox height="32" padding="0" slot-x="stretch(0, 1, 178px, 0)" slot-y="point(0, 30px)"><Select id="settings-icon" class="ps-select">
               <Option value="cube" label="立方体"/><Option value="book" label="书本"/>

@@ -397,6 +397,11 @@ impl CellEditor {
             }
             EditorKind::Scene | EditorKind::Prefab => {
                 use crate::spatial_author_document::SceneAuthorSurface;
+                let icon = if kind == EditorKind::Prefab {
+                    "cell/resources/prefab"
+                } else {
+                    "cell/resources/scene-3d"
+                };
                 let logic = self.editor_documents.spatial_author_surface()
                     == Some(SceneAuthorSurface::Logic);
                 let writable = visible
@@ -410,7 +415,7 @@ impl CellEditor {
                         } else {
                             "预览"
                         },
-                        "cell/resources/scene-3d",
+                        icon,
                         visible,
                         !logic,
                     ),
@@ -521,7 +526,7 @@ impl CellEditor {
                     ]);
                 }
                 (
-                    "cell/resources/scene-3d",
+                    icon,
                     if logic {
                         self.project_controller.blueprint_status()
                     } else {

@@ -1225,11 +1225,11 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/mesh-uv-sphere.svg" => {
                 include_bytes!("../packs/cell/assets/resources/mesh-uv-sphere.svg")
             }
-            // sha256: c0961435eb28d388c0c68dc465e68cf8292b05ee72600c1a33a90df909faee19
+            // sha256: b6d24ac114d12c08e78cdb9b68a1d84aecb9a08883745caacb05ca4f082696e9
             "assets/resources/model.svg" => {
                 include_bytes!("../packs/cell/assets/resources/model.svg")
             }
-            // sha256: 1030bbd88858089d73cf4b91c6f14e0dfb910e7c7ac04b0a1dd2dee27cb8de48
+            // sha256: 9058dc30abc666d8a5769ec3d6f5181e036f246f0634dfb213438df07bae87ba
             "assets/resources/prefab.svg" => {
                 include_bytes!("../packs/cell/assets/resources/prefab.svg")
             }
@@ -1245,23 +1245,23 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/project-simulation.svg" => {
                 include_bytes!("../packs/cell/assets/resources/project-simulation.svg")
             }
-            // sha256: 0777536e38b395aea4bb179423a314e1a1fdb49f879bdfa50f08518fe91b0070
+            // sha256: 3973f5badcc8de01522f426d5ac88dddcdf1c04107d034d386eb6a45f5071fb5
             "assets/resources/scene-3d-16.svg" => {
                 include_bytes!("../packs/cell/assets/resources/scene-3d-16.svg")
             }
-            // sha256: 28f1c1d413b823824c3bf290322322ff74fb3fe11f3230e394c1e50ebcd8cd58
+            // sha256: 79c8d14ce048ce5f5fb8e2b68d2e36b964371b3fdf970759dc1f8ae42147d7cb
             "assets/resources/scene-3d-20.svg" => {
                 include_bytes!("../packs/cell/assets/resources/scene-3d-20.svg")
             }
-            // sha256: 6a073f9491ebaaeecc3cf7249ff921dd1ef33cb58500543f27ed50ba664d5136
+            // sha256: efe38f79995fbb9c7d4440da49b9f719ed2bbd20cdd427cde46ec2284183e1ea
             "assets/resources/scene-3d-32.svg" => {
                 include_bytes!("../packs/cell/assets/resources/scene-3d-32.svg")
             }
-            // sha256: 8bb0b7eaedb1ead3807acd5767f2694b7860ad6584290f748d7d1b51ac1b007d
+            // sha256: 1c125ec475abc1c39caad052945b41d9e9117bbeb36aa87cdde89a7ebaaf12eb
             "assets/resources/scene-3d-48.svg" => {
                 include_bytes!("../packs/cell/assets/resources/scene-3d-48.svg")
             }
-            // sha256: 1f7d68369e8fdcdcb6396f9b5f57ecdd5602e62e494b93dccebf53ef6d3183bd
+            // sha256: 724dca60417e105af92bd1d768442e7d6afca1821e468904ea1cc934b5de6ad6
             "assets/resources/scene-3d.svg" => {
                 include_bytes!("../packs/cell/assets/resources/scene-3d.svg")
             }
@@ -1389,11 +1389,11 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/variants/16/mesh-uv-sphere.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/mesh-uv-sphere.svg")
             }
-            // sha256: 8db75cfcac481b8c51cf2a3606c5ec8bafd7d8e714a28f31d99d786aacf43053
+            // sha256: 870f87a4719c5b13b34882396d8f85c614982151823195c59f6eca9ac72a15a4
             "assets/resources/variants/16/model.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/model.svg")
             }
-            // sha256: a32c4b48a35268beefcef513837f7f75908a5b56e32591da048f629b7be79841
+            // sha256: 779cb103496fd4382b6eb423d695d33d9118b50ea10191311d2cff9f46c1f83b
             "assets/resources/variants/16/prefab.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/16/prefab.svg")
             }
@@ -1429,11 +1429,11 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/resources/variants/20/material.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/20/material.svg")
             }
-            // sha256: 5161bffb8d7dbc739cfd14f6ab9e3e06eb3136d55d285f3de1f0c8f5375403f3
+            // sha256: 851221925c7ce3a5117e3f21acf7e860b866472499821866cc3e29859287e9e4
             "assets/resources/variants/20/model.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/20/model.svg")
             }
-            // sha256: 310ed573d5923db9e1ccf73265555b0e2aad1529525c16278e856ce233b124e8
+            // sha256: 4cf0b4950dca50db490860251edcbeb92073ab646882fa4b0f5a8df16e7baaf9
             "assets/resources/variants/20/prefab.svg" => {
                 include_bytes!("../packs/cell/assets/resources/variants/20/prefab.svg")
             }

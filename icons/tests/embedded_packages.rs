@@ -78,6 +78,36 @@ fn browser_icons_use_optical_sources_at_both_device_pixel_ratios() {
     }
 }
 
+#[cfg(feature = "builtin")]
+#[test]
+fn model_scene_and_prefab_have_distinct_silhouettes_in_lists_and_tiles() {
+    use cell_icons::{IconRegistry, builtin};
+
+    let mut registry = IconRegistry::default();
+    registry.register_pack(builtin::pack().unwrap()).unwrap();
+    for logical in [16u16, 48] {
+        for dpr in [1u32, 2] {
+            let px = u32::from(logical) * dpr;
+            let masks = [
+                builtin::resources::MODEL,
+                builtin::resources::SCENE_3D,
+                builtin::resources::PREFAB,
+            ]
+            .map(|key| {
+                let icon = registry.prepare_raster(&key, px, px, logical).unwrap();
+                icon.pixels
+                    .chunks_exact(4)
+                    .map(|pixel| pixel[3] > 64)
+                    .collect::<Vec<_>>()
+            });
+            assert!(
+                masks[0] != masks[1] && masks[1] != masks[2] && masks[0] != masks[2],
+                "resource silhouettes must differ at {logical}@{dpr}"
+            );
+        }
+    }
+}
+
 #[cfg(feature = "test-fixtures")]
 #[test]
 fn embedded_color_and_bitmap_fixtures_are_valid_packages() {

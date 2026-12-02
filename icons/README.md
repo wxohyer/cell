@@ -26,7 +26,7 @@ let pixels = registry.prepare_raster(&icon, 32, 32, 16)?;
 `IconRef` 是命名空间内的稳定身份，例如 `cell/actions/save`；`category`、标签和文件
 路径用于组织，不代替身份。`IconSize` 提供 16/20/24/32 逻辑像素规格；光栅请求独立给出
 实际像素宽高，按逻辑尺寸选择源变体。文件夹与三类场景图标提供 16/20/32/48 逻辑像素
-变体，24 使用默认源；16 像素布局在 2× DPI 仍使用 16 像素光学校正源。其他图标使用
+变体，24 使用默认源；模型与预构建提供 16/20 变体。16 像素布局在 2× DPI 仍使用 16 像素光学校正源。未指定变体的尺寸使用
 默认 SVG 缩放，缩放不会自动改写描边宽度或完成小尺寸视觉校正。
 
 | 场景 | 稳定引用 | Rust 常量（`cell_icons::builtin` 下） |
@@ -37,7 +37,9 @@ let pixels = registry.prepare_raster(&icon, 32, 32, 16)?;
 | 音频资源 | `cell/resources/audio` | `resources::AUDIO` |
 | 蓝图场景 | `cell/resources/blueprint-scene` | `resources::BLUEPRINT_SCENE` |
 | UI 场景 | `cell/resources/ui-scene` | `resources::UI_SCENE` |
-| 3D 场景 | `cell/resources/scene-3d` | `resources::SCENE_3D` |
+| 模型（立方体、球和圆锥） | `cell/resources/model` | `resources::MODEL` |
+| 3D 场景（山景与地面） | `cell/resources/scene-3d` | `resources::SCENE_3D` |
+| 预构建（叠层拼图） | `cell/resources/prefab` | `resources::PREFAB` |
 
 这些 Symbolic 图标由消费者统一着色；树与列表使用 16，Asset View Tiles 使用 48。
 场景文件身份图标不替换领域子节点的实体、组件、Widget 或蓝图节点语义。
@@ -203,7 +205,7 @@ NoVectorRepresentation，不自动转换。包替换后旧文档/几何引用仍
 
 | 标记 | 稳定引用 | Rust 常量（`cell_icons::builtin` 下） |
 | --- | --- | --- |
-| 立方体 | `cell/resources/model` | `resources::MODEL` |
+| 立方体 | `cell/resources/mesh-box` | `resources::MESH_BOX` |
 | 书本 | `cell/resources/project-book` | `resources::PROJECT_BOOK` |
 | 模拟实验 | `cell/resources/project-simulation` | `resources::PROJECT_SIMULATION` |
 | 演示 | `cell/editor/preview` | `editor::PREVIEW` |

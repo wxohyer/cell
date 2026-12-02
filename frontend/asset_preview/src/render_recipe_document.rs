@@ -58,7 +58,7 @@ impl RenderRecipeDocument {
         row.push(retry);
         #[cfg(feature = "pathtrace")]
         let trace = {
-            let raster = eui_components::edit_toolbar_button("光栅", "cell/resources/model");
+            let raster = eui_components::edit_toolbar_button("光栅", "cell/resources/mesh-box");
             let trace = eui_components::edit_toolbar_button("光追", "cell/resources/camera");
             let pause = eui_components::edit_toolbar_button("暂停", "cell/actions/pause");
             let cancel = eui_components::edit_toolbar_button("取消", "cell/actions/stop");

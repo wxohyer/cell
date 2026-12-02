@@ -427,7 +427,7 @@ impl PreparedUiScene {
             .collect::<Result<BTreeMap<_, _>, _>>()?;
         let mut scene = UiScene::from_boxed_with_shared_resources(output.take_root(), font, images);
         output.apply_surface_policies(&mut scene);
-        let mut surface_owners = widgets
+        let surface_owners = widgets
             .iter()
             .filter_map(|(node, widget)| {
                 registry
@@ -436,7 +436,6 @@ impl PreparedUiScene {
                     .then(|| (*node, output.attachment_widget(*widget)))
             })
             .collect::<BTreeMap<_, _>>();
-        surface_owners.insert(prepared.root, scene.root().id());
         scene
             .set_theme(theme)
             .map_err(|error| LayoutError::new("theme", error.to_string()))?;

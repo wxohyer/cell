@@ -647,6 +647,9 @@ impl<R: Clone> RuntimeUiInstance<R> {
     /// boundary. The complete document always resolves to its main view.
     pub fn surface_view(&self, node: Option<UiNodeId>) -> Option<(UiNodeId, WidgetId)> {
         let node = node.unwrap_or(self.prepared.root);
+        if node == self.prepared.root {
+            return Some((node, self.main_scene().root().id()));
+        }
         let view = self.view_for_node(node)?;
         let built = if view == self.view_root {
             &self.built

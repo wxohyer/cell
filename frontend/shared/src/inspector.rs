@@ -1,9 +1,9 @@
-//! Domain-driven projection for a visible Inspector. Rows are addressed before their values are read.
+//! Inspector 的行级投影。先按可见行的依赖定位字段，再从领域视图读取展示值。
 use std::collections::{BTreeMap, BTreeSet};
 
 use eui::WidgetId;
 
-/// Mounted editor identity. A revision or a displayed label is not part of the identity.
+/// 控件复用键。选中目标按集合比较，修订号由编辑租约管理，改名或提交后可沿用原控件。
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct RowKey<T> {
     pub view: WidgetId,
@@ -31,13 +31,13 @@ impl<T: Ord> RowKey<T> {
     }
 }
 
-/// Dependencies may include other fields, permissions, or option sources of the current subject.
+/// 行所依赖的字段、权限或选项来源。一个来源可以影响多行。
 pub struct RowSpec<K, F> {
     pub key: K,
     pub dependencies: Vec<F>,
 }
 
-/// The domain chooses a typed presentation value, including any visible diagnostics or editability.
+/// 用于比较的展示状态。领域可把错误提示、可编辑性等会改变行外观的信息纳入其中。
 #[derive(Clone, Debug, PartialEq)]
 pub struct RowState<V> {
     pub value: V,
@@ -50,19 +50,20 @@ pub trait InspectorDomain {
     fn read_row(&self, key: &Self::Key) -> Option<RowState<Self::Value>>;
 }
 
+/// 有明确来源时只核对订阅行。首次挂载或重建结构后可核对全部可见行。
 pub enum InspectorChange<'a, F> {
     Fields(&'a [F]),
     AllVisible,
 }
 
-/// Work attributed to one projection. Reading a field and changing a widget are distinct operations.
+/// 单次投影的领域读取次数和变更回调次数。实际控件写入由领域前端另行统计。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InspectorProjectionWork {
     pub reads: usize,
     pub changed: usize,
 }
 
-/// The domain view owns its read lease. The controller retains only visible presentation values.
+/// 保存可见行的依赖及上次展示值。读取权限和作者状态由调用方传入的领域视图提供。
 pub struct InspectorController<D: InspectorDomain> {
     subscribers: BTreeMap<D::Dependency, Vec<D::Key>>,
     visible: BTreeMap<D::Key, Option<RowState<D::Value>>>,
@@ -78,8 +79,8 @@ impl<D: InspectorDomain> Default for InspectorController<D> {
 }
 
 impl<D: InspectorDomain> InspectorController<D> {
-    /// Install a *structural* projection after the corresponding rows have mounted successfully.
-    /// Removing a row also releases its last projection. Reopening reads its current value.
+    /// 控件挂载成功后再替换订阅。保留同键行的比较基线，移除折叠行的订阅和旧值，
+    /// 让重新展开的行在首次刷新时读取当前值。
     pub fn set_rows(&mut self, specs: &[RowSpec<D::Key, D::Dependency>]) {
         self.subscribers.clear();
         let mut existing = std::mem::take(&mut self.visible);
@@ -95,7 +96,7 @@ impl<D: InspectorDomain> InspectorController<D> {
         }
     }
 
-    /// Only the field subscribers enter domain code; duplicate causes in one change are coalesced.
+    /// 同一次刷新中，即使多个依赖同时命中，也只读取该行一次。
     pub fn refresh(
         &mut self,
         domain: &D,
@@ -105,7 +106,7 @@ impl<D: InspectorDomain> InspectorController<D> {
         self.refresh_from(domain, change, apply)
     }
 
-    /// Project through a borrowed view with the same row and dependency types.
+    /// 临时借用本帧的领域数据，返回后控制器只保留行的展示值。
     pub fn refresh_from<S>(
         &mut self,
         domain: &S,

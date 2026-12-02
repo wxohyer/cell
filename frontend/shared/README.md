@@ -18,7 +18,7 @@
 | [`lib`](src/lib.rs) | `EditorInspectorContribution`、`EditorSidebarContribution` | 提供领域 XML/CSS 和层级/组件库挂载内容；停靠布局由 Workbench 管理 |
 | [`lib`](src/lib.rs) | `ParsedTemplate` | 共享已解析 XML/CSS；模板版本独立于项目或作者修订 |
 | [`lib`](src/lib.rs) | `TemplateInstance` | 以当前主题实例化模板，保留控件 ID、命令和绑定元数据，供 Host 挂载及主题更新 |
-| [`inspector`](src/inspector.rs) | `InspectorDomain`、`InspectorController`、`RowSpec`、`RowState` | 新属性面板的可见行依赖索引和展示值比较。字段变更只读取订阅该字段的已挂载行 |
+| [`inspector`](src/inspector.rs) | `InspectorDomain`、`InspectorController`、`RowSpec`、`RowState` | 属性面板的可见行依赖索引和展示值比较。字段变更只读取订阅该字段的已挂载行 |
 | [`field_rows`](src/field_rows.rs) | `FieldRowKey<T>`、`KeyedFieldRows<T>` | 按完整目标/字段/编辑器身份增删与排序动态行，保留未变控件、光标和 IME |
 | [`hierarchy_tree`](src/hierarchy_tree.rs) | `HierarchyViews`、`HierarchyFrame`、`HierarchyAction` | 共用 TreeView 的选择、改名、菜单与拖放展示，只输出身份绑定意图 |
 | [`hierarchy_tree`](src/hierarchy_tree.rs) | `HierarchyContext`、`HierarchyReferenceTarget` | 冻结来源、版本及目标画布几何租约，供跨区控件引用请求核验 |
@@ -30,8 +30,8 @@
 ## 关键使用规则
 
 - 模板根挂载后仍由 `TemplateInstance` 保留命令/绑定元数据；主题与绑定更新走 Host 的统一场景路径。
-- `FieldRowKey` 使用完整持久目标身份；作者版本与选择代际放入编辑租约，不能为了复用控件而丢弃并发基线。
-- `KeyedFieldRows` 只管理专属容器内的动态行，先准备缺失模板再修改活树；普通值同步由调用方完成。
+- `RowKey` 使用完整持久目标身份，构造时会对多选目标排序、去重。`field_rows::FieldRowKey` 复用同一类型。作者版本和选择代际由编辑租约校验。
+- 渲染配方和 Scene 特效绑定弹窗仍使用 `KeyedFieldRows` 管理模板行及其命令。四类编辑器 Inspector 的挂载与字段订阅见[属性投影](../../docs/architecture/editor-projection-invalidation.md)。
 - 层级根与拖放规划由各领域提供；跨区引用只输出请求，完整身份、授权、坐标和事务由 App/Domain 核验。
 - 相同层级/菜单投影避免可变 Scene 访问；真实来源或可用性改变仍退休旧拖放/菜单并刷新呈现。
 - 颜色拖动结束不等于确认。CSS 模式保留 HEX/token/none 和 8 位编码，蓝图模式保留浮点颜色；前端冻结目标/版本后经原 Project Command 接受。

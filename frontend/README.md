@@ -8,12 +8,12 @@
 
 | 项目 / Cargo 包 | 作用范围 | 最先阅读的核心类型或入口 |
 | --- | --- | --- |
-| [blueprint](blueprint/README.md) / `blueprint_editor_frontend` | 蓝图画布、节点属性、函数/变量、组织视图及调试展示 | `BlueprintDocument`、`BlueprintViews`、`BlueprintInspectorRows` |
+| [blueprint](blueprint/README.md) / `blueprint_editor_frontend` | 蓝图画布、节点属性、函数/变量、组织视图及调试展示 | `BlueprintDocument`、`BlueprintViews`、`BlueprintNodeInspector` |
 | [ui](ui/README.md) / `ui_editor_frontend` | UI 画布、组件库、层级、属性、事件入口和作者预览 | `UiDocument`、`UiAuthorViews`、`LayoutPreview`、`UiWidgetInspector` |
 | [scene](scene/README.md) / `scene_editor_frontend` | 场景作者视图、层级、属性、相机和 Gizmo 交互 | `SceneDocumentView`、`SceneUi` |
-| [asset_preview](asset_preview/README.md) / `asset_preview` | 资源预览、材质/特效/渲染配方界面和缩略图 | `PreviewDocument`、`AssetDocument`、`ThumbnailCoordinator` |
+| [asset_preview](asset_preview/README.md) / `asset_preview` | 资源预览、材质/特效/渲染配方界面和缩略图 | `PreviewDocument`、`MaterialDefinitionInspector`、`ThumbnailCoordinator` |
 | [resource_browser](resource_browser/README.md) / `resource_browser` | 资源动作路由、目录查询投影和浏览视图状态 | `BrowserProjectPort`、`BrowserProjection`、`dispatch` |
-| [shared](shared/README.md) / `editor_ui_shared` | 前端注册、模板、稳定字段行和共用交互适配 | `EditorModuleRegistration`、`ParsedTemplate`、`TemplateInstance`、`KeyedFieldRows` |
+| [shared](shared/README.md) / `editor_ui_shared` | 前端注册、模板、稳定字段行和共用交互适配 | `EditorModuleRegistration`、`TemplateInstance`、`InspectorController` |
 | [scene_view](scene_view/README.md) / `scene_view` | Scene 与 Prefab 共用的只读 3D 呈现与交互草稿 | `ScenePreview`、`SceneInteraction` |
 | [effect_runtime](effect_runtime/README.md) / `effect_render_shared` | 兼容旧依赖入口，重导出 Player 特效准备能力 | `cell_player::scene::effect_render` |
 
@@ -28,6 +28,7 @@
 - **预览与运行**复用共享转换及 Player；作者侧占位和视图适配不能变成第二套运行规则。
 - **共享 UI**由 EUI 和 `eui_components` 提供；领域规则不下放到通用 Widget。
 
+四类 Inspector 的字段入口、行挂载和回显路径见[属性投影](../docs/architecture/editor-projection-invalidation.md)。
 强制约束见[输入、命令与作品权威契约](../docs/architecture/editor-interaction-command-contract.md)。
 
 ## 目录内的直接依赖

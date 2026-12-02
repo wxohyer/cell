@@ -1,17 +1,27 @@
 # Editor 属性投影的精确失效
 
-状态：2026-10-27，用户已将UI属性面板按行更新移出本次计划，后续统一规划界面刷新。
-本页保留2026-10-26设计与只读审计，尚未实现/运行验收；不再作为当前P3/P4的实施前置
-或退出门，也不表示放弃后续精确失效原则。
-本契约约束 Inspector 数据查询、行更新和控件生命周期；它不表示暂停的
-PreviewDocumentSync 优化已经恢复。沿用[输入、Command 与作品权威](editor-interaction-command-contract.md)
-和[大文档实施记录](../development/large-document-p2-p3-progress.md)。
+## 编辑器当前入口
 
-当前实现及坐标行级更新的验证方式见 [UI 前端](../../frontend/ui/README.md) 和[蓝图前端](../../frontend/blueprint/README.md)。
+四个 Inspector 共用 EUI 属性页与动态挂载容器。工作台选择活动属性页，各领域前端负责解释字段、权限、分组和草稿。新增属性时从对应领域入口开始。[工作台路由](../../app/cell_editor/src/ui/inspector_host.rs)
+
+| 属性页 | 领域入口 | 行级更新的粒度 |
+| --- | --- | --- |
+| 蓝图节点 | [BlueprintNodeInspector](../../frontend/blueprint/src/inspector.rs) | 节点字段和高级坐标各有独立身份。结构变化核对字段清单，值变化仅投影订阅它的可见行。 |
+| UI 控件 | [UiWidgetInspector](../../frontend/ui/src/inspector.rs) | 行键包含选中目标集合、字段和编辑器种类。坐标收起时移除坐标行，名称、事件和样式按各自的来源更新。 |
+| 材质 | [MaterialDefinitionInspector](../../frontend/asset_preview/src/material_definition_inspector.rs) | 按用途分组。折叠组卸载属性行，已编辑的候选仍由材质草稿持有。「应用材质」提交一次完整定义。 |
+| Scene / Prefab | [SceneUi](../../frontend/scene/src/scene_ui.rs) 与[变换行](../../frontend/scene/src/inspector_transform_rows.rs) | 变换按位置、旋转、缩放挂载三行，每行的 X、Y、Z 单独比较。其它组件由各自的分组和字段编辑器处理。 |
+
+四类属性页沿用 UI Inspector 的排版。共享样式管理标题、分组箭头、悬停底色、标签与编辑器尺寸。双列行共用 12 像素左右内边距、74 像素标签列和 6 像素列间距。Scene 的三轴仍可在同一行独立编辑，材质保留原生 RGB 色板。新增动态模板也要载入同一份样式。[共享样式与行工厂](../../eui_components/src/inspector.rs)
+
+### 结构、展示值与提交
+
+1. 选区、字段类型或分组展开状态变化时，领域先决定要挂载的行。共享面板在修改控件树之前完成新行构建与身份校验。保留下来的行沿用原控件、焦点与编辑状态。[InspectorPanel](../../eui_components/src/inspector.rs)
+2. 挂载成功后，领域用 `set_rows` 安装相应的依赖。普通字段变化使用 `InspectorChange::Fields`，同一批变化命中的每行只读取一次。控制器比较展示值后才通知领域写控件，因此应分别观察字段读取和实际写入。[InspectorController](../../frontend/shared/src/inspector.rs)
+3. 控件输入产生领域意图。前端持有未确认草稿，宿主通过原 Project Command 提交并按来源消费回执。投影缓存只保存界面比较所需的值。[输入与作品权威契约](editor-interaction-command-contract.md)
 
 ## 2026-10-26 审计基线
 
-本次只读审计以 `6febdfe4` 的十五份未修改运行源码为基线，没有执行 GUI 或声称视觉测量。
+本节记录重构前的路径。以下只读审计以 `6febdfe4` 的十五份未修改运行源码为基线，没有执行 GUI 或声称视觉测量。
 [UiInspectorRows](https://github.com/wxohyer/cell/blob/b1dbf9daf83c2c3526e00915d18121408f352bf7/frontend/ui/src/inspector_rows.rs) 已有稳定 FieldRowKey 和 retained
 行；相同 order 的 KeyedFieldRows reconcile 会直接返回，普通值修改通常不重新 mount。
 TextInput 同值 set_text 也已有短路，focused Draft 和部分 pending／rejected 反馈已有保护。
@@ -21,7 +31,7 @@ TextInput 同值 set_text 也已有短路，focused Draft 和部分 pending／re
 [UiAuthorViews::inspector_snapshot](../../frontend/ui/src/author_view.rs) 生成整组字段；
 之后才比较包含 root／revision／全部 fields／focus／ProjectRevision／theme 等的整面板
 presentation。任一变化，或有 pending／颜色／公式候选，就进入全行同步分支。
-因此当前稳定控件复用仍不能阻止整字段投影和许多无关行的可变访问。
+当时稳定控件复用仍不能阻止整字段投影和许多无关行的可变访问。
 
 UiScene 的可变访问本身会标 dirty／索引失效，即使具体 setter 最后发现值相同仍可能
 唤醒 Scene；应在进入可变访问前确定 dirty rows。新设计同时减少字段查询、行访问和
@@ -97,5 +107,4 @@ layout 失效与绘制失效；稳定 WidgetId 不能证明没有全行查询，
 | 单行 schema／选中对象改变 | 只重建相应区域，移除行按 Input 契约取消候选，其它稳定行复用 |
 | 保存重开及 Native／Web | 权威值与完整作品一致，双端真实交互验证；视图缓存不进入作品格式 |
 
-本契约尚不能由静态文档检查、widget 相等短路或一个容器微基准宣布完成。当前准确调用链与已有缓存保护已由只读审计记录；剩余失效范围仍须在分阶段实现和
-实际运行中验证。
+这些是验证条件。各前端的实测范围分别见[蓝图](../../frontend/blueprint/README.md)、[UI](../../frontend/ui/README.md)、[材质](../../frontend/asset_preview/docs/material-definition-inspector.md)和[Scene](../../frontend/scene/docs/inspector.md)。

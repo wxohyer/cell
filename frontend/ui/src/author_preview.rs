@@ -221,9 +221,10 @@ impl LayoutPreview {
         let prepared = crate::prepared_scene::PreparedUiDocument::from_layout(
             document, revision, registry, budget,
         )?;
-        let built = crate::prepared_scene::PreparedUiScene::build(
+        let mut built = crate::prepared_scene::PreparedUiScene::build(
             &prepared, registry, font, images, theme, false,
         )?;
+        built.scene.set_surface_paint_delegated(true);
         Ok(Self {
             scene: built.scene,
             output: built.output,

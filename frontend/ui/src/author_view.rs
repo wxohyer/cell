@@ -5768,6 +5768,7 @@ mod tests {
         assert!(host.surface_plans().is_empty());
 
         let before = original.nodes[&original.root].clone();
+        drop(original);
         let mut after = before.clone();
         after
             .attributes
@@ -5808,6 +5809,17 @@ mod tests {
             host.surface_plans()
                 .iter()
                 .any(|plan| plan.owner == inner_root)
+        );
+        assert!(
+            views
+                .state
+                .borrow()
+                .preview
+                .as_ref()
+                .unwrap()
+                .scene()
+                .surface_plans()
+                .is_empty()
         );
         assert_eq!(views.inspector_field(FIELD).unwrap().value, "cached");
         assert!(

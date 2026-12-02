@@ -34,7 +34,8 @@ Percent 先以父内容区域为基准，再应用子项 margin 和尺寸限制�
 
 SizeBox、FrameContainer、ApplicationLayerHost、Canvas、ScrollView 和 ImageViewport
 提供 Slot 路径。Canvas 的虚拟内容范围独立于视口；ScrollView 的滚动轴保持未确定，
-滚动条改变内容宽度时重新测量。Button、Label、TextInput、Slider、ExternalImage 和
+滚动条改变内容宽度时重新测量。覆盖式滚动条沿用完整视口的测量结果；旧式滚动视图
+在一次布局中只在内容分配矩形改变时再次排列。Button、Label、TextInput、Slider、ExternalImage 和
 Typography 的 Slot 排列会改变实际控件矩形及内部内容布置。
 
 SizeBox 的兼容测量路径也先将显式 width／max-width 传给子控件，再取得换行高度，
@@ -47,6 +48,7 @@ SizeBox 的兼容测量路径也先将显式 width／max-width 传给子控件�
 ## 线性、网格、换行与停靠
 
 HBox/VBox 使用 `LinearSlot`，Grow 按可用主轴空间和 min/max 有界分配；无隐式 Shrink。
+同一次布局中，确定最终宽度后，只有轴约束发生变化的子项才重测换行高度。
 新四边 Padding 可通过 `set_padding_insets` 设置，原 `set_padding(Vec2)` 仍是对称参数。
 旧 children slice API 保留，兼容容器按 WidgetId 保存并同步父级 Slot。
 
@@ -66,3 +68,7 @@ slot_style_diagnostics；来源配置不成为第二份可写几何。
 
 `Visibility` 提供单内容的 Visible/Hidden/Collapsed；子控件身份保留，隐藏状态同时作用于绘制、
 命中、焦点和语义。声明式来源使用 SourceElementKey，与 XML id 和名称完全分开。
+
+线性容器可在一次根布局内把测量所得的 Slot 计划交给排列。两次内容尺寸上限必须一致，
+参与百分比、交叉轴 Stretch 或 Grow 的轴也必须具备相同的百分比基准。子项或约束变化
+会重新规划，结束根布局后丢弃所有尚未消费的计划。

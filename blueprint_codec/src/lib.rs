@@ -76,10 +76,12 @@ fn context<'a>(
     catalog: &'a [LibraryCatalogEntry],
     limits: ProgramCodecLimits,
 ) -> EncodeContext<'a> {
+    let definition_limits = def::DefinitionLimits::default();
     EncodeContext {
         catalog,
-        remaining_nodes: def::DefinitionLimits::default().nodes,
-        remaining_pins: def::DefinitionLimits::default().ports,
+        remaining_graphs: definition_limits.graphs,
+        remaining_nodes: definition_limits.nodes,
+        remaining_pins: definition_limits.ports,
         calls: vec![],
         remaining: limits.items.min(1_000_000),
         depth: 0,

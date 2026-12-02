@@ -350,6 +350,7 @@ impl UiRuntime {
 
     fn idle_transaction(&self) -> UiInputTransaction {
         UiInputTransaction {
+            pointer_move: false,
             input: UiInput {
                 pointer: self.pointer_position.map(|position| PointerState {
                     position,
@@ -565,6 +566,7 @@ fn transaction_from_event(event: &UiInputEvent) -> Option<UiInputTransaction> {
         }
     }
     Some(UiInputTransaction {
+        pointer_move: matches!(event.kind, UiInputEventKind::PointerMove),
         accessibility: None,
         input,
         focus,

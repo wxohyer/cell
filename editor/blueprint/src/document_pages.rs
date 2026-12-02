@@ -281,13 +281,10 @@ pub(crate) fn open(
         .groups
         .split_first()
         .ok_or_else(|| invalid("Program shell missing"))?;
-    if (shell.role, shell.first, shell.last) != (SHELL, UNKEYED, UNKEYED) {
-        return Err(invalid("invalid Program shell key"));
-    }
     let Shell {
         mut program,
         graph_order,
-    } = decode_group(asset, shell)?;
+    } = decode_shell(asset, shell)?;
     let BehaviorSource::Inline { definition } = &mut program.attachment.source else {
         return Err(invalid("Program shell is missing its inline definition"));
     };
@@ -451,6 +448,9 @@ pub(crate) fn prepare(
         .ok_or_else(|| invalid("prepared Program graph is missing"))?;
     let GraphTarget::Definition { graph, .. } = target;
     let mut splices = Vec::new();
+    if footprint.event_declarations {
+        edit_event_declarations(asset, pages, &current, &next, &mut splices)?;
+    }
     if footprint.topology
         || matches!(
             request.operation.as_str(),
@@ -535,6 +535,7 @@ fn definition(
 struct Effect {
     nodes: BTreeSet<NodeId>,
     topology: bool,
+    event_declarations: bool,
 }
 
 fn effect(
@@ -549,6 +550,7 @@ fn effect(
         .ok_or_else(|| invalid("paged Program action needs a complete graph identity"))?;
     let mut nodes = BTreeSet::new();
     let mut topology = false;
+    let mut event_declarations = false;
     for change in &diff.changes {
         let reference = match change {
             SemanticChange::NodeAdded { node } => &node.reference,
@@ -582,8 +584,19 @@ fn effect(
                 | "blueprint.wire_route_record"
                 | "blueprint.group_pins_record"
         );
+        event_declarations |= matches!(
+            reference.kind.as_str(),
+            "blueprint.event" | "blueprint.handler"
+        );
     }
-    Ok((target, Effect { nodes, topology }))
+    Ok((
+        target,
+        Effect {
+            nodes,
+            topology,
+            event_declarations,
+        },
+    ))
 }
 
 fn effect_node(
@@ -597,6 +610,46 @@ fn effect_node(
             (*candidate_owner, *candidate_target) == (owner, target)
         })
         .map(|(_, _, id)| id)
+}
+
+fn edit_event_declarations(
+    asset: AssetId,
+    pages: &ProjectDocumentPages,
+    before: &BlueprintWorkingDefinition,
+    after: &BlueprintWorkingDefinition,
+    splices: &mut Vec<ProjectDocumentPageSplice>,
+) -> Result<()> {
+    let old = pages
+        .groups
+        .first()
+        .ok_or_else(|| invalid("Program shell missing"))?;
+    let mut shell = decode_shell(asset, old)?;
+    let definition = shell
+        .program
+        .attachment
+        .inline_definition_mut()
+        .ok_or_else(|| invalid("Program shell is missing its inline definition"))?;
+    if definition.id != before.id()
+        || !definition.events.iter().eq(before.events())
+        || !definition.handlers.iter().eq(before.handlers())
+    {
+        return Err(invalid(
+            "Program shell declarations differ from author state",
+        ));
+    }
+    if definition.events.iter().eq(after.events())
+        && definition.handlers.iter().eq(after.handlers())
+    {
+        return Ok(());
+    }
+    definition.events = after.events().cloned().collect();
+    definition.handlers = after.handlers().cloned().collect();
+    splices.push(ProjectDocumentPageSplice {
+        start: 0,
+        remove: 1,
+        insert: vec![group(asset, SHELL, UNKEYED, UNKEYED, &shell)?],
+    });
+    Ok(())
 }
 
 fn edit_nodes(
@@ -839,6 +892,13 @@ fn decode_group<T: DeserializeOwned + Serialize>(
         return Err(invalid("Program page payload is not canonical"));
     }
     Ok(value)
+}
+
+fn decode_shell(asset: AssetId, shell: &ProjectDocumentPageGroup) -> Result<Shell> {
+    if (shell.role, shell.first, shell.last) != (SHELL, UNKEYED, UNKEYED) {
+        return Err(invalid("invalid Program shell key"));
+    }
+    decode_group(asset, shell)
 }
 
 fn same<T: Serialize>(before: &T, after: &T) -> Result<bool> {

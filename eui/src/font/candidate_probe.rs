@@ -71,7 +71,8 @@ fn candidate_cold_scenario_probe() {
         ]));
         sample_faces = manager
             .resolve_chain(&request)
-            .into_iter()
+            .iter()
+            .copied()
             .map(|id| BackendFace::new(fresh_source(manager.candidate_source(id).unwrap())))
             .collect();
     }

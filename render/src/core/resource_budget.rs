@@ -901,6 +901,39 @@ impl FramePins {
         self.resources.entry(key).or_insert_with(|| lease.clone());
         Ok(())
     }
+    /// Add an optional pass's entire working set or leave the frame unchanged.
+    pub(crate) fn retain_resources(&mut self, leases: &[&ResourceLease]) -> Result<()> {
+        if leases
+            .iter()
+            .any(|lease| !Arc::ptr_eq(&self.inner, &lease.binding.allocation.inner))
+        {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        valid(&lock(&self.inner.state))?;
+        let key = |lease: &ResourceLease| (lease.consumer_id(), lease.key());
+        let additional = leases
+            .iter()
+            .enumerate()
+            .filter(|(index, lease)| {
+                let candidate = key(lease);
+                !self.resources.contains_key(&candidate)
+                    && leases[..*index].iter().all(|prior| key(prior) != candidate)
+            })
+            .count();
+        if self.resources.len() + self.physical.len() + additional
+            > self.inner.limits.max_frame_pins
+        {
+            return Err(ResourceBudgetError::LimitExceeded(
+                "frame resource pin count exceeded",
+            ));
+        }
+        for &lease in leases {
+            self.resources
+                .entry(key(lease))
+                .or_insert_with(|| lease.clone());
+        }
+        Ok(())
+    }
     pub fn retain_physical(&mut self, lease: &PhysicalLease) -> Result<()> {
         self.admit_pin(
             Arc::ptr_eq(&self.inner, &lease.allocation.inner),
@@ -1065,6 +1098,34 @@ mod tests {
             .unwrap()
             .commit()
             .unwrap()
+    }
+
+    #[test]
+    fn optional_pass_pins_are_atomic_and_deduplicate_bindings() {
+        let budget = DeviceBudget::new(
+            7,
+            DeviceBudgetLimits {
+                max_frame_pins: 2,
+                ..Default::default()
+            },
+        );
+        let owner = consumer(&budget, 8);
+        let required = resource(&budget, &owner, 1, 1);
+        let binding = resource(&budget, &owner, 1, 1);
+        let optional_a = resource(&budget, &owner, 2, 1);
+        let optional_b = resource(&budget, &owner, 3, 1);
+        let mut pins = FramePins::new(&budget).unwrap();
+        pins.retain_resource(&required).unwrap();
+        assert_eq!(
+            pins.retain_resources(&[&binding, &optional_a, &optional_b]),
+            Err(ResourceBudgetError::LimitExceeded(
+                "frame resource pin count exceeded"
+            ))
+        );
+        assert_eq!(pins.resources.len(), 1);
+        pins.retain_resources(&[&binding, &optional_b, &optional_b])
+            .unwrap();
+        assert_eq!(pins.resources.len(), 2);
     }
 
     #[test]

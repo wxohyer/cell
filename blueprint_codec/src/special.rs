@@ -332,6 +332,11 @@ impl Codec for Arc<Graph> {
         if c.depth >= 16 {
             return Err("subgraph depth exceeded".into());
         }
+        // Each occurrence is stored inline, including repeated references to one Arc.
+        c.remaining_graphs = c
+            .remaining_graphs
+            .checked_sub(1)
+            .ok_or("program graph budget exceeded")?;
         c.depth += 1;
         let result = self
             .nodes

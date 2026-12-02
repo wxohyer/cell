@@ -70,6 +70,8 @@ pub(super) struct MeasuredText {
     pub width: f32,
     pub height: f32,
     pub shape_calls: usize,
+    /// 整段完整整形的物理宽度阈值；仅单行结果可用于跨约束复用。
+    pub single_line_fit_px: Option<f32>,
     next_line_top: f32,
     pub missing_clusters: Vec<Range<usize>>,
     pub compatibility_clusters: Vec<Range<usize>>,
@@ -132,6 +134,7 @@ pub(super) fn measure(
             width: 0.0,
             height: 0.0,
             shape_calls: 0,
+            single_line_fit_px: None,
             next_line_top: 0.0,
             missing_clusters: Vec::new(),
             compatibility_clusters: Vec::new(),
@@ -196,6 +199,7 @@ pub(super) fn measure_with_instances(
             width: 0.0,
             height: 0.0,
             shape_calls: 0,
+            single_line_fit_px: None,
             next_line_top: 0.0,
             missing_clusters: Vec::new(),
             compatibility_clusters: Vec::new(),
@@ -234,6 +238,7 @@ pub(super) fn measure_with_instances(
         width: 0.0,
         height: 0.0,
         shape_calls: 0,
+        single_line_fit_px: None,
         next_line_top: 0.0,
         missing_clusters: Vec::new(),
         compatibility_clusters: Vec::new(),
@@ -288,6 +293,9 @@ pub(super) fn measure_with_instances(
     // caret(text.len()) 自然钳制到此；同 x 增加第二停点会破坏 caret → hit_test 往返。
     if !result.height.is_finite() {
         return Err(BackendError::Budget("layout height"));
+    }
+    if lines.len() != 1 {
+        result.single_line_fit_px = None;
     }
     result.geometry = Arc::new(TextGeometry { lines });
     Ok(result)
@@ -417,6 +425,7 @@ fn paragraph(
                 descent: metrics.descent.floor(),
                 new_line_size: (metrics.ascent + metrics.descent + metrics.leading).ceil(),
             },
+            false,
             faces,
             instances,
             options,
@@ -426,8 +435,7 @@ fn paragraph(
             ink_cache,
         );
     }
-    // 段落整形给出固定宽度估计；最终每行按真实上下文重新整形，
-    // 不安全断点和连字内部断点不复用过期字形。
+    // 整段已具有完整上下文；仅在断行改变上下文时重新整形。
     let initial = shape_units(
         text,
         &units,
@@ -437,6 +445,21 @@ fn paragraph(
         options,
         &mut result.shape_calls,
     )?;
+    let fit_width = initial
+        .boundaries
+        .iter()
+        .fold(initial.width, |w, stop| w.max(stop.x));
+    let fits = options
+        .max_width
+        .is_none_or(|width| fit_width <= width * options.scale);
+    if fits && options.max_reshapes_per_line > 0 {
+        if lines.is_empty() {
+            result.single_line_fit_px = Some(fit_width);
+        }
+        return publish_line(
+            initial, hard_break, faces, instances, options, limits, result, lines, ink_cache,
+        );
+    }
     let initial_stops = initial.boundaries;
     drop(initial.runs);
     let mut start = 0;
@@ -461,7 +484,7 @@ fn paragraph(
             }
         }
         let mut attempts = 0;
-        let mut line = loop {
+        let line = loop {
             if attempts >= options.max_reshapes_per_line {
                 return Err(BackendError::Budget("line reshaping attempts"));
             }
@@ -484,16 +507,16 @@ fn paragraph(
             }
             end -= 1;
         };
-        if hard_break && end == units.len() {
-            let metrics = first_line_metrics(faces, instances, limits)?;
-            line.ascent = line.ascent.max(metrics.ascent.ceil());
-            line.descent = line.descent.max(metrics.descent.floor());
-            line.new_line_size = line
-                .new_line_size
-                .max((metrics.ascent + metrics.descent + metrics.leading).ceil());
-        }
         publish_line(
-            line, faces, instances, options, limits, result, lines, ink_cache,
+            line,
+            hard_break && end == units.len(),
+            faces,
+            instances,
+            options,
+            limits,
+            result,
+            lines,
+            ink_cache,
         )?;
         start = end;
     }
@@ -648,7 +671,8 @@ fn first_line_metrics(
     Err(last_error)
 }
 fn publish_line(
-    line: LineShape,
+    mut line: LineShape,
+    hard_break: bool,
     faces: &[BackendFace],
     instances: &[InstanceKey],
     options: LayoutOptions,
@@ -659,6 +683,14 @@ fn publish_line(
 ) -> Result<()> {
     if lines.len() >= options.max_lines {
         return Err(BackendError::Budget("layout lines"));
+    }
+    if hard_break {
+        let metrics = first_line_metrics(faces, instances, limits)?;
+        line.ascent = line.ascent.max(metrics.ascent.ceil());
+        line.descent = line.descent.max(metrics.descent.floor());
+        line.new_line_size = line
+            .new_line_size
+            .max((metrics.ascent + metrics.descent + metrics.leading).ceil());
     }
     let top = result.next_line_top;
     let ascent = line.ascent / options.scale;

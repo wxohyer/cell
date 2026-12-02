@@ -9,16 +9,21 @@ pub(super) struct HostAccessibility {
     adapter: Option<macos::MacAccessibility>,
 }
 impl HostAccessibility {
-    pub fn new(window: &Arc<Window>) -> Self {
-        let _ = window;
+    pub fn new(window: &Arc<Window>, enabled: bool) -> Self {
+        let _ = (window, enabled);
         Self {
             #[cfg(target_os = "macos")]
-            adapter: match macos::MacAccessibility::new(window) {
-                Ok(adapter) => Some(adapter),
-                Err(error) => {
-                    log::warn!("macOS accessibility adapter unavailable: {error}");
-                    None
+            adapter: if enabled {
+                match macos::MacAccessibility::new(window) {
+                    Ok(adapter) => Some(adapter),
+                    Err(error) => {
+                        log::warn!("macOS accessibility adapter unavailable: {error}");
+                        None
+                    }
                 }
+            } else {
+                log::debug!(target: "cell_host_trace", "native AX publication disabled");
+                None
             },
         }
     }
@@ -53,7 +58,7 @@ impl HostAccessibility {
             // tree is unnecessary when its cached native projection is current.
             if adapter.should_publish(changed) {
                 let tree = tree();
-                adapter.publish(tree.as_ref(), changed);
+                adapter.publish(tree);
             }
         }
     }

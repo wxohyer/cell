@@ -1,5 +1,7 @@
 //! 复选框控件，表示可独立切换的布尔值。
 
+use std::cell::Cell;
+
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;
 
@@ -10,11 +12,12 @@ use super::{
     widget::{
         CheckedState, EventContext, EventState, LayoutConstraints, SemanticsRole, UiEvent,
         UiEventKind, UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId, WidgetInvalidation,
-        WidgetSemantics, WidgetUpdate, estimate_text_size_with_options,
+        WidgetSemantics, WidgetUpdate, active_font_measurement_stamp,
+        editing_text_layout_with_request, estimate_text_size_with_options, font_measurement_stamp,
     },
 };
 use crate::{
-    font::{FontRequest, FontRole, TextLayoutOptions},
+    font::{FontRequest, FontRole, MeasurementStamp, TextLayoutOptions},
     frame::Shadow,
     motion::{InteractionMotion, MotionTheme, SelectionMotion},
     renderer::{Renderer, StrokeStyle},
@@ -29,12 +32,29 @@ pub enum CheckboxEvent {
     Changed(bool),
 }
 
+/// Only scalar metrics are retained; glyphs stay in the bounded font cache.
+#[derive(Clone, Copy, Debug)]
+struct NaturalLabel {
+    stamp: MeasurementStamp,
+    font_size: f32,
+    size: Vec2,
+    wrap_threshold: f32,
+}
+
+impl NaturalLabel {
+    fn fits(self, width: f32) -> bool {
+        // Let shaping resolve exact-fit and fractional scale rounding.
+        width > self.wrap_threshold
+    }
+}
+
 /// 保留勾选、半选视觉与按压状态，并通过用户动作报告切换的复选框。
 #[derive(Clone, Debug)]
 pub struct Checkbox {
     id: WidgetId,
     field_label: Option<crate::semantics::FieldLabel>,
     label: String,
+    natural_label: Cell<Option<NaturalLabel>>,
     checked: bool,
     indeterminate: bool,
     keyboard_pressed: bool,
@@ -73,6 +93,7 @@ impl Checkbox {
             id: Uuid::new_v4(),
             field_label: None,
             label,
+            natural_label: Cell::new(None),
             checked: false,
             indeterminate: false,
             keyboard_pressed: false,
@@ -102,6 +123,7 @@ impl Checkbox {
         let new_label = label.into();
         if self.label != new_label {
             self.label = new_label;
+            self.natural_label.set(None);
             self.dirty = true;
             self.layout_dirty = true;
         }
@@ -208,7 +230,47 @@ impl Checkbox {
         })
     }
 
-    fn measure_label(&self, width: Option<f32>) -> Vec2 {
+    fn natural_label(&self) -> Option<NaturalLabel> {
+        if self.label.is_empty() {
+            return None;
+        }
+        let stamp = font_measurement_stamp();
+        if let Some(cached) = self.natural_label.get()
+            && cached.stamp == stamp
+            && cached.font_size == self.style.font_size
+        {
+            return Some(cached);
+        }
+        let measured = editing_text_layout_with_request(
+            &self.label,
+            self.style.font_size,
+            None,
+            &FontRequest::role(FontRole::Ui),
+        )
+        .ok()?;
+        let mut wrap_threshold = 0.0_f32;
+        for line in &measured.geometry.lines {
+            wrap_threshold = wrap_threshold.max(line.advance_width);
+            for stop in &line.boundaries {
+                wrap_threshold = wrap_threshold.max(stop.x);
+            }
+        }
+        let metrics = NaturalLabel {
+            stamp: measured.stamp,
+            font_size: self.style.font_size,
+            size: measured.bounds.size(),
+            wrap_threshold,
+        };
+        self.natural_label.set(Some(metrics));
+        Some(metrics)
+    }
+
+    fn measure_label(&self, width: Option<f32>, natural: Option<NaturalLabel>) -> Vec2 {
+        if let Some(metrics) = natural
+            && width.is_none_or(|w| metrics.fits(w))
+        {
+            return metrics.size;
+        }
         estimate_text_size_with_options(
             &self.label,
             self.style.font_size,
@@ -221,7 +283,8 @@ impl Checkbox {
     }
 
     fn measured_size(&self, width: f32) -> Vec2 {
-        let label_size = self.measure_label(self.label_width(width));
+        let natural = self.natural_label();
+        let label_size = self.measure_label(self.label_width(width), natural);
         let spacing = if self.label.is_empty() {
             0.0
         } else {
@@ -233,7 +296,7 @@ impl Checkbox {
         // 保留换行时使用的宽度；若收缩到最长渲染行的宽度，
         // 最终排列可能再次触发换行。
         let measured_width = if let Some(available) = self.label_width(width)
-            && self.measure_label(None).x > available
+            && self.measure_label(None, natural).x > available
         {
             width.max(self.style.min_size.x)
         } else {
@@ -288,7 +351,8 @@ impl Checkbox {
             self.dirty = true;
         }
 
-        let label_size = self.measure_label(self.label_width(self.bounds.width()));
+        let label_size =
+            self.measure_label(self.label_width(self.bounds.width()), self.natural_label());
         let text_x = self.box_rect.max.x
             + if label_size.x > 0.0 {
                 self.style.spacing
@@ -659,7 +723,13 @@ impl Widget for Checkbox {
                 &self.label,
                 self.style.font_size,
                 self.text_origin,
-                self.label_width(self.bounds.width()),
+                self.label_width(self.bounds.width()).filter(|width| {
+                    !self.natural_label.get().is_some_and(|metrics| {
+                        metrics.font_size == self.style.font_size
+                            && Some(metrics.stamp) == active_font_measurement_stamp()
+                            && metrics.fits(*width)
+                    })
+                }),
                 &FontRequest::role(FontRole::Ui),
             );
             // 按实际字形墨迹居中，不根据字号或行度量猜测位置。
@@ -893,6 +963,40 @@ impl Checkbox {
 mod tests {
     use super::*;
     use crate::widgets::widget::PointerState;
+
+    #[test]
+    fn natural_metrics_match_constrained_layout_across_wrap_thresholds() {
+        let mut checkbox = Checkbox::new("");
+        for label in ["中文 checkbox", "line one\n第二行", "ffi trailing  "] {
+            checkbox.set_label(label);
+            assert!(checkbox.natural_label.get().is_none());
+            let metrics = checkbox.natural_label().unwrap();
+            for width in [
+                4.,
+                metrics.wrap_threshold - 1.,
+                metrics.wrap_threshold,
+                metrics.wrap_threshold + 1.,
+                400.,
+            ] {
+                let width = Some(width.max(1.));
+                let expected = estimate_text_size_with_options(
+                    label,
+                    checkbox.style.font_size,
+                    &FontRequest::role(FontRole::Ui),
+                    TextLayoutOptions {
+                        max_width: width,
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(checkbox.measure_label(width, Some(metrics)), expected);
+            }
+        }
+        checkbox.style_mut().font_size += 3.;
+        assert_eq!(
+            checkbox.natural_label().unwrap().font_size,
+            checkbox.style.font_size
+        );
+    }
 
     #[test]
     fn checkbox_toggle_with_pointer() {

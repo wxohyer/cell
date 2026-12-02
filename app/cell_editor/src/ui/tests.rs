@@ -1,5 +1,16 @@
 //! Integration regressions for the production Host; no parallel author model.
 #[test]
+fn workbench_declares_both_sidebars_as_surface_boundaries() {
+    use super::*;
+    let app = CellEditor::new();
+    let policies = app.declarative.output().surface_policies();
+    assert_eq!(policies.len(), 2);
+    for owner in [app.ids.primary_side_bar, app.ids.secondary_side_bar] {
+        assert!(policies.contains(&(owner, eui::UiSurfacePolicy::Cached)));
+    }
+}
+
+#[test]
 fn mac_title_bar_layout_controls_are_interactive_not_window_drag_hits() {
     use super::*;
     use eui_winit::PlatformKind;

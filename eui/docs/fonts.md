@@ -134,6 +134,10 @@ Label { font-family: system-ui, sans-serif; }
 与固定后端配置；像素 trim 不使逻辑结果失效，目录／DPR 变化则使旧命中、IME 与公式几何失去资格。
 直接 Scene render、capture 和 mesh snapshot 同样安装该 service scope。
 
+每个字体目录按角色、显式字族列表、字重和样式复用最近 64 项后备链解析结果。
+窗口大小和换行宽度变化时可复用字体顺序，文字测量仍按实际约束执行。
+注册字体、设置别名、更改默认字族或后备顺序会清空该目录的解析缓存。
+
 布局保留 Harfrust 的分数 advance／offset，不再把每个 physical glyph advance 单独向上
 取整；hinted ink 与布局推进分开。这是批准设计中的固定策略，不能为了匹配旧字号取整
 再次替换 shaping 的 advance。旧 Fontdue 每字形 ceil 的累计误差会改变英文／混排行宽

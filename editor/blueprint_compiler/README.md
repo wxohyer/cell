@@ -13,6 +13,7 @@
   目录必须由组合根从可信实现构造，作者快照不会授予执行权限。
 - `node_lowering` 直接将普通 `NodeData` 转成运行节点；不临时创建 `BlueprintEditor`。
 - `trial_definition` 仅构造一次试跑入口的临时依赖闭包，不改写作者文档。
+- 完整编译和试跑均忽略禁用节点的连线，输入可使用其默认值。同步调用环检查覆盖局部函数调用和 `ForEach` 的函数体。
 
 生产依赖只有 `blueprint`、`blueprint_definition` 与 `cell_blueprint_function` 的纯合同能力；
 不依赖 Project、存储、EUI、Widget、具体编辑器或应用。作者命令、函数调用节点创建、导入、

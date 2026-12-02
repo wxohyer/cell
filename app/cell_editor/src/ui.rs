@@ -97,6 +97,9 @@ mod function_libraries;
 mod function_library_integration;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod function_library_integration_tests;
+#[cfg(target_os = "macos")]
+#[path = "ui/global_settings.rs"]
+mod global_settings;
 #[path = "ui/graph_navigation.rs"]
 mod graph_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -260,6 +263,14 @@ struct CellEditorIds {
     title_menu: WidgetId,
     project_modal: WidgetId,
     project_settings_modal: WidgetId,
+    #[cfg(target_os = "macos")]
+    global_settings_modal: WidgetId,
+    #[cfg(target_os = "macos")]
+    global_settings_accessibility: WidgetId,
+    #[cfg(target_os = "macos")]
+    global_settings_message: WidgetId,
+    #[cfg(target_os = "macos")]
+    global_settings_close: WidgetId,
     project_switch_modal: WidgetId,
     debugger_panel: WidgetId,
     behavior_reuse_panel: WidgetId,
@@ -610,6 +621,14 @@ impl CellEditor {
         );
         let ids = CellEditorIds::from_output(declarative.output())
             .expect("Cell Editor layout is missing required ids");
+        // The same desktop binary can compare the two marked regions with direct painting.
+        let surface_cache_enabled = cfg!(not(target_arch = "wasm32"))
+            && std::env::var("CELL_UI_SURFACE_CACHE").is_ok_and(|value| value == "1");
+        declarative
+            .runtime_mut()
+            .scene_mut()
+            .set_surface_cache_enabled(surface_cache_enabled);
+        log::debug!(target: "cell_ui_surface", "enabled={surface_cache_enabled} hierarchy={:?} inspector={:?}", ids.primary_side_bar, ids.secondary_side_bar);
         let project_controller = ProjectController::new();
         declarative.view_model_mut().insert(
             "editor.active-status".into(),
@@ -3886,6 +3905,10 @@ impl CellEditor {
 }
 
 impl EuiApplication for CellEditor {
+    fn native_accessibility_enabled() -> bool {
+        crate::runtime_options::frozen().native_accessibility
+    }
+
     fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
         #[cfg(feature = "pathtrace")]
         return render::pathtrace::gpu_requirements(false);
@@ -5089,6 +5112,11 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
+            #[cfg(target_os = "macos")]
+            if self.handle_global_settings_action(action) {
+                changed = true;
+                continue;
+            }
             if self.handle_project_settings_action(action) {
                 changed = true;
                 continue;
@@ -5537,6 +5565,11 @@ impl EuiApplication for CellEditor {
                     && (value == "user" || value == "settings")
                 {
                     changed |= self.reset_global_activity();
+                    #[cfg(target_os = "macos")]
+                    if value == "settings" {
+                        self.open_global_settings();
+                        changed = true;
+                    }
                 }
             }
         }
@@ -5837,6 +5870,14 @@ impl CellEditorIds {
             title_menu: id("title-menu")?,
             project_modal: id("project-modal")?,
             project_settings_modal: id("project-settings-modal")?,
+            #[cfg(target_os = "macos")]
+            global_settings_modal: id("global-settings-modal")?,
+            #[cfg(target_os = "macos")]
+            global_settings_accessibility: id("global-settings-accessibility")?,
+            #[cfg(target_os = "macos")]
+            global_settings_message: id("global-settings-message")?,
+            #[cfg(target_os = "macos")]
+            global_settings_close: id("global-settings-close")?,
             project_switch_modal: id("project-switch-modal")?,
             debugger_panel: id("runtime-debugger-panel")?,
             behavior_reuse_panel: id("behavior-reuse-panel")?,

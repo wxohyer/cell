@@ -591,16 +591,29 @@ pub fn apply_member_move(
             "invalid member move",
         )
         .map_err(|e| e.to_string())?;
-        let node = graph
-            .presentation
-            .nodes
-            .get_mut(id)
-            .ok_or("move member missing")?;
+        let mut appearance = match graph.presentation.nodes.get(id) {
+            Some(appearance) => appearance.clone(),
+            None => {
+                let node = graph
+                    .nodes
+                    .iter()
+                    .find(|node| node.id == *id)
+                    .ok_or("move member missing")?;
+                graph.node_presentation(node)
+            }
+        };
         deltas.insert(
             *id,
-            [position.x - node.position[0], position.y - node.position[1]],
+            [
+                position.x - appearance.position[0],
+                position.y - appearance.position[1],
+            ],
         );
-        node.position = [position.x, position.y];
+        let next_position = [position.x, position.y];
+        if appearance.position.map(f32::to_bits) != next_position.map(f32::to_bits) {
+            appearance.position = next_position;
+            graph.presentation.nodes.insert(*id, appearance);
+        }
     }
     for group in graph.presentation.groups.values_mut() {
         group.position = moved_group_position(group, &deltas);
@@ -612,9 +625,10 @@ pub fn apply_member_move(
 
 fn install_presentation(editor: &mut crate::BlueprintEditor, next: GraphPresentation) {
     for node in &mut editor.nodes {
-        let presentation = &next.nodes[&node.id];
-        node.position = math::Vec2::new(presentation.position[0], presentation.position[1]);
-        node.size = math::Vec2::new(presentation.size[0], presentation.size[1]);
+        if let Some(presentation) = next.nodes.get(&node.id) {
+            node.position = math::Vec2::new(presentation.position[0], presentation.position[1]);
+            node.size = math::Vec2::new(presentation.size[0], presentation.size[1]);
+        }
     }
     editor.presentation = next;
 }

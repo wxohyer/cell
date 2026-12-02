@@ -23,7 +23,45 @@ use winit::{
 
 const ROOT: NodeId = NodeId(0);
 type ActionQueue = Arc<Mutex<Vec<ActionRequest>>>;
-type InitialTree = Arc<Mutex<Option<TreeUpdate>>>;
+type InitialTree = Arc<Mutex<InitialState>>;
+
+enum InitialSnapshot {
+    Source(ConversionSnapshot),
+    Converted(TreeUpdate),
+}
+
+#[derive(Default)]
+struct InitialState {
+    snapshot: Option<InitialSnapshot>,
+    mapping: NodeMapping,
+}
+
+fn tree_info() -> TreeInfo {
+    let mut info = TreeInfo::new(ROOT);
+    info.toolkit_name = Some("Cell EUI".into());
+    info.toolkit_version = Some(env!("CARGO_PKG_VERSION").into());
+    info
+}
+
+impl InitialState {
+    fn tree_for_activation(&mut self) -> Option<TreeUpdate> {
+        if let Some(InitialSnapshot::Source(source)) = &self.snapshot {
+            let (nodes, focus) =
+                self.mapping
+                    .convert_optional(source.tree.as_ref(), &source.title, source.scale);
+            self.snapshot = Some(InitialSnapshot::Converted(TreeUpdate {
+                nodes: nodes.into_iter().collect(),
+                tree: Some(tree_info()),
+                tree_id: TreeId::ROOT,
+                focus,
+            }));
+        }
+        match &self.snapshot {
+            Some(InitialSnapshot::Converted(tree)) => Some(tree.clone()),
+            _ => None,
+        }
+    }
+}
 
 /// Exactly the inputs of NodeMapping::convert_optional. No paint/lease revision
 /// stands in for a complete source tree; one previous snapshot is retained.
@@ -91,7 +129,7 @@ impl ActivationHandler for Activation {
     fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
         self.requested.store(true, Ordering::Release);
         self.wake.request(&self.window);
-        let tree = self.initial_tree.lock().unwrap().clone();
+        let tree = self.initial_tree.lock().unwrap().tree_for_activation();
         log::debug!(target: "cell_host_trace", "AX initial tree ready={} nodes={}", tree.is_some(), tree.as_ref().map_or(0, |tree| tree.nodes.len()));
         tree
     }
@@ -112,9 +150,9 @@ pub(super) struct MacAccessibility {
     adapter: SubclassingAdapter,
     requested: Arc<AtomicBool>,
     actions: ActionQueue,
-    mapping: NodeMapping,
     wake: Arc<HostWake>,
     active: bool,
+    initialized: bool,
     previous: HashMap<NodeId, Node>,
     conversion_cache: SemanticConversionCache,
     initial_tree: InitialTree,
@@ -149,9 +187,9 @@ impl MacAccessibility {
             adapter,
             requested,
             actions,
-            mapping: Default::default(),
             wake,
             active: false,
+            initialized: false,
             previous: HashMap::new(),
             conversion_cache: Default::default(),
             initial_tree,
@@ -172,55 +210,63 @@ impl MacAccessibility {
         }
     }
     pub fn take_actions(&mut self) -> Vec<SemanticsActionRequest> {
-        std::mem::take(&mut *self.actions.lock().unwrap())
+        let actions = std::mem::take(&mut *self.actions.lock().unwrap());
+        if actions.is_empty() {
+            return Vec::new();
+        }
+        let initial = self.initial_tree.lock().unwrap();
+        actions
             .into_iter()
-            .filter_map(|request| self.mapping.action(request))
+            .filter_map(|request| initial.mapping.action(request))
             .collect()
     }
     pub fn should_publish(&self, changed: bool) -> bool {
-        changed || self.requested.load(Ordering::Acquire) || self.previous.is_empty()
+        changed || self.requested.load(Ordering::Acquire) || !self.initialized
     }
-    pub fn publish(&mut self, tree: Option<&SemanticsNode>, _changed: bool) {
+    pub fn publish(&mut self, tree: Option<SemanticsNode>) {
         let full = self.requested.swap(false, Ordering::AcqRel);
         self.active |= full;
         let title = self.window.title();
         let scale = self.window.scale_factor();
-        let first_ready = self.initial_tree.lock().unwrap().is_none();
+        let mut initial = self.initial_tree.lock().unwrap();
+        if !self.active {
+            // Keep the latest coherent semantics for the synchronous native
+            // activation callback without converting and cloning a native tree
+            // on every frame while accessibility is idle.
+            initial.snapshot = Some(InitialSnapshot::Source(ConversionSnapshot {
+                tree,
+                title,
+                scale,
+            }));
+            self.initialized = true;
+            return;
+        }
         let Some((nodes, focus)) = self.conversion_cache.convert_if_needed(
-            &mut self.mapping,
-            tree,
+            &mut initial.mapping,
+            tree.as_ref(),
             &title,
             scale,
-            full || first_ready || self.previous.is_empty(),
+            full || !self.initialized || self.previous.is_empty(),
         ) else {
-            // Preserve the previous converted map and prepared activation tree.
-            // Native focus notifications remain independent in observe_input.
             return;
         };
-        let updates = nodes
-            .iter()
-            .filter(|(id, node)| full || self.previous.get(id) != Some(node))
-            .map(|(id, node)| (*id, node.clone()))
-            .collect();
-        let mut info = TreeInfo::new(ROOT);
-        info.toolkit_name = Some("Cell EUI".into());
-        info.toolkit_version = Some(env!("CARGO_PKG_VERSION").into());
-        let initial = TreeUpdate {
+        let info = tree_info();
+        initial.snapshot = Some(InitialSnapshot::Converted(TreeUpdate {
             nodes: nodes.iter().map(|(id, node)| (*id, node.clone())).collect(),
             tree: Some(info.clone()),
             tree_id: TreeId::ROOT,
             focus,
-        };
-        *self.initial_tree.lock().unwrap() = Some(initial);
-        if first_ready {
-            log::debug!(target: "cell_host_trace", "AX prepared initial tree nodes={}", nodes.len());
-        }
+        }));
+        self.initialized = true;
+        drop(initial);
+        let nodes_changed = nodes
+            .iter()
+            .filter(|(id, node)| full || self.previous.get(id) != Some(node))
+            .map(|(id, node)| (*id, node.clone()))
+            .collect();
         self.previous = nodes;
-        if !self.active {
-            return;
-        }
         let update = TreeUpdate {
-            nodes: updates,
+            nodes: nodes_changed,
             tree: Some(info),
             tree_id: TreeId::ROOT,
             focus,
@@ -679,25 +725,41 @@ mod tests {
         assert!(mapping.action(focus_request(old)).is_none());
     }
     #[test]
-    fn initial_activation_returns_prepared_tree_and_still_wakes_host() {
-        let update = TreeUpdate {
-            nodes: vec![(ROOT, Node::new(Role::Window))],
-            tree: Some(TreeInfo::new(ROOT)),
-            tree_id: TreeId::ROOT,
-            focus: ROOT,
-        };
-        let requested = Arc::new(AtomicBool::new(false));
+    fn initial_activation_converts_latest_source_and_reuses_its_native_identity() {
+        let id = WidgetId::new_v4();
         let mut activation = Activation {
-            requested: requested.clone(),
+            requested: Arc::new(AtomicBool::new(false)),
             window: Weak::new(),
             wake: Arc::new(HostWake::default()),
-            initial_tree: Arc::new(Mutex::new(Some(update))),
+            initial_tree: InitialTree::default(),
         };
-        let tree = activation.request_initial_tree().unwrap();
-        assert_eq!(tree.nodes.len(), 1);
-        assert!(requested.load(Ordering::Acquire));
-        *activation.initial_tree.lock().unwrap() = None;
         assert!(activation.request_initial_tree().is_none());
+        {
+            let mut initial = activation.initial_tree.lock().unwrap();
+            initial.snapshot = Some(InitialSnapshot::Source(ConversionSnapshot {
+                tree: Some(source(id)),
+                title: "Latest classroom".into(),
+                scale: 2.0,
+            }));
+            assert!(initial.mapping.ids.is_empty());
+        }
+
+        let update = activation.request_initial_tree().unwrap();
+        assert!(
+            update
+                .nodes
+                .iter()
+                .any(|(id, node)| { *id == ROOT && node.label() == Some("Latest classroom") })
+        );
+        assert!(activation.requested.load(Ordering::Acquire));
+        let mut initial = activation.initial_tree.lock().unwrap();
+        let native_id = initial.mapping.ids[&id];
+        assert!(update.nodes.iter().any(|(id, _)| *id == native_id));
+        let (next_frame, _) =
+            initial
+                .mapping
+                .convert_optional(Some(&source(id)), "Latest classroom", 2.);
+        assert!(next_frame.contains_key(&native_id));
     }
     #[test]
     fn removed_nodes_release_mapping_and_reject_stale_actions_without_reusing_ids() {

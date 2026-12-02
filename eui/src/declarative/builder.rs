@@ -14,7 +14,7 @@ use math::{Color32, CornerRadii, Stroke, Vec2};
 
 use crate::{
     FontFamilyList, Frame, FrameBrush, FrameRole, IconRef, IconSize, ImageHandle, Margin,
-    NineSlice, NineSliceBrush, SdfBrush, SdfGlow, Shadow, Theme,
+    NineSlice, NineSliceBrush, SdfBrush, SdfGlow, Shadow, Theme, UiSurfacePolicy,
     layout::{
         Canvas, DockItem, DockPanel, DockSize, GridPanel, HBox, Panel, SizeBox, Splitter,
         SplitterCollapseIconMode, SplitterOrientation, SplitterPanel, SplitterPanelConfig,
@@ -233,9 +233,22 @@ pub struct BuildOutput {
     binding_validation: RefCell<BTreeMap<WidgetId, BindingValidation>>,
     slot_style_diagnostics: RefCell<BTreeMap<WidgetId, String>>,
     commands: CommandMap,
+    surface_policies: Vec<(WidgetId, UiSurfacePolicy)>,
 }
 
 impl BuildOutput {
+    /// Runtime container paint policies keyed by original widget identity.
+    pub fn surface_policies(&self) -> &[(WidgetId, UiSurfacePolicy)] {
+        &self.surface_policies
+    }
+
+    /// Register this document's opted-in containers in its mounted scene.
+    pub fn apply_surface_policies(&self, scene: &mut UiScene) {
+        for &(owner, policy) in &self.surface_policies {
+            scene.set_surface_policy(self.attachment_widget(owner), policy);
+        }
+    }
+
     /// 对已构建候选应用相同的工厂、样式与绑定诊断规则，不重复创建 Widget 树。
     pub fn validate_diagnostics(&self, root_tag: &str) -> Result<(), DeclarativeError> {
         let style = self.style_diagnostics();
@@ -645,6 +658,7 @@ impl UiDocument {
             style_diagnostics: builder.style_diagnostics,
             binding_validation: RefCell::new(BTreeMap::new()),
             commands: builder.commands,
+            surface_policies: builder.surface_policies,
         })
     }
 }
@@ -665,6 +679,7 @@ struct Builder<'a> {
     slot_style_bindings: HashMap<WidgetId, SlotStyleBinding>,
     style_diagnostics: Vec<String>,
     commands: CommandMap,
+    surface_policies: Vec<(WidgetId, UiSurfacePolicy)>,
 }
 
 impl WidgetBuildContext for Builder<'_> {
@@ -697,7 +712,8 @@ pub fn author_validation_builder_allocation() -> (u64, u64) {
         + size_of::<WidgetDescriptor>()
         + size_of::<WidgetLayoutDescriptor>()
         + size_of::<(String, WidgetId)>()
-        + size_of::<(SourceElementKey, WidgetId)>();
+        + size_of::<(SourceElementKey, WidgetId)>()
+        + size_of::<(WidgetId, UiSurfacePolicy)>();
     (
         fixed as u64,
         node as u64
@@ -802,6 +818,7 @@ impl<'a> Builder<'a> {
             slot_style_bindings: HashMap::new(),
             style_diagnostics: Vec::new(),
             commands: CommandMap::default(),
+            surface_policies: Vec::new(),
         }
     }
 }
@@ -1053,6 +1070,23 @@ impl Builder<'_> {
             && self.ids.insert(id.to_string(), widget).is_some()
         {
             return Err(DeclarativeError::DuplicateId(id.to_string()));
+        }
+        if let Some(policy) = element.attribute("render-surface") {
+            if descriptor.child_policy == WidgetChildPolicy::None {
+                return Err(build_error(element, "render-surface requires a container"));
+            }
+            match policy {
+                "cached" => self
+                    .surface_policies
+                    .push((widget, UiSurfacePolicy::Cached)),
+                "direct" => {}
+                _ => {
+                    return Err(build_error(
+                        element,
+                        "render-surface must be direct or cached",
+                    ));
+                }
+            }
         }
         let (binding, command) = parse_metadata(element, descriptor, binding_adapter)?;
         if let Some((path, property, adapter)) = binding {

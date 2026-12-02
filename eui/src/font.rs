@@ -42,8 +42,9 @@ pub use manager::{
 pub use measurement::LogicalMeasurementResidency;
 #[cfg(test)]
 pub(crate) use measurement::MeasuredSourceDiagnostic;
+pub use measurement::MeasurementStamp;
 pub use measurement::author_validation_empty_font_allocation;
-pub(crate) use measurement::{LogicalMeasurementService, MeasuredText, MeasurementStamp};
+pub(crate) use measurement::{LogicalMeasurementService, MeasuredText};
 use measurement::{SharedFontError, backend_error};
 
 /// 默认的字体图集尺寸（单通道 8bit 灰度图）

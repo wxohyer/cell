@@ -209,12 +209,12 @@ fn shade_ui(input: VSOut, decode_external_srgb: bool) -> vec4<f32> {
     if (input.mode > 8.5) {
         var sampled = textureSampleLevel(image_texture, image_sampler, input.uv, 0.0);
         if (input.mode > 9.5 && input.mode < 10.5) { sampled = raster_sample(input.uv); }
+        var rgb = sampled.rgb / max(sampled.a, 0.000001);
         if (decode_external_srgb) {
-            // The tagged producer is opaque, so decoding precedes the normal
-            // linear tint/output path without any ambiguous alpha unpremultiply.
-            sampled = vec4<f32>(srgb_to_linear(sampled.rgb), sampled.a);
+            // Explicit display-space sources are premultiplied in that space.
+            // Recover the straight value before converting and tinting.
+            rgb = srgb_to_linear(rgb);
         }
-        let rgb = sampled.rgb / max(sampled.a, 0.000001);
         return encode_output(vec4<f32>(rgb * input.color.rgb, sampled.a * input.color.a));
     }
 

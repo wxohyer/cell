@@ -71,6 +71,7 @@ pub mod renderer;
 pub mod runtime;
 /// 样式与外观描述，包括间距、颜色与主题。
 pub mod style;
+mod surface;
 mod widget_api;
 /// 各种交互控件与复合组件。
 pub mod widgets;
@@ -117,6 +118,7 @@ pub use style::{
     ThemeTypography, ThemeValidationError, TypographyToken, color_from_srgb, color_from_srgb_rgba,
     contrast_ratio,
 };
+pub use surface::{UiSurfaceFallback, UiSurfaceFallbackReason, UiSurfacePlan, UiSurfacePolicy};
 /// 控件集合的快捷导出，便于直接访问常用 Widget。
 pub use widget_api::*;
 

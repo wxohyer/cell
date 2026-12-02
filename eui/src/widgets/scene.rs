@@ -10,6 +10,7 @@ use std::{
     sync::Arc,
 };
 
+use cell_graphics::paint_image::ExternalImageId;
 use cell_graphics::{UiMesh, UiMeshCheckpoint};
 use input::UiModifiers;
 use math::{Rect, Vec2};
@@ -83,6 +84,8 @@ pub struct UiScene {
     overlays: OverlayManager,
     cached_mesh: SharedUiMesh,
     cached_base_checkpoint: Option<UiMeshCheckpoint>,
+    surfaces: crate::surface::UiSurfaces,
+    surface_composition_dirty: bool,
     cached_portal_owners: HashSet<WidgetId>,
     cached_final_composition: Option<FinalCompositionState>,
     last_mesh_reused: bool,
@@ -128,6 +131,7 @@ pub struct UiInput {
 /// 保序输入流中的一次事务；旧快照入口也使用同一路由器。
 pub(crate) struct UiInputTransaction {
     pub input: UiInput,
+    pub pointer_move: bool,
     pub focus: Option<UiFocusRequest>,
     pub semantic: Option<Vec<UiEventKind>>,
     pub accessibility: Option<crate::semantics::QueuedSemanticsAction>,
@@ -176,6 +180,8 @@ pub struct UiFrame {
     focused_widget: Option<WidgetId>,
     focus_visible: bool,
     post_interaction_layout: bool,
+    layout_request_owners: HashSet<WidgetId>,
+    captured_move_layout_surface: Option<(WidgetId, Rect)>,
     event_focus_request: Option<WidgetId>,
     pointer_capture_request: Option<PointerCaptureRequest>,
     // Only this primary gesture owner may release capture from a hover notification.
@@ -309,6 +315,8 @@ impl UiScene {
             overlays: OverlayManager::default(),
             cached_mesh: Arc::new(UiMesh::default()),
             cached_base_checkpoint: None,
+            surfaces: Default::default(),
+            surface_composition_dirty: false,
             cached_portal_owners: HashSet::new(),
             cached_final_composition: None,
             last_mesh_reused: false,
@@ -351,6 +359,12 @@ impl UiScene {
 
     /// 可变借用根，并先使路径索引和场景绘制失效；结构或交互修改需在后续更新重新落定。
     pub fn root_mut(&mut self) -> &mut dyn Widget {
+        self.surfaces.block_all_reuse();
+        self.surface_composition_dirty |= self.surfaces.has_boundaries();
+        self.root_mut_for_input()
+    }
+
+    fn root_mut_for_input(&mut self) -> &mut dyn Widget {
         self.widget_index_dirty = true;
         self.dirty = true;
         self.root.as_mut()
@@ -358,7 +372,80 @@ impl UiScene {
 
     fn rebuild_widget_index(&mut self) {
         self.widget_index = WidgetTreeIndex::build(self.root.as_ref());
+        let removed = self
+            .surfaces
+            .retain_mounted(|owner| self.widget_index.all_path(owner).is_some());
+        self.mark_surface_composition_dirty(removed);
         self.widget_index_dirty = false;
+    }
+
+    /// Opt a mounted widget's normal paint subtree into the scene's surface cache.
+    pub fn set_surface_policy(&mut self, owner: WidgetId, policy: crate::UiSurfacePolicy) -> bool {
+        let changed = self.surfaces.set_policy(owner, policy);
+        self.mark_surface_composition_dirty(changed);
+        changed
+    }
+
+    /// Set the scene-wide switch for all opt-in surface policies.
+    pub fn set_surface_cache_enabled(&mut self, enabled: bool) -> bool {
+        let changed = self.surfaces.set_enabled(enabled);
+        self.mark_surface_composition_dirty(changed);
+        changed
+    }
+
+    /// The plans from the last composed base paint, in original painter order.
+    pub fn surface_plans(&self) -> &[crate::UiSurfacePlan] {
+        self.surfaces.plans()
+    }
+
+    /// Diagnoses visible boundaries whose paint stayed in the main mesh.
+    pub fn surface_fallbacks(&self) -> &[crate::UiSurfaceFallback] {
+        self.surfaces.fallbacks()
+    }
+
+    /// Acknowledge or withdraw the matching generation's host texture residency.
+    /// Returns whether the next scene update needs to change the main mesh.
+    pub fn set_surface_ready(
+        &mut self,
+        image: ExternalImageId,
+        generation: u64,
+        ready: bool,
+    ) -> bool {
+        let changed = self.surfaces.set_ready(image, generation, ready);
+        self.mark_surface_composition_dirty(changed);
+        changed
+    }
+
+    /// Withdraw all device residency when the scene's rendering host changes.
+    pub fn invalidate_surface_residency(&mut self) -> bool {
+        let changed = self.surfaces.invalidate_residency();
+        self.mark_surface_composition_dirty(changed);
+        changed
+    }
+
+    fn mark_surface_composition_dirty(&mut self, changed: bool) {
+        self.dirty |= changed;
+        self.surface_composition_dirty |= changed;
+    }
+
+    fn block_surface_reuse_for(&mut self, changed: WidgetId) {
+        if !self.surfaces.has_boundaries() {
+            return;
+        }
+        let Some(path) = self.widget_index.all_path(changed) else {
+            self.surfaces.block_all_reuse();
+            return;
+        };
+        let affected = self
+            .surfaces
+            .owners()
+            .filter(|owner| {
+                self.widget_index
+                    .all_path(*owner)
+                    .is_none_or(|target| target.starts_with(path) || path.starts_with(target))
+            })
+            .collect::<Vec<_>>();
+        self.surfaces.block_reuse(affected);
     }
 
     /// 重复 ID 会使路由路径含糊，场景服务会拒绝它们。
@@ -431,7 +518,8 @@ impl UiScene {
 
     /// 控件是否正在过渡，或目标已被外部修改、仍需下一次场景更新观察。
     pub fn needs_frame(&self) -> bool {
-        !self.clipboard_completions.is_empty()
+        self.surface_composition_dirty
+            || !self.clipboard_completions.is_empty()
             || self.images.borrow().limits_revision() != self.observed_image_limits_revision
             || self.icon_pending
             || self
@@ -517,7 +605,7 @@ impl UiScene {
             let button = self.pointer_capture_button;
             let mut cancelled = UiFrame::default();
             dispatch_pointer_event_on_path(
-                self.root_mut(),
+                self.root_mut_for_input(),
                 pointer,
                 button,
                 PointerEventKind::Cancel,
@@ -573,6 +661,7 @@ impl UiScene {
             let mut atlas = self.font.borrow_mut();
             configure(atlas.font_manager_mut())
         };
+        self.surfaces.block_all_reuse();
         self.dirty = true;
         self.last_size = None;
         result
@@ -634,6 +723,8 @@ impl UiScene {
     /// 先校验主题，再沿保留树应用并标记场景脏；失败时保留原主题和控件状态。
     pub fn set_theme(&mut self, theme: Theme) -> Result<(), ThemeValidationError> {
         theme.validate()?;
+        self.surfaces.block_all_reuse();
+        self.surface_composition_dirty |= self.surfaces.has_boundaries();
         self.theme = theme;
         apply_theme_to_tree(self.root.as_mut(), &theme);
         self.dirty = true;
@@ -672,6 +763,10 @@ impl UiScene {
         let path = (!self.widget_index_dirty)
             .then(|| self.widget_index.all_path(id).map(<[_]>::to_vec))
             .flatten();
+        self.block_surface_reuse_for(id);
+        if self.surfaces.has_boundaries() {
+            self.surface_composition_dirty = true;
+        }
         self.widget_index_dirty = true;
         self.dirty = true;
         if let Some(path) = path {
@@ -732,6 +827,7 @@ impl UiScene {
         self.update_transactions(
             size,
             vec![UiInputTransaction {
+                pointer_move: false,
                 accessibility: None,
                 input,
                 focus: None,
@@ -748,6 +844,7 @@ impl UiScene {
         self.update_transactions(
             size,
             vec![UiInputTransaction {
+                pointer_move: false,
                 accessibility: None,
                 input,
                 focus: None,
@@ -769,6 +866,7 @@ impl UiScene {
         self.update_transactions(
             size,
             vec![UiInputTransaction {
+                pointer_move: false,
                 input,
                 focus: None,
                 semantic: None,
@@ -904,6 +1002,7 @@ impl UiScene {
         let mut input_base_changed = false;
         self.refresh_overlay_keyboard_owner();
         let mut announced_focus = self.focus.current();
+        let mut deferred_capture_surface = None;
         for (transaction_index, transaction) in inputs.iter().enumerate() {
             // 布局可能测量了失败文本；不得对其后备空几何做命中测试，
             // 即使此前事务已重新布局也一样。
@@ -918,7 +1017,10 @@ impl UiScene {
                     .as_ref()
                     .is_some_and(|events| !events.is_empty())
                 || !input_is_idle(input, self.last_pointer_position, self.window_focused);
-            if content_transaction {
+            // A continued resize only reaches the already captured surface.
+            // The settled geometry and normal preparation gate are required
+            // for every other transaction.
+            if content_transaction && deferred_capture_surface.is_none() {
                 self.refresh_resource_dirtiness();
                 self.dirty |=
                     tree_invalidation(self.root.as_ref()).needs_paint() || pending_paint_requested;
@@ -986,7 +1088,7 @@ impl UiScene {
                     return false;
                 };
                 dispatch_event_along_path(
-                    self.root_mut(),
+                    self.root_mut_for_input(),
                     &path,
                     &UiEvent {
                         kind: UiEventKind::FocusNavigation(direction),
@@ -1147,7 +1249,11 @@ impl UiScene {
             announced_focus = current_focus;
 
             if let Some(pointer) = input.pointer {
-                let hover_path = if frame.blocking_overlay_path.is_empty() {
+                let hover_path = if deferred_capture_surface.is_some() {
+                    // The previous transaction verified that this position
+                    // still hits the same captured surface after its resize.
+                    self.pointer_hover_path.clone()
+                } else if frame.blocking_overlay_path.is_empty() {
                     pointer_event_path(self.root(), pointer.position)
                 } else {
                     frame.blocking_overlay_path.clone()
@@ -1173,8 +1279,9 @@ impl UiScene {
                     .as_ref()
                     .filter(|_| self.pointer_capture_button == PointerButton::Primary)
                     .and_then(|path| path.last().copied());
+                let index_was_dirty = self.widget_index_dirty;
                 dispatch_pointer_boundary_events(
-                    self.root_mut(),
+                    self.root_mut_for_input(),
                     &previous_hover_path,
                     &hover_path,
                     pointer,
@@ -1191,7 +1298,7 @@ impl UiScene {
                         let path = self.pointer_capture.take().unwrap();
                         let button = self.pointer_capture_button;
                         dispatch_pointer_event_on_path(
-                            self.root_mut(),
+                            self.root_mut_for_input(),
                             pointer,
                             button,
                             PointerEventKind::Cancel,
@@ -1204,7 +1311,7 @@ impl UiScene {
                     // 按下时记录命中路径；抬起和移动优先复用该路径，实现指针捕获。
                     let path = hover_path.clone();
                     dispatch_pointer_event_on_path(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         pointer,
                         PointerButton::Primary,
                         PointerEventKind::Down,
@@ -1227,7 +1334,7 @@ impl UiScene {
                         .take()
                         .unwrap_or_else(|| hover_path.clone());
                     dispatch_pointer_event_on_path(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         pointer,
                         PointerButton::Primary,
                         PointerEventKind::Up,
@@ -1258,7 +1365,7 @@ impl UiScene {
                         PointerButton::Primary
                     };
                     dispatch_pointer_event_on_path(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         pointer,
                         button,
                         PointerEventKind::Move,
@@ -1266,6 +1373,13 @@ impl UiScene {
                         input.modifiers,
                         &mut frame,
                     );
+                    if frame.captured_move_layout_surface.is_some()
+                        && previous_hover_path == hover_path
+                    {
+                        // No boundary callbacks ran, and the capture owner
+                        // declared that the size change preserves routing.
+                        self.widget_index_dirty = index_was_dirty;
+                    }
                     if let Some(request) = frame.pointer_capture_request.take() {
                         self.pointer_capture = pointer_capture_path(&path, request);
                     }
@@ -1278,7 +1392,7 @@ impl UiScene {
                         let path = self.pointer_capture.take().unwrap();
                         let button = self.pointer_capture_button;
                         dispatch_pointer_event_on_path(
-                            self.root_mut(),
+                            self.root_mut_for_input(),
                             pointer,
                             button,
                             PointerEventKind::Cancel,
@@ -1289,7 +1403,7 @@ impl UiScene {
                         frame.pointer_capture_request = None;
                     }
                     dispatch_pointer_event_on_path(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         pointer,
                         PointerButton::Secondary,
                         PointerEventKind::Down,
@@ -1312,7 +1426,7 @@ impl UiScene {
                         .take()
                         .unwrap_or_else(|| hover_path.clone());
                     dispatch_pointer_event_on_path(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         pointer,
                         PointerButton::Secondary,
                         PointerEventKind::Up,
@@ -1334,7 +1448,7 @@ impl UiScene {
                     let position = self.last_pointer_position.unwrap_or(Vec2::ZERO);
                     let button = self.pointer_capture_button;
                     dispatch_pointer_event_on_path(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         PointerState {
                             position,
                             pressed: false,
@@ -1357,7 +1471,7 @@ impl UiScene {
                     };
                     frame.boundary_release_owner = None;
                     dispatch_pointer_boundary_events(
-                        self.root_mut(),
+                        self.root_mut_for_input(),
                         &previous_hover_path,
                         &[],
                         pointer,
@@ -1387,10 +1501,18 @@ impl UiScene {
                             }),
                             target,
                         };
-                        let stopped =
-                            dispatch_event_along_path(self.root_mut(), &path, &event, &mut frame);
+                        let stopped = dispatch_event_along_path(
+                            self.root_mut_for_input(),
+                            &path,
+                            &event,
+                            &mut frame,
+                        );
                         frame.wheel_consumed |= stopped
-                            || scroll_along_path(self.root_mut(), &path, input.scroll_delta);
+                            || scroll_along_path(
+                                self.root_mut_for_input(),
+                                &path,
+                                input.scroll_delta,
+                            );
                     }
                 }
             }
@@ -1440,7 +1562,7 @@ impl UiScene {
                         };
                         if let Some(&target) = path.last() {
                             let stopped = dispatch_event_along_path(
-                                self.root_mut(),
+                                self.root_mut_for_input(),
                                 &path,
                                 &UiEvent {
                                     target,
@@ -1513,14 +1635,45 @@ impl UiScene {
             }
             self.resolve_clipboard_intents(&mut frame);
 
-            // 下一事件之前提交交互几何和作用域，
+            let capture_surface = frame
+                .captured_move_layout_surface
+                .take()
+                .or(deferred_capture_surface);
+            deferred_capture_surface = capture_surface.filter(|surface| {
+                transaction.pointer_move
+                    && !frame.post_interaction_layout
+                    && !frame.event_paint_requested
+                    && !self.widget_index_dirty
+                    && self.overlays.entries().is_empty()
+                    && self.pointer_capture_button == PointerButton::Primary
+                    && frame.pointer_capture_request.is_none()
+                    && self.pointer_capture.as_deref() == Some(self.pointer_hover_path.as_slice())
+                    && self.pointer_hover_path.last() == Some(&surface.0)
+                    && inputs.get(transaction_index + 1).is_some_and(|next| {
+                        next.pointer_move
+                            && next.input.pointer.is_some_and(|pointer| {
+                                pointer.pressed
+                                    && hits_pending_capture_surface(
+                                        self.root(),
+                                        pointer.position,
+                                        *surface,
+                                        &self.pointer_hover_path,
+                                    )
+                            })
+                    })
+            });
+            frame.post_interaction_layout |=
+                capture_surface.is_some() && deferred_capture_surface.is_none();
+
+            // 下一事件之前提交它会读取的交互几何和作用域，
             // 不推进动画时钟，也不生成中间网格。
             let transaction_layout_started = Instant::now();
             if frame.post_interaction_layout {
                 let font = self.font.clone();
                 super::widget::with_font_measurement_context(&font, || {
-                    self.arrange_root(size);
+                    self.arrange_root_for(size, &frame.layout_request_owners);
                 });
+                frame.layout_request_owners.clear();
                 let viewport = Rect::from_min_max(Vec2::ZERO, size);
                 prepare_overlays(self.root.as_mut(), viewport, viewport);
                 transaction_layout_passes += 1;
@@ -1612,7 +1765,7 @@ impl UiScene {
         if frame.post_interaction_layout {
             let font = self.font.clone();
             super::widget::with_font_measurement_context(&font, || {
-                self.arrange_root(size);
+                self.arrange_root_for(size, &frame.layout_request_owners);
             });
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);
@@ -2302,6 +2455,7 @@ mod font_measurement_input_gate_tests {
     }
     fn down() -> UiInputTransaction {
         UiInputTransaction {
+            pointer_move: false,
             input: UiInput {
                 pointer: Some(PointerState {
                     position: Vec2::new(20.0, 20.0),
@@ -2355,6 +2509,7 @@ mod font_measurement_input_gate_tests {
         let frame = scene.update_transactions(
             Vec2::new(200.0, 80.0),
             vec![UiInputTransaction {
+                pointer_move: false,
                 input: UiInput {
                     text_edit: Some(crate::TextEditState {
                         insert: Some("X".into()),
@@ -2456,6 +2611,7 @@ mod font_measurement_input_gate_tests {
         let frame = scene.update_transactions(
             Vec2::new(200., 80.),
             vec![UiInputTransaction {
+                pointer_move: false,
                 input: UiInput {
                     window_focused: Some(true),
                     pointer: Some(PointerState {
@@ -2664,6 +2820,7 @@ mod font_source_mesh_recovery_repro {
             scene.update_transactions(
                 Vec2::new(260.0, 80.0),
                 vec![UiInputTransaction {
+                    pointer_move: false,
                     input: UiInput {
                         pointer: Some(PointerState {
                             position: Vec2::new(

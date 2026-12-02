@@ -8,6 +8,8 @@ mod accessibility;
 mod clipboard;
 mod input_trace;
 #[cfg(target_os = "macos")]
+mod macos_drawable_recovery;
+#[cfg(target_os = "macos")]
 mod macos_font_fault_title;
 #[cfg(target_os = "macos")]
 mod macos_titlebar_zoom;
@@ -16,6 +18,7 @@ pub mod native_dialog;
 mod platform;
 #[cfg(not(target_arch = "wasm32"))]
 mod startup_visibility;
+mod surface_settling;
 mod ui_font_preparation;
 mod ui_preparation_retry;
 
@@ -393,6 +396,12 @@ fn accessibility_changed(hint: Option<bool>, mesh_changed: bool) -> bool {
 /// that need semantic shortcuts or gestures declare an [`InputConfig`] and
 /// consume the resulting [`InputFrame`] in [`Self::process_input`].
 pub trait EuiApplication: 'static {
+    /// Whether to attach the native accessibility adapter to this application's windows.
+    /// Evaluated at window startup. Enabled by default.
+    fn native_accessibility_enabled() -> bool {
+        true
+    }
+
     fn init() -> Self
     where
         Self: Sized;
@@ -786,9 +795,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             }
             trace_window_event(&window, &event, &scheduler);
             state.collect_input(&event);
-            if window_event_needs_ui_frame(&event) {
-                window.request_redraw();
-            }
+            state.request_native_input_redraw(&event);
             match event {
                 WindowEvent::CloseRequested => {
                     if state.app.can_close_host_window() { target.exit(); }
@@ -798,6 +805,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                 WindowEvent::ScaleFactorChanged { .. } => state.resize(window.inner_size()),
                 WindowEvent::RedrawRequested => {
                     if scheduler.is_active() {
+                        state.begin_native_redraw();
                         state.advance_frame();
                     }
                     if scheduler.is_active() {
@@ -906,11 +914,12 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
             });
             scheduler.request_redraw_if_due(&window);
             let pending = state.poll_gpu_completions(scheduler.is_active());
-            target.set_control_flow(application_work.preserve_queued_turn(completion_control_flow(
+            let redraw = state.service_native_cursor_redraw(scheduler.is_active());
+            target.set_control_flow(application_work.preserve_queued_turn(merge_control_flow(redraw, completion_control_flow(
                 scheduler.control_flow(),
                 pending,
                 Instant::now(),
-            )));
+            ))));
         }
         #[cfg(target_os = "macos")]
         Event::LoopExiting => retire_native_menu(
@@ -1027,9 +1036,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                 }
                 trace_window_event(&host.state.window, &event, &host.scheduler);
                 host.state.collect_input(&event);
-                if window_event_needs_ui_frame(&event) {
-                    host.state.window.request_redraw();
-                }
+                host.state.request_native_input_redraw(&event);
                 match event {
                     WindowEvent::Resized(size) => host.state.resize(size),
                     WindowEvent::ScaleFactorChanged { .. } => {
@@ -1037,6 +1044,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                     }
                     WindowEvent::RedrawRequested => {
                         if host.scheduler.is_active() {
+                            host.state.begin_native_redraw();
                             host.state.advance_frame();
                         }
                         if host.scheduler.is_active() {
@@ -1239,6 +1247,7 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                     control_flow,
                     completion_control_flow(host.scheduler.control_flow(), pending, Instant::now()),
                 );
+                control_flow = merge_control_flow(control_flow, host.state.service_native_cursor_redraw(host.scheduler.is_active()));
             }
             target.set_control_flow(application_work.preserve_queued_turn(control_flow));
         }
@@ -2597,12 +2606,16 @@ struct HostState<'a, U: EuiApplication> {
     window: Arc<Window>,
     bootstrap: RenderBootstrap<'a>,
     renderer: UiMeshRenderer,
+    surface_cache: render::ui::surface_cache::UiSurfaceCache,
+    surface_settling: surface_settling::SurfaceSettling,
     app: U,
     physical_size: PhysicalSize<u32>,
     logical_size: Vec2,
     cursor_icon: Option<CursorIcon>,
     input: InputManager,
     clear_color: Color,
+    #[cfg(target_os = "macos")]
+    drawable_recovery: macos_drawable_recovery::DrawableRecovery,
     last_frame_seconds: f64,
     current_frame_interval_ms: f64,
     has_uploaded_mesh: bool,
@@ -2750,6 +2763,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         if let Some(error) = initial_font_error {
             return Err((error.into(), app));
         }
+        app.runtime_mut().scene_mut().invalidate_surface_residency();
         app.runtime_mut().set_scale_factor(scale);
         if let Err(error) = renderer
             .try_update_font_atlas(&bootstrap.context, &app.runtime().font_atlas())
@@ -2771,7 +2785,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         input.set_pointer_scale_factor(scale);
         app.runtime_mut().scene_mut().reset_clipboard_session();
         let clipboard = clipboard::HostClipboard::new(&window);
-        let accessibility = accessibility::HostAccessibility::new(&window);
+        let accessibility =
+            accessibility::HostAccessibility::new(&window, U::native_accessibility_enabled());
         let uploads = match UploadScheduler::shared(bootstrap.context.device_resources()) {
             Ok(uploads) => uploads,
             Err(error) => return Err((error.into(), app)),
@@ -2786,12 +2801,16 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             window,
             bootstrap,
             renderer,
+            surface_cache: Default::default(),
+            surface_settling: Default::default(),
             app,
             physical_size,
             logical_size,
             cursor_icon: None,
             input,
             clear_color,
+            #[cfg(target_os = "macos")]
+            drawable_recovery: Default::default(),
             last_frame_seconds: frame_time_seconds(),
             current_frame_interval_ms: 0.0,
             has_uploaded_mesh: false,
@@ -2939,6 +2958,42 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn request_native_input_redraw(&mut self, event: &WindowEvent) {
+        if !window_event_needs_ui_frame(event) {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            if matches!(event, WindowEvent::CursorMoved { .. })
+                && self.drawable_recovery.defer_cursor_move(Instant::now())
+            {
+                return;
+            }
+            self.drawable_recovery.reset();
+        }
+        self.window.request_redraw();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn begin_native_redraw(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.drawable_recovery.reset();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn service_native_cursor_redraw(&mut self, _active: bool) -> ControlFlow {
+        #[cfg(target_os = "macos")]
+        match self.drawable_recovery.service(_active, Instant::now()) {
+            macos_drawable_recovery::CursorWake::WaitUntil(deadline) => {
+                return ControlFlow::WaitUntil(deadline);
+            }
+            macos_drawable_recovery::CursorWake::Redraw => self.window.request_redraw(),
+            macos_drawable_recovery::CursorWake::Idle => {}
+        }
+        ControlFlow::Wait
+    }
+
     fn reset_frame_clock(&mut self) {
         self.last_frame_seconds = frame_time_seconds();
     }
@@ -3019,6 +3074,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
 
         let ui_started = log::log_enabled!(target: "cell_host_trace", log::Level::Debug)
             .then(frame_time_seconds);
+        if self.app.ui_debug_mode() != UiDebugMode::Normal {
+            self.app
+                .runtime_mut()
+                .scene_mut()
+                .invalidate_surface_residency();
+        }
         let frame = self.app.update(input.ui(), self.logical_size);
         if let Some(error) = self.take_font_error(Some(input)) {
             self.reject_font_candidate(error);
@@ -3515,6 +3576,20 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
     }
 
     fn render(&mut self) -> Result<HostFrameStats, HostRenderError> {
+        let result = self.encode_and_present();
+        if result.is_err() {
+            // No-op if a Web frame submitted its offscreen work before reporting surface loss.
+            self.surface_cache.finish_frame(&mut self.renderer, false);
+        }
+        result
+    }
+
+    fn encode_and_present(&mut self) -> Result<HostFrameStats, HostRenderError> {
+        let timing = cfg!(not(target_arch = "wasm32"))
+            && log::log_enabled!(target: "cell_host_gpu_timing", log::Level::Debug);
+        let timestamp = || if timing { frame_time_seconds() } else { 0.0 };
+        let started = timestamp();
+
         if !self.ui_font_preparation.can_render() {
             // Font failure suspends composition entirely, so retired application
             // images no longer need to be retained for another old-UI frame.
@@ -3597,6 +3672,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             log::debug!(target: "cell_host_trace", "window={:?} UI debug preparation rejected: {error}", self.window.id());
             return Err(HostRenderError::Resources(error));
         }
+        #[cfg(target_os = "macos")]
+        let metal_acquire_start =
+            (self.bootstrap.adapter_info.backend == wgpu::Backend::Metal).then(Instant::now);
+        let before_acquire = timestamp();
         let context = &self.bootstrap.context;
         #[cfg(not(target_arch = "wasm32"))]
         let output = match context
@@ -3611,6 +3690,9 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                 return Err(HostRenderError::Surface(error));
             }
         };
+        let after_acquire = timestamp();
+        #[cfg(target_os = "macos")]
+        let metal_acquire_duration = metal_acquire_start.map(|start| start.elapsed());
         let mut encoder =
             context
                 .device()
@@ -3631,6 +3713,63 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             physical_size: (self.physical_size.width, self.physical_size.height),
             scale_factor: self.window.scale_factor() as f32,
         });
+        // The current main mesh uses direct paint until an earlier submission has
+        // produced the matching pixels. Failure here can therefore keep drawing it.
+        let scene = self.app.runtime().scene();
+        if log::log_enabled!(target: "cell_ui_surface", log::Level::Debug) {
+            for fallback in scene.surface_fallbacks() {
+                log::debug!(target: "cell_ui_surface", "direct owner={:?} reason={:?}", fallback.owner, fallback.reason);
+            }
+        }
+        let plans = scene.surface_plans();
+        self.surface_cache
+            .retain_surfaces(&mut self.renderer, |id| {
+                plans.iter().any(|plan| plan.image == id)
+            });
+        self.surface_settling
+            .retain(|owner| plans.iter().any(|plan| plan.owner == owner));
+        if plans.iter().any(|plan| !plan.sampled) {
+            // A cold optional surface cannot consume pin slots needed by the window itself.
+            self.renderer
+                .pin_frame(&mut pins)
+                .map_err(HostRenderError::Resources)?;
+        }
+        let mut surface_receipts = Vec::new();
+        for plan in plans {
+            log::debug!(target: "cell_ui_surface", "plan owner={:?} sampled={} generation={}", plan.owner, plan.sampled, plan.generation);
+            if self.surface_settling.changing(plan.owner, plan.generation) && !plan.sampled {
+                self.animations_active = true;
+                continue;
+            }
+            use render::ui::surface_cache::{UiSurfaceOutcome, UiSurfaceRequest};
+            match self.surface_cache.prepare_surface(
+                context,
+                &mut self.renderer,
+                &mut encoder,
+                &mut pins,
+                &mut resource_budget,
+                UiSurfaceRequest {
+                    id: plan.image,
+                    generation: plan.generation,
+                    mesh: &plan.mesh,
+                    logical_size: plan.logical_size,
+                    physical_size: plan.physical_size,
+                },
+            ) {
+                Ok(outcome) if outcome == UiSurfaceOutcome::Encoded || !plan.sampled => {
+                    surface_receipts.push((
+                        plan.owner,
+                        plan.image,
+                        plan.generation,
+                        plan.physical_size,
+                        outcome,
+                    ));
+                }
+                Ok(_) => {}
+                Err(error) => log::debug!(target: "cell_ui_surface",
+                    "direct owner={:?} generation={} reason={error:?}", plan.owner, plan.generation),
+            }
+        }
         if let render::core::frame_resources::RendererPreparationOutcome::Deferred(error) =
             resource_budget.renderer_preparation_outcome()
         {
@@ -3767,6 +3906,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         // Submit the admitted offscreen commands even without a drawable, then
         // install their usual retirement signals below. Dropping that encoder
         // would mark valid Pathtrace batches abandoned on a transient surface loss.
+        let before_submit = timestamp();
         if let Err(error) = context
             .device_resources()
             .submit_tracked(encoder.finish(), pins)
@@ -3774,6 +3914,20 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.defer_gpu_submission(error);
             return Err(HostRenderError::Resources(error));
         }
+        self.surface_cache.finish_frame(&mut self.renderer, true);
+        for (owner, image, generation, size, outcome) in surface_receipts {
+            let changed = self
+                .app
+                .runtime_mut()
+                .scene_mut()
+                .set_surface_ready(image, generation, true);
+            self.animations_active |= changed;
+            if outcome == render::ui::surface_cache::UiSurfaceOutcome::Encoded {
+                log::debug!(target: "cell_ui_surface",
+                    "submitted owner={owner:?} generation={generation} pixels={}x{}", size[0], size[1]);
+            }
+        }
+        let after_submit = timestamp();
         // Include the coherent UI submission itself in the retirement boundary.
         // Registering before submit can wake while that old UI frame is still
         // in flight, making an idle preparation retry observe its own pressure.
@@ -3799,8 +3953,29 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             });
         }
         self.readback_was_pending |= self.submitted_readback_pending();
+        let before_present = timestamp();
         if let Some(output) = output {
             context.queue().present(output);
+        }
+        let after_present = timestamp();
+        #[cfg(target_os = "macos")]
+        if let Some(acquired_in) = metal_acquire_duration
+            && macos_drawable_recovery::DrawableRecovery::needs_refresh_rate(acquired_in)
+            && let Some(refresh) = self
+                .window
+                .current_monitor()
+                .and_then(|monitor| monitor.refresh_rate_millihertz())
+        {
+            self.drawable_recovery
+                .presented(acquired_in, Instant::now(), refresh);
+        }
+        if timing {
+            let ms = |end, start| (end - start) * 1000.0;
+            log::debug!(target: "cell_host_gpu_timing",
+                "window={:?} pre_ms={:.3} acquire_ms={:.3} encode_ms={:.3} submit_ms={:.3} present_prep_ms={:.3} present_ms={:.3}",
+                self.window.id(), ms(before_acquire, started), ms(after_acquire, before_acquire),
+                ms(before_submit, after_acquire), ms(after_submit, before_submit),
+                ms(before_present, after_submit), ms(after_present, before_present));
         }
         self.upload_completion_generation = completed_generation;
         #[cfg(target_arch = "wasm32")]
@@ -3819,6 +3994,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             ui: self.renderer.current_frame_stats(false),
             resources: resource_budget.stats(),
         };
+        if log::log_enabled!(target: "cell_ui_surface", log::Level::Debug) {
+            log::debug!(target: "cell_ui_surface",
+                "present mono_ms={:.3} interval_ms={:.3} cpu_ms={:.3} mesh_upload={} atlas_upload={}",
+                frame_time_seconds() * 1000.0, stats.frame_interval_ms, stats.cpu_frame_ms,
+                stats.ui.mesh_upload_bytes, stats.ui.atlas_upload_bytes);
+        }
         self.app.observe_host_frame(stats);
         Ok(stats)
     }

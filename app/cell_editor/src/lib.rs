@@ -107,6 +107,8 @@ use asset_preview::image_view_state;
 use asset_preview::model_preview;
 #[cfg(feature = "audio-demo")]
 pub mod audio_demo;
+#[cfg(target_os = "macos")]
+mod global_preferences;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod model_preview_fixtures;
 mod preview_project_port;

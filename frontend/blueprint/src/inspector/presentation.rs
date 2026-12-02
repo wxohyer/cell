@@ -108,7 +108,8 @@ impl BlueprintNodeInspector {
             self.submitted = None;
         }
         let row = self.rows.row(&key).expect("mounted field");
-        let label = if self.permission_label {
+        let editable = self.draft_editability.allows(field);
+        let label = if self.show_permission_labels && !editable {
             format!("{} · 只读", spec.label)
         } else {
             spec.label.to_string()
@@ -125,7 +126,6 @@ impl BlueprintNodeInspector {
             self.sync_error_mode_row(ui, &key, spec, snapshot.as_ref());
             return;
         }
-        let editable = self.editable;
         if let Some(id) = row.id("blueprint-row-reset") {
             let enabled = editable
                 && spec.editor != FieldEditorKind::ReadOnly

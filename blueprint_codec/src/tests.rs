@@ -517,6 +517,62 @@ fn materialized_node_and_pin_expansion_is_bounded_across_graphs() {
 }
 
 #[test]
+fn graph_budget_counts_each_nested_occurrence_during_encode_and_candidate_decode() {
+    let mut program = fixture();
+    let graph_id = *program.graphs.keys().next().unwrap();
+    let mut subgraph = Graph::new();
+    subgraph.add_node(Node::new(
+        "value",
+        NodeKind::Const {
+            value: Value::Int(1),
+        },
+    ));
+    let subgraph = Arc::new(subgraph);
+    let nested_node = |index| {
+        Node::new(
+            &format!("sub-{index}"),
+            NodeKind::SubGraph {
+                graph: subgraph.clone(),
+                entry: "value".into(),
+                output_pin: "out".into(),
+                output_ty: ValueType::Int,
+                input_map: Default::default(),
+            },
+        )
+    };
+    let limits = ProgramCodecLimits::default();
+    let graph_limit = def::DefinitionLimits::default().graphs;
+    let graph = Arc::make_mut(program.graphs.get_mut(&graph_id).unwrap());
+    for index in 0..graph_limit - 1 {
+        graph.add_node(nested_node(index));
+    }
+    let bytes = encode_program(&program, Default::default(), limits).unwrap();
+    assert_eq!(
+        decode_program(&bytes, limits).unwrap().graphs,
+        program.graphs
+    );
+
+    Arc::make_mut(program.graphs.get_mut(&graph_id).unwrap())
+        .add_node(nested_node(graph_limit - 1));
+    let error = encode_program(&program, Default::default(), limits).unwrap_err();
+    assert_eq!(error, "program graph budget exceeded");
+
+    // Simulate an over-budget payload from an older writer.
+    let mut writer_context = crate::context(&[], limits);
+    writer_context.remaining_graphs += 1;
+    let bytes = serde_json::to_vec(&ProgramEnvelope {
+        schema_id: PROGRAM_SCHEMA_ID.into(),
+        schema_version: SCHEMA_VERSION,
+        program_abi: PROGRAM_ABI,
+        libraries: vec![],
+        program: program.encode(&mut writer_context).unwrap(),
+    })
+    .unwrap();
+    let error = decode_program_candidate(&bytes, limits).err().unwrap();
+    assert!(error.contains("graph budget exceeded before materialization"));
+}
+
+#[test]
 fn opaque_candidate_rejects_large_implicit_arity_before_node_materialization() {
     let bytes = encode_program(&fixture(), Default::default(), Default::default()).unwrap();
     let mut json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

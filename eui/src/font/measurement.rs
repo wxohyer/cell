@@ -21,7 +21,7 @@ pub(super) type SharedFontError = Arc<Mutex<Option<FontLoadError>>>;
 /// 上下文身份、目录代次与精确 hint 墨迹使用的物理倍率。
 /// 像素裁减/扩容不改变该戳。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct MeasurementStamp {
+pub struct MeasurementStamp {
     context: uuid::Uuid,
     catalog_revision: u64,
     scale_bits: u32,
@@ -261,6 +261,7 @@ struct State {
 /// 唯一逻辑 LRU 的条目，拥有共享逻辑结果、预算计费和可选采样投影。
 /// serial 与弱 key 定位器联合阻止旧外部结果复活已退役槽。
 struct CachedMeasurement {
+    single_line_fit_px: Option<f32>,
     value: Arc<MeasuredText>,
     bytes: usize,
     glyphs: usize,
@@ -624,7 +625,6 @@ impl LogicalMeasurementService {
                     "font measurement catalog snapshot is stale",
                 ));
             }
-            let chain = chain.to_vec();
             if text.is_empty() || state.manager.database().is_empty() || chain.is_empty() {
                 return Ok(Arc::new(MeasuredText {
                     geometry: Default::default(),
@@ -666,13 +666,23 @@ impl LogicalMeasurementService {
                     cache_locator: None,
                 }));
             }
-            let key = TextLayoutKey {
+            let mut key = TextLayoutKey {
                 text: text.to_owned(),
                 font_size_bits: font_size.to_bits(),
-                max_width_bits: max_width.map(f32::to_bits),
+                max_width_bits: None,
                 line_height_bits: line_height.to_bits(),
-                chain: chain.clone().into(),
+                chain: chain.into(),
             };
+            let scale = f32::from_bits(state.stamp.scale_bits);
+            if let Some(width) = max_width
+                && !state
+                    .layouts
+                    .peek(&key)
+                    .and_then(|entry| entry.single_line_fit_px)
+                    .is_some_and(|required| required <= width * scale)
+            {
+                key.max_width_bits = Some(width.to_bits());
+            }
             if let Some(cached) = state.layouts.get(&key) {
                 let value = cached.value.clone();
                 state.hits = state.hits.saturating_add(1);
@@ -681,14 +691,13 @@ impl LogicalMeasurementService {
             state.misses = state.misses.saturating_add(1);
             // 逻辑命中不获取后端租约，也不请求退役清理。
             let _retirement = state.manager.backend_scope();
-            let scale = f32::from_bits(state.stamp.scale_bits);
             // 字体列表保留管理器精确的请求/后备顺序。
             // 后端覆盖选择完整字素，元数据按不可变来源身份共享。
             let mut valid_ids = Vec::new();
             let mut leases = Vec::new();
             let mut source_diagnostics = Vec::new();
             let mut last_source_error = FontLoadError::Invalid("no usable font face is registered");
-            for id in &chain {
+            for id in chain {
                 match state.manager.backend_face(*id) {
                     Ok(face) => {
                         valid_ids.push(*id);
@@ -728,6 +737,9 @@ impl LogicalMeasurementService {
                 BackendLimits::default(),
             )
             .map_err(backend_error)?;
+            if raw.single_line_fit_px.is_some() {
+                key.max_width_bits = None;
+            }
             let mut glyphs = Vec::new();
             glyphs
                 .try_reserve_exact(raw.glyphs.len())
@@ -827,6 +839,7 @@ impl LogicalMeasurementService {
                 state.layouts.put(
                     key,
                     CachedMeasurement {
+                        single_line_fit_px: raw.single_line_fit_px,
                         value: value.clone(),
                         bytes,
                         glyphs: count,
@@ -886,6 +899,41 @@ pub(super) fn backend_error(error: BackendError) -> FontLoadError {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resizing_single_line_reuses_one_entry_until_it_wraps() {
+        let mut atlas = crate::FontAtlas::with_manager(FontManager::new());
+        atlas.set_scale_factor(1.25);
+        let service = atlas.measurement_service();
+        let measure = |width| {
+            service
+                .try_measure_text_with_request_and_options(
+                    "Cell 中文",
+                    14.0,
+                    TextLayoutOptions {
+                        max_width: width,
+                        ..Default::default()
+                    },
+                    &FontRequest::default(),
+                )
+                .unwrap()
+        };
+        let wide = measure(Some(400.0));
+        assert_eq!(wide.geometry.lines.len(), 1);
+        let before = service.cache_memory();
+        for width in [Some(480.0), None, Some(200.0)] {
+            assert!(Arc::ptr_eq(&wide, &measure(width)));
+        }
+        assert_eq!(before, service.cache_memory());
+        assert_eq!(service.cache_stats(), (3, 1, 1));
+
+        let narrow = measure(Some(1.0));
+        assert!(narrow.geometry.lines.len() > 1);
+        assert!(Arc::ptr_eq(&narrow, &measure(Some(1.0))));
+        assert!(Arc::ptr_eq(&wide, &measure(Some(400.0))));
+        assert_eq!(service.cache_stats(), (5, 2, 2));
+    }
+
     #[test]
     fn legacy_admission_control_retains_fallback_after_the_same_source_file_is_restored() {
         let fixture =
@@ -909,7 +957,7 @@ mod tests {
                 font_size_bits: 19.0f32.to_bits(),
                 max_width_bits: None,
                 line_height_bits: options.line_height.to_bits(),
-                chain: state.manager.resolve_chain(&request).into(),
+                chain: state.manager.resolve_chain(&request).as_ref().into(),
             };
             let bytes = fallback.conservative_bytes();
             let glyphs = fallback.glyphs.len();
@@ -918,6 +966,7 @@ mod tests {
             state.layouts.put(
                 Arc::new(key),
                 CachedMeasurement {
+                    single_line_fit_px: None,
                     value: fallback.clone(),
                     bytes,
                     glyphs,

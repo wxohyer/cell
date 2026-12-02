@@ -304,6 +304,7 @@ pub(super) struct State {
     preset_keep_rect: bool,
     palette: Vec<String>,
     epoch: u64,
+    canvas_paint_epoch: u64,
     view_ids: Vec<WidgetId>,
     inspector_title_widget: Option<WidgetId>,
     inspector: UiInspectorProjection,
@@ -346,6 +347,14 @@ pub struct UiInspectorLease {
     pub geometry: Option<PreviewGeneration>,
 }
 impl State {
+    fn paint_epochs(&self, kind: Kind) -> (u64, u64) {
+        let canvas = match kind {
+            Kind::Canvas => self.canvas_paint_epoch,
+            Kind::Hierarchy | Kind::Palette => 0,
+        };
+        (self.epoch, canvas)
+    }
+
     pub(super) fn author_target_generation(&self) -> u64 {
         self.author_target_generation
     }
@@ -386,7 +395,7 @@ impl State {
         self.platform.cursor_icon = frame.cursor_icon.or(self.platform.cursor_icon);
         self.platform.ime_position = frame.ime_position;
         if frame.mesh_changed {
-            self.epoch = self.epoch.wrapping_add(1);
+            self.canvas_paint_epoch = self.canvas_paint_epoch.wrapping_add(1);
         }
     }
 }
@@ -500,6 +509,7 @@ impl UiAuthorViews {
                 preset_keep_rect: true,
                 palette,
                 epoch: 1,
+                canvas_paint_epoch: 0,
                 view_ids: vec![],
                 inspector_title_widget: None,
                 inspector: UiInspectorProjection::default(),
@@ -1681,7 +1691,7 @@ impl UiAuthorViews {
     /// 运行用户动作保留在预览内部，不进入项目命令调度。
     pub fn merge_platform_frame(&self, frame: &mut eui::UiFrame) {
         let mut s = self.state.borrow_mut();
-        let epoch_before = s.epoch;
+        let epoch_before = s.canvas_paint_epoch;
         let completions = std::mem::take(&mut s.completions);
         let viewport = s.viewport;
         let active = s.preview_focused
@@ -1710,7 +1720,7 @@ impl UiAuthorViews {
         }
         // 完成回调可能在外层绘制后改变内层网格；再安排一次绘制，
         // 随后保留式代际恢复为干净状态。
-        frame.animations_active |= s.epoch != epoch_before;
+        frame.animations_active |= s.canvas_paint_epoch != epoch_before;
         frame
             .clipboard_requests
             .append(&mut s.platform.clipboard_requests);
@@ -1784,7 +1794,7 @@ struct AuthorView {
     keyboard_revision: Option<u64>,
     transient: Option<LayoutPreview>,
     transient_revision: Option<u64>,
-    painted_epoch: u64,
+    painted_epochs: (u64, u64),
     local_dirty: bool,
     layout_hover_point: Option<Vec2>,
 }
@@ -1994,7 +2004,7 @@ impl AuthorView {
                 .then(|| UiWidgetPalette::new(state.clone())),
             transient: None,
             transient_revision: None,
-            painted_epoch: 0,
+            painted_epochs: (0, 0),
             local_dirty: true,
             layout_hover_point: None,
             scroll: 0.,
@@ -2479,7 +2489,7 @@ fn update_viewport(state: &mut State, viewport: Vec2) -> bool {
     state.pan_inertia.cancel();
     state.preview_pointer = None;
     state.preview_focused = false;
-    state.epoch = state.epoch.wrapping_add(1);
+    state.canvas_paint_epoch = state.canvas_paint_epoch.wrapping_add(1);
     true
 }
 
@@ -3213,7 +3223,7 @@ impl Widget for AuthorView {
         true
     }
     fn is_dirty(&self) -> bool {
-        self.local_dirty || self.painted_epoch != self.state.borrow().epoch
+        self.local_dirty || self.painted_epochs != self.state.borrow().paint_epochs(self.kind)
     }
     fn invalidation(&self) -> eui::WidgetInvalidation {
         if self.is_dirty() {
@@ -3224,7 +3234,7 @@ impl Widget for AuthorView {
     }
     fn mark_clean(&mut self) {
         self.local_dirty = false;
-        self.painted_epoch = self.state.borrow().epoch;
+        self.painted_epochs = self.state.borrow().paint_epochs(self.kind);
         if let Some(palette) = &mut self.palette_controls {
             palette.mark_clean();
         }
@@ -3535,7 +3545,10 @@ impl Widget for AuthorView {
         if local_before != local_after {
             self.local_dirty = true;
         }
-        if before != after || local_before != local_after || self.painted_epoch != s.epoch {
+        if before != after
+            || local_before != local_after
+            || self.painted_epochs != s.paint_epochs(self.kind)
+        {
             ctx.request_paint();
         }
     }
@@ -5543,6 +5556,35 @@ mod tests {
         assert_eq!(state.canvas_origin, Vec2::new(91., 57.));
         assert!(state.canvas_origin.x + state.pan.x >= 115.);
         assert!(state.canvas_origin.y + state.pan.y >= 81.);
+    }
+
+    #[test]
+    fn fullscreen_resize_only_invalidates_canvas_paint() {
+        let views = UiAuthorViews::new();
+        let document = LayoutDocument::new(
+            "Host UI",
+            ui_editor::layout_document::UiLayoutNode::new("AnchorPanel"),
+        );
+        views.set_document(Some(Arc::new(document)), 1);
+        let mut scene = eui::UiScene::from_boxed(views.canvas_widget());
+        let mut hierarchy = AuthorView::new(Kind::Hierarchy, views.state.clone());
+        let mut palette = AuthorView::new(Kind::Palette, views.state.clone());
+        hierarchy.mark_clean();
+        palette.mark_clean();
+        for size in [
+            Vec2::new(650., 450.),
+            Vec2::new(730., 450.),
+            Vec2::new(730., 550.),
+        ] {
+            let frame = scene.update(size, Default::default());
+            assert!(frame.mesh_changed);
+            assert_eq!(views.state.borrow().viewport, size);
+            assert!(!hierarchy.is_dirty());
+            assert!(!palette.is_dirty());
+        }
+        views.set_busy(true);
+        assert!(hierarchy.is_dirty());
+        assert!(palette.is_dirty());
     }
 
     #[test]

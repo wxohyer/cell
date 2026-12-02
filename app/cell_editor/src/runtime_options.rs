@@ -2,10 +2,20 @@
 pub use cell_blueprint_function_wasm::sync_execution::ReuseMode;
 use std::sync::OnceLock;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RuntimeOptions {
     /// Experimental certified Number/Errors instance reuse; Fresh remains the default.
     pub sync_instance_reuse: ReuseMode,
+    /// Publish widget semantics to the native accessibility adapter.
+    pub native_accessibility: bool,
+}
+impl Default for RuntimeOptions {
+    fn default() -> Self {
+        Self {
+            sync_instance_reuse: ReuseMode::Fresh,
+            native_accessibility: true,
+        }
+    }
 }
 static OPTIONS: OnceLock<RuntimeOptions> = OnceLock::new();
 impl RuntimeOptions {
@@ -17,8 +27,18 @@ impl RuntimeOptions {
         };
         Ok(Self {
             sync_instance_reuse,
+            ..Self::default()
         })
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    fn parse_native_accessibility(value: Option<&str>) -> Result<bool, String> {
+        match value {
+            None | Some("1") => Ok(true),
+            Some("0") => Ok(false),
+            Some(_) => Err("CELL_NATIVE_ACCESSIBILITY must be 1 or 0".into()),
+        }
+    }
+
     pub(crate) fn platform() -> Result<Self, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -29,7 +49,30 @@ impl RuntimeOptions {
                         std::env::VarError::NotPresent => Ok(None),
                         _ => Err("CELL_SYNC_REUSE must be UTF-8".to_string()),
                     })?;
-            Self::parse_sync_reuse(value.as_deref())
+            let accessibility = std::env::var("CELL_NATIVE_ACCESSIBILITY")
+                .map(Some)
+                .or_else(|error| match error {
+                    std::env::VarError::NotPresent => Ok(None),
+                    _ => Err("CELL_NATIVE_ACCESSIBILITY must be UTF-8".to_string()),
+                })?;
+            let mut options = Self::parse_sync_reuse(value.as_deref())?;
+            options.native_accessibility = match accessibility.as_deref() {
+                Some(value) => Self::parse_native_accessibility(Some(value))?,
+                None => {
+                    #[cfg(target_os = "macos")]
+                    {
+                        crate::global_preferences::GlobalPreferences::load()
+                            .unwrap_or_else(|error| {
+                                eprintln!("无法读取编辑器全局设置：{error}");
+                                Default::default()
+                            })
+                            .native_accessibility
+                    }
+                    #[cfg(not(target_os = "macos"))]
+                    true
+                }
+            };
+            Ok(options)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -60,6 +103,16 @@ pub(crate) fn frozen() -> RuntimeOptions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn native_accessibility_is_on_by_default_and_can_be_explicitly_disabled() {
+        assert!(RuntimeOptions::default().native_accessibility);
+        assert!(RuntimeOptions::parse_native_accessibility(None).unwrap());
+        assert!(RuntimeOptions::parse_native_accessibility(Some("1")).unwrap());
+        assert!(!RuntimeOptions::parse_native_accessibility(Some("0")).unwrap());
+        assert!(RuntimeOptions::parse_native_accessibility(Some("off")).is_err());
+    }
+
     #[test]
     fn startup_reuse_is_explicit_strict_and_fresh_by_default() {
         assert_eq!(

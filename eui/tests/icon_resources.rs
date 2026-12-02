@@ -711,3 +711,125 @@ fn a_portal_popup_preserves_its_scrolled_anchor_coordinates() {
     assert!(!scene.needs_frame());
 }
 use eui::widgets::ScrollView;
+
+struct SurfaceIconProbe {
+    icon: Icon,
+    renders: std::rc::Rc<std::cell::Cell<u32>>,
+    request: bool,
+}
+
+impl SurfaceIconProbe {
+    fn new(key: IconRef) -> Self {
+        Self {
+            icon: Icon::from_ref(key),
+            renders: std::rc::Rc::default(),
+            request: true,
+        }
+    }
+}
+
+impl Widget for SurfaceIconProbe {
+    fn id(&self) -> WidgetId {
+        self.icon.id()
+    }
+
+    fn preferred_size(&self) -> Vec2 {
+        self.icon.preferred_size()
+    }
+
+    fn layout(&mut self, origin: Vec2, size: Vec2) {
+        self.icon.layout(origin, size);
+    }
+
+    fn bounds(&self) -> Rect {
+        self.icon.bounds()
+    }
+
+    fn render(&self, renderer: &mut Renderer) {
+        self.renders.set(self.renders.get() + 1);
+        self.icon.render(renderer);
+    }
+
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if self.request {
+            self.icon.collect_icon_requests(collector);
+        }
+    }
+
+    fn is_dirty(&self) -> bool {
+        self.icon.is_dirty()
+    }
+
+    fn mark_clean(&mut self) {
+        self.icon.mark_clean();
+    }
+
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+#[test]
+fn surface_icon_lookup_changes_repaint_only_the_observing_boundary() {
+    const SECOND: IconRef = IconRef::from_static("fixture/second");
+    let mut p = pack(r#"<rect width="16" height="16"/>"#);
+    let mut second = pack(r#"<circle cx="8" cy="8" r="7"/>"#).icons.remove(0);
+    second.key = SECOND;
+    p.icons.push(second);
+    let mut registry = IconRegistry::default();
+    registry.register_pack(p).unwrap();
+    let resources = IconResourceContext::shared(registry);
+    resources.borrow_mut().set_prepare_limit(1);
+
+    let first = SurfaceIconProbe::new(KEY);
+    let second = SurfaceIconProbe::new(SECOND);
+    let counts = [first.renders.clone(), second.renders.clone()];
+    let mut root = HBox::new();
+    let first = root.push(first);
+    let second = root.push(second);
+    let mut scene = UiScene::new(root);
+    scene.set_icon_resources(resources);
+    scene.set_surface_policy(first, UiSurfacePolicy::Cached);
+    scene.set_surface_policy(second, UiSurfacePolicy::Cached);
+
+    scene.update(SIZE, UiInput::default());
+    let old = scene.surface_plans().to_vec();
+    assert_eq!(old.len(), 2);
+    assert_eq!(image_vertices(&old[0].mesh), 4);
+    assert_eq!(image_vertices(&old[1].mesh), 0);
+    for plan in &old {
+        assert!(scene.set_surface_ready(plan.image, plan.generation, true));
+    }
+
+    scene.update(SIZE, UiInput::default());
+    let prepared = scene.surface_plans().to_vec();
+    assert!(prepared[0].sampled);
+    assert_eq!(prepared[0].generation, old[0].generation);
+    assert!(!prepared[1].sampled);
+    assert!(prepared[1].generation > old[1].generation);
+    assert_eq!(image_vertices(&prepared[1].mesh), 4);
+    assert_eq!([counts[0].get(), counts[1].get()], [1, 2]);
+    assert!(scene.set_surface_ready(prepared[1].image, prepared[1].generation, true));
+
+    // The raster remains cached by the atlas. What changed is availability in
+    // the prepared frame, with no resource revision or widget paint flag.
+    scene.with_widget_mut_preserving_structure(second, |widget| {
+        widget
+            .as_any_mut()
+            .downcast_mut::<SurfaceIconProbe>()
+            .unwrap()
+            .request = false;
+    });
+    scene.update(SIZE, UiInput::default());
+    let retired = scene.surface_plans();
+    assert!(retired[0].sampled);
+    assert_eq!(retired[0].generation, old[0].generation);
+    assert!(!retired[1].sampled);
+    assert!(retired[1].generation > prepared[1].generation);
+    assert_eq!(image_vertices(&retired[1].mesh), 0);
+    assert_eq!([counts[0].get(), counts[1].get()], [1, 3]);
+}

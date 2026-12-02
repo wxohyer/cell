@@ -348,11 +348,11 @@ impl SideBarViewStack {
     }
 
     fn cancel_interaction(&mut self) {
-        self.hovered_header = None;
-        self.pressed_header = None;
-        self.hovered_splitter = None;
-        self.dragging_splitter = None;
-        self.dirty = true;
+        let had_hovered_header = self.hovered_header.take().is_some();
+        let had_pressed_header = self.pressed_header.take().is_some();
+        let had_hovered_splitter = self.hovered_splitter.take().is_some();
+        let had_drag = self.dragging_splitter.take().is_some();
+        self.dirty |= had_hovered_header || had_pressed_header || had_hovered_splitter || had_drag;
     }
 
     fn splitter_at(&self, position: Vec2) -> Option<usize> {
@@ -1313,16 +1313,13 @@ impl SideBarHost {
     }
 
     pub(crate) fn cancel_view_interactions(&mut self) {
-        for page in self.tabs.pages_mut() {
-            if let Some(stack) = page
-                .content_mut()
-                .as_any_mut()
-                .downcast_mut::<SideBarViewStack>()
-            {
+        // TabView's generic mutable page accessor also invalidates tab layout.
+        // Cancelling a descendant's pointer state cannot change tab structure.
+        self.tabs.visit_all_children_mut(&mut |content| {
+            if let Some(stack) = content.as_any_mut().downcast_mut::<SideBarViewStack>() {
                 stack.cancel_interaction();
             }
-        }
-        self.dirty = true;
+        });
     }
 
     pub(crate) fn take_view(&mut self, container_key: &str, view_key: &str) -> Option<SideBarView> {

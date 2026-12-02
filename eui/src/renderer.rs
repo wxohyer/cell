@@ -14,6 +14,7 @@ use crate::frame::Shadow;
 use crate::font::{
     FontAtlas, FontFamilyList, FontId, FontRequest, FontRole, TextLayout, TextLayoutOptions,
 };
+use crate::icon_resources::IconPaintReads;
 use crate::image::{ImageHandle, ImageInfo, NineSlice, UiTextureAtlas};
 
 mod sampling;
@@ -38,6 +39,23 @@ const SDF_FUSION_MODE: f32 = -4.0;
 const COLOR_CHECKERBOARD_MODE: f32 = 12.0;
 const COLOR_LINEAR_GRADIENT_MODE: f32 = 13.0;
 const COLOR_GRADIENT_MAX_STOPS: usize = 16;
+
+fn collect_surface_geometry(
+    widget: &dyn Widget,
+    portals: &HashSet<Uuid>,
+    geometry: &mut Vec<(Uuid, Rect)>,
+) -> Option<&'static str> {
+    geometry.push((widget.id(), widget.bounds()));
+    let mut first_dirty_widget =
+        (widget.invalidation().needs_paint() || widget.needs_frame()).then(|| widget.type_name());
+    widget.visit_children(&mut |child| {
+        if !portals.contains(&child.id()) {
+            let child_dirty_widget = collect_surface_geometry(child, portals, geometry);
+            first_dirty_widget = first_dirty_widget.or(child_dirty_widget);
+        }
+    });
+    first_dirty_widget
+}
 
 fn color_paint_rect_valid(rect: Rect) -> bool {
     [
@@ -169,6 +187,10 @@ pub struct Renderer<'a> {
     widget_capture: Option<WidgetCapture>,
     portal_owners: HashSet<Uuid>,
     forced_portal_root: Option<Uuid>,
+    surfaces: Option<(&'a mut crate::surface::UiSurfaces, Rect, f32)>,
+    surface_icon_reads: Option<IconPaintReads>,
+    inside_surface: bool,
+    transformed_paint_depth: usize,
 }
 
 /// 当前捕获中的控件绘制范围及父跨度索引，记录原始网格顺序。
@@ -222,7 +244,20 @@ impl<'a> Renderer<'a> {
             widget_capture: None,
             portal_owners: HashSet::new(),
             forced_portal_root: None,
+            surfaces: None,
+            surface_icon_reads: None,
+            inside_surface: false,
+            transformed_paint_depth: 0,
         }
+    }
+
+    pub(crate) fn set_surfaces(
+        &mut self,
+        surfaces: &'a mut crate::surface::UiSurfaces,
+        viewport: Rect,
+        dpr: f32,
+    ) {
+        self.surfaces = Some((surfaces, viewport, dpr));
     }
 
     /// 显式诊断入口：创建记录控件跨度的绘制器，普通绘制不启用该分配。
@@ -241,12 +276,21 @@ impl<'a> Renderer<'a> {
     }
     /// 读取当前预备图标的缓存资格戳。
     pub fn icon_paint_stamp(&self) -> Option<crate::IconPaintStamp> {
+        if let Some(reads) = self.surface_icon_reads.as_ref() {
+            reads.mark_opaque();
+        }
         self.icons.map(|i| i.stamp)
     }
 
     /// 只读查询预备图标；缺失或超预算图标采用几何后备图形。
     pub fn draw_icon(&mut self, icon: &crate::IconRef, rect: Rect, tint: Color32) {
-        if let Some((handle, mode)) = self.icons.and_then(|i| i.lookup(icon, rect))
+        let binding = self
+            .icons
+            .and_then(|icons| match self.surface_icon_reads.as_mut() {
+                Some(reads) => reads.observe(icons, icon, rect),
+                None => icons.lookup(icon, rect),
+            });
+        if let Some((handle, mode)) = binding
             && let Some(info) = self.image_info(handle)
         {
             let color = match mode {
@@ -267,7 +311,111 @@ impl<'a> Renderer<'a> {
         {
             return;
         }
-        self.render_widget_part(widget, |renderer| widget.render(renderer));
+        self.render_widget_part(widget, |renderer| {
+            if !renderer.inside_surface
+                && renderer
+                    .surfaces
+                    .as_ref()
+                    .is_some_and(|(surfaces, _, _)| surfaces.contains(widget.id()))
+            {
+                if renderer.transformed_paint_depth == 0 {
+                    renderer.render_surface(widget);
+                    return;
+                }
+                if let Some((surfaces, _, _)) = renderer.surfaces.as_mut() {
+                    surfaces.fallback(widget.id(), crate::UiSurfaceFallbackReason::Transformed);
+                }
+            }
+            widget.render(renderer);
+        });
+    }
+
+    fn render_surface(&mut self, widget: &dyn Widget) {
+        let owner = widget.id();
+        let bounds = widget.bounds();
+        let clip = self.current_clip();
+        let font = self.font.texture_version();
+        let images = self
+            .images
+            .expect("surface capture is available in a scene with an image atlas")
+            .texture_version();
+        let (surfaces, viewport, dpr) = self.surfaces.as_mut().expect("surface capture");
+        if !surfaces.can_capture(owner, bounds, *viewport, *dpr) {
+            widget.render(self);
+            return;
+        }
+        let mut geometry = Vec::new();
+        let first_dirty_widget =
+            collect_surface_geometry(widget, &self.portal_owners, &mut geometry);
+        if first_dirty_widget.is_none()
+            && self.builder.can_add_prepared_image()
+            && let Some((image, rect)) = surfaces.reuse_ready(
+                owner, bounds, *viewport, clip, *dpr, &geometry, font, images, self.icons,
+            )
+        {
+            self.draw_surface_quad(owner, image, rect);
+            return;
+        }
+        // Keep the absolute clip, normal paint order, and the main builder's
+        // remaining image capacity while collecting this subtree.
+        log::debug!(target: "cell_ui_surface", "capture owner={owner:?} dirty_widget={first_dirty_widget:?}");
+        let start = self.begin_capture();
+        self.surface_icon_reads = Some(IconPaintReads::new(self.icons));
+        self.without_surface_capture(|renderer| widget.render(renderer));
+        let icon_reads = self.surface_icon_reads.take().expect("surface paint reads");
+        let direct =
+            self.builder
+                .split_since(start.vertex_start, start.index_start, start.glyph_start);
+        let font = self.font.texture_version();
+        let (surfaces, viewport, dpr) = self.surfaces.as_mut().expect("surface capture");
+        let candidate = if self.font.last_error().is_none() {
+            let mesh = sampling::finalize_mesh(direct.clone(), font, Some(images));
+            surfaces.capture(
+                owner, bounds, *viewport, clip, *dpr, geometry, mesh, font, images, icon_reads,
+            )
+        } else {
+            None
+        };
+        if let Some((image, rect, true)) = candidate
+            && self.draw_surface_quad(owner, image, rect)
+        {
+            return;
+        }
+        self.builder.append_mesh(&direct);
+    }
+
+    fn draw_surface_quad(
+        &mut self,
+        owner: Uuid,
+        image: cell_graphics::paint_image::ExternalImageId,
+        rect: Rect,
+    ) -> bool {
+        let start = self.builder.index_count();
+        // Ancestor clipping is already recorded in the tile's alpha.
+        self.builder.add_prepared_image(
+            cell_graphics::paint_image::PaintImage::External(image),
+            rect,
+            Color32::white(),
+            None,
+            0.0,
+        );
+        if self.builder.index_count() == start {
+            return false;
+        }
+        self.surfaces
+            .as_mut()
+            .expect("surface capture")
+            .0
+            .mark_sampled(owner);
+        true
+    }
+
+    /// CPU-retained meshes may outlive the host's GPU surface residency.
+    pub(crate) fn without_surface_capture(&mut self, paint: impl FnOnce(&mut Self)) {
+        let previous = self.inside_surface;
+        self.inside_surface = true;
+        paint(self);
+        self.inside_surface = previous;
     }
 
     /// 指定必须延迟到全局浮层阶段绘制的控件。
@@ -352,7 +500,9 @@ impl<'a> Renderer<'a> {
         capture.icons = self.icons;
         capture.portal_owners.clone_from(&self.portal_owners);
         capture.forced_portal_root = self.forced_portal_root;
+        capture.surface_icon_reads = self.surface_icon_reads.take();
         paint(&mut capture);
+        self.surface_icon_reads = capture.surface_icon_reads.take();
         capture.into_mesh()
     }
 
@@ -372,7 +522,9 @@ impl<'a> Renderer<'a> {
             Rect::from_min_max(destination_clip.min - delta, destination_clip.max - delta);
         self.clip_stack.push(source_clip);
         let capture = self.begin_capture();
+        self.transformed_paint_depth += usize::from(delta != Vec2::ZERO);
         paint(self);
+        self.transformed_paint_depth -= usize::from(delta != Vec2::ZERO);
         self.builder.translate_since(
             capture.vertex_start,
             capture.glyph_start,
@@ -421,7 +573,10 @@ impl<'a> Renderer<'a> {
         let clip_depth = self.clip_stack.len();
         self.clip_stack.push(source_clip);
         let capture = self.begin_capture();
+        let transformed = usize::from(scale != 1.0 || delta != Vec2::ZERO);
+        self.transformed_paint_depth += transformed;
         paint(self);
+        self.transformed_paint_depth -= transformed;
         self.clip_stack.truncate(clip_depth);
         if let Err(reason) = self.builder.scale_translate_since(
             capture.vertex_start,
@@ -457,6 +612,9 @@ impl<'a> Renderer<'a> {
             font,
             self.images.map(UiTextureAtlas::texture_version),
         )?;
+        if let Some(reads) = self.surface_icon_reads.as_ref() {
+            reads.mark_opaque();
+        }
         sampling::into_build_coordinates(&mut mesh, font);
         self.builder.append_mesh(&mesh);
         Ok(())
@@ -523,6 +681,9 @@ impl<'a> Renderer<'a> {
             glyph.clip_max = clip.max;
         }
         rebase_mesh(&mut translated, font, images)?;
+        if let Some(reads) = self.surface_icon_reads.as_ref() {
+            reads.mark_opaque();
+        }
         sampling::into_build_coordinates(&mut translated, font);
         self.builder.append_mesh(&translated);
         Ok(())

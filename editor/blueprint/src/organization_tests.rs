@@ -302,6 +302,65 @@ fn member_move_translates_nested_cards_and_keeps_real_connections() {
 }
 
 #[test]
+fn member_move_supports_omitted_presentation_rows() {
+    for omit_member in [true, false] {
+        let (mut graph, nodes, group) = fixture();
+        graph.presentation.groups.insert(
+            group,
+            CollapsedGroup {
+                id: group,
+                title: "unit".into(),
+                members: nodes[..2].to_vec(),
+                parent: None,
+                position: [40., 80.],
+                size: [240., 110.],
+            },
+        );
+        if omit_member {
+            graph.presentation.nodes.remove(&nodes[0]);
+        }
+        graph.presentation.nodes.remove(&nodes[2]);
+        let mut editor = crate::BlueprintEditor::from_graph_data(&graph).unwrap();
+        assert_eq!(editor.to_graph_data().unwrap(), graph);
+
+        apply_member_move(
+            &mut editor,
+            &[
+                (nodes[0], math::Vec2::ZERO),
+                (nodes[1], math::Vec2::new(300., 50.)),
+                (nodes[2], math::Vec2::ZERO),
+            ],
+        )
+        .unwrap();
+        assert_eq!(editor.to_graph_data().unwrap(), graph);
+
+        apply_member_move(
+            &mut editor,
+            &[
+                (nodes[0], math::Vec2::new(30., 20.)),
+                (nodes[1], math::Vec2::new(330., 70.)),
+            ],
+        )
+        .unwrap();
+
+        let after = editor.to_graph_data().unwrap();
+        assert_eq!(after.presentation.groups[&group].position, [70., 100.]);
+        for (index, position) in [[30., 20.], [330., 70.]].into_iter().enumerate() {
+            let mut expected = graph.node_presentation(&graph.nodes[index]);
+            expected.position = position;
+            assert_eq!(after.presentation.nodes[&nodes[index]], expected);
+        }
+        assert!(!after.presentation.nodes.contains_key(&nodes[2]));
+        assert_eq!(
+            after.node_presentation(&after.nodes[2]),
+            graph.node_presentation(&graph.nodes[2])
+        );
+        assert_eq!(after.nodes, graph.nodes);
+        assert_eq!(after.connections, graph.connections);
+    }
+}
+
+#[test]
 fn comment_member_movement_is_explicit_and_atomic() {
     let (mut graph, nodes, id) = fixture();
     graph.presentation.comments.insert(

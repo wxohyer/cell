@@ -1,4 +1,4 @@
-use super::external_image::ExternalImageRegistry;
+use super::external_image::{ExternalImageEncoding, ExternalImageRegistry, ExternalImageTarget};
 use super::resources::UiResourceScope;
 use super::vector::{PreparedVector, VectorGpuStats, VectorRenderer};
 use crate::core::resource_budget::{
@@ -143,7 +143,7 @@ fn linear_gpu_color(color: Color32) -> [f32; 4] {
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct ScreenUniform {
+pub(super) struct ScreenUniform {
     size: [f32; 2],
     output_encoding: [f32; 2],
     translation: [f32; 2],
@@ -494,6 +494,7 @@ pub struct UiMeshRenderer {
     debug_creations: (u64, u64),
     uniform_buffer: Buffer,
     uniform_bind_group: BindGroup,
+    uniform_layout: BindGroupLayout,
     glyph_layout: BindGroupLayout,
     glyph_bind_group: BindGroup,
     glyph_sampler: wgpu::Sampler,
@@ -844,6 +845,7 @@ impl UiMeshRenderer {
             debug_creations: (0, 0),
             uniform_buffer,
             uniform_bind_group,
+            uniform_layout,
             glyph_layout,
             glyph_bind_group,
             glyph_sampler,
@@ -896,15 +898,34 @@ impl UiMeshRenderer {
         images: &SharedImageAtlas,
         mesh: Option<&UiMesh>,
     ) -> Result<(), ResourceBudgetError> {
-        let font_changed = self.uploaded_font != Some(font.borrow().texture_version());
-        let images_changed = self.uploaded_images != Some(images.borrow().texture_version());
-        if mesh.is_none()
-            && (font.borrow().texture_dimensions() != self.glyph_size
-                || images.borrow().texture_dimensions() != self.image_size)
-        {
+        if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        let (font_changed, font_resized) = {
+            let font = font.borrow();
+            (
+                self.uploaded_font != Some(font.texture_version()),
+                font.texture_dimensions() != self.glyph_size,
+            )
+        };
+        let (images_changed, images_resized) = {
+            let images = images.borrow();
+            (
+                self.uploaded_images != Some(images.texture_version()),
+                images.texture_dimensions() != self.image_size,
+            )
+        };
+        if mesh.is_none() && (font_resized || images_resized) {
             return Err(ResourceBudgetError::LimitExceeded(
                 "atlas resize requires matching UI mesh",
             ));
+        }
+        if !font_changed && !images_changed && !font_resized && !images_resized {
+            // The normal geometry-only update can keep both committed atlas
+            // bindings in place, with no rollback handles to clone or retire.
+            let result = mesh.map_or(Ok(()), |mesh| self.try_upload_mesh(ctx, mesh));
+            self.resource_error = result.as_ref().err().copied();
+            return result;
         }
         let old_font = (
             self.glyph_texture.clone(),
@@ -1721,6 +1742,114 @@ impl UiMeshRenderer {
         &mut self.external_images
     }
 
+    pub(super) fn surface_format(&self) -> TextureFormat {
+        self.target_format
+    }
+
+    pub(super) fn surface_texture_versions(
+        &self,
+    ) -> (Option<TextureVersion>, Option<TextureVersion>) {
+        (self.uploaded_font, self.uploaded_images)
+    }
+
+    /// Share the window's prepared atlas and pipeline, with an immutable viewport
+    /// and independent geometry for every encoded surface.
+    pub(super) fn encode_surface_mesh(
+        &self,
+        ctx: &RenderContext,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+        target: &ExternalImageTarget,
+        logical_size: Vec2,
+        mesh: CompiledUiMesh,
+    ) -> Result<(), ResourceBudgetError> {
+        if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        let target_lease = target
+            .allocation()
+            .ok_or(ResourceBudgetError::WrongDomain)?;
+        let buffers = if mesh.indices.is_empty() {
+            pins.retain_resource(target_lease)?;
+            None
+        } else {
+            let viewport = ScreenUniform {
+                size: [logical_size.x, logical_size.y],
+                output_encoding: [u8::from(self.output_needs_srgb_encoding) as f32, 0.0],
+                translation: [0.0; 2],
+                _padding: [0.0; 2],
+            };
+            let uniform_lease = self.scope.allocate(
+                ResourceClass::PipelineAuxiliary,
+                std::mem::size_of_val(&viewport) as u64,
+            )?;
+            let vertex_lease = self.scope.allocate(
+                ResourceClass::Geometry,
+                std::mem::size_of_val(mesh.vertices.as_slice()) as u64,
+            )?;
+            let index_lease = self.scope.allocate(
+                ResourceClass::Geometry,
+                std::mem::size_of_val(mesh.indices.as_slice()) as u64,
+            )?;
+            pins.retain_resources(&[
+                target_lease,
+                &self.glyph_allocation,
+                &self.image_allocation,
+                &uniform_lease,
+                &vertex_lease,
+                &index_lease,
+            ])?;
+            let device = ctx.device();
+            let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("render.ui.surface.viewport"),
+                contents: bytemuck::bytes_of(&viewport),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let binding = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("render.ui.surface.viewport.binding"),
+                layout: &self.uniform_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                }],
+            });
+            let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("render.ui.surface.vertices"),
+                contents: bytemuck::cast_slice(&mesh.vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+            let indices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("render.ui.surface.indices"),
+                contents: bytemuck::cast_slice(&mesh.indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+            Some((binding, vertices, indices))
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("render.ui.surface"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target.view(),
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        if let Some((binding, vertices, indices)) = &buffers {
+            pass.set_pipeline(&self.pipeline_main);
+            pass.set_bind_group(0, binding, &[]);
+            pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+            pass.set_bind_group(2, &self.image_bind_group, &[]);
+            pass.set_vertex_buffer(0, vertices.slice(..));
+            pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.indices.len() as u32, 0, 0..1);
+        }
+        Ok(())
+    }
+
     fn image_available(&self, image: &DrawImage) -> bool {
         match image {
             DrawImage::External(id) => self.external_images.get(*id).is_some(),
@@ -1959,7 +2088,7 @@ impl UiMeshRenderer {
                 // belongs to the live target, never to stale vertex data or a global flag.
                 let encoded = matches!(image, DrawImage::External(id)
                     if self.external_images.get(*id).is_some_and(|target|
-                        target.encoding() == super::external_image::ExternalImageEncoding::SrgbEncodedOpaque));
+                        target.encoding() != ExternalImageEncoding::LinearPremultiplied));
                 pass.set_pipeline(if encoded {
                     &self.pipeline_external_srgb
                 } else {

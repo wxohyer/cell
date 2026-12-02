@@ -1618,8 +1618,10 @@ impl ProgramInvocation {
         match self.execute_evaluation(&mut evaluation, host) {
             Ok(()) => Ok(()),
             Err(error) => {
-                if let Some(evaluation) = evaluation {
-                    self.frames[index].eval.push(evaluation);
+                if let Some(evaluation) = evaluation
+                    && let Some(frame) = self.frames.get_mut(index)
+                {
+                    frame.eval.push(evaluation);
                 }
                 Err(error)
             }
@@ -1674,6 +1676,7 @@ impl ProgramInvocation {
             ordinal: evaluation.ordinal,
         };
         let mut values = HostValues::new();
+        let mut messages = Vec::new();
         let mut next = "then";
         let mut changed = false;
         let mut output_precharged = false;
@@ -2555,7 +2558,7 @@ impl ProgramInvocation {
                     pin: None,
                     port: None,
                 });
-                let mut messages = Vec::with_capacity(screens.len() + consoles.len());
+                messages.reserve_exact(screens.len() + consoles.len());
                 for message in screens {
                     messages.push(RuntimeMessage {
                         scope: self.scope,
@@ -2579,25 +2582,6 @@ impl ProgramInvocation {
                         duration: std::time::Duration::ZERO,
                         key: None,
                     });
-                }
-                if !messages.is_empty() {
-                    if messages.len() > 2
-                        || self.emitted_messages.saturating_add(messages.len()) > 4096
-                    {
-                        return Err("runtime message count budget exhausted".into());
-                    }
-                    for message in &messages {
-                        message.validate()?;
-                    }
-                    // Reserve the returned data before publishing a visible effect.
-                    validate_value(&value, self.limits.value_bytes)?;
-                    self.budget
-                        .retain(value_bytes(&value).saturating_add(node.id.len()))?;
-                    output_precharged = true;
-                    host.invocation_retained_bytes(&self.scope, self.retained_bytes());
-                    let count = messages.len();
-                    host.publish_messages(&self.scope, &call, messages)?;
-                    self.emitted_messages += count;
                 }
                 let pin = node
                     .outputs
@@ -2646,6 +2630,20 @@ impl ProgramInvocation {
             self.invalidate();
             self.host_epoch = Some(host.state_epoch(&self.scope));
         }
+        self.reserve_evaluation_aliases(&values)?;
+        if !messages.is_empty() {
+            let count = messages.len();
+            if count > 2 || self.emitted_messages.saturating_add(count) > 4096 {
+                return Err("runtime message count budget exhausted".into());
+            }
+            for message in &messages {
+                message.validate()?;
+            }
+            // The visible effect and its data outputs share this acceptance boundary.
+            host.invocation_retained_bytes(&self.scope, self.retained_bytes());
+            host.publish_messages(&self.scope, &call, messages)?;
+            self.emitted_messages += count;
+        }
         let host_boundary = (matches!(node.kind, NodeKind::HostCommand { .. })
             || matches!(&node.kind, NodeKind::LibraryFunction { call } if call.is_write()))
             && host.safe_point_required();
@@ -2659,7 +2657,12 @@ impl ProgramInvocation {
         } else {
             None
         };
-        self.finish_evaluation(pending.take().unwrap(), values, next)?;
+        Self::finish_evaluation(
+            &mut self.frames[index],
+            pending.take().unwrap(),
+            values,
+            next,
+        );
         if let Some((frame, graph, node, ordinal)) = debug_after {
             let install = if self.debug.is_some() {
                 host.debug_install_identity(&self.scope, &call)?
@@ -2685,16 +2688,7 @@ impl ProgramInvocation {
         }
         Ok(())
     }
-    fn finish_evaluation(
-        &mut self,
-        evaluation: Evaluation,
-        values: HostValues,
-        next: &str,
-    ) -> Result<(), String> {
-        let frame = self
-            .frames
-            .last_mut()
-            .ok_or("evaluation frame is missing")?;
+    fn reserve_evaluation_aliases(&self, values: &HostValues) -> Result<(), String> {
         let copy = values.values().try_fold(0usize, |sum, value| {
             sum.checked_add(
                 clone_payload_bytes(value)
@@ -2705,7 +2699,14 @@ impl ProgramInvocation {
         })?;
         // Existing evaluation/layout reservations already cover these slots;
         // only actual additional String payload copies belong to this delta.
-        self.budget.retain(copy)?;
+        self.budget.retain(copy)
+    }
+    fn finish_evaluation(
+        frame: &mut Frame,
+        evaluation: Evaluation,
+        values: HostValues,
+        next: &str,
+    ) {
         let value = values.get(&evaluation.pin).cloned().unwrap_or(Value::None);
         frame.last_value = value.clone();
         if evaluation.flow {
@@ -2734,7 +2735,6 @@ impl ProgramInvocation {
             }
             frame.result = Some(value);
         }
-        Ok(())
     }
     fn complete_frame(&mut self) -> Result<(), String> {
         let frame = self.frames.last().ok_or("completed frame is missing")?;
@@ -2817,6 +2817,15 @@ impl ProgramInvocation {
             // regardless of declaration order.
             values.entry(port.name.clone()).or_insert(value);
         }
+        if let Some(evaluation) = &frame.return_evaluation
+            && !(evaluation.flow && evaluation.node.kind.is_effect())
+        {
+            // Keep the returning frame and its evaluation available on a budget fault.
+            for value in values.values() {
+                self.budget.retain(value_bytes(value))?;
+            }
+            self.reserve_evaluation_aliases(&values)?;
+        }
         let frame = self.frames.pop().unwrap();
         if let Some(debug) = &mut self.debug {
             debug
@@ -2881,10 +2890,7 @@ impl ProgramInvocation {
             } else {
                 // Preserve the requested pin and all sibling outputs from this one call.
                 // finish_evaluation also handles a data-entry root without a waiting parent.
-                for value in values.values() {
-                    self.budget.retain(value_bytes(value))?;
-                }
-                self.finish_evaluation(evaluation, values, "then")?;
+                Self::finish_evaluation(parent, evaluation, values, "then");
             }
             if let Some((id, graph, node, ordinal)) = cursor_info {
                 let cursor = self.make_debug_cursor(

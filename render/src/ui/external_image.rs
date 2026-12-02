@@ -4,6 +4,8 @@
 //! sampled. An sRGB target performs its normal storage encoding/decoding; it does not change this
 //! sampling contract. An explicitly tagged opaque sRGB-encoded Unorm producer is
 //! decoded by the consumer before tint/output; it is never inferred from format alone.
+//! Window-local UI layers can also preserve an Unorm window's display-space blending
+//! with a separate, explicitly tagged premultiplied representation.
 //! HDR lighting must be tone-mapped by the producer before UI composition.
 
 use std::{collections::BTreeMap, sync::Arc};
@@ -27,6 +29,9 @@ pub enum ExternalImageEncoding {
     /// This narrow path preserves an opaque UI layer's gamma-space blending when
     /// the final target uses shader sRGB encoding. Not for transparent producers.
     SrgbEncodedOpaque,
+    /// Premultiplied display-space RGB and linear alpha. Used by UI layers whose
+    /// Unorm presentation target blends display-encoded fragments.
+    SrgbEncodedPremultiplied,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +110,10 @@ pub struct ExternalImageTarget {
 }
 
 impl ExternalImageTarget {
+    pub(crate) fn allocation(&self) -> Option<&ResourceLease> {
+        self.allocation.as_ref()
+    }
+
     /// Producers and UI consumers pin the same physical target, so it is never charged twice.
     pub fn pin_frame(&self, pins: &mut FramePins) -> Result<(), ResourceBudgetError> {
         if let Some(lease) = &self.allocation {
@@ -163,7 +172,7 @@ impl ExternalImageTarget {
 }
 
 #[derive(Debug)]
-struct RegisteredImage {
+pub(crate) struct RegisteredImage {
     bind_group: wgpu::BindGroup,
     target: Arc<ExternalImageTarget>,
     binding: Option<ResourceLease>,
@@ -295,13 +304,22 @@ impl ExternalImageRegistry {
         height: u32,
         format: wgpu::TextureFormat,
     ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
-        self.create_target_inner(
-            None,
+        self.create_target_candidate_with_encoding(
             width,
             height,
             format,
             ExternalImageEncoding::LinearPremultiplied,
         )
+    }
+
+    pub(crate) fn create_target_candidate_with_encoding(
+        &mut self,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        encoding: ExternalImageEncoding,
+    ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
+        self.create_target_inner(None, width, height, format, encoding)
     }
     fn create_target_inner(
         &mut self,
@@ -311,7 +329,7 @@ impl ExternalImageRegistry {
         format: wgpu::TextureFormat,
         encoding: ExternalImageEncoding,
     ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
-        if encoding == ExternalImageEncoding::SrgbEncodedOpaque
+        if encoding != ExternalImageEncoding::LinearPremultiplied
             && !matches!(
                 format,
                 wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
@@ -370,6 +388,14 @@ impl ExternalImageRegistry {
         id: ExternalImageId,
         target: Arc<ExternalImageTarget>,
     ) -> Result<(), ExternalImageError> {
+        self.stage_registration(id, target).map(|_| ())
+    }
+
+    pub(crate) fn stage_registration(
+        &mut self,
+        id: ExternalImageId,
+        target: Arc<ExternalImageTarget>,
+    ) -> Result<Option<RegisteredImage>, ExternalImageError> {
         if !Arc::ptr_eq(&target.device, &self.device) {
             return Err(ExternalImageError::WrongDevice);
         }
@@ -380,8 +406,24 @@ impl ExternalImageRegistry {
             self.limits.max_dimension,
         )?;
         let stats = self.preflight(id, bytes)?;
-        self.insert(id, target, stats)?;
-        Ok(())
+        let image = self.prepare_registration(target)?;
+        self.stats = stats;
+        Ok(self.images.insert(id, image))
+    }
+
+    /// Restore an admitted binding without a second device or registry budget check.
+    /// The original binding remained owned by the staging frame throughout.
+    pub(crate) fn restore_registration(
+        &mut self,
+        id: ExternalImageId,
+        previous: Option<RegisteredImage>,
+    ) {
+        self.unregister(id);
+        if let Some(image) = previous {
+            self.stats.images += 1;
+            self.stats.bytes += image.target.estimated_bytes;
+            self.images.insert(id, image);
+        }
     }
     /// Validate and prepare both bindings before mutating either registration.
     /// Device/size/budget errors preserve the complete previous comparison.

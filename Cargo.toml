@@ -228,6 +228,27 @@ opt-level = 3
 [profile.web-dev.package.blueprint]
 opt-level = 3
 
+# The desktop editor lays out and paints a live EUI document while splitter dragging.
+# Keep debug symbols and debug assertions while optimizing this hot path.
+[profile.dev.package.eui]
+opt-level = 1
+
+[profile.web-dev.package.eui]
+opt-level = 2
+
+[profile.test.package.eui]
+opt-level = 0
+
+# Text shaping and outline decoding share the desktop UI frame budget.
+[profile.dev.package.harfrust]
+opt-level = 2
+
+[profile.dev.package.skrifa]
+opt-level = 2
+
+[profile.dev.package.read-fonts]
+opt-level = 2
+
 # Keep the interactive research viewer's 200k+ point CPU ordering responsive in dev builds.
 [profile.dev.package.gaussian_splatting]
 opt-level = 3

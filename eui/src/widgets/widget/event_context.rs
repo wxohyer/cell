@@ -1,3 +1,5 @@
+use math::Rect;
+
 use crate::motion::MotionTheme;
 use crate::widgets::{
     action::{UiAction, UiActionKind, UiActionValue},
@@ -25,6 +27,7 @@ pub(crate) struct EventOutput {
     pub(crate) focus_request: Option<WidgetId>,
     pub(crate) pointer_capture: Option<PointerCaptureRequest>,
     pub(crate) invalidation: WidgetInvalidation,
+    pub(crate) captured_move_layout_surface: Option<Rect>,
     pub(crate) cursor_icon: Option<CursorIcon>,
     pub(crate) clipboard_text: Option<String>,
     pub(crate) clipboard_intents: Vec<crate::ClipboardIntent>,
@@ -219,6 +222,15 @@ impl<'a> EventContext<'a> {
     /// 请求重新布局并重绘。
     pub fn request_layout(&mut self) {
         self.output.invalidation = self.output.invalidation.max(WidgetInvalidation::Layout);
+    }
+
+    /// Permit an existing layout request to share a pass with the next captured
+    /// primary Move. The rectangle is a priority hit surface of this target in
+    /// the pending layout, in Widget coordinates. The owner must preserve its
+    /// bounds, ancestor/sibling geometry and interaction state. Changes to
+    /// visibility, routing or gesture phase require an ordinary layout.
+    pub fn coalesce_captured_move_layout_in(&mut self, surface: Rect) {
+        self.output.captured_move_layout_surface = Some(surface);
     }
 
     /// 为本次事件处理请求平台光标。

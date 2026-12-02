@@ -2,7 +2,7 @@
 
 use std::{
     collections::HashSet,
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use super::backend::BackendFace;
@@ -62,7 +62,7 @@ impl FontFamily {
 }
 
 /// 按优先级排列、类似 CSS 的字族列表。
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
 pub struct FontFamilyList(Vec<FontFamily>);
 
 impl FontFamilyList {
@@ -139,7 +139,7 @@ pub enum FontStyle {
 }
 
 /// 布局与后备选择使用的字体请求。
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct FontRequest {
     pub role: FontRole,
     pub families: Option<FontFamilyList>,
@@ -305,6 +305,29 @@ impl FontDatabase {
     }
 }
 
+// FontId 只在当前目录内有效。克隆目录后，两个管理器可以独立注册字体。
+struct RequestChains(Mutex<lru::LruCache<FontRequest, Arc<[FontId]>>>);
+
+impl Default for RequestChains {
+    fn default() -> Self {
+        Self(Mutex::new(lru::LruCache::sparse(
+            std::num::NonZeroUsize::new(64).unwrap(),
+        )))
+    }
+}
+
+impl Clone for RequestChains {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl RequestChains {
+    fn clear(&mut self) {
+        self.0.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
 /// 平台无关字体服务，拥有注册目录并解析确定性的后备链。
 /// 平台发现保持在窄 cfg 适配器中；布局与绘制共享其来源身份，不另建字体目录。
 #[derive(Clone)]
@@ -317,6 +340,7 @@ pub struct FontManager {
     system_fonts_registered: bool,
     defaults: [FontFamilyList; 5],
     cache: Arc<BackendFaceCache>,
+    request_chains: RequestChains,
 }
 
 impl Drop for FontManager {
@@ -406,6 +430,7 @@ impl FontManager {
             built_in: None,
             system_fonts_registered: false,
             cache: BackendFaceCache::shared(),
+            request_chains: RequestChains::default(),
             defaults: std::array::from_fn(|index| {
                 if index == FontRole::Monospace as usize || index == FontRole::Code as usize {
                     FontFamilyList::monospace()
@@ -455,6 +480,7 @@ impl FontManager {
         // 显式注册立即校验必需表和可缩放轮廓格式；
         // 整形数据、hint 实例和单个轮廓仍惰性构造。
         self.cache.acquire(&data)?;
+        self.request_chains.clear();
         self.database.register_data(
             family.into(),
             FontSourceKind::Application,
@@ -474,6 +500,7 @@ impl FontManager {
         let _retirement = self.backend_scope();
         let data = self.database.application_data(bytes, collection_index)?;
         self.cache.acquire(&data)?;
+        self.request_chains.clear();
         self.database.register_data(
             family.into(),
             FontSourceKind::Application,
@@ -493,6 +520,7 @@ impl FontManager {
         style: FontStyle,
     ) -> Result<FontId, FontLoadError> {
         let data = super::data::system_data(database, id)?;
+        self.request_chains.clear();
         self.database.register_data(
             family.to_owned(),
             FontSourceKind::System,
@@ -504,11 +532,13 @@ impl FontManager {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn add_family_alias(&mut self, id: FontId, family: &str) {
+        self.request_chains.clear();
         self.database.add_alias(id, family);
     }
 
     /// 替换指定语义角色的默认字族列表；通过 Scene/FontAtlas 配置入口调用以传播缓存失效。
     pub fn set_default_family(&mut self, role: FontRole, families: FontFamilyList) {
+        self.request_chains.clear();
         self.defaults[role as usize] = families;
     }
 
@@ -532,7 +562,7 @@ impl FontManager {
         let requested = self.resolve_requested_chain(request);
         let requested_ids = requested.iter().copied().collect::<HashSet<_>>();
         let chain = self.resolve_chain(request);
-        for id in chain {
+        for &id in chain.iter() {
             if self
                 .database
                 .data(id)
@@ -546,7 +576,15 @@ impl FontManager {
     }
 
     /// 把请求解析为去重且有序的管理器本地字体链，供同一逻辑测量入口使用。
-    pub(crate) fn resolve_chain(&self, request: &FontRequest) -> Vec<FontId> {
+    pub(crate) fn resolve_chain(&self, request: &FontRequest) -> Arc<[FontId]> {
+        let mut chains = self
+            .request_chains
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if let Some(chain) = chains.get(request) {
+            return Arc::clone(chain);
+        }
         let mut result = self.resolve_requested_chain(request);
         result.extend(self.sorted_faces(&self.system_ui, request));
         result.extend(self.system_fallbacks.iter().copied());
@@ -554,7 +592,9 @@ impl FontManager {
             result.push(id);
         }
         deduplicate(&mut result);
-        result
+        let chain: Arc<[FontId]> = result.into();
+        chains.put(request.clone(), Arc::clone(&chain));
+        chain
     }
 
     fn resolve_requested_chain(&self, request: &FontRequest) -> Vec<FontId> {
@@ -625,7 +665,7 @@ impl FontManager {
         if chain.len() > super::backend::BackendLimits::default().faces {
             return Err(FontLoadError::AtlasCapacity);
         }
-        for id in chain {
+        for &id in chain.iter() {
             let Some(data) = self.database.data(id) else {
                 continue;
             };
@@ -654,7 +694,7 @@ impl FontManager {
 
     pub(crate) fn chain_with_primary(&self, primary: FontId) -> Vec<FontId> {
         let mut result = vec![primary];
-        result.extend(self.resolve_chain(&FontRequest::default()));
+        result.extend_from_slice(&self.resolve_chain(&FontRequest::default()));
         deduplicate(&mut result);
         result
     }
@@ -879,15 +919,18 @@ impl FontManager {
     }
 
     pub(crate) fn push_system_ui(&mut self, id: FontId) {
+        self.request_chains.clear();
         self.system_ui.push(id);
     }
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn push_system_fallback(&mut self, id: FontId) {
+        self.request_chains.clear();
         self.system_fallbacks.push(id);
     }
 
     pub(crate) fn push_monospace(&mut self, id: FontId) {
+        self.request_chains.clear();
         self.monospace.push(id);
     }
 
@@ -1092,6 +1135,26 @@ pub(super) fn test_font_bytes() -> &'static [u8] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn request_chain_reuses_results_until_its_own_catalog_changes() {
+        let mut manager = FontManager::new();
+        let request = FontRequest::default();
+        let ui = manager.resolve_chain(&request);
+        assert!(Arc::ptr_eq(&ui, &manager.resolve_chain(&request)));
+
+        let snapshot = manager.clone();
+        manager.set_default_family(FontRole::Ui, FontFamilyList::monospace());
+        let mono = manager.resolve_chain(&request);
+        assert_ne!(ui.first(), mono.first());
+        assert_eq!(snapshot.resolve_chain(&request), ui);
+
+        let named = FontRequest::families(FontFamilyList::new([FontFamily::named("New Face")]));
+        let previous = manager.resolve_chain(&named);
+        let id = manager.register_font("New Face", UI_REGULAR_FONT).unwrap();
+        assert_ne!(previous.first(), Some(&id));
+        assert_eq!(manager.resolve_chain(&named).first(), Some(&id));
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

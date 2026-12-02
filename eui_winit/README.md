@@ -98,6 +98,16 @@ OS receipt最多保留64项。批次内复用事件index、Widget/Run/Owner身�
 `HostFrameStats`。其中包含相邻重绘间隔、CPU 侧本帧耗时和 EUI Renderer 的真实提交
 计数；它不包含 GPU timestamp，也不代表 GPU 实际执行耗时。
 
+macOS 的 Metal 窗口保留 FIFO 呈现。获取 drawable 等待至少 3 ms 且成功提交后，
+随后的鼠标移动最多合并一个当前显示器刷新周期内的重绘请求，给在途 drawable 释放时间。
+Input 层仍按序接收每个事件。按下、松开、滚轮和平台强制重绘继续即时调度，隐藏窗口取消待处理重绘。
+
+macOS 无障碍适配器在首次激活前保留最近一次已准备的 EUI 语义快照。激活回调同步将该
+快照转换为原生树，并沿用同一节点映射处理后续动作和增量更新。
+
+桌面可用 `RUST_LOG=cell_host_gpu_timing=debug` 记录 drawable 获取、编码、队列提交和
+`present` 调用这几个 CPU 侧阶段。这个日志无法观测 GPU 执行完成或屏幕实际扫描输出。
+
 ## 字体准备故障
 
 共享Host把FontAtlas容量/字体准备错误作为整候选失败处理：不上传部分mesh，不发布未呈现的
@@ -267,6 +277,11 @@ cargo run -p widgets
 ```
 
 窗口交互、滚动、IME 和高 DPI 仍需启动应用实际检查。
+
+## 声明式容器的离屏绘制
+
+Host 在应用其他图像生产者之后，处理当前 EUI 场景的单层表面计划。首次或失效时窗口可直接绘制。只有对应纹理已经成功提交，下一次普通合成才使用该纹理。连续变化的已挂载表面等待内容代次稳定一帧再烘焙；失焦、键盘、IME 和命中继续使用同一控件树。
+可选诊断 `RUST_LOG=cell_ui_surface=debug` 分别输出 CPU 捕获、纹理采样、成功提交的离屏 pass，以及窗口提交时间。计时对照应关闭详细日志。[EUI 表面 API](../eui/README.md) · [GPU 纹理合同](../render/README.md)
 
 ## GPU 图像生产回调
 

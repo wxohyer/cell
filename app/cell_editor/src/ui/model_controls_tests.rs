@@ -25,6 +25,21 @@ fn model_control(app: &CellEditor, label: &str) -> eui::SemanticsNode {
 }
 
 #[cfg(feature = "pathtrace")]
+fn material_slot_button(app: &CellEditor, material: &str) -> eui::SemanticsNode {
+    let root = app.declarative.runtime().scene().semantics_tree().unwrap();
+    find_model_control(&root, &|node| {
+        node.semantics.role == SemanticsRole::Button
+            && node.semantics.label.as_deref().is_some_and(|label| {
+                label == material
+                    || label
+                        .strip_prefix(material)
+                        .is_some_and(|rest| rest.starts_with(" · "))
+            })
+    })
+    .unwrap_or_else(|| panic!("missing material slot for {material}"))
+}
+
+#[cfg(feature = "pathtrace")]
 fn model_tab_containing(node: &eui::SemanticsNode, viewport: WidgetId) -> Option<WidgetId> {
     if node.semantics.role == SemanticsRole::TabList && node.find(viewport).is_some() {
         return Some(node.id);
@@ -87,6 +102,91 @@ fn idle_model_installs_environment_on_host_wake() {
             .light,
         3
     );
+}
+
+#[cfg(feature = "pathtrace")]
+#[test]
+#[ignore = "requires the imported petrol.glb fixture in CELL_MODEL_HIERARCHY_PROJECT_PATH"]
+fn petrol_material_panel_tracks_the_selected_mesh_and_slot() {
+    let preferences = tempfile::tempdir().unwrap();
+    let mut app = open_petrol(
+        &petrol_project_path(),
+        preferences.path(),
+        ProjectAccessMode::ReadOnly,
+    );
+    open_petrol_model(&mut app);
+    let before = app.project_controller.image_authority_for_test();
+    let select = |app: &mut CellEditor, search: &str, label: &str| {
+        let field = app.model_hierarchy.search_id();
+        perform(app, field, SemanticsAction::SetValue(search.into()));
+        let row = model_control(app, label);
+        assert_eq!(row.semantics.role, SemanticsRole::TreeItem);
+        perform(app, row.id, SemanticsAction::Activate);
+    };
+
+    select(
+        &mut app,
+        "complete sealed casting",
+        "REF_Housing • complete sealed casting",
+    );
+    let doc = app.editor_documents.active_model_mut().unwrap();
+    let details = doc.control_details();
+    assert_eq!(details.materials.len(), 3);
+    assert_eq!(doc.control_state().material_slot, 0);
+    let distinct_versions = details
+        .materials
+        .iter()
+        .filter_map(|slot| slot.version)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(distinct_versions.len(), 3);
+    assert!(
+        details
+            .materials
+            .iter()
+            .any(|slot| slot.maps.iter().any(|map| map
+                .binding
+                .as_ref()
+                .is_some_and(|binding| binding.version.is_some())))
+    );
+    let (_, slot, _) = app
+        .project_controller
+        .document_catalog()
+        .unwrap()
+        .into_iter()
+        .find(|(asset, _, _)| Some(*asset) == details.materials[1].asset)
+        .expect("second material slot must reference an imported asset");
+    let target = material_slot_button(&app, &slot);
+    perform(&mut app, target.id, SemanticsAction::Activate);
+    assert_eq!(
+        app.editor_documents
+            .active_model_mut()
+            .unwrap()
+            .control_state()
+            .material_slot,
+        1
+    );
+
+    select(&mut app, "rear bearing insert", "Cam • rear bearing insert");
+    let doc = app.editor_documents.active_model_mut().unwrap();
+    assert_eq!(doc.control_state().material_slot, 0);
+    let other_slots = doc.control_details().materials;
+    assert_eq!(other_slots.len(), 1);
+    assert!(
+        other_slots[0]
+            .version
+            .is_some_and(|version| !distinct_versions.contains(&version))
+    );
+
+    select(&mut app, "MECH_Cam_Exhaust", "MECH_Cam_Exhaust");
+    assert!(
+        app.editor_documents
+            .active_model_mut()
+            .unwrap()
+            .control_details()
+            .materials
+            .is_empty()
+    );
+    assert_eq!(app.project_controller.image_authority_for_test(), before);
 }
 
 #[cfg(feature = "pathtrace")]
@@ -163,7 +263,9 @@ fn model_controls_existing_petrol_project_preserve_authority() {
     perform(&mut app, leaf.id, SemanticsAction::Activate);
     model_control(&app, "网格材质");
     assert_eq!(
-        model_control(&app, "M09_Oxidized_Steel").semantics.role,
+        material_slot_button(&app, "M09_Oxidized_Steel")
+            .semantics
+            .role,
         SemanticsRole::Button
     );
 

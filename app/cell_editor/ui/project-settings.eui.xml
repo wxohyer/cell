@@ -12,7 +12,7 @@
     <Frame class="ps-sidebar"><DockPanel padding="10 12">
       <Top size="36"><Label class="ps-nav-title" text="项目设置"/></Top>
       <Bottom size="44"><Label id="settings-project-name" class="ps-caption" text="当前项目"/></Bottom>
-      <Center><TreeView id="settings-navigation" class="ps-tree">
+      <Center><TreeView id="settings-navigation" compact="true">
         <TreeNode key="project" label="项目" expanded="true" icon-ref="cell/navigation/folder">
           <TreeNode key="basic" label="基本信息" icon-ref="cell/editor/project-info"/>
           <TreeNode key="entry" label="项目入口" icon-ref="cell/editor/project-entry"/>

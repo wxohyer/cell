@@ -61,9 +61,6 @@
             <Label class="ps-field-label" text="项目描述" slot-x="point(0, 0px)" slot-y="point(0, 9px)"/>
             <TextInput id="settings-description" class="ps-input" multiline="true" placeholder="简要描述项目的用途与内容" slot-x="stretch(0, 1, 96px, 0)" slot-y="stretch(0, 1, 0, 0)"/>
           </AnchorPanel></SizeBox>
-          <Label class="ps-section" text="渲染"/>
-          <Checkbox id="settings-raytracing-enabled" text="开启光追" checked="false"/>
-          <Label class="ps-caption" text="保存后，在模型浏览器中启用光追预览。"/>
           <Label class="ps-section" text="项目信息"/>
           <Label class="ps-field-label" text="项目位置"/>
           <TextInput id="settings-location" class="ps-readonly" read-only="true"/>

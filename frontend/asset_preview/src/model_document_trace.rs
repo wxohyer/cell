@@ -7,7 +7,7 @@ use cell_3d::render_recipe::*;
 pub(super) struct ModelTrace {
     pub view: RecipeTraceView,
     visibility: WidgetId,
-    project_enabled: bool,
+    preference_enabled: bool,
     authorized: bool,
     generation: u64,
     parameters: Option<RenderRecipeParameters>,
@@ -40,7 +40,7 @@ impl ModelTrace {
         Self {
             view: RecipeTraceView::new(buttons),
             visibility: id,
-            project_enabled: false,
+            preference_enabled: false,
             authorized: false,
             generation: 0,
             parameters: None,
@@ -206,6 +206,19 @@ impl ModelDocument {
         p.validate().map_err(str::to_owned)?;
         Ok(p)
     }
+    pub(super) fn disable_model_trace(&mut self) {
+        if !self.trace.preference_enabled {
+            return;
+        }
+        self.trace.preference_enabled = false;
+        self.trace.authorized = false;
+        self.trace.resume_after_playback = false;
+        self.trace.resync_after_fit = false;
+        self.trace.qualification_pending = false;
+        self.trace.budget_resync_pending = false;
+        self.trace.view.enabled = false;
+        self.trace.view.invalidate("模型预览光追已关闭");
+    }
     pub(super) fn sync_model_trace(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -217,18 +230,15 @@ impl ModelDocument {
         let setting = port.model_trace_enabled();
         self.trace.authorized = matches!(setting, Ok(Some(true)));
         if let Ok(Some(enabled)) = setting {
-            if enabled && !self.trace.project_enabled {
+            if enabled && !self.trace.preference_enabled {
                 self.trace.view.enabled = true;
                 self.trace.view.cancelled = false;
                 self.trace.view.paused = false;
                 self.trace.invalidate_view();
             } else if !enabled {
-                self.trace.resume_after_playback = false;
-                self.trace.view.enabled = false;
-                self.trace.view.invalidate("项目已关闭光追");
-                port.clear_model_trace_preview(asset);
+                self.disable_model_trace();
             }
-            self.trace.project_enabled = enabled;
+            self.trace.preference_enabled = enabled;
         } else {
             self.trace.qualification_pending = true;
             self.trace.view.hold_for_qualification();
@@ -244,7 +254,7 @@ impl ModelDocument {
         } else if !self.playback.playing
             && self.trace.resume_after_playback
             && self.trace.authorized
-            && self.trace.project_enabled
+            && self.trace.preference_enabled
         {
             self.trace.resume_after_playback = false;
             self.trace.view.enabled = true;
@@ -258,7 +268,7 @@ impl ModelDocument {
                 w.as_any_mut()
                     .downcast_mut::<eui::Visibility>()
                     .unwrap()
-                    .set_visibility(if self.trace.project_enabled {
+                    .set_visibility(if self.trace.preference_enabled {
                         eui::WidgetVisibility::Visible
                     } else {
                         eui::WidgetVisibility::Collapsed
@@ -267,7 +277,7 @@ impl ModelDocument {
         self.trace
             .view
             .sync_buttons(ui, self.active && self.trace.authorized);
-        let unsupported = self.trace.project_enabled
+        let unsupported = self.trace.preference_enabled
             && self
                 .data
                 .as_deref()
@@ -314,7 +324,7 @@ impl ModelDocument {
             return;
         }
         if !self.trace.authorized {
-            self.set_message(ui, "正在核实项目光追设置，采样已暂停".into());
+            self.set_message(ui, "正在读取模型预览光追偏好，采样已暂停".into());
             return;
         }
         if self.trace.view.cancelled {

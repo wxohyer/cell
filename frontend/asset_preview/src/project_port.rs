@@ -7,7 +7,7 @@ use db::AssetId;
 use std::sync::Arc;
 
 pub trait PreviewProjectPort {
-    /// 已授权项目设置；None 表示暂不可用，不表示授予启用权限。
+    /// Host 的模型预览光追偏好；实际采样仍需获得当前模型的授权输入。
     fn model_trace_enabled(&mut self) -> Result<Option<bool>, String> {
         Ok(Some(false))
     }

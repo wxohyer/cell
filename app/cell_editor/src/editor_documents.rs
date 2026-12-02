@@ -1360,6 +1360,26 @@ impl EditorDocuments {
             }
         }
     }
+    /// 应用设备偏好时，只同步模型页，释放停用视图保留的光追工作。
+    #[cfg(all(target_os = "macos", feature = "pathtrace"))]
+    pub(crate) fn sync_model_rendering_preference(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut ProjectController,
+    ) {
+        for (key, record) in &mut self.records {
+            if let Surface::Preview(document) = &mut record.surface
+                && let asset_preview::document::PreviewDocument::Model(view) = document.as_mut()
+            {
+                view.sync(
+                    ui,
+                    controller,
+                    record.asset,
+                    self.active.as_ref() == Some(key),
+                );
+            }
+        }
+    }
     pub fn active_ui_views(&self) -> Option<UiAuthorViews> {
         match &self.records.get(self.active.as_ref()?)?.surface {
             Surface::Ui(document) => Some(document.views.clone()),

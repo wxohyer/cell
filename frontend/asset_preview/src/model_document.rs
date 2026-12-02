@@ -221,8 +221,12 @@ impl ModelDocument {
             self.playback.pause();
             #[cfg(feature = "pathtrace")]
             {
-                self.trace.view.producer.set_paused(true);
-                self.trace.view.withdraw();
+                if matches!(controller.model_trace_enabled(), Ok(Some(false))) {
+                    self.disable_model_trace();
+                } else {
+                    self.trace.view.producer.set_paused(true);
+                    self.trace.view.withdraw();
+                }
             }
             return;
         }
@@ -338,10 +342,7 @@ impl ModelDocument {
         self.sync_model_trace(ui, controller, asset);
         #[cfg(not(feature = "pathtrace"))]
         if matches!(controller.model_trace_enabled(), Ok(Some(true))) {
-            self.set_message(
-                ui,
-                "项目已开启光追；当前应用未包含光追功能，正在使用光栅预览".into(),
-            );
+            self.set_message(ui, "当前应用未包含光追功能，正在使用光栅预览".into());
         }
     }
 

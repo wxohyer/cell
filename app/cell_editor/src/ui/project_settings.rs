@@ -53,7 +53,6 @@ struct FormIds {
     author: WidgetId,
     description: WidgetId,
     version: WidgetId,
-    raytracing_enabled: WidgetId,
     icon: WidgetId,
     icon_preview: WidgetId,
     project_name: WidgetId,

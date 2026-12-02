@@ -1,71 +1,6 @@
 use super::super::tests::{drain_scene_tasks, render_recipe_author_tests};
 use super::*;
 
-fn set_enabled(controller: &mut ProjectController, enabled: bool) {
-    let scope = controller.model_trace_scope().unwrap();
-    let view = pollster::block_on(scope.session.query_project_settings(ProjectSettingsQuery {
-        project: scope.project,
-        expected_revision: scope.revision,
-    }))
-    .unwrap();
-    let mut settings = view.settings;
-    settings.raytracing_enabled = enabled;
-    let (initial, receipt) = controller.write_project_settings(
-        scope.project,
-        scope.binding,
-        scope.revision,
-        super::super::project_settings::SettingsWrite::Save {
-            settings,
-            manifest: view.manifest_hash,
-        },
-        scope.session,
-        scope.cursor,
-    );
-    assert!(initial.error_code.is_none(), "{initial:?}");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let mut saved = false;
-    loop {
-        if let Some(outcome) = controller.poll_async() {
-            assert!(outcome.error_code.is_none(), "{outcome:?}");
-        }
-        let (outcome, progress) = controller.poll_project_settings_receipt(&receipt);
-        if let Some(outcome) = outcome {
-            assert!(outcome.error_code.is_none(), "{outcome:?}");
-        }
-        match progress {
-            super::super::project_settings::SettingsProgress::Saved(_) => saved = true,
-            super::super::project_settings::SettingsProgress::Rejected(error)
-            | super::super::project_settings::SettingsProgress::Unknown(error) => panic!("{error}"),
-            super::super::project_settings::SettingsProgress::Pending => {}
-        }
-        if saved && !controller.tasks.is_pending() {
-            eprintln!(
-                "Settings receipt Saved: global_pending={}, publication_pending={}, author_read_requested={} (only the scoped receipt and root task are this helper gate)",
-                controller.has_pending_operation(),
-                controller.has_pending_publication(),
-                controller.author_read_requested()
-            );
-            break;
-        }
-        assert!(Instant::now() < deadline, "settings write failed to settle");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    assert!(!receipt.is_unknown());
-}
-fn wait_enabled(controller: &mut ProjectController, expected: bool) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        controller.poll_async();
-        if controller.model_trace_enabled().unwrap() == Some(expected) {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "setting projection failed to settle"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    }
-}
 fn wait_input(
     controller: &mut ProjectController,
     asset: AssetId,
@@ -91,9 +26,9 @@ fn wait_input(
         );
         assert!(
             Instant::now() < deadline,
-            "model input failed to settle: task={} settings={:?} attempted={} wanted={} retry={:?} model_error={:?} model_flight={} controller_revision={:?} admitted={} global_pending={} author_reads={}",
+            "model input failed to settle: task={} enabled={} attempted={} wanted={} retry={:?} model_error={:?} model_flight={} controller_revision={:?} admitted={} global_pending={} author_reads={}",
             controller.model_traces.tasks.is_pending(),
-            controller.model_traces.settings.as_ref().map(|(_, v)| v),
+            controller.model_traces.enabled,
             controller.model_traces.attempted.is_some(),
             controller.model_traces.wanted.is_some(),
             controller.model_traces.retry,
@@ -130,7 +65,7 @@ fn model_trace_host_authority_input_cancel_disable_and_close() {
             .iter()
             .all(|o| o.error_code.is_none())
     );
-    wait_enabled(&mut controller, false);
+    assert_eq!(controller.model_trace_enabled().unwrap(), Some(false));
     let mut parameters = ProjectRecipeSettings::default().parameters();
     parameters.stage = RecipeStage::None;
     parameters.lighting = RecipeLighting::Source;
@@ -144,8 +79,6 @@ fn model_trace_host_authority_input_cancel_disable_and_close() {
         1
     ));
     assert!(controller.model_trace_preview_data(model).is_none());
-    set_enabled(&mut controller, true);
-    wait_enabled(&mut controller, true);
     let history = controller
         .session
         .as_ref()
@@ -158,12 +91,22 @@ fn model_trace_host_authority_input_cancel_disable_and_close() {
         .unwrap()
         .author_cursor()
         .unwrap();
+    let revision = controller.model_trace_scope().unwrap().revision;
+    assert!(
+        !controller
+            .session
+            .as_ref()
+            .unwrap()
+            .manifest()
+            .raytracing_enabled
+    );
+    controller.set_model_preview_ray_tracing_enabled(true);
     let data = wait_input(&mut controller, model, &parameters, 2);
     assert_eq!(data.key().version.asset, model);
     assert_eq!(data.key().model.asset, model);
     assert_eq!(data.key().candidate_generation, 2);
     controller.external_command_pending = true;
-    assert_eq!(controller.model_trace_enabled().unwrap(), None);
+    assert_eq!(controller.model_trace_enabled().unwrap(), Some(true));
     assert!(controller.model_trace_preview_data(model).is_none());
     controller.external_command_pending = false;
     parameters.camera.position[0] += 0.25;
@@ -196,18 +139,35 @@ fn model_trace_host_authority_input_cancel_disable_and_close() {
             .unwrap(),
         cursor
     );
-    set_enabled(&mut controller, false);
+    parameters.camera.position[0] += 0.25;
+    assert!(controller.request_model_trace_preview(
+        model,
+        &parameters,
+        &ModelTracePose::default(),
+        5,
+    ));
+    controller.set_model_preview_ray_tracing_enabled(false);
     assert!(controller.model_trace_preview_data(model).is_none());
-    wait_enabled(&mut controller, false);
+    assert!(controller.model_traces.control.is_cancelled());
+    assert_eq!(controller.model_trace_enabled().unwrap(), Some(false));
     assert!(!controller.request_model_trace_preview(
         model,
         &parameters,
         &ModelTracePose::default(),
-        5
+        6,
     ));
+    controller.set_model_preview_ray_tracing_enabled(true);
+    let data = wait_input(&mut controller, model, &parameters, 7);
+    assert_eq!(data.key().candidate_generation, 7);
+    let scope = controller.model_trace_scope().unwrap();
+    assert_eq!(scope.revision, revision);
+    assert_eq!(scope.cursor, cursor);
+    assert_eq!(scope.session.history_state().unwrap(), history);
+    assert!(!scope.session.manifest().raytracing_enabled);
     let initial = controller.close_project();
     drain_scene_tasks(&mut controller, initial);
     assert!(controller.model_trace_preview_data(model).is_none());
+    assert_eq!(controller.model_trace_enabled().unwrap(), Some(true));
 }
 
 fn imported_animation_controller(
@@ -260,8 +220,7 @@ fn imported_animation_controller(
                 .iter()
                 .all(|outcome| outcome.error_code.is_none())
         );
-        set_enabled(&mut controller, true);
-        wait_enabled(&mut controller, true);
+        controller.set_model_preview_ray_tracing_enabled(true);
         asset
     }));
     match result {
@@ -325,7 +284,7 @@ fn try_wait_pose(
             controller.model_traces.data.is_some(),
             controller.model_previews.read_in_flight(),
             controller.model_preview_error(asset),
-            controller.model_traces.settings.as_ref().map(|(_, v)| v),
+            controller.model_traces.enabled,
             controller.model_traces.retry,
             controller.model_traces.control.is_cancelled(),
             controller.has_pending_operation()
@@ -528,7 +487,6 @@ fn model_trace_paused_actual_engine_cpu_probe() {
                 .iter()
                 .all(|r| r.error_code.is_none())
         );
-        wait_enabled(&mut controller, true);
         (controller, asset)
     } else {
         let path = std::env::var("CELL_MODEL_TRACE_ENGINE_GLB").unwrap();
@@ -691,7 +649,7 @@ impl ProjectSessionQueryPort for ModelReadGatePort {
         {
             return Err(ProjectSessionPortError::new(
                 ProjectSessionErrorCode::Busy,
-                "test model settings qualification",
+                "test model preview input qualification",
                 "another reader temporarily owns the Session",
             ));
         }
@@ -887,7 +845,6 @@ fn model_trace_model_reader_owns_lane_before_any_foreground_metadata_query() {
         changed: Condvar::new(),
     });
     controller.session = Some(gate.clone());
-    wait_enabled(&mut controller, true);
     let parameters = pose_parameters();
     wait_pose(
         &mut controller,
@@ -912,7 +869,7 @@ fn model_trace_model_reader_owns_lane_before_any_foreground_metadata_query() {
     assert!(controller.model_previews.read_in_flight());
     gate.metadata.store(0, Ordering::SeqCst);
     for _ in 0..256 {
-        assert_eq!(controller.model_trace_enabled().unwrap(), None);
+        assert_eq!(controller.model_trace_enabled().unwrap(), Some(true));
         assert!(controller.model_trace_preview_data(asset).is_none());
     }
     let foreground_queries = gate.metadata.load(Ordering::SeqCst);
@@ -925,7 +882,7 @@ fn model_trace_model_reader_owns_lane_before_any_foreground_metadata_query() {
     gate.release();
     assert_eq!(
         foreground_queries, 0,
-        "Trace setting/display reads competed with an actual Model resource reader"
+        "Trace preference and display reads competed with an actual Model resource reader"
     );
     assert_eq!(
         menu_queries, 0,
@@ -937,7 +894,6 @@ fn model_trace_model_reader_owns_lane_before_any_foreground_metadata_query() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(1));
     }
-    wait_enabled(&mut controller, true);
     assert!(controller.model_trace_preview_data(asset).is_some());
     gate.metadata.store(0, Ordering::SeqCst);
     assert!(controller.can_modify_project());
@@ -949,7 +905,7 @@ fn model_trace_model_reader_owns_lane_before_any_foreground_metadata_query() {
     );
 }
 
-fn model_settings_completion_receiver(
+fn model_trace_completion_receiver(
     controller: &ProjectController,
 ) -> std::sync::mpsc::Receiver<()> {
     let (sender, receiver) = std::sync::mpsc::channel();
@@ -963,85 +919,59 @@ fn model_settings_completion_receiver(
 }
 
 #[test]
-fn model_trace_settings_notification_precedes_ready_pixel_receipt() {
+fn model_trace_input_notification_precedes_ready_pixel_receipt() {
     let (_dir, mut controller, asset) = imported_animation_controller(
         crate::model_preview_fixtures::animated_fixture(),
-        "TraceSettingsAndPixels",
+        "TraceInputAndPixels",
     );
-    animation_model(&mut controller, asset);
-    assert!(!controller.model_traces.tasks.is_pending());
-    let scope = controller.model_trace_scope().unwrap();
-    let settings = pollster::block_on(scope.session.query_project_settings(ProjectSettingsQuery {
-        project: scope.project,
-        expected_revision: scope.revision,
-    }))
-    .unwrap();
-    assert!(settings.settings.raytracing_enabled);
-    controller.model_traces.reset();
-    controller.refresh();
+    let data = wait_pose(
+        &mut controller,
+        asset,
+        &pose_parameters(),
+        ModelTracePose::default(),
+        1,
+    );
+    let (scope, wanted, generation) = controller.model_traces.attempted.clone().unwrap();
+    let source = controller.model_traces.source.as_ref().unwrap().clone();
 
-    // Complete an actual authorized thumbnail read, retaining its exact receipt
-    // in its own Host while a settings result becomes ready in the other Host.
+    // Keep an actual authorized thumbnail receipt in its host while a
+    // completed Trace input awaits qualification in the other host.
     controller.set_visible_asset_thumbnails(&[asset]);
     let pixels_ready = controller.observe_actual_pixel_read_for_test(true);
     assert!(controller.request_idle_asset_thumbnail());
     pixels_ready.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(controller.asset_thumbnails.read_in_flight());
-    let settings_ready = model_settings_completion_receiver(&controller);
+    let trace_ready = model_trace_completion_receiver(&controller);
     controller
         .model_traces
         .control
         .begin(cell_storage::OperationPriority::Normal);
-    controller.model_traces.reading_scope = Some(scope.clone());
     assert!(matches!(
-        controller.model_traces.tasks.dispatch(move || async move {
-            Reply::Settings(scope, Ok(settings.settings.raytracing_enabled))
-        }),
+        controller
+            .model_traces
+            .tasks
+            .dispatch(move || async move { Reply(scope, wanted, generation, Ok((source, data))) }),
         Ok(ProjectTaskDispatch::Pending)
     ));
-    settings_ready
-        .recv_timeout(Duration::from_secs(10))
-        .unwrap();
+    trace_ready.recv_timeout(Duration::from_secs(10)).unwrap();
 
-    let first = controller.poll_async().expect("ready settings receipt");
+    let first = controller.poll_async().expect("ready Trace input receipt");
     assert_eq!(first.status, "模型光追输入回执已消费");
     assert!(first.preview_pixels.is_none(), "{first:?}");
     assert!(
         controller.asset_thumbnails.read_in_flight(),
-        "delivering settings must leave the exact pixel receipt for the next poll"
+        "delivering Trace input must leave the exact pixel receipt for the next poll"
     );
     let second = controller.poll_async().expect("retained thumbnail receipt");
     assert_eq!(second.preview_pixels, Some(PreviewPixelsChange::Thumbnails));
     assert!(!controller.asset_thumbnails.read_in_flight());
-
-    // The settings candidate's first qualification was blocked by that receipt.
-    // Drive only the Host; no wait_enabled/getter or user-triggered sync repairs it.
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let enabled_notification = loop {
-        if let Some(outcome) = controller.poll_async()
-            && controller
-                .model_traces
-                .settings
-                .as_ref()
-                .is_some_and(|(_, value)| matches!(value, Ok(true)))
-        {
-            break outcome.preview_pixels.is_none();
-        }
-        assert!(
-            Instant::now() < deadline,
-            "settings did not recover after pixels"
-        );
-        std::thread::sleep(Duration::from_millis(1));
-    };
-    assert!(enabled_notification);
-    assert!(controller.model_traces.wanted.is_none());
 }
 
 #[test]
-fn model_trace_settings_qualification_busy_recovers_from_host_poll_alone() {
+fn model_trace_input_qualification_busy_retries_without_project_settings_reads() {
     let (_dir, mut controller, asset) = imported_animation_controller(
         crate::model_preview_fixtures::animated_fixture(),
-        "TraceSettingsQualification",
+        "TraceInputQualification",
     );
     animation_model(&mut controller, asset);
     assert!(!controller.model_traces.tasks.is_pending());
@@ -1050,48 +980,33 @@ fn model_trace_settings_qualification_busy_recovers_from_host_poll_alone() {
         foreground: std::thread::current().id(),
         metadata: AtomicUsize::new(0),
         settings_reads: AtomicUsize::new(0),
-        qualification_busy: AtomicBool::new(false),
+        qualification_busy: AtomicBool::new(true),
         pause: AtomicBool::new(false),
         entered: AtomicBool::new(false),
         latch: Mutex::new(false),
         changed: Condvar::new(),
     });
     controller.session = Some(gate.clone());
-    controller.model_traces.reset();
-    let ready = model_settings_completion_receiver(&controller);
-    assert_eq!(controller.model_trace_enabled().unwrap(), None);
-    ready.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert_eq!(gate.settings_reads.load(Ordering::SeqCst), 1);
-    gate.qualification_busy.store(true, Ordering::SeqCst);
-    let first = controller
-        .poll_async()
-        .expect("settings qualification outcome");
-    assert!(first.preview_pixels.is_none());
-    assert!(controller.model_traces.settings.is_none());
-    assert!(controller.model_traces.wanted.is_none());
+    assert_eq!(controller.model_trace_enabled().unwrap(), Some(true));
+    assert_eq!(gate.metadata.load(Ordering::SeqCst), 0);
+    assert!(!controller.request_model_trace_preview(
+        asset,
+        &pose_parameters(),
+        &ModelTracePose::default(),
+        1,
+    ));
     assert!(controller.model_traces.retry.is_some());
 
-    // A later poll must perform the new settings query itself. In particular,
-    // wait_enabled would hide this bug by repeatedly calling the frontend getter.
     let deadline = Instant::now() + Duration::from_secs(10);
-    let full_notification = loop {
-        if let Some(outcome) = controller.poll_async()
-            && controller
-                .model_traces
-                .settings
-                .as_ref()
-                .is_some_and(|(_, value)| matches!(value, Ok(true)))
-        {
-            break outcome.preview_pixels.is_none();
-        }
+    while controller.model_trace_preview_data(asset).is_none() {
+        controller.poll_async();
         assert!(
             Instant::now() < deadline,
-            "Host did not retry settings qualification"
+            "host did not retry Trace input qualification"
         );
         std::thread::sleep(Duration::from_millis(1));
-    };
-    assert!(full_notification);
-    assert_eq!(gate.settings_reads.load(Ordering::SeqCst), 2);
+    }
+    assert_eq!(gate.settings_reads.load(Ordering::SeqCst), 0);
     assert!(!controller.model_traces.is_pending());
 }
 

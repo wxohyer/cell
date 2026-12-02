@@ -5804,6 +5804,16 @@ impl CellEditor {
             ui: preferences.ui_realtime_rendering,
             scene: preferences.scene_realtime_rendering,
         };
+        #[cfg(feature = "pathtrace")]
+        if self
+            .project_controller
+            .set_model_preview_ray_tracing_enabled(preferences.model_preview_ray_tracing)
+        {
+            self.editor_documents.sync_model_rendering_preference(
+                &mut self.declarative,
+                &mut self.project_controller,
+            );
+        }
     }
 
     fn poll_package_file_result(&mut self) -> bool {

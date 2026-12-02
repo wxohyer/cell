@@ -448,28 +448,24 @@ fn readonly_project_settings_are_queryable_but_cannot_apply_main() {
             .settings
             .read_only
     );
-    let raytracing = app.project_settings.form.unwrap().raytracing_enabled;
-    assert!(
-        !app.declarative
-            .runtime()
-            .scene()
-            .with_widget(raytracing, |w| w
-                .as_any()
-                .downcast_ref::<eui::Checkbox>()
+    let name = app.project_settings.form.unwrap().name;
+    assert_eq!(
+        app.declarative.runtime().scene().with_widget(name, |w| {
+            w.as_any()
+                .downcast_ref::<TextInput>()
                 .unwrap()
-                .is_enabled())
-            .unwrap()
+                .is_read_only()
+        }),
+        Some(true)
     );
+    let original_name = app.project_settings.draft.as_ref().unwrap().name.clone();
     app.handle_project_settings_action(
-        &UiAction::new(raytracing, UiActionKind::ValueChanged)
-            .with_value(UiActionValue::Bool(true)),
+        &UiAction::new(name, UiActionKind::ValueChanged)
+            .with_value(UiActionValue::Text("不能更改的项目名称".into())),
     );
-    assert!(
-        !app.project_settings
-            .draft
-            .as_ref()
-            .unwrap()
-            .raytracing_enabled
+    assert_eq!(
+        app.project_settings.draft.as_ref().unwrap().name,
+        original_name
     );
     let choice = app.project_settings.form.unwrap().choice;
     app.handle_project_settings_action(
@@ -611,52 +607,6 @@ fn project_settings_tab_reuses_draft_and_roundtrips_basic_fields_to_manifest() {
         .unwrap()
         .lease
         .revision;
-    assert!(
-        !app.project_settings
-            .draft
-            .as_ref()
-            .unwrap()
-            .raytracing_enabled
-    );
-    let checked = |app: &CellEditor| {
-        app.declarative
-            .runtime()
-            .scene()
-            .with_widget(ids.raytracing_enabled, |w| {
-                w.as_any()
-                    .downcast_ref::<eui::Checkbox>()
-                    .unwrap()
-                    .is_checked()
-            })
-            .unwrap()
-    };
-    assert!(!checked(&app));
-    activate(&mut app, ids.raytracing_enabled);
-    assert!(checked(&app));
-    assert!(
-        app.project_settings
-            .draft
-            .as_ref()
-            .unwrap()
-            .raytracing_enabled
-    );
-    assert!(
-        !app.project_settings
-            .snapshot
-            .as_ref()
-            .unwrap()
-            .settings
-            .settings
-            .raytracing_enabled
-    );
-    assert!(
-        !serde_json::from_slice::<db::ProjectManifest>(
-            &std::fs::read(temp.path().join("blueprint.cell/project.json")).unwrap()
-        )
-        .unwrap()
-        .raytracing_enabled,
-        "checkbox input stays a Draft until save"
-    );
     edit_text(&mut app, ids.name, "四冲程课件");
     edit_text(&mut app, ids.author, "教学团队");
     edit_text(&mut app, ids.version, "1.2.0");
@@ -721,7 +671,7 @@ fn project_settings_tab_reuses_draft_and_roundtrips_basic_fields_to_manifest() {
     let path = temp.path().join("blueprint.cell/project.json");
     let manifest: db::ProjectManifest =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert!(manifest.raytracing_enabled);
+    assert!(!manifest.raytracing_enabled);
     assert_eq!(manifest.name, "四冲程课件");
     assert_eq!(manifest.author, "教学团队");
     assert_eq!(manifest.description, "吸气与压缩\n做功与排气");
@@ -733,8 +683,6 @@ fn project_settings_tab_reuses_draft_and_roundtrips_basic_fields_to_manifest() {
     );
     app.set_settings_page("basic");
     pump(&mut app);
-    activate(&mut app, ids.raytracing_enabled);
-    assert!(!checked(&app));
     edit_text(&mut app, ids.name, "取消这次修改");
     request_settings_close(&mut app);
     let cancel = app.project_settings.confirmation.as_ref().unwrap().1.cancel;
@@ -756,7 +704,7 @@ fn project_settings_tab_reuses_draft_and_roundtrips_basic_fields_to_manifest() {
     assert!(!app.project_settings.is_open());
     let manifest: db::ProjectManifest =
         serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    assert!(manifest.raytracing_enabled);
+    assert!(!manifest.raytracing_enabled);
     assert_eq!(manifest.name, "四冲程课件");
 }
 #[test]
@@ -772,6 +720,7 @@ fn external_project_json_refresh_preserves_draft_on_conflict_then_imports_explic
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     value["name"] = serde_json::json!("外部文件名称");
     value["author"] = serde_json::json!("外部作者");
+    value["raytracing_enabled"] = serde_json::json!(true);
     std::fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
     activate(&mut app, ids.apply);
     wait_settings(&mut app);
@@ -817,6 +766,20 @@ fn external_project_json_refresh_preserves_draft_on_conflict_then_imports_explic
         "外部作者"
     );
     assert!(!app.project_settings.dirty());
+    assert!(
+        app.project_settings
+            .draft
+            .as_ref()
+            .unwrap()
+            .raytracing_enabled
+    );
+    edit_text(&mut app, ids.author, "本页保存的作者");
+    activate(&mut app, ids.apply);
+    wait_settings(&mut app);
+    let manifest: db::ProjectManifest =
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(manifest.author, "本页保存的作者");
+    assert!(manifest.raytracing_enabled);
 }
 #[test]
 fn repeated_external_changes_require_a_fresh_query_and_a_new_explicit_acceptance() {

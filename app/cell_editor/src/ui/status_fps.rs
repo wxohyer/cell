@@ -1,7 +1,7 @@
 use super::{CellEditor, Workbench};
 use eui::Widget;
 use eui_components::WorkbenchBottomBar;
-use std::time::{Duration, Instant};
+use web_time::{Duration, Instant};
 
 /// Sample successful host submissions. The indicator follows the normal redraw
 /// schedule, so an idle window can sleep even while the indicator is visible.

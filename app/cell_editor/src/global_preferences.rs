@@ -1,5 +1,6 @@
 //! 该设备上的编辑器偏好，共用用户存储，独立于作品和项目会话。
 
+#[cfg(not(target_arch = "wasm32"))]
 use cell_storage::{
     DesktopFsStorage, OperationContext, Storage, StorageError, StorageScheme, VirtualPath,
 };
@@ -29,6 +30,7 @@ impl Default for GlobalPreferences {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl GlobalPreferences {
     /// 性能诊断可在单次启动覆盖偏好，保留成对对照直绘与离屏的入口。
     pub(crate) fn ui_surface_cache_enabled(&self, startup_override: Option<&str>) -> bool {
@@ -75,7 +77,37 @@ impl GlobalPreferences {
     }
 }
 
-#[cfg(test)]
+#[cfg(target_arch = "wasm32")]
+impl GlobalPreferences {
+    const STORAGE_KEY: &str = "cell.editor.preferences";
+
+    fn storage() -> anyhow::Result<web_sys::Storage> {
+        web_sys::window()
+            .ok_or_else(|| anyhow::anyhow!("找不到编辑器窗口"))?
+            .local_storage()
+            .map_err(|error| anyhow::anyhow!("无法访问浏览器偏好存储：{error:?}"))?
+            .ok_or_else(|| anyhow::anyhow!("浏览器偏好存储不可用"))
+    }
+
+    pub(crate) fn load() -> anyhow::Result<Self> {
+        let value = Self::storage()?
+            .get_item(Self::STORAGE_KEY)
+            .map_err(|error| anyhow::anyhow!("无法读取浏览器偏好：{error:?}"))?;
+        match value {
+            Some(value) => Ok(serde_json::from_str(&value)?),
+            None => Ok(Self::default()),
+        }
+    }
+
+    pub(crate) fn save(&self) -> anyhow::Result<()> {
+        let value = serde_json::to_string(self)?;
+        Self::storage()?
+            .set_item(Self::STORAGE_KEY, &value)
+            .map_err(|error| anyhow::anyhow!("无法写入浏览器偏好：{error:?}"))
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
 

@@ -97,7 +97,6 @@ mod function_libraries;
 mod function_library_integration;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod function_library_integration_tests;
-#[cfg(target_os = "macos")]
 #[path = "ui/global_settings.rs"]
 mod global_settings;
 #[path = "ui/graph_navigation.rs"]
@@ -182,7 +181,6 @@ mod shared_event_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/spatial_logic_tests.rs"]
 mod spatial_logic_tests;
-#[cfg(target_os = "macos")]
 #[path = "ui/status_fps.rs"]
 mod status_fps;
 #[path = "ui/titlebar.rs"]
@@ -266,16 +264,7 @@ struct CellEditorIds {
     title_menu: WidgetId,
     project_modal: WidgetId,
     project_settings_modal: WidgetId,
-    #[cfg(target_os = "macos")]
-    global_settings_modal: WidgetId,
-    #[cfg(target_os = "macos")]
-    global_settings_accessibility: WidgetId,
-    #[cfg(target_os = "macos")]
-    global_settings_fps: WidgetId,
-    #[cfg(target_os = "macos")]
-    global_settings_message: WidgetId,
-    #[cfg(target_os = "macos")]
-    global_settings_close: WidgetId,
+    global_settings: global_settings::GlobalSettingsIds,
     project_switch_modal: WidgetId,
     debugger_panel: WidgetId,
     behavior_reuse_panel: WidgetId,
@@ -317,7 +306,6 @@ struct EditorInputState {
 }
 
 pub struct CellEditor {
-    #[cfg(target_os = "macos")]
     status_fps: Option<status_fps::FrameRate>,
     realtime_rendering: crate::editor_documents::RealtimeRendering,
     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
@@ -424,6 +412,7 @@ pub struct CellEditor {
     commands: CellEditorCommandRegistry,
     pending_recent_project: Option<(u64, ProjectSelection)>,
     pending_settings_navigation: Option<(CellEditorCommand, u64)>,
+    global_settings: global_settings::GlobalSettingsState,
     basic_edits: basic_edit::BasicEditState,
     input_state: EditorInputState,
     disconnect_cursor_visible: bool,
@@ -629,18 +618,15 @@ impl CellEditor {
         );
         let ids = CellEditorIds::from_output(declarative.output())
             .expect("Cell Editor layout is missing required ids");
-        #[cfg(target_os = "macos")]
         let preferences = crate::global_preferences::GlobalPreferences::load()
             .inspect_err(|error| log::warn!("无法读取编辑器偏好：{error}"))
             .unwrap_or_default();
         // 保留环境变量作为单次性能诊断覆盖，普通启动使用设备上的用户偏好。
-        let surface_cache_override = std::env::var("CELL_UI_SURFACE_CACHE").ok();
-        #[cfg(target_os = "macos")]
-        let surface_cache_enabled =
-            preferences.ui_surface_cache_enabled(surface_cache_override.as_deref());
-        #[cfg(not(target_os = "macos"))]
-        let surface_cache_enabled =
-            cfg!(not(target_arch = "wasm32")) && surface_cache_override.as_deref() == Some("1");
+        #[cfg(not(target_arch = "wasm32"))]
+        let surface_cache_enabled = preferences
+            .ui_surface_cache_enabled(std::env::var("CELL_UI_SURFACE_CACHE").ok().as_deref());
+        #[cfg(target_arch = "wasm32")]
+        let surface_cache_enabled = false;
         declarative
             .runtime_mut()
             .scene_mut()
@@ -707,7 +693,6 @@ impl CellEditor {
                     .expect("mount output");
             });
         let mut app = Self {
-            #[cfg(target_os = "macos")]
             status_fps: None,
             realtime_rendering: Default::default(),
             #[cfg(feature = "read-scale-benchmark")]
@@ -807,6 +792,7 @@ impl CellEditor {
             commands: CellEditorCommandRegistry::new(),
             pending_recent_project: None,
             pending_settings_navigation: None,
+            global_settings: Default::default(),
             basic_edits: basic_edit::BasicEditState::default(),
             input_state: EditorInputState::default(),
             disconnect_cursor_visible: false,
@@ -839,11 +825,9 @@ impl CellEditor {
                 ..WorkbenchStylePatch::default()
             });
         });
-        #[cfg(target_os = "macos")]
-        {
-            app.set_status_fps_visible(preferences.show_status_fps);
-            app.apply_global_rendering_preferences(&preferences);
-        }
+        app.set_status_fps_visible(preferences.show_status_fps);
+        app.apply_global_rendering_preferences(&preferences);
+        app.global_settings.record_startup_preferences(&preferences);
         app.restore_project_panel(restored_browser_state.as_ref());
         app.declarative.runtime_mut().scene_mut().with_widget_mut(
             app.ids.primary_side_bar,
@@ -4356,7 +4340,6 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
-        #[cfg(target_os = "macos")]
         self.publish_status_fps();
         #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
         self.pump_browser_lifecycle();
@@ -4862,7 +4845,6 @@ impl EuiApplication for CellEditor {
     }
 
     fn observe_host_frame(&mut self, stats: eui_winit::HostFrameStats) {
-        #[cfg(target_os = "macos")]
         self.observe_status_fps();
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -5140,7 +5122,6 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
-            #[cfg(target_os = "macos")]
             if self.handle_global_settings_action(action) {
                 changed = true;
                 continue;
@@ -5593,7 +5574,6 @@ impl EuiApplication for CellEditor {
                     && (value == "user" || value == "settings")
                 {
                     changed |= self.reset_global_activity();
-                    #[cfg(target_os = "macos")]
                     if value == "settings" {
                         self.open_global_settings();
                         changed = true;
@@ -5795,7 +5775,6 @@ impl EuiApplication for CellEditor {
 }
 
 impl CellEditor {
-    #[cfg(target_os = "macos")]
     fn apply_global_rendering_preferences(
         &mut self,
         preferences: &crate::global_preferences::GlobalPreferences,
@@ -5955,16 +5934,7 @@ impl CellEditorIds {
             title_menu: id("title-menu")?,
             project_modal: id("project-modal")?,
             project_settings_modal: id("project-settings-modal")?,
-            #[cfg(target_os = "macos")]
-            global_settings_modal: id("global-settings-modal")?,
-            #[cfg(target_os = "macos")]
-            global_settings_accessibility: id("global-settings-accessibility")?,
-            #[cfg(target_os = "macos")]
-            global_settings_fps: id("global-settings-fps")?,
-            #[cfg(target_os = "macos")]
-            global_settings_message: id("global-settings-message")?,
-            #[cfg(target_os = "macos")]
-            global_settings_close: id("global-settings-close")?,
+            global_settings: global_settings::GlobalSettingsIds::from_output(output)?,
             project_switch_modal: id("project-switch-modal")?,
             debugger_panel: id("runtime-debugger-panel")?,
             behavior_reuse_panel: id("behavior-reuse-panel")?,

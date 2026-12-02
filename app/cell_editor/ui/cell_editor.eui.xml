@@ -192,20 +192,211 @@
         </Frame>
       </SizeBox>
     </Modal>
-    <Modal id="global-settings-modal" class="ce-project-modal" open="false" dismiss-on-background="true" dismiss-on-escape="true">
-      <SizeBox width="450" padding="0">
-        <Frame class="ce-project-dialog" role="window">
-          <VBox padding="0" spacing="14">
-            <Label class="ce-project-dialog-title" text="全局设置"/>
-            <Label text="状态栏"/>
-            <Checkbox id="global-settings-fps" text="显示帧率（FPS）" checked="false"/>
-            <Label text="辅助功能"/>
-            <Checkbox id="global-settings-accessibility" text="发布原生无障碍语义（重启后生效）" checked="true"/>
-            <Label id="global-settings-message" class="ce-project-dialog-message" text="更改会自动保存。"/>
-            <HBox class="ce-project-dialog-actions">
-              <Button id="global-settings-close" class="ce-project-dialog-button" text="完成"/>
-            </HBox>
-          </VBox>
+    <Modal id="global-settings-modal" class="ce-global-modal" open="false" dismiss-on-background="true" dismiss-on-escape="true">
+      <SizeBox width="860" height="700" padding="0">
+        <Frame class="ce-global-window" role="window" semantics-label="系统设置">
+          <DockPanel padding="0">
+            <Top size="106"><DockPanel padding="0">
+              <Top size="48"><Frame class="ce-global-chrome">
+                <HBox padding="18 0" spacing="8">
+                  <Icon slot-cross-align="center" class="ce-global-brand" icon-ref="cell/editor/settings"/>
+                  <Label id="global-settings-title" slot-cross-align="center" class="ce-global-title" text="系统设置"/>
+                  <Label slot-cross-align="center" class="ce-global-app" text="Cell Editor"/>
+                </HBox>
+              </Frame></Top>
+              <Center><Frame class="ce-global-toolbar">
+                <HBox padding="18 0" spacing="10">
+                  <TextInput slot-cross-align="center" id="global-settings-search" class="ce-global-search" placeholder="搜索设置" prefix-icon="cell/navigation/search" allow-clear="true" slot-grow="1"/>
+                  <Frame slot-cross-align="center" class="ce-global-filter-frame"><Checkbox id="global-settings-modified" class="ce-global-filter" text="仅已修改"/></Frame>
+                </HBox>
+              </Frame></Center>
+            </DockPanel></Top>
+            <Bottom size="48"><Frame class="ce-global-chrome">
+              <HBox padding="18 0" spacing="8">
+                <Label slot-cross-align="center" id="global-settings-message" class="ce-global-caption" text="更改自动保存" slot-grow="1"/>
+                <Button slot-cross-align="center" id="global-settings-close" class="ce-global-done" text="完成"/>
+              </HBox>
+            </Frame></Bottom>
+            <Left size="166"><Frame class="ce-global-nav">
+              <TreeView id="global-settings-navigation" class="ce-global-tree" compact="true">
+                <TreeNode key="all" label="常用设置" icon-ref="cell/navigation/list-view"/>
+                <TreeNode key="editor" label="编辑器" expanded="true">
+                  <TreeNode key="status" label="状态栏"/>
+                  <TreeNode key="accessibility" label="辅助功能"/>
+                </TreeNode>
+                <TreeNode key="render" label="渲染" icon-ref="cell/editor/desktop"/>
+              </TreeView>
+            </Frame></Left>
+            <Center><Frame class="ce-global-body"><DockPanel padding="0">
+              <Top size="82"><VBox padding="22 14" spacing="4">
+                <Label id="global-settings-heading" class="ce-global-heading" text="常用设置"/>
+                <Label id="global-settings-summary" class="ce-global-caption" text="应用于此设备上的所有项目。"/>
+              </VBox></Top>
+              <Center><ScrollView id="global-settings-scroll" class="ce-global-scroll" horizontal-scroll="false" padding="0">
+                <VBox padding="22 0 22 12" spacing="0">
+                  <Visibility id="global-settings-empty-visible" state="collapsed" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="10">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <Label id="global-settings-empty" class="ce-global-caption"/>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-fps-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-fps-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-fps-category-visible"><Label id="global-settings-fps-category" class="ce-global-category"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-fps-title" class="ce-global-row-title"/>
+                          </HBox>
+                          <Typography id="global-settings-fps-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-fps-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-fps-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <Switch slot-cross-align="center" id="global-settings-fps" class="ce-global-switch"/>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-accessibility-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-accessibility-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-accessibility-category-visible"><Label id="global-settings-accessibility-category" class="ce-global-category"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-accessibility-title" class="ce-global-row-title"/>
+                          </HBox>
+                          <Typography id="global-settings-accessibility-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
+                          <Visibility id="global-settings-accessibility-restart-note">
+                            <HBox padding="0" spacing="4">
+                              <Icon slot-cross-align="center" class="ce-global-note-icon" icon-ref="cell/widgets/clock"/>
+                              <Label slot-cross-align="center" class="ce-global-note" text="重启编辑器后生效"/>
+                            </HBox>
+                          </Visibility>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-accessibility-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-accessibility-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <Switch slot-cross-align="center" id="global-settings-accessibility" class="ce-global-switch"/>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-ui-realtime-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-ui-realtime-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-ui-realtime-category-visible"><Label id="global-settings-ui-realtime-category" class="ce-global-category"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-ui-realtime-title" class="ce-global-row-title"/>
+                          </HBox>
+                          <Typography id="global-settings-ui-realtime-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-ui-realtime-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-ui-realtime-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <Label slot-cross-align="center" id="global-settings-ui-realtime-mode" class="ce-global-mode"/>
+                          <Switch slot-cross-align="center" id="global-settings-ui-realtime" class="ce-global-switch"/>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-scene-realtime-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-scene-realtime-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-scene-realtime-category-visible"><Label id="global-settings-scene-realtime-category" class="ce-global-category"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-scene-realtime-title" class="ce-global-row-title"/>
+                          </HBox>
+                          <Typography id="global-settings-scene-realtime-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-scene-realtime-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-scene-realtime-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <Label slot-cross-align="center" id="global-settings-scene-realtime-mode" class="ce-global-mode"/>
+                          <Switch slot-cross-align="center" id="global-settings-scene-realtime" class="ce-global-switch"/>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-ui-offscreen-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-ui-offscreen-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-ui-offscreen-category-visible"><Label id="global-settings-ui-offscreen-category" class="ce-global-category"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-ui-offscreen-title" class="ce-global-row-title"/>
+                          </HBox>
+                          <Typography id="global-settings-ui-offscreen-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
+                          <Visibility id="global-settings-ui-offscreen-restart-note">
+                            <HBox padding="0" spacing="4">
+                              <Icon slot-cross-align="center" class="ce-global-note-icon" icon-ref="cell/widgets/clock"/>
+                              <Label slot-cross-align="center" class="ce-global-note" text="重启编辑器后生效"/>
+                            </HBox>
+                          </Visibility>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-ui-offscreen-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-ui-offscreen-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <Switch slot-cross-align="center" id="global-settings-ui-offscreen" class="ce-global-switch"/>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
+                  <Visibility id="global-settings-model-ray-tracing-row" slot-cross-align="stretch">
+                    <VBox padding="0" spacing="0">
+                      <Frame class="ce-global-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                      <HBox padding="12 8 12 0" spacing="8" slot-cross-align="stretch">
+                        <Visibility id="global-settings-model-ray-tracing-modified-marker" state="hidden" slot-width="2px" slot-cross-align="stretch">
+                          <Frame class="ce-global-modified-marker"><SizeBox padding="0"/></Frame>
+                        </Visibility>
+                        <VBox padding="0" spacing="4" slot-grow="1">
+                          <HBox padding="0" spacing="8">
+                            <Visibility slot-cross-align="center" id="global-settings-model-ray-tracing-category-visible"><Label id="global-settings-model-ray-tracing-category" class="ce-global-category"/></Visibility>
+                            <Label slot-cross-align="center" id="global-settings-model-ray-tracing-title" class="ce-global-row-title"/>
+                          </HBox>
+                          <Typography id="global-settings-model-ray-tracing-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
+                        </VBox>
+                        <HBox padding="0" spacing="7">
+                          <Visibility id="global-settings-model-ray-tracing-restore-visible" state="collapsed" slot-cross-align="center">
+                            <Tooltip title="恢复默认" placement="top"><Button id="global-settings-model-ray-tracing-restore" class="ce-global-restore" icon-ref="cell/actions/reset"/></Tooltip>
+                          </Visibility>
+                          <Label slot-cross-align="center" id="global-settings-model-ray-tracing-mode" class="ce-global-mode"/>
+                          <Switch slot-cross-align="center" id="global-settings-model-ray-tracing" class="ce-global-switch"/>
+                        </HBox>
+                      </HBox>
+                    </VBox>
+                  </Visibility>
+                </VBox>
+              </ScrollView></Center>
+            </DockPanel></Frame></Center>
+          </DockPanel>
         </Frame>
       </SizeBox>
     </Modal>

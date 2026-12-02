@@ -1361,7 +1361,7 @@ impl EditorDocuments {
         }
     }
     /// 应用设备偏好时，只同步模型页，释放停用视图保留的光追工作。
-    #[cfg(all(target_os = "macos", feature = "pathtrace"))]
+    #[cfg(feature = "pathtrace")]
     pub(crate) fn sync_model_rendering_preference(
         &mut self,
         ui: &mut DeclarativeUi,

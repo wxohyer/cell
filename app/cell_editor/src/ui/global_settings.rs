@@ -1,97 +1,727 @@
 use super::*;
 use crate::global_preferences::GlobalPreferences;
+use eui::{Button, Checkbox, Label, Modal, Switch, TextInput, TreeView, Typography, UiScene};
+
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+enum Category {
+    #[default]
+    All,
+    Editor,
+    Status,
+    Accessibility,
+    Render,
+}
+
+impl Category {
+    fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "all" => Some(Self::All),
+            "editor" => Some(Self::Editor),
+            "status" => Some(Self::Status),
+            "accessibility" => Some(Self::Accessibility),
+            "render" => Some(Self::Render),
+            _ => None,
+        }
+    }
+
+    fn key(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Editor => "editor",
+            Self::Status => "status",
+            Self::Accessibility => "accessibility",
+            Self::Render => "render",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::All => "常用设置",
+            Self::Editor => "编辑器",
+            Self::Status => "状态栏",
+            Self::Accessibility => "辅助功能",
+            Self::Render => "渲染",
+        }
+    }
+
+    fn includes(self, category: Self) -> bool {
+        self == Self::All
+            || self == category
+            || (self == Self::Editor && matches!(category, Self::Status | Self::Accessibility))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Preference {
+    Fps,
+    Accessibility,
+    UiRealtime,
+    SceneRealtime,
+    UiOffscreen,
+    ModelRayTracing,
+}
+
+impl Preference {
+    fn get(self, preferences: &GlobalPreferences) -> bool {
+        match self {
+            Self::Fps => preferences.show_status_fps,
+            Self::Accessibility => preferences.native_accessibility,
+            Self::UiRealtime => preferences.ui_realtime_rendering,
+            Self::SceneRealtime => preferences.scene_realtime_rendering,
+            Self::UiOffscreen => preferences.ui_offscreen_rendering,
+            Self::ModelRayTracing => preferences.model_preview_ray_tracing,
+        }
+    }
+
+    fn set(self, preferences: &mut GlobalPreferences, checked: bool) {
+        *match self {
+            Self::Fps => &mut preferences.show_status_fps,
+            Self::Accessibility => &mut preferences.native_accessibility,
+            Self::UiRealtime => &mut preferences.ui_realtime_rendering,
+            Self::SceneRealtime => &mut preferences.scene_realtime_rendering,
+            Self::UiOffscreen => &mut preferences.ui_offscreen_rendering,
+            Self::ModelRayTracing => &mut preferences.model_preview_ray_tracing,
+        } = checked;
+    }
+
+    fn unavailable_reason(self) -> Option<&'static str> {
+        match self {
+            Self::Accessibility if !cfg!(target_os = "macos") => {
+                Some("macOS 版支持向系统提供原生无障碍信息。")
+            }
+            Self::UiOffscreen if cfg!(target_arch = "wasm32") => {
+                Some("桌面编辑器支持 UI 离屏渲染。")
+            }
+            Self::ModelRayTracing if !cfg!(feature = "pathtrace") => {
+                Some("当前编辑器构建未启用光线追踪。")
+            }
+            _ => None,
+        }
+    }
+
+    fn requires_restart(self) -> bool {
+        matches!(self, Self::Accessibility | Self::UiOffscreen)
+    }
+}
+
+struct Setting {
+    preference: Preference,
+    key: &'static str,
+    category: Category,
+    title: &'static str,
+    description: &'static str,
+    aliases: &'static str,
+    mode: Option<[&'static str; 2]>,
+}
+
+impl Setting {
+    fn matches(&self, query: &str) -> bool {
+        let category = self.category.title();
+        let parent = if Category::Editor.includes(self.category) {
+            Category::Editor.title()
+        } else {
+            ""
+        };
+        let contents = format!(
+            "{category} {parent} {} {} {}",
+            self.title, self.description, self.aliases,
+        )
+        .to_lowercase();
+        query.split_whitespace().all(|part| contents.contains(part))
+    }
+}
+
+const SETTINGS: [Setting; 6] = [
+    Setting {
+        preference: Preference::Fps,
+        key: "fps",
+        category: Category::Status,
+        title: "显示帧率（FPS）",
+        description: "在底部状态栏显示当前帧率。",
+        aliases: "performance frame rate status bar debug 性能 帧数",
+        mode: None,
+    },
+    Setting {
+        preference: Preference::Accessibility,
+        key: "accessibility",
+        category: Category::Accessibility,
+        title: "启用原生无障碍",
+        description: "允许屏幕阅读器读取编辑器的界面结构与控件状态。",
+        aliases: "voiceover screen reader accessibility macOS 重启",
+        mode: None,
+    },
+    Setting {
+        preference: Preference::UiRealtime,
+        key: "ui-realtime",
+        category: Category::Render,
+        title: "UI 实时渲染",
+        description: "持续刷新 UI 编辑画布。关闭后，内容变化或交互时才刷新。",
+        aliases: "real time realtime UI render UI实时渲染 连续 按需",
+        mode: Some(["按需", "实时"]),
+    },
+    Setting {
+        preference: Preference::SceneRealtime,
+        key: "scene-realtime",
+        category: Category::Render,
+        title: "场景实时渲染",
+        description: "持续刷新场景编辑视口。关闭后，场景变化或操作视口时才刷新。",
+        aliases: "real time realtime Scene render 连续 按需",
+        mode: Some(["按需", "实时"]),
+    },
+    Setting {
+        preference: Preference::UiOffscreen,
+        key: "ui-offscreen",
+        category: Category::Render,
+        title: "UI 离屏渲染",
+        description: "将支持的 UI 面板绘制到纹理，并复用未变化的画面。",
+        aliases: "offscreen render GPU UI离屏渲染 离线渲染 缓存 贴图 重启",
+        mode: None,
+    },
+    Setting {
+        preference: Preference::ModelRayTracing,
+        key: "model-ray-tracing",
+        category: Category::Render,
+        title: "模型预览光追",
+        description: "使用光线追踪渲染模型预览。关闭后，模型预览使用常规渲染。",
+        aliases: "model ray tracing pathtrace path tracing render 光线追踪 光线跟踪",
+        mode: Some(["常规", "光追"]),
+    },
+];
+
+#[derive(Clone, Copy)]
+struct RowIds {
+    row: WidgetId,
+    modified_marker: WidgetId,
+    category_visibility: WidgetId,
+    category: WidgetId,
+    title: WidgetId,
+    description: WidgetId,
+    restore_visibility: WidgetId,
+    restore: WidgetId,
+    switch: WidgetId,
+    mode: Option<WidgetId>,
+    restart_note: Option<WidgetId>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct GlobalSettingsIds {
+    modal: WidgetId,
+    search: WidgetId,
+    filter: WidgetId,
+    navigation: WidgetId,
+    scroll: WidgetId,
+    heading: WidgetId,
+    summary: WidgetId,
+    empty_visibility: WidgetId,
+    empty: WidgetId,
+    message: WidgetId,
+    close: WidgetId,
+    rows: [RowIds; SETTINGS.len()],
+}
+
+impl GlobalSettingsIds {
+    pub(super) fn from_output(output: &BuildOutput) -> Result<Self, DeclarativeError> {
+        let id = |name: &str| {
+            let name = format!("global-settings-{name}");
+            output.id(&name).ok_or_else(|| DeclarativeError::Build {
+                tag: "CellEditor".into(),
+                message: format!("required id '{name}' is missing"),
+            })
+        };
+        let row = |setting: &Setting| -> Result<RowIds, DeclarativeError> {
+            let key = setting.key;
+            let part = |suffix: &str| id(&format!("{key}-{suffix}"));
+            Ok(RowIds {
+                row: part("row")?,
+                modified_marker: part("modified-marker")?,
+                category_visibility: part("category-visible")?,
+                category: part("category")?,
+                title: part("title")?,
+                description: part("description")?,
+                restore_visibility: part("restore-visible")?,
+                restore: part("restore")?,
+                switch: id(key)?,
+                mode: setting.mode.map(|_| part("mode")).transpose()?,
+                restart_note: setting
+                    .preference
+                    .requires_restart()
+                    .then(|| part("restart-note"))
+                    .transpose()?,
+            })
+        };
+        let [first, second, third, fourth, fifth, sixth] = &SETTINGS;
+        Ok(Self {
+            modal: id("modal")?,
+            search: id("search")?,
+            filter: id("modified")?,
+            navigation: id("navigation")?,
+            scroll: id("scroll")?,
+            heading: id("heading")?,
+            summary: id("summary")?,
+            empty_visibility: id("empty-visible")?,
+            empty: id("empty")?,
+            message: id("message")?,
+            close: id("close")?,
+            rows: [
+                row(first)?,
+                row(second)?,
+                row(third)?,
+                row(fourth)?,
+                row(fifth)?,
+                row(sixth)?,
+            ],
+        })
+    }
+
+    fn prepare_rows(&self, scene: &mut UiScene) {
+        for (setting, row) in SETTINGS.iter().zip(self.rows) {
+            let unavailable = setting.preference.unavailable_reason();
+            label(scene, row.category, setting.category.title());
+            label(scene, row.title, setting.title);
+            update::<Typography>(scene, row.description, |description| {
+                description.set_text(unavailable.unwrap_or(setting.description));
+            });
+            update::<Switch>(scene, row.switch, |control| {
+                control.set_semantics_label(Some(setting.title.into()));
+                control.set_enabled(unavailable.is_none());
+            });
+            if let Some(id) = row.restart_note {
+                visible(scene, id, unavailable.is_none());
+            }
+            update::<Button>(scene, row.restore, |button| {
+                button.set_semantics_label(Some(format!("恢复默认 · {}", setting.title)));
+            });
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct GlobalSettingsState {
+    preferences: GlobalPreferences,
+    category: Category,
+    modified_only: bool,
+    query: String,
+    startup_restart_preferences: Option<(bool, bool)>,
+    notice: String,
+}
+
+impl GlobalSettingsState {
+    pub(super) fn record_startup_preferences(&mut self, preferences: &GlobalPreferences) {
+        self.startup_restart_preferences = Some(Self::restart_preferences(preferences));
+    }
+
+    fn restart_preferences(preferences: &GlobalPreferences) -> (bool, bool) {
+        (
+            preferences.native_accessibility,
+            preferences.ui_offscreen_rendering,
+        )
+    }
+
+    fn restart_pending(&self) -> bool {
+        self.startup_restart_preferences
+            .is_some_and(|startup| startup != Self::restart_preferences(&self.preferences))
+    }
+
+    fn filtering(&self) -> bool {
+        self.modified_only || !self.query.is_empty()
+    }
+
+    fn shows(&self, setting: &Setting, modified: bool) -> bool {
+        if self.filtering() {
+            (!self.modified_only || modified) && setting.matches(&self.query)
+        } else {
+            self.category.includes(setting.category)
+        }
+    }
+
+    fn render(&self, ids: GlobalSettingsIds, scene: &mut UiScene) {
+        let defaults = GlobalPreferences::default();
+        let mut total_modified = 0;
+        let mut total_visible = 0;
+        for (setting, row) in SETTINGS.iter().zip(ids.rows) {
+            let checked = setting.preference.get(&self.preferences);
+            let modified = checked != setting.preference.get(&defaults);
+            let available = setting.preference.unavailable_reason().is_none();
+            total_modified += usize::from(modified);
+            let shown = self.shows(setting, modified);
+            total_visible += usize::from(shown);
+            visible(scene, row.row, shown);
+            let marker = if modified {
+                eui::WidgetVisibility::Visible
+            } else {
+                eui::WidgetVisibility::Hidden
+            };
+            set_visibility(scene, row.modified_marker, marker);
+            visible(
+                scene,
+                row.category_visibility,
+                self.filtering() || matches!(self.category, Category::All | Category::Editor),
+            );
+            visible(scene, row.restore_visibility, modified && available);
+            update::<Switch>(scene, row.switch, |control| control.set_checked(checked));
+            if let Some((id, mode)) = row.mode.zip(setting.mode) {
+                let mode = if available {
+                    mode[usize::from(checked)]
+                } else {
+                    "不可用"
+                };
+                label(scene, id, mode);
+            }
+        }
+        update::<Checkbox>(scene, ids.filter, |filter| {
+            filter.set_checked(self.modified_only);
+            filter.set_label(if total_modified == 0 {
+                "仅已修改".into()
+            } else {
+                format!("仅已修改（{total_modified}）")
+            });
+        });
+        update::<TreeView>(scene, ids.navigation, |tree| {
+            if self.filtering() {
+                tree.clear_selection();
+            } else {
+                let key = self.category.key();
+                tree.set_selected_keys(&[key.to_owned()], Some(key));
+            }
+        });
+        let heading = if !self.query.is_empty() {
+            "搜索结果"
+        } else if self.modified_only {
+            "已修改的设置"
+        } else {
+            self.category.title()
+        };
+        label(scene, ids.heading, heading);
+        let summary = if self.filtering() {
+            format!("{total_visible} 项设置")
+        } else if self.category == Category::Render {
+            "控制此设备上编辑器的渲染方式。".into()
+        } else {
+            "应用于此设备上的所有项目。".into()
+        };
+        label(scene, ids.summary, &summary);
+        visible(scene, ids.empty_visibility, total_visible == 0);
+        if total_visible == 0 {
+            label(
+                scene,
+                ids.empty,
+                if self.query.is_empty() {
+                    "没有已修改的设置。"
+                } else {
+                    "未找到匹配的设置。"
+                },
+            );
+        }
+        label(scene, ids.message, self.notice.as_str());
+    }
+}
 
 impl CellEditor {
     pub(super) fn open_global_settings(&mut self) {
         match GlobalPreferences::load() {
-            Ok(preferences) => {
-                self.set_global_checkbox(
-                    self.ids.global_settings_accessibility,
-                    preferences.native_accessibility,
-                );
-                self.set_global_checkbox(self.ids.global_settings_fps, preferences.show_status_fps);
-                self.set_global_settings_message("更改会自动保存。");
-                self.set_global_settings_visible(true);
-            }
+            Ok(preferences) => self.present_global_settings(preferences),
             Err(error) => {
                 self.set_status_left(format!("无法读取全局设置：{error}"));
             }
         }
     }
 
-    pub(super) fn handle_global_settings_action(&mut self, action: &eui::UiAction) -> bool {
-        if action.source == self.ids.global_settings_close && action.kind == UiActionKind::Activated
-        {
-            self.set_global_settings_visible(false);
-            return true;
-        }
-        let fps = action.source == self.ids.global_settings_fps;
-        if action.kind != UiActionKind::ValueChanged
-            || (!fps && action.source != self.ids.global_settings_accessibility)
-        {
-            return false;
-        }
-        let UiActionValue::Bool(checked) = action.value else {
-            return false;
+    fn present_global_settings(&mut self, preferences: GlobalPreferences) {
+        let state = &mut self.global_settings;
+        state.preferences = preferences;
+        state.category = Category::All;
+        state.modified_only = false;
+        state.query.clear();
+        state.notice = if state.restart_pending() {
+            "已保存 · 有更改将在重启后生效".into()
+        } else {
+            "更改自动保存".into()
         };
-        let result = GlobalPreferences::load().and_then(|mut preferences| {
-            if fps {
-                preferences.show_status_fps = checked;
-            } else {
-                preferences.native_accessibility = checked;
+
+        let ids = self.ids.global_settings;
+        let scene = self.declarative.runtime_mut().scene_mut();
+        ids.prepare_rows(scene);
+        update::<TextInput>(scene, ids.search, |field| field.set_text_silent(""));
+        update::<Modal>(scene, ids.modal, |modal| modal.set_visible(true));
+        state.render(ids, scene);
+        self.reset_global_settings_scroll();
+        self.declarative
+            .runtime_mut()
+            .scene_mut()
+            .request_focus(ids.search);
+    }
+
+    pub(super) fn handle_global_settings_action(&mut self, action: &eui::UiAction) -> bool {
+        let ids = self.ids.global_settings;
+        match (action.source, action.kind, &action.value) {
+            (id, UiActionKind::Activated, _) if id == ids.close => {
+                update::<Modal>(
+                    self.declarative.runtime_mut().scene_mut(),
+                    ids.modal,
+                    |modal| {
+                        modal.set_visible(false);
+                    },
+                );
+                return true;
             }
-            preferences.save()
-        });
-        match result {
-            Ok(()) if fps => {
-                self.set_status_fps_visible(checked);
-                self.set_global_settings_message("已保存，帧率显示设置已生效。");
+            (id, UiActionKind::Dismissed, _) if id == ids.modal => return true,
+            (id, UiActionKind::ValueChanged, UiActionValue::Text(query)) if id == ids.search => {
+                self.global_settings.query = query.trim().to_lowercase();
             }
-            Ok(()) => self.set_global_settings_message("已保存，重启编辑器后生效。"),
-            Err(error) => {
-                self.set_global_checkbox(action.source, !checked);
-                self.set_global_settings_message(&format!("保存失败：{error}"));
+            (id, UiActionKind::ValueChanged, UiActionValue::Bool(checked)) if id == ids.filter => {
+                self.global_settings.modified_only = *checked;
+            }
+            (
+                id,
+                UiActionKind::SelectionChanged,
+                UiActionValue::Selection {
+                    key: Some(UiSelectionKey::Text(key)),
+                    ..
+                },
+            ) if id == ids.navigation => {
+                let Some(category) = Category::from_key(key) else {
+                    return false;
+                };
+                self.global_settings.category = category;
+                self.global_settings.modified_only = false;
+                self.global_settings.query.clear();
+                update::<TextInput>(
+                    self.declarative.runtime_mut().scene_mut(),
+                    ids.search,
+                    |field| {
+                        field.set_text_silent("");
+                    },
+                );
+            }
+            _ => {
+                for (setting, row) in SETTINGS.iter().zip(ids.rows) {
+                    if setting.preference.unavailable_reason().is_some() {
+                        continue;
+                    }
+                    if action.source == row.switch
+                        && action.kind == UiActionKind::ValueChanged
+                        && let UiActionValue::Bool(checked) = action.value
+                    {
+                        self.change_global_setting(setting.preference, checked, None);
+                        return true;
+                    }
+                    if action.source == row.restore && action.kind == UiActionKind::Activated {
+                        let initial = setting.preference.get(&GlobalPreferences::default());
+                        self.change_global_setting(setting.preference, initial, Some(row.switch));
+                        return true;
+                    }
+                }
+                return false;
             }
         }
+        self.render_global_settings();
+        self.reset_global_settings_scroll();
         true
     }
 
-    fn set_global_checkbox(&mut self, id: WidgetId, checked: bool) {
-        self.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(id, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Checkbox>()
-                    .unwrap()
-                    .set_checked(checked)
-            });
+    fn change_global_setting(
+        &mut self,
+        preference: Preference,
+        checked: bool,
+        restored_switch: Option<WidgetId>,
+    ) {
+        let result = GlobalPreferences::load().and_then(|mut preferences| {
+            if preference.get(&preferences) != checked {
+                preference.set(&mut preferences, checked);
+                preferences.save()?;
+            }
+            Ok(preferences)
+        });
+        match result {
+            Ok(preferences) => {
+                self.set_status_fps_visible(preferences.show_status_fps);
+                self.apply_global_rendering_preferences(&preferences);
+                self.global_settings.preferences = preferences;
+                self.global_settings.notice = if self.global_settings.restart_pending() {
+                    "已保存 · 有更改将在重启后生效"
+                } else if restored_switch.is_some() {
+                    "已恢复默认值"
+                } else {
+                    "已自动保存"
+                }
+                .into();
+                let focused_widget = if self.global_settings.modified_only
+                    && preference.get(&GlobalPreferences::default()) == checked
+                {
+                    Some(self.ids.global_settings.filter)
+                } else {
+                    restored_switch
+                };
+                if let Some(focused_widget) = focused_widget {
+                    self.declarative
+                        .runtime_mut()
+                        .scene_mut()
+                        .request_focus(focused_widget);
+                }
+            }
+            Err(error) => {
+                self.global_settings.notice = format!("保存失败：{error}");
+            }
+        }
+        self.render_global_settings();
     }
 
-    fn set_global_settings_message(&mut self, message: &str) {
-        self.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(self.ids.global_settings_message, |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Label>()
-                    .unwrap()
-                    .set_text(message)
-            });
-    }
-
-    fn set_global_settings_visible(&mut self, visible: bool) {
-        self.declarative.runtime_mut().scene_mut().with_widget_mut(
-            self.ids.global_settings_modal,
-            |widget| {
-                widget
-                    .as_any_mut()
-                    .downcast_mut::<eui::Modal>()
-                    .unwrap()
-                    .set_visible(visible)
-            },
+    fn render_global_settings(&mut self) {
+        self.global_settings.render(
+            self.ids.global_settings,
+            self.declarative.runtime_mut().scene_mut(),
         );
+    }
+
+    fn reset_global_settings_scroll(&mut self) {
+        update::<eui::widgets::ScrollView>(
+            self.declarative.runtime_mut().scene_mut(),
+            self.ids.global_settings.scroll,
+            |scroll| scroll.set_scroll_offset(Vec2::ZERO),
+        );
+    }
+}
+
+fn update<T: 'static>(scene: &mut UiScene, id: WidgetId, operation: impl FnOnce(&mut T)) {
+    scene.with_widget_mut_preserving_structure(id, |widget| {
+        operation(widget.as_any_mut().downcast_mut::<T>().unwrap());
+    });
+}
+
+fn label(scene: &mut UiScene, id: WidgetId, value: &str) {
+    update::<Label>(scene, id, |label| label.set_text(value));
+}
+
+fn visible(scene: &mut UiScene, id: WidgetId, shown: bool) {
+    let state = if shown {
+        eui::WidgetVisibility::Visible
+    } else {
+        eui::WidgetVisibility::Collapsed
+    };
+    set_visibility(scene, id, state);
+}
+
+fn set_visibility(scene: &mut UiScene, id: WidgetId, state: eui::WidgetVisibility) {
+    if scene.with_widget(id, |widget| widget.visibility()) != Some(state) {
+        update::<eui::Visibility>(scene, id, |widget| {
+            widget.set_visibility(state);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eui::UiAction;
+
+    #[test]
+    fn global_settings_keeps_aligned_switches_in_a_short_window() {
+        let mut app = CellEditor::new();
+        app.present_global_settings(GlobalPreferences {
+            show_status_fps: true,
+            ..GlobalPreferences::default()
+        });
+        app.runtime_mut().render(Vec2::new(700.0, 480.0));
+
+        let ids = app.ids.global_settings;
+        let scene = app.declarative.runtime().scene();
+        let bounds = |id| scene.with_widget(id, |widget| widget.bounds()).unwrap();
+        let title = app
+            .declarative
+            .output()
+            .id("global-settings-title")
+            .unwrap();
+        let viewport = bounds(ids.scroll);
+        let right = bounds(ids.rows[0].switch).max.x;
+        assert!(viewport.height() > 160.0);
+        assert!(bounds(title).max.y < bounds(ids.search).min.y);
+        assert!(bounds(ids.search).max.y < viewport.min.y);
+        assert!(bounds(ids.close).min.y >= viewport.max.y);
+        assert!(right <= viewport.max.x && right > viewport.min.x + viewport.width() * 0.5);
+        for row in ids.rows {
+            let switch = bounds(row.switch);
+            assert!((switch.max.x - right).abs() < 1.0);
+            assert!(switch.width() >= 33.0);
+        }
+        assert!(bounds(ids.rows[5].switch).min.y > viewport.max.y);
+    }
+
+    fn visible_settings(app: &CellEditor) -> Vec<&'static str> {
+        let scene = app.declarative.runtime().scene();
+        SETTINGS
+            .iter()
+            .zip(app.ids.global_settings.rows)
+            .filter_map(|(setting, row)| {
+                (scene.with_widget(row.row, |widget| widget.visibility())
+                    == Some(eui::WidgetVisibility::Visible))
+                .then_some(setting.key)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn global_settings_search_filter_and_category_share_mounted_rows() {
+        let mut app = CellEditor::new();
+        app.present_global_settings(GlobalPreferences {
+            show_status_fps: true,
+            scene_realtime_rendering: true,
+            ..GlobalPreferences::default()
+        });
+        let ids = app.ids.global_settings;
+        app.runtime_mut().render(Vec2::new(1440.0, 900.0));
+        assert_eq!(visible_settings(&app).len(), 6);
+
+        let search = |query: &str| {
+            UiAction::new(ids.search, UiActionKind::ValueChanged)
+                .with_value(UiActionValue::Text(query.into()))
+        };
+        assert!(app.handle_global_settings_action(&search("VOICEOVER")));
+        assert_eq!(visible_settings(&app), ["accessibility"]);
+        assert!(app.handle_global_settings_action(&search("  实时 渲染  ")));
+        assert_eq!(visible_settings(&app), ["ui-realtime", "scene-realtime"]);
+        assert!(
+            app.handle_global_settings_action(
+                &UiAction::new(ids.filter, UiActionKind::ValueChanged)
+                    .with_value(UiActionValue::Bool(true))
+            )
+        );
+        assert_eq!(visible_settings(&app), ["scene-realtime"]);
+        assert!(app.handle_global_settings_action(&search("找不到的设置")));
+        assert!(visible_settings(&app).is_empty());
+        assert!(app.handle_global_settings_action(
+            &UiAction::new(ids.navigation, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index: 0,
+                    key: Some(UiSelectionKey::Text("status".into())),
+                }
+            )
+        ));
+        assert_eq!(visible_settings(&app), ["fps"]);
+        assert!(
+            app.handle_global_settings_action(&UiAction::new(ids.close, UiActionKind::Activated))
+        );
+        let scene = app.declarative.runtime().scene();
+        assert_eq!(
+            scene.with_widget(ids.modal, |widget| widget.visibility()),
+            Some(eui::WidgetVisibility::Collapsed)
+        );
+    }
+
+    #[test]
+    fn global_settings_restart_notice_compares_against_startup() {
+        let mut state = GlobalSettingsState::default();
+        let startup = GlobalPreferences {
+            native_accessibility: false,
+            ui_offscreen_rendering: true,
+            ..GlobalPreferences::default()
+        };
+        state.record_startup_preferences(&startup);
+        assert!(state.restart_pending());
+        state.preferences = startup;
+        state.preferences.show_status_fps = true;
+        state.preferences.ui_realtime_rendering = true;
+        assert!(!state.restart_pending());
+        state.preferences.native_accessibility = true;
+        assert!(state.restart_pending());
     }
 }

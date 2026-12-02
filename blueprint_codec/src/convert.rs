@@ -14,6 +14,7 @@ pub(crate) trait Codec: Sized {
 }
 pub(crate) struct EncodeContext<'a> {
     pub catalog: &'a [cell_blueprint_function::LibraryCatalogEntry],
+    pub remaining_graphs: usize,
     pub remaining_nodes: usize,
     pub remaining_pins: usize,
     pub calls: Vec<Arc<bp::CompiledLibraryCall>>,

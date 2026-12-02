@@ -1,5 +1,4 @@
-//! The native picker owns its popup, presets, channel inputs and in-progress color.
-//! Only an EditConfirmed event on the original field lease can change the document.
+//! EUI ColorPicker 管理弹层、预设、通道输入和颜色草稿。持有原字段租约的 EditConfirmed 触发作者意图。
 use super::*;
 use editor_ui_shared::color_editor::{
     ColorEditController, ColorSourceFormat, normalized_to_color32, parse_normalized_rgba,
@@ -113,7 +112,7 @@ impl BlueprintNodeInspector {
                         ColorSourceFormat::NormalizedRgba,
                         &ui.theme(),
                     );
-                    // A no-op confirmation keeps the exact float4, including legacy named colors.
+                    // 未改变色板值时保留原始浮点分量和已有的命名颜色表示。
                     if editor.color32().to_rgba() != *rgba {
                         editor.set_palette(*rgba);
                         if views

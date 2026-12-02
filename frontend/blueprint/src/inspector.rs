@@ -1,5 +1,4 @@
-//! Node properties in the Workbench. Only a structure change describes the selected node;
-//! accepted value changes are routed to visible fields before reading their presentation.
+//! 工作台的蓝图节点属性。结构变化重新投影字段，值变化先定位可见订阅再读取字段。
 use crate::blueprint_actions::BlueprintEditContext;
 use crate::blueprint_availability::InspectorEditability;
 use crate::blueprint_surface::{
@@ -38,6 +37,10 @@ type Target = (
 );
 type Key = RowKey<Target>;
 type MountedGroup = InspectorPanel<Key, TemplateInstance>;
+const PARAMETERS_GROUP: usize = 1;
+const ADVANCED_GROUP: usize = 2;
+const GROUP_KEYS: [&str; 3] = ["node", "parameters", "advanced"];
+const DEFAULT_EXPANDED: [bool; 3] = [true, true, false];
 
 fn subject(frame: &NodeInspectorFrame) -> Target {
     (
@@ -80,6 +83,7 @@ impl Rows {
     }
 }
 
+/// 属性投影计数，用于验证字段读取及挂载范围。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct BlueprintInspectorWork {
     pub descriptors: u64,
@@ -96,14 +100,14 @@ struct Binding {
     choices: Vec<BlueprintInspectorChoice>,
 }
 
-/// Owns disposable row projections and temporary input. Commands are dispatched by BlueprintViews.
+/// 保留属性行和本地输入草稿，由 `BlueprintViews` 排队发出作者意图。
 pub struct BlueprintNodeInspector {
     rows: Rows,
     container: WidgetId,
     title: WidgetId,
     sections: WidgetId,
     parameters: WidgetId,
-    advanced_toggle: WidgetId,
+    group_controls: [WidgetId; 3],
     frame: Option<NodeInspectorFrame>,
     source: Option<NodeInspectorCursor>,
     controller: InspectorController<Fields>,
@@ -112,21 +116,21 @@ pub struct BlueprintNodeInspector {
     current: Vec<Key>,
     work: BlueprintInspectorWork,
     structure_dirty: bool,
-    show_advanced: bool,
+    expanded: [bool; 3],
     draft_editability: InspectorEditability,
     show_permission_labels: bool,
     submitted: Option<Key>,
     submitted_generation: u64,
     draft_leases: BTreeMap<Key, BlueprintEditContext>,
-    cancelled_blurs: BTreeSet<WidgetId>,
     baseline_values: BTreeMap<Key, String>,
     color_draft: Option<color::ColorDraft>,
     library_value_draft: Option<library_value::LibraryValueDraft>,
     error_mode_draft: Option<library_error_mode::ErrorModeDraft>,
     library_value_errors: BTreeMap<Key, String>,
     trace: bool,
-    last_toggle: Option<(bool, bool)>,
+    #[cfg(test)]
     widget_writes: u64,
+    #[cfg(test)]
     layout_requests: u64,
 }
 
@@ -151,7 +155,11 @@ impl BlueprintNodeInspector {
             title: id("blueprint-inspector")?,
             sections: id("blueprint-inspector-sections")?,
             parameters: id("blueprint-parameters-visible")?,
-            advanced_toggle: id("blueprint-inspector-advanced")?,
+            group_controls: [
+                id("blueprint-inspector-node")?,
+                id("blueprint-inspector-parameter")?,
+                id("blueprint-inspector-advanced")?,
+            ],
             frame: None,
             source: None,
             controller: Default::default(),
@@ -160,20 +168,20 @@ impl BlueprintNodeInspector {
             current: vec![],
             work: Default::default(),
             structure_dirty: true,
-            show_advanced: false,
+            expanded: DEFAULT_EXPANDED,
             draft_editability: Default::default(),
             show_permission_labels: false,
             submitted: None,
             submitted_generation: 0,
             draft_leases: Default::default(),
-            cancelled_blurs: Default::default(),
             baseline_values: Default::default(),
             color_draft: None,
             library_value_draft: None,
             error_mode_draft: None,
             library_value_errors: Default::default(),
-            last_toggle: None,
+            #[cfg(test)]
             widget_writes: 0,
+            #[cfg(test)]
             layout_requests: 0,
             trace: cfg!(not(target_arch = "wasm32"))
                 && std::env::var_os("CELL_INSPECTOR_TRACE").as_deref()
@@ -218,8 +226,7 @@ impl BlueprintNodeInspector {
         let binding = self.bindings.get(self.field_for.get(key)?)?;
         let mut frame = match views.node_inspector_frame() {
             Some(frame) => {
-                // A control can emit a queued action before the next Workbench projection.
-                // Its choices/value still belong to the mounted source, even for the same node.
+                // 控件动作可能先于工作台刷新抵达。即使仍选中同一节点，值和选项也绑定原挂载来源。
                 let installed = self.frame.as_ref()?;
                 if frame.context != installed.context
                     || !matches!(
@@ -266,6 +273,7 @@ impl BlueprintNodeInspector {
         let mut bindings = BTreeMap::new();
         let mut visible = Vec::new();
         let mut specs = Vec::new();
+        let mut has_parameters = false;
         if let Some(frame) = frame
             && let Some(snapshot) = views.inspector_snapshot()
         {
@@ -275,16 +283,17 @@ impl BlueprintNodeInspector {
             let mut choices: BTreeMap<_, _> = snapshot.choices.into_iter().collect();
             for spec in snapshot.fields {
                 let field = spec.field;
-                if field.is_advanced() && !self.show_advanced {
-                    continue;
-                }
                 let group = if field.is_advanced() {
-                    2
+                    ADVANCED_GROUP
                 } else if matches!(field, Field::Title | Field::Enabled) {
                     0
                 } else {
-                    1
+                    PARAMETERS_GROUP
                 };
+                has_parameters |= group == PARAMETERS_GROUP;
+                if !self.expanded[group] {
+                    continue;
+                }
                 let key = Key::new(
                     self.container,
                     [subject(frame)],
@@ -308,9 +317,11 @@ impl BlueprintNodeInspector {
             }
         }
         if let Some(draft) = &self.error_mode_draft
+            && self.expanded[PARAMETERS_GROUP]
             && !visible.contains(&draft.key)
         {
-            grouped[1].push(draft.key.clone());
+            has_parameters = true;
+            grouped[PARAMETERS_GROUP].push(draft.key.clone());
             visible.push(draft.key.clone());
         }
         let theme = ui.theme();
@@ -359,7 +370,7 @@ impl BlueprintNodeInspector {
             .and_then(|row| row.id("blueprint-row-text"));
         views.set_inspector_title_widget(title_input);
         trace.visible(ui, self.sections, frame.is_some());
-        trace.visible(ui, self.parameters, !grouped[1].is_empty());
+        trace.visible(ui, self.parameters, has_parameters);
         Ok(())
     }
 
@@ -382,14 +393,13 @@ impl BlueprintNodeInspector {
         let revision_changed =
             frame.as_ref().map(|f| f.context) != self.frame.as_ref().map(|f| f.context);
         if owner != previous_owner {
-            self.show_advanced = false;
+            self.expanded = DEFAULT_EXPANDED;
             if owner.is_some() || views.presentation_invalid() || views.presentation_suspended() {
                 self.cancel_error_mode_draft();
                 self.cancel_library_value_draft(ui);
                 self.cancel_color_draft(ui);
             }
         }
-        self.finish_cancelled_blurs(ui);
         for lease in self.draft_leases.values_mut() {
             if let Some(successor) = views.inspector_acknowledged_successor(*lease) {
                 *lease = successor;
@@ -423,8 +433,7 @@ impl BlueprintNodeInspector {
         if old_pending != pending {
             feedback.extend(old_pending.into_iter().chain(pending).map(|p| p.0));
         }
-        // A normalized no-op, or a reply delivered before this frame, never exposes a
-        // pending transition to the panel. Finish the submitted control in either case.
+        // 同值确认或本帧前已完成的回执可能跳过等待状态，仍须更新原提交行的反馈。
         if let Some(field) = self
             .submitted
             .as_ref()
@@ -439,8 +448,7 @@ impl BlueprintNodeInspector {
         };
         let mut paint = feedback;
         if structure || !affected.is_empty() {
-            // A schema read already carried its typed values. Reuse it on mount; normal
-            // updates enter domain code only after resolving visible field subscribers.
+            // 挂载复用结构投影中的字段值。增量刷新先匹配可见订阅，再读取相应字段。
             let domain = if structure {
                 Fields::Mounted(
                     self.bindings
@@ -469,7 +477,7 @@ impl BlueprintNodeInspector {
                 self.work.values += work.reads as u64;
             }
         }
-        // A transient pending move changes command admission, not the appearance of unrelated rows.
+        // 短暂等待移动回执只影响命令准入，独立核对各行草稿权限。
         let has_mode_draft = self.error_mode_has_unconfirmed_draft();
         let draft_editability = frame
             .as_ref()
@@ -500,6 +508,7 @@ impl BlueprintNodeInspector {
             self.present(ui, views, field, structure, &mut updates);
         }
         if !self.bindings.contains_key(&Field::LibraryErrorMode)
+            && self.expanded[PARAMETERS_GROUP]
             && let Some(key) = self.error_mode_draft.as_ref().map(|d| d.key.clone())
         {
             let snapshot = views.inspector_snapshot();
@@ -507,21 +516,24 @@ impl BlueprintNodeInspector {
         }
         self.sync_color_draft(ui);
         self.sync_library_value_draft(ui, views);
-        let can_toggle = self.frame.is_some() && !self.has_unconfirmed_draft(ui.runtime().scene());
-        let toggle = (self.show_advanced, can_toggle);
-        if self.last_toggle != Some(toggle) {
-            updates.toggle(ui, self.advanced_toggle, toggle.0, toggle.1, "advanced");
-            self.last_toggle = Some(toggle);
+        self.update_group_interaction(
+            ui.runtime_mut().scene_mut(),
+            views,
+            Some(self.expanded),
+            &mut updates,
+        );
+        #[cfg(test)]
+        {
+            self.widget_writes += updates.widget_writes;
+            self.layout_requests += updates.layouts;
         }
-        self.widget_writes += updates.widget_writes;
-        self.layout_requests += updates.layouts;
         if self.trace
             && (structure || revision_changed || !affected.is_empty() || updates.changed())
         {
             eprintln!(
                 "CELL_INSPECTOR_TRACE target={owner:?} revision={:?} advanced={} affected={affected:?} reads={} writes={:?} mounted={} removed={} layout={} structure={structure}",
                 self.frame.as_ref().map(|f| f.context.document_revision),
-                self.show_advanced,
+                self.expanded[ADVANCED_GROUP],
                 self.work.values - before.values,
                 updates.writes,
                 self.work.rows_created - before.rows_created,
@@ -530,6 +542,35 @@ impl BlueprintNodeInspector {
             );
         }
         Ok(())
+    }
+
+    /// 输入后只刷新分组开合资格，避免为本地草稿重读作者字段。
+    pub fn sync_group_interaction(&self, scene: &mut eui::UiScene, views: &BlueprintViews) -> bool {
+        let mut updates = presentation::Updates::new(false);
+        // 同批前一次点击的展开事件可能尚未送给宿主，这里只改变下次点击的资格。
+        self.update_group_interaction(scene, views, None, &mut updates);
+        updates.changed()
+    }
+
+    fn update_group_interaction(
+        &self,
+        scene: &mut eui::UiScene,
+        views: &BlueprintViews,
+        expanded: Option<[bool; 3]>,
+        updates: &mut presentation::Updates,
+    ) {
+        let can_toggle = self.frame.is_some()
+            && !views.presentation_suspended()
+            && !self.has_unconfirmed_draft(scene);
+        for (index, key) in GROUP_KEYS.into_iter().enumerate() {
+            updates.collapse(
+                scene,
+                self.group_controls[index],
+                key,
+                expanded.map(|states| states[index]),
+                can_toggle,
+            );
+        }
     }
 }
 

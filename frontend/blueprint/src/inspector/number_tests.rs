@@ -79,12 +79,11 @@ impl Fixture {
 
     fn show_advanced(&mut self) {
         self.rows.handle_action(
-            &UiAction::new(self.rows.advanced_toggle, UiActionKind::ValueChanged)
-                .with_value(UiActionValue::Bool(true)),
+            &crate::inspector::tests::group_action(&self.rows, ADVANCED_GROUP, true),
             &self.views,
             &mut self.ui,
         );
-        self.frame();
+        crate::inspector::tests::settle_group_motion(&mut self.ui);
     }
 
     fn control(&mut self, field: Field) -> WidgetId {
@@ -158,7 +157,7 @@ fn inspector_geometry_rows_follow_their_own_capabilities_and_confirm_once() {
             }
         };
         let work = f.rows.work();
-        // Swap the two grants on the very same project and document revision.
+        // 在同一项目与文档修订上切换两种操作的准入。
         f.allow(!move_nodes, !set_property);
         f.sync();
         f.id = f.control(field);
@@ -242,7 +241,7 @@ fn inspector_geometry_rechecks_same_context_capabilities_at_confirm_and_dispatch
 
         f.text("125.5");
         assert!(f.draft());
-        // The availability can change after the last rendered frame.
+        // 操作准入可在上一帧绘制完成后变化。
         f.allow(!move_nodes, !set_property);
         f.key(UiInputKey::Enter);
         assert!(f.views.take_edit_actions().is_empty());

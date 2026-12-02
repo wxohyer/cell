@@ -19,7 +19,8 @@
 | [`blueprint_surface`](src/blueprint_surface.rs) | `BlueprintViews`、`CanvasGeometry` | 协调作者/只读图投影、选择、视图变换、交互草稿与画布几何 |
 | [`blueprint_actions`](src/blueprint_actions.rs) | `BlueprintEditContext`、`BlueprintEditAction` | 冻结项目、资产、图和版本；将核心 `BlueprintEditKind` 排入正式编辑队列 |
 | [`blueprint_palette`](src/blueprint_palette.rs) | `BlueprintPalette`、`PaletteDrop` | 搜索及拖入注册节点、精确函数库调用；目录变化退休旧拖放 |
-| [`inspector`](src/inspector.rs) | `BlueprintNodeInspector` | 按稳定身份挂载属性行，管理输入草稿、租约和确认反馈 |
+| [`inspector`](src/inspector.rs) | `BlueprintNodeInspector` | 按工作台、项目、资产、图、节点和字段身份挂载属性行，管理输入草稿、租约和确认反馈 |
+| [`node_inspector_domain`](src/node_inspector_domain.rs) | `NodeInspectorFrame`、`NodeInspectorCursor` | 从已交付作者投影定位选中节点，按来源、代次和字段分发变化 |
 | [`author_members`](src/author_members.rs) | `BlueprintAuthorForm`、`DeclarationContext`、`LibrarySourceView` | 变量、类型、函数/任务、库引用和复用声明表单 |
 | [`slot_inspector`](src/slot_inspector.rs) | `SlotInspector`、`SlotTypes`、`SlotRequest` | 有界嵌套值表单，保留真实字段/变体及库类型身份，整体确认候选 |
 | [`debugger`](src/debugger.rs)、[`debugger_inspection`](src/debugger_inspection.rs) | `DebuggerView`、`DebuggerModel`、`DebugInspectionModel` | 展示运行控制、调用帧、监视、轨迹、故障与保留现场，输出 `DebuggerIntent` |
@@ -57,22 +58,36 @@
   能力核对不改变列表颜色、提示条、展开、搜索或滚动位置；只在目录、搜索、主题或
   实际创建能力变化时刷新。完整来源、几何和能力仍立即退役旧拖放，暂态保留的外观
   不能用于授权。原因及本轮验证见[节点库刷新修复](../../docs/development/blueprint-palette-refresh.md)。
-- 属性窗口由普通 EUI 标题、节点/参数/高级三组和一个滚动区组成。新共享 `InspectorPanel` 保留字段控件，`InspectorController` 先定位可见订阅，再通过选中节点游标读取具体字段；稳定来源的纯移动仅分发实际改变的坐标轴。布尔属性直接显示 EUI Checkbox，其他属性按类型使用 TextInput、Select、ColorPicker 或 InputNumber。普通值变化保留控件身份、光标和 IME；编辑中的文字不被投影覆盖。
-- Inspector 标题显示节点类型，实例名称在「名称」行编辑。「高级」内的 X、Y、宽度和高度使用步进为 1 的 EUI InputNumber，可保留小数；尺寸确认通过正式作者命令，回显只更新实际变化的尺寸行。
-- Print String 节点的文本框位于 Key 下方的独立行，双击可在原行编辑打印文本。
-- Print String 的颜色行显示当前色块与 HEX。点击字段在旁边展开 EUI ColorPicker。八个常用色排成一行，还可编辑 HEX、RGB、HSB 和透明度。点选预设、结束拖动或确认数值时，通过原属性命令应用颜色。旧项目中保存的命名颜色沿用原值。
-- 桌面验收可设置 `CELL_INSPECTOR_TRACE=1`，选中浮点常量，沿水平方向拖动后松开。收起高级组时预期 `reads=0 writes=[]`；展开后再横拖，预期 `reads=1 writes=["position.x"]`，Y 保持原值。两次拖动均应为 `mounted=0 removed=0 layout=0 structure=false`。这些计数针对 Inspector 的字段读取、控件回写和布局，画布本身仍会绘制移动的节点。
-- Host 的 `Qualified`／`BusySuspended`／`Invalid` 展示状态与作者确认资格分离。
-  Busy 不携带 context，仅保留同一已显示来源的现有 Inspector／Draft，不生成新 snapshot，
-  不执行空行 reconcile、Blur 或 Cancel；确认仍拒绝且不排队。Invalid 清退本地草稿，
-  已发送 Command 继续由原 Session 消费。恢复只沿原授权读取及 ACK successor，不换基线重发。
-  Native 真实 mutex 测试使用默认关闭的 `resource-mutex-test-support`，实现未自行运行 Cargo；
-  实际运行与 Writing／系统 IME／Web GUI 仍由独立验收分别记录。
+- 画布上的 Print String 节点提供独立的文本行，双击可在原处编辑打印文本。
 - 拖动、连续输入和布局整理只更新 Draft；确认一次命令，取消零命令。Busy、冲突和新版本保留原候选与租约，不后台重试或自动更换基线。
 - 支持对齐、等距、布局预览、注释框、折叠组、组内边界 Pin、route point、命名 route，以及普通/纯函数/异步任务抽取。
 - 组织数据写入 `GraphData.presentation`；边界节点和 sockets 是真实图的投影，不增加运行包装节点。组织 reducer 和成员移动由核心领域实现。
 - 注释/组尺寸与颜色有独立属性 Draft；未操作色板不量化原浮点颜色。已发送命令继续消费原结果，取消不补偿已接受修改。
 - 右键事件节点可请求“触发此事件一次”；前端仅输出完整 `EventOnceRequest`，Host 校验、准备并运行，不合成参数输入。
+
+### 节点属性面板
+
+- 工作台挂载 `BlueprintNodeInspector`。面板复用编辑器的双列属性行、标题和单滚动区。
+  节点／参数／高级使用原生 Collapse；前两组默认展开，高级默认收起。收起组卸载对应行和订阅，
+  输入草稿期间点击组头会保留展开状态和输入焦点。工作台在每次按下鼠标主键前核对组头资格，
+  因此同一帧中先键入、再点击也能保留刚输入的内容。按 Esc 取消后可继续折叠。
+  标题显示节点类型，实例名称在「名称」行编辑。普通字段使用 Checkbox、TextInput、Select、
+  ColorPicker 或 InputNumber，复合函数库值使用 Slot 表单，错误模式使用独立确认和取消按钮。
+  画布双击值和重命名入口仍可使用画布输入，确认与属性面板共用 `BlueprintViews` 的字段反馈和作者意图队列。
+- `InspectorPanel` 按完整目标、字段键和控件类型保留行。结构变化读取字段和选项并核对挂载，
+  来源游标连续的值变化经 `InspectorController` 找到可见订阅，再读取实际变化字段。
+  上下文变化及时更新准入和回执，稳定字段控件保留光标、焦点和输入法组合。
+- 「高级」内的 X、Y、宽度和高度使用步进为 1 的 InputNumber，支持小数。X/Y 和宽高分别核对
+  移动与属性能力，作者回显只更新实际变化的行。
+- Print String 的颜色行显示色块与 HEX。点击可在字段旁打开 ColorPicker，支持八个常用色、
+  HEX、RGB、HSB 和透明度。点选预设、结束拖动或确认数值经原属性命令应用颜色，未改动时沿用原始作者值。
+- Host 的 `Qualified`／`BusySuspended`／`Invalid` 状态控制展示来源。`BusySuspended` 暂存同一来源的
+  控件与 Draft，确认须等待有效上下文。`Invalid` 清退本地草稿，已发送 Command 由原会话消费。
+  恢复时核对授权来源和与原请求匹配的回执。取消文字草稿由 TextInput 抑制对应的当次失焦提交，
+  仍聚焦时的新输入沿用原字段的确认策略。
+- 桌面可设置 `CELL_INSPECTOR_TRACE=1`，选中浮点常量并水平拖动后松开。收起高级组时预期
+  `reads=0 writes=[]`；展开后预期 `reads=1 writes=["position.x"]`。两次拖动均预期
+  `mounted=0 removed=0 layout=0 structure=false`。计数范围是属性面板字段读取、回写和布局。
 
 ### 注释与方法边界外观（2026-10-28，待验证）
 
@@ -120,7 +135,8 @@ Draft 代次，旧确认不清新草稿；IME preedit 不被规范化值覆盖�
 
 - [`ui/document.eui.xml`](ui/document.eui.xml)：文档画布根。
 - [`ui/hierarchy.eui.xml`](ui/hierarchy.eui.xml)、[`ui/palette.eui.xml`](ui/palette.eui.xml)：层级和节点库挂载点。
-- [`ui/inspector.eui.xml`](ui/inspector.eui.xml)、`ui/inspector_*_row.eui.xml`：属性外壳与字段模板。
+- [`ui/inspector.eui.xml`](ui/inspector.eui.xml)：挂载到共享面板外壳内的属性分组。
+- [`inspector/templates`](src/inspector/templates.rs)：注册 `ui/inspector_*_row.eui.xml` 中的字段模板和样式。
 - [`ui/author-members.eui.xml`](ui/author-members.eui.xml)、[`ui/slot-inspector.eui.xml`](ui/slot-inspector.eui.xml)：声明和嵌套值表单。
 - [`ui/organization.eui.xml`](ui/organization.eui.xml)、[`ui/organization-properties.eui.xml`](ui/organization-properties.eui.xml)：图组织与属性 Draft。
 - [`ui/debugger.eui.xml`](ui/debugger.eui.xml)：调试面板。

@@ -3,47 +3,47 @@ thread_local! {
     static LIBRARY_ERROR_MODE_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-library-error-mode", 1,
         include_str!("../../ui/inspector_library_error_mode_row.eui.xml"),
-        include_str!("../../ui/inspector_row.eui.css"),
+        crate::INSPECTOR_STYLES,
     ).expect("valid Blueprint library error mode field");
     static LIBRARY_VALUE_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-library-value", 1,
         include_str!("../../ui/inspector_library_value_row.eui.xml"),
-        include_str!("../../ui/inspector_row.eui.css"),
+        crate::INSPECTOR_STYLES,
     ).expect("valid Blueprint library value field");
     static LIBRARY_TEXT_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-library-text", 1,
         include_str!("../../ui/inspector_library_text_row.eui.xml"),
-        include_str!("../../ui/inspector_row.eui.css"),
+        crate::INSPECTOR_STYLES,
     ).expect("valid Blueprint library text field");
     static LIBRARY_BOOLEAN_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-library-boolean", 1,
         include_str!("../../ui/inspector_library_boolean_row.eui.xml"),
-        include_str!("../../ui/inspector_row.eui.css"),
+        crate::INSPECTOR_STYLES,
     ).expect("valid Blueprint library boolean field");
     static COLOR_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-color", 1,
         include_str!("../../ui/inspector_color_row.eui.xml"),
-        include_str!("../../ui/inspector_row.eui.css"),
+        crate::INSPECTOR_STYLES,
     ).expect("valid Blueprint color field");
     static TEXT_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-text", 1,
         include_str!("../../ui/inspector_text_row.eui.xml"),
-        include_str!("../../ui/inspector_row.eui.css"),
+        crate::INSPECTOR_STYLES,
     ).expect("valid Blueprint text field");
     static NUMBER_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-number", 1,
         include_str!("../../ui/inspector_number_row.eui.xml"),
-        include_str!("../../ui/inspector_row.eui.css"),
+        crate::INSPECTOR_STYLES,
     ).expect("valid Blueprint number field");
     static BOOLEAN_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-boolean", 1,
         include_str!("../../ui/inspector_boolean_row.eui.xml"),
-        include_str!("../../ui/inspector_row.eui.css"),
+        crate::INSPECTOR_STYLES,
     ).expect("valid Blueprint boolean field");
     static CHOICE_ROW: ParsedTemplate = ParsedTemplate::parse(
         "blueprint", "inspector-choice", 1,
         include_str!("../../ui/inspector_choice_row.eui.xml"),
-        include_str!("../../ui/inspector_row.eui.css"),
+        crate::INSPECTOR_STYLES,
     ).expect("valid Blueprint choice field");
 }
 

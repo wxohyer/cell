@@ -1,14 +1,21 @@
 <Visibility id="blueprint-inspector-sections" state="collapsed" slot-cross-align="stretch">
   <VBox padding="0" spacing="0">
-    <Label class="bp-inspector-section" text="节点" slot-cross-align="stretch"/>
-    <VBox id="blueprint-node-fields" padding="0" spacing="0" slot-cross-align="stretch"/>
+    <Collapse id="blueprint-inspector-node" class="inspector-group" bordered="false" slot-cross-align="stretch">
+      <CollapseItem key="node" label="节点" expanded="true">
+        <VBox id="blueprint-node-fields" padding="0" spacing="0" slot-cross-align="stretch"/>
+      </CollapseItem>
+    </Collapse>
     <Visibility id="blueprint-parameters-visible" state="collapsed" slot-cross-align="stretch">
-      <VBox padding="0" spacing="0">
-        <Label class="bp-inspector-section" text="参数" slot-cross-align="stretch"/>
-        <VBox id="blueprint-parameter-fields" padding="0" spacing="0" slot-cross-align="stretch"/>
-      </VBox>
+      <Collapse id="blueprint-inspector-parameter" class="inspector-group" bordered="false">
+        <CollapseItem key="parameters" label="参数" expanded="true">
+          <VBox id="blueprint-parameter-fields" padding="0" spacing="0" slot-cross-align="stretch"/>
+        </CollapseItem>
+      </Collapse>
     </Visibility>
-    <Checkbox id="blueprint-inspector-advanced" text="高级 · 坐标与诊断" class="bp-inspector-advanced" slot-cross-align="stretch"/>
-    <VBox id="blueprint-advanced-fields" padding="0" spacing="0" slot-cross-align="stretch"/>
+    <Collapse id="blueprint-inspector-advanced" class="inspector-group inspector-subgroup" bordered="false" slot-cross-align="stretch">
+      <CollapseItem key="advanced" label="高级 · 坐标与诊断" expanded="false">
+        <VBox id="blueprint-advanced-fields" padding="0" spacing="0" slot-cross-align="stretch"/>
+      </CollapseItem>
+    </Collapse>
   </VBox>
 </Visibility>

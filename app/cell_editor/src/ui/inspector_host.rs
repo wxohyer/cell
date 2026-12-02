@@ -74,6 +74,18 @@ impl InspectorHost {
 }
 
 impl super::CellEditor {
+    pub(super) fn blueprint_inspector_active(&self) -> bool {
+        self.inspector_owner == InspectorOwner::Editor && self.author_surface_is_blueprint()
+    }
+
+    pub(super) fn sync_blueprint_inspector_group_interaction(&mut self) -> bool {
+        self.blueprint_inspector_active()
+            && self.inspector_host.blueprint.sync_group_interaction(
+                self.declarative.runtime_mut().scene_mut(),
+                &self.blueprint_views,
+            )
+    }
+
     pub(super) fn sync_scene_inspector(&mut self) {
         let visible = self.inspector_owner == InspectorOwner::Editor
             && !self.author_surface_is_blueprint()

@@ -1,17 +1,19 @@
-<SizeBox height="70" padding="0">
-  <OverlayPanel>
-    <AnchorPanel slot-align-x="stretch" slot-align-y="stretch">
-      <Label id="blueprint-row-label" class="bp-inspector-label" slot-x="stretch(0, 1, 12px, 12px)" slot-y="point(0, 0px)" slot-height="18px"/>
-      <Button id="blueprint-row-value" class="bp-inspector-text" slot-x="stretch(0, 1, 12px, 46px)" slot-y="point(0, 20px)" slot-height="26px"/>
-      <Button id="blueprint-row-reset" text="重置" class="bp-inspector-reset" slot-x="point(1, -40px)" slot-y="point(0, 20px)" slot-width="28px" slot-height="26px"/>
-      <Label id="blueprint-value-error" class="bp-inspector-label" slot-x="stretch(0, 1, 12px, 12px)" slot-y="point(0, 49px)" slot-height="18px"/>
-    </AnchorPanel>
-    <Modal id="blueprint-value-modal" visible="false">
-      <Frame frame-role="window" padding="14">
-        <SizeBox width="420">
-          <OverlayPanel id="blueprint-value-holder"/>
-        </SizeBox>
-      </Frame>
-    </Modal>
-  </OverlayPanel>
-</SizeBox>
+<OverlayPanel>
+  <VBox padding="0" spacing="0" slot-align-x="stretch" slot-align-y="stretch">
+    <InspectorRow slot-cross-align="stretch">
+      <Label id="blueprint-row-label" class="inspector-label"/>
+      <HBox padding="0" spacing="6">
+        <Button id="blueprint-row-value" class="inspector-text" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch"/>
+        <Button id="blueprint-row-reset" text="重置" class="inspector-reset" width="28" slot-cross-align="stretch"/>
+      </HBox>
+    </InspectorRow>
+    <Label id="blueprint-value-error" class="inspector-note blueprint-inspector-note" slot-cross-align="stretch"/>
+  </VBox>
+  <Modal id="blueprint-value-modal" visible="false">
+    <Frame frame-role="window" padding="14">
+      <SizeBox width="420">
+        <OverlayPanel id="blueprint-value-holder"/>
+      </SizeBox>
+    </Frame>
+  </Modal>
+</OverlayPanel>

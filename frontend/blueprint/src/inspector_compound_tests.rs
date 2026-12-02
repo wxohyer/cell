@@ -473,7 +473,7 @@ fn parameter_only_enum_suggestion_cancel_and_reset_never_synthesize_an_override(
     f.context.project_revision = cell_project::ProjectRevision::new(2);
     f.refresh();
     let reset = control(&mut f.rows, &f.parameter.key(), "blueprint-row-reset");
-    // Route real keyboard events through the mounted Button rather than synthesizing a reset action.
+    // 让挂载的 Button 处理真实键盘事件并产生重置动作。
     f.ui.runtime_mut().scene_mut().request_focus(reset);
     f.sync();
     assert_eq!(f.ui.runtime().scene().focused_widget(), Some(reset));

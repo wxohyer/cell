@@ -1,7 +1,7 @@
-<SizeBox height="52" padding="0">
-  <AnchorPanel>
-    <Label id="blueprint-row-label" class="bp-inspector-label" slot-x="stretch(0, 1, 12px, 12px)" slot-y="point(0, 0px)" slot-height="18px"/>
-    <TextInput id="blueprint-row-text" class="bp-inspector-text" submit-on-blur="true" slot-x="stretch(0, 1, 12px, 46px)" slot-y="point(0, 20px)" slot-height="26px"/>
-    <Button id="blueprint-row-reset" text="重置" class="bp-inspector-reset" slot-x="point(1, -40px)" slot-y="point(0, 20px)" slot-width="28px" slot-height="26px"/>
-  </AnchorPanel>
-</SizeBox>
+<InspectorRow>
+  <Label id="blueprint-row-label" class="inspector-label"/>
+  <HBox padding="0" spacing="6">
+    <TextInput id="blueprint-row-text" class="inspector-text" submit-on-blur="true" slot-grow="1" slot-min-width="0px" slot-cross-align="stretch"/>
+    <Button id="blueprint-row-reset" text="重置" class="inspector-reset" width="28" slot-cross-align="stretch"/>
+  </HBox>
+</InspectorRow>

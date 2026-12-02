@@ -4752,13 +4752,26 @@ impl EuiApplication for CellEditor {
         self.sync_editor_titlebar();
         #[cfg(all(unix, not(target_arch = "wasm32")))]
         self.editor_ui_before_input(input);
-        let mut frame = self
-            .declarative
-            .runtime_mut()
-            .update_with_input(size, input);
-        self.inspector_host
-            .blueprint
-            .finish_cancelled_blurs(&mut self.declarative);
+        if input.cancel_requested() {
+            self.sync_blueprint_inspector_group_interaction();
+        }
+        let mut frame = if input.pointer_pressed() && self.blueprint_inspector_active() {
+            let inspector = &self.inspector_host.blueprint;
+            let views = &self.blueprint_views;
+            self.declarative
+                .runtime_mut()
+                .update_with_pointer_preparation(
+                    size,
+                    input,
+                    Some(&mut |scene| {
+                        inspector.sync_group_interaction(scene, views);
+                    }),
+                )
+        } else {
+            self.declarative
+                .runtime_mut()
+                .update_with_input(size, input)
+        };
         let cursor_visible = disconnect_cursor == Some(eui::CursorIcon::Hidden);
         if cursor_visible || self.disconnect_cursor_visible {
             frame.cursor_icon = Some(if cursor_visible {
@@ -5581,6 +5594,9 @@ impl EuiApplication for CellEditor {
                 .expect("UI Inspector action rows must reconcile");
             #[cfg(feature = "allocation-diagnostics")]
             drop(_ui_inspector_phase);
+        }
+        if !frame.actions.is_empty() {
+            changed |= self.sync_blueprint_inspector_group_interaction();
         }
         for edit in self.blueprint_views.take_edit_actions() {
             self.apply_blueprint_action(edit);

@@ -148,23 +148,7 @@ impl BlueprintNodeInspector {
             self.library_value_draft = Some(draft);
             return;
         };
-        let target = (
-            snapshot.context.project,
-            snapshot.context.asset,
-            snapshot.context.graph,
-            snapshot.node,
-        );
-        if draft.key.targets != vec![target] {
-            self.show_library_value_modal(ui, &draft.key, false);
-            return;
-        }
-        if !self.current.contains(&draft.key) {
-            draft.error = Some("字段声明已变化，原草稿仍可取消".into());
-            self.show_library_value_modal(ui, &draft.key, false);
-            self.library_value_draft = Some(draft);
-            return;
-        }
-
+        // 字段投影已核对挂载状态和完整目标身份，后续只核对原编辑租约及回执。
         if draft.dispatching && snapshot.pending.is_none() {
             let success = match &draft.submitted {
                 Some(expected) => views
@@ -260,7 +244,7 @@ impl BlueprintNodeInspector {
         }
     }
 
-    /// 动态表单控件不归保留式静态行输出持有，须先于 KeyedFieldRows::owner_for_widget 路由。
+    /// 动态表单持有自己的控件输出，先于 InspectorPanel 的字段行路由。
     pub(super) fn handle_library_value_form_action(
         &mut self,
         action: &UiAction,
@@ -284,19 +268,6 @@ impl BlueprintNodeInspector {
         if activated && controls[2] == Some(action.source) {
             self.show_library_value_modal(ui, &draft.key, false);
             return Some(true);
-        }
-        if let Some(snapshot) = self.field_snapshot(views, &draft.key) {
-            if draft.key.targets
-                != vec![(
-                    snapshot.context.project,
-                    snapshot.context.asset,
-                    snapshot.context.graph,
-                    snapshot.node,
-                )]
-            {
-                self.show_library_value_modal(ui, &draft.key, false);
-                return Some(true);
-            }
         }
         if !draft.dispatching {
             if activated && controls[0] == Some(action.source) {

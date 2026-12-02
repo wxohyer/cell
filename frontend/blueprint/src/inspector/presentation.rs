@@ -1,7 +1,7 @@
 use super::*;
 use eui::Widget;
 
-/// Compare the live control first: even an empty mutable EUI visit requests a frame.
+/// 先比较控件当前值，因为即使没有改动，可变访问也会请求新一帧。
 pub(super) struct Updates {
     trace: bool,
     pub(super) layouts: u64,
@@ -22,13 +22,12 @@ impl Updates {
     }
     fn patch<W: Widget + 'static>(
         &mut self,
-        ui: &mut DeclarativeUi,
+        scene: &mut eui::UiScene,
         id: WidgetId,
         key: &str,
         needed: impl FnOnce(&W) -> bool,
         apply: impl FnOnce(&mut W),
     ) {
-        let scene = ui.runtime_mut().scene_mut();
         if !scene
             .with_widget(id, |w| w.as_any().downcast_ref::<W>().is_some_and(needed))
             .unwrap_or(false)
@@ -46,7 +45,13 @@ impl Updates {
         });
     }
     pub(super) fn label(&mut self, ui: &mut DeclarativeUi, id: WidgetId, value: &str, key: &str) {
-        self.patch::<eui::Label>(ui, id, key, |w| w.text() != value, |w| w.set_text(value));
+        self.patch::<eui::Label>(
+            ui.runtime_mut().scene_mut(),
+            id,
+            key,
+            |w| w.text() != value,
+            |w| w.set_text(value),
+        );
     }
     pub(super) fn visible(&mut self, ui: &mut DeclarativeUi, id: WidgetId, show: bool) {
         let state = if show {
@@ -55,11 +60,48 @@ impl Updates {
             eui::WidgetVisibility::Collapsed
         };
         self.patch::<eui::layout::Visibility>(
-            ui,
+            ui.runtime_mut().scene_mut(),
             id,
             "sections",
             |w| w.visibility() != state,
             |w| w.set_visibility(state),
+        );
+    }
+    pub(super) fn collapse(
+        &mut self,
+        scene: &mut eui::UiScene,
+        id: WidgetId,
+        key: &str,
+        expanded: Option<bool>,
+        enabled: bool,
+    ) {
+        let trigger = if enabled {
+            eui::CollapseTrigger::Header
+        } else {
+            eui::CollapseTrigger::Disabled
+        };
+        self.patch::<eui::Collapse>(
+            scene,
+            id,
+            key,
+            |group| {
+                group.item(key).is_some_and(|item| {
+                    expanded.is_some_and(|value| item.is_expanded() != value)
+                        || item.trigger() != trigger
+                })
+            },
+            |group| {
+                if let Some(expanded) = expanded {
+                    group.set_expanded(key, expanded);
+                }
+                if group
+                    .item(key)
+                    .is_some_and(|item| item.trigger() != trigger)
+                    && let Some(item) = group.item_mut(key)
+                {
+                    item.set_trigger(trigger);
+                }
+            },
         );
     }
     pub(super) fn toggle(
@@ -71,7 +113,7 @@ impl Updates {
         key: &str,
     ) {
         self.patch::<eui::Checkbox>(
-            ui,
+            ui.runtime_mut().scene_mut(),
             id,
             key,
             |w| w.is_checked() != checked || w.is_enabled() != enabled,
@@ -131,7 +173,7 @@ impl BlueprintNodeInspector {
                 && spec.editor != FieldEditorKind::ReadOnly
                 && views.inspector_field_has_override(frame.context, frame.node, field);
             updates.patch::<eui::Button>(
-                ui,
+                ui.runtime_mut().scene_mut(),
                 id,
                 &key.field,
                 |w| {
@@ -140,7 +182,7 @@ impl BlueprintNodeInspector {
                             != eui::ActivationFocusPolicy::Preserve
                 },
                 |w| {
-                    // Pressing reset must not blur and submit a pending text edit before activation.
+                    // 重置按钮在激活前保留输入焦点，避免按下时失焦提交文字草稿。
                     w.set_activation_focus_policy(eui::ActivationFocusPolicy::Preserve);
                     w.set_enabled(enabled);
                 },
@@ -158,7 +200,7 @@ impl BlueprintNodeInspector {
                     && value.is_some_and(|value| w.value() != value)
             };
             updates.patch::<eui::InputNumber>(
-                ui,
+                ui.runtime_mut().scene_mut(),
                 id,
                 &key.field,
                 |w| w.is_read_only() == editable || needs_value(w),
@@ -197,7 +239,7 @@ impl BlueprintNodeInspector {
                         .unwrap_or(false);
                     if differs {
                         updates.patch::<eui::Select>(
-                            ui,
+                            ui.runtime_mut().scene_mut(),
                             id,
                             &key.field,
                             |_| true,
@@ -208,7 +250,7 @@ impl BlueprintNodeInspector {
                 let enabled = editable
                     && (spec.editor != FieldEditorKind::Reference || !binding.choices.is_empty());
                 updates.patch::<eui::Select>(
-                    ui,
+                    ui.runtime_mut().scene_mut(),
                     id,
                     &key.field,
                     |w| w.value() != Some(value) || w.is_enabled() != enabled,
@@ -228,7 +270,7 @@ impl BlueprintNodeInspector {
                     .as_ref()
                     .is_some_and(|d| d.key == key && d.editing);
                 updates.patch::<eui::ColorPicker>(
-                    ui,
+                    ui.runtime_mut().scene_mut(),
                     row.id("blueprint-row-color").unwrap(),
                     &key.field,
                     |picker| {
@@ -254,7 +296,7 @@ impl BlueprintNodeInspector {
                     &key.field,
                 );
                 updates.patch::<eui::Button>(
-                    ui,
+                    ui.runtime_mut().scene_mut(),
                     row.id("blueprint-row-value").unwrap(),
                     &key.field,
                     |w| w.label() != value || w.is_enabled() != editable,
@@ -271,14 +313,14 @@ impl BlueprintNodeInspector {
                 let accepts_value = |w: &eui::TextInput| {
                     !own_draft
                         && !w.has_pending_composition()
-                        && pending.is_none()
+                        && (pending.is_none() || old_baseline.is_none())
                         && (!focused
                             || confirmed
                             || old_baseline.as_deref().is_none_or(|old| old == w.text()))
                 };
                 let readonly = !editable || spec.editor == FieldEditorKind::ReadOnly;
                 updates.patch::<eui::TextInput>(
-                    ui,
+                    ui.runtime_mut().scene_mut(),
                     id,
                     &key.field,
                     |w| w.is_read_only() != readonly || accepts_value(w) && w.text() != value,

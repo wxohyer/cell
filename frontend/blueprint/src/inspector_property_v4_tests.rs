@@ -129,6 +129,11 @@ fn property_v4_signed_zero_is_an_edit_but_equivalent_number_is_not() {
         enter(&mut ui, &mut rows, &views);
         let edits = views.take_edit_actions();
         assert_eq!(edits.len(), commands, "{before:?} -> {after}");
+        if commands == 0 {
+            rows.sync(&mut ui, &views).unwrap();
+            assert_eq!(ui.runtime().scene().focused_widget(), Some(id));
+            assert!(views.inspector_snapshot().unwrap().pending.is_none());
+        }
         if let Some(edit) = edits.first() {
             assert!(
                 matches!(&edit.kind, BlueprintEditKind::SetProperty { value: SemanticValue::Number(value), .. }
@@ -136,6 +141,151 @@ fn property_v4_signed_zero_is_an_edit_but_equivalent_number_is_not() {
             );
         }
     }
+}
+
+#[test]
+fn submitted_field_keeps_the_mounted_focus_until_author_delivery() {
+    use crate::blueprint_actions::BlueprintPresentationState;
+
+    let (views, mut ui, mut rows, graph, node, context) = tests::fixture_for(NodeTemplate::Float);
+    let id = tests::control(&mut rows, "value", "blueprint-row-text");
+    text(&mut ui, &mut rows, &views, id, "25");
+    enter(&mut ui, &mut rows, &views);
+    let edits = views.take_edit_actions();
+    assert_eq!(edits.len(), 1);
+    views.move_submission_result(&edits[0], true);
+
+    for presentation in [
+        BlueprintPresentationState::Qualified(context),
+        BlueprintPresentationState::BusySuspended,
+    ] {
+        views.set_presentation_state(presentation, false, true);
+        rows.sync(&mut ui, &views).unwrap();
+        enter(&mut ui, &mut rows, &views);
+        assert!(views.take_edit_actions().is_empty());
+        assert_eq!(ui.runtime().scene().focused_widget(), Some(id));
+        assert_eq!(text_value(&ui, id), Some("25".into()));
+        assert_eq!(graph.node(node).unwrap().property, NodeProperty::Float(1.));
+    }
+
+    let next = BlueprintEditContext {
+        project_revision: cell_project::ProjectRevision::new(2),
+        document_revision: 2,
+        ..context
+    };
+    let mut confirmed = (*graph).clone();
+    confirmed.node_mut(node).unwrap().property = NodeProperty::Float(25.);
+    views.set_applied_receipt(Some(crate::blueprint_actions::BlueprintAppliedReceipt {
+        before: context,
+        after: next,
+    }));
+    views.set_edit_context(Some(next), false, false);
+    views.sync_author_snapshot(
+        std::sync::Arc::new(confirmed),
+        next,
+        Some(node),
+        String::new(),
+    );
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(ui.runtime().scene().focused_widget(), Some(id));
+    assert_eq!(text_value(&ui, id), Some("25".into()));
+    assert_eq!(rows.frame.as_ref().unwrap().context, next);
+    assert!(views.inspector_snapshot().unwrap().pending.is_none());
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn reopening_a_group_restores_the_pending_text_projection() {
+    let (views, mut ui, mut rows, _, _, _) = tests::fixture_for(NodeTemplate::Float);
+    let id = tests::control(&mut rows, "value", "blueprint-row-text");
+    text(&mut ui, &mut rows, &views, id, "25");
+    enter(&mut ui, &mut rows, &views);
+    let edits = views.take_edit_actions();
+    assert_eq!(edits.len(), 1);
+    views.move_submission_result(&edits[0], true);
+
+    rows.handle_action(
+        &tests::group_action(&rows, PARAMETERS_GROUP, false),
+        &views,
+        &mut ui,
+    );
+    assert!(text_value(&ui, id).is_none());
+    rows.handle_action(
+        &tests::group_action(&rows, PARAMETERS_GROUP, true),
+        &views,
+        &mut ui,
+    );
+    let reopened = tests::control(&mut rows, "value", "blueprint-row-text");
+    assert_ne!(reopened, id);
+    assert_eq!(text_value(&ui, reopened), Some("25".into()));
+    assert_eq!(
+        views.inspector_snapshot().unwrap().pending,
+        Some((Field::Value, "25".into()))
+    );
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn rejected_field_restores_the_author_value_without_a_compensating_edit() {
+    use cell_id::IdGeneratorExt;
+
+    let (views, mut ui, mut rows, graph, node, _) = tests::fixture_for(NodeTemplate::Float);
+    let id = tests::control(&mut rows, "value", "blueprint-row-text");
+    text(&mut ui, &mut rows, &views, id, "25");
+    enter(&mut ui, &mut rows, &views);
+    let edits = views.take_edit_actions();
+    assert_eq!(edits.len(), 1);
+    let mut ids = cell_id::SequenceIdGenerator::new(872_500);
+    let request = ids.generate();
+    views.bind_field_submission(&edits[0], request, 7, 11);
+    views.move_submission_result(&edits[0], true);
+    rows.sync(&mut ui, &views).unwrap();
+
+    views.field_submission_result(ids.generate(), 7, 11, false);
+    assert!(views.inspector_snapshot().unwrap().pending.is_some());
+    views.field_submission_result(request, 7, 11, false);
+    rows.sync(&mut ui, &views).unwrap();
+    assert!(views.inspector_snapshot().unwrap().pending.is_none());
+    assert_eq!(text_value(&ui, id), Some("1".into()));
+    assert_eq!(graph.node(node).unwrap().property, NodeProperty::Float(1.));
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn submitted_field_clears_from_the_inspector_after_selection_or_permission_changes() {
+    for read_only in [false, true] {
+        let (views, mut ui, mut rows, _, _, context) = tests::fixture_for(NodeTemplate::Float);
+        let id = tests::control(&mut rows, "value", "blueprint-row-text");
+        text(&mut ui, &mut rows, &views, id, "25");
+        enter(&mut ui, &mut rows, &views);
+        let edits = views.take_edit_actions();
+        assert_eq!(edits.len(), 1);
+        views.move_submission_result(&edits[0], true);
+        rows.sync(&mut ui, &views).unwrap();
+        if read_only {
+            views.set_edit_context(Some(context), true, true);
+        } else {
+            views.set_selections(&[], None);
+        }
+        rows.sync(&mut ui, &views).unwrap();
+        assert!(
+            views
+                .inspector_snapshot()
+                .is_none_or(|snapshot| snapshot.pending.is_none())
+        );
+        assert_eq!(text_value(&ui, id), read_only.then(|| "1".into()));
+        assert!(views.take_edit_actions().is_empty());
+    }
+}
+
+fn text_value(ui: &DeclarativeUi, id: WidgetId) -> Option<String> {
+    ui.runtime().scene().with_widget(id, |w| {
+        w.as_any()
+            .downcast_ref::<eui::TextInput>()
+            .unwrap()
+            .text()
+            .to_owned()
+    })
 }
 
 #[test]
@@ -510,13 +660,19 @@ fn s2_real_field_addition_preserves_the_surviving_focused_control() {
         .scene_mut()
         .update(math::Vec2::new(400., 600.), Default::default());
     let before = rows.work();
-    let toggle = rows.advanced_toggle;
     rows.handle_action(
-        &UiAction::new(toggle, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true)),
+        &tests::group_action(&rows, ADVANCED_GROUP, true),
         &views,
         &mut ui,
     );
-    assert_eq!(rows.work().rows_created, before.rows_created + 2);
+    let geometry = [Field::X, Field::Y, Field::Width, Field::Height];
+    assert_eq!(
+        rows.work().rows_created,
+        before.rows_created + geometry.len() as u64
+    );
+    for field in geometry {
+        tests::control(&mut rows, &field.key(), "blueprint-row-number");
+    }
     assert_eq!(rows.work().rows_removed, before.rows_removed);
     assert_eq!(rows.work().reconciles, before.reconciles + 1);
     assert_eq!(
@@ -525,11 +681,19 @@ fn s2_real_field_addition_preserves_the_surviving_focused_control() {
     );
     assert_eq!(ui.runtime().scene().focused_widget(), Some(title));
     rows.handle_action(
-        &UiAction::new(toggle, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(false)),
+        &tests::group_action(&rows, ADVANCED_GROUP, false),
         &views,
         &mut ui,
     );
-    assert_eq!(rows.work().rows_removed, before.rows_removed + 2);
+    assert_eq!(
+        rows.work().rows_removed,
+        before.rows_removed + geometry.len() as u64
+    );
+    assert!(
+        geometry
+            .iter()
+            .all(|field| !rows.bindings.contains_key(field))
+    );
     assert_eq!(
         tests::control(&mut rows, "title", "blueprint-row-text"),
         title

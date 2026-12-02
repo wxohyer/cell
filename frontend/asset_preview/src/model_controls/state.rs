@@ -1,5 +1,12 @@
 //! Session-local model preview controls. None of these values author project data.
+use cell_3d::{
+    asset::{TextureChannels, TextureUsage},
+    projection::ResourceVersion,
+};
+use eui::ExternalImageId;
 use math::Color32;
+
+pub(crate) const MATERIAL_MAP_COUNT: usize = 7;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ControlTab {
@@ -156,6 +163,8 @@ impl ModelControlState {
 pub struct ModelControlDetails {
     pub selection: String,
     pub materials: Vec<ControlMaterial>,
+    pub material_sphere: Option<ExternalImageId>,
+    pub material_maps: [Option<ExternalImageId>; MATERIAL_MAP_COUNT],
     pub clips: Vec<(String, f32)>,
     pub active_clip: Option<usize>,
     pub playing: bool,
@@ -174,9 +183,53 @@ pub struct ModelControlDetails {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ControlMaterial {
     pub asset: Option<db::AssetId>,
+    pub slot: Option<String>,
+    pub version: Option<ResourceVersion>,
     pub name: String,
-    pub color: Color32,
-    pub metallic: f32,
-    pub roughness: f32,
-    pub channels: [String; 4],
+    pub maps: [ControlMaterialMap; MATERIAL_MAP_COUNT],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControlMaterialMap {
+    pub usage: TextureUsage,
+    pub factor: Option<String>,
+    pub binding: Option<ControlTextureBinding>,
+}
+
+impl ControlMaterialMap {
+    pub(super) fn label(&self) -> &'static str {
+        match self.usage {
+            TextureUsage::BaseColor => "基础色",
+            TextureUsage::MetallicRoughness => "金属度 / 粗糙度",
+            TextureUsage::Normal => "法线",
+            TextureUsage::Occlusion => "环境遮蔽",
+            TextureUsage::Emissive => "自发光",
+            TextureUsage::MatCap => "MatCap",
+            TextureUsage::SpecularWeight => "镜面反射权重",
+            TextureUsage::SpecularColor => "镜面反射颜色",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControlTextureBinding {
+    pub asset: db::AssetId,
+    pub version: Option<ResourceVersion>,
+    pub name: String,
+    pub uv_set: u8,
+    pub channels: TextureChannels,
+    pub preview_available: bool,
+}
+
+impl ControlTextureBinding {
+    pub(super) fn channel_label(&self) -> &'static str {
+        match self.channels {
+            TextureChannels::Rgba => "RGBA",
+            TextureChannels::Rgb => "RGB",
+            TextureChannels::Red => "R",
+            TextureChannels::Alpha => "A",
+            TextureChannels::RoughnessGreenMetallicBlue => "G 粗糙度 · B 金属度",
+            TextureChannels::NormalRgbPositiveY => "RGB · +Y",
+        }
+    }
 }

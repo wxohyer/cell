@@ -1,4 +1,5 @@
 //! Retained controls for a model browser tab. Actions change its preview session.
+mod material_images;
 mod pages;
 mod state;
 pub use state::*;
@@ -63,6 +64,8 @@ enum Binding {
     Speed,
     Loop,
     Color,
+    MaterialSphere,
+    MaterialMap(usize),
 }
 impl Binding {
     fn action(self, event: &UiAction) -> ModelControlAction {
@@ -97,7 +100,6 @@ impl Binding {
 #[derive(Default)]
 struct Art {
     presets: Vec<Option<ImageSource>>,
-    swatches: Vec<Option<ImageSource>>,
 }
 fn atlas_cells(scene: &UiScene, png: &[u8], cols: u32, rows: u32) -> Vec<Option<ImageSource>> {
     let Ok(sheet) = image::load_from_memory(png) else {
@@ -127,6 +129,7 @@ pub struct ModelControlsPanel {
     details: ModelControlDetails,
     bindings: Bindings,
     art: Art,
+    material_images: material_images::MaterialImages,
 }
 impl ModelControlsPanel {
     pub fn new() -> (WidgetRef, Self) {
@@ -171,6 +174,7 @@ impl ModelControlsPanel {
             details: ModelControlDetails::default(),
             bindings: Bindings::default(),
             art: Art::default(),
+            material_images: Default::default(),
         };
         let mut dock = DockPanel::new();
         dock.set_padding(eui::Insets::default())
@@ -202,6 +206,29 @@ impl ModelControlsPanel {
         for material in &mut details.materials {
             if let Some(name) = material.asset.and_then(&resolve_name) {
                 material.name = name;
+            }
+            for map in &mut material.maps {
+                if let Some(binding) = &mut map.binding
+                    && let Some(name) = (binding.version.is_some())
+                        .then(|| resolve_name(binding.asset))
+                        .flatten()
+                {
+                    binding.name = name;
+                }
+            }
+        }
+        if let Some(material) = details.materials.get(state.material_slot) {
+            if material.asset.is_none() || material.version.is_some() {
+                details.material_sphere = Some(self.material_images.sphere);
+            }
+            for (index, map) in material.maps.iter().enumerate() {
+                if map
+                    .binding
+                    .as_ref()
+                    .is_some_and(|binding| binding.preview_available)
+                {
+                    details.material_maps[index] = Some(self.material_images.maps[index]);
+                }
             }
         }
         self.sync_view(scene, id, state, details);
@@ -255,17 +282,6 @@ impl ModelControlsPanel {
             {
                 self.art.presets =
                     atlas_cells(scene, include_bytes!("model_controls/presets.png"), 3, 3);
-            }
-            if self.art.swatches.is_empty()
-                && state.tab == ControlTab::Material
-                && !details.materials.is_empty()
-            {
-                self.art.swatches = atlas_cells(
-                    scene,
-                    include_bytes!("model_controls/material-swatches.png"),
-                    4,
-                    2,
-                );
             }
             self.bindings.clear();
             let content = if id.is_some() {

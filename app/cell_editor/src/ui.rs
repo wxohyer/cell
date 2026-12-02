@@ -4211,6 +4211,7 @@ impl EuiApplication for CellEditor {
         #[cfg(not(target_arch = "wasm32"))]
         demand.merge(self.saved_scene_gpu.gpu_frame_demand());
         demand.merge(self.editor_documents.recipe_trace_readback_demand());
+        demand.merge(self.model_material_frame_demand());
         let thumbnail = self.asset_thumbnail_host.frame_demand();
         demand.merge(eui_winit::FrameDemand {
             gpu_readback_pending: thumbnail.gpu_readback_pending,
@@ -5832,6 +5833,7 @@ impl EuiApplication for CellEditor {
         } else {
             self.editor_documents.release_unused_material_images(frame);
         }
+        self.encode_model_material_images(frame);
         if self.thumbnail_activity.allows_background_work()
             && !self.project_controller.has_pending_author_operation()
             && !self.editor_documents.scene_camera_inertia_active()

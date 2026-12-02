@@ -1,9 +1,17 @@
 //! View-only controls for one open model document. Material and clip descriptions
 //! come from the same authorized resource snapshot used to render the viewport.
 use super::*;
-use crate::model_controls::{CameraField, ModelControlAction, ModelControlDetails, TraceField};
+use crate::model_controls::{
+    CameraField, ControlMaterialMap, ControlTextureBinding, MATERIAL_MAP_COUNT, ModelControlAction,
+    ModelControlDetails, TraceField,
+};
 use crate::model_preview::ModelPreviewShading;
-use cell_3d::asset::{MaterialAsset, MaterialModel, TextureUsage};
+use cell_3d::asset::{
+    AssetRef, DecodedTextureMip, MaterialAsset, MaterialModel, PixelFormat, TextureChannels,
+    TextureUsage,
+};
+use scene_editor::AssetResourceSnapshot;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum DisplayMode {
@@ -262,30 +270,41 @@ impl ModelDocument {
         else {
             return (name, Vec::new());
         };
-        let slots: std::collections::BTreeMap<_, _> = model
+        let slots: BTreeMap<_, _> = model
             .material_slots
             .iter()
             .map(|s| (&s.id, s.material))
             .collect();
         let mut materials = Vec::new();
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        let mut previews = BTreeMap::new();
         for primitive in &mesh.primitives {
             let slot = primitive.material_slot.as_ref();
             if !seen.insert(slot) {
                 continue;
             }
             let reference = slot.and_then(|id| slots.get(id).copied().flatten());
-            let material = reference
-                .and_then(|r| snapshot.resolve_version(r))
-                .and_then(|v| snapshot.materials.get(&v));
-            let name = slot.map_or("默认材质", |id| id.as_str()).to_owned();
             materials.push(describe_material(
-                name,
-                reference.map(|r| r.asset),
-                material.map(AsRef::as_ref),
+                slot.map(|id| id.as_str().to_owned()),
+                reference,
+                snapshot,
+                &mut previews,
             ));
         }
         (name, materials)
+    }
+
+    pub(crate) fn material_map_thumbnail(
+        &self,
+        version: ResourceVersion,
+        channels: TextureChannels,
+    ) -> Option<image::RgbaImage> {
+        let ModelPreviewData::Mesh { snapshot, .. } = self.data.as_deref()? else {
+            return None;
+        };
+        let texture = snapshot.textures.get(&version)?;
+        let mips = snapshot.prepared.mips(version, texture)?;
+        texture_map_thumbnail(&mips, channels)
     }
 
     fn camera_values(&self) -> [f64; 5] {
@@ -444,60 +463,154 @@ impl ModelDocument {
 }
 
 fn describe_material(
-    name: String,
-    asset: Option<AssetId>,
-    material: Option<&MaterialAsset>,
+    slot: Option<String>,
+    reference: Option<AssetRef>,
+    snapshot: &AssetResourceSnapshot,
+    previews: &mut BTreeMap<ResourceVersion, bool>,
 ) -> ControlMaterial {
-    let (color, metallic, roughness) = match material.map(|m| &m.model) {
-        Some(MaterialModel::Pbr {
-            base_color,
-            metallic,
-            roughness,
-            ..
-        }) => (*base_color, *metallic, *roughness),
-        Some(MaterialModel::Unlit { color }) => (*color, 0., 1.),
-        Some(MaterialModel::MatCap { tint }) => (*tint, 0., 1.),
-        None => ([1.; 4], 0., 1.),
+    let version = reference.and_then(|r| snapshot.material_version(r));
+    let material = version.and_then(|v| snapshot.materials.get(&v).map(AsRef::as_ref));
+    let name = match (reference, &slot, version) {
+        (None, _, _) => "默认材质".into(),
+        (_, Some(slot), Some(_)) => slot.clone(),
+        _ => "材质不可用".into(),
     };
-    let [r, g, b, a] = color.map(|v| v as f32);
-    let gamma = math::color::gamma_u8_from_linear_f32;
-    let color = math::Color32::from_rgba_unmultiplied(
-        gamma(r),
-        gamma(g),
-        gamma(b),
-        math::color::linear_u8_from_linear_f32(a),
-    );
-    let channels = [
+    let maps = describe_maps(material, reference.is_none(), |reference| {
+        let version = snapshot.texture_version(reference);
+        let preview_available = version.is_some_and(|version| {
+            *previews.entry(version).or_insert_with(|| {
+                snapshot.textures.get(&version).is_some_and(|texture| {
+                    texture.format == PixelFormat::Rgba8Unorm
+                        && snapshot.prepared.mips(version, texture).is_some()
+                })
+            })
+        });
+        (version, preview_available)
+    });
+    ControlMaterial {
+        asset: reference.map(|r| r.asset),
+        slot,
+        version,
+        name,
+        maps,
+    }
+}
+
+fn describe_maps(
+    material: Option<&MaterialAsset>,
+    default_material: bool,
+    resolve: impl FnMut(AssetRef) -> (Option<ResourceVersion>, bool),
+) -> [ControlMaterialMap; MATERIAL_MAP_COUNT] {
+    let model = material.map(|m| &m.model);
+    let color = match model {
+        Some(MaterialModel::Pbr { base_color, .. }) => Some(*base_color),
+        Some(MaterialModel::Unlit { color }) => Some(*color),
+        Some(MaterialModel::MatCap { .. }) => None,
+        None => default_material.then_some([1.; 4]),
+    };
+    let pbr = model.and_then(MaterialModel::base_parameters);
+    let specular = match model {
+        Some(MaterialModel::Pbr { extensions, .. }) => Some(extensions),
+        _ => None,
+    };
+    let mut resolve = resolve;
+    [
         TextureUsage::BaseColor,
         TextureUsage::MetallicRoughness,
         TextureUsage::Normal,
         TextureUsage::Occlusion,
+        TextureUsage::Emissive,
+        TextureUsage::SpecularWeight,
+        TextureUsage::SpecularColor,
     ]
     .map(|usage| {
-        if let Some(map) = material.and_then(|m| m.textures.iter().find(|t| t.usage == usage)) {
-            format!("纹理 · UV{}", map.uv_set)
-        } else {
-            match usage {
-                TextureUsage::BaseColor => {
-                    format!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b())
+        let binding = material
+            .and_then(|m| m.textures.iter().find(|t| t.usage == usage))
+            .map(|map| {
+                let (version, preview_available) = resolve(map.texture);
+                ControlTextureBinding {
+                    asset: map.texture.asset,
+                    version,
+                    name: map.texture.asset.to_string(),
+                    uv_set: map.uv_set,
+                    channels: map.channels,
+                    preview_available,
                 }
-                TextureUsage::MetallicRoughness
-                    if material.is_some_and(|m| matches!(&m.model, MaterialModel::Pbr { .. })) =>
-                {
-                    format!("{metallic:.2} / {roughness:.2}")
-                }
-                _ => "无".into(),
+            });
+        let factor = match usage {
+            TextureUsage::BaseColor => color.map(base_color_label),
+            TextureUsage::MetallicRoughness => pbr
+                .map(|p| format!("{:.2} / {:.2}", p.metallic, p.roughness))
+                .or_else(|| default_material.then(|| "1.00 / 1.00".into())),
+            TextureUsage::Normal => pbr.map(|p| format!("缩放 {}", scalar_label(p.normal_scale))),
+            TextureUsage::Occlusion => pbr.map(|p| format!("强度 {:.2}", p.occlusion_strength)),
+            TextureUsage::Emissive => pbr.map(|p| p.emissive.map(scalar_label).join(" / ")),
+            TextureUsage::SpecularWeight => specular.map(|p| scalar_label(p.specular_weight)),
+            TextureUsage::SpecularColor => {
+                specular.map(|p| p.specular_color.map(scalar_label).join(" / "))
             }
+            TextureUsage::MatCap => None,
+        };
+        ControlMaterialMap {
+            usage,
+            factor,
+            binding,
         }
-    });
-    ControlMaterial {
-        asset,
-        name,
-        color,
-        metallic: metallic as f32,
-        roughness: roughness as f32,
-        channels,
+    })
+}
+
+fn base_color_label(color: [f64; 4]) -> String {
+    let [r, g, b, a] = color;
+    let to_srgb = |v| math::color::gamma_u8_from_linear_f32(v as f32);
+    let hex = format!("#{:02X}{:02X}{:02X}", to_srgb(r), to_srgb(g), to_srgb(b));
+    if a == 1. {
+        hex
+    } else {
+        format!("{hex} · α {a:.2}")
     }
+}
+
+fn scalar_label(value: f64) -> String {
+    if value >= 1_000. || (0.0 < value && value < 0.005) {
+        format!("{value:.2e}")
+    } else {
+        format!("{value:.2}")
+    }
+}
+
+fn texture_map_thumbnail(
+    mips: &[Arc<DecodedTextureMip>],
+    channels: TextureChannels,
+) -> Option<image::RgbaImage> {
+    const EDGE: u32 = 64;
+    let longest = |mip: &DecodedTextureMip| mip.width.max(mip.height);
+    let mip = mips
+        .iter()
+        .take_while(|mip| longest(mip) >= EDGE)
+        .last()
+        .or_else(|| mips.first())?;
+    let pixels = mip.rgba8_bytes()?.as_chunks::<4>().0;
+    let fit = |dimension: u32| (dimension * EDGE / longest(mip)).max(1);
+    let (width, height) = (fit(mip.width), fit(mip.height));
+    let (left, top) = ((EDGE - width) / 2, (EDGE - height) / 2);
+    // Sample the saved mip directly, keeping both work and allocation bounded by EDGE².
+    let center = |output: u32, source: u32, target: u32| ((2 * output + 1) * source) / (2 * target);
+    let mut thumbnail = image::RgbaImage::new(EDGE, EDGE);
+    for y in 0..height {
+        let source_row = center(y, mip.height, height) * mip.width;
+        for x in 0..width {
+            let source = source_row + center(x, mip.width, width);
+            let [r, g, b, a] = pixels[source as usize];
+            let color = match channels {
+                TextureChannels::Rgba => [r, g, b, a],
+                TextureChannels::Red => [r, r, r, 255],
+                TextureChannels::Alpha => [a, a, a, 255],
+                _ => [r, g, b, 255],
+            };
+            thumbnail.put_pixel(left + x, top + y, image::Rgba(color));
+        }
+    }
+    Some(thumbnail)
 }
 
 #[cfg(test)]

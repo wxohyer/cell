@@ -426,9 +426,18 @@ impl MaterialPreview {
             geometry: prepared.geometry.clone(),
         });
         if self.fit_requested {
-            self.orbit
-                .fit(gpu.prepared.as_ref().unwrap().subject_bounds, size)
-                .map_err(|e| e.to_string())?;
+            let bounds = if matches!(source, MaterialPreviewSource::ModelBinding { .. })
+                && self.shape == PreviewShape::Sphere
+            {
+                // The unit sphere needs less framing margin than the corners of its bounding box.
+                Some(WorldBounds {
+                    min: [-0.65; 3],
+                    max: [0.65; 3],
+                })
+            } else {
+                prepared.subject_bounds
+            };
+            self.orbit.fit(bounds, size).map_err(|e| e.to_string())?;
             self.fit_requested = false;
         }
         gpu.view.set_shading(ShadingSettings {

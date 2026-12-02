@@ -1,9 +1,12 @@
 //! Native EUI composition for each model control page.
 use super::*;
+use cell_3d::asset::TextureUsage;
 use eui::{
-    Align, Button, Checkbox, ColorPicker, Divider, DividerOrientation, FontRole, FontWeight, HBox,
-    Image, ImageAlignment, ImageDrawType, ImageFit, LinearSlot, OverlayPanel, OverlaySlot,
+    Align, Button, Checkbox, ColorPicker, Divider, DividerOrientation, ExternalImage, FontRole,
+    FontWeight, HBox, Image, ImageDrawType, ImageFit, LinearSlot, OverlayPanel, OverlaySlot,
     ProgressBar, Select, SizeBox, VBox,
+    layout::LinearDistribution,
+    widgets::{Typography, TypographyEllipsis},
 };
 
 pub(super) type Bindings = Vec<(WidgetId, Binding)>;
@@ -57,6 +60,16 @@ fn flexible(row: &mut HBox, widget: impl Widget + 'static, height: f32) {
         },
     )
     .expect("valid flexible column");
+}
+
+fn texture_name(text: &str) -> Typography {
+    let mut name = Typography::text(text);
+    name.set_ellipsis(Some(TypographyEllipsis::default()));
+    let style = name.style_mut();
+    style.font_size = 12.;
+    style.line_height = 1.3;
+    style.inline_padding = Vec2::ZERO;
+    name
 }
 
 fn field_label(title: &str) -> HBox {
@@ -310,51 +323,104 @@ impl<'a> Page<'a> {
     }
 
     fn material(&mut self) {
-        if self.data.selection.is_empty() {
+        if self.data.selection.is_empty() && self.data.materials.is_empty() {
             self.note("在左侧层级树中选择网格以查看材质。");
             return;
         }
-        self.note(&self.data.selection);
-        let Some(m) = self
-            .data
-            .materials
-            .get(self.state.material_slot)
-            .or_else(|| self.data.materials.first())
-        else {
+        if !self.data.selection.is_empty() {
+            block(&mut self.body, texture_name(&self.data.selection), 22.);
+        }
+        let active = self
+            .state
+            .material_slot
+            .min(self.data.materials.len().saturating_sub(1));
+        let Some(material) = self.data.materials.get(active) else {
             self.note("当前节点没有已分配的材质槽。");
             return;
         };
-        let rough = (m.roughness.clamp(0., 1.) * 3.).round() as usize;
-        let tile = usize::from(m.metallic >= 0.5) * 4 + rough;
-        let mut swatch = Image::new(self.art.swatches.get(tile).copied().flatten());
-        let style = swatch.style_mut();
-        style.desired_size = Some(Vec2::new(1024., 118.));
-        style.draw = ImageDrawType::Simple(ImageFit::Contain);
-        style.alignment = ImageAlignment::CENTER;
-        style.background = Some(Color32::from_rgb(46, 51, 49));
-        style.tint = m.color.with_alpha(255);
-        block(&mut self.body, swatch, 118.);
+        if let Some(id) = self.data.material_sphere {
+            let mut sphere = ExternalImage::new(id);
+            sphere.set_desired_size(Some(Vec2::splat(118.)));
+            sphere.set_alt(format!("{}的材质球预览", material.name));
+            self.bindings.push((sphere.id(), Binding::MaterialSphere));
+            let mut row = HBox::new();
+            row.set_padding(Vec2::ZERO);
+            row.set_distribution(LinearDistribution::Center);
+            row.push(sized(sphere, Some(118.), 118.));
+            block(&mut self.body, row, 118.);
+        }
         self.section("材质槽");
         for (i, material) in self.data.materials.iter().enumerate() {
-            let mut b = self.command(
-                &format!("{:02}   {}", i + 1, material.name),
-                None,
-                i == self.state.material_slot,
-                ModelControlAction::Slot(i),
-            );
-            b.set_semantics_label(Some(material.name.clone()));
+            let label = format!("{:02}  {}", i + 1, material.name);
+            let mut b = self.command(&label, None, i == active, ModelControlAction::Slot(i));
+            b.set_semantics_label(Some(format!("{} · 槽 {}", material.name, i + 1)));
             block(&mut self.body, b, 30.);
         }
         self.rule();
-        self.section("PBR 通道");
-        for (name, value) in ["基础色", "金属度 / 粗糙度", "法线", "环境遮蔽"]
-            .into_iter()
-            .zip(&m.channels)
-        {
-            let mut row = field_label(name);
-            flexible(&mut row, label(value, 12., false), 24.);
-            block(&mut self.body, row, 24.);
+        if material.asset.is_some() && material.version.is_none() {
+            self.note("无法读取此材质的原始绑定。");
+            return;
         }
+        self.section("PBR 通道");
+        for (index, map) in material.maps.iter().enumerate() {
+            let optional = matches!(
+                map.usage,
+                TextureUsage::SpecularWeight | TextureUsage::SpecularColor
+            );
+            if !optional || map.binding.is_some() {
+                self.material_map(index, map);
+            }
+        }
+    }
+
+    fn material_map(&mut self, index: usize, map: &ControlMaterialMap) {
+        let mut copy = VBox::new();
+        copy.set_padding(Vec2::ZERO);
+        copy.set_spacing(1.);
+        let caption = map.factor.as_ref().map_or_else(
+            || map.label().to_string(),
+            |factor| format!("{} · {factor}", map.label()),
+        );
+        block(&mut copy, label(caption, 12., true), 17.);
+        let Some(binding) = &map.binding else {
+            let mut status = label("未绑定贴图", 11., false);
+            status.style_mut().text_color = Color32::from_rgb(133, 160, 151);
+            block(&mut copy, status, 15.);
+            block(&mut self.body, copy, 34.);
+            return;
+        };
+        block(&mut copy, texture_name(&binding.name), 16.);
+        let mut metadata = label(
+            format!("UV{} · {}", binding.uv_set, binding.channel_label()),
+            11.,
+            false,
+        );
+        metadata.style_mut().text_color = Color32::from_rgb(133, 166, 157);
+        block(&mut copy, metadata, 16.);
+        let mut row = HBox::new();
+        row.set_padding(Vec2::ZERO);
+        row.set_spacing(8.);
+        let height = if let Some(id) = self.data.material_maps[index] {
+            let mut image = ExternalImage::new(id);
+            image.set_desired_size(Some(Vec2::splat(44.)));
+            image.set_alt(binding.name.clone());
+            self.bindings
+                .push((image.id(), Binding::MaterialMap(index)));
+            row.push(sized(image, Some(44.), 44.));
+            52.
+        } else {
+            let msg = if binding.version.is_none() {
+                "原始贴图不可用"
+            } else {
+                "缩略图不可用"
+            };
+            let mut status = label(msg, 11., false);
+            status.style_mut().text_color = Color32::from_rgb(193, 154, 108);
+            block(&mut copy, status, 15.);
+            68.
+        };
+        flexible(&mut row, copy, height);
+        block(&mut self.body, row, height);
     }
 
     fn camera(&mut self) {

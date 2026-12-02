@@ -152,6 +152,13 @@ impl ModelDocument {
         )
     }
 
+    pub(crate) fn material_snapshot(&self) -> Option<&Arc<scene_editor::AssetResourceSnapshot>> {
+        let ModelPreviewData::Mesh { snapshot, .. } = self.data.as_deref()? else {
+            return None;
+        };
+        Some(snapshot)
+    }
+
     pub fn hierarchy_model(&self) -> Option<&Arc<ModelAsset>> {
         let ModelPreviewData::Mesh { snapshot, .. } = self.data.as_deref()? else {
             return None;

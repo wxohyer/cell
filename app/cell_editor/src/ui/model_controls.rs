@@ -60,6 +60,35 @@ impl ModelControlsDock {
 }
 
 impl CellEditor {
+    pub(super) fn model_material_frame_demand(&self) -> eui_winit::FrameDemand {
+        if self.editor_area_visible()
+            && self.model_controls.show_model_header
+            && self.secondary_controls_visible()
+        {
+            self.model_controls.panel.material_frame_demand()
+        } else {
+            Default::default()
+        }
+    }
+
+    pub(super) fn encode_model_material_images(&mut self, frame: &mut eui_winit::UiGpuFrame<'_>) {
+        let visible = self.editor_area_visible()
+            && self.model_controls.show_model_header
+            && self.secondary_controls_visible();
+        let document = if visible {
+            self.editor_documents.active_model_mut().map(|doc| &*doc)
+        } else {
+            None
+        };
+        if let Some(error) = self.model_controls.panel.encode_material_images(
+            self.declarative.runtime().scene(),
+            frame,
+            document,
+        ) {
+            log::warn!("{error}");
+        }
+    }
+
     fn set_model_controls_context(&mut self, active: bool) {
         if active == self.model_controls.detached.is_none() {
             return;

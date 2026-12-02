@@ -20,12 +20,19 @@ pub struct WorldPointerHit {
 pub struct WorldInput {
     pub(crate) frame: Option<Arc<WorldUiPresentation>>,
     picker: PickService,
+    /// A retired surface may still be visible until a replacement frame is presented.
+    retired: std::collections::HashSet<OwnerHandle>,
     captured: Option<WorldPointerHit>,
     focus: Option<(OwnerHandle, ProjectedComponentId)>,
 }
 
 impl WorldInput {
     pub fn publish(&mut self, frame: Option<Arc<WorldUiPresentation>>) {
+        self.retired.retain(|owner| {
+            frame
+                .as_ref()
+                .is_some_and(|f| f.panels.iter().any(|p| p.owner == *owner))
+        });
         let valid = |owner, component| {
             frame.as_ref().is_some_and(|f| {
                 f.panels
@@ -50,7 +57,13 @@ impl WorldInput {
             .as_ref()
             .is_some_and(|f| f.panels.iter().any(|p| p.owner == owner))
         {
-            self.publish(None);
+            self.retired.insert(owner);
+        }
+        if self.captured.is_some_and(|h| h.owner == owner) {
+            self.release();
+        }
+        if self.focused() == Some(owner) {
+            self.focus = None;
         }
     }
     pub(crate) fn sample_ray(&mut self, ray: Option<PickRay>) -> Option<WorldPointerHit> {
@@ -78,6 +91,9 @@ impl WorldInput {
             return Some(hit);
         }
         let (p, uv) = frame.hit_ray(&mut self.picker, ray)?;
+        if self.retired.contains(&p.owner) {
+            return None;
+        }
         Some(WorldPointerHit {
             owner: p.owner,
             node: p.placement.surface.node,
@@ -118,7 +134,7 @@ impl WorldInput {
     }
     /// Keyboard or accessibility navigation can acquire an owner independently of a press.
     pub(crate) fn focus_owner(&mut self, owner: OwnerHandle) {
-        if self.focused() != Some(owner) {
+        if self.focused() != Some(owner) && !self.retired.contains(&owner) {
             self.focus = self
                 .frame
                 .as_ref()

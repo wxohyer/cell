@@ -98,7 +98,7 @@ fn shared_planar_displays_route_per_event_rays_capture_and_text_input() {
         },
     });
     let [left, right] = placements.each_ref().map(|panel| panel.component);
-    let publish = |host: &mut RuntimeUiHost| {
+    let publish = |host: &mut RuntimeUiHost, left_owner: OwnerHandle| {
         let driver = host.driver(owner).unwrap();
         let output = driver
             .scene()
@@ -107,7 +107,11 @@ fn shared_planar_displays_route_per_event_rays_capture_and_text_input() {
         let panels = placements
             .iter()
             .map(|placement| WorldUiPanel {
-                owner,
+                owner: if placement.component == left {
+                    left_owner
+                } else {
+                    owner
+                },
                 geometry: placement.surface.geometry().unwrap(),
                 placement: placement.clone(),
                 logical: output.rect,
@@ -144,7 +148,7 @@ fn shared_planar_displays_route_per_event_rays_capture_and_text_input() {
     let on_right = ray_at(pointer, 2.);
     let mut collector = input::UiInputCollector::default();
     collector.focus_gained();
-    publish(&mut host);
+    publish(&mut host, owner);
     collector.key_input(UiInputKey::Tab, true, false);
     collector.key_input(UiInputKey::Tab, false, false);
     let tab = frame(&mut host, &mut run, &mut collector, |_| None, None);
@@ -161,7 +165,7 @@ fn shared_planar_displays_route_per_event_rays_capture_and_text_input() {
     assert_eq!(typed.focused, Some(owner));
     assert_eq!(host.driver(owner).unwrap().get_text(node).unwrap(), "typed");
 
-    publish(&mut host);
+    publish(&mut host, owner);
     // The canonical move carries a window coordinate outside either UI;
     // the event ray supplies the position used for spatial hit testing.
     collector.pointer_moved(Vec2::splat(-500.));
@@ -203,7 +207,7 @@ fn shared_planar_displays_route_per_event_rays_capture_and_text_input() {
         Some(0..5)
     );
 
-    publish(&mut host);
+    publish(&mut host, owner);
 
     collector.primary_pressed();
     collector.primary_released();
@@ -262,5 +266,18 @@ fn shared_planar_displays_route_per_event_rays_capture_and_text_input() {
         "中文粘贴"
     );
     assert_eq!(host.driver(screen).unwrap().get_text(node).unwrap(), "seed");
+    // One display can outlive a different owner in the last presented frame.
+    publish(&mut host, screen);
+    let input = host.world_input();
+    let hit = input.ray_hit(on_right).unwrap();
+    input.press(Some(hit));
+    input.retire(screen);
+    assert!(input.is_captured());
+    assert_eq!(input.active_display(), Some((owner, right)));
+    input.release();
+    assert!(input.ray_hit(on_left).is_none());
+    assert_eq!(input.ray_hit(on_right).unwrap().owner, owner);
+    input.retire(owner);
+    assert!(input.active_display().is_none());
     run.stop(&mut host);
 }

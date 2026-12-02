@@ -49,14 +49,14 @@ impl StereoSceneExecutionView {
                 eye.image,
                 eye.bounds,
                 runtime,
-                SceneCamera::Eye(eye.pose),
+                ViewCameraSource::Eye(eye.pose),
                 textures,
             )?;
         }
         Ok(())
     }
 }
-enum SceneCamera {
+enum ViewCameraSource {
     Observer(OrbitCamera),
     Eye(crate::scene::camera::ViewCameraPose),
 }
@@ -496,7 +496,7 @@ impl SceneExecutionView {
             image,
             bounds,
             runtime,
-            SceneCamera::Observer(observer),
+            ViewCameraSource::Observer(observer),
             textures,
         )
     }
@@ -506,7 +506,7 @@ impl SceneExecutionView {
         image: ExternalImageId,
         bounds: Rect,
         runtime: &dyn SceneRenderSource,
-        view_camera: SceneCamera,
+        view_camera: ViewCameraSource,
         textures: &WorldTextures,
     ) -> Result<(), String> {
         self.initialization_deferred = false;
@@ -708,8 +708,8 @@ impl SceneExecutionView {
             StaticViewLimits::default(),
         )?;
         let camera_pose = match view_camera {
-            SceneCamera::Eye(pose) => pose,
-            SceneCamera::Observer(observer) => self
+            ViewCameraSource::Eye(pose) => pose,
+            ViewCameraSource::Observer(observer) => self
                 .camera_plan
                 .as_ref()
                 .ok_or("运行视图未安装相机计划")?
@@ -884,10 +884,7 @@ impl SceneExecutionView {
                             depth_stencil_attachment: Some(
                                 wgpu::RenderPassDepthStencilAttachment {
                                     view: depth,
-                                    depth_ops: Some(wgpu::Operations {
-                                        load: wgpu::LoadOp::Load,
-                                        store: wgpu::StoreOp::Store,
-                                    }),
+                                    depth_ops: None,
                                     stencil_ops: None,
                                 },
                             ),

@@ -103,6 +103,58 @@ pub(crate) struct SurfaceRegistration {
     pub image: ExternalImageId,
     pub cached: bool,
     pub exported: bool,
+    pub embedded_geometry_current: bool,
+}
+
+#[derive(PartialEq)]
+pub(crate) struct SurfaceGeometry {
+    pub id: WidgetId,
+    pub parent: Option<WidgetId>,
+    pub bounds: Rect,
+    pub child_translation: Vec2,
+    pub visibility: crate::widgets::widget::WidgetVisibility,
+    pub widget_type: &'static str,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SurfacePlacement {
+    pub bounds: Rect,
+    pub viewport: Rect,
+    pub clip: Option<Rect>,
+    pub dpr: f32,
+    pub paint_bounds: Option<Rect>,
+}
+
+impl SurfacePlacement {
+    fn matches(self, next: Self) -> bool {
+        if self.bounds != next.bounds || self.dpr != next.dpr {
+            return false;
+        }
+        if self.viewport == next.viewport && self.clip == next.clip {
+            return true;
+        }
+        let Some(bounds) = self
+            .paint_bounds
+            .filter(|bounds| Some(*bounds) == next.paint_bounds)
+        else {
+            return false;
+        };
+        // Include the full pixel alignment margin. Keep even partial clipping
+        // inside the paint bounds in the placement key.
+        let fringe = Vec2::splat(1.0 / self.dpr);
+        let bounds = renderer::union_paint_bounds(self.bounds, bounds);
+        let bounds = Rect::from_min_max(bounds.min - fringe, bounds.max + fringe);
+        let viewport = |placement: Self| intersection(placement.viewport, bounds);
+        let clip = |placement: Self| match placement.clip {
+            Some(clip) => intersection(clip, bounds),
+            None => Some(bounds),
+        };
+        let matches = viewport(self) == viewport(next) && clip(self) == clip(next);
+        if !matches {
+            log::debug!(target: "cell_ui_surface", "placement clip changed envelope={bounds:?} old_clip={:?} new_clip={:?} old_viewport={:?} new_viewport={:?}", clip(self), clip(next), viewport(self), viewport(next));
+        }
+        matches
+    }
 }
 
 struct Surface {
@@ -110,14 +162,14 @@ struct Surface {
     generation: u64,
     ready: bool,
     sample_in_window: bool,
-    bounds: Option<Rect>,
-    clip: Option<Rect>,
-    viewport: Option<Rect>,
-    dpr: f32,
-    geometry: Vec<(WidgetId, Rect)>,
+    placement: Option<SurfacePlacement>,
+    geometry: Vec<SurfaceGeometry>,
     icon_reads: IconPaintReads,
     contains_surfaces: bool,
     embedded_paint: Option<Weak<UiMesh>>,
+    paint_revision: u64,
+    embedded_revision: Option<u64>,
+    source_geometry: Option<Vec<SurfaceGeometry>>,
 }
 
 impl Surface {
@@ -127,14 +179,14 @@ impl Surface {
             generation: 0,
             ready: false,
             sample_in_window: false,
-            bounds: None,
-            clip: None,
-            viewport: None,
-            dpr: 0.0,
+            placement: None,
             geometry: Vec::new(),
             icon_reads: IconPaintReads::default(),
             contains_surfaces: false,
             embedded_paint: None,
+            paint_revision: 0,
+            embedded_revision: None,
+            source_geometry: None,
         }
     }
 }
@@ -193,6 +245,7 @@ impl UiSurfaces {
                 image: ExternalImageId::new(),
                 cached: false,
                 exported: false,
+                embedded_geometry_current: false,
             },
             |surface| surface.registration,
         );
@@ -244,17 +297,50 @@ impl UiSurfaces {
             return false;
         }
         self.local_paint = enabled;
+        self.block_all_reuse();
         self.invalidate_residency();
         true
+    }
+
+    pub(crate) fn paint_delegated(&self) -> bool {
+        !self.local_paint
+    }
+
+    pub(crate) fn tracks_embedded_paint(&self) -> bool {
+        self.paint_delegated() && !self.registered.is_empty()
+    }
+
+    pub(crate) fn publish_embedded_paint_changes(
+        &mut self,
+        observations: Vec<(WidgetId, Option<Vec<SurfaceGeometry>>, bool)>,
+    ) {
+        for (owner, geometry, dirty) in observations {
+            let surface = self.registered.get_mut(&owner).expect("registered surface");
+            let geometry_changed = geometry != surface.source_geometry;
+            let blocked = self.blocked.contains(&owner);
+            let unknown = geometry.is_none();
+            if self.all_blocked || blocked || dirty || unknown || geometry_changed {
+                surface.paint_revision = surface
+                    .paint_revision
+                    .checked_add(1)
+                    .expect("embedded surface paint revisions exhausted");
+                log::debug!(target: "cell_ui_surface", "source invalidation owner={owner:?} revision={} global={} blocked={blocked} dirty={dirty} unknown={unknown} geometry_changed={geometry_changed}", surface.paint_revision, self.all_blocked);
+            }
+            surface.source_geometry = geometry;
+        }
     }
 
     pub(crate) fn import_registrations(
         &mut self,
         source: &Self,
         source_paint: &SharedUiMesh,
+        source_geometry_current: Option<bool>,
+        host_without_portals: bool,
     ) -> HashMap<WidgetId, SurfaceRegistration> {
         let mut registrations = HashMap::new();
-        let paint = Arc::downgrade(source_paint);
+        let paint = source_geometry_current
+            .is_none()
+            .then(|| Arc::downgrade(source_paint));
         for owner in source.owners() {
             let Some(registration) = source.registration(owner) else {
                 continue;
@@ -269,13 +355,29 @@ impl UiSurfaces {
             });
             surface.registration.cached = registration.cached;
             surface.registration.exported = registration.exported;
-            if !surface
-                .embedded_paint
-                .as_ref()
-                .is_some_and(|previous| previous.ptr_eq(&paint))
-            {
+            surface.registration.embedded_geometry_current = source_geometry_current == Some(true)
+                && host_without_portals
+                && source.registered[&owner].source_geometry.is_some();
+            let changed = if let Some(paint) = &paint {
+                !surface
+                    .embedded_paint
+                    .as_ref()
+                    .is_some_and(|previous| previous.ptr_eq(paint))
+            } else {
+                let revision = source.registered[&owner].paint_revision;
+                let changed = surface.embedded_revision != Some(revision)
+                    || source_geometry_current == Some(false)
+                    || source.all_blocked
+                    || source.blocked.contains(&owner);
+                surface.embedded_revision = Some(revision);
+                changed
+            };
+            if changed {
                 self.blocked.insert(owner);
-                surface.embedded_paint = Some(paint.clone());
+            }
+            surface.embedded_paint.clone_from(&paint);
+            if paint.is_some() {
+                surface.embedded_revision = None;
             }
             registrations.insert(owner, surface.registration);
         }
@@ -403,10 +505,13 @@ impl UiSurfaces {
             }
             self.capture(
                 registration,
-                viewport,
-                viewport,
-                Some(viewport),
-                dpr,
+                SurfacePlacement {
+                    bounds: viewport,
+                    viewport,
+                    clip: Some(viewport),
+                    dpr,
+                    paint_bounds: None,
+                },
                 Vec::new(),
                 candidate.unwrap_or_else(|| mesh.clone()),
                 font,
@@ -533,11 +638,8 @@ impl UiSurfaces {
     pub(crate) fn reuse_ready(
         &mut self,
         registration: SurfaceRegistration,
-        bounds: Rect,
-        viewport: Rect,
-        clip: Option<Rect>,
-        dpr: f32,
-        geometry: &[(WidgetId, Rect)],
+        placement: SurfacePlacement,
+        geometry: Option<&[SurfaceGeometry]>,
         font: TextureVersion,
         images: TextureVersion,
         icons: Option<&PreparedIconFrame>,
@@ -551,13 +653,12 @@ impl UiSurfaces {
             Some("paint invalidation")
         } else if !surface.ready {
             Some("waiting for residency")
-        } else if surface.bounds != Some(bounds)
-            || surface.viewport != Some(viewport)
-            || surface.dpr != dpr
-            || surface.clip != clip
+        } else if !surface
+            .placement
+            .is_some_and(|prior| prior.matches(placement))
         {
             Some("surface placement")
-        } else if surface.geometry != geometry {
+        } else if geometry.is_some_and(|geometry| surface.geometry != geometry) {
             Some("child placement")
         } else if renderer::validate_mesh(&previous.mesh, font, Some(images)).is_err() {
             Some("atlas coordinates")
@@ -567,6 +668,9 @@ impl UiSurfaces {
             None
         };
         if let Some(reason) = reason {
+            if reason == "surface placement" {
+                log::debug!(target: "cell_ui_surface", "placement changed owner={owner:?} before={:?} after={placement:?}", surface.placement);
+            }
             log::debug!(target: "cell_ui_surface", "reuse deferred owner={owner:?} reason={reason}");
             return None;
         }
@@ -582,17 +686,15 @@ impl UiSurfaces {
         let quad = (plan.image, plan.rect);
         plan.sampled = false;
         self.visible.push(plan);
+        log::debug!(target: "cell_ui_surface", "reuse paint owner={owner:?} geometry_walk={}", geometry.is_some());
         Some(quad)
     }
 
     pub(crate) fn capture(
         &mut self,
         registration: SurfaceRegistration,
-        bounds: Rect,
-        viewport: Rect,
-        clip: Option<Rect>,
-        dpr: f32,
-        geometry: Vec<(WidgetId, Rect)>,
+        placement: SurfacePlacement,
+        geometry: Vec<SurfaceGeometry>,
         mut mesh: UiMesh,
         font: TextureVersion,
         images: TextureVersion,
@@ -636,7 +738,7 @@ impl UiSurfaces {
             }
         };
 
-        let capture = capture_rect(&mesh, bounds, viewport, dpr);
+        let capture = capture_rect(&mesh, placement.bounds, placement.viewport, placement.dpr);
         let (rect, logical_size, physical_size) = match capture {
             Ok(Some(capture)) => capture,
             Ok(None) => return None,
@@ -651,11 +753,10 @@ impl UiSurfaces {
         let surface = self
             .surface_mut(owner, registration.image)
             .expect("registered surface");
-        let same_dpr = surface.dpr == dpr;
-        surface.bounds = Some(bounds);
-        surface.viewport = Some(viewport);
-        surface.clip = clip;
-        surface.dpr = dpr;
+        let same_dpr = surface
+            .placement
+            .is_some_and(|prior| prior.dpr == placement.dpr);
+        surface.placement = Some(placement);
         surface.geometry = geometry;
         surface.icon_reads = icon_reads;
         surface.contains_surfaces = contains_surfaces;

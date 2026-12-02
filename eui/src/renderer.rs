@@ -41,21 +41,49 @@ const COLOR_CHECKERBOARD_MODE: f32 = 12.0;
 const COLOR_LINEAR_GRADIENT_MODE: f32 = 13.0;
 const COLOR_GRADIENT_MAX_STOPS: usize = 16;
 
-fn collect_surface_geometry(
+#[derive(Default)]
+pub(crate) struct SurfaceTreeState {
+    pub dirty_widget: Option<(WidgetId, &'static str)>,
+    pub animated: bool,
+}
+
+pub(crate) fn collect_surface_geometry(
     widget: &dyn Widget,
-    portals: &HashSet<Uuid>,
-    geometry: &mut Vec<(Uuid, Rect)>,
-) -> Option<&'static str> {
-    geometry.push((widget.id(), widget.bounds()));
-    let mut first_dirty_widget =
-        (widget.invalidation().needs_paint() || widget.needs_frame()).then(|| widget.type_name());
-    widget.visit_children(&mut |child| {
-        if !portals.contains(&child.id()) {
-            let child_dirty_widget = collect_surface_geometry(child, portals, geometry);
-            first_dirty_widget = first_dirty_widget.or(child_dirty_widget);
+    portals: Option<&HashSet<Uuid>>,
+    geometry: &mut Vec<crate::surface::SurfaceGeometry>,
+) -> SurfaceTreeState {
+    fn visit(
+        widget: &dyn Widget,
+        parent: Option<WidgetId>,
+        portals: Option<&HashSet<Uuid>>,
+        geometry: &mut Vec<crate::surface::SurfaceGeometry>,
+        state: &mut SurfaceTreeState,
+    ) {
+        let widget_type = widget.type_name();
+        let id = widget.id();
+        geometry.push(crate::surface::SurfaceGeometry {
+            id,
+            parent,
+            bounds: widget.bounds(),
+            child_translation: widget.children_translation(),
+            visibility: widget.visibility(),
+            widget_type,
+        });
+        let animated = widget.needs_frame();
+        state.animated |= animated;
+        if state.dirty_widget.is_none() && (widget.invalidation().needs_paint() || animated) {
+            state.dirty_widget = Some((id, widget_type));
         }
-    });
-    first_dirty_widget
+        widget.visit_children(&mut |child| {
+            if portals.is_none_or(|portals| !portals.contains(&child.id())) {
+                visit(child, Some(id), portals, geometry, state);
+            }
+        });
+    }
+
+    let mut state = SurfaceTreeState::default();
+    visit(widget, None, portals, geometry, &mut state);
+    state
 }
 
 fn color_paint_rect_valid(rect: Rect) -> bool {
@@ -458,7 +486,12 @@ impl<'a> Renderer<'a> {
             && !self.inside_surface
         {
             self.imported_surfaces = Some((
-                surfaces.import_registrations(scene.paint_surfaces(), scene.paint_identity()),
+                surfaces.import_registrations(
+                    scene.paint_surfaces(),
+                    scene.paint_identity(),
+                    scene.embedded_geometry_current(),
+                    self.portal_owners.is_empty(),
+                ),
                 clip,
                 *dpr * self.paint_scale,
                 self.transformed_paint_depth,
@@ -477,7 +510,20 @@ impl<'a> Renderer<'a> {
     ) {
         let owner = widget.id();
         let bounds = widget.bounds();
-        let clip = self.current_clip();
+        let placement = crate::surface::SurfacePlacement {
+            bounds,
+            viewport,
+            clip: self.current_clip(),
+            dpr,
+            paint_bounds: widget
+                .surface_paint_bounds(self.font.scale_factor())
+                .filter(|rect| {
+                    finite_paint_point(rect.min)
+                        && finite_paint_point(rect.max)
+                        && rect.width() >= 0.0
+                        && rect.height() >= 0.0
+                }),
+        };
         let font = self.font.texture_version();
         let images = self
             .images
@@ -488,18 +534,26 @@ impl<'a> Renderer<'a> {
             widget.render(self);
             return;
         }
+        let can_sample = self.builder.can_add_prepared_image();
+        if registration.embedded_geometry_current
+            && can_sample
+            && let Some((image, rect)) =
+                surfaces.reuse_ready(registration, placement, None, font, images, self.icons)
+        {
+            self.draw_surface_quad(image, rect);
+            return;
+        }
         let mut geometry = Vec::new();
         let first_dirty_widget =
-            collect_surface_geometry(widget, &self.portal_owners, &mut geometry);
-        if first_dirty_widget.is_none()
-            && self.builder.can_add_prepared_image()
+            collect_surface_geometry(widget, Some(&self.portal_owners), &mut geometry).dirty_widget;
+        log::debug!(target: "cell_ui_surface", "geometry walk owner={owner:?} widgets={} boundary={}", geometry.len(), widget.type_name());
+        if !registration.embedded_geometry_current
+            && first_dirty_widget.is_none()
+            && can_sample
             && let Some((image, rect)) = surfaces.reuse_ready(
                 registration,
-                bounds,
-                viewport,
-                clip,
-                dpr,
-                &geometry,
+                placement,
+                Some(&geometry),
                 font,
                 images,
                 self.icons,
@@ -560,10 +614,7 @@ impl<'a> Renderer<'a> {
             }
             surfaces.capture(
                 registration,
-                bounds,
-                viewport,
-                clip,
-                dpr,
+                placement,
                 geometry,
                 mesh,
                 font,
@@ -2191,6 +2242,39 @@ fn uniform_corner_radius(radii: CornerRadii) -> Option<f32> {
         && (radii.bottom_right - radius).abs() <= 1.0e-4
         && (radii.bottom_left - radius).abs() <= 1.0e-4)
         .then_some(radius)
+}
+
+/// Envelope of the analytic rounded rectangle and its optional shadow.
+/// Mixed corners use the general polygon path and need an independent bound.
+pub(crate) fn analytic_rounded_paint_bounds(
+    rect: Rect,
+    rounding: CornerRadii,
+    stroke_width: f32,
+    shadow: Option<Shadow>,
+    font_scale: f32,
+) -> Option<Rect> {
+    uniform_corner_radius(RoundedRect::new(rect, rounding).normalized_radii())?;
+    let feather = COVERAGE_AA_FEATHER_PHYSICAL_PIXELS / font_scale.max(1.0e-3);
+    let fringe = Vec2::splat((feather + stroke_width.max(0.0)) * 0.5);
+    let mut bounds = Rect::from_min_max(rect.min - fringe, rect.max + fringe);
+    if let Some(shadow) = shadow.filter(|shadow| shadow.color.a() > 0) {
+        let fringe = Vec2::splat(shadow.spread.max(0.0) + shadow.blur.max(0.0) + 1.0);
+        bounds = union_paint_bounds(
+            bounds,
+            Rect::from_min_max(
+                rect.min + shadow.offset - fringe,
+                rect.max + shadow.offset + fringe,
+            ),
+        );
+    }
+    Some(bounds)
+}
+
+pub(crate) fn union_paint_bounds(a: Rect, b: Rect) -> Rect {
+    Rect::from_min_max(
+        Vec2::new(a.min.x.min(b.min.x), a.min.y.min(b.min.y)),
+        Vec2::new(a.max.x.max(b.max.x), a.max.y.max(b.max.y)),
+    )
 }
 
 fn intersect_rect(a: Rect, b: Rect) -> Rect {

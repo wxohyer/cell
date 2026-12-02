@@ -264,15 +264,13 @@ impl UiScene {
         // arrange 可能消费容器 Layout 失效。即使所有 Widget 随后变干净，
         // 旧基础网格仍描述旧几何/可见性，因此实际布局必须退役该缓存。
         self.cached_base_checkpoint = None;
-        if self.surfaces.has_boundaries() {
-            let before_layout = self
-                .surfaces
-                .owners()
-                .filter(|owner| {
-                    self.with_widget(*owner, |widget| tree_invalidation(widget).needs_paint())
-                        .unwrap_or(true)
-                })
-                .collect::<Vec<_>>();
+        if self.surfaces.has_boundaries() || self.surfaces.tracks_embedded_paint() {
+            let before_layout = self.dirty_surface_owners();
+            if self.surfaces.tracks_embedded_paint() {
+                for owner in &before_layout {
+                    log::debug!(target: "cell_ui_surface", "source before layout owner={owner:?}");
+                }
+            }
             self.surfaces.block_reuse(before_layout);
         }
         let rect = Rect::from_min_max(Vec2::ZERO, size);
@@ -295,6 +293,7 @@ impl UiScene {
     }
     fn render_in_font_context(&mut self, size: Vec2) -> SharedUiMesh {
         self.refresh_resource_dirtiness();
+        self.dirty |= self.local_paint_deferred;
         // 先布局根节点，再根据脏标记决定是否重新遍历整棵树生成 Mesh。
         let size_changed = self
             .last_size
@@ -485,6 +484,7 @@ impl UiScene {
         paint_owners: Option<&HashSet<WidgetId>>,
     ) -> SharedUiMesh {
         self.refresh_resource_dirtiness();
+        self.dirty |= std::mem::take(&mut self.local_paint_deferred);
         if !self.dirty {
             self.last_base_mesh_reused = true;
             self.last_mesh_reused = true;
@@ -492,6 +492,7 @@ impl UiScene {
         }
 
         let portal_owners = portal_owners(&self.overlays).collect::<HashSet<_>>();
+        self.publish_embedded_paint_changes(paint_owners, &portal_owners);
         // 处理器可显式请求重绘而不保留脏标记。
         // 尊重实际拥有者：Portal 只重绘该层；基础/已退役来源保守地退役基础缓存。
         let explicit_paint = paint_owners.is_some_and(|owners| !owners.is_empty());
@@ -569,6 +570,9 @@ impl UiScene {
         let images = self.images.borrow();
         let surface_dpr = self.surfaces.pixel_scale(self.icon_dpr);
         if base_dirty {
+            if self.surfaces.tracks_embedded_paint() {
+                log::debug!(target: "cell_ui_surface", "source paint built root={:?}", self.root.id());
+            }
             let root = self.root.as_ref();
             let index = &self.widget_index;
             let overlays = &self.overlays;
@@ -672,5 +676,97 @@ impl UiScene {
         self.cached_final_composition = Some(composition);
         self.dirty = false;
         Arc::clone(&self.cached_mesh)
+    }
+
+    fn dirty_surface_owners(&self) -> Vec<WidgetId> {
+        self.surfaces
+            .owners()
+            .filter(|owner| {
+                (self.surfaces.tracks_embedded_paint()
+                    && self.dirty_surface_ancestor(*owner).is_some())
+                    || self
+                        .with_widget(*owner, |widget| tree_invalidation(widget).needs_paint())
+                        .unwrap_or(true)
+            })
+            .collect()
+    }
+
+    fn dirty_surface_ancestor(&self, owner: WidgetId) -> Option<(WidgetId, &'static str)> {
+        let Some(path) = self.widget_index.all_path(owner) else {
+            return Some((owner, "unknown path"));
+        };
+        path.iter().rev().skip(1).find_map(|ancestor| {
+            let widget_type = self
+                .with_widget(*ancestor, |widget| {
+                    (widget.paint_affects_descendant_surfaces()
+                        && widget.invalidation().needs_paint())
+                    .then(|| widget.type_name())
+                })
+                .unwrap_or(Some("unknown widget"))?;
+            Some((*ancestor, widget_type))
+        })
+    }
+
+    fn publish_embedded_paint_changes(
+        &mut self,
+        paint_owners: Option<&HashSet<WidgetId>>,
+        portal_owners: &HashSet<WidgetId>,
+    ) {
+        if !self.surfaces.tracks_embedded_paint() {
+            return;
+        }
+        if self.cached_portal_owners != *portal_owners
+            || !self
+                .cached_icon_stamp
+                .same_sources(self.prepared_icons.stamp)
+        {
+            self.surfaces.block_all_reuse();
+        }
+        if let Some(paint_owners) = paint_owners {
+            for &owner in paint_owners {
+                log::debug!(target: "cell_ui_surface", "source explicit paint owner={owner:?}");
+                self.block_surface_reuse_for(owner);
+            }
+        }
+        let observations = self.surfaces.owners().map(|owner| {
+            let ancestor_dirty = self.dirty_surface_ancestor(owner);
+            if let Some((ancestor, widget_type)) = ancestor_dirty {
+                log::debug!(target: "cell_ui_surface", "source ancestor paint owner={owner:?} ancestor={ancestor:?} widget={widget_type}");
+            }
+            let (geometry, dirty) = self.with_widget(owner, |widget| {
+                let mut geometry = Vec::new();
+                let state = crate::renderer::collect_surface_geometry(widget, None, &mut geometry);
+                log::debug!(target: "cell_ui_surface", "source geometry walk owner={owner:?} widgets={}", geometry.len());
+                if let Some((dirty, widget_type)) = state.dirty_widget {
+                    log::debug!(target: "cell_ui_surface", "source subtree paint owner={owner:?} dirty={dirty:?} widget={widget_type}");
+                }
+                (if state.animated { None } else { Some(geometry) }, state.dirty_widget.is_some())
+            }).unwrap_or((None, true));
+            (owner, geometry, ancestor_dirty.is_some() || dirty)
+        }).collect();
+        self.surfaces.publish_embedded_paint_changes(observations);
+    }
+
+    pub(super) fn defer_embedded_paint(&mut self, paint_owners: Option<&HashSet<WidgetId>>) {
+        self.last_mesh_reused = !self.dirty;
+        self.last_base_mesh_reused = !self.dirty;
+        if !self.dirty {
+            return;
+        }
+        let portal_owners = portal_owners(&self.overlays).collect::<HashSet<_>>();
+        self.publish_embedded_paint_changes(paint_owners, &portal_owners);
+        self.root.mark_clean();
+        self.cached_portal_owners = portal_owners;
+        self.cached_icon_stamp = self.prepared_icons.stamp;
+        self.cached_base_checkpoint = None;
+        self.surfaces.begin_frame();
+        self.surfaces.finish_frame(
+            self.font.borrow().texture_version(),
+            self.images.borrow().texture_version(),
+        );
+        self.surface_composition_dirty = false;
+        self.dirty = false;
+        self.local_paint_deferred = true;
+        log::debug!(target: "cell_ui_surface", "source paint deferred root={:?}", self.root.id());
     }
 }

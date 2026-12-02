@@ -119,6 +119,17 @@ impl Widget for Visibility {
             renderer.render_widget(child.as_ref());
         }
     }
+    fn surface_paint_bounds(&self, font_scale: f32) -> Option<Rect> {
+        if self.state.is_visible()
+            && let Some(child) = self
+                .child
+                .as_ref()
+                .filter(|child| child.visibility().is_visible())
+        {
+            return child.surface_paint_bounds(font_scale);
+        }
+        Some(self.bounds)
+    }
     fn is_dirty(&self) -> bool {
         self.dirty
             || (self.state.is_visible() && self.child.as_ref().is_some_and(|c| c.is_dirty()))

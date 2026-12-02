@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     layout::panel::{PanelStyle, ScrollAxis, ScrollMetrics, ScrollbarPress, ScrollbarState},
     layout::{LayoutSupport, MeasureInput, metrics},
-    renderer::{Renderer, StrokeStyle},
+    renderer::{Renderer, StrokeStyle, analytic_rounded_paint_bounds, union_paint_bounds},
     style::Theme,
     widgets::widget::{
         EventContext, LayoutConstraints, PointerEvent, PointerEventKind, UiEvent, UiEventKind,
@@ -1020,6 +1020,48 @@ impl Widget for ScrollView {
 
     fn bounds(&self) -> Rect {
         self.bounds
+    }
+
+    fn surface_paint_bounds(&self, font_scale: f32) -> Option<Rect> {
+        let mut bounds = analytic_rounded_paint_bounds(
+            self.bounds,
+            self.style.corner_radii,
+            self.style.border_width,
+            self.style.shadow,
+            font_scale,
+        )?;
+        if self.content.is_some() {
+            if self.viewport.width() <= 0.0 || self.viewport.height() <= 0.0 {
+                return None;
+            }
+            // Descendants receive the same inherited clip whenever the clips
+            // agree within this scroll viewport, including scroll translation.
+            bounds = union_paint_bounds(bounds, self.viewport);
+        }
+        let style = &self.style.scrollbar;
+        for state in [&self.vertical_scrollbar, &self.horizontal_scrollbar] {
+            if !state.is_visible() {
+                continue;
+            }
+            for (rect, rounding) in [
+                (state.track, style.track_corner_radii),
+                (state.thumb, style.thumb_corner_radii),
+            ] {
+                if let Some(rect) = rect {
+                    bounds = union_paint_bounds(
+                        bounds,
+                        analytic_rounded_paint_bounds(
+                            rect,
+                            rounding,
+                            style.border_width,
+                            None,
+                            font_scale,
+                        )?,
+                    );
+                }
+            }
+        }
+        Some(bounds)
     }
 
     fn render(&self, renderer: &mut Renderer) {

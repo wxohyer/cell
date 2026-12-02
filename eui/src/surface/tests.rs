@@ -7,9 +7,10 @@ use math::Color32;
 
 use super::*;
 use crate::{
-    DeclarativeUi, FontAtlas, HBox, OverlayDescriptor, OverlayKind, OverlayPointerPolicy,
-    PointerState, Renderer, SizeBox, StyleSheet, UiActionKind, UiDocument, UiInput, UiScene,
-    Widget, WidgetFactoryRegistry, WidgetInvalidation,
+    Align, DeclarativeUi, FontAtlas, HBox, OverlayDescriptor, OverlayKind, OverlayPanel,
+    OverlayPointerPolicy, OverlaySlot, PointerState, Renderer, SizeBox, StyleSheet, UiActionKind,
+    UiDocument, UiInput, UiScene, Visibility, Widget, WidgetFactoryRegistry, WidgetInvalidation,
+    WidgetVisibility,
 };
 
 struct PaintProbe {
@@ -18,9 +19,12 @@ struct PaintProbe {
     color: Color32,
     dirty: bool,
     renders: Rc<Cell<u32>>,
+    geometry_reads: Rc<Cell<u32>>,
     external: Option<ExternalImageId>,
     embedded: Option<Rc<RefCell<UiScene>>>,
     portal: bool,
+    paint_bounds_known: bool,
+    overflow: Option<Rect>,
 }
 
 impl PaintProbe {
@@ -31,9 +35,12 @@ impl PaintProbe {
             color: Color32::from_rgb(17, 81, 137),
             dirty: true,
             renders: Rc::default(),
+            geometry_reads: Rc::default(),
             external: None,
             embedded: None,
             portal: false,
+            paint_bounds_known: false,
+            overflow: None,
         }
     }
 }
@@ -67,7 +74,19 @@ impl Widget for PaintProbe {
             renderer.draw_external_image(image, self.rect, Color32::white());
         } else {
             renderer.draw_rect(self.rect, Some(self.color), None);
+            if let Some(overflow) = self.overflow {
+                renderer.draw_rect(overflow, Some(Color32::white()), None);
+            }
         }
+    }
+
+    fn surface_paint_bounds(&self, _: f32) -> Option<Rect> {
+        self.paint_bounds_known.then_some(self.rect)
+    }
+
+    fn children_translation(&self) -> Vec2 {
+        self.geometry_reads.set(self.geometry_reads.get() + 1);
+        Vec2::ZERO
     }
 
     fn is_dirty(&self) -> bool {
@@ -152,6 +171,189 @@ fn delegated_preview_refreshes_host_cache_after_source_widgets_are_clean() {
     assert!(!contains_image(&changed, outer.image));
     assert!(plan(&host, inner_owner).generation > initial.generation);
     assert!(plan(&host, outer_owner).generation > outer.generation);
+}
+
+#[test]
+fn embedded_resize_skips_source_paint_and_keeps_a_clean_bounded_neighbor() {
+    let mut stable = PaintProbe::new();
+    stable.paint_bounds_known = true;
+    let stable_renders = stable.renders.clone();
+    let stable_geometry_reads = stable.geometry_reads.clone();
+    let mut visible = Visibility::new(WidgetVisibility::Visible);
+    visible.set_child(Box::new(stable));
+    let stable_id = visible.id();
+    let mut stable_slot = SizeBox::new().with_child(visible);
+    stable_slot.set_width(Some(50.0));
+    let changed = PaintProbe::new();
+    let changed_id = changed.id();
+    let mut changed_slot = SizeBox::new().with_child(changed);
+    changed_slot.set_width(Some(50.0));
+    let mut row = HBox::new();
+    row.push(stable_slot);
+    row.push(changed_slot);
+    let mut root = OverlayPanel::new();
+    root.push(
+        row,
+        OverlaySlot {
+            horizontal: Align::Stretch,
+            vertical: Align::Stretch,
+            ..OverlaySlot::default()
+        },
+    )
+    .unwrap();
+    let source = Rc::new(RefCell::new(UiScene::new(root)));
+    let initial_size = Vec2::new(150.0, 64.0);
+    {
+        let mut source = source.borrow_mut();
+        source.set_surface_paint_delegated(true);
+        for id in [stable_id, changed_id] {
+            source.set_surface_policy(id, UiSurfacePolicy::Cached);
+        }
+        let frame = source.update_for_embedded_paint(initial_size, UiInput::default());
+        assert!(frame.mesh.is_empty());
+        assert!(frame.mesh_changed);
+        assert_eq!(stable_renders.get(), 0);
+    }
+
+    let mut embedding = PaintProbe::new();
+    let embedding_id = embedding.id();
+    embedding.embedded = Some(source.clone());
+    let mut host = UiScene::new(embedding);
+    host.render(initial_size);
+    for id in [stable_id, changed_id] {
+        let first = plan(&host, id);
+        assert!(host.set_surface_ready(first.image, first.generation, true));
+    }
+    host.render(initial_size);
+    let settled_stable = plan(&host, stable_id);
+    let settled_changed = plan(&host, changed_id);
+    let stable_render_count = stable_renders.get();
+
+    let resized = Vec2::new(180.0, 64.0);
+    {
+        let mut source = source.borrow_mut();
+        source.with_widget_mut_preserving_structure(changed_id, |widget| {
+            let probe = widget.as_any_mut().downcast_mut::<PaintProbe>().unwrap();
+            probe.color = Color32::white();
+            probe.dirty = true;
+        });
+        let frame = source.update_for_embedded_paint(resized, UiInput::default());
+        assert!(frame.mesh.is_empty());
+        assert!(frame.mesh_changed);
+        assert!(!frame.timings.mesh_rebuilt);
+        assert_eq!(stable_renders.get(), stable_render_count);
+    }
+
+    let before_host_geometry = stable_geometry_reads.get();
+    host.render(resized);
+    assert_eq!(stable_geometry_reads.get(), before_host_geometry);
+    assert_eq!(stable_renders.get(), stable_render_count);
+    assert_eq!(plan(&host, stable_id).generation, settled_stable.generation);
+    assert!(plan(&host, stable_id).sampled);
+    let updated = plan(&host, changed_id);
+    assert_eq!(updated.logical_size, settled_changed.logical_size);
+    assert!(updated.generation > settled_changed.generation);
+    assert!(
+        updated
+            .mesh
+            .vertices
+            .iter()
+            .any(|vertex| vertex.color == Color32::white())
+    );
+
+    // A second update at identical geometry still propagates a content change.
+    {
+        let mut source = source.borrow_mut();
+        source.with_widget_mut_preserving_structure(changed_id, |widget| {
+            let probe = widget.as_any_mut().downcast_mut::<PaintProbe>().unwrap();
+            probe.color = Color32::black();
+            probe.dirty = true;
+        });
+        assert!(
+            source
+                .update_for_embedded_paint(resized, UiInput::default())
+                .mesh_changed
+        );
+    }
+    host.with_widget_mut_preserving_structure(embedding_id, |widget| {
+        widget
+            .as_any_mut()
+            .downcast_mut::<PaintProbe>()
+            .unwrap()
+            .dirty = true;
+    });
+    host.render(resized);
+    assert_eq!(stable_renders.get(), stable_render_count);
+    let latest = plan(&host, changed_id);
+    assert_eq!(latest.logical_size, updated.logical_size);
+    assert!(latest.generation > updated.generation);
+    assert!(
+        latest
+            .mesh
+            .vertices
+            .iter()
+            .any(|vertex| vertex.color == Color32::black())
+    );
+
+    // A clip that actually enters the known envelope invalidates the tile.
+    host.render(Vec2::new(30.0, resized.y));
+    let clipped = plan(&host, stable_id);
+    assert_eq!(stable_renders.get(), stable_render_count + 1);
+    assert!(clipped.physical_size[0] < settled_stable.physical_size[0]);
+    assert!(clipped.generation > settled_stable.generation);
+
+    // Opting into deferred paint does not expose a stale standalone mesh later.
+    let full = source.borrow_mut().update(resized, UiInput::default());
+    assert!(full.mesh_changed);
+    assert!(!full.mesh.is_empty());
+}
+
+#[test]
+fn embedded_clip_growth_recaptures_unknown_overflow() {
+    let mut inner = PaintProbe::new();
+    inner.overflow = Some(Rect::from_min_max(
+        Vec2::new(130.0, 0.0),
+        Vec2::new(140.0, 20.0),
+    ));
+    let owner = inner.id();
+    let renders = inner.renders.clone();
+    let mut slot = SizeBox::new().with_child(inner);
+    slot.set_width(Some(50.0));
+    let source = Rc::new(RefCell::new(UiScene::new(slot)));
+    {
+        let mut source = source.borrow_mut();
+        source.set_surface_policy(owner, UiSurfacePolicy::Cached);
+        source.set_surface_paint_delegated(true);
+        source.update_for_embedded_paint(Vec2::new(180.0, 64.0), UiInput::default());
+    }
+    let mut embedding = PaintProbe::new();
+    embedding.embedded = Some(source);
+    let mut host = UiScene::new(embedding);
+    let narrow = Vec2::new(90.0, 64.0);
+    host.render(narrow);
+    let initial = plan(&host, owner);
+    assert!(host.set_surface_ready(initial.image, initial.generation, true));
+    host.render(narrow);
+    let count = renders.get();
+    assert!(
+        !initial
+            .mesh
+            .vertices
+            .iter()
+            .any(|vertex| vertex.color == Color32::white())
+    );
+
+    host.render(Vec2::new(120.0, 64.0));
+    let visible = plan(&host, owner);
+    assert_eq!(renders.get(), count + 1);
+    assert!(visible.generation > initial.generation);
+    assert!(
+        visible
+            .mesh
+            .vertices
+            .iter()
+            .any(|vertex| vertex.color == Color32::white())
+    );
 }
 
 fn plan(scene: &UiScene, owner: WidgetId) -> UiSurfacePlan {

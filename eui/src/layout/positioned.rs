@@ -396,6 +396,11 @@ impl<S: PositionedSlot> Widget for PositionedPanel<S> {
         }
         renderer.pop_clip();
     }
+    fn paint_affects_descendant_surfaces(&self) -> bool {
+        // The renderer sees the current content clip before it can sample a
+        // child surface. This container supplies no other child paint state.
+        false
+    }
     fn is_dirty(&self) -> bool {
         self.dirty || self.children.iter().any(|child| child.widget.is_dirty())
     }

@@ -211,6 +211,18 @@ pub trait Widget: Any {
     }
     /// 将绘制命令写入渲染器。
     fn render(&self, renderer: &mut Renderer);
+    /// Report a conservative paint envelope in the same coordinate system as `bounds`.
+    /// Include all descendants, strokes and effects. Two inherited clips that agree
+    /// inside the envelope must produce identical paint. Leave this unknown when
+    /// the widget cannot establish that guarantee.
+    fn surface_paint_bounds(&self, _font_scale: f32) -> Option<Rect> {
+        None
+    }
+    /// Whether repainting this widget can change a descendant surface's paint
+    /// independently of the descendant state and the renderer's tracked clip and transform.
+    fn paint_affects_descendant_surfaces(&self) -> bool {
+        true
+    }
     /// 描述此控件拥有的可见 Portal／浮层；无浮层时返回 None。
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         None

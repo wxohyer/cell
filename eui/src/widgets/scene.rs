@@ -86,6 +86,7 @@ pub struct UiScene {
     cached_base_checkpoint: Option<UiMeshCheckpoint>,
     surfaces: crate::surface::UiSurfaces,
     surface_composition_dirty: bool,
+    local_paint_deferred: bool,
     cached_portal_owners: HashSet<WidgetId>,
     surface_hit_revision: u64,
     cached_final_composition: Option<FinalCompositionState>,
@@ -318,6 +319,7 @@ impl UiScene {
             cached_base_checkpoint: None,
             surfaces: Default::default(),
             surface_composition_dirty: false,
+            local_paint_deferred: false,
             cached_portal_owners: HashSet::new(),
             surface_hit_revision: 1,
             cached_final_composition: None,
@@ -362,7 +364,8 @@ impl UiScene {
     /// 可变借用根，并先使路径索引和场景绘制失效；结构或交互修改需在后续更新重新落定。
     pub fn root_mut(&mut self) -> &mut dyn Widget {
         self.surfaces.block_all_reuse();
-        self.surface_composition_dirty |= self.surfaces.has_boundaries();
+        self.surface_composition_dirty |=
+            self.surfaces.has_boundaries() || self.surfaces.tracks_embedded_paint();
         self.root_mut_for_input()
     }
 
@@ -420,6 +423,12 @@ impl UiScene {
 
     pub(crate) fn paint_identity(&self) -> &SharedUiMesh {
         &self.cached_mesh
+    }
+
+    pub(crate) fn embedded_geometry_current(&self) -> Option<bool> {
+        (self.local_paint_deferred && self.surfaces.paint_delegated()).then(|| {
+            !self.dirty && !self.widget_index_dirty && self.widget_index.duplicates.is_empty()
+        })
     }
 
     /// Set the scene-wide switch for all opt-in surface policies.
@@ -482,7 +491,7 @@ impl UiScene {
     }
 
     fn block_surface_reuse_for(&mut self, changed: WidgetId) {
-        if !self.surfaces.has_boundaries() {
+        if !self.surfaces.has_boundaries() && !self.surfaces.tracks_embedded_paint() {
             return;
         }
         let Some(path) = self.widget_index.all_path(changed) else {
@@ -834,7 +843,7 @@ impl UiScene {
             .then(|| self.widget_index.all_path(id).map(<[_]>::to_vec))
             .flatten();
         self.block_surface_reuse_for(id);
-        if self.surfaces.has_boundaries() {
+        if self.surfaces.has_boundaries() || self.surfaces.tracks_embedded_paint() {
             self.surface_composition_dirty = true;
         }
         self.widget_index_dirty = true;
@@ -893,8 +902,20 @@ impl UiScene {
 
     /// 根据输入状态驱动控件交互并输出渲染结果
     pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
+        self.update_with_paint_mode(size, input, false)
+    }
+
+    /// Update layout and platform state for a scene painted by its embedding renderer.
+    /// With delegated surface paint, the returned mesh is empty. `mesh_changed`
+    /// reports whether the embedding renderer needs to observe a visual update.
+    /// A later ordinary update or render rebuilds the standalone mesh on demand.
+    pub fn update_for_embedded_paint(&mut self, size: Vec2, input: UiInput) -> UiFrame {
+        self.update_with_paint_mode(size, input, self.surfaces.paint_delegated())
+    }
+
+    fn update_with_paint_mode(&mut self, size: Vec2, input: UiInput, defer_paint: bool) -> UiFrame {
         let delta_seconds = input.delta_seconds;
-        self.update_transactions(
+        let mut frame = self.update_transactions_with_paint_mode(
             size,
             vec![UiInputTransaction {
                 pointer_move: false,
@@ -904,7 +925,12 @@ impl UiScene {
                 semantic: None,
             }],
             delta_seconds,
-        )
+            defer_paint,
+        );
+        if defer_paint {
+            frame.mesh = SharedUiMesh::default();
+        }
+        frame
     }
 
     /// 向嵌入场景传递一个已归一化的语义事件。
@@ -954,9 +980,19 @@ impl UiScene {
         inputs: Vec<UiInputTransaction>,
         delta_seconds: f32,
     ) -> UiFrame {
+        self.update_transactions_with_paint_mode(size, inputs, delta_seconds, false)
+    }
+
+    fn update_transactions_with_paint_mode(
+        &mut self,
+        size: Vec2,
+        inputs: Vec<UiInputTransaction>,
+        delta_seconds: f32,
+        defer_paint: bool,
+    ) -> UiFrame {
         let font = self.font.clone();
         super::widget::with_font_measurement_context(&font, || {
-            self.update_transactions_inner(size, inputs, delta_seconds)
+            self.update_transactions_inner(size, inputs, delta_seconds, defer_paint)
         })
     }
     fn update_transactions_inner(
@@ -964,11 +1000,13 @@ impl UiScene {
         size: Vec2,
         inputs: Vec<UiInputTransaction>,
         delta_seconds: f32,
+        defer_paint: bool,
     ) -> UiFrame {
         if self.font.borrow().last_error().is_some() {
             return self.reject_unpresentable_transactions(&inputs);
         }
         self.refresh_resource_dirtiness();
+        self.dirty |= !defer_paint && self.local_paint_deferred;
         let size_changed = self
             .last_size
             .map(|previous| previous.x != size.x || previous.y != size.y)
@@ -1906,10 +1944,14 @@ impl UiScene {
         if pending_paint_requested && pending_paint_owners.is_empty() {
             pending_paint_owners.insert(self.root.id());
         }
-        frame.mesh =
-            self.render_after_layout(pending_paint_requested.then_some(&pending_paint_owners));
+        let paint_owners = pending_paint_requested.then_some(&pending_paint_owners);
+        if defer_paint {
+            self.defer_embedded_paint(paint_owners);
+        } else {
+            frame.mesh = self.render_after_layout(paint_owners);
+        }
         frame.mesh_changed = input_mesh_changed || !self.last_mesh_reused;
-        frame.timings.mesh_rebuilt = frame.mesh_changed;
+        frame.timings.mesh_rebuilt = input_mesh_changed || (!defer_paint && frame.mesh_changed);
         frame.timings.base_mesh_reused = !input_base_changed && self.last_base_mesh_reused;
         frame.timings.mesh = input_mesh_preparation + mesh_started.elapsed();
         frame.ime_position = self

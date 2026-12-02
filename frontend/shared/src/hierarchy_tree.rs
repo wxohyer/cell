@@ -771,8 +771,23 @@ struct Hierarchy {
     rename_focus_pending: bool,
     dirty: bool,
 }
+
+const UI_HIERARCHY_ROW_HEIGHT: f32 = 22.;
+const UI_HIERARCHY_FONT_SIZE: f32 = 13.;
+
+fn ui_rename_style(theme: &eui::Theme) -> eui::TextInputStyle {
+    eui::TextInputStyle {
+        font_size: UI_HIERARCHY_FONT_SIZE,
+        min_size: Vec2::new(0., UI_HIERARCHY_ROW_HEIGHT - 2.),
+        padding: Vec2::new(2., 0.),
+        focus_ring_width: 0.,
+        ..eui::TextInputStyle::from_theme(theme)
+    }
+}
+
 impl Hierarchy {
     fn new(kind: HierarchyKind, shared: Rc<RefCell<Shared>>) -> Self {
+        let compact = kind == HierarchyKind::Ui;
         let mut tree = TreeView::new();
         tree.set_multi_select(true);
         {
@@ -780,11 +795,20 @@ impl Hierarchy {
             s.background = None;
             s.border_color = None;
             s.border_width = 0.;
-            s.padding = Vec2::new(if kind == HierarchyKind::Ui { 12. } else { 6. }, 6.);
-            s.row_height = 28.;
+            s.padding = Vec2::new(if compact { 12. } else { 6. }, 6.);
             s.row_spacing = 0.;
-            s.font_size = 12.;
             s.secondary_font_size = 10.;
+            if compact {
+                s.row_height = UI_HIERARCHY_ROW_HEIGHT;
+                s.font_size = UI_HIERARCHY_FONT_SIZE;
+                s.indent = 8.;
+                s.toggle_size = 16.;
+                s.icon_size = 16.;
+                s.icon_gap = 6.;
+            } else {
+                s.row_height = 28.;
+                s.font_size = 12.;
+            }
         }
         let id = WidgetId::new_v4();
         let mut context_menu = ContextMenu::themed();
@@ -802,7 +826,7 @@ impl Hierarchy {
         style.border_color = None;
         style.border_width = 0.;
         style.shadow = None;
-        if kind == HierarchyKind::Ui {
+        if compact {
             // 滚动条使用行外的右侧留白，行背景保持对称。
             style.scrollbar.overlay = true;
         }
@@ -833,6 +857,9 @@ impl Hierarchy {
             duplicate_disabled_reasons: BTreeMap::new(),
             rename_input: {
                 let mut input = TextInput::new();
+                if compact {
+                    *input.style_mut() = ui_rename_style(&eui::Theme::default());
+                }
                 input.set_enabled(false);
                 input
             },
@@ -1049,19 +1076,26 @@ impl Hierarchy {
             return None;
         }
         let label = node_by_key(self.tree().roots(), key)?.label.clone();
-        let row = self.tree().row_bounds_for_key(key)?;
-        let offset = self.scroll.scroll_offset();
-        let row = Rect::from_min_max(row.min - offset, row.max - offset);
-        self.rename_bounds = Rect::from_min_max(
-            Vec2::new(row.min.x + 30., row.min.y + 2.),
-            Vec2::new(row.max.x - 6., row.max.y - 2.),
-        );
+        self.rename_bounds = if self.kind == HierarchyKind::Ui {
+            let slot = self.tree().label_bounds_for_key(key)?;
+            if slot.width() <= 0. {
+                return None;
+            }
+            self.tree_mut().set_inline_edit_key(Some(key));
+            slot
+        } else {
+            let row = self.tree().row_bounds_for_key(key)?;
+            let offset = self.scroll.scroll_offset();
+            Rect::from_min_max(
+                row.min - offset + Vec2::new(30., 2.),
+                row.max - offset - Vec2::new(6., 2.),
+            )
+        };
         self.rename_input.set_text(label);
         self.rename_input.select_all();
         self.rename_input.set_enabled(true);
-        self.rename_input
-            .layout(self.rename_bounds.min, self.rename_bounds.size());
         self.rename_key = Some(key.into());
+        self.layout_rename_input();
         self.rename_context = Some(context);
         self.rename_focus_pending = true;
         self.context_menu.set_visible(false);
@@ -1069,7 +1103,39 @@ impl Hierarchy {
         Some(self.rename_input.id())
     }
 
+    fn rename_input_slot(&self) -> Rect {
+        let offset = self.scroll.scroll_offset();
+        Rect::from_min_max(
+            self.rename_bounds.min - offset,
+            self.rename_bounds.max - offset,
+        )
+    }
+
+    fn rename_slot_changed(&self) -> bool {
+        self.kind == HierarchyKind::Ui
+            && self.rename_key.is_some()
+            && self.rename_input.bounds() != self.rename_input_slot()
+    }
+
+    fn layout_rename_input(&mut self) {
+        let Some(key) = &self.rename_key else {
+            return;
+        };
+        if self.kind != HierarchyKind::Ui {
+            self.rename_input
+                .layout(self.rename_bounds.min, self.rename_bounds.size());
+        } else if let Some(bounds) = self.tree().label_bounds_for_key(key) {
+            self.rename_bounds = bounds;
+            self.rename_input.arrange_in_slot(self.rename_input_slot());
+        } else {
+            self.cancel_rename();
+        }
+    }
+
     fn cancel_rename(&mut self) {
+        if self.rename_key.is_some() && self.kind == HierarchyKind::Ui {
+            self.tree_mut().set_inline_edit_key(None);
+        }
         self.rename_key = None;
         self.rename_context = None;
         self.rename_focus_pending = false;
@@ -1148,6 +1214,7 @@ impl Hierarchy {
         use editor_input::PointerPhase;
         if pointer.button != eui::PointerButton::Primary
             || ctx.target() == self.context_menu.id()
+            || (self.kind == HierarchyKind::Ui && ctx.target() == self.rename_input.id())
             || matches!(pointer.phase, PointerPhase::Enter | PointerPhase::Leave)
         {
             return;
@@ -1337,10 +1404,7 @@ impl Widget for Hierarchy {
             self.bounds = r;
         }
         self.scroll.arrange_in_slot(r);
-        if self.rename_key.is_some() {
-            self.rename_input
-                .layout(self.rename_bounds.min, self.rename_bounds.size());
-        }
+        self.layout_rename_input();
         self.layout_context_menu();
         self.dirty = true;
     }
@@ -1358,7 +1422,14 @@ impl Widget for Hierarchy {
         Some(self.bounds)
     }
     fn is_dirty(&self) -> bool {
-        self.dirty
+        self.dirty || self.rename_slot_changed()
+    }
+    fn update_frame(&mut self, _: f32, _: eui::MotionTheme) -> eui::WidgetUpdate {
+        // ScrollView 的实际偏移可在本帧输入后改变，名称编辑器需要随同更新。
+        eui::WidgetUpdate {
+            layout_requested: self.rename_slot_changed(),
+            ..Default::default()
+        }
     }
     fn mark_clean(&mut self) {
         self.dirty = false;
@@ -1369,6 +1440,11 @@ impl Widget for Hierarchy {
     }
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+    fn apply_theme(&mut self, theme: &eui::Theme) {
+        if self.kind == HierarchyKind::Ui {
+            *self.rename_input.style_mut() = ui_rename_style(theme);
+        }
     }
     fn render(&self, r: &mut Renderer) {
         self.scroll.render(r);
@@ -1400,7 +1476,9 @@ impl Widget for Hierarchy {
             r.pop_clip();
         }
         if self.rename_key.is_some() {
+            r.push_clip(self.scroll.viewport_rect());
             r.render_widget(&self.rename_input);
+            r.pop_clip();
         }
     }
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
@@ -1671,6 +1749,51 @@ mod tests {
         scene.update(Vec2::new(240., 280.), Default::default());
         (views, scene, context)
     }
+    #[test]
+    fn compact_ui_hierarchy_keeps_full_width_hits_and_aligned_label_slots() {
+        let (views, mut scene, _) = fixture(HierarchyKind::Ui);
+        let tree = scene
+            .root()
+            .as_any()
+            .downcast_ref::<Hierarchy>()
+            .unwrap()
+            .tree();
+        let style = tree.style();
+        assert_eq!(
+            (
+                style.font_size,
+                style.indent,
+                style.icon_size,
+                style.icon_gap
+            ),
+            (13., 8., 16., 6.)
+        );
+        let parent = tree.row_bounds_for_key("a").unwrap();
+        let child = tree.row_bounds_for_key("child").unwrap();
+        assert_eq!(parent.height(), 22.);
+        assert_eq!(child.min, Vec2::new(parent.min.x, parent.max.y));
+        assert_eq!(child.max.x, parent.max.x);
+        let parent_label = tree.label_bounds_for_key("a").unwrap();
+        let child_label = tree.label_bounds_for_key("child").unwrap();
+        assert_eq!(parent_label.min.x - parent.min.x, 44.);
+        assert_eq!(child_label.min.x - parent_label.min.x, 8.);
+        assert_eq!(
+            tree.key_at(Vec2::new(child.max.x - 1., child.max.y - 1.)),
+            Some("child")
+        );
+
+        let arrow = Vec2::new(parent.min.x + 8., parent.min.y + parent.height() * 0.5);
+        pointer(&views, &mut scene, arrow, true, false);
+        pointer(&views, &mut scene, arrow, false, true);
+        let tree = scene
+            .root()
+            .as_any()
+            .downcast_ref::<Hierarchy>()
+            .unwrap()
+            .tree();
+        assert!(tree.row_bounds_for_key("child").is_none());
+    }
+
     #[test]
     fn selected_new_ui_child_reveals_its_path_after_insertion() {
         let (views, mut scene, context) = fixture(HierarchyKind::Ui);
@@ -2411,6 +2534,114 @@ mod tests {
     }
 
     #[test]
+    fn compact_ui_rename_uses_the_scrolled_name_slot_and_accepts_real_input() {
+        let views = HierarchyViews::new();
+        let context = context();
+        let mut hierarchy = Hierarchy::new(HierarchyKind::Ui, views.shared.clone());
+        let mut root = TreeNode::new("Panel").with_key("root");
+        for index in 0..20 {
+            root.add_child(
+                TreeNode::new("Button")
+                    .with_key(format!("child-{index}"))
+                    .with_secondary("Button"),
+            );
+        }
+        hierarchy.sync(
+            Some(context),
+            &[root],
+            Some("child-3"),
+            true,
+            Default::default(),
+        );
+        let mut scene = eui::UiScene::new(hierarchy);
+        let size = Vec2::new(240., 280.);
+        scene.update(size, Default::default());
+        scene.with_widget_mut_preserving_structure(scene.root().id(), |widget| {
+            let hierarchy = widget.as_any_mut().downcast_mut::<Hierarchy>().unwrap();
+            hierarchy.scroll.set_scroll_offset(Vec2::new(0., 22.));
+        });
+        assert!(views.begin_rename(&mut scene, HierarchyKind::Ui, context, "child-3"));
+        scene.update(size, Default::default());
+        let hierarchy = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        let label = hierarchy.tree().label_bounds_for_key("child-3").unwrap();
+        assert_eq!(
+            hierarchy.rename_input.bounds(),
+            Rect::from_min_max(
+                label.min - Vec2::new(0., 22.),
+                label.max - Vec2::new(0., 22.)
+            )
+        );
+        assert_eq!(hierarchy.rename_input.bounds().height(), 20.);
+        assert_eq!(hierarchy.rename_input.style().font_size, 13.);
+
+        scene.update(
+            size,
+            eui::UiInput {
+                pointer: Some(eui::PointerState {
+                    position: Vec2::new(210., 140.),
+                    ..Default::default()
+                }),
+                scroll_delta: Vec2::new(0., 22.),
+                ..Default::default()
+            },
+        );
+        let hierarchy = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        let offset = hierarchy.scroll.scroll_offset();
+        assert_eq!(offset.y, 44.);
+        let bounds = hierarchy.rename_input.bounds();
+        assert_eq!(
+            bounds,
+            Rect::from_min_max(label.min - offset, label.max - offset)
+        );
+        assert_eq!(scene.focused_widget(), Some(hierarchy.rename_input.id()));
+        let idle = scene.update(size, Default::default());
+        assert_eq!(idle.timings.layout_passes, 0);
+        let start = bounds.min + Vec2::new(4., 10.);
+        let end = start + Vec2::new(30., 0.);
+        pointer(&views, &mut scene, start, true, false);
+        pointer(&views, &mut scene, end, false, false);
+        pointer(&views, &mut scene, end, false, true);
+        assert!(views.take_actions().is_empty());
+
+        for edit in [
+            eui::TextEditState {
+                select_all: true,
+                ..Default::default()
+            },
+            eui::TextEditState {
+                insert: Some("Renamed".into()),
+                ..Default::default()
+            },
+            eui::TextEditState {
+                submit: true,
+                ..Default::default()
+            },
+        ] {
+            let frame = scene.update(
+                size,
+                eui::UiInput {
+                    text_edit: Some(edit),
+                    ..Default::default()
+                },
+            );
+            for action in frame.actions {
+                views.handle_action(&action, &scene);
+            }
+        }
+        assert!(
+            matches!(views.take_actions().as_slice(), [HierarchyAction::Rename { key, name, .. }]
+            if key == "child-3" && name == "Renamed")
+        );
+        let hierarchy = scene.root().as_any().downcast_ref::<Hierarchy>().unwrap();
+        assert_eq!(
+            node_by_key(hierarchy.tree().roots(), "child-3")
+                .unwrap()
+                .label,
+            "Button"
+        );
+    }
+
+    #[test]
     fn real_tree_selection_and_expansion_survive_same_snapshot_sync() {
         let (views, mut scene, context) = fixture(HierarchyKind::Ui);
         let tree_id = scene
@@ -2536,27 +2767,29 @@ mod tests {
 
     #[test]
     fn tree_drag_emits_exact_placement_with_frozen_context() {
-        for (fraction, expected) in [
-            (0.1, HierarchyPlacement::Before),
-            (0.5, HierarchyPlacement::Inside),
-            (0.9, HierarchyPlacement::After),
-        ] {
-            let (views, mut scene, context) = fixture(HierarchyKind::Scene);
-            let start = point(&scene, "b", 0.5);
-            let target = point(&scene, "a", fraction);
-            pointer(&views, &mut scene, start, true, false);
-            pointer(&views, &mut scene, target, false, false);
-            assert!(
-                scene
-                    .root()
-                    .as_any()
-                    .downcast_ref::<Hierarchy>()
-                    .unwrap()
-                    .target
-                    .is_some()
-            );
-            pointer(&views, &mut scene, target, false, true);
-            assert!(views.take_actions().iter().any(|a|matches!(a,HierarchyAction::TreeDrop{source,target,placement,context:c,..}if source=="b"&&target=="a"&&*placement==expected&&*c==context)));
+        for kind in [HierarchyKind::Scene, HierarchyKind::Ui] {
+            for (fraction, expected) in [
+                (0.1, HierarchyPlacement::Before),
+                (0.5, HierarchyPlacement::Inside),
+                (0.9, HierarchyPlacement::After),
+            ] {
+                let (views, mut scene, context) = fixture(kind);
+                let start = point(&scene, "b", 0.5);
+                let target = point(&scene, "a", fraction);
+                pointer(&views, &mut scene, start, true, false);
+                pointer(&views, &mut scene, target, false, false);
+                assert!(
+                    scene
+                        .root()
+                        .as_any()
+                        .downcast_ref::<Hierarchy>()
+                        .unwrap()
+                        .target
+                        .is_some()
+                );
+                pointer(&views, &mut scene, target, false, true);
+                assert!(views.take_actions().iter().any(|a|matches!(a,HierarchyAction::TreeDrop{source,target,placement,context:c,..}if source=="b"&&target=="a"&&*placement==expected&&*c==context)));
+            }
         }
     }
     #[test]

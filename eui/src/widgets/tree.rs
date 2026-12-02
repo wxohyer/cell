@@ -218,6 +218,8 @@ pub struct TreeView {
     bounds: Rect,
     rows: Vec<RowInfo>,
     hovered: Option<TreeNodeId>,
+    pointer_inside: bool,
+    active_guide_owners: BTreeSet<TreeNodeId>,
     selected: Option<TreeNodeId>,
     selected_ids: BTreeSet<TreeNodeId>,
     multi_select: bool,
@@ -245,6 +247,7 @@ struct RowInfo {
     bounds: Rect,
     toggle: Option<Rect>,
     text_origin: Vec2,
+    secondary_text_y: f32,
     expanded: bool,
     has_children: bool,
     enabled: bool,
@@ -253,7 +256,7 @@ struct RowInfo {
     badge: Option<String>,
     tooltip: Option<String>,
     icon: Option<TreeNodeIcon>,
-    depth: usize,
+    last_descendant_bottom: Option<f32>,
     content_x: f32,
 }
 
@@ -282,6 +285,8 @@ impl TreeView {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             rows: Vec::new(),
             hovered: None,
+            pointer_inside: false,
+            active_guide_owners: BTreeSet::new(),
             selected: None,
             selected_ids: BTreeSet::new(),
             multi_select: false,
@@ -318,7 +323,7 @@ impl TreeView {
 
     pub(crate) fn advance_motion(&mut self, delta_seconds: f32, theme: MotionTheme) {
         if self.motion.update(
-            self.hovered.is_some(),
+            self.pointer_inside || self.hovered.is_some(),
             self.pointer_down,
             self.focus_visible,
             delta_seconds,
@@ -444,7 +449,22 @@ impl TreeView {
         if self.selected_ids != ids || self.selected != primary {
             self.selected_ids = ids;
             self.selected = primary;
+            self.update_active_guides();
             self.dirty = true;
+        }
+    }
+
+    fn update_active_guides(&mut self) {
+        self.active_guide_owners.clear();
+        for row in &self.rows {
+            if self.selected_ids.contains(&row.id) {
+                let owner = if row.last_descendant_bottom.is_some() {
+                    Some(row.id)
+                } else {
+                    row.parent
+                };
+                self.active_guide_owners.extend(owner);
+            }
         }
     }
 
@@ -864,13 +884,13 @@ impl TreeView {
                     Vec2::new(row_min_x, *cursor_y),
                     Vec2::new(row_max_x, *cursor_y + style.row_height),
                 );
-                let text_y = row_rect.min.y
-                    + (style.row_height - style.font_size) * 0.5
-                    + style.text_padding.y;
-                // 文本从字体布局原点绘制，而非视觉中点。展开按钮按测得的标签居中，
-                // 确保调整垂直留边或后备字体字形度量较高时仍然对齐。
+                let label_center_y = (row_rect.min.y + row_rect.max.y) * 0.5 + style.text_padding.y;
+                // Center the font's actual line box, including CJK fallback metrics.
                 let label_height = estimate_text_size(&node.label, style.font_size).y;
-                let label_center_y = text_y + label_height * 0.5;
+                let text_y = label_center_y - label_height * 0.5;
+                let secondary_text_y = node.secondary.as_deref().map_or(text_y, |text| {
+                    label_center_y - estimate_text_size(text, style.secondary_font_size).y * 0.5
+                });
                 let toggle = if node.children.is_empty() {
                     None
                 } else {
@@ -885,6 +905,7 @@ impl TreeView {
                 };
                 // 父行和叶行都为展开按钮与类型图标保留独立槽，使标签始终对齐。
                 let text_x = content_x + (indicator_size + style.icon_gap) * 2.0;
+                let owner_index = rows.len();
                 rows.push(RowInfo {
                     id: node.id,
                     key: node.key.clone(),
@@ -892,6 +913,7 @@ impl TreeView {
                     bounds: row_rect,
                     toggle,
                     text_origin: Vec2::new(text_x, text_y),
+                    secondary_text_y,
                     expanded: node.expanded,
                     has_children: !node.children.is_empty(),
                     enabled: node.enabled,
@@ -904,7 +926,7 @@ impl TreeView {
                     } else {
                         node.icon.clone()
                     },
-                    depth,
+                    last_descendant_bottom: None,
                     content_x,
                 });
                 *cursor_y = row_rect.max.y + style.row_spacing;
@@ -918,6 +940,7 @@ impl TreeView {
                         cursor_y,
                         rows,
                     );
+                    rows[owner_index].last_descendant_bottom = Some(*cursor_y - style.row_spacing);
                 }
             }
         }
@@ -937,6 +960,7 @@ impl TreeView {
         {
             self.clear_selection();
         }
+        self.update_active_guides();
         if let Some(hovered) = self.hovered
             && !self.rows.iter().any(|row| row.id == hovered)
         {
@@ -953,22 +977,14 @@ impl TreeView {
     }
 }
 
-fn row_indent_guides(row: &RowInfo, style: &TreeViewStyle) -> Vec<[Vec2; 2]> {
-    if row.depth <= 1 || style.indent <= 0.0 || style.indent_guide_stroke_width <= 0.0 {
-        return Vec::new();
-    }
-    let root_content_x = row.content_x - row.depth as f32 * style.indent;
-    let indicator_center = style.toggle_size.max(style.icon_size) * 0.5;
-    let gap_extension = style.row_spacing.max(0.0) * 0.5;
-    (2..=row.depth)
-        .map(|level| {
-            let x = root_content_x + (level - 1) as f32 * style.indent + indicator_center;
-            [
-                Vec2::new(x, row.bounds.min.y - gap_extension),
-                Vec2::new(x, row.bounds.max.y + gap_extension),
-            ]
-        })
-        .collect()
+// One stroke spans the whole visible subtree, including rows of nested folders.
+fn branch_guide(row: &RowInfo, style: &TreeViewStyle) -> Option<[Vec2; 2]> {
+    let bottom = row.last_descendant_bottom?;
+    let x = row.content_x + style.icon_size.max(style.toggle_size) * 0.5;
+    Some([
+        Vec2::new(x, row.bounds.max.y + style.row_spacing),
+        Vec2::new(x, bottom),
+    ])
 }
 
 fn row_chevron(toggle: Rect, expanded: bool, toggle_size: f32) -> [Vec2; 3] {
@@ -1179,6 +1195,20 @@ impl Widget for TreeView {
     fn handle_event(&mut self, ctx: &mut EventContext<'_>, event: &UiEvent) {
         if ctx.phase() == UiEventPhase::Target
             && let UiEventKind::Pointer(pointer) = &event.kind
+        {
+            let inside = !matches!(
+                pointer.kind,
+                PointerEventKind::Leave | PointerEventKind::Cancel
+            ) && rect_contains(self.bounds, pointer.position);
+            if self.pointer_inside != inside {
+                self.pointer_inside = inside;
+                self.advance_motion(0.0, ctx.motion_theme());
+                self.dirty = true;
+                ctx.request_paint();
+            }
+        }
+        if ctx.phase() == UiEventPhase::Target
+            && let UiEventKind::Pointer(pointer) = &event.kind
             && pointer.button == PointerButton::Secondary
             && pointer.kind == PointerEventKind::Down
         {
@@ -1319,16 +1349,6 @@ impl Widget for TreeView {
                 );
             }
 
-            for guide in row_indent_guides(row, &self.style) {
-                renderer.draw_polyline_aa(
-                    &guide,
-                    StrokeStyle::new(
-                        self.style.indent_guide_color,
-                        self.style.indent_guide_stroke_width,
-                    ),
-                );
-            }
-
             if let Some(toggle) = row.toggle {
                 let chevron = row_chevron(toggle, row.expanded, self.style.toggle_size);
                 renderer.draw_polyline_aa(
@@ -1378,11 +1398,7 @@ impl Widget for TreeView {
                 if !text.is_empty() {
                     let width = estimate_text_size(&text, self.style.secondary_font_size).x;
                     renderer.draw_text(
-                        Vec2::new(
-                            trailing_x - width,
-                            row.bounds.min.y
-                                + (self.style.row_height - self.style.secondary_font_size) * 0.5,
-                        ),
+                        Vec2::new(trailing_x - width, row.secondary_text_y),
                         &text,
                         self.style.secondary_text_color,
                         self.style.secondary_font_size,
@@ -1401,6 +1417,27 @@ impl Widget for TreeView {
                     self.style.font_size,
                     None,
                 );
+            }
+        }
+
+        if self.style.indent > 0.0 && self.style.indent_guide_stroke_width > 0.0 {
+            let inactive =
+                multiply_alpha(self.style.indent_guide_color, 0.45 * self.motion.hover());
+            for row in &self.rows {
+                let Some(line) = branch_guide(row, &self.style) else {
+                    continue;
+                };
+                let color = if self.active_guide_owners.contains(&row.id) {
+                    self.style.indent_guide_color
+                } else {
+                    inactive
+                };
+                if color.a() > 0 && renderer.is_rect_visible(Rect::from_min_max(line[0], line[1])) {
+                    renderer.draw_polyline_aa(
+                        &line,
+                        StrokeStyle::new(color, self.style.indent_guide_stroke_width),
+                    );
+                }
             }
         }
     }
@@ -1469,7 +1506,7 @@ impl TreeViewStyle {
             text_color: palette.text,
             secondary_text_color: palette.muted,
             disabled_text_color: multiply_alpha(palette.muted, 0.55),
-            hover_color: multiply_alpha(palette.accent, 0.08),
+            hover_color: palette.elevated,
             selected_color: multiply_alpha(palette.accent, 0.12),
             pressed_color: multiply_alpha(palette.accent, 0.18),
             toggle_background: Color32::from_rgba_unmultiplied(0, 0, 0, 0),
@@ -2110,7 +2147,7 @@ mod tests {
         assert_eq!(tree.style().indent, 8.0);
         assert_eq!(tree.rows[0].bounds.min.x, tree.rows[1].bounds.min.x);
         assert_eq!(tree.rows[1].content_x - tree.rows[0].content_x, 8.0);
-        assert_eq!(tree.rows[1].depth, 1);
+        assert_eq!(tree.rows[1].parent, Some(tree.rows[0].id));
     }
 
     #[test]
@@ -2126,17 +2163,30 @@ mod tests {
         tree.add_root(root);
         tree.layout(Vec2::ZERO, Vec2::new(320.0, 200.0));
 
-        let folder_guides = row_indent_guides(&tree.rows[1], tree.style());
-        let nested_guides = row_indent_guides(&tree.rows[2], tree.style());
-        let deep_guides = row_indent_guides(&tree.rows[3], tree.style());
-        let sibling_guides = row_indent_guides(&tree.rows[4], tree.style());
-        assert!(folder_guides.is_empty());
-        assert_eq!(nested_guides.len(), 1);
-        assert_eq!(deep_guides.len(), 2);
-        assert_eq!(sibling_guides.len(), 1);
-        assert_eq!(nested_guides[0][1], deep_guides[0][0]);
-        assert_eq!(deep_guides[0][1], sibling_guides[0][0]);
-        assert_eq!(nested_guides[0][0].x, sibling_guides[0][0].x);
+        let folder = &tree.rows[1];
+        let nested = &tree.rows[2];
+        let deep = &tree.rows[3];
+        let sibling = &tree.rows[4];
+        let guide = branch_guide(folder, tree.style()).unwrap();
+        assert_eq!(guide[0].y, nested.bounds.min.y);
+        assert_eq!(guide[1].y, sibling.bounds.max.y);
+        let nested_guide = branch_guide(nested, tree.style()).unwrap();
+        assert_eq!(nested_guide[0].x - guide[0].x, tree.style().indent);
+        assert_eq!(nested_guide[1].y, deep.bounds.max.y);
+        assert!(branch_guide(sibling, tree.style()).is_none());
+
+        let (folder, nested, deep, sibling) = (folder.id, nested.id, deep.id, sibling.id);
+        tree.set_selected(Some(deep));
+        assert_eq!(tree.active_guide_owners, BTreeSet::from([nested]));
+        tree.set_selected(Some(nested));
+        assert_eq!(tree.active_guide_owners, BTreeSet::from([nested]));
+        tree.set_node_expanded(nested, false);
+        tree.rebuild_rows();
+        assert_eq!(tree.active_guide_owners, BTreeSet::from([folder]));
+        tree.set_selected(Some(sibling));
+        assert_eq!(tree.active_guide_owners, BTreeSet::from([folder]));
+        tree.clear_selection();
+        assert!(tree.active_guide_owners.is_empty());
     }
 
     #[test]
@@ -2165,6 +2215,10 @@ mod tests {
 
         let row = &tree.rows[0];
         let toggle = row.toggle.expect("folder disclosure");
+        assert_eq!(
+            (toggle.min.y + toggle.max.y) * 0.5,
+            (row.bounds.min.y + row.bounds.max.y) * 0.5 + tree.style().text_padding.y
+        );
         let measured_center =
             row.text_origin.y + estimate_text_size(&row.label, tree.style().font_size).y * 0.5;
         assert!(((toggle.min.y + toggle.max.y) * 0.5 - measured_center).abs() < 0.001);
@@ -2209,7 +2263,7 @@ mod tests {
         );
         assert!(row_icon_bounds(folder, tree.style()).min.x >= toggle.max.x);
         assert_eq!(folder.text_origin.x, file.text_origin.x);
-        let nested_guide = row_indent_guides(nested, tree.style())[0];
+        let nested_guide = branch_guide(folder, tree.style()).unwrap();
         let nested_icon = row_icon_bounds(nested, tree.style());
         assert_eq!(
             (nested_icon.min.x + nested_icon.max.x) * 0.5 - nested_guide[0].x,

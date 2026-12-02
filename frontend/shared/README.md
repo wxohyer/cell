@@ -33,6 +33,7 @@
 - `RowKey` 使用完整持久目标身份，构造时会对多选目标排序、去重。`field_rows::FieldRowKey` 复用同一类型。作者版本和选择代际由编辑租约校验。
 - 渲染配方和 Scene 特效绑定弹窗仍使用 `KeyedFieldRows` 管理模板行及其命令。四类编辑器 Inspector 的挂载与字段订阅见[属性投影](../../docs/architecture/editor-projection-invalidation.md)。
 - 层级根与拖放规划由各领域提供；跨区引用只输出请求，完整身份、授权、坐标和事务由 App/Domain 核验。
+- UI、Scene 和蓝图层级共用 EUI 的紧凑树样式。行内改名沿用名称槽，并随树滚动。
 - 相同层级/菜单投影避免可变 Scene 访问；真实来源或可用性改变仍退休旧拖放/菜单并刷新呈现。
 - 颜色拖动结束不等于确认。CSS 模式保留 HEX/token/none 和 8 位编码，蓝图模式保留浮点颜色；前端冻结目标/版本后经原 Project Command 接受。
 

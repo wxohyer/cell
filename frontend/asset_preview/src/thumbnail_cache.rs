@@ -1,13 +1,13 @@
 //! 尽力缓存派生缩略图字节，不属于 ProjectSession 作者状态。
 //! 调用方提供当前已授权 Catalog 后才接受读取结果。
 use std::{
-    collections::BTreeMap,
+    collections::BTreeSet,
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use cell_3d::projection::ResourceVersion;
 use cell_storage::{AsyncStorage, OperationContext, StorageError, StorageScheme, VirtualPath};
 use db::{AssetId, AssetRevisionId, ProjectId, ResourceCatalog};
+use scene_editor::AssetResourceSnapshot;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -20,7 +20,7 @@ pub const THUMBNAIL_CACHE_SCHEMA_VERSION: u32 = 1;
 const VERSION: u32 = THUMBNAIL_CACHE_SCHEMA_VERSION;
 const INDEX_SCHEMA_ID: &str = "cell.thumbnail_index";
 const OBJECT_SCHEMA_ID: &str = "cell.thumbnail_object";
-const GENERATOR: u32 = 1;
+const GENERATOR: u32 = 2;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
 const MAX_DEPENDENCIES: usize = 256;
 static WRITES: AtomicU64 = AtomicU64::new(0);
@@ -33,10 +33,48 @@ pub struct ThumbnailIdentity {
     pub revision: AssetRevisionId,
     pub profile: u32,
 }
+/// Exact source of derived pixels. A floating reference also follows its asset's head.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ThumbnailDependency {
+    pub asset: AssetId,
+    pub revision: AssetRevisionId,
+    pub follows_head: bool,
+}
+
+impl ThumbnailDependency {
+    pub fn matches(&self, catalog: &ResourceCatalog) -> bool {
+        catalog.assets.get(&self.asset).is_some_and(|entry| {
+            entry.id == self.asset
+                && (!self.follows_head || entry.current_revision == Some(self.revision))
+        }) && catalog
+            .revisions
+            .get(&self.revision)
+            .is_some_and(|entry| entry.id == self.revision && entry.asset_id == self.asset)
+    }
+}
+
+pub type ThumbnailDependencies = BTreeSet<ThumbnailDependency>;
+
+pub fn snapshot_dependencies(snapshot: &AssetResourceSnapshot) -> ThumbnailDependencies {
+    snapshot
+        .models
+        .keys()
+        .chain(snapshot.materials.keys())
+        .chain(snapshot.textures.keys())
+        .chain(snapshot.effects.keys())
+        .filter(|version| **version != snapshot.root)
+        .map(|version| ThumbnailDependency {
+            asset: version.asset,
+            revision: version.revision,
+            follows_head: snapshot.current_versions.get(&version.asset) == Some(version),
+        })
+        .collect()
+}
+
 /// 缓存命中的像素及精确依赖清单，仍须调用方复核当前资格。
 pub struct ThumbnailCacheHit {
     pub raster: ImageRaster,
-    pub dependencies: BTreeMap<AssetId, ResourceVersion>,
+    pub dependencies: ThumbnailDependencies,
 }
 impl From<&ThumbnailRequestKey> for ThumbnailIdentity {
     fn from(key: &ThumbnailRequestKey) -> Self {
@@ -77,7 +115,7 @@ struct Index {
     asset: String,
     revision: String,
     profile: u32,
-    dependencies: Vec<(String, String)>,
+    dependencies: ThumbnailDependencies,
     content_key: String,
 }
 #[derive(Serialize, Deserialize)]
@@ -116,16 +154,19 @@ fn invalid(operation: &'static str, message: impl ToString) -> StorageError {
         message: message.to_string(),
     }
 }
-fn content_key(identity: ThumbnailIdentity, dependencies: &[(String, String)]) -> String {
+fn content_key(identity: ThumbnailIdentity, dependencies: &ThumbnailDependencies) -> String {
     let mut value = format!(
         "cell.thumbnail.rgba.v1:{}:{}:{}:{}:{}:{}",
         VERSION, GENERATOR, identity.project, identity.asset, identity.revision, identity.profile
     );
-    for (asset, revision) in dependencies {
-        value.push(':');
-        value.push_str(asset);
-        value.push('=');
-        value.push_str(revision);
+    for dep in dependencies {
+        use std::fmt::Write;
+        write!(
+            value,
+            ":{}={}:{}",
+            dep.asset, dep.revision, dep.follows_head
+        )
+        .unwrap();
     }
     digest(value)
 }
@@ -141,7 +182,7 @@ fn validated_raster(width: u32, height: u32, bytes: Vec<u8>) -> Option<ImageRast
 }
 
 /// 热命中只读小索引及一张派生图，不读模型/纹理载荷。
-/// 返回像素前校验 Catalog 身份与所有浮动依赖 head。
+/// 返回像素前校验每个依赖的精确版本与授权目录归属，浮动依赖还需匹配当前 head。
 pub async fn load<S: AsyncStorage + ?Sized>(
     store: &S,
     identity: ThumbnailIdentity,
@@ -189,27 +230,14 @@ pub async fn load<S: AsyncStorage + ?Sized>(
     {
         return Ok(None);
     }
-    let mut dependencies = BTreeMap::new();
-    for (asset, revision) in &index.dependencies {
-        let Ok(asset) = asset.parse::<AssetId>() else {
-            return Ok(None);
-        };
-        let Ok(revision) = revision.parse::<AssetRevisionId>() else {
-            return Ok(None);
-        };
-        if catalog
-            .assets
-            .get(&asset)
-            .is_none_or(|record| record.id != asset || record.current_revision != Some(revision))
-            || catalog
-                .revisions
-                .get(&revision)
-                .is_none_or(|entry| entry.id != revision || entry.asset_id != asset)
-        {
-            return Ok(None);
-        }
-        dependencies.insert(asset, ResourceVersion { asset, revision });
+    if !index
+        .dependencies
+        .iter()
+        .all(|dependency| dependency.matches(catalog))
+    {
+        return Ok(None);
     }
+    let dependencies = index.dependencies;
     let path = object_path(&index.content_key)?;
     let bytes = match store.read_async(&path, context).await {
         Ok(bytes) => bytes,
@@ -249,7 +277,7 @@ pub async fn load<S: AsyncStorage + ?Sized>(
 pub async fn save<S: AsyncStorage + ?Sized>(
     store: &S,
     identity: ThumbnailIdentity,
-    dependencies: &BTreeMap<AssetId, ResourceVersion>,
+    dependencies: &ThumbnailDependencies,
     raster: &ImageRaster,
     context: &OperationContext,
     limits: CacheLimits,
@@ -265,11 +293,7 @@ pub async fn save<S: AsyncStorage + ?Sized>(
             "invalid profile, dependency count or pixels",
         ));
     }
-    let dependencies: Vec<_> = dependencies
-        .iter()
-        .map(|(id, version)| (id.to_string(), version.revision.to_string()))
-        .collect();
-    let content_key = content_key(identity, &dependencies);
+    let content_key = content_key(identity, dependencies);
     let header = ObjectHeader {
         schema_id: OBJECT_SCHEMA_ID.into(),
         version: VERSION,
@@ -294,7 +318,7 @@ pub async fn save<S: AsyncStorage + ?Sized>(
         asset: identity.asset.to_string(),
         revision: identity.revision.to_string(),
         profile: identity.profile,
-        dependencies,
+        dependencies: dependencies.clone(),
         content_key,
     };
     let index = serde_json::to_vec(&index).map_err(|e| invalid("encode thumbnail index", e))?;
@@ -427,13 +451,11 @@ mod tests {
             let (identity, mut catalog, dependency, dep_revision) = fixture();
             let store = MemoryStorage::default();
             let context = OperationContext::default();
-            let deps = BTreeMap::from([(
-                dependency,
-                ResourceVersion {
-                    asset: dependency,
-                    revision: dep_revision,
-                },
-            )]);
+            let deps = ThumbnailDependencies::from([ThumbnailDependency {
+                asset: dependency,
+                revision: dep_revision,
+                follows_head: true,
+            }]);
             save(
                 &store,
                 identity,
@@ -473,14 +495,48 @@ mod tests {
                 .get_mut(&dependency)
                 .unwrap()
                 .current_revision = Some(dep_revision);
-            let key = content_key(
-                identity,
-                &[(dependency.to_string(), dep_revision.to_string())],
-            );
+            let key = content_key(identity, &deps);
             store
                 .write_atomic_async(&object_path(&key).unwrap(), b"corrupt", &context)
                 .await
                 .unwrap();
+            assert!(
+                load(&store, identity, &catalog, &context)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        });
+    }
+
+    #[test]
+    fn pinned_dependency_survives_head_change_but_requires_its_exact_authorized_version() {
+        pollster::block_on(async {
+            let (identity, mut catalog, asset, revision) = fixture();
+            let store = MemoryStorage::default();
+            let context = OperationContext::default();
+            let dependencies = ThumbnailDependencies::from([ThumbnailDependency {
+                asset,
+                revision,
+                follows_head: false,
+            }]);
+            save(
+                &store,
+                identity,
+                &dependencies,
+                &raster(),
+                &context,
+                CacheLimits::NATIVE,
+            )
+            .await
+            .unwrap();
+            catalog.assets.get_mut(&asset).unwrap().current_revision = None;
+            let hit = load(&store, identity, &catalog, &context)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(hit.dependencies, dependencies);
+            catalog.revisions.remove(&revision);
             assert!(
                 load(&store, identity, &catalog, &context)
                     .await
@@ -499,7 +555,7 @@ mod tests {
             save(
                 &store,
                 identity,
-                &BTreeMap::new(),
+                &ThumbnailDependencies::new(),
                 &raster(),
                 &ctx,
                 CacheLimits::NATIVE,
@@ -591,7 +647,7 @@ mod tests {
             save(
                 &store,
                 identity,
-                &BTreeMap::new(),
+                &ThumbnailDependencies::new(),
                 &raster(),
                 &ctx,
                 CacheLimits::NATIVE,
@@ -608,13 +664,11 @@ mod tests {
             let (identity, catalog, dependency, dep_revision) = fixture();
             let store = MemoryStorage::default();
             let context = OperationContext::default();
-            let deps = BTreeMap::from([(
-                dependency,
-                ResourceVersion {
-                    asset: dependency,
-                    revision: dep_revision,
-                },
-            )]);
+            let deps = ThumbnailDependencies::from([ThumbnailDependency {
+                asset: dependency,
+                revision: dep_revision,
+                follows_head: true,
+            }]);
             save(
                 &store,
                 identity,
@@ -657,13 +711,20 @@ mod tests {
                 max_bytes: 200_000,
                 max_entries: 1,
             };
-            save(&store, first, &BTreeMap::new(), &raster(), &context, limits)
-                .await
-                .unwrap();
+            save(
+                &store,
+                first,
+                &ThumbnailDependencies::new(),
+                &raster(),
+                &context,
+                limits,
+            )
+            .await
+            .unwrap();
             save(
                 &store,
                 second,
-                &BTreeMap::new(),
+                &ThumbnailDependencies::new(),
                 &raster(),
                 &context,
                 limits,
@@ -688,13 +749,11 @@ mod tests {
             let temporary = tempfile::tempdir().unwrap();
             let root = temporary.path().join("derived-only");
             let (identity, catalog, dependency, dep_revision) = fixture();
-            let deps = BTreeMap::from([(
-                dependency,
-                ResourceVersion {
-                    asset: dependency,
-                    revision: dep_revision,
-                },
-            )]);
+            let deps = ThumbnailDependencies::from([ThumbnailDependency {
+                asset: dependency,
+                revision: dep_revision,
+                follows_head: true,
+            }]);
             let context = OperationContext::default();
             let store = cell_storage::DesktopFsStorage::builder()
                 .mount(StorageScheme::Cache, &root)

@@ -504,7 +504,7 @@ impl<S: AsyncStorage> Session<S> {
         revision: AssetRevisionId,
         expected: ProjectRevision,
         context: OperationContext,
-    ) -> PortResult<Vec<BlobReference>> {
+    ) -> PortResult<Option<Vec<BlobReference>>> {
         const OP: &str = "read document resource manifest";
         context
             .check(0)
@@ -522,7 +522,7 @@ impl<S: AsyncStorage> Session<S> {
         if self.exact_blob_selection(project, asset, Some(expected))?.1 != image {
             return Err(conflict("resource manifest changed during read"));
         }
-        Ok(layout.map_or_else(Vec::new, |layout| layout.manifest[1..].to_vec()))
+        Ok(layout.map(|layout| layout.manifest.clone()))
     }
 
     pub(super) async fn exact_blob(

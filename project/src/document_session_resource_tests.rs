@@ -180,6 +180,38 @@ fn resolved_resources_publish_multiple_segments_without_saving_unrelated_author_
                 .bytes,
             b"after"
         );
+        let full = reopened
+            .raw_document_blob_manifest(
+                project,
+                resource,
+                resource_revision,
+                result.revision,
+                ctx.clone(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            full[0],
+            BlobReference {
+                role: "content".into(),
+                blob: db::BlobId::for_bytes(b"descriptor"),
+                len: 10,
+            }
+        );
+        assert!(
+            reopened
+                .raw_document_blob_manifest(
+                    project,
+                    paged,
+                    paged_revision,
+                    result.revision,
+                    ctx.clone()
+                )
+                .await
+                .unwrap()
+                .is_none()
+        );
         let manifest = reopened
             .document_blob_manifest(
                 project,
@@ -191,6 +223,7 @@ fn resolved_resources_publish_multiple_segments_without_saving_unrelated_author_
             .await
             .unwrap();
         assert_eq!(manifest.len(), 460);
+        assert_eq!(full[1..], manifest);
         assert_eq!(manifest[100], large);
         assert!(
             reopened

@@ -54,6 +54,11 @@ impl Default for ImageControllerState {
 }
 
 impl ImageControllerState {
+    // Directory pages can arrive at the same project revision.
+    pub(super) fn invalidate_catalog_projection(&mut self) {
+        self.resources.clear();
+    }
+
     pub(super) fn qualified_scope(&self) -> Option<ImageScope> {
         self.scope.filter(|_| self.scope_error.is_none())
     }

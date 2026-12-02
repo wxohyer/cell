@@ -3,6 +3,8 @@ use super::*;
 use cell_id::IdGeneratorExt;
 #[cfg(all(unix, not(target_arch = "wasm32"), feature = "memory-authoring-test"))]
 mod automation_origin_receipt_tests;
+#[cfg(not(target_arch = "wasm32"))]
+mod document_asset_preview;
 mod embedded_behavior_tests;
 mod entrypoints_tests;
 mod file_manager_tests;

@@ -1,5 +1,5 @@
 //! Workbench adapter over the selected document's real Project authority.
-//! The full-catalog APIs remain unavailable in this document scope.
+//! Directory metadata and Saved raw-role inventories are disposable read projections.
 use super::*;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_project::{
@@ -37,7 +37,11 @@ impl ProjectController {
     pub(crate) fn document_close_handle(
         &self,
         asset: AssetId,
+        kind: EditorKind,
     ) -> Result<Option<cell_project::ProjectDocumentBaseline>, ProjectSessionPortError> {
+        if !owns_document_view(kind) {
+            return Ok(None);
+        }
         self.session
             .as_ref()
             .and_then(|s| s.document_session())
@@ -256,7 +260,38 @@ pub(super) fn scene_projection(
     })
 }
 
-pub(super) type DirectoryCache = Arc<Mutex<BTreeMap<AssetId, AssetRecord>>>;
+pub(super) type DirectoryCache = Arc<Mutex<DirectoryRecords>>;
+
+#[derive(Default)]
+pub(super) struct DirectoryRecords {
+    assets: BTreeMap<AssetId, AssetRecord>,
+    revisions: BTreeMap<AssetRevisionId, db::AssetRevision>,
+    import_outputs: BTreeMap<AssetRevisionId, Vec<db::DependencyEdge>>,
+    catalog_error: Option<ProjectSessionPortError>,
+}
+
+mod preview_directory;
+use preview_directory::{DirectoryBasis, DirectoryPage, directory_basis, read_directory_page};
+
+impl DirectoryRecords {
+    fn merge(&mut self, page: DirectoryPage) {
+        for asset in page.list.assets {
+            self.assets.insert(asset.id, asset);
+        }
+        self.import_outputs.extend(page.import_outputs);
+        self.revisions
+            .extend(page.revisions.into_iter().map(|record| (record.id, record)));
+    }
+    fn retain_current_revisions(&mut self) {
+        self.revisions.retain(|id, revision| {
+            self.assets
+                .get(&revision.asset_id)
+                .is_some_and(|asset| asset.current_revision == Some(*id))
+        });
+        self.import_outputs
+            .retain(|id, _| self.revisions.contains_key(id));
+    }
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 type WeakSession = std::sync::Weak<dyn ProjectSessionPort + Send + Sync>;
@@ -265,7 +300,8 @@ type WeakSession = std::rc::Weak<dyn ProjectSessionPort>;
 
 type DirectoryReply = (
     ProjectSessionHandle,
-    Result<ProjectDocumentList, ProjectSessionPortError>,
+    u64,
+    Result<DirectoryPage, ProjectSessionPortError>,
 );
 
 #[derive(Default)]
@@ -274,17 +310,17 @@ pub(super) struct DocumentDirectory {
     cache: Option<DirectoryCache>,
     read: ProjectTaskHost<DirectoryReply>,
     after: Option<AssetId>,
-    revision: Option<ProjectRevision>,
+    epoch: u64,
+    basis: Option<DirectoryBasis>,
     complete: bool,
+    seen: std::collections::BTreeSet<AssetId>,
 }
 
 impl DocumentDirectory {
     fn mount(&mut self, source: &ProjectSessionHandle, cache: DirectoryCache) {
         self.source = Some(ProjectSessionHandle::downgrade(source));
         self.cache = Some(cache);
-        self.after = None;
-        self.revision = None;
-        self.complete = false;
+        self.invalidate();
     }
 
     pub(super) fn needs_poll(&self) -> bool {
@@ -296,8 +332,25 @@ impl DocumentDirectory {
                     .is_some_and(|source| source.strong_count() != 0))
     }
 
+    fn fail(&mut self, cause: ProjectSessionPortError) {
+        self.complete = true;
+        if let Some(cache) = self.cache.as_ref()
+            && let Ok(mut records) = cache.lock()
+        {
+            records.catalog_error = Some(cause);
+        }
+    }
+
     pub(super) fn invalidate(&mut self) {
-        self.revision = None;
+        self.seen.clear();
+        if let Some(cache) = self.cache.as_ref()
+            && let Ok(mut records) = cache.lock()
+        {
+            records.catalog_error =
+                Some(error(ProjectSessionErrorCode::Busy, "正在读取资源预览索引"));
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        self.basis = None;
         self.after = None;
         self.complete = false;
     }
@@ -313,19 +366,19 @@ impl ProjectController {
     pub(super) fn poll_document_directory(&mut self) -> Option<ProjectControllerOutcome> {
         if let Some(result) = self.document_directory.read.poll() {
             match result {
-                Ok((source, result))
-                    if self
-                        .session
-                        .as_ref()
-                        .is_some_and(|current| ProjectSessionHandle::ptr_eq(current, &source)) =>
+                Ok((source, epoch, result))
+                    if self.document_directory.epoch == epoch
+                        && self.session.as_ref().is_some_and(|current| {
+                            ProjectSessionHandle::ptr_eq(current, &source)
+                        }) =>
                 {
                     match result {
                         Ok(page) => {
                             let state = &mut self.document_directory;
-                            if source.current_project_revision().ok() != Some(page.revision)
-                                || state
-                                    .revision
-                                    .is_some_and(|revision| revision != page.revision)
+                            if directory_basis(source.document_session().expect("document project"))
+                                .ok()
+                                != Some(page.basis)
+                                || state.basis.is_some_and(|basis| basis != page.basis)
                             {
                                 state.invalidate();
                                 return None;
@@ -337,31 +390,54 @@ impl ProjectController {
                                 state.complete = true;
                                 return Some(scene_port_outcome(unavailable()));
                             };
-                            records.extend(page.assets.into_iter().map(|asset| (asset.id, asset)));
-                            drop(records);
-                            state.after = page.next_after;
-                            state.revision = Some(page.revision);
+                            state.after = page.list.next_after;
+                            state.basis = Some(page.basis);
                             state.complete = state.after.is_none();
+                            state
+                                .seen
+                                .extend(page.list.assets.iter().map(|asset| asset.id));
+                            if let Some(message) = &page.warning {
+                                self.browser_state_warnings
+                                    .push_back(outcome(message.clone()));
+                            }
+                            records.merge(page);
+                            if state.complete {
+                                records.assets.retain(|id, _| state.seen.contains(id));
+                                records.retain_current_revisions();
+                                records.catalog_error = None;
+                            }
+                            drop(records);
+                            self.images.invalidate_catalog_projection();
                             self.refresh();
                             return Some(ProjectControllerOutcome {
                                 model_changed: true,
                                 ..Default::default()
                             });
                         }
-                        Err(error) if error.code() == ProjectSessionErrorCode::RevisionConflict => {
+                        Err(error)
+                            if matches!(
+                                error.code(),
+                                ProjectSessionErrorCode::RevisionConflict
+                                    | ProjectSessionErrorCode::Busy
+                            ) =>
+                        {
                             self.document_directory.invalidate();
                             return None;
                         }
                         Err(error) => {
-                            self.document_directory.complete = true;
+                            self.document_directory.fail(error.clone());
                             return Some(scene_port_outcome(error));
                         }
                     }
                 }
                 Ok(_) => {}
-                Err(error) => {
-                    self.document_directory.complete = true;
-                    return Some(outcome(format!("项目目录读取失败：{error}")));
+                Err(cause) => {
+                    let error = error(
+                        ProjectSessionErrorCode::Internal,
+                        format!("项目目录读取失败：{cause}"),
+                    );
+                    self.document_directory.fail(error.clone());
+                    return Some(scene_port_outcome(error));
                 }
             }
         }
@@ -379,16 +455,24 @@ impl ProjectController {
             return None;
         }
         let after = state.after;
-        if let Err(error) = state.read.dispatch(move || async move {
-            let result = source
-                .document_session()
-                .expect("document project")
-                .list_project_documents(ProjectDocumentSource::Author, after, 128)
-                .await;
-            (source, result)
+        let epoch = state.epoch;
+        let cache = state.cache.clone()?;
+        if let Err(cause) = state.read.dispatch(move || async move {
+            let result = read_directory_page(
+                source.document_session().expect("document project"),
+                ProjectDocumentSource::Author,
+                after,
+                &cache,
+            )
+            .await;
+            (source, epoch, result)
         }) {
-            state.complete = true;
-            return Some(outcome(format!("项目目录读取失败：{error}")));
+            let error = error(
+                ProjectSessionErrorCode::Internal,
+                format!("项目目录读取失败：{cause}"),
+            );
+            state.fail(error.clone());
+            return Some(scene_port_outcome(error));
         }
         None
     }
@@ -400,21 +484,27 @@ pub(crate) async fn mount_headless_document_port(
     source: ProjectDocumentSource,
 ) -> Result<ProjectSessionHandle, ProjectSessionPortError> {
     session.authorize_project_view()?;
-    let mut records = BTreeMap::new();
+    let directory = DirectoryCache::default();
     let mut after = None;
+    let basis = directory_basis(session.as_ref())?;
     loop {
-        let page = session.list_project_documents(source, after, 128).await?;
-        for asset in page.assets {
-            records.insert(asset.id, asset);
+        let page = read_directory_page(session.as_ref(), source, after, &directory).await?;
+        if page.basis != basis {
+            return Err(error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "工程目录已改变",
+            ));
         }
-        match page.next_after {
+        let next = page.list.next_after;
+        directory.lock().map_err(|_| unavailable())?.merge(page);
+        match next {
             Some(next) => after = Some(next),
             None => break,
         }
     }
     let port = SelectedDocumentPort {
         session,
-        directory: Arc::new(Mutex::new(records)),
+        directory,
         path,
         #[cfg(not(target_arch = "wasm32"))]
         selected_at: Instant::now(),
@@ -474,7 +564,10 @@ impl SelectedDocumentPort {
         }
         Ok(Self {
             session,
-            directory: Arc::new(Mutex::new(records)),
+            directory: Arc::new(Mutex::new(DirectoryRecords {
+                assets: records,
+                ..Default::default()
+            })),
             path,
             #[cfg(not(target_arch = "wasm32"))]
             selected_at: _selected_at,
@@ -572,8 +665,7 @@ impl SelectedDocumentPort {
 
     fn records(
         &self,
-    ) -> Result<std::sync::MutexGuard<'_, BTreeMap<AssetId, AssetRecord>>, ProjectSessionPortError>
-    {
+    ) -> Result<std::sync::MutexGuard<'_, DirectoryRecords>, ProjectSessionPortError> {
         self.directory
             .lock()
             .map_err(|_| error(ProjectSessionErrorCode::Internal, "项目目录读取失败"))
@@ -697,7 +789,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
             state: root_state,
         }];
         let mut folders = std::collections::BTreeSet::new();
-        for record in self.records()?.values() {
+        for record in self.records()?.assets.values() {
             let mut parent = root.clone();
             let path = &record.path;
             if let Some((ancestors, _)) = path.as_str().rsplit_once('/') {
@@ -761,7 +853,19 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
             .session
             .project_manifest(ProjectDocumentSource::Author)?;
         let mut catalog = ResourceCatalog::new(manifest.project_id, manifest.name);
-        catalog.assets = self.records()?.clone();
+        let records = self.records()?;
+        if let Some(cause) = &records.catalog_error {
+            return Err(cause.clone());
+        }
+        catalog.assets = records.assets.clone();
+        catalog.revisions = records.revisions.clone();
+        catalog.dependencies = records
+            .import_outputs
+            .values()
+            .flatten()
+            .filter(|edge| records.assets.contains_key(&edge.target))
+            .cloned()
+            .collect();
         Ok(catalog)
     }
 
@@ -776,7 +880,10 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
             self.session.authorize_asset_view(*asset)?;
         }
         let records = self.records()?;
-        if assets.iter().any(|asset| !records.contains_key(asset)) {
+        if assets
+            .iter()
+            .any(|asset| !records.assets.contains_key(asset))
+        {
             return Err(error(ProjectSessionErrorCode::NotFound, "目录没有此资源"));
         }
         Ok(())
@@ -795,7 +902,7 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
                 .read_project_document_metadata(ProjectDocumentSource::Author, asset)
                 .await?;
             self.exact_project(project, expected_revision)?;
-            self.records()?.insert(asset.id, asset.clone());
+            self.records()?.assets.insert(asset.id, asset.clone());
             Ok(asset_entry(asset))
         })
     }

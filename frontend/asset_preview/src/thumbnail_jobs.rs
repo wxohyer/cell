@@ -1,9 +1,9 @@
 //! 可丢弃的缩略图读取/GPU 交接身份。
 //! ProjectTaskHost、取消令牌、ProjectSession 和 GPU 提交仍归 Host。
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 
-use cell_3d::projection::ResourceVersion;
-use db::AssetId;
+use crate::thumbnail_cache::ThumbnailDependencies;
+
 use scene_editor::AssetResourceSnapshot;
 
 use crate::asset_thumbnail::ThumbnailRequestKey;
@@ -14,7 +14,7 @@ pub struct ThumbnailJobs {
     pending_read: Option<ThumbnailRequestKey>,
     ready: Option<(ThumbnailRequestKey, Arc<AssetResourceSnapshot>)>,
     gpu_pending: Option<ThumbnailRequestKey>,
-    gpu_dependencies: Option<BTreeMap<AssetId, ResourceVersion>>,
+    gpu_dependencies: Option<ThumbnailDependencies>,
 }
 
 impl ThumbnailJobs {
@@ -59,30 +59,31 @@ impl ThumbnailJobs {
         self.gpu_pending.as_ref()
     }
 
-    pub fn begin_gpu(
-        &mut self,
-        key: ThumbnailRequestKey,
-        dependencies: BTreeMap<AssetId, ResourceVersion>,
-    ) {
+    pub fn begin_gpu(&mut self, key: ThumbnailRequestKey, dependencies: ThumbnailDependencies) {
         debug_assert!(self.gpu_pending.is_none());
         self.gpu_pending = Some(key);
         self.gpu_dependencies = Some(dependencies);
     }
 
     /// 无关或迟到回执不能释放另一任务的串行门禁。
-    pub fn finish_gpu(
-        &mut self,
-        key: &ThumbnailRequestKey,
-    ) -> Option<BTreeMap<AssetId, ResourceVersion>> {
+    pub fn finish_gpu(&mut self, key: &ThumbnailRequestKey) -> Option<ThumbnailDependencies> {
         if self.gpu_pending.as_ref() != Some(key) {
             return None;
         }
         self.gpu_pending = None;
-        Some(self.gpu_dependencies.take().unwrap_or_default())
+        self.gpu_dependencies.take()
     }
 
     pub fn discard_gpu(&mut self, key: &ThumbnailRequestKey) -> bool {
-        self.finish_gpu(key).is_some()
+        let matched = self.gpu_pending.as_ref() == Some(key);
+        self.finish_gpu(key);
+        matched
+    }
+
+    pub fn gpu_dependencies(&self, key: &ThumbnailRequestKey) -> Option<&ThumbnailDependencies> {
+        (self.gpu_pending.as_ref() == Some(key))
+            .then_some(self.gpu_dependencies.as_ref())
+            .flatten()
     }
 
     /// 重置展示资格时保留进行中的读取/GPU 键，直到 Host 消费回执。
@@ -115,7 +116,7 @@ mod tests {
         let current = key(10);
         let other = key(11);
         let mut jobs = ThumbnailJobs::default();
-        jobs.begin_gpu(current.clone(), BTreeMap::new());
+        jobs.begin_gpu(current.clone(), Default::default());
         assert!(!jobs.discard_gpu(&other));
         assert_eq!(jobs.gpu_pending(), Some(&current));
         assert!(jobs.discard_gpu(&current));
@@ -127,11 +128,12 @@ mod tests {
         let current = key(10);
         let mut jobs = ThumbnailJobs::default();
         jobs.begin_read(current.clone());
-        jobs.begin_gpu(current.clone(), BTreeMap::new());
+        jobs.begin_gpu(current.clone(), Default::default());
         jobs.reset_view();
         assert_eq!(jobs.pending_read(), Some(&current));
         assert_eq!(jobs.gpu_pending(), Some(&current));
         assert_eq!(jobs.finish_read(), Some(current.clone()));
-        assert!(jobs.finish_gpu(&current).is_some());
+        assert!(jobs.finish_gpu(&current).is_none());
+        assert!(jobs.gpu_pending().is_none());
     }
 }

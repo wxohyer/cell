@@ -3693,16 +3693,18 @@ impl ProjectController {
         if let Some(source) = self.session.clone()
             && let Some(documents) = source.document_session()
         {
-            if !matches!(
-                descriptor.kind,
-                EditorKind::Ui | EditorKind::Blueprint | EditorKind::Scene | EditorKind::Prefab
-            ) {
+            if descriptor.kind == EditorKind::Asset && !is_raster_asset(&kind) {
                 return scene_controller_error(
                     ProjectSessionErrorCode::Unsupported,
-                    "该资产未接入文档编辑器",
+                    "此资源类型没有预览器",
                 );
             }
-            if let Err(error) = documents.current_open_document(id) {
+            if let Err(error) = documents.authorize_asset_view(id) {
+                return scene_port_outcome(error);
+            }
+            if owns_document_view(descriptor.kind)
+                && let Err(error) = documents.current_open_document(id)
+            {
                 if !matches!(
                     error.code(),
                     ProjectSessionErrorCode::NotFound | ProjectSessionErrorCode::RevisionConflict
@@ -4004,12 +4006,10 @@ impl ProjectController {
                 }).take(33).collect();
                 self.function_package_stamp.sort();
             }
-            if session.document_session().is_none() {
-                self.refresh_image_cache();
-                self.refresh_asset_thumbnails();
-                self.refresh_material_preview();
-                self.refresh_model_preview();
-            }
+            self.refresh_image_cache();
+            self.refresh_asset_thumbnails();
+            self.refresh_material_preview();
+            self.refresh_model_preview();
 
             let mut snapshot =
                 snapshot_from_session_projection(session.as_ref(), &self.browser_projection);
@@ -4912,6 +4912,8 @@ impl ProjectController {
                             | cell_project::ProjectChange::EntryRemoved { .. }
                             | cell_project::ProjectChange::EntryRenamed { .. }
                             | cell_project::ProjectChange::EntryMoved { .. }
+                            | cell_project::ProjectChange::AssetRevisionChanged { .. }
+                            | cell_project::ProjectChange::ResourceSavedSelectionChanged { .. }
                     )
                 }) {
                     self.document_directory.invalidate();
@@ -6119,6 +6121,13 @@ impl Default for ProjectController {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn owns_document_view(kind: EditorKind) -> bool {
+    matches!(
+        kind,
+        EditorKind::Ui | EditorKind::Blueprint | EditorKind::Scene | EditorKind::Prefab
+    )
 }
 
 fn is_raster_asset(kind: &AssetKind) -> bool {

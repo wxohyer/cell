@@ -3,7 +3,9 @@
 use std::collections::BTreeMap;
 
 use cell_project::ProjectSessionPortError;
-use db::{AssetId, AssetKind, AssetRevisionId};
+#[cfg(test)]
+use db::AssetRevisionId;
+use db::{AssetId, AssetKind};
 
 use crate::{
     asset_thumbnail::{THUMBNAIL_PROFILE, ThumbnailRequestKey, ThumbnailResult},
@@ -184,9 +186,10 @@ impl ThumbnailCoordinator {
         self.memory.touch_visible(self.interest.visible());
     }
 
-    pub fn refilter_visible(&mut self, catalog: Option<&db::ResourceCatalog>) {
-        self.interest
-            .set_visible(visible_interest(self.interest.raw(), catalog));
+    pub fn projected_visible(&self) -> Vec<AssetId> {
+        visible_interest(self.interest.raw(), |asset| {
+            self.interest.resource(asset).is_some()
+        })
     }
 
     pub fn set_projected_resources(&mut self, resources: BTreeMap<AssetId, ThumbnailResource>) {
@@ -196,10 +199,10 @@ impl ThumbnailCoordinator {
     pub fn reauthorize_cache(
         &mut self,
         scope: ThumbnailScope,
-        current_revision: impl Fn(AssetId) -> Option<AssetRevisionId>,
+        authorized: impl Fn(&crate::thumbnail_cache::ThumbnailDependency) -> bool,
     ) {
         self.memory
-            .retain_authorized(scope, self.interest.resources(), current_revision);
+            .retain_authorized(scope, self.interest.resources(), authorized);
         self.disk_probed
             .retain(|key| self.interest.key_is_current(self.scope, key));
     }
@@ -371,7 +374,7 @@ mod tests {
         };
         coordinator
             .jobs_mut()
-            .begin_gpu(key.clone(), BTreeMap::new());
+            .begin_gpu(key.clone(), Default::default());
         assert!(coordinator.complete_gpu(ThumbnailResult {
             key: key.clone(),
             result: Ok(raster.clone()),
@@ -380,7 +383,7 @@ mod tests {
 
         coordinator
             .jobs_mut()
-            .begin_gpu(key.clone(), BTreeMap::new());
+            .begin_gpu(key.clone(), Default::default());
         coordinator.reset();
         assert!(!coordinator.cache_contains(target));
         assert!(coordinator.visible().is_empty());
@@ -422,7 +425,7 @@ mod tests {
             revision: cell_project::ProjectRevision::new(8),
             generation: 0,
         });
-        coordinator.reauthorize_cache(coordinator.scope().unwrap(), |_| Some(revision));
+        coordinator.reauthorize_cache(coordinator.scope().unwrap(), |_| true);
         let second = coordinator.next_cache_probe_candidate().unwrap().0;
         assert_ne!(second.project_revision, first.project_revision);
         assert_eq!(coordinator.disk_probe_count(), 0);

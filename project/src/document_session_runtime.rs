@@ -2122,14 +2122,14 @@ impl<S: AsyncStorage> ProjectDocumentSessionPort for Session<S> {
         })
     }
 
-    fn document_blob_manifest(
+    fn raw_document_blob_manifest(
         &self,
         project: ProjectId,
         asset: AssetId,
         revision: db::AssetRevisionId,
         expected: ProjectRevision,
         context: OperationContext,
-    ) -> ProjectSessionFuture<'_, Vec<db::BlobReference>> {
+    ) -> ProjectSessionFuture<'_, Option<Vec<db::BlobReference>>> {
         Box::pin(self.exact_blob_manifest(project, asset, revision, expected, context))
     }
 

@@ -2,7 +2,7 @@
 //! 安装前，调用方须按 ProjectSession 校验精确键。
 use std::collections::BTreeMap;
 
-use cell_3d::projection::ResourceVersion;
+use crate::thumbnail_cache::ThumbnailDependencies;
 use cell_project::{ProjectSessionErrorCode, ProjectSessionPortError};
 use db::{AssetId, AssetRevisionId};
 
@@ -20,7 +20,7 @@ pub const TRANSIENT_RETRIES: u8 = 3;
 pub struct CachedThumbnail {
     pub key: ThumbnailRequestKey,
     pub raster: ImageRaster,
-    pub dependencies: BTreeMap<AssetId, ResourceVersion>,
+    pub dependencies: ThumbnailDependencies,
     touched: u64,
 }
 
@@ -49,7 +49,9 @@ impl ThumbnailMemoryPolicy {
     }
 
     pub fn assets(&self) -> impl Iterator<Item = AssetId> + '_ {
-        self.cache.keys().copied()
+        self.cache.values().flat_map(|cached| {
+            std::iter::once(cached.key.asset).chain(cached.dependencies.iter().map(|dep| dep.asset))
+        })
     }
 
     pub fn contains(&self, asset: AssetId) -> bool {
@@ -80,16 +82,13 @@ impl ThumbnailMemoryPolicy {
         &mut self,
         scope: ThumbnailScope,
         resources: &BTreeMap<AssetId, ThumbnailResource>,
-        current_revision: impl Fn(AssetId) -> Option<AssetRevisionId>,
+        authorized: impl Fn(&crate::thumbnail_cache::ThumbnailDependency) -> bool,
     ) {
         self.cache.retain(|asset, cached| {
             resources
                 .get(asset)
                 .is_some_and(|resource| resource.revision == cached.key.revision)
-                && cached
-                    .dependencies
-                    .iter()
-                    .all(|(id, version)| current_revision(*id) == Some(version.revision))
+                && cached.dependencies.iter().all(&authorized)
         });
         for cached in self.cache.values_mut() {
             cached.key.project_revision = scope.revision;
@@ -112,7 +111,7 @@ impl ThumbnailMemoryPolicy {
         &mut self,
         key: ThumbnailRequestKey,
         raster: ImageRaster,
-        dependencies: BTreeMap<AssetId, ResourceVersion>,
+        dependencies: ThumbnailDependencies,
         visible: &[AssetId],
     ) -> Result<(), String> {
         let raster = validate_raster(raster)?;
@@ -267,24 +266,22 @@ mod tests {
             .install(
                 root.clone(),
                 raster(),
-                BTreeMap::from([(
-                    dependency,
-                    ResourceVersion {
-                        asset: dependency,
-                        revision: version,
-                    },
-                )]),
+                ThumbnailDependencies::from([crate::thumbnail_cache::ThumbnailDependency {
+                    asset: dependency,
+                    revision: version,
+                    follows_head: true,
+                }]),
                 &[root.asset],
             )
             .unwrap();
-        policy.retain_authorized(scope, &resources, |id| {
-            (id == dependency).then_some(version)
+        policy.retain_authorized(scope, &resources, |dep| {
+            dep.asset == dependency && dep.revision == version
         });
         assert_eq!(
             policy.get(root.asset).unwrap().key.project_revision,
             scope.revision
         );
-        policy.retain_authorized(scope, &resources, |_| None);
+        policy.retain_authorized(scope, &resources, |_| false);
         assert!(!policy.contains(root.asset));
     }
 
@@ -319,7 +316,7 @@ mod tests {
                 .install(
                     key(value),
                     pixels.clone(),
-                    BTreeMap::new(),
+                    ThumbnailDependencies::new(),
                     &[visible.asset],
                 )
                 .unwrap();
@@ -332,7 +329,12 @@ mod tests {
         invalid.width += 1;
         assert!(
             policy
-                .install(key(200), invalid, BTreeMap::new(), &[visible.asset])
+                .install(
+                    key(200),
+                    invalid,
+                    ThumbnailDependencies::new(),
+                    &[visible.asset]
+                )
                 .is_err()
         );
         assert!(!policy.contains(asset(200)));

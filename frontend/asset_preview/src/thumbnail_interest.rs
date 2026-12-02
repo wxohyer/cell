@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cell_project::ProjectRevision;
-use db::{AssetId, AssetKind, AssetRevisionId, ProjectId, ResourceCatalog};
+use db::{AssetId, AssetKind, AssetRevisionId, ProjectId};
 
 use crate::asset_thumbnail::{THUMBNAIL_PROFILE, ThumbnailRequestKey};
 
@@ -129,20 +129,13 @@ impl ThumbnailInterest {
     }
 }
 
-pub fn visible_interest(assets: &[AssetId], catalog: Option<&ResourceCatalog>) -> Vec<AssetId> {
+/// Apply the visible cap only after rejecting missing or ineligible resources.
+pub fn visible_interest(assets: &[AssetId], eligible: impl Fn(AssetId) -> bool) -> Vec<AssetId> {
     let mut seen = BTreeSet::new();
     assets
         .iter()
         .copied()
-        .filter(|asset| {
-            seen.insert(*asset)
-                && catalog.is_none_or(|catalog| {
-                    catalog.assets.get(asset).is_some_and(|record| {
-                        record.id == *asset
-                            && matches!(record.kind, AssetKind::Model | AssetKind::Material)
-                    })
-                })
-        })
+        .filter(|asset| seen.insert(*asset) && eligible(*asset))
         .take(VISIBLE_LIMIT)
         .collect()
 }
@@ -182,9 +175,9 @@ mod tests {
         let ids = (1..=80)
             .flat_map(|value| [asset(value), asset(value)])
             .collect::<Vec<_>>();
-        let visible = visible_interest(&ids, None);
+        let visible = visible_interest(&ids, |id| id >= asset(9));
         assert_eq!(visible.len(), VISIBLE_LIMIT);
-        assert_eq!(visible[0], asset(1));
-        assert_eq!(visible[VISIBLE_LIMIT - 1], asset(VISIBLE_LIMIT as u128));
+        assert_eq!(visible[0], asset(9));
+        assert_eq!(visible[VISIBLE_LIMIT - 1], asset(8 + VISIBLE_LIMIT as u128));
     }
 }

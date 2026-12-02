@@ -357,6 +357,16 @@ pub trait ProjectDocumentSessionPort {
         pin: Option<db::AssetRevisionId>,
         context: cell_storage::OperationContext,
     ) -> ProjectSessionFuture<'_, crate::ProjectAuthorDocument>;
+    /// Authenticated role inventory, including primary content, for an exact Saved raw
+    /// resource. A domain-paged document has no raw role inventory. Reads metadata only.
+    fn raw_document_blob_manifest(
+        &self,
+        project: ProjectId,
+        asset: AssetId,
+        revision: db::AssetRevisionId,
+        expected: ProjectRevision,
+        context: cell_storage::OperationContext,
+    ) -> ProjectSessionFuture<'_, Option<Vec<db::BlobReference>>>;
     /// Auxiliary roles for the exact retained Saved revision of an asset.
     fn document_blob_manifest(
         &self,
@@ -365,7 +375,17 @@ pub trait ProjectDocumentSessionPort {
         revision: db::AssetRevisionId,
         expected: ProjectRevision,
         context: cell_storage::OperationContext,
-    ) -> ProjectSessionFuture<'_, Vec<db::BlobReference>>;
+    ) -> ProjectSessionFuture<'_, Vec<db::BlobReference>> {
+        let manifest = self.raw_document_blob_manifest(project, asset, revision, expected, context);
+        Box::pin(async move {
+            Ok(manifest
+                .await?
+                .unwrap_or_default()
+                .into_iter()
+                .skip(1)
+                .collect())
+        })
+    }
     fn read_document_blob(
         &self,
         request: crate::ProjectResourceBlobRequest,

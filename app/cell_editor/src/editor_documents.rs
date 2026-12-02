@@ -490,7 +490,10 @@ impl EditorDocuments {
                     self.records.insert(
                         key.clone(),
                         Record {
-                            document_view: controller.document_close_handle(asset).ok().flatten(),
+                            document_view: controller
+                                .document_close_handle(asset, kind)
+                                .ok()
+                                .flatten(),
                             asset,
                             kind,
                             root,
@@ -3282,14 +3285,13 @@ impl EditorDocuments {
         if action.kind != UiActionKind::CloseRequested {
             return Some(controller.open_document(project, asset));
         }
-        match self
-            .records
-            .get(&key)
-            .and_then(|record| record.document_view)
-            .map_or_else(
-                || controller.document_close_handle(asset),
-                |view| Ok(Some(view)),
-            ) {
+        let Some(record) = self.records.get(&key) else {
+            return None;
+        };
+        match record.document_view.map_or_else(
+            || controller.document_close_handle(asset, record.kind),
+            |view| Ok(Some(view)),
+        ) {
             Ok(Some(baseline)) => match controller.release_document_view(baseline, true) {
                 Ok(()) => {
                     self.closing.remove(&key);

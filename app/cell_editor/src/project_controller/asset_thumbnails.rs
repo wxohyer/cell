@@ -106,9 +106,9 @@ impl AssetThumbnailState {
     fn reauthorize_cache(
         &mut self,
         scope: ThumbnailScope,
-        current_revision: impl Fn(AssetId) -> Option<AssetRevisionId>,
+        authorized: impl Fn(&thumbnail_cache::ThumbnailDependency) -> bool,
     ) {
-        self.coordinator.reauthorize_cache(scope, current_revision);
+        self.coordinator.reauthorize_cache(scope, authorized);
     }
 
     pub(super) fn clear_failures(&mut self) {
@@ -231,18 +231,7 @@ impl ProjectController {
         }
         // This is only a view projection from already-qualified metadata. New
         // source reads and every completion still use the full session checks.
-        let mut seen = std::collections::BTreeSet::new();
-        let visible = self
-            .asset_thumbnails
-            .coordinator
-            .raw_interest()
-            .iter()
-            .copied()
-            .filter(|asset| {
-                seen.insert(*asset) && self.asset_thumbnails.coordinator.resource(*asset).is_some()
-            })
-            .take(asset_preview::thumbnail_interest::VISIBLE_LIMIT)
-            .collect::<Vec<_>>();
+        let visible = self.asset_thumbnails.coordinator.projected_visible();
         let authorize = visible
             .iter()
             .copied()
@@ -256,17 +245,12 @@ impl ProjectController {
                 .coordinator
                 .scope()
                 .expect("qualified thumbnail scope");
-            let result = self
-                .session
-                .as_ref()
-                .expect("qualified thumbnail session")
-                .authorize_asset_views(scope.project, &authorize, scope.revision);
+            let session = self.session.as_ref().expect("qualified thumbnail session");
+            let result = authorize.chunks(256).try_for_each(|assets| {
+                session.authorize_asset_views(scope.project, assets, scope.revision)
+            });
             match result {
                 Ok(()) => {}
-                Err(error) if error.code() == ProjectSessionErrorCode::Unsupported => {
-                    self.refresh_asset_thumbnails();
-                    return true;
-                }
                 Err(_) => {
                     // Busy, a changed external Head, and revoked permissions all
                     // retire pixels first; the ordinary idle lane can requalify.
@@ -340,11 +324,6 @@ impl ProjectController {
             self.asset_thumbnails.invalidate_scope();
             return;
         }
-        // Re-filter the bounded raw interest after metadata recovery or a parent revision change.
-        // This also admits an item whose kind changed while the visible IDs stayed identical.
-        self.asset_thumbnails
-            .coordinator
-            .refilter_visible(Some(&catalog));
         // Keep only small supported-kind/version metadata for the qualified
         // project scope. A new viewport can then be projected without cloning
         // Catalog or rebuilding Explorer merely because one row scrolled in.
@@ -358,7 +337,8 @@ impl ProjectController {
                     return None;
                 }
                 let revision = record.current_revision?;
-                if catalog.revisions.get(&revision)?.asset_id != record.id {
+                let version = catalog.revisions.get(&revision)?;
+                if version.id != revision || version.asset_id != record.id {
                     return None;
                 }
                 Some((
@@ -373,13 +353,25 @@ impl ProjectController {
         self.asset_thumbnails
             .coordinator
             .set_projected_resources(resources);
-        self.asset_thumbnails.reauthorize_cache(scope, |id| {
-            catalog
-                .assets
-                .get(&id)
-                .filter(|record| record.id == id)
-                .and_then(|record| record.current_revision)
-        });
+        let visible = self.asset_thumbnails.coordinator.projected_visible();
+        self.asset_thumbnails.coordinator.set_visible(visible);
+        self.asset_thumbnails
+            .reauthorize_cache(scope, |dependency| dependency.matches(&catalog));
+        let cached = self
+            .asset_thumbnails
+            .coordinator
+            .cached_assets()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        if cached.chunks(256).any(|assets| {
+            session
+                .authorize_asset_views(scope.project, assets, scope.revision)
+                .is_err()
+        }) {
+            self.asset_thumbnails.invalidate_scope();
+            return;
+        }
         if self
             .asset_thumbnails
             .coordinator
@@ -648,10 +640,10 @@ impl ProjectController {
         {
             return None;
         }
-        self.asset_thumbnails
-            .coordinator
-            .jobs_mut()
-            .begin_gpu(key.clone(), snapshot.current_versions.clone());
+        self.asset_thumbnails.coordinator.jobs_mut().begin_gpu(
+            key.clone(),
+            thumbnail_cache::snapshot_dependencies(&snapshot),
+        );
         Some((key, snapshot))
     }
 
@@ -673,6 +665,20 @@ impl ProjectController {
             return false;
         }
         let key = result.key.clone();
+        if let Some(dependencies) = self
+            .asset_thumbnails
+            .coordinator
+            .jobs()
+            .gpu_dependencies(&key)
+            && let Err(cause) = self.authorize_thumbnail_result(&key, dependencies)
+        {
+            self.asset_thumbnails
+                .coordinator
+                .jobs_mut()
+                .discard_gpu(&key);
+            self.asset_thumbnails.read_failed(&key, &cause);
+            return false;
+        }
         let accepted = self.asset_thumbnails.complete_gpu(result);
         if accepted {
             let cached = self
@@ -690,6 +696,20 @@ impl ProjectController {
             }
         }
         accepted
+    }
+
+    fn authorize_thumbnail_result(
+        &self,
+        key: &ThumbnailRequestKey,
+        dependencies: &thumbnail_cache::ThumbnailDependencies,
+    ) -> Result<(), ProjectSessionPortError> {
+        let assets = std::iter::once(key.asset)
+            .chain(dependencies.iter().map(|dep| dep.asset))
+            .collect::<Vec<_>>();
+        self.session
+            .as_ref()
+            .expect("qualified thumbnail scope")
+            .authorize_asset_views(key.project, &assets, key.project_revision)
     }
 
     fn dispatch_next_thumbnail_cache_write(&mut self) {
@@ -824,7 +844,15 @@ impl ProjectController {
             {
                 match event.result {
                     Ok(ThumbnailReadResult::Disk(hit)) => {
-                        self.asset_thumbnails.complete_disk(event.key, hit);
+                        match self.authorize_thumbnail_result(&event.key, &hit.dependencies) {
+                            Ok(()) => self.asset_thumbnails.complete_disk(event.key, hit),
+                            Err(cause) if cause.code() == ProjectSessionErrorCode::Unsupported => {
+                                self.asset_thumbnails
+                                    .coordinator
+                                    .record_cache_miss(event.key, None);
+                            }
+                            Err(cause) => self.asset_thumbnails.read_failed(&event.key, &cause),
+                        }
                     }
                     Ok(ThumbnailReadResult::DiskMiss(fault)) => {
                         if let Some(error) = &fault {
@@ -967,6 +995,45 @@ mod tests {
     use super::super::tests::{controller_fixture, drain_scene_tasks};
     use super::*;
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn import_thumbnail_fixture(controller: &mut ProjectController, name: &str) {
+        fn settle(controller: &mut ProjectController) {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while controller.needs_background_poll()
+                || controller.has_pending_publication()
+                || controller.has_pending_operation()
+            {
+                if let Some(result) = controller.poll_async() {
+                    assert!(result.error_code.is_none(), "fixture setup: {result:?}");
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "fixture directory did not settle"
+                );
+                std::thread::yield_now();
+            }
+        }
+        settle(controller);
+        let imported = controller.scene_import_glb(
+            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
+            name.into(),
+        );
+        let results = drain_scene_tasks(controller, imported);
+        assert!(
+            results.iter().all(|result| result.error_code.is_none()),
+            "fixture import: {results:?}"
+        );
+        settle(controller);
+        let saved = controller.save_project();
+        let results = drain_scene_tasks(controller, saved);
+        assert!(
+            results.iter().all(|result| result.error_code.is_none()),
+            "fixture save: {results:?}"
+        );
+        settle(controller);
+        controller.refresh();
+    }
+
     fn asset(value: u128) -> AssetId {
         AssetId::from_bytes(value.to_be_bytes()).unwrap()
     }
@@ -1029,13 +1096,13 @@ mod tests {
             root.clone(),
             ThumbnailCacheHit {
                 raster: raster(),
-                dependencies: BTreeMap::from([(
-                    dependent,
-                    ResourceVersion {
+                dependencies: thumbnail_cache::ThumbnailDependencies::from([
+                    thumbnail_cache::ThumbnailDependency {
                         asset: dependent,
                         revision: pinned,
+                        follows_head: true,
                     },
-                )]),
+                ]),
             },
         );
         current.rebase_same_project();
@@ -1054,7 +1121,9 @@ mod tests {
                     kind: AssetKind::Model,
                 },
             )]));
-        current.reauthorize_cache(scope, |id| (id == dependent).then_some(pinned));
+        current.reauthorize_cache(scope, |dep| {
+            dep.asset == dependent && dep.revision == pinned
+        });
         assert!(current.next_candidate().is_none());
         assert_eq!(
             current
@@ -1067,7 +1136,7 @@ mod tests {
         );
 
         let newer = AssetRevisionId::from_bytes(200_u128.to_be_bytes()).unwrap();
-        current.reauthorize_cache(scope, |id| (id == dependent).then_some(newer));
+        current.reauthorize_cache(scope, |dep| dep.asset == dependent && dep.revision == newer);
         assert_eq!(current.coordinator.cache_len(), 0);
         assert_eq!(current.next_candidate().unwrap().0.asset, root.asset);
     }
@@ -1084,7 +1153,7 @@ mod tests {
         current
             .coordinator
             .jobs_mut()
-            .begin_gpu(first.clone(), BTreeMap::new());
+            .begin_gpu(first.clone(), Default::default());
         assert!(current.is_pending(), "the one-task gate must remain held");
         assert!(current.next_candidate().is_some());
         assert!(
@@ -1108,7 +1177,7 @@ mod tests {
         current
             .coordinator
             .jobs_mut()
-            .begin_gpu(second.clone(), BTreeMap::new());
+            .begin_gpu(second.clone(), Default::default());
         assert!(!current.needs_background_poll());
         assert!(current.complete_gpu(ThumbnailResult {
             key: second,
@@ -1144,7 +1213,7 @@ mod tests {
             current
                 .coordinator
                 .jobs_mut()
-                .begin_gpu(stale.clone(), BTreeMap::new());
+                .begin_gpu(stale.clone(), Default::default());
             assert!(!current.complete_gpu(ThumbnailResult {
                 key: stale,
                 result: Ok(raster())
@@ -1156,7 +1225,7 @@ mod tests {
         hidden
             .coordinator
             .jobs_mut()
-            .begin_gpu(original.clone(), BTreeMap::new());
+            .begin_gpu(original.clone(), Default::default());
         hidden.coordinator.clear_visible();
         assert!(!hidden.complete_gpu(ThumbnailResult {
             key: original,
@@ -1173,7 +1242,7 @@ mod tests {
         current
             .coordinator
             .jobs_mut()
-            .begin_gpu(current_key.clone(), BTreeMap::new());
+            .begin_gpu(current_key.clone(), Default::default());
         assert!(!current.complete_gpu(ThumbnailResult {
             key: key(11),
             result: Ok(raster())
@@ -1196,7 +1265,7 @@ mod tests {
         current
             .coordinator
             .jobs_mut()
-            .begin_gpu(old.clone(), BTreeMap::new());
+            .begin_gpu(old.clone(), Default::default());
         current.coordinator.complete_disk(
             old.clone(),
             ThumbnailCacheHit {
@@ -1247,7 +1316,7 @@ mod tests {
         current
             .coordinator
             .jobs_mut()
-            .begin_gpu(id.clone(), BTreeMap::new());
+            .begin_gpu(id.clone(), Default::default());
         let mut invalid = raster();
         invalid.width += 1;
         assert!(current.complete_gpu(ThumbnailResult {
@@ -1261,7 +1330,7 @@ mod tests {
         current
             .coordinator
             .jobs_mut()
-            .begin_gpu(id.clone(), BTreeMap::new());
+            .begin_gpu(id.clone(), Default::default());
         assert!(current.complete_gpu(ThumbnailResult {
             key: id.clone(),
             result: Err("no GPU".into())
@@ -1275,7 +1344,7 @@ mod tests {
         let ids: Vec<_> = (1..=80)
             .flat_map(|value| [asset(value), asset(value)])
             .collect();
-        let interest = visible_interest(&ids, None);
+        let interest = visible_interest(&ids, |_| true);
         assert_eq!(interest.len(), VISIBLE_LIMIT);
         assert_eq!(interest[0], asset(1));
         assert_eq!(interest[VISIBLE_LIMIT - 1], asset(VISIBLE_LIMIT as u128));
@@ -1327,21 +1396,7 @@ mod tests {
     #[test]
     fn thumbnail_completion_that_discovers_external_revision_keeps_full_model_projection() {
         let (_dir, mut controller) = controller_fixture("ThumbnailExternalRevision");
-        let imported = controller.scene_import_glb(
-            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
-            "External.glb".into(),
-        );
-        assert!(
-            drain_scene_tasks(&mut controller, imported)
-                .iter()
-                .all(|o| o.error_code.is_none())
-        );
-        let saved = controller.save_project();
-        assert!(
-            drain_scene_tasks(&mut controller, saved)
-                .iter()
-                .all(|o| o.error_code.is_none())
-        );
+        import_thumbnail_fixture(&mut controller, "External.glb");
         let deadline = Instant::now() + Duration::from_secs(10);
         while controller.needs_background_poll() || controller.has_pending_publication() {
             controller.poll_async_without_publication();
@@ -1367,14 +1422,19 @@ mod tests {
         let project = session.manifest().project_id;
         let previous = controller.document_revision;
         let result = pollster::block_on(session.execute_command(
-            cell_project::ProjectCommand::CreateFolder {
+            cell_project::ProjectCommand::CreateAsset {
+                kind: AssetKind::Custom("ui".into()),
                 parent: cell_project::ProjectEntryRef::Project { id: project },
-                name: "External folder".into(),
+                name: "External.eui".into(),
             },
             "external catalog actor".into(),
         ))
         .unwrap();
-        assert_eq!(result.status, cell_project::ProjectCommandStatus::Applied);
+        assert!(matches!(
+            result.status,
+            cell_project::ProjectCommandStatus::Applied
+                | cell_project::ProjectCommandStatus::AcceptedInSession
+        ));
         assert_eq!(
             controller.document_revision, previous,
             "this controller has not consumed the external actor's result"
@@ -1417,33 +1477,8 @@ mod tests {
     #[test]
     fn visible_disk_hit_is_installed_without_waiting_for_generation_idle() {
         let (_project_dir, mut controller) = controller_fixture("ThumbnailHotCache");
-        let imported = controller.scene_import_glb(
-            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
-            "HotCache.glb".into(),
-        );
-        assert!(
-            drain_scene_tasks(&mut controller, imported)
-                .iter()
-                .all(|outcome| outcome.error_code.is_none())
-        );
-        let imported = controller.scene_import_glb(
-            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
-            "HotCacheSecond.glb".into(),
-        );
-        assert!(
-            drain_scene_tasks(&mut controller, imported)
-                .iter()
-                .all(|outcome| outcome.error_code.is_none())
-        );
-        // Cache ordering requires a stable published source. Finish the real
-        // import setup and its recovery receipts before capturing request keys;
-        // the background autosave/recovery lanes must not own this cache probe.
-        let saved = controller.save_project();
-        assert!(
-            drain_scene_tasks(&mut controller, saved)
-                .iter()
-                .all(|outcome| outcome.error_code.is_none())
-        );
+        import_thumbnail_fixture(&mut controller, "HotCache.glb");
+        import_thumbnail_fixture(&mut controller, "HotCacheSecond.glb");
         let deadline = Instant::now() + Duration::from_secs(10);
         while controller.needs_background_poll() || controller.has_pending_publication() {
             if let Some(outcome) = controller.poll_async_without_publication() {
@@ -1459,9 +1494,12 @@ mod tests {
             );
             std::thread::yield_now();
         }
-        #[cfg(feature = "memory-authoring-test")]
-        {
-            let session = controller.session.as_ref().unwrap();
+        let session = controller.session.as_ref().unwrap();
+        if let Some(documents) = session.document_session() {
+            let state = documents.state().unwrap();
+            assert!(!state.dirty && !state.save_in_flight && !state.publication_uncertain);
+        } else {
+            #[cfg(feature = "memory-authoring-test")]
             assert!(
                 session
                     .session_is_fully_published(
@@ -1491,7 +1529,7 @@ mod tests {
         pollster::block_on(thumbnail_cache::save(
             store.as_ref(),
             ThumbnailIdentity::from(&key),
-            &BTreeMap::new(),
+            &Default::default(),
             &raster(),
             &OperationContext::default(),
             CacheLimits::NATIVE,
@@ -1595,15 +1633,7 @@ mod tests {
     fn consecutive_gpu_results_are_both_saved_while_first_cache_write_is_pending() {
         let (_project_dir, mut controller) = controller_fixture("ThumbnailWriteBehind");
         for name in ["First.glb", "Second.glb"] {
-            let imported = controller.scene_import_glb(
-                include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
-                name.into(),
-            );
-            assert!(
-                drain_scene_tasks(&mut controller, imported)
-                    .iter()
-                    .all(|outcome| outcome.error_code.is_none())
-            );
+            import_thumbnail_fixture(&mut controller, name);
         }
         // Imports can finish while their view metadata is still deferred. This
         // fixture needs a qualified source before injecting GPU completions;
@@ -1636,7 +1666,7 @@ mod tests {
                 .asset_thumbnails
                 .coordinator
                 .jobs_mut()
-                .begin_gpu(key.clone(), BTreeMap::new());
+                .begin_gpu(key.clone(), Default::default());
             let accepted = controller.accept_asset_thumbnail_result(ThumbnailResult {
                 key: key.clone(),
                 result: Ok(raster()),
@@ -1694,15 +1724,7 @@ mod tests {
     #[test]
     fn cache_write_failure_keeps_visible_gpu_thumbnail_and_records_diagnostic() {
         let (_project_dir, mut controller) = controller_fixture("ThumbnailWriteFailure");
-        let imported = controller.scene_import_glb(
-            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
-            "Failure.glb".into(),
-        );
-        assert!(
-            drain_scene_tasks(&mut controller, imported)
-                .iter()
-                .all(|outcome| outcome.error_code.is_none())
-        );
+        import_thumbnail_fixture(&mut controller, "Failure.glb");
         let asset = controller.material_preview_models()[0].0;
         controller.set_visible_asset_thumbnails(&[asset]);
         let key = controller
@@ -1716,7 +1738,7 @@ mod tests {
             .asset_thumbnails
             .coordinator
             .jobs_mut()
-            .begin_gpu(key.clone(), BTreeMap::new());
+            .begin_gpu(key.clone(), Default::default());
         assert!(controller.accept_asset_thumbnail_result(ThumbnailResult {
             key: key.clone(),
             result: Ok(raster()),
@@ -1772,15 +1794,7 @@ mod tests {
     #[test]
     fn hidden_thumbnail_returns_from_memory_without_another_disk_or_gpu_job() {
         let (_dir, mut controller) = controller_fixture("RetainedHiddenThumbnail");
-        let imported = controller.scene_import_glb(
-            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
-            "Retained.glb".into(),
-        );
-        assert!(
-            drain_scene_tasks(&mut controller, imported)
-                .iter()
-                .all(|outcome| outcome.error_code.is_none())
-        );
+        import_thumbnail_fixture(&mut controller, "Retained.glb");
         let assets = controller
             .current_catalog()
             .unwrap()
@@ -1802,7 +1816,7 @@ mod tests {
             .asset_thumbnails
             .coordinator
             .jobs_mut()
-            .begin_gpu(key.clone(), BTreeMap::new());
+            .begin_gpu(key.clone(), Default::default());
         let pixels = raster();
         assert!(controller.accept_asset_thumbnail_result(ThumbnailResult {
             key,
@@ -1828,15 +1842,7 @@ mod tests {
     #[test]
     fn active_cache_miss_defers_model_read_until_idle_request() {
         let (_project_dir, mut controller) = controller_fixture("ThumbnailCacheMiss");
-        let imported = controller.scene_import_glb(
-            include_bytes!("../../fixtures/two-material-cube.glb").to_vec(),
-            "Miss.glb".into(),
-        );
-        assert!(
-            drain_scene_tasks(&mut controller, imported)
-                .iter()
-                .all(|outcome| outcome.error_code.is_none())
-        );
+        import_thumbnail_fixture(&mut controller, "Miss.glb");
         let asset = controller.material_preview_models()[0].0;
         controller.set_visible_asset_thumbnails(&[asset]);
         let cache_dir = tempfile::tempdir().unwrap();

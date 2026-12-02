@@ -1,11 +1,11 @@
 //! 派生缩略图缓存的有界延后写入队列。
 //! 写缓存失败不影响作者资源或 ProjectSession。
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
-use cell_3d::projection::ResourceVersion;
-use db::AssetId;
-
-use crate::{image_decode::ImageRaster, thumbnail_cache::ThumbnailIdentity};
+use crate::{
+    image_decode::ImageRaster,
+    thumbnail_cache::{ThumbnailDependencies, ThumbnailIdentity},
+};
 
 pub const MAX_QUEUED_WRITES: usize = 32;
 
@@ -13,7 +13,7 @@ pub const MAX_QUEUED_WRITES: usize = 32;
 /// 一个已授权 GPU 结果的派生缓存写入项，携带完整缓存身份与依赖。
 pub struct ThumbnailWrite {
     pub identity: ThumbnailIdentity,
-    pub dependencies: BTreeMap<AssetId, ResourceVersion>,
+    pub dependencies: ThumbnailDependencies,
     pub raster: ImageRaster,
 }
 
@@ -111,7 +111,7 @@ impl ThumbnailWriteQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use db::{AssetRevisionId, ProjectId};
+    use db::{AssetId, AssetRevisionId, ProjectId};
 
     fn write(seed: u8) -> ThumbnailWrite {
         ThumbnailWrite {
@@ -121,7 +121,7 @@ mod tests {
                 revision: AssetRevisionId::from_bytes([seed; 16]).unwrap(),
                 profile: 1,
             },
-            dependencies: BTreeMap::new(),
+            dependencies: Default::default(),
             raster: ImageRaster {
                 pixels: vec![seed; 4].into(),
                 width: 1,

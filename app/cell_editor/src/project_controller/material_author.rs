@@ -523,6 +523,17 @@ impl ProjectController {
         }
     }
     fn material_write_access(&self) -> bool {
+        if let Some(documents) = self
+            .session
+            .as_ref()
+            .and_then(|source| source.document_session())
+        {
+            return self
+                .material_author
+                .wanted
+                .and_then(|asset| documents.current_open_document(asset).ok())
+                .is_some_and(|doc| documents.authorize_document_edit(doc.baseline).is_ok());
+        }
         if (self.background_read_in_flight()
             || self.tasks.is_pending()
             || self.external_command_pending)
@@ -1235,30 +1246,74 @@ async fn material_texture_options(
     key: &MaterialReadKey,
     context: &OperationContext,
 ) -> Result<Vec<MaterialTextureOption>, ProjectSessionPortError> {
-    // One authorized metadata page, rather than N try-lock reads over the raw
-    // Catalog. The extra entry detects overflow instead of truncating authority.
-    let mut query = cell_project::ProjectAssetQuery::new(key.project);
-    query.expected_revision = Some(key.revision);
-    query.kinds = vec![AssetKind::Texture];
-    query.limit = 257;
-    let page = crate::run_input::read_with_backoff(context, || session.query_assets(query.clone()))
-        .await?;
-    if page.project != key.project || page.project_revision != key.revision {
-        return Err(ProjectSessionPortError::new(
-            ProjectSessionErrorCode::RevisionConflict,
-            "material texture options",
-            "纹理候选基线已变化",
-        ));
-    }
-    if page.assets.len() > 256 || page.next_cursor.is_some() {
-        return Err(ProjectSessionPortError::new(
+    let overflow = || {
+        ProjectSessionPortError::new(
             ProjectSessionErrorCode::BudgetExceeded,
             "material texture options",
             "授权纹理候选超过256资产",
-        ));
-    }
+        )
+    };
+    let conflict = || {
+        ProjectSessionPortError::new(
+            ProjectSessionErrorCode::RevisionConflict,
+            "material texture options",
+            "纹理候选基线已变化",
+        )
+    };
+    let metadata = if let Some(documents) = session.document_session() {
+        let mut after = None;
+        let mut result = Vec::new();
+        loop {
+            let page = crate::run_input::read_with_backoff(context, || {
+                documents.list_project_documents(
+                    cell_project::ProjectDocumentSource::Author,
+                    after,
+                    128,
+                )
+            })
+            .await?;
+            if page.revision != key.revision {
+                return Err(conflict());
+            }
+            result.extend(
+                page.assets
+                    .into_iter()
+                    .filter(|asset| asset.kind == AssetKind::Texture)
+                    .map(|asset| cell_project::AuthorizedAssetEntry {
+                        asset: asset.id,
+                        kind: asset.kind,
+                        display_name: asset.display_name,
+                        relative_path: asset.path,
+                        saved_revision: asset.current_revision,
+                    }),
+            );
+            if result.len() > 256 {
+                return Err(overflow());
+            }
+            after = page.next_after;
+            if after.is_none() {
+                break;
+            }
+        }
+        result
+    } else {
+        let mut query = cell_project::ProjectAssetQuery::new(key.project);
+        query.expected_revision = Some(key.revision);
+        query.kinds = vec![AssetKind::Texture];
+        query.limit = 257;
+        let page =
+            crate::run_input::read_with_backoff(context, || session.query_assets(query.clone()))
+                .await?;
+        if page.project != key.project || page.project_revision != key.revision {
+            return Err(conflict());
+        }
+        if page.assets.len() > 256 || page.next_cursor.is_some() {
+            return Err(overflow());
+        }
+        page.assets
+    };
     let mut textures = Vec::new();
-    for metadata in page.assets {
+    for metadata in metadata {
         if metadata.kind != AssetKind::Texture {
             return Err(ProjectSessionPortError::new(
                 ProjectSessionErrorCode::InvalidTarget,

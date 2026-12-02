@@ -414,7 +414,7 @@ fn explicit_lights_handoff_keeps_host_authority_and_checks_scratch_before_clone(
         TraceRecipePreviewData::new_from_host(too_small, Arc::new(()))
             .err()
             .unwrap()
-            .contains("灯参数")
+            .contains("参数临时复制超过 Host CPU 上界")
     );
     let mut oversized = make();
     let d = Arc::make_mut(&mut oversized.definition);

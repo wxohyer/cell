@@ -7,9 +7,9 @@ use math::Color32;
 
 use super::*;
 use crate::{
-    DeclarativeUi, FontAtlas, HBox, OverlayDescriptor, OverlayKind, PointerState, Renderer,
-    SizeBox, StyleSheet, UiActionKind, UiDocument, UiInput, UiScene, Widget, WidgetFactoryRegistry,
-    WidgetInvalidation,
+    DeclarativeUi, FontAtlas, HBox, OverlayDescriptor, OverlayKind, OverlayPointerPolicy,
+    PointerState, Renderer, SizeBox, StyleSheet, UiActionKind, UiDocument, UiInput, UiScene,
+    Widget, WidgetFactoryRegistry, WidgetInvalidation,
 };
 
 struct PaintProbe {
@@ -77,6 +77,7 @@ impl Widget for PaintProbe {
     fn overlay_descriptor(&self) -> Option<OverlayDescriptor> {
         self.portal.then(|| OverlayDescriptor {
             portal: true,
+            pointer_policy: OverlayPointerPolicy::BlockWithin,
             ..OverlayDescriptor::popup(OverlayKind::CustomPopup, self.rect)
         })
     }

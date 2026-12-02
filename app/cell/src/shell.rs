@@ -1204,6 +1204,11 @@ impl EuiApplication for PlayerShell {
             host.export_gpu_plans(plans);
         }
     }
+    fn invalidate_detached_ui_surface_residency(&mut self) {
+        if let Some(host) = &mut self.host {
+            host.invalidate_gpu_surface_residency();
+        }
+    }
     fn gpu_ui_surface_ready(
         &mut self,
         image: eui::ExternalImageId,

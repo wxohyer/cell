@@ -537,6 +537,14 @@ impl RuntimeUiHost {
             .values_mut()
             .any(|r| r.driver.set_surface_ready(image, generation, ready))
     }
+
+    /// The display host replaced its renderer and all detached texture allocations.
+    pub fn invalidate_gpu_surface_residency(&mut self) {
+        for record in self.ui.values_mut() {
+            record.driver.invalidate_surface_residency();
+        }
+    }
+
     pub fn renderables(&self) -> Vec<RuntimeUiRenderable> {
         self.ui
             .iter()

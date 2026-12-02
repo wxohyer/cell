@@ -546,6 +546,10 @@ pub trait EuiApplication: 'static {
     /// Append plans from independently laid out UI scenes that share this host's atlases.
     fn gpu_ui_surface_plans(&self, _plans: &mut Vec<eui::UiSurfacePlan>) {}
 
+    /// Withdraw detached UI scenes' residency when a new renderer is installed.
+    /// This affects paint only. Resizing a surface or changing DPI does not call it.
+    fn invalidate_detached_ui_surface_residency(&mut self) {}
+
     /// Route detached scene residency. True requests another layout/paint turn.
     fn gpu_ui_surface_ready(
         &mut self,
@@ -1519,6 +1523,10 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
 
     fn gpu_ui_surface_plans(&self, plans: &mut Vec<eui::UiSurfacePlan>) {
         self.app.gpu_ui_surface_plans(plans);
+    }
+
+    fn invalidate_detached_ui_surface_residency(&mut self) {
+        self.app.invalidate_detached_ui_surface_residency();
     }
 
     fn gpu_ui_surface_ready(
@@ -2842,6 +2850,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             return Err((error.into(), app));
         }
         app.runtime_mut().scene_mut().invalidate_surface_residency();
+        app.invalidate_detached_ui_surface_residency();
         app.runtime_mut().set_scale_factor(scale);
         if let Err(error) = renderer
             .try_update_font_atlas(&bootstrap.context, &app.runtime().font_atlas())

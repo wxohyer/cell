@@ -707,6 +707,14 @@ impl<R: Clone> RuntimeUiInstance<R> {
                 .values_mut()
                 .any(|view| view.scene.set_surface_ready(image, generation, ready))
     }
+
+    pub(crate) fn invalidate_surface_residency(&mut self) {
+        self.built.scene.invalidate_surface_residency();
+        for view in self.other_views.values_mut() {
+            view.scene.invalidate_surface_residency();
+        }
+    }
+
     pub fn state(&self) -> &RuntimeUiState {
         &self.state
     }

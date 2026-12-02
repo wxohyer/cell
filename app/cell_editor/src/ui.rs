@@ -5697,6 +5697,11 @@ impl EuiApplication for CellEditor {
             }
         }
     }
+    fn invalidate_detached_ui_surface_residency(&mut self) {
+        if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
+            live.host.invalidate_gpu_surface_residency();
+        }
+    }
     fn gpu_ui_surface_ready(
         &mut self,
         image: eui::ExternalImageId,

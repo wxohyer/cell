@@ -9,6 +9,8 @@ Web 嵌入可调用 `run_web_app::<U>(spec, canvas)`，复用同一 WebHost 与 
 候选完成退休后才成立，随后可在同页创建新 Host。调用方 Canvas 不被删除，Host 的窗口、
 surface 和监听器随退出释放。每页同时仅支持一个活跃或正在退休的 Host，多个实例使用 iframe。
 旧初始化、首帧验证和设备错误回调不能发布到新 Host；默认 `run_app` 的创建 Canvas 路径保留。
+安装新 Renderer 时，Host 撤销主场景和应用内独立 UI 场景的纹理驻留标记。独立场景通过
+`invalidate_detached_ui_surface_residency` 接收通知并保留控件焦点与输入租约。
 
 窗口激活/失焦同样只经 `InputFrame` 进入 EUI：Host 不另存 Widget 焦点。失焦时 EUI
 保留逻辑焦点用于返回窗口后的恢复，同时停止 IME 平台定位并隐藏焦点视觉。

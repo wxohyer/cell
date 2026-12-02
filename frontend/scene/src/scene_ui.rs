@@ -281,10 +281,10 @@ impl SceneUi {
             ready && frame.write_access && frame.inspector_is_editor,
             frame.pending_author,
         );
-        self.sync_materials(ui, snapshot, version, frame, ready, options);
+        self.sync_components(ui, snapshot, version, frame, ready, options);
     }
 
-    fn sync_materials(
+    fn sync_components(
         &mut self,
         ui: &mut DeclarativeUi,
         snapshot: Option<&SceneResourceSnapshot>,

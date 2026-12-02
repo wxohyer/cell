@@ -1971,29 +1971,6 @@ impl CellEditor {
         true
     }
 
-    fn sync_scene_inspector(&mut self) {
-        let visible = self.inspector_owner == InspectorOwner::Editor
-            && !self.author_surface_is_blueprint()
-            && self.project_controller.active_scene_asset().is_some();
-        let viewport_transform = self.editor_documents.scene_visual_transform();
-        let gizmo_hint = self.editor_documents.scene_gizmo_hint();
-        self.scene_ui.sync(
-            &mut self.declarative,
-            &self.project_controller,
-            visible,
-            self.preview_error.as_deref(),
-            viewport_transform,
-            gizmo_hint.as_deref(),
-        );
-        let hint =
-            UiValue::Text(gizmo_hint.unwrap_or_else(|| "松开提交 · Enter 确认 · Esc 取消".into()));
-        if self.declarative.view_model().get("scene.transform-hint") != Some(&hint) {
-            self.declarative
-                .view_model_mut()
-                .insert("scene.transform-hint".into(), hint);
-        }
-    }
-
     fn refresh_scene_ui(&mut self) {
         self.advance_blueprint_navigation();
         self.resume_active_ui_projection();

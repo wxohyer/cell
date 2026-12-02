@@ -23,7 +23,7 @@
 | [属性协调](src/scene_ui.rs) | `SceneUi`、`SceneUiFrame` | 将授权只读帧投影到属性面板，协调草稿与类型化决策 |
 | [组件属性](src/inspector_components.rs) | `ComponentInspectors`、`ComponentInspectorFrame` | 按真实组件身份保留动态属性组及其输入租约 |
 | [变换编辑](src/inspector_transform.rs)、[变换行](src/inspector_transform_rows.rs) | `TransformDraft`、`TransformEditState` | 按轴订阅变换值，处理旋转、比例缩放、重置与一次确认 |
-| [材质编辑](src/inspector_material.rs) | `MaterialEditState`、`MaterialBindingRows`、`MaterialDecision` | 每组件的材质槽、继承/覆盖、精确版本与选择反馈 |
+| [材质绑定](src/inspector_material.rs) | `MaterialEditState`、`MaterialBindingRows`、`MaterialDecision` | 每组件的材质槽引用、继承/覆盖、精确版本与选择反馈 |
 | [参数编辑](src/inspector_parameters.rs) | `ParameterControls`、`ParameterIntent` | 灯光、相机的类型化字段与草稿 |
 | [形体、相机控制器与声音](src/inspector_parametric.rs) | `ParametricControls`、`ControllerControls`、`AudioControls` | 参数几何、曲线点、控制器配置及音源/监听器面板 |
 | [剖切](src/inspector_section.rs) | `SectionInspector`、`SectionDecision` | 实体及子树的局部剖切候选与明确应用 |
@@ -40,11 +40,15 @@
 `toolbar.eui.xml` 声明工具命令，`inspector.eui.xml` 与 `inspector_component.eui.xml` 声明属性结构，
 `hierarchy.eui.xml` 声明层级挂载点；材质、显示和特效绑定使用各自模板。
 模板按 UI 线程复用解析结果，每份文档/动态字段保留自己的 Widget 身份和命令元数据。
+属性页外壳、组件模板、变换行和材质槽行使用统一 Inspector 样式，字段通过
+`InspectorRow` 共用左侧标签与右侧编辑列。
 
 - **变换**：位置、旋转、缩放各占一行，XYZ 并排显示，复用共享 Inspector 挂载和原生 EUI 数字输入。
   旋转以度显示，比例缩放和分项、整体重置沿用原命令。折叠变换组时卸载三行并取消轴订阅，展开后读取当前值。数值按轴独立更新。
 - **组件参数**：灯光、Camera、Orbit/PlanarMove/Fly、参数化 Mesh/Curve、AudioSource/AudioListener。
   仅真实存在且有能力的组件显示可写字段，缺少专用编辑器时显示只读概况。
+- **材质槽**：在 MeshRenderer、PrefabInstance 或支持材质的参数几何组件下选择该槽的绑定与精确版本。
+  打开 Material 资源可编辑其[完整 PBR 定义](../asset_preview/docs/material-definition-inspector.md)。
 - **参数几何**：控制点选择是视图状态；形体参数、曲线手柄、NURBS 配置通过领域纯校验。
   尺寸、分段、UV 等字段在同一行显示标签和输入控件。
   圆转换与闭合等分配持久点身份的操作使用正式命令；大几何不在字段更新时同步生成。

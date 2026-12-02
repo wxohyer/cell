@@ -12,7 +12,7 @@ use eui::{
     BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue,
     UiSelectionKey, WidgetId,
 };
-use eui_components::inspector::{InspectorPanel, InspectorRow};
+use eui_components::inspector::{InspectorPanel, InspectorRow, register_row_factory};
 use scene_editor::SceneResourceSnapshot;
 use scene_editor::{SceneMaterialTarget, SceneMaterialValue};
 
@@ -22,7 +22,7 @@ thread_local! {
     static BINDING_TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
         "scene", "material-binding", 1,
         include_str!("../ui/material_binding.eui.xml"),
-        include_str!("../ui/inspector.eui.css"),
+        crate::INSPECTOR_STYLES,
     ).expect("valid Scene material binding template");
 }
 
@@ -126,7 +126,8 @@ impl MaterialBindingRows {
             ui.runtime_mut().scene_mut(),
             &desired.iter().cloned().collect::<Vec<_>>(),
             |_| {
-                let factories = eui::WidgetFactoryRegistry::new();
+                let mut factories = eui::WidgetFactoryRegistry::new();
+                register_row_factory(&mut factories)?;
                 let mut template =
                     BINDING_TEMPLATE.with(|parsed| parsed.instantiate(&factories, &theme))?;
                 Ok(InspectorRow::new(
@@ -296,6 +297,7 @@ pub struct MaterialTextSummary {
 }
 
 /// 生成材质说明所需的作者/预览可用状态，不携带写入权限凭据。
+#[derive(Clone, Copy)]
 pub struct MaterialTextStatus<'a> {
     pub preview_blocked: bool,
     pub author_pending: bool,
@@ -310,7 +312,6 @@ pub struct MaterialTextStatus<'a> {
 pub struct MaterialWidgetIds {
     pub tabs: WidgetId,
     pub slot: WidgetId,
-
     pub state: WidgetId,
     pub empty: WidgetId,
     pub extent: WidgetId,
@@ -327,7 +328,6 @@ impl MaterialWidgetIds {
         Ok(Self {
             tabs: id("scene-material-tabs")?,
             slot: id("scene-material-slot")?,
-
             state: id("scene-material-state")?,
             empty: id("scene-material-empty")?,
             extent: id("scene-material-extent")?,
@@ -343,12 +343,12 @@ impl MaterialWidgetIds {
     }
 }
 
-pub fn sync_widgets(
+pub(super) fn sync_material_widgets(
     ui: &mut DeclarativeUi,
     ids: MaterialWidgetIds,
     presented: Option<&MaterialPresentation>,
     changed: bool,
-    text: MaterialTextSummary,
+    text: &MaterialTextSummary,
 ) {
     let slot = presented.and_then(MaterialPresentation::selected);
     let enabled = presented.is_some_and(|presentation| presentation.context.enabled);
@@ -405,7 +405,7 @@ pub fn sync_widgets(
                     _ => 32.,
                 }));
         });
-    for (id, value) in [(ids.state, text.state), (ids.empty, text.empty)] {
+    for (id, value) in [(ids.state, &text.state), (ids.empty, &text.empty)] {
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(id, |widget| {

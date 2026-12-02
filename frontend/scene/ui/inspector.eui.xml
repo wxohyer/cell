@@ -1,20 +1,23 @@
 <Visibility id="scene-entity-visible" state="collapsed" slot-cross-align="stretch">
-  <Collapse id="scene-entity-group" class="ce-component-group" bordered="false" size="medium">
+  <Collapse id="scene-entity-group" class="inspector-group" bordered="false" size="medium">
     <CollapseItem key="entity" label="实体" expanded="true">
-      <HBox padding="12 3" spacing="0">
-        <Checkbox id="scene-entity-active" text="启用实体"/>
-      </HBox>
+      <VBox padding="0" spacing="0">
+        <InspectorRow slot-cross-align="stretch">
+          <Label class="inspector-label" text="启用实体"/>
+          <Checkbox id="scene-entity-active" class="inspector-checkbox" text=""/>
+        </InspectorRow>
+      </VBox>
     </CollapseItem>
   </Collapse>
 </Visibility>
 <Visibility id="scene-transform-visible" state="collapsed" slot-cross-align="stretch">
-  <Collapse id="scene-transform-group" class="ce-transform-group" bordered="false" size="medium">
+  <Collapse id="scene-transform-group" class="inspector-group" bordered="false" size="medium">
     <CollapseItem key="transform" label="变换" icon-ref="cell/editor/axis" expanded="true">
       <HeaderExtra start="160" end="8">
         <SizeBox height="28" padding="0">
           <AnchorPanel>
             <SizeBox height="28" width="28" padding="0" slot-x="point(1, -28px)" slot-y="point(0, 0px)">
-              <Dropdown id="scene-transform-menu" class="ce-transform-menu" label="⋯" placement="bottom-right">
+              <Dropdown id="scene-transform-menu" class="ce-scene-inspector-menu" label="⋯" placement="bottom-right">
                 <MenuItem key="reset-all" label="重置变换"/>
                 <MenuItem key="reset-position" label="重置位置"/>
                 <MenuItem key="reset-rotation" label="重置旋转"/>
@@ -26,49 +29,56 @@
       </HeaderExtra>
       <Content>
         <VBox padding="0" spacing="0" slot-cross-align="stretch">
-          <VBox id="scene-transform-rows" padding="3 0" spacing="9" slot-cross-align="stretch"/>
+          <VBox id="scene-transform-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
           <HBox padding="12 4" spacing="6" slot-cross-align="stretch">
-            <Label class="ce-transform-caption" text="局部坐标" slot-grow="1" slot-cross-align="center"/>
+            <Label class="inspector-note" text="局部坐标" slot-grow="1" slot-cross-align="center"/>
             <Button id="scene-scale-link" class="ce-transform-link" icon-ref="cell/editor/binding-link" tooltip="等比缩放" slot-cross-align="center"/>
           </HBox>
-          <Label class="ce-transform-hint" text="松开提交 · Enter 确认 · Esc 取消"/>
+          <Label class="inspector-note ce-scene-inspector-note" text="松开提交 · Enter 确认 · Esc 取消"/>
         </VBox>
       </Content>
     </CollapseItem>
   </Collapse>
 </Visibility>
 <Visibility id="section-visible" state="collapsed" slot-cross-align="stretch">
-  <Collapse id="section-group" class="ce-component-group" bordered="false" size="medium">
+  <Collapse id="section-group" class="inspector-group inspector-subgroup" bordered="false" size="medium">
     <CollapseItem key="section-plane" label="剖切平面" icon-ref="cell/editor/axis" expanded="false">
-      <VBox padding="8" spacing="7">
-        <Label text="模式"/>
-        <Select id="section-mode" value="inherit">
-          <Option value="inherit" label="继承父级"/>
-          <Option value="enabled" label="启用局部剖切"/>
-          <Option value="disabled" label="关闭并停止继承"/>
-        </Select>
-        <Label text="局部法线方向"/>
-        <SizeBox height="30" padding="0" slot-cross-align="stretch">
-          <AxisTripleField class="ce-transform-triplet" labels="inside">
+      <VBox padding="0" spacing="0">
+        <InspectorRow slot-cross-align="stretch">
+          <Label class="inspector-label" text="模式"/>
+          <Select id="section-mode" class="inspector-choice" value="inherit">
+            <Option value="inherit" label="继承父级"/>
+            <Option value="enabled" label="启用局部剖切"/>
+            <Option value="disabled" label="关闭并停止继承"/>
+          </Select>
+        </InspectorRow>
+        <InspectorRow slot-cross-align="stretch">
+          <Label class="inspector-label" text="局部法线"/>
+          <AxisTripleField class="ce-scene-axis-fields" labels="inside">
             <X>
-              <InputNumber id="section-normal-x" class="ce-transform-triplet-input" value="0" step="0.1" format="#.###"/>
+              <InputNumber id="section-normal-x" class="inspector-number ce-scene-axis-number" value="0" step="0.1" format="#.###"/>
             </X>
             <Y>
-              <InputNumber id="section-normal-y" class="ce-transform-triplet-input" value="0" step="0.1" format="#.###"/>
+              <InputNumber id="section-normal-y" class="inspector-number ce-scene-axis-number" value="0" step="0.1" format="#.###"/>
             </Y>
             <Z>
-              <InputNumber id="section-normal-z" class="ce-transform-triplet-input" value="1" step="0.1" format="#.###"/>
+              <InputNumber id="section-normal-z" class="inspector-number ce-scene-axis-number" value="1" step="0.1" format="#.###"/>
             </Z>
           </AxisTripleField>
-        </SizeBox>
-        <Label text="偏移（局部单位）"/>
-        <InputNumber id="section-offset" value="0" step="0.001" format="#.####"/>
-        <Select id="section-side" value="positive">
-          <Option value="positive" label="保留法线正侧"/>
-          <Option value="negative" label="保留法线负侧"/>
-        </Select>
-        <Label id="section-status" class="ce-muted" text="局部坐标 · 影响子树 · 无封盖"/>
-        <HBox padding="0" spacing="6">
+        </InspectorRow>
+        <InspectorRow slot-cross-align="stretch">
+          <Label class="inspector-label" text="局部偏移"/>
+          <InputNumber id="section-offset" class="inspector-number ce-scene-field-number" value="0" step="0.001" format="#.####"/>
+        </InspectorRow>
+        <InspectorRow slot-cross-align="stretch">
+          <Label class="inspector-label" text="保留侧"/>
+          <Select id="section-side" class="inspector-choice" value="positive">
+            <Option value="positive" label="保留法线正侧"/>
+            <Option value="negative" label="保留法线负侧"/>
+          </Select>
+        </InspectorRow>
+        <Label id="section-status" class="inspector-note ce-scene-inspector-note" text="局部坐标 · 影响子树 · 无封盖"/>
+        <HBox padding="12 3" spacing="6">
           <Button id="section-apply" text="应用剖切" slot-grow="1"/>
           <Button id="section-cancel" text="取消草稿" slot-grow="1"/>
         </HBox>

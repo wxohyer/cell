@@ -1,10 +1,11 @@
-//! Mount the domain inspectors and supply their active document contexts.
+//! 工作台属性页的挂载和路由。各前端从当前文档取得上下文，自行管理属性行及编辑草稿。
+use super::InspectorOwner;
 use crate::project_controller::ProjectController;
 use asset_preview::material_inspector::MaterialDefinitionInspector;
 use blueprint_editor_frontend::{
     blueprint_surface::BlueprintViews, inspector::BlueprintNodeInspector,
 };
-use eui::{BuildOutput, DeclarativeError, DeclarativeUi};
+use eui::{BuildOutput, DeclarativeError, DeclarativeUi, UiValue};
 use ui_editor_frontend::{UiAuthorViews, inspector::UiWidgetInspector};
 
 pub(super) struct InspectorHost {
@@ -13,6 +14,7 @@ pub(super) struct InspectorHost {
     pub(super) material: MaterialDefinitionInspector,
     blueprint_owner: Option<(db::ProjectId, db::AssetId)>,
 }
+
 impl InspectorHost {
     pub(super) fn new(output: &BuildOutput) -> Result<Self, DeclarativeError> {
         Ok(Self {
@@ -22,6 +24,7 @@ impl InspectorHost {
             blueprint_owner: None,
         })
     }
+
     pub(super) fn sync_ui(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -34,11 +37,13 @@ impl InspectorHost {
         let before = self.ui.work();
         self.ui.sync(ui, views, owner)?;
         let after = self.ui.work();
+        // 读取后展示值可能相同。只有内容、布局或挂载变化才需要宿主刷新。
         Ok(before.writes != after.writes
             || before.layouts != after.layouts
             || before.mounted != after.mounted
             || before.removed != after.removed)
     }
+
     pub(super) fn sync_blueprint(
         &mut self,
         ui: &mut DeclarativeUi,
@@ -69,9 +74,32 @@ impl InspectorHost {
 }
 
 impl super::CellEditor {
+    pub(super) fn sync_scene_inspector(&mut self) {
+        let visible = self.inspector_owner == InspectorOwner::Editor
+            && !self.author_surface_is_blueprint()
+            && self.project_controller.active_scene_asset().is_some();
+        let viewport_transform = self.editor_documents.scene_visual_transform();
+        let gizmo_hint = self.editor_documents.scene_gizmo_hint();
+        self.scene_ui.sync(
+            &mut self.declarative,
+            &self.project_controller,
+            visible,
+            self.preview_error.as_deref(),
+            viewport_transform,
+            gizmo_hint.as_deref(),
+        );
+        let hint =
+            UiValue::Text(gizmo_hint.unwrap_or_else(|| "松开提交 · Enter 确认 · Esc 取消".into()));
+        if self.declarative.view_model().get("scene.transform-hint") != Some(&hint) {
+            self.declarative
+                .view_model_mut()
+                .insert("scene.transform-hint".into(), hint);
+        }
+    }
+
     pub(super) fn select_inspector_tab(&mut self) {
         use crate::editor_registry::EditorKind;
-        let key = if self.inspector_owner != super::InspectorOwner::Editor {
+        let key = if self.inspector_owner != InspectorOwner::Editor {
             "other"
         } else if self.author_surface_is_blueprint() {
             "blueprint"

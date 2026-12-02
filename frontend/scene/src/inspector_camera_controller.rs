@@ -452,7 +452,7 @@ mod tests {
         for width in [300., 220.] {
             let mut ui = DeclarativeUi::new_with_theme(
                 include_str!("../ui/inspector_component.eui.xml"),
-                include_str!("../ui/inspector.eui.css"),
+                crate::INSPECTOR_STYLES,
                 &crate::inspector_components::component_inspector_factories().unwrap(),
                 Default::default(),
                 eui::Theme::dark(),
@@ -487,7 +487,10 @@ mod tests {
                         })
                         .unwrap();
                     assert!(
-                        bounds.width() >= 180. && bounds.height() >= 28.,
+                        bounds.min.x >= 74.
+                            && bounds.max.x <= width
+                            && bounds.width() >= 90.
+                            && bounds.height() >= 24.,
                         "{kind:?} {field:?} at {width}: {bounds:?}"
                     );
                     let point = (bounds.min + bounds.max) * 0.5;

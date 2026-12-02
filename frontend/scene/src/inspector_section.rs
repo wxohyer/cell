@@ -431,7 +431,7 @@ mod tests {
         let mut factories = eui::WidgetFactoryRegistry::new();
         eui_components::register_declarative_factories(&mut factories).unwrap();
         let panel = format!(
-            "<TabView tab-bar=\"hidden\" selected-key=\"scene\">{}</TabView>",
+            "<TabView tab-bar=\"hidden\" selected-key=\"scene\" outer-padding=\"0\" content-padding=\"0\" border-width=\"0\">{}</TabView>",
             crate::INSPECTOR_TEMPLATE
         );
         let shell = if hierarchy {
@@ -480,13 +480,13 @@ mod tests {
 
     const VIEWPORT: math::Vec2 = math::Vec2::new(480., 900.);
 
-    fn settle_section(ui: &mut DeclarativeUi) {
+    fn settle_section(ui: &mut DeclarativeUi, size: math::Vec2) {
         // A programmatic expansion starts the normal Collapse transition at zero. Advance
         // actual layout frames before requesting focus; collapsed content cannot receive it.
         let scene = ui.runtime_mut().scene_mut();
         for _ in 0..3 {
             scene.update(
-                VIEWPORT,
+                size,
                 eui::UiInput {
                     delta_seconds: 1.,
                     ..Default::default()
@@ -529,7 +529,7 @@ mod tests {
         expand_section(&mut ui, &view.section);
         view.section
             .sync(&mut ui, Some(baseline.clone()), true, false);
-        settle_section(&mut ui);
+        settle_section(&mut ui, VIEWPORT);
         let offset = view.section.numbers[3];
         ui.runtime_mut().scene_mut().request_focus(offset);
         let frame = ui.runtime_mut().update(VIEWPORT);
@@ -659,7 +659,7 @@ mod tests {
         expand_section(&mut ui, &view.section);
         view.section
             .sync(&mut ui, Some(baseline.clone()), true, false);
-        settle_section(&mut ui);
+        settle_section(&mut ui, VIEWPORT);
         let offset = view.section.numbers[3];
         ui.runtime_mut().scene_mut().request_focus(offset);
         ui.runtime_mut().update(VIEWPORT);
@@ -850,8 +850,8 @@ mod tests {
                     .set_expanded("section-plane", true);
             });
         let scroll = ui.output().id("scene-inspector-scroll").unwrap();
-        for size in [math::Vec2::new(300., 320.), math::Vec2::new(300., 700.)] {
-            ui.runtime_mut().update(size);
+        for size in [math::Vec2::new(220., 320.), math::Vec2::new(300., 700.)] {
+            settle_section(&mut ui, size);
             let viewport = ui
                 .runtime()
                 .scene()
@@ -863,7 +863,9 @@ mod tests {
                 })
                 .unwrap();
             assert!(
-                viewport.width() > 200. && viewport.width() <= 300. && viewport.height() <= size.y,
+                viewport.width() > 200.
+                    && viewport.width() <= size.x
+                    && viewport.height() <= size.y,
                 "{viewport:?}"
             );
             let normal = view.numbers[..3]

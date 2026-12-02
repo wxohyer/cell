@@ -2183,3 +2183,7 @@ mod input_frame_tests;
 #[cfg(all(test, feature = "functions"))]
 #[path = "host/plot_tests.rs"]
 mod plot_tests;
+
+#[cfg(test)]
+#[path = "host/world_input_tests.rs"]
+mod world_input_tests;

@@ -2030,3 +2030,195 @@ fn device_reset_preserves_explicit_host_plan_and_stop_retires_it() {
         "device reset cannot invent a camera plan after Stop"
     );
 }
+
+#[test]
+#[ignore = "requires a GPU for stereo target readback"]
+fn world_ui_stereo_samples_one_texture_in_both_eye_targets() {
+    use crate::scene::camera::ViewCameraPose;
+    use cell_3d::ui_surface::UiSurface;
+    use render::core::frame_resources::FrameResourceBudget;
+    let ctx = pollster::block_on(async {
+        let instance = Arc::new(wgpu::Instance::new(
+            wgpu::InstanceDescriptor::new_without_display_handle(),
+        ));
+        let adapter = instance.request_adapter(&Default::default()).await.unwrap();
+        let (device, queue) = adapter.request_device(&Default::default()).await.unwrap();
+        render::RenderContext::new(instance, device, queue, None, None)
+    });
+    let mut ids = SystemIdGenerator;
+    let mut scene = SceneDocument::new("Stereo wall");
+    let entity = scene.create_entity(&mut ids, None, "Wall").unwrap();
+    let component = scene
+        .add_component(
+            &mut ids,
+            entity,
+            SceneComponentKind::UiSurface(UiSurface {
+                world_width: 1.,
+                logical_size: [64, 64],
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let snapshot = SceneResourceSnapshot::from_scene_document(
+        ids.generate(),
+        ids.generate(),
+        cell_resources::scene::SceneRootKind::Scene,
+        scene,
+    )
+    .unwrap();
+    let host = RenderFixture::new(Arc::new(snapshot), OrbitCamera::default());
+    let mut renderer =
+        render::UiMeshRenderer::new_with_format(&ctx, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = renderer.external_images_mut();
+    let image = ExternalImageId::new();
+    let texture = images
+        .create_target(image, 1, 1, wgpu::TextureFormat::Rgba8UnormSrgb)
+        .unwrap();
+    ctx.queue().write_texture(
+        texture.texture().as_image_copy(),
+        &[255, 0, 0, 255],
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(4),
+            rows_per_image: Some(1),
+        },
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    let size = Vec2::splat(64.);
+    let bounds = Rect::from_min_max(Vec2::ZERO, size);
+    let owner = blueprint::OwnerHandle {
+        run: ids.generate(),
+        owner: ids.generate(),
+        generation: 1,
+    };
+    let textures = WorldTextures::from([(
+        ProjectedComponentId::Author(component),
+        (
+            owner,
+            eui::UiSurfaceOutput {
+                image,
+                generation: 7,
+                rect: bounds,
+                logical_size: size,
+                physical_size: [1, 1],
+            },
+            texture,
+        ),
+    )]);
+    let mut stereo = StereoSceneExecutionView::default();
+    let eyes = [-0.25, 0.25].map(|shift| StereoEye {
+        bounds,
+        image: ExternalImageId::new(),
+        pose: ViewCameraPose {
+            scene: StaticCamera {
+                view_projection: [
+                    [1., 0., 0., 0.],
+                    [0., 1., 0., 0.],
+                    [0., 0., -1., 0.],
+                    [shift, 0., 0.5, 1.],
+                ],
+                origin: [0.; 3],
+                forward: [0., 0., -1.],
+            },
+            eye: [0., 0., 1.],
+            right: [1., 0., 0.],
+            up: [0., 1., 0.],
+        },
+    });
+    for _ in 0..64 {
+        let mut encoder = ctx.device().create_command_encoder(&Default::default());
+        let mut pins = ctx.device_resources().new_frame().unwrap();
+        let mut resources = FrameResourceBudget::new(Default::default());
+        stereo
+            .encode(
+                &mut UiGpuFrame {
+                    context: &ctx,
+                    encoder: &mut encoder,
+                    pins: &mut pins,
+                    resources: &mut resources,
+                    images,
+                    logical_size: size,
+                    physical_size: (64, 64),
+                    scale_factor: 1.,
+                },
+                &host,
+                eyes,
+                &textures,
+            )
+            .unwrap();
+        let ready = stereo
+            .eyes
+            .iter()
+            .all(|eye| eye.world_ui_presentation().is_some());
+        ctx.device_resources()
+            .submit_tracked(encoder.finish(), pins)
+            .unwrap();
+        ctx.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        if ready {
+            break;
+        }
+    }
+    let mut encoder = ctx.device().create_command_encoder(&Default::default());
+    let buffers = eyes.map(|eye| {
+        let target = images.get(eye.image).unwrap();
+        let buffer = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: 64 * 64 * 4,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            target.texture().as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(256),
+                    rows_per_image: Some(64),
+                },
+            },
+            target.texture().size(),
+        );
+        buffer
+    });
+    ctx.device_resources()
+        .submit_tracked(
+            encoder.finish(),
+            ctx.device_resources().new_frame().unwrap(),
+        )
+        .unwrap();
+    let centers = buffers.map(|buffer| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        buffer
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+        ctx.device()
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        rx.recv().unwrap().unwrap();
+        let bytes = buffer.slice(..).get_mapped_range().unwrap();
+        let red = bytes[32 * 256..33 * 256]
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(_, p)| p[0] > 100 && p[0] > p[1].saturating_add(80))
+            .map(|(x, _)| x)
+            .collect::<Vec<_>>();
+        assert!(red.len() >= 28, "missing UI pixels in eye");
+        red.iter().sum::<usize>() / red.len()
+    });
+    assert!(
+        centers[1] >= centers[0] + 14,
+        "left and right eye projections: {centers:?}"
+    );
+    for eye in stereo.eyes {
+        let display = eye.world_ui_presentation().unwrap();
+        assert_eq!(display.panels[0].generation, 7);
+        assert_eq!(display.panels[0].owner, owner);
+    }
+}

@@ -125,6 +125,26 @@ impl RuntimeUiHost {
         self.update_canonical_regions(session, normalized, input, None, observer)
     }
 
+    /// A single active spatial pointer uses the same ordered keyboard, clipboard,
+    /// IME and pointer transactions as the window. Rays are sampled at each
+    /// event, so a move and a release in one batch retain distinct positions.
+    pub fn update_world_ray_frame(
+        &mut self,
+        session: &mut RunSession,
+        input: &input::UiInputFrame,
+        rays: &[Option<cell_3d::picking::PickRay>],
+        idle_ray: Option<cell_3d::picking::PickRay>,
+    ) -> Result<RuntimeUiInputBatch> {
+        if rays.len() != input.events().len() {
+            return Err(RuntimeUiHostError::InvalidValue);
+        }
+        let mut regions = Vec::new();
+        self.append_world_regions(&mut regions);
+        self.update_canonical_regions(session, regions, input, Some((rays, idle_ray)), |_| {
+            RuntimeUiInputDisposition::default()
+        })
+    }
+
     fn append_world_regions(&self, regions: &mut Vec<FrameRegion>) {
         for (&root, name) in &self.world_regions {
             let Some(region) = self.regions.get(name) else {

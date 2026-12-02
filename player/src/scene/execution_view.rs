@@ -20,6 +20,47 @@ pub struct SceneExecutionView {
     initialization_deferred: bool,
     camera_plan: Option<crate::scene::camera::RunCameraPlan>,
 }
+/// Each eye owns its render target and camera. Both consume the exact same
+/// immutable surface outputs produced earlier in this frame.
+#[derive(Default)]
+pub struct StereoSceneExecutionView {
+    pub eyes: [SceneExecutionView; 2],
+}
+#[derive(Clone, Copy)]
+pub struct StereoEye {
+    pub image: ExternalImageId,
+    pub bounds: Rect,
+    pub pose: crate::scene::camera::ViewCameraPose,
+}
+impl StereoSceneExecutionView {
+    pub fn encode(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        runtime: &dyn SceneRenderSource,
+        eyes: [StereoEye; 2],
+        textures: &WorldTextures,
+    ) -> Result<(), String> {
+        if eyes[0].image == eyes[1].image {
+            return Err("stereo eyes require distinct target images".into());
+        }
+        for (view, eye) in self.eyes.iter_mut().zip(eyes) {
+            view.encode_camera(
+                frame,
+                eye.image,
+                eye.bounds,
+                runtime,
+                SceneCamera::Eye(eye.pose),
+                textures,
+            )?;
+        }
+        Ok(())
+    }
+}
+enum SceneCamera {
+    Observer(OrbitCamera),
+    Eye(crate::scene::camera::ViewCameraPose),
+}
+
 pub type WorldTextures = std::collections::BTreeMap<
     cell_3d::projection::ProjectedComponentId,
     (
@@ -450,6 +491,24 @@ impl SceneExecutionView {
         observer: OrbitCamera,
         textures: &WorldTextures,
     ) -> Result<(), String> {
+        self.encode_camera(
+            frame,
+            image,
+            bounds,
+            runtime,
+            SceneCamera::Observer(observer),
+            textures,
+        )
+    }
+    fn encode_camera(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        image: ExternalImageId,
+        bounds: Rect,
+        runtime: &dyn SceneRenderSource,
+        view_camera: SceneCamera,
+        textures: &WorldTextures,
+    ) -> Result<(), String> {
         self.initialization_deferred = false;
         let Some(snapshot) = runtime.render_snapshot() else {
             self.clear();
@@ -648,13 +707,19 @@ impl SceneExecutionView {
                 .min(frame.context.device().limits().max_texture_dimension_2d),
             StaticViewLimits::default(),
         )?;
-        let plan = self.camera_plan.as_ref().ok_or("运行视图未安装相机计划")?;
-        let camera_pose = plan.resolve_pose(
-            &source.scene,
-            projection,
-            observer,
-            Vec2::new(width as f32, height as f32),
-        )?;
+        let camera_pose = match view_camera {
+            SceneCamera::Eye(pose) => pose,
+            SceneCamera::Observer(observer) => self
+                .camera_plan
+                .as_ref()
+                .ok_or("运行视图未安装相机计划")?
+                .resolve_pose(
+                    &source.scene,
+                    projection,
+                    observer,
+                    Vec2::new(width as f32, height as f32),
+                )?,
+        };
         let camera = camera_pose.scene;
         let render_key = (
             gpu.renderer.stats().update_generation,

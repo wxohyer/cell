@@ -89,14 +89,32 @@ pub(super) fn intersect_rect(left: Rect, right: Rect) -> Rect {
 }
 
 pub(super) fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
+    collect_overlays(root, None)
+}
+
+pub(super) fn collect_overlays_for_embedded_resize(
+    root: &dyn Widget,
+    surfaces: &mut crate::surface::UiSurfaces,
+) -> OverlayManager {
+    surfaces.begin_embedded_observation();
+    collect_overlays(root, Some(surfaces))
+}
+
+fn collect_overlays(
+    root: &dyn Widget,
+    mut observation: Option<&mut crate::surface::UiSurfaces>,
+) -> OverlayManager {
     fn collect(
         widget: &dyn Widget,
         context: &[u32],
         translation: Vec2,
         inherited_hit_clip: Option<Rect>,
         overlays: &mut OverlayManager,
+        observation: &mut Option<&mut crate::surface::UiSurfaces>,
+        (parent, ancestor_dirty): (Option<WidgetId>, bool),
     ) {
-        if !widget.visibility().is_visible() {
+        let visibility = widget.visibility();
+        if !visibility.is_visible() {
             return;
         }
         let mut child_context = context.to_vec();
@@ -130,7 +148,8 @@ pub(super) fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
         }
 
         // 普通命中必须同时通过每个祖先的边界与子节点裁剪。
-        let owner_clip = translated_rect(widget.bounds(), translation);
+        let bounds = widget.bounds();
+        let owner_clip = translated_rect(bounds, translation);
         let child_hit_clip = inherited_hit_clip
             .map(|clip| intersect_rect(clip, owner_clip))
             .unwrap_or(owner_clip);
@@ -138,7 +157,32 @@ pub(super) fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
             .hit_test_children_clip()
             .map(|clip| intersect_rect(child_hit_clip, translated_rect(clip, translation)))
             .unwrap_or(child_hit_clip);
-        let child_translation = translation + widget.children_translation();
+        let local_child_translation = widget.children_translation();
+        let child_translation = translation + local_child_translation;
+        let (id, entered, ancestor_dirty) = if let Some(surfaces) = observation.as_deref_mut() {
+            let id = widget.id();
+            let dirty = widget.invalidation().needs_paint();
+            let entered = surfaces.observe_embedded_widget(
+                widget,
+                crate::surface::SurfaceGeometry {
+                    id,
+                    parent,
+                    bounds,
+                    child_translation: local_child_translation,
+                    visibility,
+                    widget_type: widget.type_name(),
+                },
+                ancestor_dirty,
+                dirty,
+            );
+            (
+                Some(id),
+                entered,
+                ancestor_dirty || (dirty && widget.paint_affects_descendant_surfaces()),
+            )
+        } else {
+            (None, false, false)
+        };
         widget.visit_children(&mut |child| {
             let translation = if child.layout_participation() == crate::LayoutParticipation::Overlay
             {
@@ -152,12 +196,25 @@ pub(super) fn collect_overlay_manager(root: &dyn Widget) -> OverlayManager {
                 translation,
                 Some(child_hit_clip),
                 overlays,
+                observation,
+                (id, ancestor_dirty),
             )
         });
+        if entered && let (Some(id), Some(surfaces)) = (id, observation.as_deref_mut()) {
+            surfaces.leave_embedded_surface(id);
+        }
     }
 
     let mut overlays = OverlayManager::default();
-    collect(root, &[], Vec2::ZERO, None, &mut overlays);
+    collect(
+        root,
+        &[],
+        Vec2::ZERO,
+        None,
+        &mut overlays,
+        &mut observation,
+        (None, false),
+    );
     overlays.finish();
     overlays
 }
@@ -243,7 +300,11 @@ pub(super) fn overlay_owner_hit_path(
 impl UiScene {
     /// 全部根入口保持相同兼容边界。
     pub(super) fn arrange_root(&mut self, size: Vec2) {
-        self.arrange_root_with_requests(size, Vec::new());
+        self.arrange_root_with_requests(size, Vec::new(), true);
+    }
+
+    pub(super) fn arrange_clean_embedded_root(&mut self, size: Vec2) {
+        self.arrange_root_with_requests(size, Vec::new(), false);
     }
 
     pub(super) fn arrange_root_for(&mut self, size: Vec2, owners: &HashSet<WidgetId>) {
@@ -256,15 +317,20 @@ impl UiScene {
                     .to_vec()
             })
             .collect();
-        self.arrange_root_with_requests(size, paths);
+        self.arrange_root_with_requests(size, paths, true);
     }
 
-    fn arrange_root_with_requests(&mut self, size: Vec2, paths: Vec<Vec<WidgetId>>) {
+    fn arrange_root_with_requests(
+        &mut self,
+        size: Vec2,
+        paths: Vec<Vec<WidgetId>>,
+        scan_paint: bool,
+    ) {
         self.surface_hit_revision = self.surface_hit_revision.wrapping_add(1);
         // arrange 可能消费容器 Layout 失效。即使所有 Widget 随后变干净，
         // 旧基础网格仍描述旧几何/可见性，因此实际布局必须退役该缓存。
         self.cached_base_checkpoint = None;
-        if self.surfaces.has_boundaries() || self.surfaces.tracks_embedded_paint() {
+        if scan_paint && (self.surfaces.has_boundaries() || self.surfaces.tracks_embedded_paint()) {
             let before_layout = self.dirty_surface_owners();
             if self.surfaces.tracks_embedded_paint() {
                 for owner in &before_layout {
@@ -492,7 +558,7 @@ impl UiScene {
         }
 
         let portal_owners = portal_owners(&self.overlays).collect::<HashSet<_>>();
-        self.publish_embedded_paint_changes(paint_owners, &portal_owners);
+        self.publish_embedded_paint_changes(paint_owners, &portal_owners, false);
         // 处理器可显式请求重绘而不保留脏标记。
         // 尊重实际拥有者：Portal 只重绘该层；基础/已退役来源保守地退役基础缓存。
         let explicit_paint = paint_owners.is_some_and(|owners| !owners.is_empty());
@@ -711,6 +777,7 @@ impl UiScene {
         &mut self,
         paint_owners: Option<&HashSet<WidgetId>>,
         portal_owners: &HashSet<WidgetId>,
+        observed_in_overlay_walk: bool,
     ) {
         if !self.surfaces.tracks_embedded_paint() {
             return;
@@ -727,6 +794,10 @@ impl UiScene {
                 log::debug!(target: "cell_ui_surface", "source explicit paint owner={owner:?}");
                 self.block_surface_reuse_for(owner);
             }
+        }
+        if observed_in_overlay_walk {
+            self.surfaces.publish_embedded_observation();
+            return;
         }
         let observations = self.surfaces.owners().map(|owner| {
             let ancestor_dirty = self.dirty_surface_ancestor(owner);
@@ -747,14 +818,18 @@ impl UiScene {
         self.surfaces.publish_embedded_paint_changes(observations);
     }
 
-    pub(super) fn defer_embedded_paint(&mut self, paint_owners: Option<&HashSet<WidgetId>>) {
+    pub(super) fn defer_embedded_paint(
+        &mut self,
+        paint_owners: Option<&HashSet<WidgetId>>,
+        observed_in_overlay_walk: bool,
+    ) {
         self.last_mesh_reused = !self.dirty;
         self.last_base_mesh_reused = !self.dirty;
         if !self.dirty {
             return;
         }
         let portal_owners = portal_owners(&self.overlays).collect::<HashSet<_>>();
-        self.publish_embedded_paint_changes(paint_owners, &portal_owners);
+        self.publish_embedded_paint_changes(paint_owners, &portal_owners, observed_in_overlay_walk);
         self.root.mark_clean();
         self.cached_portal_owners = portal_owners;
         self.cached_icon_stamp = self.prepared_icons.stamp;

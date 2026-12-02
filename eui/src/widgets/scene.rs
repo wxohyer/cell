@@ -1069,6 +1069,8 @@ impl UiScene {
             summarize_tree(self.root.as_ref())
         };
         let needs_layout = size_changed || initial_tree.invalidation.needs_layout();
+        let observe_embedded_resize =
+            defer_paint && size_changed && idle_input && self.surfaces.tracks_embedded_paint();
         if size_changed {
             self.dirty = true;
             self.last_size = Some(size);
@@ -1076,7 +1078,11 @@ impl UiScene {
         if needs_layout {
             let font = self.font.clone();
             super::widget::with_font_measurement_context(&font, || {
-                self.arrange_root(size);
+                if observe_embedded_resize && !initial_tree.invalidation.needs_paint() {
+                    self.arrange_clean_embedded_root(size);
+                } else {
+                    self.arrange_root(size);
+                }
             });
             let viewport = Rect::from_min_max(Vec2::ZERO, size);
             prepare_overlays(self.root.as_mut(), viewport, viewport);
@@ -1890,12 +1896,22 @@ impl UiScene {
             || frame.event_paint_requested
             || (advanced_tree.invalidation.needs_paint()
                 && (!animation_only || active_overlay_animation));
+        let observed_in_overlay_walk = overlay_state_changed
+            && observe_embedded_resize
+            && !frame.post_interaction_layout
+            && !frame.event_paint_requested
+            && self.pointer_capture.is_none()
+            && self.widget_index.duplicates.is_empty();
         if overlay_state_changed {
             if !frame.post_interaction_layout {
                 let viewport = Rect::from_min_max(Vec2::ZERO, size);
                 prepare_overlays(self.root.as_mut(), viewport, viewport);
             }
-            self.overlays = collect_overlay_manager(self.root.as_ref());
+            self.overlays = if observed_in_overlay_walk {
+                collect_overlays_for_embedded_resize(self.root.as_ref(), &mut self.surfaces)
+            } else {
+                collect_overlay_manager(self.root.as_ref())
+            };
             self.refresh_overlay_keyboard_owner();
         }
         let visible_modals_after_interaction =
@@ -1946,7 +1962,14 @@ impl UiScene {
         }
         let paint_owners = pending_paint_requested.then_some(&pending_paint_owners);
         if defer_paint {
-            self.defer_embedded_paint(paint_owners);
+            // Focus and capture callbacks may mutate a widget after the overlay
+            // walk. Use the ordinary observation if they could have run.
+            let observation_current = observed_in_overlay_walk
+                && !scope_changed
+                && !focus_changed
+                && announced_focus == settled_focus
+                && paint_owners.is_none();
+            self.defer_embedded_paint(paint_owners, observation_current);
         } else {
             frame.mesh = self.render_after_layout(paint_owners);
         }

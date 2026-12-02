@@ -242,6 +242,9 @@ fn embedded_resize_skips_source_paint_and_keeps_a_clean_bounded_neighbor() {
         assert!(frame.mesh_changed);
         assert!(!frame.timings.mesh_rebuilt);
         assert_eq!(stable_renders.get(), stable_render_count);
+        let retained = &source.paint_surfaces().registered[&stable_id];
+        assert!(retained.source_observation.seen);
+        assert!(retained.source_observation.geometry.capacity() >= 2);
     }
 
     let before_host_geometry = stable_geometry_reads.get();

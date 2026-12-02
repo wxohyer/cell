@@ -106,7 +106,7 @@ pub(crate) struct SurfaceRegistration {
     pub embedded_geometry_current: bool,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct SurfaceGeometry {
     pub id: WidgetId,
     pub parent: Option<WidgetId>,
@@ -114,6 +114,14 @@ pub(crate) struct SurfaceGeometry {
     pub child_translation: Vec2,
     pub visibility: crate::widgets::widget::WidgetVisibility,
     pub widget_type: &'static str,
+}
+
+#[derive(Default)]
+struct EmbeddedPaintObservation {
+    geometry: Vec<SurfaceGeometry>,
+    seen: bool,
+    dirty: bool,
+    animated: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -170,6 +178,7 @@ struct Surface {
     paint_revision: u64,
     embedded_revision: Option<u64>,
     source_geometry: Option<Vec<SurfaceGeometry>>,
+    source_observation: EmbeddedPaintObservation,
 }
 
 impl Surface {
@@ -187,6 +196,25 @@ impl Surface {
             paint_revision: 0,
             embedded_revision: None,
             source_geometry: None,
+            source_observation: EmbeddedPaintObservation::default(),
+        }
+    }
+
+    fn invalidate_embedded_paint(
+        &mut self,
+        owner: WidgetId,
+        global: bool,
+        blocked: bool,
+        dirty: bool,
+        unknown: bool,
+        geometry_changed: bool,
+    ) {
+        if global || blocked || dirty || unknown || geometry_changed {
+            self.paint_revision = self
+                .paint_revision
+                .checked_add(1)
+                .expect("embedded surface paint revisions exhausted");
+            log::debug!(target: "cell_ui_surface", "source invalidation owner={owner:?} revision={} global={global} blocked={blocked} dirty={dirty} unknown={unknown} geometry_changed={geometry_changed}", self.paint_revision);
         }
     }
 }
@@ -203,6 +231,7 @@ pub(crate) struct UiSurfaces {
     fallbacks: Vec<UiSurfaceFallback>,
     blocked: HashSet<WidgetId>,
     all_blocked: bool,
+    observed_surface_path: Vec<WidgetId>,
 }
 
 impl Default for UiSurfaces {
@@ -219,6 +248,7 @@ impl Default for UiSurfaces {
             fallbacks: Vec::new(),
             blocked: HashSet::new(),
             all_blocked: false,
+            observed_surface_path: Vec::new(),
         }
     }
 }
@@ -319,14 +349,101 @@ impl UiSurfaces {
             let geometry_changed = geometry != surface.source_geometry;
             let blocked = self.blocked.contains(&owner);
             let unknown = geometry.is_none();
-            if self.all_blocked || blocked || dirty || unknown || geometry_changed {
-                surface.paint_revision = surface
-                    .paint_revision
-                    .checked_add(1)
-                    .expect("embedded surface paint revisions exhausted");
-                log::debug!(target: "cell_ui_surface", "source invalidation owner={owner:?} revision={} global={} blocked={blocked} dirty={dirty} unknown={unknown} geometry_changed={geometry_changed}", surface.paint_revision, self.all_blocked);
-            }
+            surface.invalidate_embedded_paint(
+                owner,
+                self.all_blocked,
+                blocked,
+                dirty,
+                unknown,
+                geometry_changed,
+            );
             surface.source_geometry = geometry;
+        }
+    }
+
+    pub(crate) fn begin_embedded_observation(&mut self) {
+        debug_assert!(self.observed_surface_path.is_empty());
+        for surface in self.registered.values_mut() {
+            let observation = &mut surface.source_observation;
+            observation.geometry.clear();
+            observation.seen = false;
+            observation.dirty = false;
+            observation.animated = false;
+        }
+    }
+
+    pub(crate) fn observe_embedded_widget(
+        &mut self,
+        widget: &dyn crate::Widget,
+        geometry: SurfaceGeometry,
+        ancestor_dirty: bool,
+        dirty: bool,
+    ) -> bool {
+        let id = geometry.id;
+        let registered = self.registered.contains_key(&id);
+        if registered {
+            self.observed_surface_path.push(id);
+        }
+        if !self.observed_surface_path.is_empty() {
+            let animated = widget.needs_frame();
+            for owner in &self.observed_surface_path {
+                let observation = &mut self
+                    .registered
+                    .get_mut(owner)
+                    .expect("registered surface")
+                    .source_observation;
+                let mut geometry = geometry;
+                if *owner == id {
+                    observation.seen = true;
+                    observation.dirty |= ancestor_dirty;
+                    geometry.parent = None;
+                }
+                observation.geometry.push(geometry);
+                observation.dirty |= dirty;
+                observation.animated |= animated;
+            }
+        }
+        registered
+    }
+
+    pub(crate) fn leave_embedded_surface(&mut self, owner: WidgetId) {
+        let entered = self.observed_surface_path.pop();
+        debug_assert_eq!(entered, Some(owner));
+    }
+
+    pub(crate) fn publish_embedded_observation(&mut self) {
+        debug_assert!(self.observed_surface_path.is_empty());
+        for (&owner, surface) in &mut self.registered {
+            let observation = &mut surface.source_observation;
+            let unknown = !observation.seen || observation.animated;
+            let dirty = observation.dirty;
+            let geometry_changed = if unknown {
+                surface.source_geometry.is_some()
+            } else {
+                surface.source_geometry.as_ref() != Some(&observation.geometry)
+            };
+            log::debug!(target: "cell_ui_surface", "source geometry observed owner={owner:?} widgets={}", observation.geometry.len());
+            if unknown {
+                observation.geometry.clear();
+                if let Some(mut previous) = surface.source_geometry.take() {
+                    previous.clear();
+                    observation.geometry = previous;
+                }
+            } else {
+                let geometry = std::mem::take(&mut observation.geometry);
+                observation.geometry = surface
+                    .source_geometry
+                    .replace(geometry)
+                    .unwrap_or_default();
+            }
+            surface.invalidate_embedded_paint(
+                owner,
+                self.all_blocked,
+                self.blocked.contains(&owner),
+                dirty,
+                unknown,
+                geometry_changed,
+            );
         }
     }
 

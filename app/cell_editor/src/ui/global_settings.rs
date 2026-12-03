@@ -615,6 +615,29 @@ mod tests {
     use eui::UiAction;
 
     #[test]
+    fn global_settings_restore_buttons_use_compact_borderless_highlights() {
+        let mut app = CellEditor::new();
+        app.present_global_settings(GlobalPreferences::default());
+        app.runtime_mut().render(Vec2::new(1440.0, 900.0));
+
+        let scene = app.declarative.runtime().scene();
+        for row in app.ids.global_settings.rows {
+            scene
+                .with_widget(row.restore, |widget| {
+                    let style = widget.as_any().downcast_ref::<Button>().unwrap().style();
+                    assert_eq!(style.min_size, Vec2::splat(24.0));
+                    assert_eq!(style.normal.background.a(), 0);
+                    for visual in [style.normal, style.hover, style.focus, style.pressed] {
+                        assert!(visual.border_color.is_none());
+                    }
+                    assert_ne!(style.hover.background, style.normal.background);
+                    assert_eq!(style.focus.background, style.hover.background);
+                })
+                .unwrap();
+        }
+    }
+
+    #[test]
     fn global_settings_keeps_aligned_switches_in_a_short_window() {
         let mut app = CellEditor::new();
         app.present_global_settings(GlobalPreferences {

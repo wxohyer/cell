@@ -200,15 +200,15 @@
     <Modal id="global-settings-modal" class="ce-global-modal" open="false" dismiss-on-background="true" dismiss-on-escape="true">
       <SizeBox width="860" height="700" padding="0">
         <Frame class="ce-global-window" role="window" semantics-label="系统设置">
-          <DockPanel padding="0">
-            <Top size="106"><DockPanel padding="0">
-              <Top size="48"><Frame class="ce-global-chrome">
+          <DockPanel class="ce-global-dock">
+            <Top size="96"><DockPanel class="ce-global-dock">
+              <Top size="38">
                 <HBox padding="0 18 0 18" spacing="8">
                   <Icon slot-cross-align="center" class="ce-global-brand" icon-ref="cell/editor/settings"/>
                   <Label id="global-settings-title" slot-cross-align="center" class="ce-global-title" text="系统设置"/>
                   <Label slot-cross-align="center" class="ce-global-app" text="Cell Editor"/>
                 </HBox>
-              </Frame></Top>
+              </Top>
               <Center><Frame class="ce-global-toolbar">
                 <HBox padding="0 18 0 18" spacing="10">
                   <TextInput slot-cross-align="center" slot-height="36px" id="global-settings-search" class="ce-global-search" placeholder="搜索设置" prefix-icon="cell/navigation/search" allow-clear="true" slot-grow="1"/>
@@ -216,12 +216,12 @@
                 </HBox>
               </Frame></Center>
             </DockPanel></Top>
-            <Bottom size="48"><Frame class="ce-global-chrome">
+            <Bottom size="48">
               <HBox padding="0 18 0 18" spacing="8">
                 <Label slot-cross-align="center" id="global-settings-message" class="ce-global-caption" text="更改自动保存" slot-grow="1"/>
                 <Button slot-cross-align="center" slot-width="64px" slot-height="30px" id="global-settings-close" class="ce-global-done" text="完成"/>
               </HBox>
-            </Frame></Bottom>
+            </Bottom>
             <Left size="166"><Frame class="ce-global-nav">
               <TreeView id="global-settings-navigation" class="ce-global-tree" compact="true">
                 <TreeNode key="all" label="常用设置" icon-ref="cell/navigation/list-view"/>
@@ -229,10 +229,10 @@
                   <TreeNode key="status" label="状态栏"/>
                   <TreeNode key="accessibility" label="辅助功能"/>
                 </TreeNode>
-                <TreeNode key="render" label="渲染" icon-ref="cell/editor/desktop"/>
+                <TreeNode key="render" label="渲染" icon-ref="cell/editor/view-trace"/>
               </TreeView>
             </Frame></Left>
-            <Center><Frame class="ce-global-body"><DockPanel padding="0">
+            <Center><DockPanel class="ce-global-dock">
               <Top size="82"><VBox padding="22 14" spacing="4">
                 <Label id="global-settings-heading" class="ce-global-heading" text="常用设置"/>
                 <Label id="global-settings-summary" class="ce-global-caption" text="应用于此设备上的所有项目。"/>
@@ -400,7 +400,7 @@
                   </Visibility>
                 </VBox>
               </ScrollView></Center>
-            </DockPanel></Frame></Center>
+            </DockPanel></Center>
           </DockPanel>
         </Frame>
       </SizeBox>

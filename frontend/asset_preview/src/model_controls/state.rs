@@ -163,7 +163,6 @@ impl ModelControlState {
         self.trace_choices[field as usize]
     }
 
-    #[cfg(feature = "pathtrace")]
     pub(crate) fn trace_samples(&self) -> u32 {
         [16, 64, 256, 1024][self.trace_choice(TraceField::Samples)]
     }
@@ -211,6 +210,7 @@ pub struct ModelControlDetails {
     pub intensity: f32,
     pub trace_preview: bool,
     pub trace_progress: (u32, u32),
+    pub trace_size: Option<[u32; 2]>,
     pub trace_status: String,
     pub lighting_status: String,
 }

@@ -58,6 +58,8 @@ enum Binding {
     Scalar(Scalar),
     Choice(TraceField),
     TraceProgress,
+    TraceSamples,
+    TraceSize,
     TraceStatus,
     ClipProgress,
     ClipTime,
@@ -318,14 +320,26 @@ impl ModelControlsPanel {
                         bar.set_value(samples as f32);
                     });
                 }
-                if matches!(binding, Binding::TraceStatus)
-                    && details.trace_status != self.details.trace_status
-                {
+                let trace_text = match binding {
+                    Binding::TraceStatus if details.trace_status != self.details.trace_status => {
+                        Some(details.trace_status.clone())
+                    }
+                    Binding::TraceSamples
+                        if details.trace_progress != self.details.trace_progress =>
+                    {
+                        Some(pages::trace_samples_label(details.trace_progress))
+                    }
+                    Binding::TraceSize if details.trace_size != self.details.trace_size => {
+                        Some(pages::trace_size_label(details.trace_size))
+                    }
+                    _ => None,
+                };
+                if let Some(text) = trace_text {
                     scene.with_widget_mut_preserving_structure(id, |w| {
                         w.as_any_mut()
                             .downcast_mut::<Label>()
                             .unwrap()
-                            .set_text(&details.trace_status)
+                            .set_text(text)
                     });
                 }
                 if let Binding::Choice(field) = binding

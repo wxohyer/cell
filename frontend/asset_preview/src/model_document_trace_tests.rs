@@ -689,7 +689,7 @@ fn stage_shape_and_color_changes_request_fresh_trace_samples() {
         let (parameters, next) = port.requests.last().unwrap();
         assert!(*next > generation);
         assert!(!doc.trace.view.qualified);
-        assert_eq!(doc.model_trace_progress().0, 0);
+        assert_eq!(doc.trace_feedback().progress.0, 0);
         assert_eq!(
             parameters.stage,
             RecipeStage::Parts {
@@ -809,7 +809,7 @@ fn trace_parameters_change_the_submitted_recipe() {
     assert_eq!(p.trace.diffuse_bounces, 3);
     assert_eq!(p.trace.glossy_bounces, 3);
     assert_eq!(p.trace.roulette_start, 3);
-    assert_eq!(doc.model_trace_progress(), (0, 16));
+    assert_eq!(doc.trace_feedback().progress, (0, 16));
 }
 
 #[test]

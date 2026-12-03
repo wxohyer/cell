@@ -68,43 +68,52 @@ impl ModelTrace {
         self.invalidate_view();
     }
 }
+pub(super) struct TraceFeedback {
+    pub progress: (u32, u32),
+    pub size: Option<[u32; 2]>,
+    pub status: String,
+}
+
 impl ModelDocument {
     pub(super) fn model_trace_status(&self) -> String {
-        use crate::trace_recipe_preview::TraceRecipeState as State;
-        if self.mode != DisplayMode::Trace {
-            return "选择光追模式开始采样".into();
-        }
-        if self.all_meshes_hidden {
-            return "模型网格均已隐藏".into();
-        }
-        if let Some(error) = &self.trace.issue {
-            return format!("光追不可用：{error}");
-        }
-        if !self.trace.view.qualified {
-            return "正在准备模型光追…".into();
-        }
-        let state = self.trace.view.producer.status();
-        if let Some(error) = state.error {
-            return format!("光追不可用：{error}");
-        }
-        match state.state {
-            State::Complete => "采样完成",
-            State::Failed => "光追不可用",
-            State::Paused => "已暂停",
-            State::Cancelled => "已取消",
-            State::Running | State::Partial => "采样中",
-            _ => "正在准备模型光追…",
-        }
-        .into()
+        self.trace_feedback().status
     }
 
-    pub(super) fn model_trace_progress(&self) -> (u32, u32) {
-        let target = self.controls.trace_samples();
-        if !self.trace.view.enabled || !self.trace.view.qualified {
-            return (0, target);
+    pub(super) fn trace_feedback(&self) -> TraceFeedback {
+        use crate::trace_recipe_preview::TraceRecipeState as State;
+        let mut progress = (0, self.controls.trace_samples());
+        let mut size = None;
+        let status = if self.all_meshes_hidden {
+            "模型网格均已隐藏".into()
+        } else if let Some(error) = &self.trace.issue {
+            format!("光追不可用：{error}")
+        } else if self.trace.view.enabled && self.trace.view.qualified {
+            let state = self.trace.view.producer.status();
+            progress = (state.completed_spp, state.target_spp);
+            size = self.trace.parameters.as_ref().map(|p| p.output.size);
+            if let Some(error) = state.error {
+                format!("光追不可用：{error}")
+            } else {
+                match state.state {
+                    State::Complete => "采样完成",
+                    State::Failed => "光追不可用",
+                    State::Paused => "已暂停",
+                    State::Cancelled => "已取消",
+                    State::Running | State::Partial => "采样中",
+                    State::WaitingAdmission if state.completed_spp > 0 => "采样中",
+                    State::WaitingAdmission => "等待 GPU 调度…",
+                    State::Empty | State::Preparing => "正在准备模型光追…",
+                }
+                .into()
+            }
+        } else {
+            "正在准备模型光追…".into()
+        };
+        TraceFeedback {
+            progress,
+            size,
+            status,
         }
-        let state = self.trace.view.producer.status();
-        (state.completed_spp, state.target_spp)
     }
 
     pub fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {

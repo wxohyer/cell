@@ -139,6 +139,17 @@ pub(super) fn clip_time_label(details: &ModelControlDetails) -> String {
     format!("{:.2} / {:.2} s", details.clip_time, clip_duration(details))
 }
 
+pub(super) fn trace_samples_label((completed, target): (u32, u32)) -> String {
+    format!("{completed} / {target} SPP")
+}
+
+pub(super) fn trace_size_label(size: Option<[u32; 2]>) -> String {
+    match size {
+        Some([width, height]) => format!("{width} × {height} px"),
+        None => "—".into(),
+    }
+}
+
 pub(super) fn clip_speed_index(details: &ModelControlDetails) -> usize {
     SPEEDS
         .iter()
@@ -576,16 +587,29 @@ impl<'a> Page<'a> {
         self.section("显示设置");
         self.trace_select(TraceField::Display);
         self.rule();
-        self.section("采样进度");
+        let mut row = field_label("采样进度");
+        let count = label(trace_samples_label(self.data.trace_progress), 12., false);
+        self.bindings.push((count.id(), Binding::TraceSamples));
+        flexible(&mut row, count, 24.);
+        block(&mut self.body, row, 24.);
         let (samples, target) = self.data.trace_progress;
         let mut progress = ProgressBar::new(0., target.max(1) as f32);
         progress.set_value(samples as f32);
         progress.set_show_info(false);
+        progress.set_animate(false);
+        progress
+            .set_info_text(Some("光追采样进度".into()))
+            .expect("valid progress label");
         self.bindings.push((progress.id(), Binding::TraceProgress));
         block(&mut self.body, progress, 8.);
         let status = label(&self.data.trace_status, 12., false);
         self.bindings.push((status.id(), Binding::TraceStatus));
         block(&mut self.body, status, 26.);
+        let mut row = field_label("采样分辨率");
+        let size = label(trace_size_label(self.data.trace_size), 12., false);
+        self.bindings.push((size.id(), Binding::TraceSize));
+        flexible(&mut row, size, 24.);
+        block(&mut self.body, row, 24.);
         self.rule();
         let icon = if self.state.trace_advanced {
             "cell/navigation/chevron-down"

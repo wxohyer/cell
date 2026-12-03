@@ -222,12 +222,14 @@ impl ModelDocument {
                 details.intensity = self.environment_intensity;
             }
             ControlTab::Ray => {
+                details.trace_progress = (0, self.controls.trace_samples());
                 details.trace_status = if self.mode == DisplayMode::Trace {
                     #[cfg(feature = "pathtrace")]
                     {
-                        details.trace_progress = self.model_trace_progress();
-                        let (samples, target) = details.trace_progress;
-                        format!("{} · {samples} / {target} SPP", self.model_trace_status())
+                        let feedback = self.trace_feedback();
+                        details.trace_progress = feedback.progress;
+                        details.trace_size = feedback.size;
+                        feedback.status
                     }
                     #[cfg(not(feature = "pathtrace"))]
                     {

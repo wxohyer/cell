@@ -230,6 +230,30 @@ fn raster_dielectric_specular(input:VertexOutput)->RasterDielectricSpecular {
     return RasterDielectricSpecular(min(f0,vec3<f32>(1.0))*weight,f90);
 }
 struct ShadedMaterial { color: vec4<f32>, coverage_alpha: f32 }
+// xyz points toward the emitter; w contains distance and cone attenuation.
+fn incident_light(light: Light, world: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    var l = -light.direction_range.xyz;
+    var attenuation = 1.0;
+    if light.position_kind.w > 0.0 {
+        let delta = light.position_kind.xyz-world;
+        let d2 = max(dot(delta,delta),0.0001);
+        l = unit(delta,n); attenuation = 1.0/d2;
+        if light.direction_range.w > 0.0 {
+            attenuation *= clamp(1.0-pow(sqrt(d2)/light.direction_range.w,4.0),0.0,1.0);
+        }
+        if light.position_kind.w > 1.5 {
+            let angle = dot(-l, light.direction_range.xyz);
+            let cone_width = light.cone.x-light.cone.y;
+            if cone_width < 0.00001 {
+                // Valid very narrow cones may collapse to one f32 cosine; retain a hard beam.
+                attenuation *= select(0.0, 1.0, angle >= light.cone.y-0.000001);
+            } else {
+                attenuation *= clamp((angle-light.cone.y)/cone_width,0.0,1.0);
+            }
+        }
+    }
+    return vec4<f32>(l, attenuation);
+}
 fn shade_material(input: VertexOutput, front: bool) -> ShadedMaterial {
     // With no authored normals glTF calls for flat faces, not averaged smoothing across edges.
     // WebGPU screen Y points down, hence dy x dx. Evaluate derivatives before alpha discard.
@@ -303,26 +327,9 @@ fn shade_material(input: VertexOutput, front: bool) -> ShadedMaterial {
         }
         for (var i=0u; i<u32(camera.settings.z); i++) {
             let light = camera.lights[i];
-            var l = -light.direction_range.xyz;
-            var attenuation = 1.0;
-            if light.position_kind.w > 0.0 {
-                let delta = light.position_kind.xyz-input.world;
-                let d2 = max(dot(delta,delta),0.0001);
-                l = unit(delta,n); attenuation = 1.0/d2;
-                if light.direction_range.w > 0.0 {
-                    attenuation *= clamp(1.0-pow(sqrt(d2)/light.direction_range.w,4.0),0.0,1.0);
-                }
-                if light.position_kind.w > 1.5 {
-                    let angle = dot(-l, light.direction_range.xyz);
-                    let cone_width = light.cone.x-light.cone.y;
-                    if cone_width < 0.00001 {
-                        // Valid very narrow cones may collapse to one f32 cosine; retain a hard beam.
-                        attenuation *= select(0.0, 1.0, angle >= light.cone.y-0.000001);
-                    } else {
-                        attenuation *= clamp((angle-light.cone.y)/cone_width,0.0,1.0);
-                    }
-                }
-            }
+            let incident = incident_light(light, input.world, n);
+            let l = incident.xyz;
+            let attenuation = incident.w;
             radiance += brdf(n,coat_normal,v,l,color.rgb,metallic,roughness,dielectric,input.tangent)
                 * light.color_intensity.rgb * light.color_intensity.w * attenuation * direct_shadow(input.world,n,l,i,input.receive_shadow);
         }
@@ -333,6 +340,40 @@ fn shade_material(input: VertexOutput, front: bool) -> ShadedMaterial {
     // Finite half-float HDR storage; exposure and display encoding happen exactly once later.
     return ShadedMaterial(vec4<f32>(clamp(radiance,vec3<f32>(0.0),vec3<f32>(60000.0)) * alpha, alpha), color.a);
 }
+// These model preview overrides keep the shared vertex skinning and instance transforms.
+@fragment fn fs_wire(input: VertexOutput) -> @location(0) vec4<f32> {
+    if input.section_distance < 0.0 { discard; }
+    return vec4<f32>(0.25, 0.88, 0.92, 1.0);
+}
+@fragment fn fs_clay(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let geometric = unit(cross(dpdy(input.world), dpdx(input.world)), vec3<f32>(0.0, 0.0, 1.0));
+    if input.section_distance < 0.0 { discard; }
+    var n = geometric;
+    if dot(input.normal, input.normal) > 1e-20 {
+        n = unit(input.normal, geometric);
+        if !front { n = -n; }
+    }
+    if camera.studio.w > 0.0 {
+        var irradiance = textureSampleLevel(studio_diffuse, studio_sampler, studio_direction(n), 0.).rgb * camera.studio.x;
+        for (var i = 0u; i < u32(camera.settings.z); i++) {
+            let light = camera.lights[i];
+            let incident = incident_light(light, input.world, n);
+            irradiance += max(dot(n, incident.xyz), 0.) * incident.w * light.color_intensity.rgb
+                * light.color_intensity.w * direct_shadow(input.world, n, incident.xyz, i, input.receive_shadow) / 3.14159265;
+        }
+        return vec4<f32>(clamp(0.72 * irradiance, vec3<f32>(0.), vec3<f32>(60000.)), 1.);
+    }
+    let right = unit(camera.inverse[0].xyz, vec3<f32>(1.0, 0.0, 0.0));
+    let up = unit(camera.inverse[1].xyz, vec3<f32>(0.0, 1.0, 0.0));
+    let toward_eye = -camera.forward.xyz;
+    let key = unit(-0.50 * right + 0.65 * up + 0.75 * toward_eye, toward_eye);
+    let fill = unit(0.70 * right + 0.15 * up + 0.35 * toward_eye, toward_eye);
+    let halfway = unit(key + toward_eye, toward_eye);
+    let light = 0.16 + 0.71 * max(dot(n, key), 0.0) + 0.24 * max(dot(n, fill), 0.0);
+    let specular = 0.07 * pow(max(dot(n, halfway), 0.0), 24.0);
+    return vec4<f32>(vec3<f32>(light * 0.86 + specular), 1.0);
+}
+
 // Opaque and Blend retain their original color-only output and fixed-function depth.
 @fragment fn fs_main(input: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let color = shade_material(input, front).color;

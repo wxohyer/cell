@@ -294,7 +294,7 @@ fn trace_document_metal_shared_host_toolbar_budget_permit_pixels_and_retirement(
         count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }));
     view.sync(&mut ui, &mut port, asset, true);
-    let [raster, trace, pause, cancel] = view.trace.buttons;
+    let [raster, trace, pause, cancel] = view.trace_buttons;
     activate_trace_widget(&mut ui, &mut view, &mut port, trace);
     let scheduler = context.device_resources().shared(GpuWorkScheduler::default);
     let competitor = scheduler.register(GpuWorkPriority::Thumbnail);

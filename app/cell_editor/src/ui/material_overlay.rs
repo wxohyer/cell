@@ -208,6 +208,7 @@ impl CellEditor {
         let current_key = input.as_ref().and_then(|input| match &input.source {
             MaterialPreviewSource::Author(proof) => Some(proof.key()),
             MaterialPreviewSource::Saved(_)
+            | MaterialPreviewSource::ModelBinding { .. }
             | MaterialPreviewSource::AuthorParameters(_)
             | MaterialPreviewSource::Draft { .. } => None,
         });
@@ -265,6 +266,7 @@ impl CellEditor {
                     QualifiedMaterialAuthor::from_author_snapshot(proof, lease)
                 }
                 MaterialPreviewSource::Saved(_)
+                | MaterialPreviewSource::ModelBinding { .. }
                 | MaterialPreviewSource::AuthorParameters(_)
                 | MaterialPreviewSource::Draft { .. } => {
                     Err("旧作者标量入口不能借用其它来源".into())

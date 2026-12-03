@@ -1106,10 +1106,16 @@ impl SideBarHost {
     }
 
     pub fn take_page(&mut self, key: &str) -> Option<SideBarPage> {
-        let index = self.pages.iter().position(|page| page.key == key)?;
-        if !self.pages[index].movable {
+        if !self.page_is_movable(key) {
             return None;
         }
+        self.remove_page(key)
+    }
+
+    /// Detach a page when its application context ends, including a fixed page.
+    /// Interactive relocation uses `take_page` and respects the movable flag.
+    pub fn remove_page(&mut self, key: &str) -> Option<SideBarPage> {
+        let index = self.pages.iter().position(|page| page.key == key)?;
         let tab = self
             .tabs
             .pages()
@@ -1993,6 +1999,13 @@ mod tests {
         let locked = SideBarPage::new("locked", "LOCKED", Box::new(Label::new("locked")))
             .with_movable(false);
         assert!(!host.merge_page_into("project", locked, SideBarViewPlacement::Bottom));
+        assert_eq!(host.view_count("project"), Some(1));
+        let parked = host
+            .remove_page("project")
+            .expect("host can detach its fixed page");
+        assert!(host.pages().is_empty());
+        assert!(host.insert_page(0, parked));
+        assert!(!host.page_is_movable("project"));
         assert_eq!(host.view_count("project"), Some(1));
     }
 

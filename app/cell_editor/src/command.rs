@@ -65,6 +65,7 @@ pub enum CellEditorCommand {
     Rename,
     SelectAll,
     SceneHierarchy,
+    ModelHierarchy,
     UiHierarchy,
     BlueprintHierarchy,
     BlueprintVariables,
@@ -124,6 +125,7 @@ impl CellEditorCommand {
             Self::Rename => "edit.rename",
             Self::SelectAll => "edit.select-all",
             Self::SceneHierarchy => "view.scene-hierarchy",
+            Self::ModelHierarchy => "view.model-hierarchy",
             Self::UiHierarchy => "view.ui-hierarchy",
             Self::BlueprintHierarchy => "view.blueprint-hierarchy",
             Self::BlueprintVariables => "view.blueprint-variables",
@@ -183,6 +185,7 @@ impl CellEditorCommand {
             Self::Rename => "重命名",
             Self::SelectAll => "全选",
             Self::SceneHierarchy => "场景层级",
+            Self::ModelHierarchy => "模型层级",
             Self::UiHierarchy => "UI 层级",
             Self::BlueprintHierarchy => "蓝图层级",
             Self::BlueprintVariables => "当前蓝图变量",
@@ -243,6 +246,7 @@ impl CellEditorCommand {
             | Self::RecoverMaterialResetHistory
             | Self::RecoverRenderRecipeResetHistory
             | Self::SceneHierarchy
+            | Self::ModelHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
             | Self::BlueprintVariables
@@ -306,6 +310,7 @@ impl CellEditorCommand {
             | Self::ImportGlb
             | Self::ImportGaussian
             | Self::SceneHierarchy
+            | Self::ModelHierarchy
             | Self::UiHierarchy
             | Self::BlueprintHierarchy
             | Self::BlueprintVariables
@@ -372,6 +377,7 @@ pub const RUN_COMMANDS: &[CellEditorCommand] = &[
 ];
 pub const VIEW_COMMANDS: &[CellEditorCommand] = &[
     CellEditorCommand::SceneHierarchy,
+    CellEditorCommand::ModelHierarchy,
     CellEditorCommand::UiHierarchy,
     CellEditorCommand::BlueprintHierarchy,
     CellEditorCommand::BlueprintVariables,
@@ -578,6 +584,7 @@ impl CellEditorCommandRegistry {
                 project.can_modify_project() && !project.has_pending_operation()
             }
             CellEditorCommand::SceneHierarchy
+            | CellEditorCommand::ModelHierarchy
             | CellEditorCommand::UiHierarchy
             | CellEditorCommand::BlueprintHierarchy
             | CellEditorCommand::BlueprintVariables
@@ -746,6 +753,9 @@ impl CellEditorCommandRegistry {
             | CellEditorCommand::SelectAll => status("请选择画布或层级中的编辑目标"),
             CellEditorCommand::SceneHierarchy => {
                 return CellEditorCommandExecution::OpenHierarchy(EditorKind::Scene);
+            }
+            CellEditorCommand::ModelHierarchy => {
+                return CellEditorCommandExecution::OpenHierarchy(EditorKind::Model);
             }
             CellEditorCommand::UiHierarchy => {
                 return CellEditorCommandExecution::OpenHierarchy(EditorKind::Ui);
@@ -1089,6 +1099,7 @@ mod tests {
         );
         for (command, kind) in [
             (CellEditorCommand::SceneHierarchy, EditorKind::Scene),
+            (CellEditorCommand::ModelHierarchy, EditorKind::Model),
             (CellEditorCommand::UiHierarchy, EditorKind::Ui),
             (CellEditorCommand::BlueprintHierarchy, EditorKind::Blueprint),
         ] {

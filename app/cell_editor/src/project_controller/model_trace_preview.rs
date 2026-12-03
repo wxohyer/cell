@@ -8,6 +8,7 @@ use crate::render_recipe_input::{
 };
 use crate::trace_recipe_input::{TraceRecipeBudget, build_model_trace_preview_input};
 use asset_preview::model_data::ModelTracePose;
+use asset_preview::model_lighting::ModelEnvironment;
 use asset_preview::render_recipe_data::{
     RecipePreviewBaseline, RecipePreviewEnvironmentKey, RecipePreviewKey,
 };
@@ -41,6 +42,7 @@ struct Wanted {
     parameters: RenderRecipeParameters,
     pose: ModelTracePose,
     generation: u64,
+    environment: Option<Arc<ModelEnvironment>>,
 }
 struct Reply(
     Scope,
@@ -189,6 +191,7 @@ impl ProjectController {
         parameters: &RenderRecipeParameters,
         pose: &ModelTracePose,
         generation: u64,
+        environment: Option<&Arc<ModelEnvironment>>,
     ) -> bool {
         if !self.model_traces.enabled || self.active_document() != Some((asset, EditorKind::Model))
         {
@@ -198,8 +201,9 @@ impl ProjectController {
         let wanted = Wanted {
             asset,
             parameters: parameters.clone(),
-            pose: *pose,
+            pose: pose.clone(),
             generation,
+            environment: environment.cloned(),
         };
         if self.model_traces.wanted.as_ref() != Some(&wanted) {
             self.model_traces.clear();
@@ -368,7 +372,11 @@ impl ProjectController {
             self.model_traces.error = Some("模型光追不接受临时材质覆盖".into());
             return false;
         }
-        let raster_bytes = match model_preview_control_upper_bytes(animations) {
+        let raster_bytes = match model_preview_control_upper_bytes(
+            animations,
+            &wanted.pose,
+            wanted.environment.as_deref(),
+        ) {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.model_traces.error = Some(error.to_string());
@@ -451,17 +459,14 @@ impl ProjectController {
                         "暂停姿态模型基线已改变",
                     ));
                 }
-                let source = match &animation {
-                    Some(animation) => derive_model_preview_pose(
-                        source,
-                        animation,
-                        wanted.pose.time,
-                        &scope.session,
-                        &context,
-                        additional,
-                    )?,
-                    None => source,
-                };
+                let source = derive_model_preview_pose(
+                    source,
+                    animation.as_ref(),
+                    &wanted.pose,
+                    &scope.session,
+                    &context,
+                    additional,
+                )?;
                 let a = source.author_key();
                 let key = RecipePreviewKey {
                     baseline: RecipePreviewBaseline {
@@ -484,12 +489,18 @@ impl ProjectController {
                     candidate_generation: wanted.generation,
                     kind: RecipeCandidateKind::Draft,
                     model: source.model().root,
-                    environment: RecipePreviewEnvironmentKey::BuiltinNeutral,
+                    environment: wanted
+                        .environment
+                        .as_ref()
+                        .map_or(RecipePreviewEnvironmentKey::BuiltinNeutral, |env| {
+                            RecipePreviewEnvironmentKey::ModelViewport(env.prepared().digest())
+                        }),
                 };
                 let cancelled = || context.check(0).is_err();
                 let input = Arc::new(
                     build_model_trace_preview_input(
                         Arc::new(source),
+                        wanted.environment.as_deref(),
                         TraceRecipeBudget {
                             additional_old_trace_bytes: additional,
                             ..Default::default()
@@ -580,7 +591,12 @@ impl ProjectController {
             return None;
         }
         let scope = self.model_trace_scope().ok()?;
-        let (attempt, wanted, _) = self.model_traces.attempted.as_ref()?;
+        let (attempt, wanted, budget_generation) = self.model_traces.attempted.as_ref()?;
+        if self.model_traces.wanted.as_ref() != Some(wanted)
+            || *budget_generation != self.model_traces.budget_generation
+        {
+            return None;
+        }
         if wanted.asset != asset || !attempt.same(&scope) {
             return None;
         }

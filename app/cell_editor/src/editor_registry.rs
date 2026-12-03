@@ -166,6 +166,7 @@ mod tests {
         let registry = EditorRegistry::new();
         for (kind, id) in [
             (EditorKind::Scene, "scene-hierarchy"),
+            (EditorKind::Model, "model-hierarchy"),
             (EditorKind::Ui, "ui-author-hierarchy"),
             (EditorKind::Blueprint, "blueprint-hierarchy"),
         ] {
@@ -186,6 +187,5 @@ mod tests {
                 .contains("id=\"blueprint-node-library\"")
         );
         assert!(registry.library_markup(EditorKind::Scene).is_empty());
-        assert!(registry.hierarchy_markup(EditorKind::Model).is_empty());
     }
 }

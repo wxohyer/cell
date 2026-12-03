@@ -10,7 +10,9 @@ pub use grounded::GroundedBackground;
 mod asset;
 mod parameters;
 pub use asset::*;
-pub use geometry::{StageGeometryEstimate, estimate_stage_geometry, generate_stage_geometry};
+pub use geometry::{
+    StageGeometryEstimate, estimate_stage_geometry, generate_stage_geometry, stage_part_transform,
+};
 pub use parameters::*;
 
 macro_rules! preset_enum {
@@ -225,6 +227,10 @@ pub struct StagePart {
     pub metallic: f32,
 }
 impl StagePart {
+    fn floor() -> Self {
+        Self::new(StagePartKind::Floor, [6., 0.01, 6.], [0.; 3])
+    }
+
     fn new(kind: StagePartKind, size: [f64; 3], position: [f64; 3]) -> Self {
         Self {
             kind,
@@ -293,10 +299,14 @@ pub struct StageRecipe {
     pub parts: Vec<StagePart>,
 }
 impl StageRecipe {
+    pub fn flat_floor() -> Self {
+        Self::from_parts(None, vec![StagePart::floor()])
+    }
+
     pub fn from_preset(preset: StagePreset) -> Self {
         use StagePartKind::*;
         let p = StagePart::new;
-        let floor = || p(Floor, [6., 0.01, 6.], [0., 0., 0.]);
+        let floor = StagePart::floor;
         let round = |size: f64, h: f64, y: f64| p(RoundPedestal, [size, h, size], [0., y, 0.]);
         let square = |size: f64, h: f64, y: f64| p(SquarePedestal, [size, h, size], [0., y, 0.]);
         let parts = match preset {
@@ -333,8 +343,12 @@ impl StageRecipe {
                 square(1.2, 0.1, -0.05),
             ],
         };
+        Self::from_parts(Some(preset), parts)
+    }
+
+    fn from_parts(preset: Option<StagePreset>, parts: Vec<StagePart>) -> Self {
         Self {
-            preset: Some(preset),
+            preset,
             enabled: true,
             fit_model: true,
             scale: 1.,

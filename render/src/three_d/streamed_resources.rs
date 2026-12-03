@@ -147,14 +147,16 @@ struct PackJob {
 impl PackJob {
     fn pump(&mut self, mut cap: u64) -> Result<u64, StreamedResourceError> {
         let initial = cap;
-        while self.stage < 3 {
+        let stages = if has_wire_indices(self.key) { 4 } else { 3 };
+        while self.stage < stages {
             let (count, size) = match self.stage {
                 0 => (self.decoded.positions.len(), std::mem::size_of::<Vertex>()),
                 1 => (
                     self.decoded.positions.len(),
                     std::mem::size_of::<SkinVertex>(),
                 ),
-                _ => (self.decoded.indices.len(), 4),
+                2 => (self.decoded.indices.len(), 4),
+                _ => (self.decoded.indices.len() / 3, 24),
             };
             if self.index == count {
                 self.stage += 1;
@@ -200,15 +202,21 @@ impl PackJob {
                         };
                         self.bytes.extend_from_slice(bytemuck::bytes_of(&vertex));
                     }
-                    _ => self
+                    2 => self
                         .bytes
                         .extend_from_slice(&self.decoded.indices[i].to_ne_bytes()),
+                    _ => {
+                        let i = 3 * i;
+                        let [a, b, c] = self.decoded.indices[i..i + 3].try_into().unwrap();
+                        self.bytes
+                            .extend_from_slice(bytemuck::cast_slice(&[a, b, b, c, c, a]));
+                    }
                 }
             }
             self.index += take;
             cap -= take as u64 * size as u64;
         }
-        if self.stage == 3 && self.ready.is_none() {
+        if self.stage == stages && self.ready.is_none() {
             let packed = Arc::new(std::mem::take(&mut self.bytes));
             self.ready = Some(PreparedUpload::canonical_packed_buffer(
                 packed,
@@ -384,6 +392,7 @@ impl StaticSceneRenderer {
             &lights,
             source,
             true,
+            None,
         )?;
         prepared.lines = super::super::lines::collect(projection)?;
         prepared.stats.line_segments = prepared.lines.iter().map(|line| line.segment_count()).sum();
@@ -408,6 +417,16 @@ impl StaticSceneRenderer {
         projections: &[ModelProjection],
         source: &dyn SceneRenderSource,
     ) -> Result<StreamedResourceStatus, StreamedResourceError> {
+        self.begin_streamed_models_with_wireframe(projections, source, None)
+    }
+    /// Prepare triangle edge indices for one preview model while leaving companion projections
+    /// (such as a preview floor) on the normal triangle representation.
+    pub fn begin_streamed_models_with_wireframe(
+        &mut self,
+        projections: &[ModelProjection],
+        source: &dyn SceneRenderSource,
+        wireframe_model: Option<ResourceVersion>,
+    ) -> Result<StreamedResourceStatus, StreamedResourceError> {
         if projections
             .iter()
             .any(|p| p.draws.iter().any(|d| d.geometry.model != p.model))
@@ -425,7 +444,8 @@ impl StaticSceneRenderer {
                 .iter()
                 .flat_map(|p| p.draws.iter().map(RenderDraw::from)),
         );
-        let prepared = self.prepare_update(draws.into_iter(), &[], source, true)?;
+        let prepared =
+            self.prepare_update(draws.into_iter(), &[], source, true, wireframe_model)?;
         self.begin_streamed_prepared(prepared)
     }
     pub(super) fn begin_streamed_prepared(
@@ -771,6 +791,7 @@ impl StaticSceneRenderer {
                         decoded.positions.len() as u64 * std::mem::size_of::<Vertex>() as u64;
                     let skin_end = vertex_end
                         + decoded.positions.len() as u64 * std::mem::size_of::<SkinVertex>() as u64;
+                    let triangle_end = skin_end + decoded.indices.len() as u64 * 4;
                     let buffer = ready
                         .resource
                         .buffer()
@@ -804,8 +825,12 @@ impl StaticSceneRenderer {
                         },
                         indices: GeometryBuffer {
                             buffer: buffer.clone(),
-                            range: skin_end..resource.info.bytes,
+                            range: skin_end..triangle_end,
                         },
+                        wire_indices: has_wire_indices(resource.key).then(|| GeometryBuffer {
+                            buffer: buffer.clone(),
+                            range: triangle_end..resource.info.bytes,
+                        }),
                         index_count: decoded.indices.len() as u32,
                         uv_sets: decoded.texcoords.len(),
                         max_joint_index: decoded_max_joint(decoded),

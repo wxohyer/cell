@@ -165,7 +165,7 @@ fn clip(node: LocalId) -> AnimationClip {
 #[test]
 fn original_material_and_geometry_identity_survive_ground_composition() {
     let snapshot = mesh_snapshot(true);
-    let source = PreparedSource::new(ModelPreviewSource::Mesh(&snapshot), true).unwrap();
+    let source = PreparedSource::new(ModelPreviewSource::Mesh(&snapshot), true, None).unwrap();
     let Subject::Mesh { rest, .. } = &source.subject else {
         panic!()
     };
@@ -281,4 +281,55 @@ fn clear_resources_preserves_view_preferences_and_target_budget_is_bounded() {
         (2048, 1024)
     );
     assert!(target_size(Vec2::new(f32::NAN, 2000.), 2., 4096).is_err());
+}
+
+#[test]
+fn hidden_group_filters_instances_and_bounds_without_changing_shared_mesh_or_floor() {
+    use std::collections::BTreeSet;
+    let mut snapshot = mesh_snapshot(false);
+    let root = snapshot.root;
+    let record = Arc::make_mut(&mut snapshot);
+    let model = Arc::make_mut(record.models.get_mut(&root).unwrap());
+    let mut inside = model.nodes[0].clone();
+    let outside = inside.id.clone();
+    inside.id = local("inside");
+    inside.parent = Some(local("group"));
+    inside.transform.translation = [100., 0., 0.];
+    model.nodes.push(inside);
+    model.nodes.push(ModelNode {
+        id: local("group"),
+        name: "Group".into(),
+        parent: None,
+        transform: Default::default(),
+        mesh: None,
+    });
+    let mut prepared =
+        PreparedSource::new(ModelPreviewSource::Mesh(&snapshot), true, None).unwrap();
+    let floor = prepared.floor.model.version;
+    let mask = crate::model_data::hidden_subtrees(
+        &snapshot.models[&root],
+        &BTreeSet::from([local("group")]),
+    );
+    assert_eq!(mask, BTreeSet::from([local("group"), local("inside")]));
+    prepared.set_hidden_nodes(&mask).unwrap();
+    let Subject::Mesh { rest, .. } = &prepared.subject else {
+        unreachable!()
+    };
+    assert_eq!(rest.draws.len(), 1);
+    assert_eq!(rest.draws[0].node, outside);
+    assert!(rest.bounds.unwrap().max[0] < 100.);
+    prepared
+        .set_hidden_nodes(&BTreeSet::from([outside, local("inside")]))
+        .unwrap();
+    let Subject::Mesh { rest, .. } = &prepared.subject else {
+        unreachable!()
+    };
+    assert!(rest.draws.is_empty());
+    assert!(rest.bounds.is_none());
+    prepared.set_hidden_nodes(&BTreeSet::new()).unwrap();
+    let Subject::Mesh { rest, .. } = &prepared.subject else {
+        unreachable!()
+    };
+    assert_eq!(rest.draws.len(), 2);
+    assert_eq!(prepared.floor.model.version, floor);
 }

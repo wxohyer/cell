@@ -167,6 +167,37 @@ impl OrbitCamera {
         result.pan_inertia.cancel();
         Ok(result)
     }
+    /// Adjust a perspective observer while retaining its fitted scene bounds and
+    /// horizontal pivot. Inputs are absolute angles in radians and scene units.
+    pub fn set_orbit_parameters(
+        &mut self,
+        yaw: f64,
+        pitch: f64,
+        distance: f64,
+        focus_height: f64,
+        field_of_view: f64,
+    ) -> Result<(), StaticRenderError> {
+        use std::f64::consts::{FRAC_PI_2, PI, TAU};
+        if !yaw.is_finite()
+            || !(-FRAC_PI_2..=FRAC_PI_2).contains(&pitch)
+            || !(MIN_DISTANCE..=MAX_DISTANCE).contains(&distance)
+            || !focus_height.is_finite()
+            || !(0.01..PI - 0.01).contains(&field_of_view)
+        {
+            return Err(StaticRenderError::NonFinite);
+        }
+        self.inherited_basis = None;
+        self.standard = None;
+        self.projection = CameraProjection::Perspective;
+        self.yaw = yaw.rem_euclid(TAU);
+        self.pitch = pitch;
+        self.distance = distance;
+        self.focus[1] = focus_height;
+        self.field_of_view = field_of_view;
+        self.pan_inertia.cancel();
+        Ok(())
+    }
+
     pub fn field_of_view(&self) -> f64 {
         self.field_of_view
     }
@@ -476,6 +507,33 @@ mod tests {
         });
         [c[0] / c[3], c[1] / c[3], c[2] / c[3]]
     }
+    #[test]
+    fn numeric_orbit_edits_preserve_fitted_bounds_and_reject_invalid_input() {
+        let mut orbit = OrbitCamera::default();
+        let screen = Vec2::new(800., 600.);
+        orbit
+            .fit(
+                Some(WorldBounds {
+                    min: [-20., 10., 5.],
+                    max: [30., 90., 35.],
+                }),
+                screen,
+            )
+            .unwrap();
+        let initial = orbit;
+        orbit.set_orbit_parameters(1., 0.25, 5., 12., 0.8).unwrap();
+        assert_eq!(orbit.focus(), [initial.focus()[0], 12., initial.focus()[2]]);
+        assert_eq!((orbit.field_of_view(), orbit.distance()), (0.8, 5.));
+        assert_eq!(
+            (orbit.scene_radius, orbit.scene_center),
+            (initial.scene_radius, initial.scene_center)
+        );
+        let edited = orbit;
+        assert!(orbit.set_orbit_parameters(0., 0., 0., 0., 0.8).is_err());
+        assert_eq!(orbit, edited);
+        assert!(orbit.camera(screen).is_ok());
+    }
+
     #[test]
     fn six_standard_views_have_exact_basis_and_continuous_projection_scale() {
         let size = Vec2::new(800., 600.);

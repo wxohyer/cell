@@ -275,6 +275,11 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
                     app.ids.function_library_panel,
                     app.declarative.output().id("shared-event-modal").unwrap(),
                     app.ids.project_modal,
+                    app.ids.project_switch_modal,
+                    app.declarative
+                        .output()
+                        .id("global-settings-modal")
+                        .unwrap(),
                     app.ids.project_settings_modal,
                     app.ids.effect_binding_modal,
                     app.ids.ui_test_layer,
@@ -315,6 +320,11 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
         vec![
             (
                 "scene-hierarchy-view".into(),
+                ActivityGroup::Primary,
+                ActivityTarget::PrimarySideBar,
+            ),
+            (
+                "model-hierarchy-view".into(),
                 ActivityGroup::Primary,
                 ActivityTarget::PrimarySideBar,
             ),
@@ -388,6 +398,7 @@ fn unified_layout_owns_one_browser_in_the_bottom_panel() {
         primary,
         vec![
             "scene-hierarchy-view",
+            "model-hierarchy-view",
             "ui-hierarchy-view",
             "blueprint-hierarchy-view",
             "ui-resource-author",
@@ -986,6 +997,7 @@ fn macos_uses_native_file_edit_and_help_menus() {
             .collect::<Vec<_>>(),
         vec![
             "view.scene-hierarchy",
+            "view.model-hierarchy",
             "view.ui-hierarchy",
             "view.blueprint-hierarchy",
             "view.blueprint-variables",

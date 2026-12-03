@@ -1,6 +1,7 @@
 //! App update owns the one-shot handoff after a synchronous Raster fit.
-use super::blueprint_tests::{fixture, open, settle};
+use super::blueprint_tests::{open, settle};
 use super::*;
+use eui_winit::PlatformKind;
 use std::{
     sync::{
         Arc,
@@ -17,7 +18,21 @@ fn pump(app: &mut CellEditor) {
 }
 
 fn enabled_model() -> (tempfile::TempDir, CellEditor, db::AssetId) {
-    let (directory, mut app, _) = fixture();
+    let directory = tempfile::tempdir().unwrap();
+    let mut app =
+        CellEditor::new_with_platform(PlatformCapabilities::for_platform(PlatformKind::Windows));
+    app.project_controller
+        .set_user_state_root_for_test(directory.path().join("user-state"));
+    let created = app
+        .project_controller
+        .create_project(ProjectSelection::NativePath(
+            directory
+                .path()
+                .join("host-fit.cell")
+                .to_string_lossy()
+                .into_owned(),
+        ));
+    settle(&mut app, Some(created));
     #[cfg(feature = "memory-authoring-test")]
     app.project_controller
         .hold_background_publication_for_test(true);

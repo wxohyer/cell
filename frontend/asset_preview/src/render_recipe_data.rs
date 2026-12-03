@@ -8,6 +8,8 @@ use scene_editor::AssetResourceSnapshot;
 use std::sync::Arc;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecipePreviewEnvironmentKey {
+    /// One tab-local panorama identified by its prepared linear RGB digest.
+    ModelViewport([u8; 32]),
     Black,
     BuiltinNeutral,
     Texture {

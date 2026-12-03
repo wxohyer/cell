@@ -8,10 +8,10 @@ use cell_3d::{
     light::PunctualLight,
     projection::{
         PrimitiveKey, ProjectedModelLight, ProjectedModelPrimitive, ProjectionLimits,
-        ResourceVersion, project_static_model_and_lights_from_asset,
+        ResourceVersion, WorldBounds, project_static_model_and_lights_from_asset,
         project_static_model_from_asset,
     },
-    render_recipe::{ProjectRecipeSettings, RecipeLighting, RecipeStage},
+    render_recipe::{ProjectRecipeSettings, RecipeLighting, RecipeStage, StageRecipe},
 };
 use std::{collections::BTreeMap, mem::size_of, sync::Arc};
 type ReferenceKey = AssetRef;
@@ -97,6 +97,7 @@ pub struct ModelTracePlan {
     model: ResourceVersion,
     owner: SourceModelOwner,
     origin: [f64; 3],
+    bounds: Option<WorldBounds>,
     geometry: Vec<GeometryInput>,
     textures: Vec<TextureInput>,
     materials: Vec<MaterialInput>,
@@ -122,6 +123,25 @@ pub struct ModelTraceInput {
 }
 pub use super::prepare::interactive_textures::InteractiveTextureEstimate;
 impl ModelTraceInput {
+    /// Append a disposable viewport stage without changing source ordinals.
+    pub fn compose_model_preview_stage(
+        mut self,
+        recipe: &StageRecipe,
+        bounds: WorldBounds,
+        additional_allowance_bytes: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> TraceResult<Self> {
+        super::model_stage::compose(
+            &mut self.scene,
+            recipe,
+            bounds,
+            self.origin,
+            additional_allowance_bytes,
+            cancelled,
+        )?;
+        Ok(self)
+    }
+
     pub fn estimate_interactive_textures(
         &self,
         max_edge: u32,
@@ -239,8 +259,7 @@ impl ConfiguredModelTraceInput {
         self.0.retained_bytes()
     }
 }
-/// Source projection policy. Explicit recipe lights are composed only after
-/// the model copy and separate composition forecast/admission. Stage remains unsupported.
+/// Source projection policy for ordinary trace recipes without a stage.
 pub fn model_trace_recipe_lights(
     settings: &ProjectRecipeSettings,
 ) -> TraceResult<ModelTraceLights> {
@@ -248,10 +267,16 @@ pub fn model_trace_recipe_lights(
     if !matches!(settings.stage, RecipeStage::None) {
         return Err("Unsupported Model trace Stage composition".into());
     }
-    match settings.lighting {
+    model_trace_lights(&settings.lighting)
+}
+
+/// Compose explicit lights after the model copy and separate budget admission.
+/// The caller validates the enclosing settings and qualifies any viewport stage.
+pub fn model_trace_lights(lighting: &RecipeLighting) -> TraceResult<ModelTraceLights> {
+    match lighting {
         RecipeLighting::Source => Ok(ModelTraceLights::Source),
         RecipeLighting::None => Ok(ModelTraceLights::None),
-        RecipeLighting::Lights { ref recipe } => Ok(if recipe.include_source_lights {
+        RecipeLighting::Lights { recipe } => Ok(if recipe.include_source_lights {
             ModelTraceLights::Source
         } else {
             ModelTraceLights::None
@@ -633,6 +658,31 @@ pub fn plan_model_trace_recipe_input_with_admission(
 ) -> TraceResult<ModelTracePlan> {
     plan_model_trace_input_impl(model_version, source, options, cancelled, true, admission)
 }
+
+/// Project the complete rest-pose bounds when the visible preview geometry uses a different pose.
+pub fn project_model_preview_stage_bounds(
+    model_version: ResourceVersion,
+    model: &ModelAsset,
+    metadata_limit_bytes: usize,
+    cancelled: &dyn Fn() -> bool,
+    admission: &mut dyn FnMut(usize) -> TraceResult<()>,
+) -> TraceResult<WorldBounds> {
+    let (_, peak) = projection_forecast(model, metadata_limit_bytes, cancelled, admission)?;
+    admission(peak)?;
+    project_static_model_from_asset(
+        model_version,
+        model,
+        ProjectionLimits {
+            max_draws: MAX_INSTANCES,
+            ..Default::default()
+        },
+        cancelled,
+    )
+    .map_err(|error| error.to_string())?
+    .bounds
+    .ok_or("Missing model bounds for viewport stage".into())
+}
+
 fn plan_model_trace_input_impl(
     model_version: ResourceVersion,
     source: &dyn SceneRenderSource,
@@ -975,6 +1025,7 @@ fn plan_model_trace_input_impl(
             lights.push(light(projected, options.coordinate_origin)?);
         }
     }
+    let bounds = paired.model.bounds;
     drop(paired);
     drop(geometries);
     drop(material_ids);
@@ -983,6 +1034,7 @@ fn plan_model_trace_input_impl(
         model: model_version,
         owner,
         origin: options.coordinate_origin,
+        bounds,
         geometry,
         textures,
         materials,
@@ -1012,6 +1064,10 @@ fn plan_model_trace_input_impl(
     Ok(plan)
 }
 impl ModelTracePlan {
+    pub fn world_bounds(&self) -> Option<WorldBounds> {
+        self.bounds
+    }
+
     pub fn forecast(&self) -> &ModelTraceForecast {
         &self.forecast
     }

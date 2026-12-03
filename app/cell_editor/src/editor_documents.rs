@@ -6,6 +6,7 @@ use crate::{
     project_controller::{ProjectController, ProjectControllerOutcome},
     ui_author_view::UiAuthorViews,
 };
+use asset_preview::{document::PreviewDocument, model_controls::ControlTab};
 use cell_3d::document::SceneEntityId;
 use cell_3d::projection::ProjectedEntityId;
 use cell_graphics::paint_image::ExternalImageId;
@@ -1380,6 +1381,20 @@ impl EditorDocuments {
             }
         }
     }
+
+    pub(crate) fn active_model_mut(
+        &mut self,
+    ) -> Option<&mut asset_preview::model_document::ModelDocument> {
+        let Surface::Preview(document) = &mut self.records.get_mut(self.active.as_ref()?)?.surface
+        else {
+            return None;
+        };
+        match document.as_mut() {
+            asset_preview::document::PreviewDocument::Model(model) => Some(model),
+            _ => None,
+        }
+    }
+
     pub fn active_ui_views(&self) -> Option<UiAuthorViews> {
         match &self.records.get(self.active.as_ref()?)?.surface {
             Surface::Ui(document) => Some(document.views.clone()),
@@ -1874,15 +1889,19 @@ impl EditorDocuments {
         })
     }
 
-    pub fn tick_model_animations(&mut self, ui: &mut DeclarativeUi, dt: f32) {
+    pub fn tick_preview_animations(&mut self, ui: &mut DeclarativeUi, dt: f32) -> bool {
+        let mut model_playback_changed = false;
         for record in self.records.values_mut() {
             if record.spatial_logic_active() {
                 continue;
             }
             if let Surface::Preview(document) = &mut record.surface {
+                model_playback_changed |= matches!(document.as_ref(), PreviewDocument::Model(model)
+                    if model.is_playing() && model.control_state().tab == ControlTab::Animation);
                 document.tick(ui, dt);
             }
         }
+        model_playback_changed
     }
 
     #[cfg(test)]
@@ -3001,11 +3020,12 @@ impl EditorDocuments {
             if record.spatial_logic_active() {
                 continue;
             }
-            let toolbar = match &record.surface {
-                Surface::Scene(document) => document.toolbar,
-                Surface::Blueprint(_) => continue,
+            let Some(toolbar) = (match &record.surface {
+                Surface::Scene(document) => Some(document.toolbar),
                 Surface::Preview(document) => document.toolbar(),
-                _ => continue,
+                _ => None,
+            }) else {
+                continue;
             };
             let width = ui
                 .runtime()

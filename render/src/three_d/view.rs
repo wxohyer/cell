@@ -184,6 +184,13 @@ type HdrTarget = (
     (u32, u32),
 );
 
+/// Substitute the appearance of a single model while preserving its transforms and skin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeshPreviewShading {
+    Wireframe,
+    Clay,
+}
+
 pub struct StaticSceneView {
     device: Arc<wgpu::Device>,
     owner: ConsumerId,
@@ -209,6 +216,7 @@ pub struct StaticSceneView {
     shadow_status: DirectionalShadowStatus,
     shadow: Option<Arc<Charged<super::shadow::ShadowTargets>>>,
     shading: ShadingSettings,
+    mesh_preview_shading: Option<(ResourceVersion, MeshPreviewShading)>,
     preview_display: super::PreviewDisplay,
     edge_antialiasing: bool,
     pub(super) scene_lights_enabled: bool,
@@ -302,6 +310,7 @@ impl StaticSceneView {
             shadow_status: DirectionalShadowStatus::Disabled,
             shadow: None,
             shading: ShadingSettings::default(),
+            mesh_preview_shading: None,
             preview_display: Default::default(),
             edge_antialiasing: false,
             scene_lights_enabled: true,
@@ -417,6 +426,13 @@ impl StaticSceneView {
     pub fn set_shading(&mut self, settings: ShadingSettings) {
         self.shading = settings;
     }
+    pub fn set_mesh_preview_shading(
+        &mut self,
+        shading: Option<(ResourceVersion, MeshPreviewShading)>,
+    ) {
+        self.mesh_preview_shading = shading;
+    }
+
     pub fn set_preview_display(
         &mut self,
         display: super::PreviewDisplay,
@@ -1014,20 +1030,43 @@ impl StaticSceneRenderer {
                 palettes.entry(id).or_insert(skin.as_ref());
                 id
             };
-            let is_transmission = material.transmission
+            let override_shading = view.mesh_preview_shading.and_then(|(model, shading)| {
+                draw.geometry
+                    .model()
+                    .filter(|key| key.model == model)
+                    .map(|_| shading)
+            });
+            let blend = override_shading.is_none() && material.blend;
+            let is_transmission = override_shading.is_none()
+                && material.transmission
                 && matches!(
                     view.shading.mode,
                     ShadingMode::Scene | ShadingMode::MaterialPreview
                 );
-            let pipeline =
-                pipeline_index(material.blend, material.mask, material.double_sided, mirror)
-                    | if is_transmission {
-                        16 | if material.solid_transmission { 64 } else { 0 }
-                    } else {
-                        0
-                    };
+            let pipeline = match override_shading {
+                Some(MeshPreviewShading::Wireframe) => {
+                    if self.geometries[&draw.geometry].wire_indices.is_none() {
+                        return Err(StaticRenderError::Missing("prepared mesh wire indices"));
+                    }
+                    WIREFRAME_PIPELINE_BIT
+                }
+                Some(MeshPreviewShading::Clay) => {
+                    CLAY_PIPELINE_BIT | pipeline_index(false, false, true, mirror)
+                }
+                None => {
+                    pipeline_index(blend, material.mask, material.double_sided, mirror)
+                        | if is_transmission {
+                            16 | if material.solid_transmission { 64 } else { 0 }
+                        } else {
+                            0
+                        }
+                }
+            };
             let key = BatchKey {
-                cast_shadow: draw.cast_shadows && !material.blend && !is_transmission,
+                cast_shadow: override_shading.is_none()
+                    && draw.cast_shadows
+                    && !blend
+                    && !is_transmission,
                 geometry: draw.geometry.clone(),
                 material: *material_key,
                 pipeline,
@@ -1038,7 +1077,7 @@ impl StaticSceneRenderer {
                     .and_then(|id| overlay.and_then(|o| o.highlights).and_then(|h| h.get(id)))
                     .copied(),
             };
-            if material.blend || is_transmission {
+            if blend || is_transmission {
                 // Rebase translation before adding the local center, matching GPU conversion.
                 // At a huge world origin, (translation + local) - origin loses local precision.
                 let center = world.transform_vector(self.geometries[&draw.geometry].center);
@@ -1856,18 +1895,27 @@ impl StaticSceneRenderer {
                                 );
                                 pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
                                 pass.set_vertex_buffer(0, geometry.vertices.slice(..));
-                                pass.set_index_buffer(
-                                    geometry.indices.slice(..),
-                                    wgpu::IndexFormat::Uint32,
-                                );
+                                let (indices, count) =
+                                    if batch.key.pipeline & WIREFRAME_PIPELINE_BIT != 0 {
+                                        (
+                                            geometry
+                                                .wire_indices
+                                                .as_ref()
+                                                .expect("validated wire indices"),
+                                            geometry.index_count * 2,
+                                        )
+                                    } else {
+                                        stats.triangles += u64::from(geometry.index_count / 3)
+                                            * u64::from(batch.count);
+                                        (&geometry.indices, geometry.index_count)
+                                    };
+                                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
                                 pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));
                                 pass.draw_indexed(
-                                    0..geometry.index_count,
+                                    0..count,
                                     0,
                                     batch.start..batch.start + batch.count,
                                 );
-                                stats.triangles +=
-                                    u64::from(geometry.index_count / 3) * u64::from(batch.count);
                             }
                         }
                         Stage::LinearOverlay => {
@@ -2107,6 +2155,8 @@ impl StaticSceneRenderer {
     }
 }
 pub(super) const MASK_PIPELINE_BIT: usize = 128;
+const WIREFRAME_PIPELINE_BIT: usize = 256;
+const CLAY_PIPELINE_BIT: usize = 512;
 fn pipeline_index(blend: bool, mask: bool, double_sided: bool, mirror: bool) -> usize {
     usize::from(blend) * 4
         + usize::from(double_sided) * 2
@@ -2190,7 +2240,9 @@ pub(super) fn pipeline_for(
 
     let blend = index & 4 != 0;
     let mask = index & MASK_PIPELINE_BIT != 0 && highlight.is_none() && !shadow_cast;
-    let double_sided = index & 2 != 0;
+    let wireframe = index & WIREFRAME_PIPELINE_BIT != 0;
+    let clay = index & CLAY_PIPELINE_BIT != 0;
+    let double_sided = wireframe || index & 2 != 0;
     let mirror = index & 1 != 0;
     let buffers = [
         Some(wgpu::VertexBufferLayout {
@@ -2247,6 +2299,8 @@ pub(super) fn pipeline_for(
                 match highlight {
                     Some(SceneHighlight::Selected) => "fs_selected",
                     Some(SceneHighlight::Hovered) => "fs_hovered",
+                    None if wireframe => "fs_wire",
+                    None if clay => "fs_clay",
                     None if mask => "fs_mask",
                     None => "fs_main",
                 }
@@ -2255,7 +2309,11 @@ pub(super) fn pipeline_for(
             targets: if shadow_cast { &[] } else { &targets },
         }),
         primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
+            topology: if wireframe {
+                wgpu::PrimitiveTopology::LineList
+            } else {
+                wgpu::PrimitiveTopology::TriangleList
+            },
             front_face: if mirror {
                 wgpu::FrontFace::Cw
             } else {

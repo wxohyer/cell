@@ -28,6 +28,15 @@ pub(super) fn geometry_key(
         representation: rep,
     })
 }
+// A portable wire index stream follows the unchanged triangle index stream.
+pub(super) fn with_wire_indices(mut key: PhysicalKey) -> PhysicalKey {
+    key.representation[13] = 1;
+    key
+}
+pub(super) fn has_wire_indices(key: PhysicalKey) -> bool {
+    key.representation[13] == 1
+}
+
 pub(super) fn generated_geometry_key(
     key: &cell_3d::projection::GeneratedGeometryKey,
 ) -> PhysicalKey {

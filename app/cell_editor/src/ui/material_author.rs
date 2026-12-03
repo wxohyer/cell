@@ -109,6 +109,7 @@ impl CellEditor {
             frame.source = source.as_ref().and_then(|input| match &input.source {
                 MaterialPreviewSource::Author(proof) => Some(proof),
                 MaterialPreviewSource::Saved(_)
+                | MaterialPreviewSource::ModelBinding { .. }
                 | MaterialPreviewSource::AuthorParameters(_)
                 | MaterialPreviewSource::Draft { .. } => None,
             });

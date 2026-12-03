@@ -4,6 +4,7 @@ use cell_3d::render_recipe::*;
 use render::pathtrace::{
     input::TraceCamera,
     model_bridge::ConfiguredModelTraceInput,
+    model_stage::stage_parameter_copy_upper_bytes,
     prepare::PreparedScene,
     recipe_input::{camera_at, trace_settings_at},
     recipe_plan::RecipeRenderPlan,
@@ -45,7 +46,12 @@ impl TraceRecipePreviewData {
         keepalive: TraceRecipeKeepalive,
     ) -> Result<Self, String> {
         let definition = &input.definition;
-        if !matches!(definition.settings.stage, RecipeStage::None)
+        let supports_stage = match definition.settings.stage {
+            RecipeStage::None => true,
+            RecipeStage::Parts { .. } => input.key.version.asset == input.key.model.asset,
+            _ => false,
+        };
+        if !supports_stage
             || !matches!(
                 definition.settings.lighting,
                 RecipeLighting::Source | RecipeLighting::None | RecipeLighting::Lights { .. }
@@ -54,7 +60,7 @@ impl TraceRecipePreviewData {
             return Err("Trace 配方暂不支持该展示台或灯组组合".into());
         }
         // 可信 Host 将参数临时空间计入完整输入布局准入。
-        // 须在 validator 或 parameters() 克隆作者可变灯光 Vec 前检查结构上界。
+        // 须在 validator 或 parameters() 克隆可变参数前检查结构上界。
         if input.retained_cpu_upper_bytes == 0 || input.retained_cpu_upper_bytes > 512 * 1024 * 1024
         {
             return Err("Trace 输入缺少有效的 Host CPU 准入上界".into());
@@ -64,12 +70,12 @@ impl TraceRecipePreviewData {
             .checked_sub(input.additional_old_trace_cpu_bytes)
             .filter(|owned| *owned > 0)
             .ok_or("Trace 输入借入旧存量超过有效保留上界")?;
-        if render::pathtrace::recipe_lighting::author_lighting_copy_upper_bytes(
+        let light_bytes = render::pathtrace::recipe_lighting::author_lighting_copy_upper_bytes(
             &definition.settings.lighting,
-        )? as u64
-            > owned_upper
-        {
-            return Err("Trace 配方灯参数临时复制超过 Host CPU 上界".into());
+        )? as u64;
+        let stage_bytes = stage_parameter_copy_upper_bytes(&definition.settings.stage)? as u64;
+        if light_bytes + stage_bytes > owned_upper {
+            return Err("Trace 配方参数临时复制超过 Host CPU 上界".into());
         }
         definition.validate().map_err(|e| e.to_string())?;
         let RecipeSource::Model { model } = definition.source else {
@@ -84,6 +90,14 @@ impl TraceRecipePreviewData {
             return Err("Trace 配方模型表达与封闭输入不匹配".into());
         }
         match (&definition.environment, &input.key.environment) {
+            // A model tab can supply an immutable panorama independently of its project.
+            // The trusted host binds the digest to the same pixels it hands to the renderer.
+            (
+                RecipeEnvironment::Builtin {
+                    profile: RecipeBuiltinEnvironment::NeutralStudio,
+                },
+                RecipePreviewEnvironmentKey::ModelViewport(_),
+            ) if input.key.version.asset == input.key.model.asset => {}
             (RecipeEnvironment::None, RecipePreviewEnvironmentKey::Black) => {
                 check_constant(&input, 0.)?
             }

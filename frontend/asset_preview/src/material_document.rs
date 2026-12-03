@@ -436,6 +436,9 @@ impl MaterialDocument {
             MaterialPreviewSource::Draft { .. } => {
                 unavailable("Draft 来源尚无完整候选显示资格".into())
             }
+            MaterialPreviewSource::ModelBinding { .. } => {
+                unavailable("模型材质绑定仅用于模型预览".into())
+            }
             MaterialPreviewSource::Author(proof) => {
                 let key = proof.key();
                 MaterialPreviewSourceStatus {

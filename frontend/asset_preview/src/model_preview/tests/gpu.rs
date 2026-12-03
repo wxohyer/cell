@@ -530,3 +530,177 @@ fn model_viewer_mesh_skin_gaussian_share_frame_and_clear_failed_images() {
     assert!(frame.images.get(image).is_none());
     assert!(preview.gpu.is_none());
 }
+
+#[test]
+#[ignore = "requires a real GPU"]
+fn model_stage_changes_shape_and_color_without_reframing_or_replacing_mesh_on_tint() {
+    let context = context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image = ExternalImageId::new();
+    let snapshot = mesh_snapshot(false);
+    let source = ModelPreviewSource::Mesh(&snapshot);
+    let mut preview = ModelPreview::default();
+    let neutral = math::Color32::from_rgb(115, 115, 115);
+    preview.set_stage(0, neutral);
+    let (_, disc) = pixels(&context, images, &mut preview, image, source, None);
+    let orbit = preview.orbit;
+    preview.set_stage(1, neutral);
+    let (_, plane) = pixels(&context, images, &mut preview, image, source, None);
+    preview.set_stage(2, neutral);
+    let (_, studio) = pixels(&context, images, &mut preview, image, source, None);
+    assert!(changed(&disc, &plane) > 300);
+    assert!(changed(&plane, &studio) > 300);
+    let surface_id = |preview: &ModelPreview| {
+        preview
+            .gpu
+            .as_ref()
+            .unwrap()
+            .prepared
+            .as_ref()
+            .unwrap()
+            .floor
+            .model
+            .version
+    };
+    let previous_geometry = surface_id(&preview);
+    preview.set_stage(2, math::Color32::from_rgb(200, 45, 55));
+    let (_, tinted) = pixels(&context, images, &mut preview, image, source, None);
+    assert!(changed(&tinted, &studio) > 300);
+    assert_eq!(surface_id(&preview), previous_geometry);
+    preview.set_stage(0, neutral);
+    let (_, restored) = pixels(&context, images, &mut preview, image, source, None);
+    assert_eq!(preview.orbit, orbit);
+    assert_eq!(disc, restored);
+}
+
+#[test]
+#[ignore = "requires a real GPU"]
+fn mesh_shading_switch_draws_edges_clay_and_original_material_on_the_same_pose() {
+    let context = context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image = ExternalImageId::new();
+    let snapshot = mesh_snapshot(true);
+    let source = ModelPreviewSource::Mesh(&snapshot);
+    let animation = clip(local("joint"));
+    let mut preview = ModelPreview::default();
+    preview.set_ground(false);
+    preview.set_environment(None);
+
+    let (target, material) = pixels(&context, images, &mut preview, image, source, None);
+    let orbit = preview.orbit;
+    let generation = preview.resource_update_generation();
+
+    preview.set_shading(ModelPreviewShading::Clay);
+    let (_, clay) = pixels(&context, images, &mut preview, image, source, None);
+    assert_eq!(preview.resource_update_generation(), generation);
+    let clay_pixels = clay.as_chunks::<4>().0;
+    let whites = clay_pixels
+        .iter()
+        .filter(|p| p[0] > 120 && p[0].abs_diff(p[2]) < 3)
+        .count();
+    assert!(whites > 500, "neutral matte surfaces: {whites}");
+    assert!(changed(&material, &clay) > 500);
+
+    preview.set_shading(ModelPreviewShading::Wireframe);
+    let (_, wire) = pixels(&context, images, &mut preview, image, source, None);
+    let wire_generation = preview.resource_update_generation();
+    assert!(wire_generation > generation);
+    let edge_count = wire
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[1] > 120 && p[2] > p[0].saturating_add(25))
+        .count();
+    assert!(edge_count > 100, "visible cyan mesh edges: {edge_count}");
+    assert!(changed(&wire, &clay) > 500);
+    assert_eq!(preview.orbit, orbit);
+
+    preview.set_shading(ModelPreviewShading::Material);
+    let (same_target, restored) = pixels(&context, images, &mut preview, image, source, None);
+    assert!(Arc::ptr_eq(&target, &same_target));
+    assert_eq!(restored, material);
+    assert_eq!(preview.resource_update_generation(), wire_generation);
+
+    preview.set_shading(ModelPreviewShading::Wireframe);
+    let (_, animated_wire) = pixels(
+        &context,
+        images,
+        &mut preview,
+        image,
+        source,
+        Some((&animation, 0.6)),
+    );
+    assert!(
+        changed(&wire, &animated_wire) > 500,
+        "wire edges follow skinning"
+    );
+    assert_eq!(preview.orbit, orbit);
+
+    let subject = snapshot.models[&snapshot.root].nodes[0].id.clone();
+    preview.set_hidden_nodes([subject].into_iter().collect());
+    let (_, hidden_wire) = pixels(&context, images, &mut preview, image, source, None);
+    assert!(
+        hidden_wire
+            .as_chunks::<4>()
+            .0
+            .windows(2)
+            .all(|pair| pair[0] == pair[1]),
+        "hiding the node removes the rendered mesh edges",
+    );
+}
+
+#[test]
+#[ignore = "requires a real GPU"]
+fn model_lighting_changes_rig_environment_and_surface_without_reloading_geometry() {
+    let context = context();
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let images = ui.external_images_mut();
+    let image = ExternalImageId::new();
+    let snapshot = mesh_snapshot(false);
+    let source = ModelPreviewSource::Mesh(&snapshot);
+    let mut preview = ModelPreview::default();
+    preview.set_ground(false);
+
+    preview.set_view_lighting(0, None);
+    let (_, studio) = pixels(&context, images, &mut preview, image, source, None);
+    let generation = preview.resource_update_generation();
+    preview.set_view_lighting(2, None);
+    let (_, rim) = pixels(&context, images, &mut preview, image, source, None);
+    assert!(
+        changed(&studio, &rim) > 200,
+        "studio rigs shade the same geometry differently"
+    );
+
+    let map = ModelEnvironment::prepare(2, 1, vec![[2.0, 0.1, 0.15], [0.1, 0.60, 1.70]], &|| false)
+        .unwrap();
+    preview.set_view_lighting(6, Some(map));
+    preview.set_shading(ModelPreviewShading::Clay);
+    let (_, clay) = pixels(&context, images, &mut preview, image, source, None);
+    preview.set_environment(Some(StudioEnvironment {
+        rotation_radians: std::f32::consts::PI,
+        intensity: 1.,
+        background: false,
+    }));
+    let (_, rotated) = pixels(&context, images, &mut preview, image, source, None);
+    // Disable the background in both captures to isolate lighting on the mesh.
+    preview.set_environment(Some(StudioEnvironment {
+        rotation_radians: 0.,
+        intensity: 1.,
+        background: false,
+    }));
+    let (_, surface) = pixels(&context, images, &mut preview, image, source, None);
+    assert!(
+        changed(&rotated, &surface) > 200,
+        "the mesh responds to the HDR orientation"
+    );
+    assert!(
+        changed(&clay, &surface) > 500,
+        "background uses the same HDR"
+    );
+    assert_eq!(preview.resource_update_generation(), generation);
+}

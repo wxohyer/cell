@@ -42,7 +42,10 @@ pub const MODEL: EditorModuleRegistration = EditorModuleRegistration {
             || (*kind == AssetKind::Binary && gaussian_extension(path).is_some())
     },
     inspector: None,
-    sidebar: None,
+    sidebar: Some(editor_ui_shared::EditorSidebarContribution {
+        hierarchy: r#"<OverlayPanel id="model-hierarchy"/>"#,
+        library: None,
+    }),
 };
 pub const EFFECT: EditorModuleRegistration = EditorModuleRegistration {
     descriptor: EditorDescriptor {

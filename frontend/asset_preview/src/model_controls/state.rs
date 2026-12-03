@@ -1,0 +1,273 @@
+//! Session-local model preview controls. None of these values author project data.
+use cell_3d::{
+    asset::{TextureChannels, TextureUsage},
+    projection::ResourceVersion,
+};
+use eui::ExternalImageId;
+use math::Color32;
+
+pub(crate) const MATERIAL_MAP_COUNT: usize = 7;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ControlTab {
+    Ray,
+    #[default]
+    Light,
+    Material,
+    Stage,
+    Camera,
+    Animation,
+}
+
+impl ControlTab {
+    pub(super) const ALL: [Self; 6] = [
+        Self::Ray,
+        Self::Light,
+        Self::Material,
+        Self::Stage,
+        Self::Camera,
+        Self::Animation,
+    ];
+
+    pub(super) fn labels(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::Ray => ("光追", "PATH TRACING", "光追参数"),
+            Self::Light => ("灯光", "LIGHTING", "灯光环境"),
+            Self::Material => ("材质", "MATERIAL", "网格材质"),
+            Self::Stage => ("展台", "STAGE", "模型展台"),
+            Self::Camera => ("相机", "CAMERA", "相机参数"),
+            Self::Animation => ("动画", "ANIMATION", "动画片段"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraField {
+    Fov,
+    Yaw,
+    Pitch,
+    Distance,
+    Height,
+}
+
+pub(crate) const CAMERA_PRESETS: [(&str, f64, f64); 3] =
+    [("正面", 0., 0.), ("四分之三", 45., 18.), ("右侧", 90., 0.)];
+
+impl CameraField {
+    pub(super) fn range_and_step(self, ranges: [(f32, f32); 2]) -> ((f32, f32), f32) {
+        let range = match self {
+            Self::Fov => return ((15., 90.), 1.),
+            Self::Yaw => return ((-180., 180.), 1.),
+            Self::Pitch => return ((-90., 90.), 1.),
+            Self::Distance => ranges[0],
+            Self::Height => ranges[1],
+        };
+        let range = if range.1 > range.0 { range } else { (0., 1.) };
+        (range, ((range.1 - range.0) / 1000.).max(0.001))
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ModelControlAction {
+    Tab(ControlTab),
+    Light(usize),
+    Stage(usize),
+    StageColor(Color32),
+    Slot(usize),
+    CameraPreset(usize),
+    ResetCamera,
+    Camera(CameraField, f32),
+    Exposure(f32),
+    Rotation(f32),
+    Intensity(f32),
+    SelectClip(usize),
+    PlayClip(usize),
+    Speed(f32),
+    Loop(bool),
+    ImportHdr,
+    TraceChoice(TraceField, usize),
+    TraceBounces(u8),
+    TraceAdvanced,
+    TracePause,
+    TraceCancel,
+    Handled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TraceField {
+    Samples,
+    Scale,
+    Batch,
+    Display,
+    Sampling,
+    Normal,
+    Mask,
+    Diagnostic,
+    Denoise,
+    Background,
+}
+
+impl TraceField {
+    pub(super) fn choices(self) -> (&'static str, &'static [&'static str]) {
+        match self {
+            Self::Samples => ("目标样本数", &["16 SPP", "64 SPP", "256 SPP", "1024 SPP"]),
+            Self::Scale => ("渲染比例", &["25%", "50%", "65%", "100%"]),
+            Self::Batch => (
+                "每批像素上限",
+                &[
+                    "4,096 · 模型预览",
+                    "65,536 · 交互优先",
+                    "262,144 · 均衡",
+                    "1,048,576 · 吞吐优先",
+                ],
+            ),
+            Self::Display => ("输出曲线", &["高光压缩", "线性检查"]),
+            Self::Sampling => ("采样方式", &["独立随机", "低差异 · Sobol"]),
+            Self::Normal => ("法线高光滤波", &["原有滤波", "高光抗锯齿 · 实验"]),
+            Self::Mask => ("Mask 滤波", &["原有 mip", "基底超采样 · 实验"]),
+            Self::Diagnostic => ("显示模式", &["完整渲染", "世界法线", "深度"]),
+            Self::Denoise => ("OIDN 降噪", &["关闭", "启用", "启用并预滤辅助图"]),
+            Self::Background => ("背景", &["黑色", "环境", "白色", "18% 灰", "透明"]),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModelControlState {
+    pub tab: ControlTab,
+    pub light: usize,
+    pub hdr_name: Option<String>,
+    pub stage: usize,
+    pub stage_color: Color32,
+    pub material_slot: usize,
+    pub(super) trace_choices: [usize; 10],
+    pub trace_bounces: u8,
+    pub trace_advanced: bool,
+}
+
+impl Default for ModelControlState {
+    fn default() -> Self {
+        Self {
+            tab: ControlTab::Light,
+            light: 0,
+            hdr_name: None,
+            stage: 0,
+            stage_color: Color32::from_rgb(80, 88, 84),
+            material_slot: 0,
+            trace_choices: [1, 2, 0, 0, 0, 0, 0, 0, 0, 1],
+            trace_bounces: 6,
+            trace_advanced: false,
+        }
+    }
+}
+impl ModelControlState {
+    pub(crate) fn trace_choice(&self, field: TraceField) -> usize {
+        self.trace_choices[field as usize]
+    }
+
+    pub(crate) fn trace_samples(&self) -> u32 {
+        [16, 64, 256, 1024][self.trace_choice(TraceField::Samples)]
+    }
+
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn trace_scale(&self) -> f32 {
+        [0.25, 0.5, 0.65, 1.][self.trace_choice(TraceField::Scale)]
+    }
+
+    pub fn apply(&mut self, action: &ModelControlAction) {
+        match *action {
+            ModelControlAction::Tab(tab) => self.tab = tab,
+            ModelControlAction::Light(i) if i < 6 || (i == 6 && self.hdr_name.is_some()) => {
+                self.light = i
+            }
+            ModelControlAction::Stage(i) if i < 3 => self.stage = i,
+            ModelControlAction::StageColor(color) => self.stage_color = color,
+            ModelControlAction::Slot(i) => self.material_slot = i,
+            ModelControlAction::TraceChoice(field, index) if index < field.choices().1.len() => {
+                self.trace_choices[field as usize] = index
+            }
+            ModelControlAction::TraceBounces(n) => self.trace_bounces = n.clamp(1, 32),
+            ModelControlAction::TraceAdvanced => self.trace_advanced = !self.trace_advanced,
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ModelControlDetails {
+    pub selection: String,
+    pub materials: Vec<ControlMaterial>,
+    pub material_sphere: Option<ExternalImageId>,
+    pub material_maps: [Option<ExternalImageId>; MATERIAL_MAP_COUNT],
+    pub clips: Vec<(String, f64)>,
+    pub active_clip: Option<usize>,
+    pub clip_time: f64,
+    pub playing: bool,
+    pub speed: f32,
+    pub looping: bool,
+    pub camera: [f32; 5],
+    pub camera_range: [(f32, f32); 2],
+    pub exposure: f32,
+    pub rotation: f32,
+    pub intensity: f32,
+    pub trace_preview: bool,
+    pub trace_paused: bool,
+    pub trace_cancelled: bool,
+    pub trace_progress: (u32, u32),
+    pub trace_size: Option<[u32; 2]>,
+    pub trace_status: String,
+    pub lighting_status: String,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct ControlMaterial {
+    pub asset: Option<db::AssetId>,
+    pub slot: Option<String>,
+    pub version: Option<ResourceVersion>,
+    pub name: String,
+    pub maps: [ControlMaterialMap; MATERIAL_MAP_COUNT],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControlMaterialMap {
+    pub usage: TextureUsage,
+    pub factor: Option<String>,
+    pub binding: Option<ControlTextureBinding>,
+}
+
+impl ControlMaterialMap {
+    pub(super) fn label(&self) -> &'static str {
+        match self.usage {
+            TextureUsage::BaseColor => "基础色",
+            TextureUsage::MetallicRoughness => "金属度 / 粗糙度",
+            TextureUsage::Normal => "法线",
+            TextureUsage::Occlusion => "环境遮蔽",
+            TextureUsage::Emissive => "自发光",
+            TextureUsage::MatCap => "MatCap",
+            TextureUsage::SpecularWeight => "镜面反射权重",
+            TextureUsage::SpecularColor => "镜面反射颜色",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ControlTextureBinding {
+    pub asset: db::AssetId,
+    pub version: Option<ResourceVersion>,
+    pub name: String,
+    pub uv_set: u8,
+    pub channels: TextureChannels,
+    pub preview_available: bool,
+}
+
+impl ControlTextureBinding {
+    pub(super) fn channel_label(&self) -> &'static str {
+        match self.channels {
+            TextureChannels::Rgba => "RGBA",
+            TextureChannels::Rgb => "RGB",
+            TextureChannels::Red => "R",
+            TextureChannels::Alpha => "A",
+            TextureChannels::RoughnessGreenMetallicBlue => "G 粗糙度 · B 金属度",
+            TextureChannels::NormalRgbPositiveY => "RGB · +Y",
+        }
+    }
+}

@@ -1942,7 +1942,10 @@ impl ProjectController {
             ("recovery", self.session_recovery.has_work()),
         ]);
         #[cfg(feature = "pathtrace")]
-        background_reasons.push(("recipe_trace", self.recipe_traces.is_pending()));
+        background_reasons.extend([
+            ("recipe_trace", self.recipe_traces.is_pending()),
+            ("model_trace", self.model_traces.is_pending()),
+        ]);
         let mut reasons = background_reasons
             .into_iter()
             .filter_map(|(name, pending)| {

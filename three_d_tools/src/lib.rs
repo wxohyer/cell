@@ -13,7 +13,7 @@ mod types;
 
 pub use hdr_texture::{
     HDR_TEXTURE_PROFILE, HdrSourceFormat, HdrTextureEstimate, HdrTextureImport, HdrTextureOptions,
-    estimate_hdr_texture, import_hdr_texture,
+    decode_hdr_environment, estimate_hdr_texture, import_hdr_texture,
 };
 pub use importer::{import_animated_gltf, import_static_gltf};
 pub use preview_geometry::{

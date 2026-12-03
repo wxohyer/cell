@@ -139,6 +139,11 @@ mod material_overlay;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/material_overlay_tests.rs"]
 mod material_overlay_tests;
+#[path = "ui/model_controls.rs"]
+mod model_controls;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "ui/model_hierarchy_tests.rs"]
+mod model_hierarchy_tests;
 #[path = "ui/plot_author.rs"]
 mod plot_author;
 #[path = "ui/project_settings.rs"]
@@ -322,6 +327,8 @@ pub struct CellEditor {
     material_overlay: material_overlay::MaterialOverlayUi,
     blueprint_views: crate::blueprint_surface::BlueprintViews,
     inspector_host: inspector_host::InspectorHost,
+    model_hierarchy: asset_preview::model_hierarchy::ModelHierarchyPanel,
+    model_controls: model_controls::ModelControlsDock,
     hierarchy_views: crate::hierarchy_views::HierarchyViews,
     hierarchy_sources: [Option<(db::ProjectId, db::AssetId)>; 3],
     blueprint_palette: crate::blueprint_palette::BlueprintPalette,
@@ -544,6 +551,10 @@ impl CellEditor {
                 registry.hierarchy_markup(EditorKind::Scene),
             ),
             (
+                "<!-- model-hierarchy-template -->",
+                registry.hierarchy_markup(EditorKind::Model),
+            ),
+            (
                 "<!-- ui-hierarchy-template -->",
                 registry.hierarchy_markup(EditorKind::Ui),
             ),
@@ -692,6 +703,30 @@ impl CellEditor {
                     .add_child(output_root, crate::run_output::RunOutputPanel::mount_slot())
                     .expect("mount output");
             });
+        let (model_tree, model_hierarchy) =
+            asset_preview::model_hierarchy::ModelHierarchyPanel::new();
+        let model_slot = declarative
+            .output()
+            .id("model-hierarchy")
+            .expect("model hierarchy slot");
+        declarative
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut(model_slot, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::OverlayPanel>()
+                    .unwrap()
+                    .add_child(
+                        model_tree,
+                        eui::OverlaySlot {
+                            horizontal: eui::Align::Stretch,
+                            vertical: eui::Align::Stretch,
+                            ..Default::default()
+                        },
+                    )
+                    .expect("mount model hierarchy");
+            });
         let mut app = Self {
             status_fps: None,
             realtime_rendering: Default::default(),
@@ -711,6 +746,8 @@ impl CellEditor {
             material_overlay: Default::default(),
             blueprint_views,
             inspector_host,
+            model_hierarchy,
+            model_controls: model_controls::ModelControlsDock::new(),
             hierarchy_views,
             hierarchy_sources: [None; 3],
             blueprint_palette,
@@ -1695,6 +1732,7 @@ impl CellEditor {
             crate::editor_registry::EditorKind::RenderRecipe => "project",
             crate::editor_registry::EditorKind::Scene
             | crate::editor_registry::EditorKind::Prefab => "scene-hierarchy-view",
+            EditorKind::Model => "model-hierarchy-view",
             crate::editor_registry::EditorKind::Ui => "ui-hierarchy-view",
             _ => "blueprint-hierarchy-view",
         }
@@ -1827,7 +1865,6 @@ impl CellEditor {
         if matches!(
             kind,
             crate::editor_registry::EditorKind::Material
-                | crate::editor_registry::EditorKind::Model
                 | crate::editor_registry::EditorKind::Effect
                 | crate::editor_registry::EditorKind::Prefab
         ) {
@@ -2136,6 +2173,8 @@ impl CellEditor {
             }
         }
         self.sync_hierarchy_trees();
+        self.sync_model_hierarchy();
+        self.sync_model_controls();
         self.sync_graph_directory();
         self.sync_blueprint_breadcrumb();
         self.sync_blueprint_palette();
@@ -3902,6 +3941,7 @@ impl EuiApplication for CellEditor {
         Default::default()
     }
     fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        self.model_controls.set_waker(wake.clone());
         #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
         self.browser_lifecycle.set_waker(wake.clone());
         #[cfg(feature = "pathtrace")]
@@ -4009,6 +4049,7 @@ impl EuiApplication for CellEditor {
         let trace_changed = false;
         let project_changed = self.pump_automation();
         let publication_changed = self.service_export_files();
+        let model_environment_changed = self.poll_model_environment();
         // Resource receipts must be consumed even when the window has no visible frames.
         // A host notification does not advance the independent simulation clock.
         let prepared = self.service_application_run_preparation();
@@ -4021,6 +4062,7 @@ impl EuiApplication for CellEditor {
         // An accepted, due diagnostic projection can separately request a normal
         // UI frame; ordinary Console traffic keeps its previous scheduling.
         project_changed
+            || model_environment_changed
             || publication_changed
             || prepared
             || breakpoints_changed
@@ -4163,6 +4205,7 @@ impl EuiApplication for CellEditor {
         #[cfg(not(target_arch = "wasm32"))]
         demand.merge(self.saved_scene_gpu.gpu_frame_demand());
         demand.merge(self.editor_documents.recipe_trace_readback_demand());
+        demand.merge(self.model_material_frame_demand());
         let thumbnail = self.asset_thumbnail_host.frame_demand();
         demand.merge(eui_winit::FrameDemand {
             gpu_readback_pending: thumbnail.gpu_readback_pending,
@@ -4442,6 +4485,16 @@ impl EuiApplication for CellEditor {
         if let Some(demand) = self.editor_documents.active_scene_display_demand() {
             self.project_controller.set_scene_resource_demand(demand);
         }
+        let model_camera_or_trace_feedback =
+            self.editor_documents
+                .active_model_mut()
+                .is_some_and(|model| {
+                    matches!(
+                        model.control_state().tab,
+                        asset_preview::model_controls::ControlTab::Camera
+                            | asset_preview::model_controls::ControlTab::Ray
+                    ) && model.feedback_pending()
+                });
         self.editor_documents
             .flush_material_feedback(&mut self.declarative);
         self.thumbnail_activity.observe(input);
@@ -4449,8 +4502,12 @@ impl EuiApplication for CellEditor {
         if let Err(error) = self.editor_documents.tick_scene_animation(delta_seconds) {
             self.set_scene_preview_error(Some(error));
         }
-        self.editor_documents
-            .tick_model_animations(&mut self.declarative, delta_seconds);
+        if self
+            .editor_documents
+            .tick_preview_animations(&mut self.declarative, delta_seconds)
+        {
+            self.sync_model_controls();
+        }
         self.editor_documents
             .sync_scene_playback_widgets(&mut self.declarative);
         self.editor_documents
@@ -4530,11 +4587,16 @@ impl EuiApplication for CellEditor {
             self.apply_project_outcome(outcome);
         }
         #[cfg(feature = "pathtrace")]
-        {
+        let trace_serviced = {
             self.editor_documents
                 .sync_trace_cpu_budget(&mut self.project_controller);
             self.editor_documents
-                .service_model_trace_views(&mut self.declarative, &mut self.project_controller);
+                .service_model_trace_views(&mut self.declarative, &mut self.project_controller)
+        };
+        #[cfg(not(feature = "pathtrace"))]
+        let trace_serviced = false;
+        if trace_serviced || model_camera_or_trace_feedback {
+            self.sync_model_controls();
         }
         if self.material_overlay.inspector_pending {
             self.sync_material_author();
@@ -4970,6 +5032,12 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
+            if self.handle_model_controls_action(action)
+                || self.handle_model_hierarchy_action(action)
+            {
+                changed = true;
+                continue;
+            }
             if self.handle_ui_test_window_action(action) {
                 changed = true;
                 continue;
@@ -5365,6 +5433,14 @@ impl EuiApplication for CellEditor {
                 &mut self.project_controller,
                 action,
             ) {
+                if self
+                    .editor_documents
+                    .active_model_mut()
+                    .is_some_and(|model| model.is_trace_mode_action(action))
+                {
+                    self.reveal_model_controls();
+                }
+                self.sync_model_controls();
                 changed = true;
                 continue;
             }
@@ -5544,6 +5620,7 @@ impl EuiApplication for CellEditor {
                 ) {
                     self.structure_editor = match value.as_str() {
                         "scene-hierarchy-view" => Some(crate::editor_registry::EditorKind::Scene),
+                        "model-hierarchy-view" => Some(EditorKind::Model),
                         "ui-hierarchy-view" => Some(crate::editor_registry::EditorKind::Ui),
                         "blueprint-hierarchy-view" => {
                             Some(crate::editor_registry::EditorKind::Blueprint)
@@ -5761,6 +5838,7 @@ impl EuiApplication for CellEditor {
         } else {
             self.editor_documents.release_unused_material_images(frame);
         }
+        self.encode_model_material_images(frame);
         if self.thumbnail_activity.allows_background_work()
             && !self.project_controller.has_pending_author_operation()
             && !self.editor_documents.scene_camera_inertia_active()
@@ -5792,6 +5870,7 @@ impl CellEditor {
                 &mut self.declarative,
                 &mut self.project_controller,
             );
+            self.sync_model_controls();
         }
     }
 

@@ -1,7 +1,10 @@
 //! 窗口内的 Model/Gaussian 预览器，消费已授权的不可变数据，仅写入 GPU 显示目标。
 //! 相机、灯光和动画采样均为可丢弃视图状态，不是作者状态。
 use crate::material_preview::geometry;
+mod lighting;
 mod pose;
+use crate::model_lighting::ModelEnvironment;
+use crate::model_stage::{SURFACE_ROUGHNESS, StageSurface, linear_surface_color};
 #[cfg(any(test, feature = "gpu-acceptance"))]
 #[allow(dead_code, unused_imports)]
 mod tests;
@@ -27,6 +30,14 @@ pub enum ModelPreviewSource<'a> {
     Gaussian(&'a Arc<GaussianPreviewResource>),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ModelPreviewShading {
+    Wireframe,
+    Clay,
+    #[default]
+    Material,
+}
+
 /// 显式启用的作者固定光栅设置；普通模型视图保留既有显示配置。
 #[derive(Clone, Debug)]
 pub struct ModelRecipeRaster {
@@ -41,10 +52,15 @@ pub struct ModelRecipeRaster {
 pub struct ModelPreview {
     pub orbit: OrbitCamera,
     pub fit_requested: bool,
+    pub(super) hidden_nodes: Arc<std::collections::BTreeSet<LocalId>>,
     ground: bool,
+    stage: Option<StageSurface>,
+    shading: ModelPreviewShading,
     exposure: f32,
     light_intensity: f32,
     environment: Option<StudioEnvironment>,
+    lighting_index: Option<usize>,
+    lighting_image: Option<Arc<ModelEnvironment>>,
     gpu: Option<PreviewGpu>,
     deferred: bool,
     recipe: Option<ModelRecipeRaster>,
@@ -54,7 +70,10 @@ impl Default for ModelPreview {
         Self {
             orbit: OrbitCamera::default(),
             fit_requested: true,
+            hidden_nodes: Default::default(),
             ground: true,
+            stage: None,
+            shading: ModelPreviewShading::Material,
             exposure: 1.,
             light_intensity: 1.,
             environment: Some(StudioEnvironment {
@@ -62,6 +81,8 @@ impl Default for ModelPreview {
                 rotation_radians: 0.,
                 background: true,
             }),
+            lighting_index: None,
+            lighting_image: None,
             gpu: None,
             deferred: false,
             recipe: None,
@@ -74,10 +95,13 @@ struct PreviewGpu {
     scope: (db::ProjectId, db::AssetId),
     renderer: StaticSceneRenderer,
     view: StaticSceneView,
+    rig: Option<(lighting::RigKey, PreparedPreviewLights)>,
     prepared: Option<PreparedSource>,
     gaussian: Option<GaussianRenderer>,
     gaussian_camera: Option<(StaticCamera, (u32, u32))>,
     pose_key: Option<(usize, u64)>,
+    wireframe_model: Option<ResourceVersion>,
+    visibility_changed: bool,
     needs_resource_update: bool,
 }
 enum Subject {
@@ -99,8 +123,24 @@ struct PreparedSource {
     // 不计算逐顶点蒙皮变形后的包围盒。
     current_subject_bounds: Option<WorldBounds>,
     ground: bool,
+    stage: Option<StageSurface>,
 }
 impl ModelPreview {
+    pub(crate) fn set_stage(&mut self, index: usize, color: math::Color32) {
+        self.stage = Some(StageSurface { index, color });
+    }
+
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn rest_bounds(&self) -> Option<WorldBounds> {
+        self.gpu
+            .as_ref()
+            .and_then(|gpu| gpu.prepared.as_ref())
+            .and_then(|p| p.subject_bounds)
+    }
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn minimum_far(&self) -> f64 {
+        model_minimum_far(&self.orbit, self.rest_bounds())
+    }
     #[cfg(all(any(test, feature = "gpu-acceptance"), not(target_arch = "wasm32")))]
     pub fn verify_loaded_on_gpu(data: &crate::model_data::ModelPreviewData) {
         tests::verify_loaded_on_gpu(data);
@@ -111,6 +151,17 @@ impl ModelPreview {
     }
     pub fn clear_resources(&mut self) {
         self.gpu = None;
+    }
+    pub(super) fn set_hidden_nodes(&mut self, hidden: std::collections::BTreeSet<LocalId>) {
+        if *self.hidden_nodes != hidden {
+            self.hidden_nodes = Arc::new(hidden);
+            if let Some(gpu) = &mut self.gpu {
+                gpu.visibility_changed = true;
+            }
+        }
+    }
+    pub(super) fn set_shading(&mut self, shading: ModelPreviewShading) {
+        self.shading = shading;
     }
     pub fn set_ground(&mut self, value: bool) {
         self.ground = value;
@@ -127,6 +178,10 @@ impl ModelPreview {
     }
     pub fn set_environment(&mut self, value: Option<StudioEnvironment>) {
         self.environment = value;
+    }
+    pub fn set_view_lighting(&mut self, index: usize, image: Option<Arc<ModelEnvironment>>) {
+        self.lighting_index = Some(index);
+        self.lighting_image = image;
     }
     pub fn set_recipe_raster(&mut self, value: Option<ModelRecipeRaster>) -> Result<(), String> {
         if let Some(r) = &value {
@@ -278,10 +333,13 @@ impl ModelPreview {
                 scope,
                 renderer,
                 view,
+                rig: None,
                 prepared: None,
                 gaussian: None,
                 gaussian_camera: None,
                 pose_key: None,
+                wireframe_model: None,
+                visibility_changed: false,
                 needs_resource_update: true,
             });
         }
@@ -291,16 +349,46 @@ impl ModelPreview {
             if let Some(gaussian) = gpu.gaussian.as_mut() {
                 gaussian.cancel_streamed();
             }
-            gpu.prepared = Some(PreparedSource::new(source, self.ground)?);
+            gpu.prepared = Some(PreparedSource::new(source, self.ground, self.stage)?);
+            gpu.visibility_changed = !self.hidden_nodes.is_empty();
             gpu.gaussian_camera = None;
             gpu.pose_key = None;
         }
         let prepared = gpu.prepared.as_mut().unwrap();
+        let shading = match (&prepared.subject, self.shading, self.recipe.is_some()) {
+            (Subject::Mesh { snapshot, .. }, ModelPreviewShading::Wireframe, false) => {
+                Some((snapshot.root, MeshPreviewShading::Wireframe))
+            }
+            (Subject::Mesh { snapshot, .. }, ModelPreviewShading::Clay, false) => {
+                Some((snapshot.root, MeshPreviewShading::Clay))
+            }
+            _ => None,
+        };
+        // Keep the prepared edge indices for this model after its first wireframe use.
+        let wireframe_model = shading
+            .filter(|(_, mode)| *mode == MeshPreviewShading::Wireframe)
+            .map(|(model, _)| model)
+            .or_else(|| (!source_changed).then_some(gpu.wireframe_model).flatten());
+        if gpu.visibility_changed {
+            prepared.set_hidden_nodes(&self.hidden_nodes)?;
+            gpu.needs_resource_update = true;
+            gpu.visibility_changed = false;
+        }
         let ground_changed = prepared.ground != self.ground;
         prepared.ground = self.ground;
+        if let Some(stage) = self.stage
+            && prepared.stage != Some(stage)
+        {
+            prepared.update_stage(stage)?;
+            gpu.needs_resource_update = true;
+        }
         let pose_key =
             animation.map(|(clip, time)| (std::ptr::from_ref(clip) as usize, time.to_bits()));
-        if source_changed || ground_changed || gpu.pose_key != pose_key || gpu.needs_resource_update
+        if source_changed
+            || ground_changed
+            || gpu.pose_key != pose_key
+            || gpu.wireframe_model != wireframe_model
+            || gpu.needs_resource_update
         {
             let mut projections = Vec::with_capacity(2);
             match &prepared.subject {
@@ -326,10 +414,11 @@ impl ModelPreview {
                 projections.push(prepared.floor_projection.clone());
             }
             gpu.renderer
-                .begin_streamed_models(&projections, prepared)
+                .begin_streamed_models_with_wireframe(&projections, prepared, wireframe_model)
                 .map_err(|error| error.to_string())?;
             prepared.current_subject_bounds = current_subject_bounds;
             gpu.pose_key = pose_key;
+            gpu.wireframe_model = wireframe_model;
             gpu.needs_resource_update = false;
         }
         let preparation = crate::preview_resource_frame::prepare(&mut gpu.renderer, frame)?;
@@ -338,11 +427,14 @@ impl ModelPreview {
             return Ok(());
         }
         if self.fit_requested && self.recipe.is_none() {
-            self.orbit
-                .fit(prepared.current_subject_bounds, size)
-                .map_err(|error| error.to_string())?;
+            if prepared.current_subject_bounds.is_some() || self.hidden_nodes.is_empty() {
+                self.orbit
+                    .fit(prepared.current_subject_bounds, size)
+                    .map_err(|error| error.to_string())?;
+            }
             self.fit_requested = false;
         }
+        gpu.view.set_mesh_preview_shading(shading);
         let mut camera = if let Some(r) = &self.recipe {
             gpu.view.set_shading(ShadingSettings {
                 mode: ShadingMode::Scene,
@@ -377,31 +469,58 @@ impl ModelPreview {
             gpu.view
                 .set_preview_display(PreviewDisplay::default())
                 .map_err(|e| e.to_string())?;
-            gpu.view
-                .set_transient_lights(None)
-                .map_err(|e| e.to_string())?;
+            let mut environment = self.environment;
+            let mode = if let Some(index) = self.lighting_index {
+                let rig = match (index, prepared.subject_bounds, environment) {
+                    (0..=2, Some(bounds), Some(settings)) => {
+                        Some(lighting::RigKey::new(index, bounds, settings))
+                    }
+                    _ => None,
+                };
+                lighting::update_lights(&mut gpu.rig, &mut gpu.view, rig)?;
+                if index < 3 {
+                    // Leave room for the explicit key, fill and rim lights in the studio.
+                    if let Some(settings) = &mut environment {
+                        settings.intensity *= 0.30;
+                    }
+                }
+                ShadingMode::Scene
+            } else {
+                gpu.view
+                    .set_transient_lights(None)
+                    .map_err(|e| e.to_string())?;
+                ShadingMode::MaterialPreview
+            };
             gpu.view.set_shading(ShadingSettings {
-                mode: ShadingMode::MaterialPreview,
+                mode,
                 exposure: self.exposure,
                 tone_mapping: true,
             });
             gpu.view
                 .set_preview_light_intensity(self.light_intensity)
-                .map_err(|error| error.to_string())?;
-            if !gpu
-                .renderer
-                .set_studio_environment_with_budget(
+                .map_err(|e| e.to_string())?;
+            let ready = match (self.lighting_image.as_ref(), environment) {
+                (Some(map), Some(settings)) => gpu.renderer.set_environment_image_with_budget(
                     &mut gpu.view,
-                    self.environment,
+                    Some((map.prepared(), settings)),
                     frame.resources,
-                )
-                .map_err(|error| error.to_string())?
-            {
+                ),
+                _ => gpu.renderer.set_studio_environment_with_budget(
+                    &mut gpu.view,
+                    environment,
+                    frame.resources,
+                ),
+            }
+            .map_err(|e| e.to_string())?;
+            if !ready {
                 self.deferred = true;
                 return Ok(());
             }
             self.orbit
-                .camera_with_minimum_far(size, self.orbit.distance() * 20.)
+                .camera_with_minimum_far(
+                    size,
+                    model_minimum_far(&self.orbit, prepared.subject_bounds),
+                )
                 .map_err(|error| error.to_string())?
         };
         if let Subject::Gaussian(cloud) = &prepared.subject {
@@ -539,6 +658,24 @@ fn target_size(size: Vec2, scale: f32, device_max: u32) -> Result<(u32, u32), St
         (height * factor).ceil().clamp(1., max) as u32,
     ))
 }
+fn model_minimum_far(orbit: &OrbitCamera, bounds: Option<WorldBounds>) -> f64 {
+    let previous = orbit.distance() * 20.;
+    let Some(bounds) = bounds else {
+        return previous;
+    };
+    let extent = (0..3)
+        .map(|i| bounds.max[i] - bounds.min[i])
+        .fold(0.01_f64, f64::max);
+    let anchor = [
+        bounds.min[0].midpoint(bounds.max[0]),
+        bounds.min[1],
+        bounds.min[2].midpoint(bounds.max[2]),
+    ];
+    let [x, y, z] = std::array::from_fn(|i| anchor[i] - orbit.focus()[i]);
+    // The swept studio's farthest corner is (16, 3, 2.5) model lengths from its anchor.
+    previous.max(orbit.distance() + x.hypot(y).hypot(z) + extent * 17.)
+}
+
 impl PreparedSource {
     fn matches(&self, source: ModelPreviewSource<'_>) -> bool {
         match (&self.subject, source) {
@@ -551,7 +688,11 @@ impl PreparedSource {
             _ => false,
         }
     }
-    fn new(source: ModelPreviewSource<'_>, ground: bool) -> Result<Self, String> {
+    fn new(
+        source: ModelPreviewSource<'_>,
+        ground: bool,
+        stage: Option<StageSurface>,
+    ) -> Result<Self, String> {
         let (subject, bounds) = match source {
             ModelPreviewSource::Mesh(snapshot) => {
                 if snapshot.kind != db::AssetKind::Model {
@@ -588,13 +729,20 @@ impl PreparedSource {
                 (Subject::Gaussian(cloud.clone()), cloud.bounds)
             }
         };
+        let color = stage
+            .map(|s| linear_surface_color(s.color).map(f64::from))
+            .unwrap_or([0.16, 0.18, 0.21]);
         let neutral = Versioned {
             version: geometry::version(),
             document: MaterialAsset {
                 model: MaterialModel::Pbr {
-                    base_color: [0.16, 0.18, 0.21, 1.],
+                    base_color: [color[0], color[1], color[2], 1.],
                     metallic: 0.,
-                    roughness: 0.85,
+                    roughness: if stage.is_some() {
+                        f64::from(SURFACE_ROUGHNESS)
+                    } else {
+                        0.85
+                    },
                     emissive: [0.; 3],
                     normal_scale: 1.,
                     occlusion_strength: 1.,
@@ -605,16 +753,14 @@ impl PreparedSource {
                 textures: Vec::new(),
             },
         };
-        let floor = geometry::floor(bounds, &format!("model-floor-{}", neutral.version.asset))?;
+        let floor = match stage {
+            Some(surface) => surface.geometry(bounds)?,
+            None => geometry::floor(bounds, &format!("model-floor-{}", neutral.version.asset))?,
+        };
         let mut floor_projection =
             project_static_model(&floor.model, projection_limits(), &|| false)
                 .map_err(|error| error.to_string())?;
-        for draw in &mut floor_projection.draws {
-            draw.material = Some(AssetRef {
-                asset: neutral.version.asset,
-                revision: Some(neutral.version.revision),
-            });
-        }
+        Self::bind_surface(&mut floor_projection, neutral.version);
         Ok(Self {
             subject,
             floor,
@@ -623,7 +769,65 @@ impl PreparedSource {
             subject_bounds: Some(bounds),
             current_subject_bounds: Some(bounds),
             ground,
+            stage,
         })
+    }
+
+    fn bind_surface(projection: &mut ModelProjection, material: ResourceVersion) {
+        for draw in &mut projection.draws {
+            draw.material = Some(AssetRef {
+                asset: material.asset,
+                revision: Some(material.revision),
+            });
+        }
+    }
+
+    fn update_stage(&mut self, surface: StageSurface) -> Result<(), String> {
+        if self.stage.is_none_or(|old| old.index != surface.index) {
+            let floor = surface.geometry(self.subject_bounds.ok_or("缺少模型展台包围盒")?)?;
+            self.floor_projection =
+                project_static_model(&floor.model, projection_limits(), &|| false)
+                    .map_err(|e| e.to_string())?;
+            self.floor = floor;
+        }
+        if self.stage.is_none_or(|old| old.color != surface.color) {
+            let [r, g, b] = linear_surface_color(surface.color).map(f64::from);
+            if let MaterialModel::Pbr {
+                base_color,
+                roughness,
+                ..
+            } = &mut self.neutral.document.model
+            {
+                *base_color = [r, g, b, 1.];
+                *roughness = f64::from(SURFACE_ROUGHNESS);
+            }
+            self.neutral.version = geometry::version();
+        }
+        Self::bind_surface(&mut self.floor_projection, self.neutral.version);
+        self.stage = Some(surface);
+        Ok(())
+    }
+    fn set_hidden_nodes(
+        &mut self,
+        hidden: &std::collections::BTreeSet<LocalId>,
+    ) -> Result<(), String> {
+        if let Subject::Mesh {
+            snapshot,
+            model,
+            rest,
+        } = &mut self.subject
+        {
+            // Rebuild only the transient node attachments and draw list. Keep the original
+            // floor, camera, buffers and material preparation while toggling visibility.
+            let source = snapshot
+                .models
+                .get(&model.version)
+                .ok_or("模型快照缺少根版本")?;
+            crate::model_data::apply_model_visibility(&mut model.document, source, hidden);
+            *rest = project_static_model(model, projection_limits(), &|| false)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
     fn snapshot(&self) -> Option<&AssetResourceSnapshot> {
         match &self.subject {

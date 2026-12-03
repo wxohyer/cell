@@ -146,6 +146,25 @@ impl Slider {
     pub fn value(&self) -> f32 {
         self.value
     }
+    /// Update the numeric domain without replacing the control. A changed domain ends
+    /// an edit because the old pointer position no longer denotes the same value.
+    pub fn set_bounds(&mut self, min: f32, max: f32) {
+        if !min.is_finite() || !max.is_finite() || min > max || (min, max) == (self.min, self.max) {
+            return;
+        }
+        self.cancel_edit();
+        self.min = min;
+        self.max = max;
+        self.marks.retain(|mark| (min..=max).contains(&mark.value));
+        self.value = self.quantize(self.value);
+        self.upper = if self.range {
+            self.quantize(self.upper).max(self.value)
+        } else {
+            max
+        };
+        self.baseline = self.values();
+        self.layout_dirty = true;
+    }
     /// 区间模式下返回当前有序端点，单值模式返回 None。
     pub fn range_values(&self) -> Option<[f32; 2]> {
         self.range.then_some([self.value, self.upper])
@@ -1783,6 +1802,22 @@ impl Slider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setting_bounds_reuses_the_slider_and_normalizes_its_endpoints() {
+        let mut slider = Slider::new(0., 10.);
+        slider.set_range_values([2., 8.]);
+        let id = slider.id();
+        slider.set_bounds(5., 6.);
+        assert_eq!(slider.id(), id);
+        assert_eq!(slider.range_values(), Some([5., 6.]));
+        slider.set_bounds(f32::NAN, 8.);
+        assert_eq!(slider.range_values(), Some([5., 6.]));
+        slider.set_bounds(4., 12.);
+        assert_eq!(slider.range_values(), Some([5., 6.]));
+        assert_eq!(slider.normalize_value(13.), 12.);
+    }
+
     #[test]
     fn tooltip_text_preserves_fractional_origins_off_grid_marks_and_small_continuous_values() {
         let mut offset = Slider::new(0.15, 1.15);

@@ -18,6 +18,7 @@ pub trait PreviewProjectPort {
         _parameters: &cell_3d::render_recipe::RenderRecipeParameters,
         _pose: &crate::model_data::ModelTracePose,
         _generation: u64,
+        _environment: Option<&Arc<crate::model_lighting::ModelEnvironment>>,
     ) -> bool {
         false
     }

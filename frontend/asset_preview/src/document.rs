@@ -83,7 +83,7 @@ impl PreviewDocument {
             }
             Self::Asset(_) => unreachable!(),
             Self::Effect(view) => (view.action(ui, port, asset, action), view.viewport, false),
-            Self::Model(view) => (view.action(ui, port, asset, action), view.viewport, true),
+            Self::Model(view) => return view.action(ui, port, asset, action),
             Self::Material(view) => (view.action(ui, port, asset, action), view.viewport, true),
             Self::Prefab(view) => (view.action(ui, port, asset, action), view.viewport, false),
         };
@@ -96,7 +96,7 @@ impl PreviewDocument {
         match self {
             Self::Asset(_) | Self::RenderRecipe(_) => {}
             Self::Effect(view) => view.tick(ui, dt),
-            Self::Model(view) => view.tick(ui, dt),
+            Self::Model(view) => view.tick(dt),
             Self::Prefab(view) => view.tick(ui, dt),
             Self::Material(_) => {}
         }
@@ -190,14 +190,14 @@ impl PreviewDocument {
             Self::Prefab(view) => view.gpu_frame_demand(),
         }
     }
-    pub fn toolbar(&self) -> WidgetId {
+    pub fn toolbar(&self) -> Option<WidgetId> {
         match self {
-            Self::RenderRecipe(v) => v.toolbar,
-            Self::Asset(v) => v.toolbar,
-            Self::Effect(v) => v.toolbar,
-            Self::Material(v) => v.toolbar,
-            Self::Model(v) => v.toolbar,
-            Self::Prefab(v) => v.toolbar,
+            Self::RenderRecipe(v) => Some(v.toolbar),
+            Self::Asset(v) => Some(v.toolbar),
+            Self::Effect(v) => Some(v.toolbar),
+            Self::Material(v) => Some(v.toolbar),
+            Self::Model(_) => None,
+            Self::Prefab(v) => Some(v.toolbar),
         }
     }
     pub fn image(&self) -> Option<ExternalImageId> {
@@ -290,10 +290,15 @@ mod tests {
                     content = Some(tools.content_id());
                 }
             });
-            assert_ne!(
-                content.expect("registered preview has a local ViewportTools"),
-                view.toolbar()
-            );
+            if kind == EditorKind::Model {
+                assert!(view.toolbar().is_none());
+                assert!(content.is_none());
+            } else {
+                assert_ne!(
+                    content.expect("registered preview has a local ViewportTools"),
+                    view.toolbar().expect("tool layer has a toolbar"),
+                );
+            }
             assert!(!view.is_playing());
         }
         assert!(PreviewDocument::create(EditorKind::Scene).is_none());

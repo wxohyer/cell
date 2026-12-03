@@ -427,6 +427,7 @@ fn hierarchy_menus_are_independent_and_old_project_tab_actions_are_rejected() {
     let active = fixture.app.project_controller.active_document();
     for (command, expected) in [
         ("view.scene-hierarchy", "scene-hierarchy-view"),
+        ("view.model-hierarchy", "model-hierarchy-view"),
         ("view.ui-hierarchy", "ui-hierarchy-view"),
         ("view.blueprint-hierarchy", "blueprint-hierarchy-view"),
     ] {

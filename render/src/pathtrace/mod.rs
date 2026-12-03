@@ -25,6 +25,7 @@ pub use managed_plan::{
 };
 pub mod material_input;
 pub mod model_bridge;
+pub mod model_stage;
 pub mod normal_filter;
 mod pipelines;
 pub use pipelines::{TracePipelinePoolStats, TracePipelinePreparation};

@@ -537,6 +537,14 @@ impl TraceRecipePreview {
         }
         Ok(changed)
     }
+    pub(crate) fn waiting_for_admission(&self) -> bool {
+        self.error.is_none()
+            && !self.cancelled
+            && self.interest.data().is_some()
+            && !self.pipeline_preparing()
+            && (self.waiting_admission
+                || self.active.as_ref().is_none_or(|active| active.job.cancelled))
+    }
     pub fn status(&self) -> TraceRecipeStatus {
         let active = self.active.as_ref().filter(|active| !active.job.cancelled);
         let presented = active.and_then(|a| {

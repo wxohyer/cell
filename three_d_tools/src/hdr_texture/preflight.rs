@@ -48,7 +48,7 @@ fn dimensions(width: u32, height: u32, limits: &ImportLimits) -> ImportResult<u6
         return Err(ImportError::Budget("HDR dimensions"));
     }
     let pixels = times(width as u64, height as u64)?;
-    if pixels > MAX_PIXELS.min(limits.max_image_pixels) {
+    if pixels > limits.max_image_pixels {
         return Err(ImportError::Budget("HDR pixels"));
     }
     Ok(pixels)
@@ -58,6 +58,30 @@ pub(super) fn inspect(
     limits: &ImportLimits,
     control: &ImportControl<'_>,
 ) -> ImportResult<Header> {
+    inspect_with_pixel_cap(bytes, limits, control, MAX_PIXELS)
+}
+
+// A 4K equirectangular preview has 4096 × 2048 pixels. Project texture import retains
+// its existing canonical-output limit; both paths use the same checked admission.
+pub(super) fn inspect_environment(
+    bytes: &[u8],
+    limits: &ImportLimits,
+    control: &ImportControl<'_>,
+) -> ImportResult<Header> {
+    inspect_with_pixel_cap(bytes, limits, control, 4096 * 2048)
+}
+
+fn inspect_with_pixel_cap(
+    bytes: &[u8],
+    limits: &ImportLimits,
+    control: &ImportControl<'_>,
+    pixel_cap: u64,
+) -> ImportResult<Header> {
+    let bounded = ImportLimits {
+        max_image_pixels: limits.max_image_pixels.min(pixel_cap),
+        ..limits.clone()
+    };
+    let limits = &bounded;
     control.check()?;
     require(!bytes.is_empty(), "empty HDR source")?;
     if bytes.len() > MAX_SOURCE

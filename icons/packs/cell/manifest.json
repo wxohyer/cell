@@ -1339,6 +1339,212 @@
       "license": "Cell-owned"
     },
     {
+      "name": "editor/view-wire",
+      "category": "editor",
+      "tags": [
+        "viewport",
+        "wire"
+      ],
+      "description": "Wireframe sphere",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/view-wire.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/view-clay",
+      "category": "editor",
+      "tags": [
+        "viewport",
+        "clay"
+      ],
+      "description": "Clay shaded sphere",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/view-clay.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/view-material",
+      "category": "editor",
+      "tags": [
+        "viewport",
+        "material"
+      ],
+      "description": "Reflective material sphere",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/view-material.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/view-trace",
+      "category": "editor",
+      "tags": [
+        "viewport",
+        "trace"
+      ],
+      "description": "Camera aperture for path tracing",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/view-trace.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/model-control",
+      "category": "editor",
+      "tags": [
+        "model-control",
+        "orbit"
+      ],
+      "description": "Model Control",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/model-control.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/model-control.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/model-control.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/model-hierarchy",
+      "category": "editor",
+      "tags": [
+        "model-hierarchy",
+        "hierarchy"
+      ],
+      "description": "Model Hierarchy",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/model-hierarchy.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        24.0,
+        24.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/model-hierarchy.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/model-hierarchy.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
+      "name": "editor/model-mesh-node",
+      "category": "editor",
+      "tags": [
+        "model-mesh-node",
+        "mesh"
+      ],
+      "description": "Mesh node in a model hierarchy",
+      "source": {
+        "kind": "svg",
+        "path": "assets/editor/model-mesh-node.svg"
+      },
+      "color_mode": "symbolic",
+      "default_size": 24,
+      "expected_view_box": [
+        0.0,
+        0.0,
+        20.0,
+        20.0
+      ],
+      "variants": [
+        {
+          "logical_size": 16,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/16/model-mesh-node.svg"
+          }
+        },
+        {
+          "logical_size": 20,
+          "source": {
+            "kind": "svg",
+            "path": "assets/editor/variants/20/model-mesh-node.svg"
+          }
+        }
+      ],
+      "license": "Cell-owned"
+    },
+    {
       "name": "editor/select",
       "category": "editor",
       "tags": [

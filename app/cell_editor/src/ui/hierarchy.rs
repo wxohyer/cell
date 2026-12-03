@@ -4,6 +4,62 @@ use crate::hierarchy_views::{
     HierarchyAction, HierarchyContext, HierarchyFrame, HierarchyKind, HierarchyPlacement,
 };
 impl CellEditor {
+    pub(super) fn sync_model_hierarchy(&mut self) {
+        let scene = self.declarative.runtime_mut().scene_mut();
+        if let Some(model) = self.editor_documents.active_model_mut() {
+            self.model_hierarchy.sync(
+                scene,
+                model.hierarchy_model(),
+                model.hierarchy_state(),
+                model.hierarchy_empty_status(),
+            );
+        } else {
+            self.model_hierarchy
+                .sync(scene, None, &Default::default(), "打开模型以查看节点层级");
+        }
+    }
+
+    pub(super) fn handle_model_hierarchy_action(&mut self, action: &eui::UiAction) -> bool {
+        let Some(intent) = self
+            .model_hierarchy
+            .action(self.declarative.runtime().scene(), action)
+        else {
+            return false;
+        };
+        let Some((asset, EditorKind::Model)) = self.project_controller.active_document() else {
+            return false;
+        };
+        let Some(model) = self.editor_documents.active_model_mut() else {
+            return false;
+        };
+        let visibility = matches!(
+            intent,
+            asset_preview::model_hierarchy::ModelHierarchyAction::ToggleVisibility(_)
+        );
+        let select = matches!(
+            intent,
+            asset_preview::model_hierarchy::ModelHierarchyAction::Select(_)
+        );
+        if model.handle_hierarchy_action(intent) {
+            if visibility {
+                model.sync(
+                    &mut self.declarative,
+                    &mut self.project_controller,
+                    asset,
+                    true,
+                );
+            }
+            if select
+                && model.control_state().tab == asset_preview::model_controls::ControlTab::Material
+            {
+                self.reveal_model_controls();
+            }
+            self.sync_model_hierarchy();
+            self.sync_model_controls();
+        }
+        true
+    }
+
     pub(super) fn hierarchy_context(&self, kind: HierarchyKind) -> Option<HierarchyContext> {
         match kind {
             HierarchyKind::Scene => {

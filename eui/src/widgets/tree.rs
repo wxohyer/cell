@@ -105,6 +105,14 @@ pub struct TreeViewState {
     pub expanded_keys: Vec<String>,
 }
 
+#[derive(Clone, Debug)]
+struct RowAction {
+    id: WidgetId,
+    label: String,
+    icon: IconRef,
+    enabled: bool,
+}
+
 /// 树控件拥有的展示节点，保存稳定身份、文案、图标、展开／启用状态及子节点。
 #[derive(Clone, Debug)]
 pub struct TreeNode {
@@ -117,6 +125,8 @@ pub struct TreeNode {
     pub icon: Option<TreeNodeIcon>,
     /// 节点展开时使用的可选类型图标。
     pub expanded_icon: Option<TreeNodeIcon>,
+    pub icon_color: Option<Color32>,
+    action: Option<RowAction>,
     pub children: Vec<TreeNode>,
     pub expanded: bool,
     pub enabled: bool,
@@ -135,6 +145,8 @@ impl TreeNode {
             tooltip: None,
             icon: None,
             expanded_icon: None,
+            icon_color: None,
+            action: None,
             children: Vec::new(),
             expanded: true,
             enabled: true,
@@ -174,6 +186,17 @@ impl TreeNode {
         self
     }
 
+    /// Optional trailing button. Activation emits Custom with the row's stable selection key.
+    pub fn with_row_action(mut self, icon: IconRef, label: String, enabled: bool) -> Self {
+        self.action = Some(RowAction {
+            id: crate::virtual_semantics_id(self.id, "row-action"),
+            icon,
+            label,
+            enabled,
+        });
+        self
+    }
+
     pub fn with_expanded_icon(mut self, icon: TreeNodeIcon) -> Self {
         self.expanded_icon = Some(icon);
         self
@@ -205,6 +228,7 @@ pub struct TreeViewEvent {
     pub hovered: Option<TreeNodeId>,
     pub toggled: Option<(TreeNodeId, bool)>,
     pub activated: Option<TreeNodeId>,
+    pub row_action: Option<TreeNodeId>,
     pub selection_changed: bool,
     pub hover_changed: bool,
 }
@@ -228,6 +252,7 @@ pub struct TreeView {
     pointer_down: bool,
     press_target: Option<TreeNodeId>,
     press_on_toggle: bool,
+    press_on_action: bool,
     press_modifiers: UiModifiers,
     focus_visible: bool,
     motion: InteractionMotion,
@@ -256,6 +281,8 @@ struct RowInfo {
     badge: Option<String>,
     tooltip: Option<String>,
     icon: Option<TreeNodeIcon>,
+    action: Option<RowAction>,
+    icon_color: Option<Color32>,
     last_descendant_bottom: Option<f32>,
     content_x: f32,
 }
@@ -295,6 +322,7 @@ impl TreeView {
             pointer_down: false,
             press_target: None,
             press_on_toggle: false,
+            press_on_action: false,
             press_modifiers: UiModifiers::default(),
             focus_visible: false,
             motion: InteractionMotion::default(),
@@ -546,6 +574,7 @@ impl TreeView {
         self.pointer_down = false;
         self.press_target = None;
         self.press_on_toggle = false;
+        self.press_on_action = false;
         self.press_modifiers = UiModifiers::default();
     }
 
@@ -597,7 +626,14 @@ impl TreeView {
         self.rows
             .iter()
             .find(|row| rect_contains(row.bounds, position))
-            .and_then(|row| row.tooltip.as_deref())
+            .and_then(|row| {
+                if let Some(action) = &row.action
+                    && rect_contains(row_action_bounds(row, &self.style), position)
+                {
+                    return Some(action.label.as_str());
+                }
+                row.tooltip.as_deref()
+            })
     }
 
     pub fn context_target_at(&self, position: Vec2) -> Option<TreeNodeId> {
@@ -644,6 +680,7 @@ impl TreeView {
         let previous_hover = self.hovered;
         let mut toggled = None;
         let mut activated = None;
+        let mut row_action = None;
 
         if self.focus_visible != interaction.focus_visible {
             self.focus_visible = interaction.focus_visible;
@@ -664,6 +701,14 @@ impl TreeView {
             if pointer.pressed && !self.pointer_down {
                 self.pointer_down = true;
                 self.press_target = hovered_row;
+                self.press_on_action = self
+                    .rows
+                    .iter()
+                    .find(|row| Some(row.id) == hovered_row)
+                    .is_some_and(|row| {
+                        row.action.is_some()
+                            && rect_contains(row_action_bounds(row, &self.style), pointer.position)
+                    });
                 self.press_on_toggle = hovered_row
                     .and_then(|id| self.rows.iter().find(|row| row.id == id))
                     .and_then(|row| row.toggle)
@@ -678,7 +723,15 @@ impl TreeView {
                     let toggle_hit = row
                         .toggle
                         .is_some_and(|rect| rect_contains(rect, pointer.position));
-                    if row.enabled && self.press_on_toggle && toggle_hit && row.has_children {
+                    if self.press_on_action {
+                        if row.enabled
+                            && row.action.as_ref().is_some_and(|a| a.enabled)
+                            && rect_contains(row_action_bounds(&row, &self.style), pointer.position)
+                        {
+                            row_action = Some(target);
+                        }
+                    } else if row.enabled && self.press_on_toggle && toggle_hit && row.has_children
+                    {
                         if let Some(node) = find_node_mut(&mut self.roots, target) {
                             node.expanded = !node.expanded;
                             toggled = Some((target, node.expanded));
@@ -808,6 +861,7 @@ impl TreeView {
             },
             toggled,
             activated,
+            row_action,
             selection_changed,
             hover_changed: self.hovered != previous_hover,
         }
@@ -840,6 +894,11 @@ impl TreeView {
                 + text_width
                 + secondary_width
                 + badge_width
+                + if node.action.is_some() {
+                    style.row_height + style.trailing_gap
+                } else {
+                    0.
+                }
                 + style.text_padding.x;
             metrics.0 = metrics.0.max(width);
             if node.expanded {
@@ -928,6 +987,8 @@ impl TreeView {
                         node.icon.clone()
                     },
                     last_descendant_bottom: None,
+                    action: node.action.clone(),
+                    icon_color: node.icon_color,
                     content_x,
                 });
                 *cursor_y = row_rect.max.y + style.row_spacing;
@@ -1027,8 +1088,34 @@ fn row_icon_bounds(row: &RowInfo, style: &TreeViewStyle) -> Rect {
     Rect::from_min_max(icon_min, icon_min + Vec2::splat(style.icon_size))
 }
 
+fn row_action_bounds(row: &RowInfo, style: &TreeViewStyle) -> Rect {
+    let right = row.bounds.max.x - style.text_padding.x;
+    Rect::from_min_max(
+        Vec2::new(
+            (right - style.row_height).max(row.bounds.min.x),
+            row.bounds.min.y,
+        ),
+        Vec2::new(right, row.bounds.max.y),
+    )
+}
+
+fn row_action_icon_bounds(row: &RowInfo, style: &TreeViewStyle) -> Rect {
+    let hit = row_action_bounds(row, style);
+    let size = Vec2::splat(style.icon_size.min(hit.width()).max(0.));
+    let origin = (hit.min + hit.max - size) * 0.5;
+    Rect::from_min_max(origin, origin + size)
+}
+
+fn trailing_right(row: &RowInfo, style: &TreeViewStyle) -> f32 {
+    if row.action.is_some() {
+        row_action_bounds(row, style).min.x - style.trailing_gap
+    } else {
+        row.bounds.max.x - style.text_padding.x
+    }
+}
+
 fn row_label_bounds(row: &RowInfo, style: &TreeViewStyle) -> Rect {
-    let mut right = row.bounds.max.x - style.text_padding.x;
+    let mut right = trailing_right(row, style);
     if let Some(badge) = &row.badge {
         right -= estimate_text_size(badge, style.badge_font_size).x
             + style.badge_padding * 2.0
@@ -1081,6 +1168,9 @@ impl Widget for TreeView {
             {
                 continue;
             }
+            if let Some(action) = &row.action {
+                collector.request(&action.icon, row_action_icon_bounds(row, &self.style));
+            }
             if let Some(TreeNodeIcon::Ref(icon)) = &row.icon {
                 collector.request(icon, row_icon_bounds(row, &self.style));
             }
@@ -1111,6 +1201,27 @@ impl Widget for TreeView {
                             crate::SemanticsActionKind::Expand
                         });
                     }
+                    let mut children = Vec::new();
+                    if let Some(action) = &row.action {
+                        children.push(crate::SemanticsNode {
+                            id: action.id,
+                            owner: tree.id,
+                            clips_children: false,
+                            bounds: row_action_bounds(row, &tree.style),
+                            enabled: enabled && action.enabled,
+                            focused: false,
+                            semantics: WidgetSemantics {
+                                role: SemanticsRole::Button,
+                                label: Some(action.label.clone()),
+                                actions: vec![crate::SemanticsActionKind::Activate],
+                                ..Default::default()
+                            },
+                            children: Vec::new(),
+                        });
+                    }
+                    if row.expanded {
+                        children.extend(branch(tree, rows, Some(row.id), enabled));
+                    }
                     crate::SemanticsNode {
                         id: row.id,
                         owner: tree.id,
@@ -1127,11 +1238,7 @@ impl Widget for TreeView {
                             actions,
                             ..Default::default()
                         },
-                        children: if row.expanded {
-                            branch(tree, rows, Some(row.id), enabled)
-                        } else {
-                            Vec::new()
-                        },
+                        children,
                     }
                 })
                 .collect()
@@ -1147,6 +1254,20 @@ impl Widget for TreeView {
         target: WidgetId,
         action: &crate::SemanticsAction,
     ) -> Option<WidgetUpdate> {
+        if *action == crate::SemanticsAction::Activate
+            && let Some(row) = self.rows.iter().find(|row| {
+                row.enabled
+                    && row
+                        .action
+                        .as_ref()
+                        .is_some_and(|a| a.id == target && a.enabled)
+            })
+        {
+            return Some(self.event_update(TreeViewEvent {
+                row_action: Some(row.id),
+                ..Default::default()
+            }));
+        }
         let row = self
             .rows
             .iter()
@@ -1373,9 +1494,25 @@ impl Widget for TreeView {
                 self.style.disabled_text_color
             };
             if let Some(icon) = &row.icon {
-                icon.render(renderer, row_icon_bounds(row, &self.style), text_color);
+                icon.render(
+                    renderer,
+                    row_icon_bounds(row, &self.style),
+                    row.icon_color.unwrap_or(text_color),
+                );
             }
-            let mut trailing_x = row.bounds.max.x - self.style.text_padding.x;
+            if let Some(action) = &row.action {
+                let color = if row.enabled && action.enabled {
+                    self.style.secondary_text_color
+                } else {
+                    self.style.disabled_text_color
+                };
+                renderer.draw_icon(
+                    &action.icon,
+                    row_action_icon_bounds(row, &self.style),
+                    color,
+                );
+            }
+            let mut trailing_x = trailing_right(row, &self.style);
             if let Some(badge) = &row.badge {
                 let text_width = estimate_text_size(badge, self.style.badge_font_size).x;
                 let width = text_width + self.style.badge_padding * 2.0;
@@ -1802,6 +1939,12 @@ impl TreeView {
                 .with_value(tree_selection_value(&self.rows, Some(id))),
             );
         }
+        if let Some(id) = event.row_action {
+            output.actions.push(
+                UiAction::new(self.id, UiActionKind::Custom)
+                    .with_value(tree_selection_value(&self.rows, Some(id))),
+            );
+        }
         if let Some(id) = event.activated {
             output.actions.push(
                 UiAction::new(self.id, UiActionKind::Activated)
@@ -1879,6 +2022,56 @@ mod tests {
             position,
             UiModifiers::default(),
         )
+    }
+
+    #[test]
+    fn row_button_emits_its_own_key_and_requires_release_on_the_same_button() {
+        let mut tree = TreeView::new();
+        tree.add_root(TreeNode::new("Part").with_key("part").with_row_action(
+            IconRef::from_static("test/eye"),
+            "Hide Part".into(),
+            true,
+        ));
+        tree.layout(Vec2::ZERO, Vec2::new(180., 80.));
+        let row = &tree.rows[0];
+        let button = row_action_bounds(row, &tree.style);
+        let inside = (button.min + button.max) * 0.5;
+        let label = (row.bounds.min + row.bounds.max) * 0.5;
+        let id = row.action.as_ref().unwrap().id;
+        for (release, expected) in [(label, false), (inside, true)] {
+            pointer_event(
+                &mut tree,
+                PointerEventKind::Down,
+                PointerButton::Primary,
+                inside,
+                UiModifiers::default(),
+            );
+            let output = pointer_event(
+                &mut tree,
+                PointerEventKind::Up,
+                PointerButton::Primary,
+                release,
+                UiModifiers::default(),
+            );
+            assert_eq!(
+                output
+                    .actions
+                    .iter()
+                    .any(|a| a.kind == UiActionKind::Custom),
+                expected
+            );
+            assert_eq!(tree.selected(), None);
+        }
+        let update = tree
+            .perform_semantics_action(id, &crate::SemanticsAction::Activate)
+            .unwrap();
+        assert!(
+            matches!(&update.actions[0].value,UiActionValue::Selection{key:Some(UiSelectionKey::Text(key)),..} if key=="part")
+        );
+        assert_eq!(
+            tree.semantics_children()[0].children[0].semantics.role,
+            SemanticsRole::Button
+        );
     }
 
     #[test]

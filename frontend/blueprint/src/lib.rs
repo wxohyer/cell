@@ -41,7 +41,8 @@ pub const INSPECTOR_TEMPLATE: &str = eui_components::inspector_panel_xml!(
     "请选择节点",
     include_str!("../ui/inspector.eui.xml")
 );
-pub const INSPECTOR_STYLES: &str = include_str!("../ui/inspector.eui.css");
+pub const INSPECTOR_STYLES: &str =
+    eui_components::inspector_styles!(include_str!("../ui/inspector.eui.css"));
 pub const HIERARCHY_TEMPLATE: &str = include_str!("../ui/hierarchy.eui.xml");
 pub const LIBRARY_TEMPLATE: &str = include_str!("../ui/palette.eui.xml");
 

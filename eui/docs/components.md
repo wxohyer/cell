@@ -208,6 +208,7 @@ small、medium 和 large；`bordered` 与 `ghost` 对应边框和透明样式。
 `icon-mode` 支持 `fill` 或 `stroke`。
 每个可用标题具有稳定虚拟语义身份，可 Focus/Activate/Expand/Collapse；方向键和
 Home/End 移动标题焦点，Enter/Space 操作当前标题，禁用标题被跳过。
+点击禁用标题时，当前文本输入保留焦点和草稿。点击展开正文中的输入框或按钮时，焦点遵循该控件自己的规则。
 
 Collapse 和 TreeView 的展开指示器以标题文字的可视中心为基准；展开和收起的箭头使用相同的
 光学中心，避免在不同字体、行高或展开状态下显得上下偏移。
@@ -307,7 +308,7 @@ disabled 状态；声明式节点通过 `selected="key"` 设置初始选择，�
 有子节点的行使用向右/向下 Chevron 表示折叠/展开，普通叶子节点保留类型图标。展开分支的竖线与其 Chevron 中心对齐，从第一个子行延续到最后一个可见后代。
 静止时只显示选中项所在分支的竖线。选中已展开的容器时显示该容器的子树线，选中叶项或收起的容器时显示父分支线。
 指针进入树后，其余展开分支的竖线以较淡的颜色显示。同级名称始终左对齐。
-UI 编辑器的层级树启用 `compact_indicators`，用一个 16 px 槽显示分支箭头或叶项图标，槽与名称之间留 4 px。
+编辑器的树使用 `TreeViewStyle::compact_from_theme` 或声明式 `compact="true"`，用一个 16 px 槽显示分支箭头或叶项图标，槽与名称之间留 4 px。
 竖线位于分支箭头中心左侧 2.5 px，根分支省略竖线。行高为 22 px，名称字号为 13 px。
 节点支持调用方稳定 `key`、前置 Glyph/SVG 图标、右对齐
 辅助文字、Badge 和 Tooltip；`TreeViewState` 按 key 保存选择与展开状态。指针选择不显示 Focus

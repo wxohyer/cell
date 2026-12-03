@@ -532,6 +532,82 @@ fn scene_inspector_shell_builds_with_its_declared_component_mount() {
         "material UI belongs to component instances"
     );
 }
+
+#[test]
+fn scene_inspector_groups_paint_shared_header_colors_and_use_shared_body_styles() {
+    let mut factories = eui::WidgetFactoryRegistry::new();
+    eui_components::register_declarative_factories(&mut factories).unwrap();
+    let xml = format!(
+        "<TabView tab-bar=\"hidden\" outer-padding=\"0\" content-padding=\"0\" selected-key=\"scene\">{}</TabView>",
+        crate::INSPECTOR_TEMPLATE
+    );
+    let theme = Theme::dark();
+    let [normal, group_hover, subgroup_hover] = [
+        theme.palette.field,
+        theme.palette.elevated,
+        theme.palette.surface,
+    ];
+    assert_ne!(normal, group_hover);
+    assert_ne!(normal, subgroup_hover);
+    let mut ui = DeclarativeUi::new_with_theme(
+        &xml,
+        crate::INSPECTOR_STYLES,
+        &factories,
+        Default::default(),
+        theme,
+        FontAtlas::default(),
+    )
+    .unwrap();
+
+    for (visibility, group, hover_color) in [
+        ("scene-entity-visible", "scene-entity-group", group_hover),
+        ("section-visible", "section-group", subgroup_hover),
+    ] {
+        let visibility = ui.output().id(visibility).unwrap();
+        let group = ui.output().id(group).unwrap();
+        let scene = ui.runtime_mut().scene_mut();
+        scene.with_widget_mut_preserving_structure(visibility, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::Visibility>()
+                .unwrap()
+                .set_visibility(eui::WidgetVisibility::Visible);
+        });
+        let size = math::Vec2::new(300., 400.);
+        scene.update(size, Default::default());
+        let header = scene
+            .with_widget(group, |widget| {
+                let collapse = widget.as_any().downcast_ref::<eui::Collapse>().unwrap();
+                assert!(!collapse.ghost());
+                assert!(!collapse.bordered());
+                assert_eq!(collapse.style().body_background.a(), 0);
+                widget.bounds().min + math::Vec2::new(48., 12.)
+            })
+            .unwrap();
+        for (pointer, color) in [(None, normal), (Some(header), hover_color)] {
+            scene.update(
+                size,
+                eui::UiInput {
+                    pointer: pointer.map(|position| eui::PointerState {
+                        position,
+                        pressed: false,
+                        released: false,
+                    }),
+                    ..Default::default()
+                },
+            );
+            let mut font = FontAtlas::default();
+            let mut renderer = eui::Renderer::new(&mut font, None);
+            scene.with_widget(group, |widget| widget.render(&mut renderer));
+            let mesh = renderer.into_mesh();
+            assert!(
+                mesh.vertices.iter().any(|vertex| vertex.color == color),
+                "group {group} must paint {color:?} with pointer {pointer:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn parametric_fields_keep_identity_across_revision_and_independent_component_instances() {
     let mut f = fixture(true);
@@ -1063,7 +1139,7 @@ fn bounded_inspector_scroll_reaches_every_controller_field_with_real_wheel_and_p
         let mut f = camera_fixture(Some(kind));
         let mut factories = eui::WidgetFactoryRegistry::new();
         eui_components::register_declarative_factories(&mut factories).unwrap();
-        // 使用真实有限的属性 Tab 视口，不扩大测试画布，也不折叠组件。
+        // 压低视口以覆盖紧凑字段行的滚动路径，组件保持展开。
         let xml = format!(
             "<TabView id=\"inspector-tabs\" tab-bar=\"hidden\" selected-key=\"scene\">{}</TabView>",
             crate::INSPECTOR_TEMPLATE
@@ -1093,7 +1169,7 @@ fn bounded_inspector_scroll_reaches_every_controller_field_with_real_wheel_and_p
                     .set_visibility(eui::WidgetVisibility::Visible)
             });
         sync(&mut f);
-        let size = math::Vec2::new(300., 900.);
+        let size = math::Vec2::new(300., 480.);
         f.ui.runtime_mut().update(size);
         let scroll = f.ui.output().id("scene-inspector-scroll").unwrap();
         let (viewport, range) =
@@ -1108,7 +1184,7 @@ fn bounded_inspector_scroll_reaches_every_controller_field_with_real_wheel_and_p
                 })
                 .unwrap();
         assert!(
-            viewport.height() <= 900. && range > 0.,
+            viewport.height() <= size.y && range > 0.,
             "{kind:?} actual viewport={viewport:?} range={range}"
         );
         let accepted = f.snapshot.scene.clone();

@@ -1,4 +1,4 @@
-//! 向 Cell Editor 编译期注册表贡献只读预览入口。
+//! 向 Cell Editor 注册资源文档视图及对应的作者面板。
 use db::AssetKind;
 use editor_ui_shared::{EditorDescriptor, EditorKind, EditorModuleRegistration};
 

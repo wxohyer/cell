@@ -1,5 +1,5 @@
 <InspectorRow>
-  <Label id="ma-row-label" class="ma-row-label"/>
+  <Label id="ma-row-label" class="inspector-label"/>
   <ColorPicker id="ma-row-editor" placement="bottom-right" format="rgb" size="small" show-text="true" allow-clear="false"
     preset-groups='[{"label":"常用颜色","default-open":true,"colors":["#FFFFFF","#000000","#FF3840","#FFD133","#52C41A","#00A8FF","#1677FF","#9254DE"]}]'/>
 </InspectorRow>

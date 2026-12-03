@@ -1044,8 +1044,8 @@ pub struct PathTracer {
 impl PathTracer {
     /// Prepare only the device-local compiled key derived from a checked source.
     /// The returned owner retains no Scene, pixels, author fields or permission.
-    /// Web starts one detached asynchronous backend creation and the Host polls
-    /// this owner; cancellation withdraws interest without dropping its Promise.
+    /// The device cache starts detached pipeline creation. The Host polls this
+    /// owner, and cancellation withdraws interest while the producer drains.
     pub fn prepare_pipeline(
         domain: Arc<DeviceResources>,
         scene: &PreparedScene,
@@ -1069,8 +1069,6 @@ impl PathTracer {
         }
         let specialization = TraceTransportSpecialization::for_prepared(scene);
         let cache = domain.shared(|| super::pipelines::PipelineCache::new(domain.budget().clone()));
-        #[cfg(not(target_arch = "wasm32"))]
-        let _transaction = domain.allocation_transaction();
         cache.prepare(&domain, abi, specialization)
     }
 

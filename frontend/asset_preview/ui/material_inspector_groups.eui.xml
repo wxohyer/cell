@@ -1,89 +1,89 @@
-<Label id="ma-author-status" class="ma-author-caption ma-author-status" text="正在读取作者状态…" slot-cross-align="stretch" />
+<Label id="ma-author-status" class="inspector-note ma-author-status" text="正在读取作者状态…" slot-cross-align="stretch" />
 <Visibility id="ma-author-sections" state="collapsed" slot-cross-align="stretch">
     <VBox id="ma-author-groups" padding="0" spacing="0">
       <VBox id="ma-author-actions" padding="0" spacing="0" slot-cross-align="stretch" />
-      <Collapse id="ma-group-base-toggle" class="ma-group" bordered="false" size="small" slot-cross-align="stretch">
+      <Collapse id="ma-group-base-toggle" class="inspector-group" bordered="false" slot-cross-align="stretch">
         <CollapseItem key="base" label="基础 PBR" expanded="true">
           <VBox id="ma-group-base-rows" padding="0" spacing="0" slot-cross-align="stretch" />
         </CollapseItem>
       </Collapse>
-      <Collapse id="ma-group-surface-toggle" class="ma-group" bordered="false" size="small" slot-cross-align="stretch">
+      <Collapse id="ma-group-surface-toggle" class="inspector-group" bordered="false" slot-cross-align="stretch">
         <CollapseItem key="surface" label="表面与透明" expanded="true">
           <VBox id="ma-group-surface-rows" padding="0" spacing="0" slot-cross-align="stretch" />
         </CollapseItem>
       </Collapse>
-      <Collapse id="ma-group-reflection-toggle" class="ma-group" bordered="false" size="small" slot-cross-align="stretch">
+      <Collapse id="ma-group-reflection-toggle" class="inspector-group" bordered="false" slot-cross-align="stretch">
         <CollapseItem key="reflection" label="高光与折射率" expanded="false">
           <VBox id="ma-group-reflection-rows" padding="0" spacing="0" slot-cross-align="stretch" />
         </CollapseItem>
       </Collapse>
-      <Collapse id="ma-group-anisotropy-toggle" class="ma-group" bordered="false" size="small" slot-cross-align="stretch">
+      <Collapse id="ma-group-anisotropy-toggle" class="inspector-group" bordered="false" slot-cross-align="stretch">
         <CollapseItem key="anisotropy" label="各向异性" expanded="false">
           <VBox id="ma-group-anisotropy-rows" padding="0" spacing="0" slot-cross-align="stretch" />
         </CollapseItem>
       </Collapse>
-      <Collapse id="ma-group-coat-toggle" class="ma-group" bordered="false" size="small" slot-cross-align="stretch">
+      <Collapse id="ma-group-coat-toggle" class="inspector-group" bordered="false" slot-cross-align="stretch">
         <CollapseItem key="coat" label="清漆" expanded="false">
           <VBox id="ma-group-coat-rows" padding="0" spacing="0" slot-cross-align="stretch" />
         </CollapseItem>
       </Collapse>
-      <Collapse id="ma-group-sheen-toggle" class="ma-group" bordered="false" size="small" slot-cross-align="stretch">
+      <Collapse id="ma-group-sheen-toggle" class="inspector-group" bordered="false" slot-cross-align="stretch">
         <CollapseItem key="sheen" label="布料光泽" expanded="false">
           <VBox id="ma-group-sheen-rows" padding="0" spacing="0" slot-cross-align="stretch" />
         </CollapseItem>
       </Collapse>
-      <Collapse id="ma-group-transmission-toggle" class="ma-group" bordered="false" size="small" slot-cross-align="stretch">
+      <Collapse id="ma-group-transmission-toggle" class="inspector-group" bordered="false" slot-cross-align="stretch">
         <CollapseItem key="transmission" label="透射与体积吸收" expanded="false">
           <VBox padding="0" spacing="0">
-            <Label class="ma-author-caption ma-group-note" text="光栅提供实时折射预览。" />
+            <Label class="inspector-note ma-group-note" text="光栅提供实时折射预览。" />
             <VBox id="ma-group-transmission-rows" padding="0" spacing="0" slot-cross-align="stretch" />
           </VBox>
         </CollapseItem>
       </Collapse>
-      <Collapse id="ma-group-subsurface-toggle" class="ma-group" bordered="false" size="small" slot-cross-align="stretch">
+      <Collapse id="ma-group-subsurface-toggle" class="inspector-group" bordered="false" slot-cross-align="stretch">
         <CollapseItem key="subsurface" label="次表面散射" expanded="false">
           <VBox id="ma-group-subsurface-rows" padding="0" spacing="0" slot-cross-align="stretch" />
         </CollapseItem>
       </Collapse>
-      <Collapse id="ma-group-hdr-toggle" class="ma-group" bordered="false" size="small" slot-cross-align="stretch">
+      <Collapse id="ma-group-hdr-toggle" class="inspector-group" bordered="false" slot-cross-align="stretch">
         <CollapseItem key="hdr" label="HDR 精确线性值" expanded="false">
           <VBox id="ma-group-hdr-rows" padding="0" spacing="0" slot-cross-align="stretch"/>
         </CollapseItem>
       </Collapse>
-      <Collapse id="ma-group-textures-toggle" class="ma-group" bordered="false" size="small" slot-cross-align="stretch">
+      <Collapse id="ma-group-textures-toggle" class="inspector-group" bordered="false" slot-cross-align="stretch">
         <CollapseItem key="textures" label="纹理" expanded="false">
-          <VBox padding="12 0" spacing="0">
-            <Collapse id="ma-group-texture-base_color-toggle" class="ma-group ma-texture-role" bordered="false" size="small" slot-cross-align="stretch">
+          <VBox padding="0" spacing="0">
+            <Collapse id="ma-group-texture-base_color-toggle" class="inspector-group inspector-subgroup" bordered="false" slot-cross-align="stretch">
               <CollapseItem key="texture-base_color" label="基础颜色 · sRGB / RGBA" expanded="false">
                 <VBox id="ma-group-texture-base_color-rows" padding="0" spacing="0" slot-cross-align="stretch" />
               </CollapseItem>
             </Collapse>
-            <Collapse id="ma-group-texture-metallic_roughness-toggle" class="ma-group ma-texture-role" bordered="false" size="small" slot-cross-align="stretch">
+            <Collapse id="ma-group-texture-metallic_roughness-toggle" class="inspector-group inspector-subgroup" bordered="false" slot-cross-align="stretch">
               <CollapseItem key="texture-metallic_roughness" label="金属／粗糙度 · Linear / G粗糙 B金属" expanded="false">
                 <VBox id="ma-group-texture-metallic_roughness-rows" padding="0" spacing="0" slot-cross-align="stretch" />
               </CollapseItem>
             </Collapse>
-            <Collapse id="ma-group-texture-normal-toggle" class="ma-group ma-texture-role" bordered="false" size="small" slot-cross-align="stretch">
+            <Collapse id="ma-group-texture-normal-toggle" class="inspector-group inspector-subgroup" bordered="false" slot-cross-align="stretch">
               <CollapseItem key="texture-normal" label="法线 · Linear / RGB +Y" expanded="false">
                 <VBox id="ma-group-texture-normal-rows" padding="0" spacing="0" slot-cross-align="stretch" />
               </CollapseItem>
             </Collapse>
-            <Collapse id="ma-group-texture-occlusion-toggle" class="ma-group ma-texture-role" bordered="false" size="small" slot-cross-align="stretch">
+            <Collapse id="ma-group-texture-occlusion-toggle" class="inspector-group inspector-subgroup" bordered="false" slot-cross-align="stretch">
               <CollapseItem key="texture-occlusion" label="遮蔽 · Linear / R" expanded="false">
                 <VBox id="ma-group-texture-occlusion-rows" padding="0" spacing="0" slot-cross-align="stretch" />
               </CollapseItem>
             </Collapse>
-            <Collapse id="ma-group-texture-emissive-toggle" class="ma-group ma-texture-role" bordered="false" size="small" slot-cross-align="stretch">
+            <Collapse id="ma-group-texture-emissive-toggle" class="inspector-group inspector-subgroup" bordered="false" slot-cross-align="stretch">
               <CollapseItem key="texture-emissive" label="自发光 · sRGB / RGB" expanded="false">
                 <VBox id="ma-group-texture-emissive-rows" padding="0" spacing="0" slot-cross-align="stretch" />
               </CollapseItem>
             </Collapse>
-            <Collapse id="ma-group-texture-specular_weight-toggle" class="ma-group ma-texture-role" bordered="false" size="small" slot-cross-align="stretch">
+            <Collapse id="ma-group-texture-specular_weight-toggle" class="inspector-group inspector-subgroup" bordered="false" slot-cross-align="stretch">
               <CollapseItem key="texture-specular_weight" label="高光权重 · Linear / A" expanded="false">
                 <VBox id="ma-group-texture-specular_weight-rows" padding="0" spacing="0" slot-cross-align="stretch" />
               </CollapseItem>
             </Collapse>
-            <Collapse id="ma-group-texture-specular_color-toggle" class="ma-group ma-texture-role" bordered="false" size="small" slot-cross-align="stretch">
+            <Collapse id="ma-group-texture-specular_color-toggle" class="inspector-group inspector-subgroup" bordered="false" slot-cross-align="stretch">
               <CollapseItem key="texture-specular_color" label="高光颜色 · sRGB / RGB" expanded="false">
                 <VBox id="ma-group-texture-specular_color-rows" padding="0" spacing="0" slot-cross-align="stretch" />
               </CollapseItem>

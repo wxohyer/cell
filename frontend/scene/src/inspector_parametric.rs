@@ -1415,9 +1415,15 @@ mod tests {
             )
             .collect::<Vec<_>>();
         for width in [300., 220.] {
+            let declared = include_str!("../ui/inspector_component.eui.xml");
+            // 模拟 InspectorPanel 的伸展槽，避免单独的根组件只按自然宽度测量。
+            let declared = declared.strip_prefix("<Collapse ").unwrap();
+            let component = format!(
+                "<VBox padding=\"0\" spacing=\"0\"><Collapse slot-cross-align=\"stretch\" {declared}</VBox>"
+            );
             let mut ui = DeclarativeUi::new_with_theme(
-                include_str!("../ui/inspector_component.eui.xml"),
-                include_str!("../ui/inspector.eui.css"),
+                &component,
+                crate::INSPECTOR_STYLES,
                 &crate::inspector_components::component_inspector_factories().unwrap(),
                 Default::default(),
                 eui::Theme::dark(),
@@ -1448,7 +1454,7 @@ mod tests {
                         })
                         .unwrap();
                     assert!(
-                        bounds.width() >= 96. && bounds.height() >= 24.,
+                        bounds.width() >= 96. && bounds.max.x <= width && bounds.height() >= 24.,
                         "{kind:?} {field:?} lost numeric field layout at {width}px: {bounds:?}"
                     );
                     let (_, name) = FIELDS
@@ -1490,5 +1496,5 @@ mod tests {
             }
         }
     }
-    thread_local! { static TEMPLATE_FOR_TEST: editor_ui_shared::ParsedTemplate=editor_ui_shared::ParsedTemplate::parse("scene","parametric-inspector-test",1,include_str!("../ui/inspector_component.eui.xml"),include_str!("../ui/inspector.eui.css")).unwrap(); }
+    thread_local! { static TEMPLATE_FOR_TEST: editor_ui_shared::ParsedTemplate=editor_ui_shared::ParsedTemplate::parse("scene","parametric-inspector-test",1,include_str!("../ui/inspector_component.eui.xml"),crate::INSPECTOR_STYLES).unwrap(); }
 }

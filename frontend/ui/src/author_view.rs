@@ -6,7 +6,9 @@ mod inspector_projection;
 mod plot_binding_tests;
 mod plot_bindings;
 use inspector_projection::UiInspectorProjection;
-pub use inspector_projection::{UiInspectorChange, UiInspectorCursor, UiInspectorFrame};
+pub use inspector_projection::{
+    UiInspectorChange, UiInspectorCursor, UiInspectorFrame, UiInspectorSnapshot,
+};
 #[path = "author_view/preview_semantics.rs"]
 pub(super) mod preview_semantics;
 #[path = "ui_widget_palette.rs"]
@@ -16,7 +18,6 @@ use widget_palette::UiWidgetPalette;
 use crate::author_preview::{
     LayoutPreview, PreviewGeneration, PreviewGeometry, PreviewNodeGeometry,
 };
-use crate::inspector_schema::{UiInspectorFieldSpec, project_inspector_fields_with_registry};
 use cell_icons::{IconRef, builtin};
 use editor_ui_shared::input_intent as editor_input;
 use eui::layout::LayoutSupport;
@@ -306,7 +307,7 @@ pub(super) struct State {
     epoch: u64,
     canvas_paint_epoch: u64,
     view_ids: Vec<WidgetId>,
-    inspector_title_widget: Option<WidgetId>,
+    inspector_name_input: Option<WidgetId>,
     inspector: UiInspectorProjection,
     preview_pointer: Option<eui::PointerState>,
     preview_modifiers: eui::UiModifiers,
@@ -320,22 +321,6 @@ pub(super) struct State {
     canvas_viewport_known: bool,
     font: eui::SharedFontAtlas,
     images: eui::SharedImageAtlas,
-}
-
-#[derive(Clone)]
-/// 属性面板的只读选择快照；同时携带字段、事件、可编辑状态和诊断。
-pub struct UiInspectorSnapshot {
-    pub root: UiNodeId,
-    pub revision: u64,
-    pub selected: UiNodeId,
-    pub selected_nodes: Vec<UiNodeId>,
-    pub fields: Vec<UiInspectorFieldSpec>,
-    pub events: Vec<UiBehaviorEvent>,
-    pub geometry: Option<PreviewGeneration>,
-    pub editable: bool,
-    /// 宿主命令仍在等待结果；状态文字不代表失败回执。
-    pub busy: bool,
-    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -511,7 +496,7 @@ impl UiAuthorViews {
                 epoch: 1,
                 canvas_paint_epoch: 0,
                 view_ids: vec![],
-                inspector_title_widget: None,
+                inspector_name_input: None,
                 inspector: UiInspectorProjection::default(),
                 preview_pointer: None,
                 preview_modifiers: eui::UiModifiers::default(),
@@ -710,38 +695,8 @@ impl UiAuthorViews {
         true
     }
 
-    pub fn inspector_snapshot(&self) -> Option<UiInspectorSnapshot> {
-        let s = self.state.borrow();
-        let document = s.document.as_ref()?;
-        let selected = s.selected?;
-        document.nodes.get(&selected)?;
-        Some(UiInspectorSnapshot {
-            root: document.root,
-            revision: s.revision,
-            selected,
-            selected_nodes: s.selected_nodes.clone(),
-            fields: state_inspector_fields(&s),
-            events: if s.selected_nodes.len() > 1 || s.surface != UiAuthorSurface::Layout {
-                Vec::new()
-            } else {
-                behavior_events(document, (selected != document.root).then_some(selected))
-            },
-            geometry: s
-                .preview
-                .as_ref()
-                .and_then(|preview| preview.geometry())
-                .map(|g| g.generation),
-            editable: s.surface == UiAuthorSurface::Layout
-                && s.mode == UiAuthorMode::Design
-                && !s.read_only
-                && !s.busy,
-            busy: s.busy,
-            error: s.host_error.as_ref().or(s.error.as_ref()).cloned(),
-        })
-    }
-
-    pub fn set_inspector_title_widget(&self, id: Option<WidgetId>) {
-        self.state.borrow_mut().inspector_title_widget = id;
+    pub(crate) fn set_inspector_name_input(&self, id: Option<WidgetId>) {
+        self.state.borrow_mut().inspector_name_input = id;
     }
 
     /// 来自 App 当前 Project 查询租约的只读投影。
@@ -1069,8 +1024,19 @@ impl UiAuthorViews {
         })
     }
 
-    /// 仅观察画布局部交互状态；获得焦点的 Inspector 文字由 UiInspectorRows 检查，
-    /// 已确认的 Project 动作不计为 Draft。
+    /// 按实时渲染偏好刷新已显示的作者画布，沿用保留布局与其它面板的缓存。
+    pub fn request_canvas_repaint(&self, scene: &mut eui::UiScene) -> bool {
+        self.canvas_widget_id(scene).is_some_and(|id| {
+            scene
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    let canvas = widget.as_any_mut().downcast_mut::<AuthorView>().unwrap();
+                    canvas.local_dirty = true;
+                })
+                .is_some()
+        })
+    }
+
+    /// 观察画布局部交互草稿。属性输入草稿由 `UiWidgetInspector` 检查。
     pub fn has_unconfirmed_canvas_draft(&self, scene: &eui::UiScene) -> bool {
         self.state.borrow().view_ids.iter().any(|id| {
             scene
@@ -1110,7 +1076,7 @@ impl UiAuthorViews {
     }
 
     pub fn begin_rename(&self, scene: &mut eui::UiScene) -> bool {
-        let declared_title = {
+        let name_input = {
             let state = self.state.borrow();
             if state.surface != UiAuthorSurface::Layout
                 || state.mode != UiAuthorMode::Design
@@ -1120,9 +1086,9 @@ impl UiAuthorViews {
             {
                 return false;
             }
-            state.inspector_title_widget
+            state.inspector_name_input
         };
-        if let Some(id) = declared_title
+        if let Some(id) = name_input
             && scene
                 .with_widget_mut_preserving_structure(id, |widget| {
                     let input = widget.as_any_mut().downcast_mut::<eui::TextInput>()?;
@@ -1567,7 +1533,7 @@ impl UiAuthorViews {
         s.document = document;
         s.revision = revision;
         if s.document.is_none() {
-            s.inspector_title_widget = None;
+            s.inspector_name_input = None;
         }
         if s.selected.is_some_and(|id| {
             !s.document
@@ -1616,7 +1582,7 @@ impl UiAuthorViews {
             s.inspector.structure();
             s.selected = primary;
             s.selected_nodes = nodes;
-            s.inspector_title_widget = None;
+            s.inspector_name_input = None;
             s.epoch = s.epoch.wrapping_add(1);
         }
     }
@@ -2601,22 +2567,10 @@ fn reparent_command(s: &State, name: &str) -> Result<UiAuthorAction, String> {
         reset_layout: true,
     })
 }
-fn state_inspector_fields(s: &State) -> Vec<UiInspectorFieldSpec> {
-    let Some(document) = s.document.as_ref() else {
-        return vec![];
-    };
-    let mut fields = project_inspector_fields_with_registry(
-        document,
-        s.selected,
-        &s.selected_nodes,
-        s.preset_keep_rect,
-        &s.registry,
-    );
-    fields.extend(plot_bindings::fields(s));
-    fields
-}
 #[cfg(test)]
 fn inspector_fields(s: &State) -> Vec<(String, String)> {
+    use crate::inspector_schema::project_inspector_fields_with_registry;
+
     let Some(document) = s.document.as_ref() else {
         return Vec::new();
     };
@@ -5729,6 +5683,22 @@ mod tests {
             selected_nodes: snapshot.selected_nodes,
             geometry: snapshot.geometry,
         }
+    }
+
+    #[test]
+    fn realtime_canvas_repaint_keeps_the_author_state_clean() {
+        let (views, mut host, _) = canvas_fixture();
+        let viewport = Vec2::new(960., 720.);
+        host.update(viewport, Default::default());
+        let id = views.canvas_widget_id(&host).unwrap();
+        let before = views.state.borrow().revision;
+
+        assert!(views.request_canvas_repaint(&mut host));
+        assert!(host.with_widget(id, |canvas| canvas.is_dirty()).unwrap());
+        host.update(viewport, Default::default());
+        assert!(!host.with_widget(id, |canvas| canvas.is_dirty()).unwrap());
+        assert_eq!(views.state.borrow().revision, before);
+        assert!(views.drain_actions().is_empty());
     }
 
     #[test]

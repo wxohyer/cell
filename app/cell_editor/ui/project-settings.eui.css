@@ -1,7 +1,6 @@
 .ps-page, .ps-pages { background: token(color.surface); border-width: 0; padding: 0; content-padding: 0; }
 .ps-sidebar { background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 0; padding: 0; }
 .ps-footer { background: token(color.surface); border-color: token(color.border); border-width: 1; corner-radius: 0; padding: 0; }
-.ps-tree { row-height: 34; row-spacing: 2; font-size: 13; indent: 16; toggle-size: 10; toggle-stroke-width: 1; border-width: 0; padding: 0; background: token(color.surface); color: token(color.text); }
 .ps-heading { font-size: 22; color: token(color.text); }
 .ps-nav-title { font-size: 14; color: token(color.text); }
 .ps-section { font-size: 15; color: token(color.text); padding: 0 8; }

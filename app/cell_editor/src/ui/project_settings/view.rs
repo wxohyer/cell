@@ -78,7 +78,6 @@ impl CellEditor {
             author: id("settings-author")?,
             description: id("settings-description")?,
             version: id("settings-version")?,
-            raytracing_enabled: id("settings-raytracing-enabled")?,
             icon: id("settings-icon")?,
             icon_preview: id("settings-icon-preview")?,
             project_name: id("settings-project-name")?,
@@ -166,15 +165,6 @@ impl CellEditor {
         ] {
             input(&mut self.declarative, id, value.clone());
         }
-        self.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(ids.raytracing_enabled, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Checkbox>()
-                    .unwrap()
-                    .set_checked(draft.raytracing_enabled);
-            });
         let mut options = vec![SelectOption::new("none", "未设置主入口")];
         if let Some(snapshot) = &self.project_settings.snapshot {
             options.extend(snapshot.assets.iter().map(|asset| {
@@ -274,15 +264,6 @@ impl CellEditor {
                         .set_enabled(editable);
                 });
         }
-        self.declarative
-            .runtime_mut()
-            .scene_mut()
-            .with_widget_mut_preserving_structure(ids.raytracing_enabled, |w| {
-                w.as_any_mut()
-                    .downcast_mut::<eui::Checkbox>()
-                    .unwrap()
-                    .set_enabled(editable);
-            });
         enabled(
             &mut self.declarative,
             ids.apply,

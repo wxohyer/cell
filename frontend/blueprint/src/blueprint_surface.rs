@@ -938,7 +938,7 @@ impl BlueprintViews {
                         || view.drag.is_some()
                         || view.marquee.is_some()
                         || view.event_once_menu.is_visible()
-                        || (view.field.is_some() && !view.field_submitted);
+                        || view.field.is_some();
                     view.close_event_once_menu();
                     view.cancel_organization_point();
                     view.cancel_organization_region(false);
@@ -947,10 +947,8 @@ impl BlueprintViews {
                     view.cancel_pointer_intents(false);
                     view.gesture = None;
                     view.drag = None;
-                    if !view.field_submitted {
-                        view.field_input.retire_edit_session(true);
-                        view.cancel_field();
-                    }
+                    view.field_input.retire_edit_session(true);
+                    view.cancel_field();
                     if changed {
                         view.dirty = true;
                     }
@@ -979,26 +977,23 @@ impl BlueprintViews {
                     let deferred = view.deferred_drag.as_ref().is_some_and(|draft| {
                         !draft.released && draft.position() != draft.expected.position
                     });
-                    let text = view
-                        .field
-                        .filter(|_| !view.field_submitted)
-                        .is_some_and(|field| {
-                            let state = view.state.borrow();
-                            state
-                                .document
-                                .as_ref()
-                                .and_then(|document| document.node(field.node))
-                                .and_then(|node| {
-                                    state
-                                        .inspector_fields(node)
-                                        .into_iter()
-                                        .find(|spec| spec.field == field.field)
-                                })
-                                .is_some_and(|spec| {
-                                    !view.field_input.preedit().is_empty()
-                                        || view.field_input.text() != spec.value
-                                })
-                        });
+                    let text = view.field.is_some_and(|field| {
+                        let state = view.state.borrow();
+                        state
+                            .document
+                            .as_ref()
+                            .and_then(|document| document.node(field.node))
+                            .and_then(|node| {
+                                state
+                                    .inspector_fields(node)
+                                    .into_iter()
+                                    .find(|spec| spec.field == field.field)
+                            })
+                            .is_some_and(|spec| {
+                                !view.field_input.preedit().is_empty()
+                                    || view.field_input.text() != spec.value
+                            })
+                    });
                     pointer
                         || deferred
                         || text
@@ -1180,13 +1175,13 @@ impl BlueprintViews {
         Some((context, node))
     }
 
-    /// A newer local input generation never changes author state or command identity.
+    /// 推进本地输入代次，作者状态和原命令身份仍归项目会话。
     pub(crate) fn advance_inspector_draft(&self) {
         let mut s = self.state.borrow_mut();
         s.field_draft_generation = s.field_draft_generation.wrapping_add(1);
     }
 
-    /// Bind the existing controller command ID after dispatch, without generating a second ID.
+    /// 分派后将控制器已生成的请求 ID 关联到原字段提交。
     pub fn bind_field_submission(
         &self,
         action: &BlueprintEditAction,
@@ -1203,8 +1198,7 @@ impl BlueprintViews {
         }
     }
 
-    /// Called only after the original Session/Controller consumed the complete terminal result.
-    /// Retired owners and command IDs cannot acknowledge a newer view or Draft.
+    /// 由原会话消费完整终态后调用，按原请求和代次返还字段反馈。
     pub fn field_submission_result(
         &self,
         request: cell_semantics::SemanticRequestId,
@@ -1253,7 +1247,7 @@ impl BlueprintViews {
             .then_some(receipt.after)
     }
 
-    /// Local text/IME Draft does not occupy the writer or confirm a stale baseline.
+    /// 暂态展示按完整来源保留文字和输入法草稿，确认仍核对原基线。
     pub(crate) fn inspector_retained_target(
         &self,
         context: BlueprintEditContext,
@@ -1294,6 +1288,7 @@ impl BlueprintViews {
         InspectorEditability::for_operations(|op| s.operation_reason(op).is_none())
     }
 
+    /// 构造完整字段和选项投影，供结构挂载及显式查询使用。值刷新经选中节点游标读取可见字段。
     pub fn inspector_snapshot(&self) -> Option<BlueprintInspectorSnapshot> {
         let s = self.state.borrow();
         if s.presentation_suspended {
@@ -1970,7 +1965,7 @@ impl BlueprintViews {
                     view.release_pointer_pending |= view.gesture.is_some() || view.drag.is_some();
                     view.gesture = None;
                     view.drag = None;
-                    Some(view.activate_field(lease, title.clone(), Some(inline)))
+                    Some(view.activate_field(lease, title.clone(), inline))
                 })
                 .flatten();
             if let Some(focus) = focus {
@@ -2241,8 +2236,7 @@ impl BlueprintViews {
         self.reject_submitted_edits(false);
     }
 
-    /// Field feedback is retired by its exact CID receipt; pointer feedback retains
-    /// the existing bounded rejection path for wire/move/organization commands.
+    /// 连线、移动和组织保留原拒绝处理，属性反馈由匹配的请求回执退役。
     pub fn reject_submitted_pointer_edits(&self) {
         self.reject_submitted_edits(true);
     }
@@ -2303,7 +2297,7 @@ impl BlueprintViews {
             }
         }
     }
-    /// Keep only existing UI/Draft. The suspended state issues no new context.
+    /// 暂挂时保留已显示的控件与草稿，待恢复后由 Host 提供有效上下文。
     pub fn set_presentation_state(
         &self,
         presentation: crate::blueprint_actions::BlueprintPresentationState,
@@ -3306,7 +3300,6 @@ fn sanitize_field_text(kind: FieldEditorKind, source: &str) -> String {
 enum Kind {
     Canvas,
     Hierarchy,
-    Inspector,
 }
 /// 真实蓝图画布 Widget，持有局部输入草稿、组织控件、相机与绘制缓存，投影共享 State。
 struct View {
@@ -3351,7 +3344,6 @@ struct View {
     event_once_menu: eui::ContextMenu,
     event_once_theme: eui::Theme,
     field: Option<FieldLease>,
-    field_submitted: bool,
     field_inline: Option<Rect>,
     field_selection: Vec<NodeId>,
     field_error: Option<String>,
@@ -3459,7 +3451,6 @@ impl View {
             event_once_menu,
             event_once_theme: eui::Theme::default(),
             field: None,
-            field_submitted: false,
             field_inline: None,
             field_selection: Vec::new(),
             field_error: None,
@@ -3639,8 +3630,6 @@ impl View {
             self.state.borrow_mut().field_checkbox = None;
         }
         self.field = None;
-        self.field_submitted = false;
-        self.field_input.set_read_only(false);
         self.field_inline = None;
         self.field_input
             .update_interaction(eui::EventState::default());
@@ -3775,7 +3764,6 @@ impl View {
             self.close_event_once_menu();
         }
         self.reconcile_pointer_intents();
-        let keep_submitted_field = self.reconcile_submitted_field();
         if self.gesture.is_some() && !self.gesture_valid() {
             let state = self.state.borrow();
             log::debug!(target: "cell_editor::blueprint_drag",
@@ -3786,25 +3774,23 @@ impl View {
             self.gesture = None;
             self.dirty = true;
         }
-        if !keep_submitted_field
-            && self.field.is_some_and(|f| {
-                !self.editable(f.context)
-                    || self.state.borrow().selected != Some(f.node)
-                    || self.state.borrow().selected_nodes != self.field_selection
-                    || (self.field_uses_select(f)
-                        && !self
-                            .state
-                            .borrow()
-                            .field_select
-                            .is_some_and(|(source, _)| source == self.field_select.id()))
-                    || (self.field_uses_checkbox(f)
-                        && !self
-                            .state
-                            .borrow()
-                            .field_checkbox
-                            .is_some_and(|(source, _)| source == self.field_checkbox.id()))
-            })
-        {
+        if self.field.is_some_and(|f| {
+            !self.editable(f.context)
+                || self.state.borrow().selected != Some(f.node)
+                || self.state.borrow().selected_nodes != self.field_selection
+                || (self.field_uses_select(f)
+                    && !self
+                        .state
+                        .borrow()
+                        .field_select
+                        .is_some_and(|(source, _)| source == self.field_select.id()))
+                || (self.field_uses_checkbox(f)
+                    && !self
+                        .state
+                        .borrow()
+                        .field_checkbox
+                        .is_some_and(|(source, _)| source == self.field_checkbox.id()))
+        }) {
             self.cancel_field();
         }
     }
@@ -4037,40 +4023,15 @@ impl View {
             self.field_checkbox.layout(rect.min, rect.size());
             return;
         }
-        let field = self.field;
-        let row = field.and_then(|field| {
-            let s = self.state.borrow();
-            fields(s.document.as_ref()?.node(field.node)?)
-                .iter()
-                .position(|spec| spec.field == field.field)
-        });
-        if let Some(row) = row {
-            let size = Vec2::new((self.bounds.width() - 104.).max(0.), 26.);
-            self.field_input.style_mut().min_size = size;
-            self.field_input.layout(
-                self.bounds.min + Vec2::new(92., 76. + row as f32 * 32. - self.scroll),
-                size,
-            );
-            self.field_select.set_available_bounds(self.bounds);
-            self.field_select.layout(
-                self.bounds.min + Vec2::new(92., 76. + row as f32 * 32. - self.scroll),
-                Vec2::new((self.bounds.width() - 104.).max(0.), 26.),
-            );
-            self.field_checkbox.layout(
-                self.bounds.min + Vec2::new(92., 76. + row as f32 * 32. - self.scroll),
-                Vec2::new((self.bounds.width() - 104.).max(0.), 26.),
-            );
-        } else {
-            self.field_input.layout(self.bounds.min, Vec2::ZERO);
-            self.field_select.layout(self.bounds.min, Vec2::ZERO);
-            self.field_checkbox.layout(self.bounds.min, Vec2::ZERO);
-        }
+        self.field_input.layout(self.bounds.min, Vec2::ZERO);
+        self.field_select.layout(self.bounds.min, Vec2::ZERO);
+        self.field_checkbox.layout(self.bounds.min, Vec2::ZERO);
     }
     fn begin_field_at(
         &mut self,
         lease: FieldLease,
         value: String,
-        inline: Option<Rect>,
+        anchor: Rect,
         ctx: &mut EventContext<'_>,
     ) {
         if self
@@ -4081,21 +4042,16 @@ impl View {
             ctx.request_paint();
             return;
         }
-        let focus = self.activate_field(lease, value, inline);
+        let focus = self.activate_field(lease, value, anchor);
         ctx.request_layout();
         ctx.request_focus_for(focus);
     }
-    fn activate_field(
-        &mut self,
-        lease: FieldLease,
-        value: String,
-        inline: Option<Rect>,
-    ) -> WidgetId {
+    fn activate_field(&mut self, lease: FieldLease, value: String, anchor: Rect) -> WidgetId {
         self.cancel_field();
         self.clear_hover();
         self.field = Some(lease);
         self.field_selection = self.state.borrow().selected_nodes.clone();
-        self.field_inline = inline;
+        self.field_inline = Some(anchor);
         self.field_error = None;
         self.field_input.clear_error();
         let label = self
@@ -4147,10 +4103,6 @@ impl View {
         let Some(field) = self.field else {
             return true;
         };
-        // Enter 重复和失焦不能重发处理中的命令。
-        if self.field_submitted {
-            return true;
-        }
         if !self.editable(field.context) {
             self.cancel_field();
             return false;
@@ -4186,13 +4138,8 @@ impl View {
                         kind,
                     );
                 }
-                if matches!(self.kind, Kind::Inspector) {
-                    self.field_submitted = !unchanged;
-                    self.field_input.set_read_only(!unchanged);
-                } else {
-                    // 画布编辑器仍是弹出层；关闭后共享反馈继续保留。
-                    self.cancel_field();
-                }
+                // 关闭画布浮层，已提交反馈继续由共享状态持有。
+                self.cancel_field();
                 self.field_error = None;
                 self.field_input.clear_error();
                 self.dirty = true;
@@ -5346,12 +5293,6 @@ impl View {
                         }
                         (p + Vec2::new(14., y), 16.)
                     }
-                    Kind::Inspector => {
-                        if s.selected != Some(n.id) {
-                            continue;
-                        }
-                        (p + Vec2::new(14., 48.), 16.)
-                    }
                 };
                 icons.push((
                     if matches!(self.kind, Kind::Canvas) {
@@ -5643,7 +5584,6 @@ impl Widget for View {
                 match self.kind {
                     Kind::Canvas => "Blueprint 画布",
                     Kind::Hierarchy => "Blueprint Hierarchy",
-                    Kind::Inspector => "Blueprint 属性",
                 }
                 .into(),
             ),
@@ -5730,13 +5670,6 @@ impl Widget for View {
                             );
                         }
                         text(r, p + Vec2::new(38., y), &n.title, 13.);
-                    }
-                }
-                Kind::Inspector => {
-                    if let Some(n) = s.selected.and_then(|id| d.node(id)) {
-                        text(r, p + Vec2::new(38., 48.), &n.title, 13.);
-                    } else {
-                        text(r, p + Vec2::new(16., 50.), "选择节点查看属性", 13.);
                     }
                 }
                 Kind::Canvas => {
@@ -6216,9 +6149,7 @@ impl Widget for View {
                 return;
             }
             if ctx.phase() == UiEventPhase::Bubble {
-                if !self.field_submitted {
-                    self.validate_field_draft();
-                }
+                self.validate_field_draft();
                 ctx.request_paint();
                 return;
             }
@@ -6369,15 +6300,6 @@ impl Widget for View {
                 ctx.stop_propagation();
                 return;
             }
-            if matches!(self.kind, Kind::Inspector)
-                && key_action(&self.state.borrow(), event, BlueprintKeyAction::Confirm)
-            {
-                if let Some(title) = self.state.borrow().inspector_title_widget {
-                    ctx.request_focus_for(title);
-                }
-                ctx.stop_propagation();
-                return;
-            }
         }
         if let Some(wheel) = editor_input::wheel(event) {
             self.cancel_organization_point();
@@ -6394,25 +6316,10 @@ impl Widget for View {
                 ctx.release_pointer();
                 self.zoom_at(wheel.position, wheel.delta.y, &document);
             } else {
-                let count = if matches!(self.kind, Kind::Inspector) {
-                    self.state
-                        .borrow()
-                        .selected
-                        .and_then(|id| document.node(id))
-                        .map_or(0, |n| fields(n).len())
-                } else {
-                    document.nodes.len()
-                };
-                let row = if matches!(self.kind, Kind::Inspector) {
-                    32.
-                } else {
-                    28.
-                };
                 self.scroll = (self.scroll - wheel.delta.y).clamp(
                     0.,
-                    (count as f32 * row - self.bounds.height() + 110.).max(0.),
+                    (document.nodes.len() as f32 * 28. - self.bounds.height() + 110.).max(0.),
                 );
-                self.arrange_field();
             }
             self.dirty = true;
             ctx.request_layout();
@@ -6479,9 +6386,6 @@ impl Widget for View {
                     .context
                     .map(|context| (position, context));
             }
-        }
-        if matches!(self.kind, Kind::Inspector) {
-            return;
         }
         if matches!(self.kind, Kind::Canvas) {
             if let Some(start) = self.blocked_search_secondary {
@@ -6667,7 +6571,7 @@ impl Widget for View {
                                                             field: spec.field,
                                                         },
                                                         spec.value,
-                                                        Some(click.anchor),
+                                                        click.anchor,
                                                         ctx,
                                                     );
                                                 }
@@ -7057,7 +6961,6 @@ impl Widget for View {
                 }
                 document.nodes.get((y / 28.) as usize).map(|n| n.id)
             }
-            Kind::Inspector => return,
         };
         {
             let mut s = self.state.borrow_mut();
@@ -7273,7 +7176,6 @@ mod tests {
             view.field_input
                 .set_text(graph.node(node).unwrap().title.clone());
             view.field_input.set_enabled(true);
-            view.field_submitted = false;
         }
         assert!(!views.has_unconfirmed_draft(&scene));
         {
@@ -7307,7 +7209,6 @@ mod tests {
                 field: Field::Title,
             });
             view.field_input.set_text("Changed");
-            view.field_submitted = false;
         }
         assert!(views.has_unconfirmed_draft(&scene));
         {
@@ -7316,19 +7217,18 @@ mod tests {
                 .as_any_mut()
                 .downcast_mut::<View>()
                 .unwrap();
-            view.field_submitted = true;
+            assert!(view.commit_field());
         }
         assert!(!views.has_unconfirmed_draft(&scene));
+        let edits = views.take_edit_actions();
+        assert_eq!(edits.len(), 1);
+        views.move_submission_result(&edits[0], true);
         views.cancel_input_drafts(&mut scene);
-        assert!(
-            scene
-                .root()
-                .as_any()
-                .downcast_ref::<View>()
-                .unwrap()
-                .field_submitted,
-            "submitted/unknown presentation is preserved for its receipt"
+        assert_eq!(
+            views.inspector_snapshot().unwrap().pending,
+            Some((Field::Title, "Changed".into()))
         );
+        assert!(views.take_edit_actions().is_empty());
     }
     fn graph_target(byte: u8) -> blueprint_editor::GraphTarget {
         blueprint_editor::GraphTarget::Definition {
@@ -8183,22 +8083,11 @@ mod tests {
         );
         assert_eq!(graph.node(first).unwrap().position, Vec2::new(40., 40.));
 
-        let mut inspector = eui::UiScene::new(View::new(Kind::Inspector, views.state.clone()));
-        inspector.update(Vec2::new(800., 600.), Default::default());
-        pointer_event(
-            &mut inspector,
-            Vec2::new(120., 86.),
-            PointerEventKind::Down,
-            false,
-        );
-        assert!(
-            inspector
-                .root()
-                .as_any()
-                .downcast_ref::<View>()
-                .unwrap()
-                .field
-                .is_none()
+        views.sync_author_snapshot(graph.clone(), action.context, Some(first), "ready".into());
+        assert_eq!(views.inspector_identity(), Some((action.context, first)));
+        assert_eq!(
+            views.submit_inspector_field(action.context, first, Field::Title, "标题".into()),
+            Ok(false)
         );
         assert!(views.take_edit_actions().is_empty());
         assert!(views.state.borrow().pending_move.as_ref().unwrap().accepted);
@@ -8432,17 +8321,16 @@ mod tests {
         assert_eq!(edits.len(), 1);
         assert!(matches!(edits[0].kind,BlueprintEditKind::Delete { node } if node==first));
         assert!(graph.node(first).is_some());
-        let (views, mut scene, _, _, _) = editable_fixture(Kind::Inspector);
-        pointer_event(
-            &mut scene,
-            Vec2::new(120., 86.),
-            PointerEventKind::Down,
-            false,
-        );
-        let mut context = views.state.borrow().context.unwrap();
+        let before = views.state.borrow().context.unwrap();
+        views.sync_author_snapshot(graph.clone(), before, Some(first), "ready".into());
+        assert!(views.inspector_snapshot().unwrap().editable);
+        let mut context = before;
         context.document_revision += 1;
         views.set_edit_context(Some(context), false, false);
-        key_event(&mut scene, eui::UiKey::Enter);
+        assert_eq!(
+            views.submit_inspector_field(before, first, Field::Title, "旧修订的标题".into()),
+            Ok(false)
+        );
         assert!(views.take_edit_actions().is_empty());
     }
     #[test]
@@ -8789,7 +8677,7 @@ mod tests {
     #[test]
     fn stationary_and_noncanvas_pan_ticks_preserve_idle_mesh() {
         let size = Vec2::new(800., 600.);
-        for kind in [Kind::Canvas, Kind::Hierarchy, Kind::Inspector] {
+        for kind in [Kind::Canvas, Kind::Hierarchy] {
             let (views, mut scene, _, _, _) = editable_fixture(kind);
             if !matches!(kind, Kind::Canvas) {
                 // 已注册的非画布视图不能当作相机驱动。
@@ -9218,7 +9106,7 @@ mod tests {
                         field: Field::Value,
                     },
                     "1".into(),
-                    Some(anchor),
+                    anchor,
                 );
                 assert_eq!(view.field_input.bounds().width(), 184.);
                 assert_eq!(view.field_input.bounds().height(), 32.);
@@ -9280,7 +9168,7 @@ mod tests {
                         field: Field::Value,
                     },
                     "1".into(),
-                    Some(anchor),
+                    anchor,
                 );
                 assert_eq!(view.field_input.bounds().size(), Vec2::new(184., 32.));
                 id
@@ -9333,10 +9221,7 @@ mod tests {
                 field: Field::PrintColor,
             },
             "0.1, 0.2, 0.3, 0.4".into(),
-            Some(Rect::from_min_max(
-                Vec2::new(80., 80.),
-                Vec2::new(100., 84.),
-            )),
+            Rect::from_min_max(Vec2::new(80., 80.), Vec2::new(100., 84.)),
         );
         assert_eq!(focus, view.field_input.id());
         assert_eq!(view.field_input.text(), "0.1, 0.2, 0.3, 0.4");

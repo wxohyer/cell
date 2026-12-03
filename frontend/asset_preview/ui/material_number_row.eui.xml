@@ -1,4 +1,4 @@
 <InspectorRow>
-  <Label id="ma-row-label" class="ma-row-label"/>
-  <InputNumber id="ma-row-editor" class="ma-row-number" format="roundtrip" step="0.01" width="180" height="26"/>
+  <Label id="ma-row-label" class="inspector-label"/>
+  <InputNumber id="ma-row-editor" class="inspector-number ma-row-number" format="roundtrip" step="0.01"/>
 </InspectorRow>

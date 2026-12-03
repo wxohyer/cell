@@ -1,4 +1,4 @@
 <InspectorRow>
-  <Label id="ui-row-label" class="ui-inspector-label"/>
+  <Label id="ui-row-label" class="inspector-label"/>
   <AlignmentStrip id="ui-row-alignment" axis="horizontal"/>
 </InspectorRow>

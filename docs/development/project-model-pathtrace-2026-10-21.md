@@ -19,7 +19,7 @@ Model/Recipe共用公平GPU调度、CPU预算与producer，不另建作业或保
 预览最大边512、64SPP、4096请求批次，D/G/RR均与最大深度6一致，保留作者材质。
 材质交互贴图最大边256，界面明确标示。源灯与固定中性环境、背景、曝光沿当前视图参数；
 展示地面和光栅灯组不进入Trace。默认中性环境较暗，曝光/环境可以调整，但视图变化需重新采样。
-Gaussian、Prefab/Effect与骨骼蒙皮不冒充Mesh光追；完整限制见[模型预览器](model-previewer.md#项目光追选项)。
+Gaussian、Prefab/Effect与骨骼蒙皮不冒充Mesh光追；完整限制见[模型预览器](model-previewer.md#模型预览光追)。
 
 Host从既有Session读已确认设置；以项目/会话/Revision/作者cursor/内容hash、Model版本、
 动画精确版本和视图generation资格化。clip从Host授权模型依赖解析，Raster与Trace复用节点采样。

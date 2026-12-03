@@ -226,7 +226,7 @@ fn generated_scene_preview_pumps_mesh_uploads_and_freezes_pick_and_placement_cam
                 timeout: Some(std::time::Duration::from_secs(10)),
             })
             .unwrap();
-        result
+        result.map(drop)
     };
     for _ in 0..32 {
         one_frame(&mut preview).unwrap();

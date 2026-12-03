@@ -15,7 +15,11 @@
 - `Plot`：独立点列/标量函数绘图，分段采样、网格/轴、缩放平移、锁轴、等比例与可选受控视图；
   [使用说明](docs/plot.md)，不依赖蓝图或项目服务。
 
-- [`InspectorPanel` 与 `InspectorRow`](src/inspector.rs) 为新属性面板提供按键挂载的字段组和共享双列行。`inspector_panel_xml!` 将领域的分组片段嵌入共用 Tab、原生纵向 ScrollView、标题与内容网格；保持原生滚动和主题合同。声明式 `<InspectorRow>` 接收标签和任意一个字段编辑器，默认高 32 个逻辑像素。保留的行跨结构重排沿用原 Widget 和输入状态；共享控制器按键更新值。
+- [`InspectorPanel` 与 `InspectorRow`](src/inspector.rs) 为属性面板提供按行键挂载的字段组。`inspector_panel_xml!` 将领域分组放入原生 Tab 和纵向 ScrollView。声明式 `<InspectorRow>` 接受标签和一个编辑器，行高为 32 个逻辑像素。分组内重排保留原控件，值更新通过已挂载行的元数据定位编辑器。字段依赖和比较由前端的[行级投影控制器](../frontend/shared/src/inspector.rs)处理。
+
+  `inspector_styles!` 提供属性页标题、分组头、字段标签和常用编辑器的共用外观。单独构建的动态行也使用这套样式。分组头默认高 30，次级组头高 28，字段标签字号 12，尺寸单位为逻辑像素。
+
+  各领域使用原生 `Collapse` 的默认尺寸等级。标题常态使用 `color.field`。悬停一级标题使用 `color.elevated`，悬停次级标题使用 `color.surface`，移开后恢复常态。展开与收起共用这组颜色。展开后的正文透明，沿用属性面板底色。
 
   当左列为 `Label` 时，原生数字、文本、选择、颜色、复选字段可从左列取得可访问名称；运行时改标签也更新同一输入节点，不改变焦点。复选框自身的非空文字优先。单子项的 SizeBox/HBox/VBox 不截断关系；在行内直接使用 `AxisTripleField` 时，三个编辑器分别读为「字段 X/Y/Z」。自定义复合控件保留自己的命名，不用同一名称覆盖内部按钮。已有有界语义支持的控件计入完整 UTF-8 名称预算；命名不为不支持有界观察的控件开放新入口。
 

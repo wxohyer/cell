@@ -1,10 +1,13 @@
-<VBox spacing="8" padding="0">
-  <VBox class="ce-material-row">
-    <Label class="ce-material-label" text="材质"/>
-    <Select id="scene-material-select" class="ce-material-select" placeholder="选择材质" disabled="true" show-search="true"/>
-  </VBox>
-  <Checkbox id="scene-material-pin" class="ce-material-pin" text="固定当前版本" disabled="true"/>
-  <Label id="scene-material-pin-status" class="ce-material-note" text=""/>
-  <Label id="scene-material-inherited" class="ce-material-note" text=""/>
-  <Label id="scene-material-effective" class="ce-material-note" text=""/>
+<VBox spacing="0" padding="0">
+  <InspectorRow slot-cross-align="stretch">
+    <Label class="inspector-label" text="材质"/>
+    <Select id="scene-material-select" class="inspector-choice" placeholder="选择材质" disabled="true" show-search="true"/>
+  </InspectorRow>
+  <InspectorRow slot-cross-align="stretch">
+    <Label class="inspector-label" text="固定版本"/>
+    <Checkbox id="scene-material-pin" class="inspector-checkbox" text="" disabled="true"/>
+  </InspectorRow>
+  <Label id="scene-material-pin-status" class="inspector-note ce-scene-inspector-note" text=""/>
+  <Label id="scene-material-inherited" class="inspector-note ce-scene-inspector-note" text=""/>
+  <Label id="scene-material-effective" class="inspector-note ce-scene-inspector-note" text=""/>
 </VBox>

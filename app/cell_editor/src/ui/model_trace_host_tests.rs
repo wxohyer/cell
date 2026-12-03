@@ -1,8 +1,6 @@
 //! App update owns the one-shot handoff after a synchronous Raster fit.
 use super::blueprint_tests::{fixture, open, settle};
 use super::*;
-use crate::project_controller::project_settings::{SettingsProgress, SettingsWrite};
-use cell_project::{ProjectRevision, ProjectSettingsQuery};
 use std::{
     sync::{
         Arc,
@@ -31,58 +29,14 @@ fn enabled_model() -> (tempfile::TempDir, CellEditor, db::AssetId) {
     let saved = app.project_controller.save_project();
     settle(&mut app, Some(saved));
     let asset = app.project_controller.material_preview_models()[0].0;
-    let (source, binding) = app.project_controller.project_settings_source().unwrap();
-    let revision = ProjectRevision::new(source.current_explorer_snapshot().unwrap().generation);
-    let view = pollster::block_on(source.query_project_settings(ProjectSettingsQuery {
-        project: source.manifest().project_id,
-        expected_revision: revision,
-    }))
-    .unwrap();
-    let mut settings = view.settings;
-    settings.raytracing_enabled = true;
-    let cursor = source.author_cursor().unwrap();
-    let (initial, receipt) = app.project_controller.write_project_settings(
-        source.manifest().project_id,
-        binding,
-        revision,
-        SettingsWrite::Save {
-            settings,
-            manifest: view.manifest_hash,
-        },
-        source,
-        cursor,
-    );
-    assert!(initial.error_code.is_none(), "{initial:?}");
-    app.apply_project_outcome(initial);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        pump(&mut app);
-        let (outcome, progress) = app
-            .project_controller
-            .poll_project_settings_receipt(&receipt);
-        if let Some(outcome) = outcome {
-            assert!(outcome.error_code.is_none(), "{outcome:?}");
-            app.apply_project_outcome(outcome);
-        }
-        match progress {
-            SettingsProgress::Saved(_) => break,
-            SettingsProgress::Rejected(error) | SettingsProgress::Unknown(error) => {
-                panic!("{error}")
-            }
-            SettingsProgress::Pending => {}
-        }
-        assert!(Instant::now() < deadline, "settings fixture did not settle");
-        std::thread::sleep(Duration::from_millis(1));
-    }
-    settle(&mut app, None);
+    app.project_controller
+        .set_model_preview_ray_tracing_enabled(true);
     open(&mut app, asset);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         pump(&mut app);
-        if app.editor_documents.model_preview_ready(asset)
-            && matches!(app.project_controller.model_trace_enabled(), Ok(Some(true)))
-        {
-            // Fixture setup only: project qualification installs the real Model view.
+        if app.editor_documents.model_preview_ready(asset) {
+            // Fixture setup only: the raster reader installs the real Model view.
             // The assertion phase below never manually synchronizes a document.
             app.refresh_scene_ui();
             pump(&mut app);

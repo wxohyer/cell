@@ -1,4 +1,4 @@
 <InspectorRow>
-  <Label id="blueprint-row-label" class="bp-inspector-label"/>
-  <TextInput id="blueprint-row-text" class="bp-inspector-text" submit-on-blur="true"/>
+  <Label id="blueprint-row-label" class="inspector-label"/>
+  <TextInput id="blueprint-row-text" class="inspector-text" submit-on-blur="true"/>
 </InspectorRow>

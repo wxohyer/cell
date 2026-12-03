@@ -1,4 +1,4 @@
-//! Shared two-column property editor layout and keyed mount points for a retained EUI scene.
+//! 编辑器共用的双列属性行、属性页外壳和动态行挂载容器。
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use eui::{
@@ -8,9 +8,42 @@ use eui::{
 };
 use math::Vec2;
 
-/// Build a property tab from native EUI nodes. The domain supplies only its sections.
-/// The real ScrollView and every authored child keep their normal IDs, style descriptors
-/// and popup/input routing in the Workbench's document and in standalone fixtures.
+/// 为工作台属性页和单独挂载的动态行生成同一套样式。领域样式排在后面，
+/// 可补充轴前缀、弹窗等专用细节。结果为静态字符串，可直接用于编译期模块注册。
+#[macro_export]
+macro_rules! inspector_styles {
+    ($($extra:expr),* $(,)?) => {
+        concat!(r#"
+.inspector-scroll { background: #00000000; border-color: none; border-width: 0; shadow: none; }
+.inspector-title { padding: 10 12; font-size: 12; color: token(color.muted); }
+.inspector-group {
+  min-width: 0; header-height: 30; header-padding: 6 10; body-padding: 0;
+  font-size: 12; arrow-size: 10; arrow-stroke-width: 1; arrow-gap: 8; corner-radius: 0; border-width: 0;
+  background: #00000000; header-background: token(color.field);
+  header-hover-background: token(color.elevated); body-background: #00000000; color: token(color.text);
+}
+.inspector-subgroup { header-height: 28; header-padding: 6 18; header-hover-background: token(color.surface); }
+.inspector-label { font-size: 12; color: #bbc2ce; padding: 0; }
+.inspector-text {
+  min-height: 24; padding: 3 5; font-size: 12; background: #232933;
+  border-color: #3c4656; border-width: 1; corner-radius: 2; color: #cdd6e2;
+}
+.inspector-number {
+  height: 24; padding: 3 5; font-size: 12; background: #232933;
+  border-color: #3c4656; border-width: 1; corner-radius: 2; color: #cdd6e2;
+}
+.inspector-choice { min-height: 24; font-size: 12; background: #232933; border-color: #3c4656; color: #cdd6e2; }
+.inspector-checkbox { width: 18; height: 18; padding: 0; }
+.inspector-note { font-size: 10; color: token(color.muted); padding: 0; }
+.inspector-reset { font-size: 10; padding: 0; background: token(color.field); color: token(color.muted); border-color: token(color.border); corner-radius: 2; }
+"#, $("\n", $extra),*)
+    };
+}
+
+/// 供工作台合并各领域样式时只安装一次公共规则。
+pub const BASE_STYLES: &str = inspector_styles!();
+
+/// 用原生 EUI 节点生成属性页外壳。各领域提供分组，滚动、弹窗和输入共用宿主的控件树。
 #[macro_export]
 macro_rules! inspector_panel_xml {
     ($tab:literal, $title:literal, $id:literal, $style:literal, $empty:literal, $groups:expr $(,)?) => {
@@ -22,7 +55,7 @@ macro_rules! inspector_panel_xml {
             "\">",
             "<ScrollView id=\"",
             $id,
-            "-inspector-scroll\" class=\"",
+            "-inspector-scroll\" class=\"inspector-scroll ",
             $style,
             "-inspector-scroll\" padding=\"0\" horizontal-scroll=\"false\">",
             "<VBox id=\"",
@@ -30,7 +63,7 @@ macro_rules! inspector_panel_xml {
             "-inspector-rows\" padding=\"0\" spacing=\"0\">",
             "<Label id=\"",
             $id,
-            "-inspector\" class=\"",
+            "-inspector\" class=\"inspector-title ",
             $style,
             "-inspector-title\" text=\"",
             $empty,
@@ -48,8 +81,7 @@ fn error(message: impl Into<String>) -> DeclarativeError {
     }
 }
 
-// Descend only through layout-only wrappers. A picker, password field, or another custom
-// editor owns its internal controls; a row caption must never rename its auxiliary buttons.
+// 只穿透单子项的布局包装，将行名交给字段本身。复合控件内部按钮保留各自的无障碍名称。
 fn bind_field(widget: &mut dyn eui::Widget, name: eui::semantics::FieldLabel) {
     if let Some(holder) = widget.as_any_mut().downcast_mut::<SizeBox>() {
         if let Some(field) = holder.child_mut() {
@@ -68,8 +100,7 @@ fn bind_field(widget: &mut dyn eui::Widget, name: eui::semantics::FieldLabel) {
     }
 }
 
-/// A row contributes its own label and editor (including optional composite fields).
-/// Keep both in the normal declarative build so theme changes and input target IDs remain valid.
+/// 注册双列属性行。标签和编辑器均由声明式工厂构建，以保留主题和输入所引用的控件身份。
 pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), DeclarativeError> {
     let mut descriptor = WidgetDescriptor::custom("InspectorRow");
     descriptor.child_policy = WidgetChildPolicy::Multiple;
@@ -85,8 +116,7 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
         if let Some(label) = label.as_any_mut().downcast_mut::<eui::Label>() {
             let name = label.field_label();
             if editor.tag == "AxisTripleField" {
-                // This factory orders the declared X/Y/Z regions, independently of XML order.
-                // Outside mode adds a caption before each editor; inside mode uses its prefix.
+                // AxisTripleField 总是按 X、Y、Z 输出。外置轴名与编辑器同排，内置轴名使用编辑器前缀。
                 if let Some(axes) = field.as_any_mut().downcast_mut::<HBox>() {
                     for (axis, part) in ["X", "Y", "Z"].into_iter().zip(axes.children_mut()) {
                         if let Some(pair) = part.as_any_mut().downcast_mut::<HBox>()
@@ -115,8 +145,7 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
         )
         .map_err(|cause| error(cause.to_string()))?;
         if field.layout_support() == LayoutSupport::LegacyIntrinsic {
-            // Intrinsic controls (e.g. Select) arrange inside the available content rectangle.
-            // SizeBox owns the exact expanding slot while the original input keeps its ID.
+            // Select 等控件按内容测量，由 SizeBox 承接可伸展的槽位，输入仍发给原控件。
             let mut holder = SizeBox::new();
             holder.set_padding(Vec2::ZERO);
             holder.set_child(field);
@@ -145,7 +174,7 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
     )
 }
 
-/// A detached row and the domain's binding metadata. The panel installs the root exactly once.
+/// 待挂载行。根控件移入场景，事件来源和领域绑定随行键保留。
 pub struct InspectorRow<M> {
     root: WidgetRef,
     sources: Vec<WidgetId>,
@@ -168,8 +197,7 @@ struct Mounted<M> {
     metadata: M,
 }
 
-/// One exclusively owned VBox of a property panel. Domains may mount one per visible group.
-/// Value updates access row metadata by key and never request a structural reconcile.
+/// 管理一个分组专用的 VBox。字段值变化时按键访问已挂载行，分组结构变化时才调整子控件。
 pub struct InspectorPanel<K, M> {
     container: WidgetId,
     order: Vec<K>,
@@ -199,8 +227,7 @@ impl<K: Ord + Clone, M> InspectorPanel<K, M> {
         self.owners.get(&id)
     }
 
-    /// Stage additions before touching the visible scene. Kept rows preserve the actual Widget
-    /// instance even when their order changes; removed editors lose their action routes.
+    /// 先校验归属并构建缺失行，再修改场景。重排保留原控件和焦点，卸载时一并移除事件路由。
     pub fn reconcile(
         &mut self,
         scene: &mut UiScene,
@@ -255,7 +282,7 @@ impl<K: Ord + Clone, M> InspectorPanel<K, M> {
             .filter(|key| !wanted.contains(key))
             .cloned()
             .collect();
-        // Staging and exclusive ownership checks above cover all fallible operations.
+        // 新行和现有子项都已校验，可以同步替换控件及其路由。
         scene
             .with_widget_mut(self.container, |widget| {
                 let group = widget

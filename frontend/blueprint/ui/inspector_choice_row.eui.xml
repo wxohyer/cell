@@ -1,4 +1,4 @@
 <InspectorRow>
-  <Label id="blueprint-row-label" class="bp-inspector-label"/>
-  <Select id="blueprint-row-choice" class="bp-inspector-choice"/>
+  <Label id="blueprint-row-label" class="inspector-label"/>
+  <Select id="blueprint-row-choice" class="inspector-choice"/>
 </InspectorRow>

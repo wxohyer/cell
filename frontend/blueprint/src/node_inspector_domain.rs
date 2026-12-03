@@ -1,5 +1,4 @@
-//! Selected-node effects from installed author projections. Canvas redraws, zoom, pointer
-//! motion and transient status have no bearing on this cursor.
+//! 从已交付的作者投影提取选中节点变更。游标随作者交付更新，独立于重绘、缩放、指针和暂态提示。
 use super::{
     BlueprintEditContext, BlueprintEditor, BlueprintNode, BlueprintViews, Field,
     InspectorEditability, NodeId, State,
@@ -37,8 +36,7 @@ pub(crate) struct NodeInspectorCursor {
     projection: u64,
 }
 
-/// Selection, edit admission, and the exact pending edit are independent of the
-/// field schema. A projection cursor never grants a write lease.
+/// 独立于字段结构的选择、命令准入和待确认反馈。写入需要原编辑租约。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct NodeInspectorFrame {
     pub context: BlueprintEditContext,
@@ -50,8 +48,7 @@ pub(crate) struct NodeInspectorFrame {
 
 #[derive(Default)]
 pub(super) struct NodeInspectorProjection {
-    /// Stable for value updates and ordinary drags. Structural edits may reorder
-    /// the nodes, so every use still checks the ID before reusing the slot.
+    /// 值更新或普通拖动可复用下标。结构修改可能改变节点顺序，复用时先核对 ID。
     slot: Cell<Option<usize>>,
     generation: u64,
     last: Option<(NodeId, NodeInspectorChange)>,
@@ -210,8 +207,7 @@ impl BlueprintViews {
     pub(crate) fn node_inspector_field(&self, field: Field) -> Option<FieldSpec> {
         let state = self.state.borrow();
         let (_, node) = state.qualified_inspector_target()?;
-        // These fields are intrinsic even for SDK nodes; querying a geometry field must not
-        // enumerate declarations, choices, host operations, or other SDK inputs.
+        // 内置和 SDK 节点共享基本字段，直接读取可避免枚举声明、选项、宿主操作和其它 SDK 输入。
         if field.is_geometry() || matches!(field, Field::Title | Field::Enabled) {
             return inspector_schema::field(node, field);
         }

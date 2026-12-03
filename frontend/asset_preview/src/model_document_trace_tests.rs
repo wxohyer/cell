@@ -3,7 +3,7 @@ use super::*;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use std::collections::BTreeMap;
 
-/// 模型光追测试 Host，记录项目设置、冻结姿态请求与资源清理。
+/// 模型光追测试 Host，记录应用偏好、冻结姿态请求与资源清理。
 struct Port {
     setting: Result<Option<bool>, String>,
     mesh: Arc<ModelPreviewData>,
@@ -153,7 +153,7 @@ fn press(
     assert!(doc.action(ui, port, asset, &UiAction::new(id, UiActionKind::Activated)));
 }
 #[test]
-fn project_setting_automatically_enables_readonly_model_and_pending_blocks_requests() {
+fn global_preference_automatically_enables_readonly_model_and_pending_blocks_requests() {
     let (mut ui, mut doc, mut port, asset) = fixture();
     doc.sync(&mut ui, &mut port, asset, true);
     assert!(port.requests.is_empty());
@@ -205,6 +205,21 @@ fn navigation_requalifies_camera_and_hidden_tab_does_not_request() {
     assert_eq!(port.requests.len(), requests);
     assert!(!doc.action(&mut ui, &mut port, asset, &action));
     doc.sync(&mut ui, &mut port, asset, true);
+    assert!(port.requests.len() > requests);
+
+    // Toggling the preference while another tab is active resets this tab's
+    // renderer selection. Reopening the tab uses the newly enabled preference.
+    press(&mut ui, &mut doc, &mut port, asset, 0);
+    assert!(!doc.trace.view.enabled);
+    let requests = port.requests.len();
+    port.setting = Ok(Some(false));
+    doc.sync(&mut ui, &mut port, asset, false);
+    assert!(!doc.trace.preference_enabled);
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, false);
+    assert_eq!(port.requests.len(), requests);
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert!(doc.trace.view.enabled);
     assert!(port.requests.len() > requests);
 }
 #[test]
@@ -279,7 +294,7 @@ fn first_fit_and_shared_cpu_residency_bound_request_admission() {
 }
 
 #[test]
-fn gaussian_project_opt_in_preserves_raster_and_disables_studio_light() {
+fn gaussian_keeps_raster_with_global_preference_enabled() {
     use cell_3d::gaussian::{GaussianCloud, GaussianSplat};
     let (mut ui, mut doc, mut port, asset) = fixture();
     let ModelPreviewData::Mesh { snapshot, .. } = port.mesh.as_ref() else {
@@ -305,7 +320,7 @@ fn gaussian_project_opt_in_preserves_raster_and_disables_studio_light() {
     )));
     port.setting = Ok(Some(true));
     doc.sync(&mut ui, &mut port, asset, true);
-    assert!(doc.trace.project_enabled);
+    assert!(doc.trace.preference_enabled);
     assert!(
         !doc.trace.view.enabled,
         "unsupported data must retain the raster encode path"
@@ -544,6 +559,17 @@ fn paused_node_animation_traces_exact_selected_pose_and_playback_stays_raster() 
         "playing withdraws the current pose input"
     );
     assert_eq!(port.requests.len(), requests);
+
+    port.setting = Ok(Some(false));
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert!(doc.is_playing());
+    assert!(!doc.trace.view.enabled);
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert!(doc.is_playing());
+    assert!(!doc.trace.view.enabled);
+    assert_eq!(port.requests.len(), requests);
+
     let clears = port.clears;
     doc.tick(&mut ui, 0.25);
     doc.sync(&mut ui, &mut port, asset, true);

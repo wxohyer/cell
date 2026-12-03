@@ -156,6 +156,29 @@ impl UiScene {
     }
 }
 
+pub(super) fn preserves_pointer_activation_focus(
+    root: &dyn Widget,
+    index: &WidgetTreeIndex,
+    path: &[WidgetId],
+    position: Option<Vec2>,
+) -> bool {
+    let Some((target, parents)) = path.split_last() else {
+        return false;
+    };
+    let policy = index
+        .active_state(*target)
+        .filter(|state| state.visibility.is_visible())
+        .map_or(crate::ActivationFocusPolicy::Default, |state| {
+            state.activation_focus_policy
+        });
+    policy == crate::ActivationFocusPolicy::Preserve
+        || preserves_activation_focus(index, parents)
+        || (policy == crate::ActivationFocusPolicy::TargetPosition
+            && position.is_some_and(|position| {
+                pointer_target_preserves_focus(root, path, position, Vec2::ZERO)
+            }))
+}
+
 pub(super) fn preserves_activation_focus(index: &WidgetTreeIndex, path: &[WidgetId]) -> bool {
     path.iter().any(|id| {
         index.active_state(*id).is_some_and(|state| {

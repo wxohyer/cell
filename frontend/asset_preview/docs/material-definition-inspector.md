@@ -2,7 +2,12 @@
 
 材质资源在工作台的属性页使用 `MaterialDefinitionInspector` 编辑完整 PBR 定义。
 Host 持有 ProjectSession、授权来源、命令与回执。
+材质定义沿用 UI Inspector 的标题、分组头和双列字段样式。纹理用途使用次级分组头，参数标签与上方 PBR 字段对齐。
 实现见[属性面板](../src/material_definition_inspector.rs)和[字段挂载与投影](../src/material_definition_rows.rs)。
+
+打开模型时，`ModelDocument` 的视口从模型资源快照读取原始材质用于浏览。
+场景中的材质槽引用和固定版本由 Scene Inspector 管理。
+见[模型预览来源](../src/model_preview.rs)和[Scene 属性面板合同](../../scene/docs/inspector.md)。
 
 ## 字段与核心类型
 
@@ -11,6 +16,7 @@ Host 持有 ProjectSession、授权来源、命令与回执。
 | `MaterialDefinitionInspector` | 管理有界完整 Draft、字段交互和提交反馈 |
 | `MaterialDefinitionBaseline` / `MaterialDefinitionInspectorFrame` | 冻结作者游标、版本、指纹、saved/dirty、会话/视图租约及授权纹理选项 |
 | `MaterialDefinitionApplyRequest` | 一次完整 `material.definition_set` 请求，保留未编辑字段 |
+| `MaterialApplyRequest` | Host/Project 调用方可发出基础 `material.pbr_parameters_set` 请求 |
 | 基础/扩展 PBR | 基础六字段、IOR/specular、清漆、各向异性、布料光泽、次表面散射 |
 | 透射/体积 | ThinSheet/Solid、透射量、RGB 透过率及世界衰减距离 |
 | Alpha/纹理 | opaque/mask/blend、cutoff、双面与七用途纹理；精确 pin、UV0–3、变换和采样器 |
@@ -76,5 +82,6 @@ cargo test --locked -p asset_preview material_definition --lib
 cargo test --locked -p asset_preview material_inspector --lib
 ```
 
-检查完整请求、字段精度、连续编辑/取消、基线退休、Unknown 与原基础 API。
+第一组检查当前面板的完整请求、字段精度、连续编辑/取消、基线退休和 Unknown。
+第二组检查基础请求的命令 schema、数值精度和原定义字段保留。
 正式命令、权限和保存重开由领域/Host 测试验证；CPU 表单检查不等于 Native/Web 或 GPU 验收。

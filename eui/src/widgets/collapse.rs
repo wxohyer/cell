@@ -1413,6 +1413,16 @@ impl Widget for Collapse {
             .any(|item| item.trigger != CollapseTrigger::Disabled)
     }
 
+    fn activation_focus_policy(&self) -> crate::ActivationFocusPolicy {
+        crate::ActivationFocusPolicy::TargetPosition
+    }
+
+    fn preserves_pointer_focus_at(&self, position: Vec2) -> bool {
+        self.items.iter().any(|item| {
+            item.trigger == CollapseTrigger::Disabled && contains(item.header_bounds, position)
+        })
+    }
+
     fn apply_theme(&mut self, theme: &Theme) {
         if self.theme_managed {
             self.style = CollapseStyle::from_theme(theme);
@@ -1824,6 +1834,87 @@ mod tests {
         let mut item = CollapseItem::new(key, format!("Panel {key}"), Label::new("content"));
         item.snap_expanded(expanded);
         item
+    }
+
+    #[test]
+    fn disabled_header_keeps_focus_while_body_and_enabled_header_route_normally() {
+        let document = crate::UiDocument::parse(
+            r#"
+        <VBox>
+          <TextInput id="outside" submit-on-blur="true"/>
+          <Collapse id="group" body-padding="12">
+            <CollapseItem key="locked" label="Locked" expanded="true" collapsible="disabled">
+              <VBox>
+                <TextInput id="inside"/>
+                <Button id="button" text="Action"/>
+              </VBox>
+            </CollapseItem>
+            <CollapseItem key="other" label="Other"><Label text="content"/></CollapseItem>
+          </Collapse>
+        </VBox>"#,
+        )
+        .unwrap();
+        let mut output = document
+            .build(
+                &crate::StyleSheet::default(),
+                &crate::WidgetFactoryRegistry::new(),
+            )
+            .unwrap();
+        let outside = output.id("outside").unwrap();
+        let inside = output.id("inside").unwrap();
+        let button = output.id("button").unwrap();
+        let group = output.id("group").unwrap();
+        let mut scene = UiScene::from_boxed(output.take_root());
+        let size = Vec2::new(400., 400.);
+        scene.update(size, UiInput::default());
+        let center = |bounds: Rect| (bounds.min + bounds.max) * 0.5;
+        let (locked, other) = scene
+            .with_widget(group, |widget| {
+                let collapse = widget.as_any().downcast_ref::<Collapse>().unwrap();
+                (
+                    collapse.item("locked").unwrap().header_bounds,
+                    collapse.item("other").unwrap().header_bounds,
+                )
+            })
+            .unwrap();
+        let inside_point = scene
+            .with_widget(inside, |widget| center(widget.bounds()))
+            .unwrap();
+        let button_point = scene
+            .with_widget(button, |widget| center(widget.bounds()))
+            .unwrap();
+        let padding = Vec2::new(center(locked).x, locked.max.y + 3.);
+
+        for (point, focused) in [
+            (center(locked), outside),
+            (inside_point, inside),
+            (button_point, button),
+            (padding, group),
+            (center(other), group),
+        ] {
+            scene.request_focus(outside);
+            scene.update(size, UiInput::default());
+            let mut submitted = false;
+            for down in [true, false] {
+                let frame = scene.update(
+                    size,
+                    UiInput {
+                        pointer: Some(PointerState {
+                            position: point,
+                            pressed: down,
+                            released: !down,
+                        }),
+                        pointer_pressed: down,
+                        ..Default::default()
+                    },
+                );
+                submitted |= frame.actions.iter().any(|action| {
+                    action.source == outside && action.kind == UiActionKind::Submitted
+                });
+            }
+            assert_eq!(scene.focused_widget(), Some(focused));
+            assert_eq!(submitted, focused != outside);
+        }
     }
 
     #[test]

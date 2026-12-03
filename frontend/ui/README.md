@@ -38,14 +38,28 @@
 
 - [`ui/document.eui.xml`](ui/document.eui.xml)：作者画布；模式、保存/历史、缩放和画布尺寸位于 Host 标题栏。
 - [`ui/hierarchy.eui.xml`](ui/hierarchy.eui.xml)、[`ui/palette.eui.xml`](ui/palette.eui.xml)：层级与组件库挂载点。
-- [`ui/inspector.eui.xml`](ui/inspector.eui.xml)：坐标、Slot、边距、外观和事件分组。
+- [`ui/inspector.eui.xml`](ui/inspector.eui.xml)：坐标、Slot、边距、外观、渲染和事件分组。
 - `ui/inspector_*_row.eui.xml` 与相邻 CSS：字段布局和样式。
 
-`UiWidgetInspector` 使用共享 [InspectorPanel](../../eui_components/src/inspector.rs) 保留属性行和 EUI 输入控件，
-通过 [InspectorController](../shared/src/inspector.rs) 把作者变化分发给订阅该字段的行。
-顶部标题显示所选控件的类型。同类型多选共用类型标题，混合多选显示「多种控件」。
-Anchor 控件的「坐标」默认收起。水平拖动控件时，收起状态下坐标没有订阅者；展开后读取并更新横偏移，纵偏移保留原控件。
-使用拉伸锚点时以各边距的实际变化为准。名称、文本、颜色、公式和多选提交沿用 UI 领域的编辑规则。
+## 属性面板
+
+- [字段投影](src/author_view/inspector_projection.rs) 从已接受的作者状态与本地画布草稿计算变化。
+  `inspector_frame` 提供选择、修订和权限，`inspector_structure` 描述可挂载的行，`inspector_field`
+  按字段键读取当前值。读规模基准与测试使用 `inspector_snapshot` 获取完整快照。
+- [`UiWidgetInspector`](src/inspector.rs) 通过共享 [InspectorPanel](../../eui_components/src/inspector.rs)
+  保留行和 EUI 输入控件。行键包含面板、项目／资产／节点目标、字段和控件类型。
+  [InspectorController](../shared/src/inspector.rs) 只读取订阅变更字段的已挂载行。
+  选择或字段结构变化时重新协调行，来源切换或游标超过近期变更窗口时重新投影当前结构。
+- 顶部标题显示所选控件的类型，同类型多选共用标题，混合多选显示「多种控件」。重命名聚焦「名称」输入框。
+  Anchor 控件的「坐标」默认收起，收起时坐标行无订阅，展开后读取当前值。水平拖动更新横偏移，
+  保留纵偏移控件，拉伸锚点按各边距的实际变化刷新。Slot 和边距折叠时保留原输入控件。
+- [输入处理](src/inspector/interaction.rs) 从控件动作形成编辑意图。文字、颜色和公式草稿保留开始编辑时的租约，
+  确认后由宿主提交 Project Command。取消恢复本地缓冲，`TextInput` 消费此次退役引起的失焦提交。
+  已发送的请求继续由宿主消费回执。名称、文本、颜色、公式与多选提交沿用 UI 领域规则。
+
+Native 设置 `CELL_INSPECTOR_TRACE=1` 可查看字段读取、控件更新、行挂载与移除、布局失效计数。
+坐标拖动、焦点与 IME 保留、取消后的失焦行为由[属性面板回归](src/inspector_tests.rs)覆盖。
+跨编辑器的失效要求见[行级失效契约](../../docs/architecture/editor-projection-invalidation.md)。
 
 ## 关键行为
 
@@ -269,10 +283,3 @@ MathFormula 的相应文字；Plot 参数复用注册工厂的纯配置解析。
 作者 Plot 预览只持 Widget 配置、曲线展示与声明来源选择目录，不缓存或求值 Blueprint 函数正文；
 字面量修改可以复用这个声明目录。实际运行通过共享 author-input freezer 从当前 Project 来源
 重新准备和编译，不读取这里的 attachment 展示缓存；已经冻结的运行保持其原运行来源。
-
-## Inspector 精确失效的实施约束
-
-后续属性投影遵守[行级失效契约](../../docs/architecture/editor-projection-invalidation.md)：
-普通单属性确认只处理该行及实际依赖行；已显示最终接受值时只确认回执，保留焦点／光标／
-IME，不按全局 revision 重查或可变访问全部行。字段结构与选择改变才局部 reconcile。
-该契约已完成只读源码审计，仍待实现和 Native／Web 验收，不改变暂停中的 PreviewDocumentSync。

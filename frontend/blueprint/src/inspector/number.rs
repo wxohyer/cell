@@ -83,8 +83,7 @@ impl BlueprintNodeInspector {
                     Err(error) => self.restore_number(&key, snapshot.as_ref(), Some(&error), ui),
                 }
             }
-            // A confirmation can also emit ValueChanged, Incremented, Decremented or Submitted.
-            // Only the edit lifecycle owns the author transaction.
+            // 同次确认还可能发出 ValueChanged、Incremented、Decremented 或 Submitted；作品事务由编辑生命周期触发。
             _ => {}
         }
         true

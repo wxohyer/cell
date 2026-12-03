@@ -12,7 +12,7 @@
     <Frame class="ps-sidebar"><DockPanel padding="10 12">
       <Top size="36"><Label class="ps-nav-title" text="项目设置"/></Top>
       <Bottom size="44"><Label id="settings-project-name" class="ps-caption" text="当前项目"/></Bottom>
-      <Center><TreeView id="settings-navigation" class="ps-tree">
+      <Center><TreeView id="settings-navigation" compact="true">
         <TreeNode key="project" label="项目" expanded="true" icon-ref="cell/navigation/folder">
           <TreeNode key="basic" label="基本信息" icon-ref="cell/editor/project-info"/>
           <TreeNode key="entry" label="项目入口" icon-ref="cell/editor/project-entry"/>
@@ -61,9 +61,6 @@
             <Label class="ps-field-label" text="项目描述" slot-x="point(0, 0px)" slot-y="point(0, 9px)"/>
             <TextInput id="settings-description" class="ps-input" multiline="true" placeholder="简要描述项目的用途与内容" slot-x="stretch(0, 1, 96px, 0)" slot-y="stretch(0, 1, 0, 0)"/>
           </AnchorPanel></SizeBox>
-          <Label class="ps-section" text="渲染"/>
-          <Checkbox id="settings-raytracing-enabled" text="开启光追" checked="false"/>
-          <Label class="ps-caption" text="保存后，在模型浏览器中启用光追预览。"/>
           <Label class="ps-section" text="项目信息"/>
           <Label class="ps-field-label" text="项目位置"/>
           <TextInput id="settings-location" class="ps-readonly" read-only="true"/>

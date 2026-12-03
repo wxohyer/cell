@@ -97,7 +97,6 @@ mod function_libraries;
 mod function_library_integration;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod function_library_integration_tests;
-#[cfg(target_os = "macos")]
 #[path = "ui/global_settings.rs"]
 mod global_settings;
 #[path = "ui/graph_navigation.rs"]
@@ -182,7 +181,6 @@ mod shared_event_navigation;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "ui/spatial_logic_tests.rs"]
 mod spatial_logic_tests;
-#[cfg(target_os = "macos")]
 #[path = "ui/status_fps.rs"]
 mod status_fps;
 #[path = "ui/titlebar.rs"]
@@ -266,16 +264,7 @@ struct CellEditorIds {
     title_menu: WidgetId,
     project_modal: WidgetId,
     project_settings_modal: WidgetId,
-    #[cfg(target_os = "macos")]
-    global_settings_modal: WidgetId,
-    #[cfg(target_os = "macos")]
-    global_settings_accessibility: WidgetId,
-    #[cfg(target_os = "macos")]
-    global_settings_fps: WidgetId,
-    #[cfg(target_os = "macos")]
-    global_settings_message: WidgetId,
-    #[cfg(target_os = "macos")]
-    global_settings_close: WidgetId,
+    global_settings: global_settings::GlobalSettingsIds,
     project_switch_modal: WidgetId,
     debugger_panel: WidgetId,
     behavior_reuse_panel: WidgetId,
@@ -317,8 +306,8 @@ struct EditorInputState {
 }
 
 pub struct CellEditor {
-    #[cfg(target_os = "macos")]
     status_fps: Option<status_fps::FrameRate>,
+    realtime_rendering: crate::editor_documents::RealtimeRendering,
     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
     #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
     browser_lifecycle: browser_lifecycle::BrowserLifecycleBridge,
@@ -423,6 +412,7 @@ pub struct CellEditor {
     commands: CellEditorCommandRegistry,
     pending_recent_project: Option<(u64, ProjectSelection)>,
     pending_settings_navigation: Option<(CellEditorCommand, u64)>,
+    global_settings: global_settings::GlobalSettingsState,
     basic_edits: basic_edit::BasicEditState,
     input_state: EditorInputState,
     disconnect_cursor_visible: bool,
@@ -628,9 +618,15 @@ impl CellEditor {
         );
         let ids = CellEditorIds::from_output(declarative.output())
             .expect("Cell Editor layout is missing required ids");
-        // The same desktop binary can compare the two marked regions with direct painting.
-        let surface_cache_enabled = cfg!(not(target_arch = "wasm32"))
-            && std::env::var("CELL_UI_SURFACE_CACHE").is_ok_and(|value| value == "1");
+        let preferences = crate::global_preferences::GlobalPreferences::load()
+            .inspect_err(|error| log::warn!("无法读取编辑器偏好：{error}"))
+            .unwrap_or_default();
+        // 保留环境变量作为单次性能诊断覆盖，普通启动使用设备上的用户偏好。
+        #[cfg(not(target_arch = "wasm32"))]
+        let surface_cache_enabled = preferences
+            .ui_surface_cache_enabled(std::env::var("CELL_UI_SURFACE_CACHE").ok().as_deref());
+        #[cfg(target_arch = "wasm32")]
+        let surface_cache_enabled = false;
         declarative
             .runtime_mut()
             .scene_mut()
@@ -697,8 +693,8 @@ impl CellEditor {
                     .expect("mount output");
             });
         let mut app = Self {
-            #[cfg(target_os = "macos")]
             status_fps: None,
+            realtime_rendering: Default::default(),
             #[cfg(feature = "read-scale-benchmark")]
             read_scale_benchmark: read_scale_benchmark::Driver::from_environment(),
             authoring_observations: crate::authoring_diagnostics::UiObservations::from_environment(
@@ -796,6 +792,7 @@ impl CellEditor {
             commands: CellEditorCommandRegistry::new(),
             pending_recent_project: None,
             pending_settings_navigation: None,
+            global_settings: Default::default(),
             basic_edits: basic_edit::BasicEditState::default(),
             input_state: EditorInputState::default(),
             disconnect_cursor_visible: false,
@@ -828,12 +825,9 @@ impl CellEditor {
                 ..WorkbenchStylePatch::default()
             });
         });
-        #[cfg(target_os = "macos")]
-        if crate::global_preferences::GlobalPreferences::load()
-            .is_ok_and(|preferences| preferences.show_status_fps)
-        {
-            app.set_status_fps_visible(true);
-        }
+        app.set_status_fps_visible(preferences.show_status_fps);
+        app.apply_global_rendering_preferences(&preferences);
+        app.global_settings.record_startup_preferences(&preferences);
         app.restore_project_panel(restored_browser_state.as_ref());
         app.declarative.runtime_mut().scene_mut().with_widget_mut(
             app.ids.primary_side_bar,
@@ -1969,29 +1963,6 @@ impl CellEditor {
                 }
             });
         true
-    }
-
-    fn sync_scene_inspector(&mut self) {
-        let visible = self.inspector_owner == InspectorOwner::Editor
-            && !self.author_surface_is_blueprint()
-            && self.project_controller.active_scene_asset().is_some();
-        let viewport_transform = self.editor_documents.scene_visual_transform();
-        let gizmo_hint = self.editor_documents.scene_gizmo_hint();
-        self.scene_ui.sync(
-            &mut self.declarative,
-            &self.project_controller,
-            visible,
-            self.preview_error.as_deref(),
-            viewport_transform,
-            gizmo_hint.as_deref(),
-        );
-        let hint =
-            UiValue::Text(gizmo_hint.unwrap_or_else(|| "松开提交 · Enter 确认 · Esc 取消".into()));
-        if self.declarative.view_model().get("scene.transform-hint") != Some(&hint) {
-            self.declarative
-                .view_model_mut()
-                .insert("scene.transform-hint".into(), hint);
-        }
     }
 
     fn refresh_scene_ui(&mut self) {
@@ -4206,6 +4177,14 @@ impl EuiApplication for CellEditor {
     }
 
     fn needs_continuous_redraw(&self) -> bool {
+        if self.realtime_rendering.enabled()
+            && self.editor_area_visible()
+            && self
+                .editor_documents
+                .needs_realtime_redraw(&self.declarative, self.realtime_rendering)
+        {
+            return true;
+        }
         #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
         if self.browser_lifecycle.needs_frame() {
             return true;
@@ -4361,7 +4340,6 @@ impl EuiApplication for CellEditor {
     }
 
     fn update(&mut self, input: &eui::UiInputFrame, size: Vec2) -> UiFrame {
-        #[cfg(target_os = "macos")]
         self.publish_status_fps();
         #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
         self.pump_browser_lifecycle();
@@ -4775,16 +4753,30 @@ impl EuiApplication for CellEditor {
         self.sync_editor_titlebar();
         #[cfg(all(unix, not(target_arch = "wasm32")))]
         self.editor_ui_before_input(input);
-        let mut frame = self
-            .declarative
-            .runtime_mut()
-            .update_with_input(size, input);
-        self.inspector_host
-            .ui
-            .finish_cancelled_blurs(&mut self.declarative);
-        self.inspector_host
-            .blueprint
-            .finish_cancelled_blurs(&mut self.declarative);
+        if self.realtime_rendering.ui && self.editor_area_visible() {
+            self.editor_documents
+                .repaint_visible_ui_canvases(&mut self.declarative);
+        }
+        if input.cancel_requested() {
+            self.sync_blueprint_inspector_group_interaction();
+        }
+        let mut frame = if input.pointer_pressed() && self.blueprint_inspector_active() {
+            let inspector = &self.inspector_host.blueprint;
+            let views = &self.blueprint_views;
+            self.declarative
+                .runtime_mut()
+                .update_with_pointer_preparation(
+                    size,
+                    input,
+                    Some(&mut |scene| {
+                        inspector.sync_group_interaction(scene, views);
+                    }),
+                )
+        } else {
+            self.declarative
+                .runtime_mut()
+                .update_with_input(size, input)
+        };
         let cursor_visible = disconnect_cursor == Some(eui::CursorIcon::Hidden);
         if cursor_visible || self.disconnect_cursor_visible {
             frame.cursor_icon = Some(if cursor_visible {
@@ -4853,7 +4845,6 @@ impl EuiApplication for CellEditor {
     }
 
     fn observe_host_frame(&mut self, stats: eui_winit::HostFrameStats) {
-        #[cfg(target_os = "macos")]
         self.observe_status_fps();
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -5131,7 +5122,6 @@ impl EuiApplication for CellEditor {
                 changed = true;
                 continue;
             }
-            #[cfg(target_os = "macos")]
             if self.handle_global_settings_action(action) {
                 changed = true;
                 continue;
@@ -5584,7 +5574,6 @@ impl EuiApplication for CellEditor {
                     && (value == "user" || value == "settings")
                 {
                     changed |= self.reset_global_activity();
-                    #[cfg(target_os = "macos")]
                     if value == "settings" {
                         self.open_global_settings();
                         changed = true;
@@ -5607,6 +5596,9 @@ impl EuiApplication for CellEditor {
                 .expect("UI Inspector action rows must reconcile");
             #[cfg(feature = "allocation-diagnostics")]
             drop(_ui_inspector_phase);
+        }
+        if !frame.actions.is_empty() {
+            changed |= self.sync_blueprint_inspector_group_interaction();
         }
         for edit in self.blueprint_views.take_edit_actions() {
             self.apply_blueprint_action(edit);
@@ -5783,6 +5775,26 @@ impl EuiApplication for CellEditor {
 }
 
 impl CellEditor {
+    fn apply_global_rendering_preferences(
+        &mut self,
+        preferences: &crate::global_preferences::GlobalPreferences,
+    ) {
+        self.realtime_rendering = crate::editor_documents::RealtimeRendering {
+            ui: preferences.ui_realtime_rendering,
+            scene: preferences.scene_realtime_rendering,
+        };
+        #[cfg(feature = "pathtrace")]
+        if self
+            .project_controller
+            .set_model_preview_ray_tracing_enabled(preferences.model_preview_ray_tracing)
+        {
+            self.editor_documents.sync_model_rendering_preference(
+                &mut self.declarative,
+                &mut self.project_controller,
+            );
+        }
+    }
+
     fn poll_package_file_result(&mut self) -> bool {
         if let Some(result) = self.package_picker.poll() {
             use crate::resource_package_picker::PackageFileResult;
@@ -5922,16 +5934,7 @@ impl CellEditorIds {
             title_menu: id("title-menu")?,
             project_modal: id("project-modal")?,
             project_settings_modal: id("project-settings-modal")?,
-            #[cfg(target_os = "macos")]
-            global_settings_modal: id("global-settings-modal")?,
-            #[cfg(target_os = "macos")]
-            global_settings_accessibility: id("global-settings-accessibility")?,
-            #[cfg(target_os = "macos")]
-            global_settings_fps: id("global-settings-fps")?,
-            #[cfg(target_os = "macos")]
-            global_settings_message: id("global-settings-message")?,
-            #[cfg(target_os = "macos")]
-            global_settings_close: id("global-settings-close")?,
+            global_settings: global_settings::GlobalSettingsIds::from_output(output)?,
             project_switch_modal: id("project-switch-modal")?,
             debugger_panel: id("runtime-debugger-panel")?,
             behavior_reuse_panel: id("behavior-reuse-panel")?,

@@ -1,4 +1,4 @@
-//! Workbench Inspector for the current UI widget selection.
+//! 当前 UI 选择的属性面板。按稳定行键挂载控件，按字段变化更新展示。
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
@@ -46,7 +46,7 @@ type Target = (ProjectId, AssetId, UiNodeId);
 type Key = RowKey<Target>;
 const MAX_SUBMISSION_FIELDS: usize = 128;
 
-/// Cumulative field projection, changed widget rows, and invalidation work from sync.
+/// 累计记录字段读取、行更新与布局失效，供宿主和回归验证观察。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UiInspectorWork {
     pub reads: usize,
@@ -107,8 +107,7 @@ impl InspectorDomain for Fields {
     }
 }
 
-/// Retained UI bindings and local drafts. Accepted model values and command admission
-/// come from the author session through `UiAuthorViews`.
+/// 保留属性控件及本地草稿。已接受值和编辑准入通过 `UiAuthorViews` 获取。
 pub struct UiWidgetInspector {
     container: WidgetId,
     rows: InspectorRowGroups,
@@ -145,7 +144,6 @@ pub struct UiWidgetInspector {
     submitted: BTreeMap<Key, FieldSubmission>,
     batch_submissions: BTreeMap<WidgetId, String>,
     batch_lease: Option<UiInspectorLease>,
-    cancelled_blurs: BTreeSet<WidgetId>,
     author_project_revision: Option<cell_project::ProjectRevision>,
     event_option_revisions: BTreeMap<Key, u64>,
     event_leases: BTreeMap<WidgetId, UiEventHandlerIntent>,
@@ -200,7 +198,6 @@ impl UiWidgetInspector {
             submitted: BTreeMap::new(),
             batch_submissions: BTreeMap::new(),
             batch_lease: None,
-            cancelled_blurs: BTreeSet::new(),
             author_project_revision: None,
             event_option_revisions: BTreeMap::new(),
             event_leases: BTreeMap::new(),
@@ -219,7 +216,7 @@ impl UiWidgetInspector {
         self.work
     }
 
-    /// Whether the active author source published a newer Inspector effect.
+    /// 当前来源有新字段变化时，即使画布拖动未发出控件动作也需要同步。
     pub fn needs_field_sync(&self, views: &UiAuthorViews) -> bool {
         self.source
             .as_ref()
@@ -381,7 +378,6 @@ impl UiWidgetInspector {
         }
         let structure = refresh_schema || coordinates_expanded != self.coordinates_expanded;
         self.coordinates_expanded = coordinates_expanded;
-        self.finish_cancelled_blurs(ui);
         let mut affected = match change {
             UiInspectorChange::Fields(fields) => fields,
             _ => Vec::new(),
@@ -392,6 +388,7 @@ impl UiWidgetInspector {
 
         let mut paint = std::mem::take(&mut self.repaint);
         if refresh_schema || !affected.is_empty() {
+            // 坐标收起时没有挂载行，因此变更只读取仍有订阅者的字段。
             let domain = Fields {
                 views: views.clone(),
                 events: self.events.clone(),
@@ -461,6 +458,7 @@ impl UiWidgetInspector {
             _ => frame.is_some() || self.frame.is_some(),
         };
         if context_changed {
+            // 作者修订或分派状态可结束 Pending，只重绘等待回执的行。
             paint.extend(
                 self.submitted
                     .iter()
@@ -485,13 +483,13 @@ impl UiWidgetInspector {
             }
         }
         if refresh_schema {
-            let title_input = self
+            let name_input = self
                 .current
                 .iter()
                 .find(|key| key.field == "widget.name")
                 .and_then(|key| self.rows.row(key))
                 .and_then(|row| row.id("ui-row-text"));
-            views.set_inspector_title_widget(title_input);
+            views.set_inspector_name_input(name_input);
         }
         self.sync_color_draft(ui, views);
         self.sync_formula_draft(ui, views);

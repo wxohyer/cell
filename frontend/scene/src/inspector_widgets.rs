@@ -210,7 +210,7 @@ impl SceneInspectorWidgets {
                 state.viewport_transform,
                 state.transform_open,
                 state.enabled,
-                // Transient Gizmo admission blocks dispatch without rewriting unaffected inputs.
+                // Gizmo 暂时占用编辑入口时，未受影响的轴无需重写。
                 !state.ready && state.viewport_transform.is_none() && !state.submitted,
                 state.submitted,
             )
@@ -226,7 +226,7 @@ impl SceneInspectorWidgets {
     }
 }
 
-/// Compare before borrowing mutably to avoid scheduling a frame for an unchanged control.
+/// 先在只读借用中比较，避免控件值未变时触发一帧绘制。
 fn patch_widget<W: Widget + 'static>(
     scene: &mut UiScene,
     id: WidgetId,

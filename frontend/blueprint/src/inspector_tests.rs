@@ -74,15 +74,155 @@ pub(super) fn control(rows: &mut BlueprintNodeInspector, field: &str, name: &str
     rows.rows.row(&key).unwrap().id(name).unwrap()
 }
 
+pub(super) fn group_action(
+    rows: &BlueprintNodeInspector,
+    group: usize,
+    expanded: bool,
+) -> UiAction {
+    let key = GROUP_KEYS[group].to_owned();
+    let kind = if expanded {
+        UiActionKind::Expanded
+    } else {
+        UiActionKind::Collapsed
+    };
+    UiAction::new(rows.group_controls[group], kind).with_value(UiActionValue::Expansion {
+        active_keys: expanded.then(|| key.clone()).into_iter().collect(),
+        key,
+    })
+}
+
+pub(super) fn settle_group_motion(ui: &mut DeclarativeUi) {
+    for _ in 0..6 {
+        ui.runtime_mut().scene_mut().update(
+            Vec2::new(400., 600.),
+            eui::UiInput {
+                delta_seconds: 0.05,
+                ..Default::default()
+            },
+        );
+    }
+}
+
+fn bounds(ui: &DeclarativeUi, id: WidgetId) -> math::Rect {
+    ui.runtime()
+        .scene()
+        .with_widget(id, |w| w.bounds())
+        .unwrap()
+}
+
+fn click_group(ui: &mut DeclarativeUi, group: WidgetId) -> Vec<UiAction> {
+    let header = bounds(ui, group).min + Vec2::new(28., 13.);
+    let mut events = Vec::new();
+    for down in [true, false] {
+        events.extend(
+            ui.runtime_mut()
+                .scene_mut()
+                .update(
+                    Vec2::new(400., 600.),
+                    eui::UiInput {
+                        pointer: Some(eui::PointerState {
+                            position: header,
+                            pressed: down,
+                            released: !down,
+                        }),
+                        pointer_pressed: down,
+                        ..Default::default()
+                    },
+                )
+                .actions,
+        );
+    }
+    events
+}
+
 #[test]
-fn advanced_collapse_keeps_text_and_ime_drafts_until_explicit_cancel() {
-    let (views, mut ui, mut rows, graph, node, _) = fixture_for(NodeTemplate::PrintString);
-    let toggle = rows.advanced_toggle;
+fn collapse_headers_keep_the_native_layout_and_skip_closed_field_subscriptions() {
+    let (views, mut ui, mut rows, graph, node, mut context) = fixture_for(NodeTemplate::Float);
+    let palette = ui.theme().palette;
+    for (index, group) in rows.group_controls.into_iter().enumerate() {
+        let style = ui
+            .runtime()
+            .scene()
+            .with_widget(group, |widget| {
+                *widget
+                    .as_any()
+                    .downcast_ref::<eui::Collapse>()
+                    .unwrap()
+                    .style()
+            })
+            .unwrap();
+        let advanced = index == ADVANCED_GROUP;
+        assert_eq!(style.header_height, if advanced { 28. } else { 30. });
+        assert_eq!(style.header_background, palette.field);
+        assert_eq!(
+            style.header_hover_background,
+            if advanced {
+                palette.surface
+            } else {
+                palette.elevated
+            }
+        );
+        assert_eq!(
+            style.body_background,
+            math::Color32::from_rgba_unmultiplied(0, 0, 0, 0)
+        );
+        assert_eq!(style.body_padding, Vec2::ZERO);
+    }
+    let label = control(&mut rows, "value", "blueprint-row-label");
+    let input = control(&mut rows, "value", "blueprint-row-text");
+    assert!((24. ..=26.).contains(&bounds(&ui, input).height()));
+    assert!(bounds(&ui, label).max.x <= bounds(&ui, input).min.x);
+
+    let parameters = rows.group_controls[PARAMETERS_GROUP];
+    let events = click_group(&mut ui, parameters);
+    assert!(
+        events
+            .iter()
+            .any(|action| action.source == parameters && action.kind == UiActionKind::Collapsed)
+    );
+    for action in &events {
+        rows.handle_action(action, &views, &mut ui);
+    }
+    assert!(!rows.expanded[PARAMETERS_GROUP]);
+    assert!(!rows.bindings.contains_key(&Field::Value));
+
+    let title = control(&mut rows, "title", "blueprint-row-text");
+    let before = rows.work();
+    let mut changed = (*graph).clone();
+    changed.node_mut(node).unwrap().property = blueprint_editor::NodeProperty::Float(3.);
+    context.document_revision += 1;
+    views.set_edit_context(Some(context), false, false);
+    views.sync_author_snapshot(Arc::new(changed), context, Some(node), String::new());
+    rows.sync(&mut ui, &views).unwrap();
+    assert_eq!(rows.work(), before);
+    assert_eq!(control(&mut rows, "title", "blueprint-row-text"), title);
+
     rows.handle_action(
-        &UiAction::new(toggle, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true)),
+        &group_action(&rows, PARAMETERS_GROUP, true),
         &views,
         &mut ui,
     );
+    let shown = control(&mut rows, "value", "blueprint-row-text");
+    assert_eq!(
+        ui.runtime().scene().with_widget(shown, |w| w
+            .as_any()
+            .downcast_ref::<eui::TextInput>()
+            .unwrap()
+            .text()
+            .to_owned()),
+        Some("3".into())
+    );
+    rows.handle_action(&group_action(&rows, 0, false), &views, &mut ui);
+    assert!(!rows.bindings.contains_key(&Field::Title));
+    assert_eq!(control(&mut rows, "value", "blueprint-row-text"), shown);
+    assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn advanced_collapse_keeps_text_and_ime_drafts_until_explicit_cancel() {
+    let (views, mut ui, mut rows, graph, node, _) = fixture_for(NodeTemplate::PrintString);
+    rows.handle_action(&group_action(&rows, ADVANCED_GROUP, true), &views, &mut ui);
+    settle_group_motion(&mut ui);
     let x = control(&mut rows, "print.key", "blueprint-row-text");
     ui.runtime_mut().scene_mut().request_focus(x);
     ui.runtime_mut()
@@ -105,22 +245,20 @@ fn advanced_collapse_keeps_text_and_ime_drafts_until_explicit_cancel() {
     });
     rows.sync(&mut ui, &views).unwrap();
     assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
-    rows.handle_action(
-        &UiAction::new(toggle, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(false)),
-        &views,
-        &mut ui,
-    );
-    assert!(rows.show_advanced);
+    let events = click_group(&mut ui, rows.group_controls[ADVANCED_GROUP]);
+    for action in &events {
+        rows.handle_action(action, &views, &mut ui);
+    }
+    assert_eq!(ui.runtime().scene().focused_widget(), Some(x));
+    assert!(views.take_edit_actions().is_empty());
+    rows.handle_action(&group_action(&rows, ADVANCED_GROUP, false), &views, &mut ui);
+    assert!(rows.expanded[ADVANCED_GROUP]);
     assert_eq!(rows.current.len(), 12);
     assert!(views.take_edit_actions().is_empty());
     assert_eq!(graph.node(node).unwrap().position.x, 10.);
     assert!(rows.cancel_focused_draft(&mut ui, &views));
     assert!(!rows.has_unconfirmed_draft(ui.runtime().scene()));
-    rows.handle_action(
-        &UiAction::new(toggle, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(false)),
-        &views,
-        &mut ui,
-    );
+    rows.handle_action(&group_action(&rows, ADVANCED_GROUP, false), &views, &mut ui);
     assert_eq!(rows.current.len(), 7);
     assert!(views.take_edit_actions().is_empty());
 }
@@ -133,34 +271,21 @@ fn common_print_properties_stay_within_seven_and_advanced_toggle_is_view_only() 
         key.field.as_str(),
         "position.x" | "position.y" | "size.width" | "size.height" | "print.key"
     )));
-    let toggle = rows.advanced_toggle;
-    assert!(rows.handle_action(
-        &UiAction::new(toggle, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true)),
-        &views,
-        &mut ui
-    ));
+    assert!(rows.handle_action(&group_action(&rows, ADVANCED_GROUP, true), &views, &mut ui));
     assert_eq!(rows.current.len(), 12);
     assert!(views.take_edit_actions().is_empty());
     assert_eq!(views.inspector_snapshot().unwrap().fields.len(), 12);
-    assert!(rows.handle_action(
-        &UiAction::new(toggle, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(false)),
-        &views,
-        &mut ui
-    ));
+    assert!(rows.handle_action(&group_action(&rows, ADVANCED_GROUP, false), &views, &mut ui));
     assert_eq!(rows.current.len(), 7);
     assert!(views.take_edit_actions().is_empty());
-    assert!(rows.handle_action(
-        &UiAction::new(toggle, UiActionKind::ValueChanged).with_value(UiActionValue::Bool(true)),
-        &views,
-        &mut ui
-    ));
+    assert!(rows.handle_action(&group_action(&rows, ADVANCED_GROUP, true), &views, &mut ui));
     views.set_selections(&[], None);
     rows.sync(&mut ui, &views).unwrap();
     views.sync_author_snapshot(graph, context, Some(node), "ready".into());
     views.set_selections(&[node], Some(node));
     rows.sync(&mut ui, &views).unwrap();
     assert_eq!(rows.current.len(), 7);
-    assert!(!rows.show_advanced);
+    assert!(!rows.expanded[ADVANCED_GROUP]);
 }
 
 #[test]
@@ -379,6 +504,37 @@ fn display_transition_cancels_unconfirmed_text_without_requesting_content_focus(
     );
     assert!(views.take_edit_actions().is_empty());
     assert!(rows.draft_leases.is_empty());
+
+    let size = Vec2::new(400., 600.);
+    let frame = ui.runtime_mut().scene_mut().update_with_event(
+        size,
+        Default::default(),
+        eui::UiEventKind::Text(eui::UiTextEvent {
+            text: "后续".into(),
+        }),
+    );
+    for action in &frame.actions {
+        rows.handle_action(action, &views, &mut ui);
+    }
+    assert!(rows.has_unconfirmed_draft(ui.runtime().scene()));
+    assert!(views.take_edit_actions().is_empty());
+
+    let other = control(&mut rows, "value", "blueprint-row-text");
+    ui.runtime_mut().scene_mut().request_focus(other);
+    let frame = ui
+        .runtime_mut()
+        .scene_mut()
+        .update(size, Default::default());
+    for action in &frame.actions {
+        rows.handle_action(action, &views, &mut ui);
+    }
+    assert!(
+        matches!(views.take_edit_actions().as_slice(), [edit] if matches!(
+            &edit.kind, blueprint_editor::BlueprintEditKind::SetProperty {
+                node: target, name, value: SemanticValue::Text(value),
+            } if *target == node && name == "blueprint.title" && value.ends_with("后续")
+        ))
+    );
 }
 
 #[test]
@@ -431,8 +587,6 @@ fn cancel_unconfirmed_text_restores_author_and_suppresses_only_the_cancelled_blu
             .iter()
             .any(|action| action.source == title && action.kind == UiActionKind::Submitted)
     );
-    rows.finish_cancelled_blurs(&mut ui);
-    assert!(rows.cancelled_blurs.is_empty());
     assert!(views.take_edit_actions().is_empty());
 }
 
@@ -860,8 +1014,7 @@ fn horizontal_move_reads_only_visible_x_and_keeps_every_control_mounted() {
     for expanded in [false, true] {
         if expanded {
             inspector.handle_action(
-                &UiAction::new(inspector.advanced_toggle, UiActionKind::ValueChanged)
-                    .with_value(UiActionValue::Bool(true)),
+                &group_action(&inspector, ADVANCED_GROUP, true),
                 &views,
                 &mut ui,
             );
@@ -912,8 +1065,7 @@ fn inspector_tracks_width_independently_and_renaming_keeps_the_type_heading() {
     let (views, mut ui, mut inspector, graph, node, mut context) =
         fixture_for(NodeTemplate::PrintString);
     inspector.handle_action(
-        &UiAction::new(inspector.advanced_toggle, UiActionKind::ValueChanged)
-            .with_value(UiActionValue::Bool(true)),
+        &group_action(&inspector, ADVANCED_GROUP, true),
         &views,
         &mut ui,
     );
@@ -973,8 +1125,7 @@ fn inspector_tracks_width_independently_and_renaming_keeps_the_type_heading() {
 fn equivalent_coordinate_input_finishes_without_a_command_or_pending_draft() {
     let (views, mut ui, mut inspector, _, _, _) = fixture();
     inspector.handle_action(
-        &UiAction::new(inspector.advanced_toggle, UiActionKind::ValueChanged)
-            .with_value(UiActionValue::Bool(true)),
+        &group_action(&inspector, ADVANCED_GROUP, true),
         &views,
         &mut ui,
     );

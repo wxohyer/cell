@@ -10,11 +10,11 @@ use editor_ui_shared::{ParsedTemplate, TemplateInstance, inspector::RowKey};
 use eui::{BuildOutput, DeclarativeError, DeclarativeUi, IconRef, UiAction, WidgetId};
 use eui_components::inspector::{InspectorPanel, InspectorRow, register_row_factory};
 use scene_editor::SceneResourceSnapshot;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 
 thread_local! {
     static TEMPLATE: ParsedTemplate = ParsedTemplate::parse("scene", "component-inspector", 1,
-        include_str!("../ui/inspector_component.eui.xml"), include_str!("../ui/inspector.eui.css"))
+        include_str!("../ui/inspector_component.eui.xml"), crate::INSPECTOR_STYLES)
         .expect("valid component Inspector template");
 }
 type Target = (ProjectId, AssetId, SceneEntityId, SceneComponentId);
@@ -513,11 +513,17 @@ impl ComponentInspectors {
         self.views.retain(|key, _| desired_keys.contains(key));
         self.order = desired;
         for (key, component) in components {
-            if !self.views.contains_key(&key) {
-                let output = self.rows.row(&key).unwrap().output();
-                self.views.insert(
-                    key.clone(),
-                    ComponentView {
+            let supports_material = crate::inspector_parametric::supports_surface(&component.kind)
+                || matches!(
+                    component.kind,
+                    SceneComponentKind::MeshRenderer { .. }
+                        | SceneComponentKind::PrefabInstance { .. }
+                );
+            let view = match self.views.entry(key) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let output = self.rows.row(entry.key()).unwrap().output();
+                    entry.insert(ComponentView {
                         collapse: output.id("scene-component-group").unwrap(),
                         remove: output.id("scene-component-remove").unwrap(),
                         controller: ControllerControls::new(output)?,
@@ -531,13 +537,7 @@ impl ComponentInspectors {
                         ids: MaterialWidgetIds::new(output)?,
                         bindings: MaterialBindingRows::new(output)?,
                         material: MaterialEditState::default(),
-                        supports_material: crate::inspector_parametric::supports_surface(
-                            &component.kind,
-                        ) || matches!(
-                            component.kind,
-                            SceneComponentKind::MeshRenderer { .. }
-                                | SceneComponentKind::PrefabInstance { .. }
-                        ),
+                        supports_material,
                         summary_version: None,
                         parameters: ParameterControls::new(output)?,
                         parametric: ParametricControls::new(output)?,
@@ -547,16 +547,10 @@ impl ComponentInspectors {
                         controls: None,
                         controls_deferred: false,
                         material_text: None,
-                    },
-                );
-            }
-            let view = self.views.get_mut(&key).unwrap();
-            view.supports_material = crate::inspector_parametric::supports_surface(&component.kind)
-                || matches!(
-                    component.kind,
-                    SceneComponentKind::MeshRenderer { .. }
-                        | SceneComponentKind::PrefabInstance { .. }
-                );
+                    })
+                }
+            };
+            view.supports_material = supports_material;
             let name = crate::inspector::component_name(&component.kind);
             let icon =
                 cell_3d::camera_controller::CameraControllerConfig::from_component(&component.kind)
@@ -827,22 +821,12 @@ impl ComponentInspectors {
                 .map(|base| view.material.component_context(base, component.id));
             let changed = view.material.accept_context(scoped, pointer_down);
             let presented = view.material.presented();
-            let text = MaterialTextSummary::from_presentation(
-                presented,
-                MaterialTextStatus {
-                    preview_blocked: status.preview_blocked,
-                    author_pending: status.author_pending,
-                    has_snapshot: status.has_snapshot,
-                    writable: status.writable,
-                    entity: status.entity,
-                    failure: status.failure,
-                },
-            );
+            let text = MaterialTextSummary::from_presentation(presented, status);
             let enabled = presented.is_some_and(|presentation| presentation.context.enabled);
             let projection = (enabled, text);
             if changed || view.material_text.as_ref() != Some(&projection) {
                 view.bindings.sync(ui, presented, changed, &projection.1)?;
-                sync_widgets(ui, view.ids, presented, changed, projection.1.clone());
+                sync_material_widgets(ui, view.ids, presented, changed, &projection.1);
                 view.material_text = Some(projection);
             }
         }

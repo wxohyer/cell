@@ -444,17 +444,16 @@ fn real_reset_button_removes_only_the_override_and_readonly_rejects_delayed_inpu
             .scene()
             .with_widget(input, |widget| widget.bounds())
             .unwrap();
-    assert!(
-        label_rect.max.y <= input_rect.min.y,
-        "constraints must not overlap the editable value"
-    );
+    assert!(label_rect.max.x <= input_rect.min.x);
+    assert!(label_rect.min.y < input_rect.max.y && input_rect.min.y < label_rect.max.y);
     let rect =
         f.ui.runtime()
             .scene()
             .with_widget(reset, |widget| widget.bounds())
             .unwrap();
+    assert!(input_rect.max.x <= rect.min.x);
     let point = (rect.min + rect.max) * 0.5;
-    // A pointer press must neither commit the focused text through blur nor reset its override.
+    // 指针按下只保留现有输入与覆盖值，激活之前不提交任何操作。
     f.edit(input, "0.8");
     let outside = Vec2::new(rect.min.x - 4., point.y);
     for (position, down, edge) in [

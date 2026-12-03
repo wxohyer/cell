@@ -8,34 +8,8 @@ use eui::{
 
 use crate::TemplateInstance;
 
-/// 字段控件的复用键；`T` 是前端的完整持久目标身份，通常为 SemanticRef。
-/// 修订号与选择代际属于编辑租约，不进入此控件复用键。
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct FieldRowKey<T: Ord + Clone> {
-    pub view: WidgetId,
-    pub targets: Vec<T>,
-    pub field: String,
-    pub variant: String,
-}
-
-impl<T: Ord + Clone> FieldRowKey<T> {
-    pub fn new(
-        view: WidgetId,
-        targets: impl IntoIterator<Item = T>,
-        field: impl Into<String>,
-        variant: impl Into<String>,
-    ) -> Self {
-        let mut targets = targets.into_iter().collect::<Vec<_>>();
-        targets.sort();
-        targets.dedup();
-        Self {
-            view,
-            targets,
-            field: field.into(),
-            variant: variant.into(),
-        }
-    }
-}
+// 模板行与 Inspector 使用同一种身份，多选目标的排序和去重由 RowKey 统一处理。
+pub use crate::inspector::RowKey as FieldRowKey;
 
 /// 已挂载行的根控件身份与模板元数据，不持有第二份作者字段值。
 struct MountedRow {

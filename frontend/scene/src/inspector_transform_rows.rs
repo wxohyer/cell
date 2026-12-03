@@ -1,4 +1,4 @@
-//! Retained Transform rows and field-scoped projection from the current author/draft values.
+//! 按变换目标保留三行控件，并按轴投影作者值和视口草稿。
 use std::collections::BTreeSet;
 
 use cell_3d::document::SceneTransform;
@@ -19,7 +19,7 @@ thread_local! {
     static TEMPLATE: ParsedTemplate = ParsedTemplate::parse(
         "scene", "inspector-transform-triplet", 1,
         include_str!("../ui/inspector_transform_row.eui.xml"),
-        include_str!("../ui/inspector.eui.css"),
+        crate::INSPECTOR_STYLES,
     ).expect("valid Scene Transform triplet");
 }
 
@@ -156,7 +156,7 @@ impl InspectorDomain for Projection {
     }
 }
 
-/// Work attributed to one Transform row projection, including actual widget writes.
+/// 一次变换投影实际读取的轴、控件写入和挂载变化。
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct TransformInspectorWork {
     pub reads: Vec<&'static str>,
@@ -213,7 +213,7 @@ impl TransformRows {
             .map(Axis::from_index)
     }
 
-    /// Cancel at the live editor alone. Only this axis may need a value restore after input.
+    /// 退役活动轴的输入租约，下一次同步恢复该控件的当前值。
     pub(super) fn retire_edit(&mut self, scene: &mut UiScene, axis: Axis) {
         let Some(id) = self.ids[axis.index()] else {
             return;
@@ -270,7 +270,7 @@ impl TransformRows {
         let viewport_changed = self.last_viewport != viewport;
         self.last_viewport = viewport;
         let owner = baseline.map(TransformDraft::owner);
-        // Removing hidden subscribers also retires the Widget IDs of their action routes.
+        // 折叠会同时移除订阅和控件，排队中的动作随旧控件一起失效。
         let visible_owner = owner.filter(|_| open);
         if visible_owner != self.owner {
             self.mount(scene, theme, visible_owner)?;
@@ -300,8 +300,7 @@ impl TransformRows {
             }),
         };
         let old = self.last_projected.replace(source);
-        // Compare exact typed source values before asking the panel for any editor. Only
-        // changed axes are subscribed below, so unchanged widgets never enter EUI's tree.
+        // 先比较精确值及编辑状态，再把发生变化的轴交给投影器，避免访问未变化的控件。
         let changed = old.map_or([true; 9], |old| old.shown.axes_different(source.shown));
         let affected = Axis::ALL
             .into_iter()

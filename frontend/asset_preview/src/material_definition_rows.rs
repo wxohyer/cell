@@ -1,7 +1,7 @@
-//! Mount state and visible field projection for the material definition Inspector.
+//! 按折叠组挂载完整材质字段，只投影可见行。
 use super::*;
 use editor_ui_shared::{
-    TemplateInstance,
+    ParsedTemplate, TemplateInstance,
     inspector::{InspectorChange, InspectorController, InspectorDomain, RowKey, RowSpec, RowState},
 };
 use eui::{
@@ -10,7 +10,7 @@ use eui::{
 };
 use eui_components::inspector::{InspectorPanel, InspectorRow, register_row_factory};
 use form::ColorField;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(super) type Subject = (ProjectId, AssetId, u64, u64);
 type Key = RowKey<Subject>;
@@ -780,7 +780,7 @@ fn set_visible(scene: &mut UiScene, id: WidgetId, visible: bool) {
     }
 }
 
-const ROW_CSS: &str = include_str!("../ui/material_inspector.eui.css");
+const ROW_CSS: &str = crate::material_inspector::INSPECTOR_STYLES;
 
 thread_local! {
     static NUMBER_ROW: ParsedTemplate = ParsedTemplate::parse(

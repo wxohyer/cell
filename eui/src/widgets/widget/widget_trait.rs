@@ -320,6 +320,11 @@ pub trait Widget: Any {
         ActivationFocusPolicy::Default
     }
 
+    /// `TargetPosition` 自身命中时判断是否保留焦点。坐标已还原到保留布局，后代目标沿原策略路由。
+    fn preserves_pointer_focus_at(&self, _position: Vec2) -> bool {
+        false
+    }
+
     /// 声明此节点当前是否参与指针命中测试。
     fn hit_test_visible(&self) -> bool {
         true

@@ -84,3 +84,55 @@ Label { font-family: system-ui, sans-serif; }
 }
 .ce-scene-action.danger { color: token(color.danger); }
 .ce-scene-status { color: token(color.muted); font-size: 11; padding: 8 0; }
+
+.ce-global-modal { padding: 20; mask-color: #000000a8; }
+.ce-global-window {
+  padding: 1; background: token(color.surface); border-color: token(color.border);
+  border-width: 1; corner-radius: 8;
+}
+.ce-global-chrome { background: token(color.surface); padding: 0; }
+.ce-global-toolbar, .ce-global-body { background: token(color.canvas); padding: 0; }
+.ce-global-brand { size: 18; color: token(color.accent); }
+.ce-global-title { color: token(color.text); font-size: 15; font-weight: 600; }
+.ce-global-app { color: token(color.muted); font-size: 11; }
+.ce-global-search {
+  padding: 5 9; font-size: 13; icon-size: 15; corner-radius: 5;
+  background: token(color.field); border-color: token(color.border);
+  focus-border-color: token(color.accent); color: token(color.text);
+  placeholder-color: token(color.muted);
+}
+.ce-global-filter-frame {
+  padding: 4 8; border-width: 1; border-color: token(color.border);
+  background: token(color.field); corner-radius: 5;
+}
+.ce-global-filter { font-size: 12; color: token(color.text); }
+.ce-global-nav { padding: 12 9; background: token(color.surface); }
+.ce-global-tree {
+  background: token(color.surface); border-width: 0; padding: 0; row-height: 29;
+  row-spacing: 2; corner-radius: 4; font-size: 12; color: token(color.text);
+  indent: 14; indent-guide-color: token(color.border);
+}
+.ce-global-heading { color: token(color.text); font-size: 23; font-weight: 600; }
+.ce-global-caption { color: token(color.muted); font-size: 12; }
+.ce-global-scroll { padding: 0; border-width: 0; background: token(color.canvas); }
+.ce-global-divider { background: token(color.border); }
+.ce-global-modified-marker { background: token(color.accent); corner-radius: 1; }
+.ce-global-category, .ce-global-note { color: token(color.muted); font-size: 11; }
+.ce-global-row-title { color: token(color.text); font-size: 14; font-weight: 600; }
+.ce-global-description {
+  color: token(color.muted); font-family: system-ui, sans-serif; font-size: 12;
+  margin-top: 0; margin-bottom: 0;
+}
+.ce-global-note-icon { color: token(color.muted); size: 12; }
+.ce-global-mode { color: token(color.muted); font-size: 11; }
+.ce-global-switch { width: 34; height: 20; knob-size: 14; knob-margin: 3; }
+.ce-global-restore {
+  min-width: 26; min-height: 24; padding: 4; icon-size: 14; corner-radius: 4;
+  background: #00000000; background-hover: token(color.field); color: token(color.muted);
+  border-color: token(color.border);
+}
+.ce-global-done {
+  padding: 4 8; font-size: 12; corner-radius: 5;
+  background: token(color.field); background-hover: token(color.elevated);
+  border-color: token(color.border); color: token(color.text);
+}

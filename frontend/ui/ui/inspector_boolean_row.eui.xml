@@ -1,4 +1,4 @@
 <InspectorRow>
-  <Label id="ui-row-label" class="ui-inspector-label"/>
-  <Checkbox id="ui-row-boolean" class="ui-inspector-checkbox" text=""/>
+  <Label id="ui-row-label" class="inspector-label"/>
+  <Checkbox id="ui-row-boolean" class="inspector-checkbox" text=""/>
 </InspectorRow>

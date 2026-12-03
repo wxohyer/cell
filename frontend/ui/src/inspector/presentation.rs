@@ -24,6 +24,7 @@ impl Updates {
         apply: impl FnOnce(&mut W),
     ) {
         let scene = ui.runtime_mut().scene_mut();
+        // 只读比较先于可变访问，避免相同值导致场景失效。
         if scene.with_widget(id, |widget| {
             widget.as_any().downcast_ref::<W>().is_some_and(changed)
         }) != Some(true)

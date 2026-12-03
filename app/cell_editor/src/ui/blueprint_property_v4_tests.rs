@@ -527,6 +527,142 @@ fn fixture() -> (tempfile::TempDir, CellEditor, db::AssetId) {
 }
 
 #[test]
+fn blueprint_inspector_parameter_header_preserves_host_text_draft_until_escape() {
+    use input::{UiInputCollector, UiInputCommand, UiInputKey};
+
+    let (_temporary, mut app, _) = fixture();
+    flush_document_recovery(&app);
+    edit(
+        &mut app,
+        BlueprintEditKind::Create {
+            template: NodeTemplate::PrintString,
+            position: Vec2::new(320., 100.),
+        },
+    );
+    let print = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .document
+        .nodes
+        .iter()
+        .find(|node| node.template == NodeTemplate::PrintString)
+        .unwrap()
+        .id;
+    app.inspector_owner = InspectorOwner::Editor;
+    select(&mut app, print);
+    let field = text_control(&mut app);
+    let before = author(&app);
+    let cursor = app
+        .project_controller
+        .blueprint_snapshot()
+        .unwrap()
+        .edit_cursor
+        .unwrap();
+    let group = app
+        .declarative
+        .output()
+        .id("blueprint-inspector-parameter")
+        .unwrap();
+    let scene = app.declarative.runtime().scene();
+    let group_point = scene
+        .with_widget(group, |widget| widget.bounds().min + Vec2::new(15., 14.))
+        .unwrap();
+    let field_point = scene
+        .with_widget(field, |widget| {
+            (widget.bounds().min + widget.bounds().max) * 0.5
+        })
+        .unwrap();
+    let expanded = |app: &CellEditor| {
+        app.declarative
+            .runtime()
+            .scene()
+            .with_widget(group, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::Collapse>()
+                    .unwrap()
+                    .item("parameters")
+                    .unwrap()
+                    .is_expanded()
+            })
+            .unwrap()
+    };
+    let step = |app: &mut CellEditor, input: &mut UiInputCollector| {
+        let frame = app.update(&input.next_frame_with_delta(None, 1. / 60.), SIZE);
+        app.process_frame(frame, SIZE);
+    };
+    let click = |app: &mut CellEditor, input: &mut UiInputCollector, point| {
+        input.pointer_moved(point);
+        input.primary_pressed();
+        step(app, input);
+        input.primary_released();
+        step(app, input);
+    };
+    let mut input = UiInputCollector::default();
+    for same_batch in [false, true] {
+        click(&mut app, &mut input, field_point);
+        assert_eq!(
+            app.declarative.runtime().scene().focused_widget(),
+            Some(field),
+            "field {field_point:?} must be visible and focusable"
+        );
+        input.command(UiInputCommand::SelectAll);
+        input.insert_text("hold");
+        if same_batch {
+            input.pointer_moved(group_point);
+            input.primary_pressed();
+            input.primary_released();
+            step(&mut app, &mut input);
+        } else {
+            step(&mut app, &mut input);
+            assert_eq!(buffer(&app, field).0, "hold");
+            click(&mut app, &mut input, group_point);
+        }
+        assert!(expanded(&app), "same batch: {same_batch}");
+        assert_eq!(
+            app.declarative.runtime().scene().focused_widget(),
+            Some(field),
+            "same batch: {same_batch}"
+        );
+        assert_eq!(buffer(&app, field).0, "hold");
+        assert!(!app.project_controller.has_pending_author_operation());
+        assert_eq!(author(&app), before);
+        assert_eq!(
+            app.project_controller
+                .blueprint_snapshot()
+                .unwrap()
+                .edit_cursor,
+            Some(cursor)
+        );
+
+        input.key_input(UiInputKey::Escape, true, false);
+        step(&mut app, &mut input);
+        input.key_input(UiInputKey::Escape, false, false);
+        step(&mut app, &mut input);
+        assert_eq!(buffer(&app, field).0, "Hello Cell");
+    }
+    // 同批内的两个正常点击分别生效，第二次按下不会覆盖第一次的原生展开状态。
+    for _ in 0..2 {
+        input.pointer_moved(group_point);
+        input.primary_pressed();
+        input.primary_released();
+    }
+    step(&mut app, &mut input);
+    assert!(expanded(&app));
+    click(&mut app, &mut input, group_point);
+    assert!(!expanded(&app));
+    assert_eq!(author(&app), before);
+    assert_eq!(
+        app.project_controller
+            .blueprint_snapshot()
+            .unwrap()
+            .edit_cursor,
+        Some(cursor)
+    );
+}
+
+#[test]
 fn reference_property_v4_inspector_draft_cancel_confirm_once_history_and_cold_continue() {
     let (temporary, mut app, asset) = fixture();
     let (begin, print) = setup(&mut app);

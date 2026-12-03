@@ -1,7 +1,7 @@
 <ScrollView>
   <VBox padding="12" spacing="8">
     <Label text="当前蓝图变量"/>
-    <TreeView id="member-tree"/>
+    <TreeView compact="true" id="member-tree"/>
     <Label text="从当前蓝图定义与选中图读取。切换类别可编辑实例变量、图局部变量和函数参数。"/>
     <Select id="member-category"/>
     <Label id="member-scope" text="实例变量 · 属于当前蓝图定义，实例各自持有值"/>

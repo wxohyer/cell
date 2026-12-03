@@ -1,12 +1,23 @@
 //! 可丢弃的完整材质表单；已接受正文与历史归 Project。
-use super::*;
-use crate::material_overlay::MaterialPreviewLease;
+use super::{MaterialAuthorVersion, MaterialInspectorFrame, MaterialSubmissionResult};
+use crate::material_overlay::{
+    MaterialPreviewCandidate, MaterialPreviewLease, MaterialPreviewSourceKind,
+};
 use cell_3d::asset::*;
-use cell_project::{ProjectEditCursor, ProjectSessionErrorCode};
+use cell_project::{
+    ProjectEditCursor, ProjectPreparedCommand, ProjectSessionErrorCode, ProjectSessionPort,
+    ProjectSessionPortError,
+};
+use cell_semantics::{SemanticActionRequest, SemanticRef, SemanticRequestId};
+use db::{AssetId, ProjectId};
 use editor_ui_shared::inspector::InspectorChange;
-use eui::widgets::action::UiColorSource;
+use eui::{
+    BuildOutput, DeclarativeError, DeclarativeUi, UiAction, UiActionKind, UiActionValue, WidgetId,
+    widgets::action::UiColorSource,
+};
 use scene_editor::{
     AuthorMaterialResourceSnapshot, AuthorMaterialSourceKey, MaterialDefinitionEdit,
+    ThreeDResourceAdapter,
 };
 use std::collections::BTreeSet;
 use std::sync::{Arc, Weak};
@@ -181,6 +192,7 @@ pub struct MaterialDefinitionInspectorWork {
     pub reconciled_groups: usize,
 }
 
+// 普通作者修订更新行值。租约失效或纹理选项目录改变时重新核对挂载结构。
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct MountScope {
     subject: Option<rows::Subject>,
@@ -730,6 +742,7 @@ impl MaterialDefinitionInspector {
             let enabled = self.writable;
             let refresh_all = self.refresh_all || self.last_enabled != Some(enabled);
             let values = || rows::Values {
+                // 接受回执到达后，原候选继续回显，直到同一会话的作者帧接手。
                 edit: self
                     .submitted
                     .as_ref()

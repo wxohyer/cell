@@ -1,9 +1,6 @@
 //! 从唯一作者文档生成类型化、只读的 UI 属性字段投影。
 //! 控件身份、焦点和编辑租约由已挂载的前端视图管理。
 use eui::WidgetDescriptor;
-use std::collections::BTreeSet;
-#[allow(unused_imports)]
-use ui_editor::layout_document::EuiSlotExt;
 
 use ui_editor::{
     UiNodeId,
@@ -82,8 +79,8 @@ fn field(
     }
 }
 
-/// 使用正式作者注册表投影选择项字段；不创建 Widget，也不修改文档。
-pub fn project_inspector_fields(
+#[cfg(test)]
+fn project_inspector_fields(
     document: &LayoutDocument,
     selected: Option<UiNodeId>,
     selected_nodes: &[UiNodeId],
@@ -98,6 +95,7 @@ pub fn project_inspector_fields(
     )
 }
 
+/// 从作者文档读取完整字段，供快照和字段规则验证使用。
 pub fn project_inspector_fields_with_registry(
     document: &LayoutDocument,
     selected: Option<UiNodeId>,
@@ -924,11 +922,6 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
             if !definition.supports(self.registry, &node.tag) {
                 return None;
             }
-            let supported_styles = self
-                .registry
-                .supported_style_fields(&node.tag)
-                .unwrap_or_default();
-            let styled = supported_styles.iter().any(|key| key == definition.key);
             if !project_value {
                 continue;
             }
@@ -947,6 +940,10 @@ impl<F: Fn(UiNodeId) -> Option<StoredSlot>, P: Fn(UiNodeId) -> Option<UiNodeId>>
                     },
                 )
             } else {
+                let styled = self
+                    .registry
+                    .supported_style_field_names(&node.tag)
+                    .is_some_and(|mut fields| fields.any(|key| key == definition.key));
                 let css = styled
                     .then(|| {
                         let sheet = self.stylesheet.or_else(|| {
@@ -1125,6 +1122,7 @@ mod tests {
     #[test]
     fn selected_anchor_glyph_follows_anchor_values_including_custom_stretch() {
         use super::*;
+        use ui_editor::layout_document::EuiSlotExt;
         let mut slot = StoredSlot::from_eui(eui::layout::AnchorSlot::default());
         assert_eq!(anchor_preset_name(slot), "左上");
         if let StoredSlot::Anchor { x, y, .. } = &mut slot {
@@ -1168,6 +1166,7 @@ mod tests {
     }
 
     use super::*;
+    use std::collections::BTreeSet;
     use ui_editor::layout_document::{ChildLink, StoredAlign, StoredItemLayout, UiLayoutNode};
 
     #[test]

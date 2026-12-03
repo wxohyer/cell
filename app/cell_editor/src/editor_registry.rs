@@ -41,12 +41,15 @@ impl EditorRegistry {
             .join("\n")
     }
     pub fn inspector_styles(&self) -> String {
-        REGISTRATIONS
-            .iter()
-            .filter_map(|registration| registration.inspector.map(|inspector| inspector.css))
-            .filter(|css| !css.is_empty())
-            .collect::<Vec<_>>()
-            .join("\n")
+        // 单独挂载属性页时需要完整样式。工作台把这些页装到同一棵树，只安装一份公共规则。
+        let base = eui_components::inspector::BASE_STYLES;
+        let mut styles = base.to_owned();
+        for panel in REGISTRATIONS.iter().filter_map(|entry| entry.inspector) {
+            let local = panel.css.strip_prefix(base).unwrap_or(panel.css);
+            styles.push('\n');
+            styles.push_str(local);
+        }
+        styles
     }
     fn sidebar(&self, kind: EditorKind) -> Option<EditorSidebarContribution> {
         REGISTRATIONS
@@ -149,7 +152,13 @@ mod tests {
         for key in ["blueprint", "ui", "scene"] {
             assert_eq!(xml.matches(&format!("key=\"{key}\"")).count(), 1);
         }
-        assert!(registry.inspector_styles().contains("bp-inspector-scroll"));
+        assert_eq!(
+            registry
+                .inspector_styles()
+                .matches(".inspector-scroll {")
+                .count(),
+            1
+        );
     }
 
     #[test]

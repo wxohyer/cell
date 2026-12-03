@@ -65,10 +65,10 @@ impl SavedSceneGpu {
             .renderer
             .encode(frame, view.image, bounds, Some(&view.source))
         {
-            Ok(()) if view.renderer.capture_editor_view_for(&view.source).is_ok() => {
+            Ok(true) if view.renderer.capture_editor_view_for(&view.source).is_ok() => {
                 view.encoded_bounds = Some(bounds);
             }
-            Ok(()) => {}
+            Ok(_) => {}
             Err(error) => {
                 view.failed = true;
                 log::warn!("Saved Scene view: {error}");

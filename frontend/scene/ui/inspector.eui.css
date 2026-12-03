@@ -1,42 +1,10 @@
-.ce-material-heading { color: token(color.text); font-size: 11; font-weight: 600; padding: 10 0; }
-.ce-material-state { color: token(color.accent); font-size: 11; }
-.ce-material-tabs { padding: 0; content-padding: 0; border-width: 0; background: token(color.surface); }
-.ce-material-content { padding: 0; spacing: 8; }
-.ce-material-row { padding: 0; spacing: 4; }
-.ce-material-label, .ce-material-note { color: token(color.muted); font-size: 11; }
-.ce-material-select {
-  width: 220; height: 28; font-size: 11; padding: 5 8; option-height: 28;
-  background: token(color.field); hover-background: token(color.elevated);
-  border-color: token(color.border); color: token(color.text);
-  disabled-background: token(color.surface); disabled-color: token(color.muted);
-  popup-background: token(color.surface); popup-border-color: token(color.border);
-  selected-background: token(color.elevated); accent-color: token(color.accent);
-}
-.ce-material-pin { color: token(color.text); font-size: 11; spacing: 8; }
+.ce-scene-axis-fields { spacing: 6; }
+.ce-scene-axis-number { padding: 3; spinner-width: 12; }
+.ce-scene-field-number { spinner-width: 22; }
+.ce-scene-compact-text { width: 0; height: 24; }
+.ce-scene-inspector-note { padding: 12 3; }
 
-
-.ce-scene-inspector-scroll { background: #00000000; border-color: none; border-width: 0; shadow: none; }
-.ce-scene-inspector-title { font-size: 15; color: token(color.text); padding: 9 12; }
-.ce-transform-group, .ce-component-group {
-  min-width: 0; header-height: 32; header-padding: 7 12; body-padding: 0;
-  font-size: 13; arrow-size: 10; arrow-stroke-width: 1; arrow-gap: 10;
-  icon-size: 16; icon-gap: 10; corner-radius: 0; border-width: 0;
-  background: #00000000; header-background: token(color.elevated);
-  header-hover-background: token(color.field); body-background: #00000000;
-  color: token(color.text); icon-color: token(color.muted); arrow-color: token(color.muted);
-}
-.ce-transform-label { font-size: 12; color: token(color.text); }
-.ce-transform-caption, .ce-transform-hint { color: token(color.muted); font-size: 11; }
-.ce-transform-hint { padding: 3 12; }
-.ce-transform-triplet { spacing: 6; }
-.ce-transform-triplet-input {
-  width: 78; height: 30; padding: 3 8; font-size: 12; spinner-width: 22;
-  border-width: 0; corner-radius: 5; background: token(color.canvas);
-  background-hover: token(color.field); background-focus: token(color.field);
-  color: token(color.text); focus-ring-width: 1;
-}
-.ce-transform-axis-input { padding: 3 5; spinner-width: 14; }
-.ce-transform-menu {
+.ce-scene-inspector-menu {
   width: 28; height: 28; padding: 4 0; font-size: 18; chevron-size: 0; border-width: 0;
   background: #00000000; hover-background: token(color.field); color: token(color.muted);
   popup-min-width: 140; popup-item-height: 28; popup-font-size: 12;
@@ -46,8 +14,5 @@
   background: #00000000; background-hover: token(color.field); border-width: 0;
   color: token(color.muted);
 }
-
-.ce-component-content { padding: 6 10; spacing: 6; }
-.ce-component-summary { color: token(color.muted); font-size: 11; }
-
-.ce-component-add, .ce-controller-replace { width: 220; height: 30; font-size: 12; padding: 5 10; }
+.ce-component-add, .ce-controller-replace { width: 140; height: 30; font-size: 12; padding: 5 10; }
+.ce-material-tabs { padding: 0; content-padding: 0; border-width: 0; background: #00000000; }

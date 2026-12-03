@@ -1,7 +1,7 @@
 <SizeBox height="26" padding="0">
   <OverlayPanel>
     <AnchorPanel slot-align-x="stretch" slot-align-y="stretch">
-      <Label id="ui-row-label" class="ui-inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
+      <Label id="ui-row-label" class="inspector-label" slot-x="point(0, 12px)" slot-y="point(0, 5px)"/>
       <Button id="ui-formula-open" text="编辑公式…" class="ui-formula-button" slot-x="stretch(0, 1, 104px, 8px)" slot-y="point(0, 0px)" slot-height="24px"/>
     </AnchorPanel>
     <Modal id="ui-formula-modal" visible="false">

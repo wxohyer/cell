@@ -52,9 +52,7 @@ impl BlueprintNodeInspector {
             }
             return true;
         }
-        if !matches!(key.variant.as_str(), "text-v1" | "library-text-v1")
-            || !self.rows.group_for.contains_key(&key)
-        {
+        if !matches!(key.variant.as_str(), "text-v1" | "library-text-v1") {
             return false;
         }
         let Some(snapshot) = self.field_snapshot(views, &key) else {
@@ -83,29 +81,11 @@ impl BlueprintNodeInspector {
                 input.set_text_silent(pending.unwrap_or(&spec.value));
                 input.retire_edit_session(true);
                 input.clear_error();
-                input.set_submit_on_blur(false);
             });
-        self.cancelled_blurs.insert(source);
         if move_focus && let Some(canvas) = views.canvas_widget_id(ui.runtime().scene()) {
             ui.runtime_mut().scene_mut().request_focus(canvas);
         }
         true
-    }
-
-    /// 取消引起的焦点切换后恢复模板失焦策略。
-    pub fn finish_cancelled_blurs(&mut self, ui: &mut DeclarativeUi) {
-        let scene = ui.runtime_mut().scene_mut();
-        self.cancelled_blurs.retain(|id| {
-            if scene.focused_widget() == Some(*id) {
-                return true;
-            }
-            scene.with_widget_mut_preserving_structure(*id, |w| {
-                if let Some(input) = w.as_any_mut().downcast_mut::<eui::TextInput>() {
-                    input.set_submit_on_blur(true);
-                }
-            });
-            false
-        });
     }
 
     /// 仅有焦点不算作者草稿；已提交/未知命令继续保留回执。
@@ -128,7 +108,6 @@ impl BlueprintNodeInspector {
                 .unwrap_or(false);
         }
         if !matches!(key.variant.as_str(), "text-v1" | "library-text-v1")
-            || !self.rows.group_for.contains_key(key)
             || self.submitted.as_ref() == Some(key)
         {
             return false;
@@ -183,9 +162,7 @@ impl BlueprintNodeInspector {
                 .with_widget_bounded(source, limits, Self::number_has_draft)
                 .unwrap_or(true);
         }
-        if !matches!(key.variant.as_str(), "text-v1" | "library-text-v1")
-            || !self.rows.group_for.contains_key(key)
-        {
+        if !matches!(key.variant.as_str(), "text-v1" | "library-text-v1") {
             return false;
         }
         let Some(baseline) = self.baseline_values.get(key) else {
@@ -201,8 +178,7 @@ impl BlueprintNodeInspector {
             .unwrap_or(true)
     }
 
-    // Checkbox and Select perform their native input feedback before the author command.
-    // A rejected or stale event must restore only its own mounted presentation.
+    // Checkbox 和 Select 先回显本地输入。拒绝或过期的动作只恢复对应行。
     fn restore_choice(&mut self, key: &Key, ui: &mut DeclarativeUi) {
         let Some(value) = self.baseline_values.get(key) else {
             return;
@@ -237,15 +213,40 @@ impl BlueprintNodeInspector {
         views: &BlueprintViews,
         ui: &mut DeclarativeUi,
     ) -> bool {
-        if action.source == self.advanced_toggle {
-            if let (UiActionKind::ValueChanged, UiActionValue::Bool(value)) =
-                (&action.kind, &action.value)
-                && self.show_advanced != *value
-                && !self.has_unconfirmed_draft(ui.runtime().scene())
+        if let Some(group) = self
+            .group_controls
+            .iter()
+            .position(|id| *id == action.source)
+        {
+            let key = GROUP_KEYS[group];
+            let UiActionValue::Expansion { key: requested, .. } = &action.value else {
+                return true;
+            };
+            if requested != key
+                || !matches!(
+                    action.kind,
+                    UiActionKind::Expanded | UiActionKind::Collapsed
+                )
             {
-                self.show_advanced = *value;
+                return true;
+            }
+            let expanded = action.kind == UiActionKind::Expanded;
+            let enabled = self.frame.is_some()
+                && !views.presentation_suspended()
+                && !self.has_unconfirmed_draft(ui.runtime().scene());
+            if enabled && self.expanded[group] != expanded {
+                self.expanded[group] = expanded;
                 self.structure_dirty = true;
                 let _ = self.sync(ui, views);
+            } else if !enabled {
+                // 原生控件可能已回显本次动作，草稿保留原展开状态。
+                presentation::Updates::new(false).collapse(
+                    ui.runtime_mut().scene_mut(),
+                    action.source,
+                    key,
+                    Some(self.expanded[group]),
+                    false,
+                );
             }
             return true;
         }
@@ -293,8 +294,7 @@ impl BlueprintNodeInspector {
         let Some(spec) = snapshot.fields.first() else {
             return true;
         };
-        // Focus transfer can repeat Submitted for the already dispatched buffer.
-        // It is an ACK wait, not a second confirmation or a request to reclaim focus.
+        // 焦点转移可能重复发出已提交缓冲的 Submitted；原动作继续等待回执。
         if action.kind == UiActionKind::Submitted
             && self.submitted.as_ref() == Some(&key)
             && !self.draft_leases.contains_key(&key)

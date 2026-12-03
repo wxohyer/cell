@@ -1675,10 +1675,7 @@ fn rect_intersects(left: Rect, right: Rect) -> bool {
 
 fn configure_tree_style(tree: &mut TreeView, theme: &eui::Theme) {
     let style = tree.style_mut();
-    *style = TreeViewStyle::from_theme(theme);
-    style.background = None;
-    style.border_color = None;
-    style.border_width = 0.0;
+    *style = TreeViewStyle::compact_from_theme(theme);
     style.corner_radii = CornerRadii::ZERO;
     style.focus_ring_width = 0.0;
     style.min_width = 0.0;
@@ -1695,6 +1692,7 @@ fn configure_scroll_style(scroll: &mut ScrollView, theme: &eui::Theme) {
     style.border_width = 0.0;
     style.corner_radii = CornerRadii::ZERO;
     style.shadow = None;
+    style.scrollbar.overlay = true;
 }
 
 fn zero_rect() -> Rect {

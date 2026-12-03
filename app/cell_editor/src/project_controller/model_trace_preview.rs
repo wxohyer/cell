@@ -3,10 +3,12 @@
 use super::read_tasks::ReadTaskControl;
 use super::*;
 use crate::render_recipe_input::{
-    FrozenRecipeInput, RecipeInputRequest, derive_model_preview_pose, freeze_model_preview_input,
-    model_preview_control_upper_bytes,
+    FrozenRecipeInput, RecipeInputRequest, derive_model_preview_pose, derive_recipe_input,
+    freeze_model_preview_input, model_preview_control_upper_bytes,
 };
-use crate::trace_recipe_input::{TraceRecipeBudget, build_model_trace_preview_input};
+use crate::trace_recipe_input::{
+    TraceRecipeBudget, TraceRecipeInput, build_model_trace_preview_input, derive_trace_recipe_input,
+};
 use asset_preview::model_data::ModelTracePose;
 use asset_preview::model_lighting::ModelEnvironment;
 use asset_preview::render_recipe_data::{
@@ -48,8 +50,89 @@ struct Reply(
     Scope,
     Wanted,
     u64,
-    Result<(Arc<FrozenRecipeInput>, Arc<TraceRecipePreviewData>), ProjectSessionPortError>,
+    Result<
+        (
+            Arc<FrozenRecipeInput>,
+            Arc<TraceRecipePreviewData>,
+            Option<Arc<TraceRecipeInput>>,
+        ),
+        ProjectSessionPortError,
+    >,
 );
+/// The immutable-phase identity of a Trace candidate. Camera, output size, exposure,
+/// sampling and trace controls are deliberately excluded: they never alter the
+/// frozen model, pose, stage, lighting or prepared acceleration structure.
+fn same_phase(a: &Wanted, b: &Wanted) -> bool {
+    let env = |w: &Wanted| w.environment.as_ref().map(|e| e.prepared().digest());
+    a.asset == b.asset
+        && a.pose == b.pose
+        && a.parameters.stage == b.parameters.stage
+        && a.parameters.lighting == b.parameters.lighting
+        && a.parameters.material_overrides == b.parameters.material_overrides
+        && env(a) == env(b)
+}
+fn model_definition(asset: AssetId, p: &RenderRecipeParameters) -> AuthorRecipeDefinition {
+    AuthorRecipeDefinition {
+        source: RecipeSource::Model {
+            model: AssetRef {
+                asset,
+                revision: None,
+            },
+        },
+        environment: RecipeEnvironment::Builtin {
+            profile: RecipeBuiltinEnvironment::NeutralStudio,
+        },
+        settings: ProjectRecipeSettings {
+            camera: p.camera.clone(),
+            trace: p.trace.clone(),
+            output: p.output.clone(),
+            stage: p.stage.clone(),
+            lighting: p.lighting.clone(),
+        },
+    }
+}
+/// Small-parameter derivation on an exact, still-authorized frozen phase. Any refusal
+/// (budget, drift, capability) returns None so the caller performs the original cold
+/// build, which owns the user-visible error.
+fn derive_model_trace(
+    scope: &Scope,
+    previous: &Arc<TraceRecipeInput>,
+    wanted: &Wanted,
+    cache: &Arc<scene_editor::resource_cache::ResourceCache>,
+    context: &cell_storage::OperationContext,
+    additional: u64,
+    cancelled: &dyn Fn() -> bool,
+) -> Option<Arc<TraceRecipeInput>> {
+    let source = derive_recipe_input(
+        &scope.session,
+        previous.source().author_key(),
+        Arc::new(model_definition(wanted.asset, &wanted.parameters)),
+        cache,
+        previous.source(),
+        context,
+    )
+    .ok()?;
+    if !previous.can_derive_runtime_config(&source).ok()? {
+        return None;
+    }
+    derive_trace_recipe_input(
+        Arc::new(source),
+        previous,
+        TraceRecipeBudget {
+            additional_old_trace_bytes: additional,
+            ..Default::default()
+        },
+        cancelled,
+    )
+    .ok()
+    .map(Arc::new)
+}
+/// Weak identity only: the live front owner, not Host, keeps the prepared scene resident.
+struct Previous {
+    scope: Scope,
+    wanted: Wanted,
+    input: std::sync::Weak<TraceRecipeInput>,
+}
 pub(super) struct ModelTraceState {
     tasks: ProjectTaskHost<Reply>,
     control: ReadTaskControl,
@@ -65,6 +148,7 @@ pub(super) struct ModelTraceState {
     raster_bytes: u64,
     budget_generation: u64,
     retry: Option<Instant>,
+    previous: Option<Previous>,
 }
 impl Default for ModelTraceState {
     fn default() -> Self {
@@ -83,6 +167,7 @@ impl Default for ModelTraceState {
             raster_bytes: 0,
             budget_generation: 0,
             retry: None,
+            previous: None,
         }
     }
 }
@@ -108,6 +193,19 @@ impl ModelTraceState {
     pub(super) fn clear(&mut self) {
         self.control.cancel();
         self.wanted = None;
+        self.source_requested = false;
+        self.data = None;
+        self.source = None;
+        self.attempted = None;
+        self.error = None;
+        self.retry = None;
+        self.previous = None;
+    }
+    /// Same immutable phase, new view parameters: cancel in-flight work and drop the
+    /// stale candidate, but keep the derivation seed.
+    fn retarget(&mut self, wanted: Wanted) {
+        self.control.cancel();
+        self.wanted = Some(wanted);
         self.source_requested = false;
         self.data = None;
         self.source = None;
@@ -206,8 +304,17 @@ impl ProjectController {
             environment: environment.cloned(),
         };
         if self.model_traces.wanted.as_ref() != Some(&wanted) {
-            self.model_traces.clear();
-            self.model_traces.wanted = Some(wanted);
+            if self
+                .model_traces
+                .wanted
+                .as_ref()
+                .is_some_and(|old| same_phase(old, &wanted))
+            {
+                self.model_traces.retarget(wanted);
+            } else {
+                self.model_traces.clear();
+                self.model_traces.wanted = Some(wanted);
+            }
         }
         self.start_model_trace_preview()
     }
@@ -284,6 +391,7 @@ impl ProjectController {
             }
             self.model_traces.data = None;
             self.model_traces.source = None;
+            self.model_traces.previous = None;
             self.model_traces.error = Some("模型光追 CPU 预算超过 512 MiB".into());
         }
         self.model_traces.control.cancel();
@@ -394,6 +502,14 @@ impl ProjectController {
         let snapshot_root = snapshot.root;
         let raster_keepalive = snapshot.clone();
         let cache = self.resource_cache.clone();
+        // Only a still-live front owner can seed a derivation; Host never keeps the
+        // prepared scene alive by itself, so the 512 MiB accounting stays honest.
+        let previous = self
+            .model_traces
+            .previous
+            .take()
+            .filter(|p| p.scope.same(&scope) && same_phase(&p.wanted, &wanted))
+            .and_then(|p| p.input.upgrade());
         let context = self
             .model_traces
             .control
@@ -405,69 +521,80 @@ impl ProjectController {
         match self.model_traces.tasks.dispatch(move || async move {
             let result = async {
                 verify_scope(&scope)?;
-                let author = scope
-                    .session
-                    .read_author_document(
-                        cell_project::ProjectAuthorDocumentRequest {
-                            project: scope.project,
-                            asset: wanted.asset,
-                            expected_project_revision: scope.revision,
-                            max_bytes: 8 * 1024 * 1024,
-                        },
-                        context.clone(),
+                let cancelled = || context.check(0).is_err();
+                // Camera, output size, exposure and sampling controls do not change the
+                // frozen model, pose, stage, lighting or prepared BVH. Derive from the
+                // live front instead of re-reading, copying and rebuilding everything.
+                let fast = previous.as_ref().and_then(|previous| {
+                    derive_model_trace(
+                        &scope, previous, &wanted, &cache, &context, additional, &cancelled,
                     )
-                    .await?;
-                let author_revision = author.document.revision;
-                drop(author);
-                let p = &wanted.parameters;
-                let source = freeze_model_preview_input(
-                    &scope.session,
-                    RecipeInputRequest {
-                        project: scope.project,
-                        asset: wanted.asset,
-                        project_revision: scope.revision,
-                        author_revision,
-                        author_cursor: scope.cursor,
-                        definition: AuthorRecipeDefinition {
-                            source: RecipeSource::Model {
-                                model: AssetRef {
+                });
+                let input = match fast {
+                    Some(input) => input,
+                    None => {
+                        drop(previous);
+                        let author = scope
+                            .session
+                            .read_author_document(
+                                cell_project::ProjectAuthorDocumentRequest {
+                                    project: scope.project,
                                     asset: wanted.asset,
-                                    revision: None,
+                                    expected_project_revision: scope.revision,
+                                    max_bytes: 8 * 1024 * 1024,
                                 },
+                                context.clone(),
+                            )
+                            .await?;
+                        let author_revision = author.document.revision;
+                        drop(author);
+                        let source = freeze_model_preview_input(
+                            &scope.session,
+                            RecipeInputRequest {
+                                project: scope.project,
+                                asset: wanted.asset,
+                                project_revision: scope.revision,
+                                author_revision,
+                                author_cursor: scope.cursor,
+                                definition: model_definition(wanted.asset, &wanted.parameters),
                             },
-                            environment: RecipeEnvironment::Builtin {
-                                profile: RecipeBuiltinEnvironment::NeutralStudio,
-                            },
-                            settings: ProjectRecipeSettings {
-                                camera: p.camera.clone(),
-                                trace: p.trace.clone(),
-                                output: p.output.clone(),
-                                stage: p.stage.clone(),
-                                lighting: p.lighting.clone(),
-                            },
-                        },
-                    },
-                    context.clone(),
-                    cache,
-                    additional,
-                    Some(raster_keepalive),
-                )
-                .await?;
-                if source.model().root != snapshot_root {
-                    return Err(port_error(
-                        ProjectSessionErrorCode::RevisionConflict,
-                        "暂停姿态模型基线已改变",
-                    ));
-                }
-                let source = derive_model_preview_pose(
-                    source,
-                    animation.as_ref(),
-                    &wanted.pose,
-                    &scope.session,
-                    &context,
-                    additional,
-                )?;
-                let a = source.author_key();
+                            context.clone(),
+                            cache,
+                            additional,
+                            Some(raster_keepalive),
+                        )
+                        .await?;
+                        if source.model().root != snapshot_root {
+                            return Err(port_error(
+                                ProjectSessionErrorCode::RevisionConflict,
+                                "暂停姿态模型基线已改变",
+                            ));
+                        }
+                        let source = derive_model_preview_pose(
+                            source,
+                            animation.as_ref(),
+                            &wanted.pose,
+                            &scope.session,
+                            &context,
+                            additional,
+                        )?;
+                        Arc::new(
+                            build_model_trace_preview_input(
+                                Arc::new(source),
+                                wanted.environment.as_deref(),
+                                TraceRecipeBudget {
+                                    additional_old_trace_bytes: additional,
+                                    ..Default::default()
+                                },
+                                &cancelled,
+                            )
+                            .map_err(|e| {
+                                port_error(ProjectSessionErrorCode::Unsupported, e.to_string())
+                            })?,
+                        )
+                    }
+                };
+                let a = input.source().author_key();
                 let key = RecipePreviewKey {
                     baseline: RecipePreviewBaseline {
                         author_cursor: a.author_cursor,
@@ -488,7 +615,7 @@ impl ProjectController {
                     options_generation: 0,
                     candidate_generation: wanted.generation,
                     kind: RecipeCandidateKind::Draft,
-                    model: source.model().root,
+                    model: input.source().model().root,
                     environment: wanted
                         .environment
                         .as_ref()
@@ -496,24 +623,11 @@ impl ProjectController {
                             RecipePreviewEnvironmentKey::ModelViewport(env.prepared().digest())
                         }),
                 };
-                let cancelled = || context.check(0).is_err();
-                let input = Arc::new(
-                    build_model_trace_preview_input(
-                        Arc::new(source),
-                        wanted.environment.as_deref(),
-                        TraceRecipeBudget {
-                            additional_old_trace_bytes: additional,
-                            ..Default::default()
-                        },
-                        &cancelled,
-                    )
-                    .map_err(|e| port_error(ProjectSessionErrorCode::Unsupported, e.to_string()))?,
-                );
                 let data = input
                     .preview_data(key)
                     .map_err(|e| port_error(ProjectSessionErrorCode::Unsupported, e))?;
                 verify_scope(&scope)?;
-                Ok((input.source().clone(), data))
+                Ok((input.source().clone(), data, Some(input)))
             }
             .await;
             Reply(scope, wanted, budget_generation, result)
@@ -559,7 +673,12 @@ impl ProjectController {
             && generation == self.model_traces.budget_generation
         {
             match result {
-                Ok((source, data)) => {
+                Ok((source, data, input)) => {
+                    self.model_traces.previous = input.map(|input| Previous {
+                        scope: scope.clone(),
+                        wanted: wanted.clone(),
+                        input: Arc::downgrade(&input),
+                    });
                     log::debug!(
                         target: "cell_editor::model_trace",
                         "Model preview ray tracing input ready asset={} generation={}",

@@ -1121,10 +1121,9 @@ fn model_trace_input_notification_precedes_ready_pixel_receipt() {
         .control
         .begin(cell_storage::OperationPriority::Normal);
     assert!(matches!(
-        controller
-            .model_traces
-            .tasks
-            .dispatch(move || async move { Reply(scope, wanted, generation, Ok((source, data))) }),
+        controller.model_traces.tasks.dispatch(move || async move {
+            Reply(scope, wanted, generation, Ok((source, data, None)))
+        }),
         Ok(ProjectTaskDispatch::Pending)
     ));
     trace_ready.recv_timeout(Duration::from_secs(10)).unwrap();
@@ -1294,4 +1293,29 @@ fn model_trace_foreign_arc_with_same_key_does_not_receive_overlap_credit() {
         weak.upgrade().is_none(),
         "budget identities cannot retain a released foreign owner"
     );
+}
+
+#[test]
+fn model_trace_view_only_changes_derive_from_the_live_front_without_a_cold_rebuild() {
+    let (_dir, mut controller, model) = imported_animation_controller(
+        crate::model_preview_fixtures::animated_fixture(),
+        "ModelTraceViewDerive",
+    );
+    controller.set_model_preview_ray_tracing_enabled(true);
+    let mut parameters = ProjectRecipeSettings::default().parameters();
+    parameters.stage = RecipeStage::None;
+    parameters.lighting = RecipeLighting::Source;
+    parameters.output.size = [16, 16];
+    parameters.output.samples_per_pixel = 1;
+    parameters.output.batch_pixels = 4096;
+    let first = wait_input(&mut controller, model, &parameters, 1, None);
+    // Camera and exposure are view state: the frozen model and the prepared BVH are reused.
+    parameters.camera.position[0] += 0.25;
+    parameters.output.exposure_ev = 1.0;
+    let second = wait_input(&mut controller, model, &parameters, 2, None);
+    assert_eq!(second.key().candidate_generation, 2);
+    assert!(Arc::ptr_eq(first.prepared(), second.prepared()));
+    assert!(Arc::ptr_eq(first.configured(), second.configured()));
+    assert_eq!(second.output().exposure_ev, 1.0);
+    assert_ne!(first.camera(), second.camera());
 }

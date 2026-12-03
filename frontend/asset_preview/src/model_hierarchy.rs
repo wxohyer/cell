@@ -66,6 +66,7 @@ impl ModelHierarchyPanel {
         footer_style.font_size = 11.;
         footer_style.line_height = 1.2;
         footer_style.padding = Vec2::ZERO;
+        footer_style.text_color = eui::Theme::default().palette.muted;
         let panel = Self {
             tree: tree_id,
             search: search.id(),
@@ -86,9 +87,9 @@ impl ModelHierarchyPanel {
             (
                 DockRegion::Bottom,
                 Box::new(footer) as WidgetRef,
-                16.,
+                22.,
                 12.,
-                0.,
+                3.,
             ),
         ] {
             dock.set_item_with_slot(
@@ -392,6 +393,7 @@ fn model_hierarchy_search_tracks_sidebar_width_and_footer_uses_one_line() {
         assert_eq!(bounds(panel.scroll).min.y - search.max.y, 8.);
         assert_eq!(footer.min.x, 12.);
         assert_eq!(footer.height(), 16.);
-        assert_eq!(footer.max.y, 480.);
+        assert_eq!(footer.max.y, 477.);
+        assert_eq!(footer.min.y - bounds(panel.scroll).max.y, 3.);
     }
 }

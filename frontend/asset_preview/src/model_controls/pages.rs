@@ -2,9 +2,9 @@
 use super::*;
 use cell_3d::asset::TextureUsage;
 use eui::{
-    Align, Button, Checkbox, Collapse, CollapseItem, ColorPicker, Divider, DividerOrientation,
-    ExternalImage, FontRole, FontWeight, HBox, Image, ImageDrawType, ImageFit, LinearSlot,
-    OverlayPanel, OverlaySlot, ProgressBar, Select, SizeBox, VBox,
+    Align, Button, Checkbox, Collapse, CollapseItem, ColorPicker, ExternalImage, FontWeight, HBox,
+    Image, ImageDrawType, ImageFit, LinearSlot, OverlayPanel, OverlaySlot, ProgressBar, Select,
+    SizeBox, VBox,
     layout::LinearDistribution,
     widgets::{Typography, TypographyEllipsis},
 };
@@ -16,6 +16,8 @@ pub(super) struct Page<'a> {
     art: &'a Art,
     bindings: &'a mut Bindings,
     body: VBox,
+    groups: Collapse,
+    expansion: &'a BTreeMap<String, bool>,
 }
 
 fn label(text: impl Into<String>, size: f32, semibold: bool) -> Label {
@@ -183,37 +185,50 @@ pub(super) fn clip_speed_index(details: &ModelControlDetails) -> usize {
         .unwrap_or(2)
 }
 
+fn inspector_groups() -> Collapse {
+    let theme = eui::Theme::default();
+    let mut groups = Collapse::new();
+    groups.set_bordered(false);
+    let style = groups.style_mut();
+    style.min_width = 0.;
+    style.header_height = 30.;
+    style.header_padding = Vec2::new(10., 6.);
+    style.body_padding = Vec2::new(12., 6.);
+    style.font_size = 12.;
+    style.arrow_size = 10.;
+    style.arrow_stroke_width = 1.;
+    style.corner_radii = math::CornerRadii::ZERO;
+    style.border_width = 0.;
+    style.background = Color32::transparent();
+    style.header_background = theme.palette.field;
+    style.header_hover_background = theme.palette.elevated;
+    style.body_background = Color32::transparent();
+    groups
+}
+
 impl<'a> Page<'a> {
     pub(super) fn build(
         state: &'a ModelControlState,
         data: &'a ModelControlDetails,
         art: &'a Art,
         bindings: &'a mut Bindings,
-    ) -> WidgetRef {
+        expansion: &'a BTreeMap<String, bool>,
+    ) -> (WidgetRef, WidgetId) {
         let mut body = VBox::new();
-        if state.tab == ControlTab::Camera {
-            body.set_padding(Vec2::ZERO);
-            body.set_spacing(0.);
-            let mut title = label(state.tab.labels().2, 12., false);
-            title.style_mut().padding.x = 12.;
-            title.style_mut().text_color = eui::Theme::default().palette.muted;
-            block(&mut body, title, 30.);
-        } else {
-            body.set_padding(Vec2::new(12., 14.));
-            body.set_spacing(6.);
-            let (_, english, title) = state.tab.labels();
-            let mut eyebrow = label(english, 10., true);
-            eyebrow.style_mut().font_role = FontRole::Code;
-            eyebrow.style_mut().text_color = Color32::from_rgb(133, 166, 157);
-            block(&mut body, eyebrow, 14.);
-            block(&mut body, label(title, 19., true), 32.);
-        }
+        body.set_padding(Vec2::ZERO);
+        body.set_spacing(0.);
+        let mut title = label(state.tab.labels().1, 12., false);
+        title.style_mut().padding.x = 12.;
+        title.style_mut().text_color = eui::Theme::default().palette.muted;
+        block(&mut body, title, 30.);
         let mut page = Self {
             state,
             data,
             art,
             bindings,
             body,
+            groups: inspector_groups(),
+            expansion,
         };
         match state.tab {
             ControlTab::Light => page.lighting(),
@@ -223,21 +238,21 @@ impl<'a> Page<'a> {
             ControlTab::Animation => page.animation(),
             ControlTab::Ray => page.trace(),
         }
-        Box::new(page.body)
+        let groups = page.groups.id();
+        page.body
+            .add_child_with_slot(
+                Box::new(page.groups),
+                LinearSlot {
+                    cross_align: Align::Stretch,
+                    ..Default::default()
+                },
+            )
+            .expect("valid model inspector");
+        (Box::new(page.body), groups)
     }
 
-    fn section(&mut self, title: &str) {
-        block(&mut self.body, label(title, 13., true), 24.);
-    }
     fn note(&mut self, text: impl Into<String>) {
         block(&mut self.body, label(text, 12., false), 23.);
-    }
-    fn rule(&mut self) {
-        block(
-            &mut self.body,
-            Divider::new(DividerOrientation::Horizontal),
-            10.,
-        );
     }
 
     fn command(
@@ -367,107 +382,121 @@ impl<'a> Page<'a> {
     }
 
     fn lighting(&mut self) {
-        self.section("工作室布光");
-        self.preset_row(["三点布光", "蝴蝶光", "轮廓光"], 0, false);
-        self.section("程序化 HDR 环境");
-        self.preset_row(["阴天柔光", "日出", "天窗"], 3, false);
-        let import = self.command(
-            "导入 HDR 全景图",
-            Some("cell/actions/add"),
-            false,
-            ModelControlAction::ImportHdr,
-        );
-        block(&mut self.body, import, 28.);
-        if let Some(name) = &self.state.hdr_name {
-            let custom = self.command(
-                name,
-                None,
-                self.state.light == 6,
-                ModelControlAction::Light(6),
+        self.group("工作室布光", true, |page| {
+            page.preset_row(["三点布光", "蝴蝶光", "轮廓光"], 0, false);
+        });
+        self.group("程序化 HDR 环境", true, |page| {
+            page.preset_row(["阴天柔光", "日出", "天窗"], 3, false);
+            let import = page.command(
+                "导入 HDR 全景图",
+                Some("cell/actions/add"),
+                false,
+                ModelControlAction::ImportHdr,
             );
-            block(&mut self.body, custom, 28.);
-        }
-        self.rule();
-        if !self.data.lighting_status.is_empty() {
-            self.note(self.data.lighting_status.clone());
-        }
-        self.section("光照调整");
-        self.scalar("曝光（EV）", Scalar::Exposure, (-2., 2.), 0.1, "0.0", true);
-        self.scalar(
-            "环境旋转（°）",
-            Scalar::Rotation,
-            (-180., 180.),
-            1.,
-            "0",
-            true,
-        );
-        self.scalar("环境强度", Scalar::Intensity, (0., 3.), 0.05, "0.00", true);
+            block(&mut page.body, import, 28.);
+            if let Some(name) = &page.state.hdr_name {
+                let custom = page.command(
+                    name,
+                    None,
+                    page.state.light == 6,
+                    ModelControlAction::Light(6),
+                );
+                block(&mut page.body, custom, 28.);
+            }
+            if !page.data.lighting_status.is_empty() {
+                page.note(page.data.lighting_status.clone());
+            }
+        });
+        self.group("光照调整", true, |page| {
+            page.scalar("曝光（EV）", Scalar::Exposure, (-2., 2.), 0.1, "0.0", true);
+            page.scalar(
+                "环境旋转（°）",
+                Scalar::Rotation,
+                (-180., 180.),
+                1.,
+                "0",
+                true,
+            );
+            page.scalar("环境强度", Scalar::Intensity, (0., 3.), 0.05, "0.00", true);
+        });
     }
 
     fn stage(&mut self) {
-        self.section("表面形状");
-        self.preset_row(["圆形展台", "平面地面", "弧形摄影棚"], 0, true);
-        self.rule();
-        self.section("表面外观");
-        let mut row = field_label("表面颜色");
-        let mut color = ColorPicker::new();
-        color.set_color(self.state.stage_color);
-        color.set_show_alpha(false);
-        color.set_show_text(true);
-        self.bindings.push((color.id(), Binding::Color));
-        flexible(&mut row, color, 28.);
-        block(&mut self.body, row, 28.);
+        self.group("表面形状", true, |page| {
+            page.preset_row(["圆形展台", "平面地面", "弧形摄影棚"], 0, true);
+        });
+        self.group("表面外观", true, |page| {
+            let mut row = field_label("表面颜色");
+            let mut color = ColorPicker::new();
+            color.set_color(page.state.stage_color);
+            color.set_show_alpha(false);
+            color.set_show_text(true);
+            page.bindings.push((color.id(), Binding::Color));
+            flexible(&mut row, color, 28.);
+            block(&mut page.body, row, 28.);
+        });
     }
 
     fn material(&mut self) {
         if self.data.selection.is_empty() && self.data.materials.is_empty() {
-            self.note("在左侧层级树中选择网格以查看材质。");
+            self.group("材质槽", true, |page| {
+                page.note("在左侧层级树中选择网格以查看材质。")
+            });
             return;
         }
         if !self.data.selection.is_empty() {
-            block(&mut self.body, texture_name(&self.data.selection), 22.);
+            let mut selection = texture_name(&self.data.selection);
+            selection.style_mut().inline_padding.x = 12.;
+            block(&mut self.body, selection, 22.);
         }
         let active = self
             .state
             .material_slot
             .min(self.data.materials.len().saturating_sub(1));
         let Some(material) = self.data.materials.get(active) else {
-            self.note("当前节点没有已分配的材质槽。");
+            self.group("材质槽", true, |page| {
+                page.note("当前节点没有已分配的材质槽。")
+            });
             return;
         };
         if let Some(id) = self.data.material_sphere {
-            let mut sphere = ExternalImage::new(id);
-            sphere.set_desired_size(Some(Vec2::splat(118.)));
-            sphere.set_alt(format!("{}的材质球预览", material.name));
-            self.bindings.push((sphere.id(), Binding::MaterialSphere));
-            let mut row = HBox::new();
-            row.set_padding(Vec2::ZERO);
-            row.set_distribution(LinearDistribution::Center);
-            row.push(sized(sphere, Some(118.), 118.));
-            block(&mut self.body, row, 118.);
+            self.group("材质预览", true, |page| {
+                let mut sphere = ExternalImage::new(id);
+                sphere.set_desired_size(Some(Vec2::splat(118.)));
+                sphere.set_alt(format!("{}的材质球预览", material.name));
+                page.bindings.push((sphere.id(), Binding::MaterialSphere));
+                let mut row = HBox::new();
+                row.set_padding(Vec2::ZERO);
+                row.set_distribution(LinearDistribution::Center);
+                row.push(sized(sphere, Some(118.), 118.));
+                block(&mut page.body, row, 118.);
+            });
         }
-        self.section("材质槽");
-        for (i, material) in self.data.materials.iter().enumerate() {
-            let label = format!("{:02}  {}", i + 1, material.name);
-            let mut b = self.command(&label, None, i == active, ModelControlAction::Slot(i));
-            b.set_semantics_label(Some(format!("{} · 槽 {}", material.name, i + 1)));
-            block(&mut self.body, b, 30.);
-        }
-        self.rule();
+        self.group("材质槽", true, |page| {
+            for (i, material) in page.data.materials.iter().enumerate() {
+                let label = format!("{:02}  {}", i + 1, material.name);
+                let mut b = page.command(&label, None, i == active, ModelControlAction::Slot(i));
+                b.set_semantics_label(Some(format!("{} · 槽 {}", material.name, i + 1)));
+                block(&mut page.body, b, 30.);
+            }
+        });
         if material.asset.is_some() && material.version.is_none() {
-            self.note("无法读取此材质的原始绑定。");
+            self.group("PBR 通道", true, |page| {
+                page.note("无法读取此材质的原始绑定。")
+            });
             return;
         }
-        self.section("PBR 通道");
-        for (index, map) in material.maps.iter().enumerate() {
-            let optional = matches!(
-                map.usage,
-                TextureUsage::SpecularWeight | TextureUsage::SpecularColor
-            );
-            if !optional || map.binding.is_some() {
-                self.material_map(index, map);
+        self.group("PBR 通道", true, |page| {
+            for (index, map) in material.maps.iter().enumerate() {
+                let optional = matches!(
+                    map.usage,
+                    TextureUsage::SpecularWeight | TextureUsage::SpecularColor
+                );
+                if !optional || map.binding.is_some() {
+                    page.material_map(index, map);
+                }
             }
-        }
+        });
     }
 
     fn material_map(&mut self, index: usize, map: &ControlMaterialMap) {
@@ -521,25 +550,7 @@ impl<'a> Page<'a> {
     }
 
     fn camera(&mut self) {
-        let theme = eui::Theme::default();
-        let mut groups = Collapse::new();
-        groups.set_bordered(false);
-        let style = groups.style_mut();
-        style.min_width = 0.;
-        style.header_height = 30.;
-        style.header_padding = Vec2::new(10., 6.);
-        style.body_padding = Vec2::new(12., 6.);
-        style.font_size = 12.;
-        style.arrow_size = 10.;
-        style.arrow_stroke_width = 1.;
-        style.corner_radii = math::CornerRadii::ZERO;
-        style.border_width = 0.;
-        style.background = Color32::transparent();
-        style.header_background = theme.palette.field;
-        style.header_hover_background = theme.palette.elevated;
-        style.body_background = Color32::transparent();
-
-        self.camera_group(&mut groups, "presets", "观察机位", |page| {
+        self.group("观察机位", true, |page| {
             let mut views = HBox::new();
             views.set_padding(Vec2::ZERO);
             views.set_spacing(4.);
@@ -550,10 +561,10 @@ impl<'a> Page<'a> {
             }
             block(&mut page.body, views, 28.);
         });
-        self.camera_group(&mut groups, "lens", "镜头", |page| {
+        self.group("镜头", true, |page| {
             page.camera_parameter("垂直视场角（°）", CameraField::Fov, "0.0");
         });
-        self.camera_group(&mut groups, "orbit", "轨道", |page| {
+        self.group("轨道", true, |page| {
             page.camera_parameter("方位角（°）", CameraField::Yaw, "0.0");
             page.camera_parameter("仰角（°）", CameraField::Pitch, "0.0");
             page.camera_parameter("观察距离", CameraField::Distance, "0.0000");
@@ -566,33 +577,19 @@ impl<'a> Page<'a> {
             );
             block(&mut page.body, reset, 28.);
         });
-        self.body
-            .add_child_with_slot(
-                Box::new(groups),
-                LinearSlot {
-                    cross_align: Align::Stretch,
-                    ..Default::default()
-                },
-            )
-            .expect("valid camera inspector");
     }
 
-    fn camera_group(
-        &mut self,
-        groups: &mut Collapse,
-        key: &str,
-        title: &str,
-        build: impl FnOnce(&mut Self),
-    ) {
+    fn group(&mut self, title: &str, expanded: bool, build: impl FnOnce(&mut Self)) {
         let mut content = VBox::new();
         content.set_padding(Vec2::ZERO);
         content.set_spacing(6.);
         let outer = std::mem::replace(&mut self.body, content);
         build(self);
         let content = std::mem::replace(&mut self.body, outer);
-        groups
-            .add_item(CollapseItem::new(key, title, content).with_expanded(true))
-            .expect("unique camera section");
+        let expanded = self.expansion.get(title).copied().unwrap_or(expanded);
+        self.groups
+            .add_item(CollapseItem::new(title, title, content).with_expanded(expanded))
+            .expect("unique model inspector section");
     }
 
     fn camera_parameter(&mut self, title: &str, field: CameraField, format: &str) {
@@ -601,51 +598,56 @@ impl<'a> Page<'a> {
     }
 
     fn animation(&mut self) {
-        self.section("模型自带片段");
+        self.group("模型自带片段", true, |page| {
+            if page.data.clips.is_empty() {
+                page.note("这个模型没有动画片段。");
+                return;
+            }
+            for (i, (name, duration)) in page.data.clips.iter().enumerate() {
+                let mut select = page.command(
+                    &format!("{name}    {duration:.2} s"),
+                    None,
+                    page.data.active_clip == Some(i),
+                    ModelControlAction::SelectClip(i),
+                );
+                select.set_semantics_label(Some(format!("选择 {name}")));
+                let mut play = page.command("", None, false, ModelControlAction::PlayClip(i));
+                set_clip_play_button(&mut play, name, clip_playing(page.data, i));
+                play.set_enabled(*duration > 0.);
+                let mut row = HBox::new();
+                row.set_padding(Vec2::ZERO);
+                row.set_spacing(5.);
+                flexible(&mut row, select, 34.);
+                row.push(sized(play, Some(36.), 34.));
+                block(&mut page.body, row, 34.);
+            }
+        });
         if self.data.clips.is_empty() {
-            self.note("这个模型没有动画片段。");
             return;
         }
-        for (i, (name, duration)) in self.data.clips.iter().enumerate() {
-            let mut select = self.command(
-                &format!("{name}    {duration:.2} s"),
-                None,
-                self.data.active_clip == Some(i),
-                ModelControlAction::SelectClip(i),
+        self.group("播放设置", true, |page| {
+            let mut time = field_label("播放进度");
+            let value = label(clip_time_label(page.data), 12., false);
+            page.bindings.push((value.id(), Binding::ClipTime));
+            flexible(&mut time, value, 24.);
+            block(&mut page.body, time, 24.);
+            let mut bar = ProgressBar::new(0., 1.);
+            bar.set_show_info(false);
+            bar.set_animate(false);
+            bar.set_value(clip_progress(page.data));
+            page.bindings.push((bar.id(), Binding::ClipProgress));
+            block(&mut page.body, bar, 10.);
+            page.select(
+                "速度",
+                &["0.25×", "0.5×", "1×", "2×"],
+                clip_speed_index(page.data),
+                Binding::Speed,
             );
-            select.set_semantics_label(Some(format!("选择 {name}")));
-            let mut play = self.command("", None, false, ModelControlAction::PlayClip(i));
-            set_clip_play_button(&mut play, name, clip_playing(self.data, i));
-            play.set_enabled(*duration > 0.);
-            let mut row = HBox::new();
-            row.set_padding(Vec2::ZERO);
-            row.set_spacing(5.);
-            flexible(&mut row, select, 34.);
-            row.push(sized(play, Some(36.), 34.));
-            block(&mut self.body, row, 34.);
-        }
-        self.rule();
-        let mut time = field_label("播放进度");
-        let value = label(clip_time_label(self.data), 12., false);
-        self.bindings.push((value.id(), Binding::ClipTime));
-        flexible(&mut time, value, 24.);
-        block(&mut self.body, time, 24.);
-        let mut bar = ProgressBar::new(0., 1.);
-        bar.set_show_info(false);
-        bar.set_animate(false);
-        bar.set_value(clip_progress(self.data));
-        self.bindings.push((bar.id(), Binding::ClipProgress));
-        block(&mut self.body, bar, 10.);
-        self.select(
-            "速度",
-            &["0.25×", "0.5×", "1×", "2×"],
-            clip_speed_index(self.data),
-            Binding::Speed,
-        );
-        let mut looping = Checkbox::new("循环当前片段");
-        looping.set_checked(self.data.looping);
-        self.bindings.push((looping.id(), Binding::Loop));
-        block(&mut self.body, looping, 28.);
+            let mut looping = Checkbox::new("循环当前片段");
+            looping.set_checked(page.data.looping);
+            page.bindings.push((looping.id(), Binding::Loop));
+            block(&mut page.body, looping, 28.);
+        });
     }
 
     fn trace_select(&mut self, field: TraceField) {
@@ -659,63 +661,52 @@ impl<'a> Page<'a> {
     }
 
     fn trace(&mut self) {
-        self.section("采样设置");
-        self.trace_select(TraceField::Samples);
-        self.scalar("最大反弹次数", Scalar::Bounces, (1., 32.), 1., "0", false);
-        self.trace_select(TraceField::Scale);
-        self.trace_select(TraceField::Batch);
-        self.rule();
-        self.section("显示设置");
-        self.trace_select(TraceField::Display);
-        self.rule();
-        let mut row = field_label("采样进度");
-        let count = label(trace_samples_label(self.data.trace_progress), 12., false);
-        self.bindings.push((count.id(), Binding::TraceSamples));
-        flexible(&mut row, count, 24.);
-        block(&mut self.body, row, 24.);
-        let (samples, target) = self.data.trace_progress;
-        let mut progress = ProgressBar::new(0., target.max(1) as f32);
-        progress.set_value(samples as f32);
-        progress.set_show_info(false);
-        progress.set_animate(false);
-        progress
-            .set_info_text(Some("光追采样进度".into()))
-            .expect("valid progress label");
-        self.bindings.push((progress.id(), Binding::TraceProgress));
-        block(&mut self.body, progress, 8.);
-        let status = label(&self.data.trace_status, 12., false);
-        self.bindings.push((status.id(), Binding::TraceStatus));
-        block(&mut self.body, status, 26.);
-        let mut controls = HBox::new();
-        controls.set_spacing(5.);
-        for action in [
-            ModelControlAction::TracePause,
-            ModelControlAction::TraceCancel,
-        ] {
-            let mut button = self.command("", None, false, action);
-            sync_trace_button(&mut button, action, self.data);
-            flexible(&mut controls, button, 26.);
-        }
-        block(&mut self.body, controls, 26.);
-        let mut row = field_label("采样分辨率");
-        let size = label(trace_size_label(self.data.trace_size), 12., false);
-        self.bindings.push((size.id(), Binding::TraceSize));
-        flexible(&mut row, size, 24.);
-        block(&mut self.body, row, 24.);
-        self.rule();
-        let icon = if self.state.trace_advanced {
-            "cell/navigation/chevron-down"
-        } else {
-            "cell/navigation/chevron"
-        };
-        let b = self.command(
-            "高级参数",
-            Some(icon),
-            self.state.trace_advanced,
-            ModelControlAction::TraceAdvanced,
-        );
-        block(&mut self.body, b, 28.);
-        if self.state.trace_advanced {
+        self.group("采样设置", true, |page| {
+            page.trace_select(TraceField::Samples);
+            page.scalar("最大反弹次数", Scalar::Bounces, (1., 32.), 1., "0", false);
+            page.trace_select(TraceField::Scale);
+            page.trace_select(TraceField::Batch);
+        });
+        self.group("显示设置", true, |page| {
+            page.trace_select(TraceField::Display);
+        });
+        self.group("采样状态", true, |page| {
+            let mut row = field_label("采样进度");
+            let count = label(trace_samples_label(page.data.trace_progress), 12., false);
+            page.bindings.push((count.id(), Binding::TraceSamples));
+            flexible(&mut row, count, 24.);
+            block(&mut page.body, row, 24.);
+            let (samples, target) = page.data.trace_progress;
+            let mut progress = ProgressBar::new(0., target.max(1) as f32);
+            progress.set_value(samples as f32);
+            progress.set_show_info(false);
+            progress.set_animate(false);
+            progress
+                .set_info_text(Some("光追采样进度".into()))
+                .expect("valid progress label");
+            page.bindings.push((progress.id(), Binding::TraceProgress));
+            block(&mut page.body, progress, 8.);
+            let status = label(&page.data.trace_status, 12., false);
+            page.bindings.push((status.id(), Binding::TraceStatus));
+            block(&mut page.body, status, 26.);
+            let mut controls = HBox::new();
+            controls.set_spacing(5.);
+            for action in [
+                ModelControlAction::TracePause,
+                ModelControlAction::TraceCancel,
+            ] {
+                let mut button = page.command("", None, false, action);
+                sync_trace_button(&mut button, action, page.data);
+                flexible(&mut controls, button, 26.);
+            }
+            block(&mut page.body, controls, 26.);
+            let mut row = field_label("采样分辨率");
+            let size = label(trace_size_label(page.data.trace_size), 12., false);
+            page.bindings.push((size.id(), Binding::TraceSize));
+            flexible(&mut row, size, 24.);
+            block(&mut page.body, row, 24.);
+        });
+        self.group("高级参数", false, |page| {
             for f in [
                 TraceField::Sampling,
                 TraceField::Normal,
@@ -725,11 +716,11 @@ impl<'a> Page<'a> {
                 TraceField::Background,
             ] {
                 if f == TraceField::Denoise {
-                    self.note("OIDN 降噪 · 交互预览关闭");
+                    page.note("OIDN 降噪 · 交互预览关闭");
                 } else {
-                    self.trace_select(f);
+                    page.trace_select(f);
                 }
             }
-        }
+        });
     }
 }

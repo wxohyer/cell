@@ -679,6 +679,7 @@ mod tests {
                 image.min.x <= switch.min.x && switch.max.x <= image.max.x,
                 "{image:?} {switch:?}"
             );
+            assert!(((switch.min.x + switch.max.x) - (bounds.min.x + bounds.max.x)).abs() < 1.);
             assert!(
                 switch.min.y >= bounds.min.y && switch.max.y <= image.min.y,
                 "{image:?} {switch:?}"

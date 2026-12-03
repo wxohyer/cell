@@ -14,6 +14,7 @@ use eui::{
 use image::GenericImageView;
 use math::{Color32, Vec2};
 use pages::{Bindings, Page};
+use std::collections::BTreeMap;
 
 const SPEEDS: [f32; 4] = [0.25, 0.5, 1., 2.];
 fn camera_preset_selected(preset: usize, camera: [f32; 5]) -> bool {
@@ -126,6 +127,8 @@ fn atlas_cells(scene: &UiScene, png: &[u8], cols: u32, rows: u32) -> Vec<Option<
 pub struct ModelControlsPanel {
     tabs: WidgetId,
     scroll: WidgetId,
+    groups: Option<WidgetId>,
+    expansion: [BTreeMap<String, bool>; ControlTab::ALL.len()],
     document: Option<ExternalImageId>,
     state: ModelControlState,
     details: ModelControlDetails,
@@ -171,6 +174,8 @@ impl ModelControlsPanel {
         let panel = Self {
             tabs: tabs.id(),
             scroll: scroll.id(),
+            groups: None,
+            expansion: Default::default(),
             document: None,
             state: ModelControlState::default(),
             details: ModelControlDetails::default(),
@@ -264,14 +269,13 @@ impl ModelControlsPanel {
                         || state.hdr_name != self.state.hdr_name
                         || details.lighting_status != self.details.lighting_status
                 }
-                ControlTab::Ray => state.trace_advanced != self.state.trace_advanced,
+                ControlTab::Ray | ControlTab::Camera => false,
                 ControlTab::Material => {
                     details.materials != self.details.materials
                         || details.selection != self.details.selection
                         || state.material_slot != self.state.material_slot
                 }
                 ControlTab::Stage => state.stage != self.state.stage,
-                ControlTab::Camera => false,
                 ControlTab::Animation => details.clips != self.details.clips,
             };
         if rebuild {
@@ -281,10 +285,33 @@ impl ModelControlsPanel {
                 self.art.presets =
                     atlas_cells(scene, include_bytes!("model_controls/presets.png"), 3, 3);
             }
+            if new_doc {
+                self.expansion = Default::default();
+            } else if let Some(groups) = self.groups {
+                let previous = &mut self.expansion[self.state.tab as usize];
+                scene.with_widget(groups, |widget| {
+                    let groups = widget.as_any().downcast_ref::<eui::Collapse>().unwrap();
+                    previous.extend(
+                        groups
+                            .items()
+                            .iter()
+                            .map(|item| (item.key().to_owned(), item.is_expanded())),
+                    );
+                });
+            }
             self.bindings.clear();
             let content = if id.is_some() {
-                Page::build(&state, &details, &self.art, &mut self.bindings)
+                let (content, groups) = Page::build(
+                    &state,
+                    &details,
+                    &self.art,
+                    &mut self.bindings,
+                    &self.expansion[state.tab as usize],
+                );
+                self.groups = Some(groups);
+                content
             } else {
+                self.groups = None;
                 Box::new(Label::new("打开模型以查看控制面板")) as WidgetRef
             };
             scene.with_widget_mut(self.scroll, |w| {
@@ -493,6 +520,44 @@ impl ModelControlsPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn model_inspector_retains_folded_sections_through_rebuild_and_tab_switch() {
+        let (root, mut panel) = ModelControlsPanel::new();
+        let mut scene = UiScene::from_boxed(root);
+        let doc = Some(ExternalImageId::new());
+        let mut state = ModelControlState::default();
+        let data = ModelControlDetails::default();
+        panel.sync_view(&mut scene, doc, state.clone(), data.clone());
+        let groups = panel.groups.unwrap();
+        scene
+            .with_widget_mut(groups, |widget| {
+                let groups = widget.as_any_mut().downcast_mut::<eui::Collapse>().unwrap();
+                assert!(groups.set_expanded("光照调整", false));
+            })
+            .unwrap();
+        state.light = 1;
+        for tab in [ControlTab::Light, ControlTab::Ray, ControlTab::Light] {
+            state.tab = tab;
+            panel.sync_view(&mut scene, doc, state.clone(), data.clone());
+            scene
+                .with_widget(panel.groups.unwrap(), |widget| {
+                    let groups = widget.as_any().downcast_ref::<eui::Collapse>().unwrap();
+                    let expected = if tab == ControlTab::Light {
+                        "光照调整"
+                    } else {
+                        "高级参数"
+                    };
+                    let group = groups
+                        .items()
+                        .iter()
+                        .find(|item| item.key() == expected)
+                        .unwrap();
+                    assert!(!group.is_expanded());
+                })
+                .unwrap();
+        }
+    }
 
     #[test]
     fn trace_progress_and_settings_update_the_existing_controls() {

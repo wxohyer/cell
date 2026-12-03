@@ -104,6 +104,7 @@ impl ModelDocument {
         .expect("unavailable model placeholder");
         let mut toolbar = eui::HBox::new();
         toolbar.set_padding(Vec2::new(4., 4.));
+        toolbar.set_distribution(eui::layout::LinearDistribution::Center);
         toolbar.push(modes);
         let mut layout = eui::DockPanel::new();
         let style = &mut layout.style_mut().container;
@@ -112,7 +113,17 @@ impl ModelDocument {
         layout
             .set_padding(eui::Insets::default())
             .expect("zero model view insets");
-        layout.set_top(eui::DockItem::new(toolbar, eui::DockSize::Pixels(34.)).min_size(0.));
+        layout
+            .set_item_with_slot(
+                eui::DockRegion::Top,
+                eui::DockItem::new(toolbar, eui::DockSize::Pixels(34.)).min_size(0.),
+                eui::OverlaySlot {
+                    horizontal: eui::Align::Stretch,
+                    vertical: eui::Align::Stretch,
+                    ..Default::default()
+                },
+            )
+            .expect("model header toolbar slot");
         layout.set_center(view);
         (
             Box::new(layout),

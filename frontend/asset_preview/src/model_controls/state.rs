@@ -29,14 +29,14 @@ impl ControlTab {
         Self::Animation,
     ];
 
-    pub(super) fn labels(self) -> (&'static str, &'static str, &'static str) {
+    pub(super) fn labels(self) -> (&'static str, &'static str) {
         match self {
-            Self::Ray => ("光追", "PATH TRACING", "光追参数"),
-            Self::Light => ("灯光", "LIGHTING", "灯光环境"),
-            Self::Material => ("材质", "MATERIAL", "网格材质"),
-            Self::Stage => ("展台", "STAGE", "模型展台"),
-            Self::Camera => ("相机", "CAMERA", "相机参数"),
-            Self::Animation => ("动画", "ANIMATION", "动画片段"),
+            Self::Ray => ("光追", "光追参数"),
+            Self::Light => ("灯光", "灯光环境"),
+            Self::Material => ("材质", "网格材质"),
+            Self::Stage => ("展台", "模型展台"),
+            Self::Camera => ("相机", "相机参数"),
+            Self::Animation => ("动画", "动画片段"),
         }
     }
 }
@@ -87,7 +87,6 @@ pub enum ModelControlAction {
     ImportHdr,
     TraceChoice(TraceField, usize),
     TraceBounces(u8),
-    TraceAdvanced,
     TracePause,
     TraceCancel,
     Handled,
@@ -142,7 +141,6 @@ pub struct ModelControlState {
     pub material_slot: usize,
     pub(super) trace_choices: [usize; 10],
     pub trace_bounces: u8,
-    pub trace_advanced: bool,
 }
 
 impl Default for ModelControlState {
@@ -156,7 +154,6 @@ impl Default for ModelControlState {
             material_slot: 0,
             trace_choices: [1, 2, 0, 0, 0, 0, 0, 0, 0, 1],
             trace_bounces: 6,
-            trace_advanced: false,
         }
     }
 }
@@ -187,7 +184,6 @@ impl ModelControlState {
                 self.trace_choices[field as usize] = index
             }
             ModelControlAction::TraceBounces(n) => self.trace_bounces = n.clamp(1, 32),
-            ModelControlAction::TraceAdvanced => self.trace_advanced = !self.trace_advanced,
             _ => {}
         }
     }

@@ -102,24 +102,20 @@ impl ModelDocument {
             },
         )
         .expect("unavailable model placeholder");
-        view.push(
-            modes,
-            eui::OverlaySlot {
-                horizontal: eui::Align::End,
-                item: eui::ItemLayout {
-                    margin: eui::Insets {
-                        top: 12.,
-                        right: 12.,
-                        ..Default::default()
-                    },
-                    ..Default::default()
-                },
-                ..Default::default()
-            },
-        )
-        .expect("display mode slot");
+        let mut toolbar = eui::HBox::new();
+        toolbar.set_padding(Vec2::new(4., 4.));
+        toolbar.push(modes);
+        let mut layout = eui::DockPanel::new();
+        let style = &mut layout.style_mut().container;
+        style.border_color = None;
+        style.corner_radii = math::CornerRadii::ZERO;
+        layout
+            .set_padding(eui::Insets::default())
+            .expect("zero model view insets");
+        layout.set_top(eui::DockItem::new(toolbar, eui::DockSize::Pixels(34.)).min_size(0.));
+        layout.set_center(view);
         (
-            Box::new(view),
+            Box::new(layout),
             Self {
                 #[cfg(feature = "pathtrace")]
                 trace: trace::ModelTrace::new(),

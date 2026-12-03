@@ -637,7 +637,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn model_image_fills_document_at_any_origin_and_mode_switch_stays_inside() {
+    fn model_toolbar_stays_above_the_viewport_at_any_origin() {
         let (root, doc) = ModelDocument::new();
         let mut scene = eui::UiScene::from_boxed(root);
         for (origin, size) in [
@@ -655,7 +655,8 @@ mod tests {
                         .image_draw_bounds()
                 })
                 .unwrap();
-            assert_eq!(image, bounds);
+            assert_eq!(image.min, bounds.min + Vec2::new(0., 34.));
+            assert_eq!(image.max, bounds.max);
             let switch = scene
                 .with_widget(doc.mode_switch, |w| {
                     let group = w.as_any().downcast_ref::<eui::SegmentedControl>().unwrap();
@@ -679,7 +680,7 @@ mod tests {
                 "{image:?} {switch:?}"
             );
             assert!(
-                switch.min.y >= image.min.y && switch.max.y < image.max.y,
+                switch.min.y >= bounds.min.y && switch.max.y <= image.min.y,
                 "{image:?} {switch:?}"
             );
         }

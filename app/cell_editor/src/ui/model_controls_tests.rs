@@ -518,7 +518,13 @@ fn model_controls_existing_petrol_project_preserve_authority() {
     let viewport_bounds = scene
         .with_widget(viewport, |widget| widget.bounds())
         .unwrap();
-    assert_eq!(viewport_bounds, content, "the model viewport fills its tab");
+    let modes_bounds = scene
+        .with_widget(modes.id, |widget| widget.bounds())
+        .unwrap();
+    assert_eq!(viewport_bounds.min.x, content.min.x);
+    assert_eq!(viewport_bounds.max, content.max);
+    assert!(modes_bounds.min.y >= content.min.y);
+    assert!(modes_bounds.max.y <= viewport_bounds.min.y);
     assert_eq!(modes.children.len(), 4);
     app.declarative
         .runtime()

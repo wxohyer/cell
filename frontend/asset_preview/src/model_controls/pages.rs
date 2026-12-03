@@ -2,9 +2,9 @@
 use super::*;
 use cell_3d::asset::TextureUsage;
 use eui::{
-    Align, Button, Checkbox, ColorPicker, Divider, DividerOrientation, ExternalImage, FontRole,
-    FontWeight, HBox, Image, ImageDrawType, ImageFit, LinearSlot, OverlayPanel, OverlaySlot,
-    ProgressBar, Select, SizeBox, VBox,
+    Align, Button, Checkbox, Collapse, CollapseItem, ColorPicker, Divider, DividerOrientation,
+    ExternalImage, FontRole, FontWeight, HBox, Image, ImageDrawType, ImageFit, LinearSlot,
+    OverlayPanel, OverlaySlot, ProgressBar, Select, SizeBox, VBox,
     layout::LinearDistribution,
     widgets::{Typography, TypographyEllipsis},
 };
@@ -191,14 +191,23 @@ impl<'a> Page<'a> {
         bindings: &'a mut Bindings,
     ) -> WidgetRef {
         let mut body = VBox::new();
-        body.set_padding(Vec2::new(12., 14.));
-        body.set_spacing(6.);
-        let (_, english, title) = state.tab.labels();
-        let mut eyebrow = label(english, 10., true);
-        eyebrow.style_mut().font_role = FontRole::Code;
-        eyebrow.style_mut().text_color = Color32::from_rgb(133, 166, 157);
-        block(&mut body, eyebrow, 14.);
-        block(&mut body, label(title, 19., true), 32.);
+        if state.tab == ControlTab::Camera {
+            body.set_padding(Vec2::ZERO);
+            body.set_spacing(0.);
+            let mut title = label(state.tab.labels().2, 12., false);
+            title.style_mut().padding.x = 12.;
+            title.style_mut().text_color = eui::Theme::default().palette.muted;
+            block(&mut body, title, 30.);
+        } else {
+            body.set_padding(Vec2::new(12., 14.));
+            body.set_spacing(6.);
+            let (_, english, title) = state.tab.labels();
+            let mut eyebrow = label(english, 10., true);
+            eyebrow.style_mut().font_role = FontRole::Code;
+            eyebrow.style_mut().text_color = Color32::from_rgb(133, 166, 157);
+            block(&mut body, eyebrow, 14.);
+            block(&mut body, label(title, 19., true), 32.);
+        }
         let mut page = Self {
             state,
             data,
@@ -512,32 +521,78 @@ impl<'a> Page<'a> {
     }
 
     fn camera(&mut self) {
-        self.section("观察机位");
-        let mut views = HBox::new();
-        views.set_padding(Vec2::ZERO);
-        views.set_spacing(4.);
-        for (i, (name, _, _)) in CAMERA_PRESETS.into_iter().enumerate() {
-            let selected = camera_preset_selected(i, self.data.camera);
-            let b = self.command(name, None, selected, ModelControlAction::CameraPreset(i));
-            flexible(&mut views, b, 28.);
-        }
-        block(&mut self.body, views, 28.);
-        self.rule();
-        self.section("镜头");
-        self.camera_parameter("垂直视场角（°）", CameraField::Fov, "0.0");
-        self.rule();
-        self.section("轨道");
-        self.camera_parameter("方位角（°）", CameraField::Yaw, "0.0");
-        self.camera_parameter("仰角（°）", CameraField::Pitch, "0.0");
-        self.camera_parameter("观察距离", CameraField::Distance, "0.0000");
-        self.camera_parameter("目标高度", CameraField::Height, "0.0000");
-        let reset = self.command(
-            "恢复默认相机",
-            Some("cell/actions/reset"),
-            false,
-            ModelControlAction::ResetCamera,
-        );
-        block(&mut self.body, reset, 30.);
+        let theme = eui::Theme::default();
+        let mut groups = Collapse::new();
+        groups.set_bordered(false);
+        let style = groups.style_mut();
+        style.min_width = 0.;
+        style.header_height = 30.;
+        style.header_padding = Vec2::new(10., 6.);
+        style.body_padding = Vec2::new(12., 6.);
+        style.font_size = 12.;
+        style.arrow_size = 10.;
+        style.arrow_stroke_width = 1.;
+        style.corner_radii = math::CornerRadii::ZERO;
+        style.border_width = 0.;
+        style.background = Color32::transparent();
+        style.header_background = theme.palette.field;
+        style.header_hover_background = theme.palette.elevated;
+        style.body_background = Color32::transparent();
+
+        self.camera_group(&mut groups, "presets", "观察机位", |page| {
+            let mut views = HBox::new();
+            views.set_padding(Vec2::ZERO);
+            views.set_spacing(4.);
+            for (i, (name, _, _)) in CAMERA_PRESETS.into_iter().enumerate() {
+                let selected = camera_preset_selected(i, page.data.camera);
+                let b = page.command(name, None, selected, ModelControlAction::CameraPreset(i));
+                flexible(&mut views, b, 28.);
+            }
+            block(&mut page.body, views, 28.);
+        });
+        self.camera_group(&mut groups, "lens", "镜头", |page| {
+            page.camera_parameter("垂直视场角（°）", CameraField::Fov, "0.0");
+        });
+        self.camera_group(&mut groups, "orbit", "轨道", |page| {
+            page.camera_parameter("方位角（°）", CameraField::Yaw, "0.0");
+            page.camera_parameter("仰角（°）", CameraField::Pitch, "0.0");
+            page.camera_parameter("观察距离", CameraField::Distance, "0.0000");
+            page.camera_parameter("目标高度", CameraField::Height, "0.0000");
+            let reset = page.command(
+                "恢复默认相机",
+                Some("cell/actions/reset"),
+                false,
+                ModelControlAction::ResetCamera,
+            );
+            block(&mut page.body, reset, 28.);
+        });
+        self.body
+            .add_child_with_slot(
+                Box::new(groups),
+                LinearSlot {
+                    cross_align: Align::Stretch,
+                    ..Default::default()
+                },
+            )
+            .expect("valid camera inspector");
+    }
+
+    fn camera_group(
+        &mut self,
+        groups: &mut Collapse,
+        key: &str,
+        title: &str,
+        build: impl FnOnce(&mut Self),
+    ) {
+        let mut content = VBox::new();
+        content.set_padding(Vec2::ZERO);
+        content.set_spacing(6.);
+        let outer = std::mem::replace(&mut self.body, content);
+        build(self);
+        let content = std::mem::replace(&mut self.body, outer);
+        groups
+            .add_item(CollapseItem::new(key, title, content).with_expanded(true))
+            .expect("unique camera section");
     }
 
     fn camera_parameter(&mut self, title: &str, field: CameraField, format: &str) {

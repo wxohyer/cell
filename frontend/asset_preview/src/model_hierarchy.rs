@@ -2,9 +2,9 @@
 use cell_3d::asset::{LocalId, ModelAsset};
 use eui::widgets::ScrollView;
 use eui::{
-    DockItem, DockPanel, DockSize, IconRef, Label, TextInput, TreeNode, TreeNodeIcon, TreeView,
-    TreeViewStyle, UiAction, UiActionKind, UiActionValue, UiScene, UiSelectionKey, Widget,
-    WidgetId, WidgetRef,
+    Align, DockItem, DockPanel, DockRegion, DockSize, IconRef, Insets, ItemLayout, Label,
+    OverlaySlot, TextInput, TreeNode, TreeNodeIcon, TreeView, TreeViewStyle, UiAction,
+    UiActionKind, UiActionValue, UiScene, UiSelectionKey, Widget, WidgetId, WidgetRef,
 };
 use math::{Color32, Vec2};
 use std::{
@@ -56,11 +56,16 @@ impl ModelHierarchyPanel {
         scroll_style.shadow = None;
         scroll_style.scrollbar.overlay = true;
         let mut search = TextInput::new();
-        search.set_placeholder("搜索节点");
+        search.set_placeholder("搜索节点…");
+        search.style_mut().font_size = 12.;
+        search.style_mut().min_size = Vec2::new(120., 28.);
         search.set_enabled(false);
         search.set_prefix_icon(Some(IconRef::from_static("cell/navigation/search")));
         let mut footer = Label::new("没有模型节点");
-        footer.style_mut().font_size = 11.;
+        let footer_style = footer.style_mut();
+        footer_style.font_size = 11.;
+        footer_style.line_height = 1.2;
+        footer_style.padding = Vec2::ZERO;
         let panel = Self {
             tree: tree_id,
             search: search.id(),
@@ -74,16 +79,38 @@ impl ModelHierarchyPanel {
         let dock_style = &mut dock.style_mut().container;
         dock_style.background = None;
         dock_style.border_color = None;
-        dock.set_padding(eui::layout::Insets {
-            left: 6.,
-            right: 6.,
-            top: 6.,
-            bottom: 2.,
-        })
-        .expect("hierarchy inset");
-        dock.set_top(DockItem::new(search, DockSize::Pixels(30.)));
+        dock.set_padding(eui::Insets::default())
+            .expect("zero hierarchy insets");
+        for (region, child, height, x, y) in [
+            (DockRegion::Top, Box::new(search) as WidgetRef, 44., 8., 8.),
+            (
+                DockRegion::Bottom,
+                Box::new(footer) as WidgetRef,
+                16.,
+                12.,
+                0.,
+            ),
+        ] {
+            dock.set_item_with_slot(
+                region,
+                DockItem::with_widget(child, DockSize::Pixels(height)).min_size(0.),
+                OverlaySlot {
+                    horizontal: Align::Stretch,
+                    vertical: Align::Stretch,
+                    item: ItemLayout {
+                        margin: Insets {
+                            left: x,
+                            right: x,
+                            top: y,
+                            bottom: y,
+                        },
+                        ..Default::default()
+                    },
+                },
+            )
+            .expect("hierarchy control slot");
+        }
         dock.set_center(scroll);
-        dock.set_bottom(DockItem::new(footer, DockSize::Pixels(24.)));
         (Box::new(dock), panel)
     }
 
@@ -347,4 +374,24 @@ fn project_rows(
         )
     };
     (roots, text)
+}
+
+#[cfg(test)]
+#[test]
+fn model_hierarchy_search_tracks_sidebar_width_and_footer_uses_one_line() {
+    let (root, panel) = ModelHierarchyPanel::new();
+    let mut scene = UiScene::from_boxed(root);
+    for width in [150., 300.] {
+        scene.update(Vec2::new(width, 480.), eui::UiInput::default());
+        let bounds = |id| scene.with_widget(id, |widget| widget.bounds()).unwrap();
+        let search = bounds(panel.search);
+        let footer = bounds(panel.footer);
+        assert_eq!(search.min, Vec2::splat(8.));
+        assert_eq!(search.width(), width - 16.);
+        assert_eq!(search.height(), 28.);
+        assert_eq!(bounds(panel.scroll).min.y - search.max.y, 8.);
+        assert_eq!(footer.min.x, 12.);
+        assert_eq!(footer.height(), 16.);
+        assert_eq!(footer.max.y, 480.);
+    }
 }

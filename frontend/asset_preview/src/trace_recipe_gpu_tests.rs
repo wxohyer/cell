@@ -74,7 +74,8 @@ fn pump_complete(
     preview: &mut TraceRecipePreview,
     admitted: &mut usize,
 ) {
-    for _ in 0..128 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(150);
+    while std::time::Instant::now() < deadline {
         poll(context);
         retire(preview, admitted);
         frame(
@@ -87,8 +88,10 @@ fn pump_complete(
                 encode_batch: true,
             },
         );
-        if preview.status().state == TraceRecipeState::Complete {
-            return;
+        match preview.status().state {
+            TraceRecipeState::Complete => return,
+            TraceRecipeState::Preparing => std::thread::sleep(std::time::Duration::from_millis(5)),
+            _ => {}
         }
     }
     panic!("Trace did not complete: {:?}", preview.status());
@@ -139,10 +142,8 @@ fn output_pixels(context: &RenderContext<'_>, images: &ExternalImageRegistry) ->
     buffer.unmap();
     pixels
 }
-#[test]
-#[ignore = "exclusive small Metal functional window required"]
-fn trace_recipe_gpu_shared_frame_lifecycle() {
-    let context = pollster::block_on(async {
+fn metal_context() -> RenderContext<'static> {
+    pollster::block_on(async {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
         descriptor.backends = wgpu::Backends::METAL;
         let instance = Arc::new(wgpu::Instance::new(descriptor));
@@ -158,7 +159,120 @@ fn trace_recipe_gpu_shared_frame_lifecycle() {
             .await
             .unwrap();
         RenderContext::new(instance, device, queue, None, None)
-    });
+    })
+}
+
+#[test]
+#[ignore = "requires a real Metal device"]
+fn model_camera_reuses_uploaded_scene_and_exposure_only_resolves() {
+    let context = metal_context();
+    let scope = context
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut ui =
+        render::UiMeshRenderer::new_with_format(&context, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut images = ui.external_images_mut();
+    let data =
+        Arc::new(TraceRecipePreviewData::new_from_host(tests::fixture(), Arc::new(())).unwrap());
+    let mut preview = TraceRecipePreview::default();
+    preview.set_data(Some(data.clone())).unwrap();
+    preview.set_model_camera(data.camera());
+    preview.set_model_exposure(0.);
+    let mut admitted = 0;
+    pump_complete(&context, &mut images, &mut preview, &mut admitted);
+    let original = preview.status().presented.unwrap();
+    let raw = output_pixels(&context, &images);
+    let prepared = preview
+        .active
+        .as_ref()
+        .unwrap()
+        .job
+        .tracer
+        .preparation_progress();
+    assert_eq!(prepared.0, prepared.1);
+
+    preview.set_model_exposure(2.);
+    let work = frame(
+        &context,
+        &mut images,
+        &mut preview,
+        true,
+        Default::default(),
+    );
+    assert!(work.resolved && !work.encoded_batch);
+    assert_eq!(preview.status().completed_spp, 2);
+    assert_eq!(preview.status().working_epoch, Some(original.epoch));
+    let before_move = output_pixels(&context, &images);
+    assert_ne!(before_move, raw);
+
+    // A paused orbit edit holds the last Trace image and starts no new sample.
+    preview.set_paused(true);
+
+    for x in [0.1, 0.2, 0.3] {
+        let mut camera = data.camera();
+        camera.position[0] += x;
+        preview.set_model_camera(camera);
+    }
+    assert!(preview.status().presented.is_none());
+    assert_eq!(preview.status().completed_spp, 0);
+    assert!(preview.retiring.is_none());
+    assert_eq!(
+        preview
+            .active
+            .as_ref()
+            .unwrap()
+            .job
+            .tracer
+            .preparation_progress(),
+        prepared
+    );
+    let work = frame(
+        &context,
+        &mut images,
+        &mut preview,
+        true,
+        Default::default(),
+    );
+    assert!(work.resolved && work.sampling_pixels.is_none());
+    assert_eq!(output_pixels(&context, &images), before_move);
+
+    preview.set_paused(false);
+    let work = frame(
+        &context,
+        &mut images,
+        &mut preview,
+        true,
+        Default::default(),
+    );
+    assert!(work.resolved && !work.encoded_batch);
+    assert_eq!(output_pixels(&context, &images), before_move);
+    pump_complete(&context, &mut images, &mut preview, &mut admitted);
+    let latest = preview.status().presented.unwrap();
+    assert!(latest.epoch > original.epoch);
+    assert!(latest.host_view_tag > original.host_view_tag);
+    assert!((latest.camera.position[0] - data.camera().position[0] - 0.3).abs() < 1e-6);
+    assert_eq!(preview.status().completed_spp, 2);
+    assert_eq!(
+        preview
+            .active
+            .as_ref()
+            .unwrap()
+            .job
+            .tracer
+            .preparation_progress(),
+        prepared
+    );
+    assert!(Arc::ptr_eq(
+        preview.active.as_ref().unwrap().data.prepared(),
+        data.prepared()
+    ));
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+#[ignore = "exclusive small Metal functional window required"]
+fn trace_recipe_gpu_shared_frame_lifecycle() {
+    let context = metal_context();
     let scope = context
         .device()
         .push_error_scope(wgpu::ErrorFilter::Validation);

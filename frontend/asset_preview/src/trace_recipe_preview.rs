@@ -68,6 +68,35 @@ struct Active {
     _pipeline_ready: TracePipelinePreparation,
 }
 
+impl Active {
+    fn retarget_sampling(
+        &mut self,
+        camera: render::pathtrace::input::TraceCamera,
+        data: &Arc<TraceRecipePreviewData>,
+    ) {
+        let tag = self
+            .publication
+            .working
+            .0
+            .checked_add(1)
+            .expect("Trace job view tag exhausted");
+        self.publication.working = (tag, data.clone());
+        self.job.tracer.set_host_view_tag(tag);
+        self.job.set_view(
+            camera,
+            data.settings(),
+            (data.output().size[0], data.output().size[1]),
+        );
+    }
+
+    fn current_presentation(&self) -> Option<PresentedView> {
+        self.job
+            .tracer
+            .presented_view()
+            .filter(|view| view.host_view_tag == self.publication.working.0)
+    }
+}
+
 /// 可测试的视图侧不透明管线准备所有权；
 /// 后台管线编译与物理预留归渲染器。
 trait PipelinePreparationOwner {
@@ -262,6 +291,8 @@ fn retirement_drained(domain_valid: bool, pending: bool, publication_pending: bo
 /// 有界光追生产者，管理输入、active/retiring job、回执与显示，不提交 GPU 队列。
 pub struct TraceRecipePreview {
     interest: TraceRecipeInterest,
+    model_camera: Option<render::pathtrace::input::TraceCamera>,
+    model_exposure: Option<f32>,
     active: Option<Active>,
     retiring: Option<Active>,
     paused: bool,
@@ -283,6 +314,33 @@ impl Drop for TraceRecipePreview {
     }
 }
 impl TraceRecipePreview {
+    /// Configure the transient Model camera against the authorized producer input.
+    /// Before a job exists, the same camera will be used to create it.
+    pub(crate) fn set_model_camera(&mut self, camera: render::pathtrace::input::TraceCamera) {
+        let Some(data) = self
+            .interest
+            .data()
+            .filter(|data| data.controlled_plan().is_none())
+        else {
+            return;
+        };
+        self.model_camera = Some(camera);
+        if let Some(active) = &mut self.active
+            && !active.job.cancelled
+            && active.data.same_phase(data)
+            && active.job.camera != camera
+        {
+            // Keep the completed front. An already encoded sweep for an obsolete
+            // camera must not replace that front while the GPU receipts drain.
+            active.job.tracer.discard_pending_publication();
+            active.retarget_sampling(camera, data);
+        }
+    }
+
+    pub(crate) fn set_model_exposure(&mut self, exposure: f32) {
+        self.model_exposure = Some(exposure);
+    }
+
     pub fn set_data(&mut self, data: Option<Arc<TraceRecipePreviewData>>) -> Result<(), String> {
         let change = match self.interest.set_data(data) {
             Ok(change) => change,
@@ -297,6 +355,7 @@ impl TraceRecipePreview {
             return Ok(());
         }
         self.pipelines.unwant_current();
+        self.model_camera = None;
         self.error = None;
         self.cancelled = false;
         self.waiting_admission = false;
@@ -317,16 +376,7 @@ impl TraceRecipePreview {
                 if let (Some(active), Some(data)) = (&mut self.active, self.interest.data()) {
                     if active.data.same_phase(data) {
                         if change == TraceRecipeChange::SamplingView {
-                            active.publication.working = (self.interest.generation(), data.clone());
-                            active
-                                .job
-                                .tracer
-                                .set_host_view_tag(self.interest.generation());
-                            active.job.set_view(
-                                data.camera(),
-                                data.settings(),
-                                (data.output().size[0], data.output().size[1]),
-                            );
+                            active.retarget_sampling(data.camera(), data);
                         }
                         if active.data.controlled_plan().is_none() {
                             active.job.target_spp = data.output().samples_per_pixel;
@@ -425,6 +475,7 @@ impl TraceRecipePreview {
     }
     pub fn invalidate(&mut self, reason: impl Into<String>) {
         let _ = self.interest.set_data(None);
+        self.model_camera = None;
         self.error = Some(reason.into());
         self.pending_clear = true;
         self.retire_active();
@@ -543,7 +594,10 @@ impl TraceRecipePreview {
             && self.interest.data().is_some()
             && !self.pipeline_preparing()
             && (self.waiting_admission
-                || self.active.as_ref().is_none_or(|active| active.job.cancelled))
+                || self
+                    .active
+                    .as_ref()
+                    .is_none_or(|active| active.job.cancelled))
     }
     pub fn status(&self) -> TraceRecipeStatus {
         let active = self.active.as_ref().filter(|active| !active.job.cancelled);
@@ -556,6 +610,8 @@ impl TraceRecipePreview {
                     settings: a.job.settings,
                     host_view_tag: a.publication.working.0,
                 })
+            } else if self.model_camera.is_some() {
+                a.current_presentation()
             } else {
                 a.job.tracer.presented_view()
             }
@@ -594,6 +650,7 @@ impl TraceRecipePreview {
             working_epoch: active.map(|a| a.job.tracer.epoch()),
             presented,
             presented_source: active
+                .filter(|_| self.model_camera.is_none() || presented.is_some())
                 .and_then(|a| a.publication.front.as_ref())
                 .map(|(_, data)| data.key().clone()),
             error: self.error.clone(),
@@ -842,7 +899,9 @@ impl TraceRecipePreview {
             self.retire_active();
         }
         if self.error.is_some() || self.cancelled || self.interest.data().is_none() {
-            frame.images.unregister(image);
+            if self.model_exposure.is_none() {
+                frame.images.unregister(image);
+            }
             return Ok(work);
         }
         if !frame.context.device_resources().budget().is_valid() {
@@ -889,7 +948,7 @@ impl TraceRecipePreview {
                 let mut job = RenderJob::new(
                     frame.context.device_resources().clone(),
                     data.prepared().clone(),
-                    data.camera(),
+                    self.model_camera.unwrap_or_else(|| data.camera()),
                     data.output().size[0],
                     data.output().size[1],
                     data.output().samples_per_pixel,
@@ -993,8 +1052,12 @@ impl TraceRecipePreview {
             self.waiting_admission = true;
             work.waiting_admission = true;
         }
+        let exposure = self
+            .model_exposure
+            .unwrap_or(active.data.output().exposure_ev);
         if active.data.controlled_plan().is_some() {
-            let display = static_display::encode(active, frame, image, bounds, self.wake.clone())?;
+            let display =
+                static_display::encode(active, frame, image, bounds, exposure, self.wake.clone())?;
             work.resolved |= display.resolved;
             work.waiting_admission |= display.waiting_admission;
             return Ok(work);
@@ -1003,7 +1066,11 @@ impl TraceRecipePreview {
             .publication
             .encoded(active.job.tracer.publication_pending());
         if !active.job.tracer.has_presentation() {
-            frame.images.unregister(image);
+            // Some transports invalidate the old HDR front on reset. Model can
+            // still display its last resolved image until a new sweep is qualified.
+            if self.model_exposure.is_none() {
+                frame.images.unregister(image);
+            }
             return Ok(work);
         }
         let size = bounds.size();
@@ -1047,7 +1114,7 @@ impl TraceRecipePreview {
                 format: target.format(),
                 size: dimensions,
             },
-            active.data.output().exposure_ev,
+            exposure,
             active.data.output().display_profile,
         )?;
         work.resolved = true;

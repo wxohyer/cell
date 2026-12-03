@@ -432,9 +432,8 @@ impl ModelDocument {
                     return true;
                 }
                 // 普通光栅导航直接编码轨道相机，文档分派器有意跳过读取同步。
-                // 光追则须在此经同一 Host 边界取得新的不可变相机候选。
+                // 光追使用仍获授权的已准备场景更新相机。
                 if self.trace.view.enabled {
-                    self.trace.invalidate_view();
                     self.sync_model_trace(ui, _controller, _asset);
                 }
             }
@@ -475,10 +474,21 @@ impl ModelDocument {
             ModelPreviewData::Effect(_) | ModelPreviewData::Prefab(_) => return,
         };
         let fitting = self.preview.fit_requested;
-        if let Err(error) = self
+        #[cfg(feature = "pathtrace")]
+        let trace_fit = fitting && self.trace_owns_viewport();
+        #[cfg(feature = "pathtrace")]
+        let result = if trace_fit {
+            self.preview
+                .prepare_trace_fit(frame, bounds, source, animation)
+        } else {
+            self.preview
+                .encode(frame, self.image, bounds, Some(source), animation)
+        };
+        #[cfg(not(feature = "pathtrace"))]
+        let result = self
             .preview
-            .encode(frame, self.image, bounds, Some(source), animation)
-        {
+            .encode(frame, self.image, bounds, Some(source), animation);
+        if let Err(error) = result {
             frame.images.unregister(self.image);
             self.render_error = Some(error);
             self.playback.pause();
@@ -583,8 +593,8 @@ impl ModelDocument {
             };
         }
         #[cfg(feature = "pathtrace")]
-        if self.trace.view.enabled && !self.preview.fit_requested && !self.all_meshes_hidden {
-            return self.trace.view.frame_demand(self.active);
+        if self.trace_owns_viewport() && !self.preview.fit_requested {
+            return self.trace.view.frame_demand(true);
         }
         let demand = eui_winit::FrameDemand {
             cpu_preparation_pending: self.preview.cpu_preparation_pending(),
@@ -596,7 +606,9 @@ impl ModelDocument {
             let mut demand = demand;
             // 播放动画或明确切换光栅后，仍须排空已提交光追工作；
             // false 禁止隐藏采样/准备。
-            demand.merge(self.trace.view.frame_demand(false));
+            let trace_active =
+                self.trace.view.enabled && !self.preview.fit_requested && !self.all_meshes_hidden;
+            demand.merge(self.trace.view.frame_demand(trace_active));
             demand
         }
         #[cfg(not(feature = "pathtrace"))]

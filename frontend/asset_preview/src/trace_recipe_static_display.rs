@@ -109,6 +109,7 @@ pub(super) fn encode(
     frame: &mut UiGpuFrame<'_>,
     image: ExternalImageId,
     bounds: Rect,
+    exposure: f32,
     wake: Option<render::pathtrace::job::Wake>,
 ) -> Result<TraceRecipeFrameWork, String> {
     let mut work = TraceRecipeFrameWork::default();
@@ -129,7 +130,7 @@ pub(super) fn encode(
     let dimensions = (raw.width, raw.height);
     let key = DisplayKey {
         epoch: raw.epoch,
-        exposure: active.data.output().exposure_ev.to_bits(),
+        exposure: exposure.to_bits(),
         profile: active.data.output().display_profile,
     };
     if active.static_display.pending() {
@@ -183,7 +184,7 @@ pub(super) fn encode(
         return Ok(work);
     }
     let (rgba, _) = raw.tone_mapped_rgba8_profile_admitted(
-        active.data.output().exposure_ev,
+        exposure,
         active.data.output().display_profile,
         |bytes| {
             frame

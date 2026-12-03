@@ -120,7 +120,6 @@ impl ModelDocument {
         self.apply_settings();
         #[cfg(feature = "pathtrace")]
         if self.trace.view.enabled {
-            self.trace.invalidate_view();
             self.sync_model_trace(ui, _port, _asset);
         }
         #[cfg(not(feature = "pathtrace"))]
@@ -387,7 +386,11 @@ impl ModelDocument {
                 self.preview.orbit = Default::default();
                 self.preview.fit_requested = true;
             }
-            A::Exposure(v) if v.is_finite() => self.exposure = v.clamp(-4., 4.),
+            A::Exposure(v) if v.is_finite() => {
+                self.exposure = v.clamp(-4., 4.);
+                self.preview.set_exposure(2_f32.powf(self.exposure));
+                return true;
+            }
             A::Intensity(v) if v.is_finite() => {
                 self.environment_intensity = v.clamp(0., 16.);
             }
@@ -470,7 +473,6 @@ impl ModelDocument {
         self.apply_settings();
         #[cfg(feature = "pathtrace")]
         if self.trace.view.enabled {
-            self.trace.invalidate_view();
             self.sync_model_trace(ui, _port, _asset);
         } else if self.trace_resume_pending() {
             self.sync_model_trace(ui, _port, _asset);

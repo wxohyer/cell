@@ -390,7 +390,7 @@ impl RenderRecipeDocument {
                     && self.trace.qualified;
                 let next = match self.trace.encode(frame, self.image, bounds, eligible) {
                     Err(error) => error,
-                    Ok(()) => self.trace.status_text(),
+                    Ok(_) => self.trace.status_text(),
                 };
                 self.set_feedback_message(next);
                 return;
@@ -1293,7 +1293,7 @@ impl RecipeTraceView {
         image: ExternalImageId,
         bounds: math::Rect,
         eligible: bool,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         use crate::trace_recipe_preview::TraceRecipeAllowance;
         use render::core::gpu_work::{GpuWorkPriority, GpuWorkScheduler};
         let generation = frame.context.device_resources().budget().generation();
@@ -1314,7 +1314,7 @@ impl RecipeTraceView {
         if !eligible || self.cancelled {
             self.withdraw();
             frame.images.unregister(image);
-            return Ok(());
+            return Ok(false);
         }
         // 暂停 Core 的 needs_encode 仅表示有界收尾，不是新采样。
         let wants_work =
@@ -1360,7 +1360,7 @@ impl RecipeTraceView {
         });
         let work = result?;
         self.actual_batch = work.sampling_pixels.or(self.actual_batch);
-        Ok(())
+        Ok(work.resolved)
     }
     pub(crate) fn frame_demand(&self, active: bool) -> eui_winit::FrameDemand {
         eui_winit::FrameDemand {

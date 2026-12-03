@@ -223,13 +223,24 @@ impl ModelPreview {
         source: Option<ModelPreviewSource<'_>>,
         animation: Option<(&AnimationClip, f64)>,
     ) -> Result<(), String> {
-        let result = self.encode_inner(frame, image, bounds, source, animation);
+        let result = self.encode_inner(frame, Some(image), bounds, source, animation);
         if result.is_err() {
             frame.images.unregister(image);
             self.clear_resources();
         }
         result
     }
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn prepare_trace_fit(
+        &mut self,
+        frame: &mut UiGpuFrame<'_>,
+        bounds: Rect,
+        source: ModelPreviewSource<'_>,
+        animation: Option<(&AnimationClip, f64)>,
+    ) -> Result<(), String> {
+        self.encode_inner(frame, None, bounds, Some(source), animation)
+    }
+
     pub fn suspend_gpu_preparation(&mut self) {
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.renderer.cancel_streamed_update();
@@ -259,7 +270,7 @@ impl ModelPreview {
     fn encode_inner(
         &mut self,
         frame: &mut UiGpuFrame<'_>,
-        image: ExternalImageId,
+        image: Option<ExternalImageId>,
         bounds: Rect,
         source: Option<ModelPreviewSource<'_>>,
         animation: Option<(&AnimationClip, f64)>,
@@ -267,7 +278,9 @@ impl ModelPreview {
         self.deferred = false;
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
-            frame.images.unregister(image);
+            if let Some(image) = image {
+                frame.images.unregister(image);
+            }
             return Ok(());
         }
         let mut dimensions = target_size(
@@ -434,6 +447,9 @@ impl ModelPreview {
             }
             self.fit_requested = false;
         }
+        let Some(image) = image else {
+            return Ok(());
+        };
         gpu.view.set_mesh_preview_shading(shading);
         let mut camera = if let Some(r) = &self.recipe {
             gpu.view.set_shading(ShadingSettings {

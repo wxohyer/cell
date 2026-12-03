@@ -17,6 +17,7 @@ pub(super) struct ModelTrace {
     pose: Option<ModelTracePose>,
     environment_digest: Option<[u8; 32]>,
     discard_image: bool,
+    pub(super) showing_trace: bool,
     view_size: Option<Vec2>,
     issue: Option<String>,
     gpu_failed: bool,
@@ -37,6 +38,7 @@ impl ModelTrace {
             pose: None,
             environment_digest: None,
             discard_image: false,
+            showing_trace: false,
             view_size: None,
             issue: None,
             gpu_failed: false,
@@ -244,7 +246,6 @@ impl ModelDocument {
         p.output.samples_per_pixel = self.controls.trace_samples();
         p.output.batch_pixels = [4_096, 65_536, 262_144, 1_048_576][choice(TraceField::Batch)];
         p.output.display_profile = RecipeDisplayProfile::ALL[choice(TraceField::Display)];
-        p.output.exposure_ev = self.exposure;
         p.stage = RecipeStage::Parts {
             recipe: crate::model_stage::stage_recipe(
                 self.controls.stage,
@@ -411,7 +412,7 @@ impl ModelDocument {
             return;
         }
         self.trace.view_size = Some(size);
-        let parameters = match self.trace_parameters(size) {
+        let current = match self.trace_parameters(size) {
             Ok(parameters) => parameters,
             Err(error) => {
                 self.trace.fail(error);
@@ -434,41 +435,83 @@ impl ModelDocument {
         };
         let environment = self.active_light_environment().cloned();
         let environment_digest = environment.as_ref().map(|e| e.prepared().digest());
-        if self.trace.environment_digest != environment_digest
-            || self.trace.parameters.as_ref() != Some(&parameters)
+        let phase_changed = self.trace.environment_digest != environment_digest
             || self.trace.pose.as_ref() != Some(&pose)
-        {
-            self.trace.generation = self
-                .trace
-                .generation
-                .checked_add(1)
-                .expect("model trace generation exhausted");
+            || self.trace.parameters.as_ref().is_none_or(|submitted| {
+                submitted.stage != current.stage
+                    || submitted.lighting != current.lighting
+                    || submitted.material_overrides != current.material_overrides
+            });
+        if phase_changed {
             self.trace.invalidate_view();
-            self.trace.parameters = Some(parameters.clone());
-            self.trace.pose = Some(pose.clone());
-            self.trace.environment_digest = environment_digest;
         }
         port.set_model_trace_cpu_residency(
             self.trace_external_cpu_upper_bytes()
                 .saturating_add(self.trace.view.other_document_cpu),
             &self.model_trace_retained_inputs(),
         );
-        port.request_model_trace_preview(
-            asset,
-            &parameters,
-            &pose,
-            self.trace.generation,
-            environment.as_ref(),
-        );
+        let mut ready = port.model_trace_preview_data(asset);
+        let mut parameters = current.clone();
+        if !phase_changed
+            && let Some(submitted) = &self.trace.parameters
+            && !ready
+                .as_ref()
+                .is_some_and(|data| data.controlled_plan().is_some())
+        {
+            // Camera edits do not supersede an in-flight scene input. Once it arrives,
+            // convert the current camera in that exact prepared coordinate frame.
+            parameters.camera.clone_from(&submitted.camera);
+        }
+        if self.trace.parameters.as_ref() != Some(&parameters) {
+            self.trace.generation = self
+                .trace
+                .generation
+                .checked_add(1)
+                .expect("model trace generation exhausted");
+            self.trace.discard_image |= self.trace.view.qualified;
+            self.trace.view.hold_for_qualification();
+            self.trace.issue = None;
+            self.trace.gpu_failed = false;
+            self.trace.parameters = Some(parameters.clone());
+            self.trace.pose = Some(pose.clone());
+            self.trace.environment_digest = environment_digest;
+        }
+        let matches_request = |data: &crate::trace_recipe_data::TraceRecipePreviewData| {
+            data.key().candidate_generation == self.trace.generation
+                && data.definition().settings.parameters() == parameters
+        };
+        if ready.as_deref().is_none_or(|data| !matches_request(data)) {
+            port.request_model_trace_preview(
+                asset,
+                &parameters,
+                &pose,
+                self.trace.generation,
+                environment.as_ref(),
+            );
+            ready = port.model_trace_preview_data(asset);
+        }
         if let Some(error) = port.model_trace_preview_error(asset) {
             self.trace.fail(error.into());
-        } else if let Some(data) = port.model_trace_preview_data(asset) {
-            if !self.trace.gpu_failed
-                && data.key().candidate_generation == self.trace.generation
-                && data.definition().settings.parameters() == parameters
-            {
-                match self.trace.view.producer.set_data(Some(data)) {
+        } else if let Some(data) = ready.filter(|data| matches_request(data)) {
+            if !self.trace.gpu_failed {
+                let camera = match render::pathtrace::recipe_input::camera_at(
+                    &current,
+                    data.source_origin(),
+                    data.prepared_origin(),
+                ) {
+                    Ok(camera) => camera,
+                    Err(error) => {
+                        self.trace.discard_image |= self.trace.showing_trace;
+                        self.trace.view.hold_for_qualification();
+                        self.trace.issue = Some(error);
+                        self.set_message(ui, self.model_trace_status());
+                        return;
+                    }
+                };
+                let installed = self.trace.view.producer.set_data(Some(data));
+                match installed {
                     Ok(()) => {
+                        self.trace.view.producer.set_model_camera(camera);
                         self.trace.issue = None;
                         self.trace.view.qualified = true;
                         self.trace.view.producer.set_paused(self.trace.view.paused);
@@ -478,14 +521,22 @@ impl ModelDocument {
                         self.trace.fail(error);
                     }
                 }
-            } else {
-                self.trace.view.hold_for_qualification();
             }
         } else {
+            self.trace.discard_image |= self.trace.view.qualified;
             self.trace.view.hold_for_qualification();
         }
         self.set_message(ui, self.model_trace_status());
     }
+    pub(super) fn trace_owns_viewport(&self) -> bool {
+        self.active
+            && self.trace.view.enabled
+            && self.trace.authorized
+            && !self.trace.view.cancelled
+            && !self.all_meshes_hidden
+            && self.trace.issue.is_none()
+    }
+
     pub(super) fn encode_model_trace(
         &mut self,
         ui: &DeclarativeUi,
@@ -493,8 +544,18 @@ impl ModelDocument {
     ) -> bool {
         if std::mem::take(&mut self.trace.discard_image) {
             frame.images.unregister(self.image);
+            self.trace.showing_trace = false;
         }
-        if !self.trace.view.enabled || self.all_meshes_hidden || self.preview.fit_requested {
+        if !self.trace_owns_viewport() {
+            self.trace.showing_trace = false;
+            return false;
+        }
+        // The external image ID is shared with raster. Only a confirmed Trace
+        // resolve can be retained while waiting for another camera.
+        if !self.trace.showing_trace {
+            frame.images.unregister(self.image);
+        }
+        if self.preview.fit_requested {
             return false;
         }
         let bounds = ui
@@ -505,24 +566,29 @@ impl ModelDocument {
         if self.trace.view_size != Some(bounds.size()) {
             let first = !self.trace.resync_after_fit;
             self.trace.resync_after_fit = true;
-            if self.trace.view.qualified {
-                frame.images.unregister(self.image);
-            }
             self.trace.view.hold_for_qualification();
             if first && let Some(wake) = &self.trace.view.wake {
                 wake();
             }
         }
-        if !self.active || !self.trace.authorized || !self.trace.view.qualified {
-            return false;
+        if !self.trace.view.qualified {
+            return true;
         }
-        if let Err(error) = self.trace.view.encode(frame, self.image, bounds, true) {
-            self.trace.gpu_failed = true;
-            self.trace.fail(error);
-            self.feedback_pending = true;
-            return false;
+        self.trace.view.producer.set_model_exposure(self.exposure);
+        match self.trace.view.encode(frame, self.image, bounds, true) {
+            Ok(resolved) => {
+                self.trace.showing_trace = (resolved || self.trace.showing_trace)
+                    && frame.images.get(self.image).is_some();
+                true
+            }
+            Err(error) => {
+                self.trace.showing_trace = false;
+                self.trace.gpu_failed = true;
+                self.trace.fail(error);
+                self.feedback_pending = true;
+                false
+            }
         }
-        true
     }
 }
 

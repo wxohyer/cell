@@ -182,7 +182,7 @@ fn global_preference_automatically_enables_readonly_model_and_pending_blocks_req
     assert!(port.clears > clears);
 }
 #[test]
-fn navigation_requalifies_camera_and_hidden_tab_does_not_request() {
+fn navigation_keeps_inflight_input_and_hidden_tab_does_not_request() {
     let (mut ui, mut doc, mut port, asset) = fixture();
     port.setting = Ok(Some(true));
     doc.sync(&mut ui, &mut port, asset, true);
@@ -191,12 +191,11 @@ fn navigation_requalifies_camera_and_hidden_tab_does_not_request() {
     let action = ImageViewportAction::PrimaryDrag(Vec2::new(70., 20.)).to_ui(doc.viewport);
     assert!(doc.action(&mut ui, &mut port, asset, &action));
     assert!(!doc.trace.view.qualified);
-    // 真实文档分派器不为只读视口导航触发同步；
-    // 一次语义 Orbit 必须自行请求新的不可变光追相机。
+    // The pending factory may be polled again, but it keeps the same request.
     assert_eq!(port.requests.len(), requests_before_navigation + 1);
-    let (after, next) = port.requests.last().unwrap();
-    assert_ne!(before.camera, after.camera);
-    assert!(*next > generation);
+    assert_eq!(port.requests.last().unwrap(), &(before.clone(), generation));
+    let current = doc.trace_parameters(doc.trace.view_size.unwrap()).unwrap();
+    assert_ne!(before.camera, current.camera);
     let requests = port.requests.len();
     doc.sync(&mut ui, &mut port, asset, false);
     assert_eq!(port.requests.len(), requests);
@@ -225,6 +224,59 @@ fn navigation_requalifies_camera_and_hidden_tab_does_not_request() {
     assert!(doc.trace.view.enabled);
     assert!(port.requests.len() > requests);
 }
+#[test]
+fn qualified_camera_and_exposure_do_not_request_another_host_input() {
+    use crate::model_controls::ModelControlAction;
+    use render::pathtrace::recipe_input::{camera_at, trace_settings_at};
+
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, true);
+    let (parameters, generation) = port.requests.last().unwrap().clone();
+
+    let mut handoff = crate::trace_recipe_preview::tests::fixture();
+    handoff.key.candidate_generation = generation;
+    handoff.key.version.asset = handoff.key.model.asset;
+    handoff.camera =
+        camera_at(&parameters, handoff.source_origin, handoff.prepared_origin).unwrap();
+    handoff.settings =
+        trace_settings_at(&parameters, handoff.source_origin, handoff.prepared_origin).unwrap();
+    handoff.output = parameters.output.clone();
+    Arc::make_mut(&mut handoff.definition).settings = ProjectRecipeSettings {
+        camera: parameters.camera.clone(),
+        trace: parameters.trace.clone(),
+        output: parameters.output.clone(),
+        stage: parameters.stage.clone(),
+        lighting: parameters.lighting.clone(),
+    };
+    let data = Arc::new(
+        crate::trace_recipe_data::TraceRecipePreviewData::new_from_host(handoff, Arc::new(()))
+            .unwrap(),
+    );
+    port.trace_data = Some(data.clone());
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert!(doc.trace.view.qualified);
+    let request_count = port.requests.len();
+    for dx in [0.5, 1., -0.2] {
+        let action = ImageViewportAction::PrimaryDrag(Vec2::new(dx, 0.)).to_ui(doc.viewport);
+        assert!(doc.action(&mut ui, &mut port, asset, &action));
+    }
+    assert!(doc.handle_control_action(
+        &mut ui,
+        ModelControlAction::Exposure(1.5),
+        &mut port,
+        asset
+    ));
+    assert_eq!(doc.exposure, 1.5);
+    assert_eq!(port.requests.len(), request_count);
+    assert_eq!(doc.trace.generation, generation);
+    assert!(doc.trace.view.qualified);
+    assert!(Arc::ptr_eq(
+        doc.trace.view.producer.retained_inputs()[0],
+        &data
+    ));
+}
+
 #[test]
 fn stale_host_completion_never_qualifies_camera_or_setting_pending() {
     let (mut ui, mut doc, mut port, asset) = fixture();
@@ -619,7 +671,8 @@ fn explicit_trace_uses_view_only_qualification_and_each_raster_mode_retires_it()
             asset,
         ));
         assert_eq!(port.requests.len(), requests + 1);
-        assert!((port.requests.last().unwrap().0.camera.fov_y_degrees - fov).abs() < 0.01);
+        let current = doc.trace_parameters(doc.trace.view_size.unwrap()).unwrap();
+        assert!((current.camera.fov_y_degrees - fov).abs() < 0.01);
         assert!(doc.handle_control_action(
             &mut ui,
             ModelControlAction::Camera(CameraField::Fov, fov),
@@ -813,7 +866,8 @@ fn replacing_the_same_named_panorama_restarts_sampling_with_the_new_linear_pixel
         -std::f32::consts::FRAC_PI_2
     );
     assert_eq!(parameters.trace.environment_intensity, 0.75);
-    assert_eq!(parameters.output.exposure_ev, 1.);
+    assert_eq!(parameters.output.exposure_ev, 0.);
+    assert_eq!(doc.exposure, 1.);
 }
 
 #[test]

@@ -288,6 +288,10 @@ impl<S: AsyncStorage> Session<S> {
             ProjectCommand::CreateAsset { .. } | ProjectCommand::CreateFolder { .. } => {
                 "project.resource.create"
             }
+            ProjectCommand::RenameEntry {
+                target: ProjectEntryRef::Folder { .. },
+                ..
+            } => "project.resource.rename",
             ProjectCommand::ImportDocumentResources { .. } => "project.resource.import",
             ProjectCommand::SetEntrypoint { .. } => "project.resource.set_entrypoint",
             ProjectCommand::SaveAll => "project.domain.commit",
@@ -365,7 +369,15 @@ impl<S: AsyncStorage> Session<S> {
                     .document_folder_paths()
                     .map_err(|error| port(operation, invalid(error)))?;
                 let path = self
-                    .check_creation_path(&reader, &head, &parent, &name, &folders, &mut budget)
+                    .check_creation_path(
+                        &reader,
+                        &head,
+                        &parent,
+                        &name,
+                        &folders,
+                        None,
+                        &mut budget,
+                    )
                     .await
                     .map_err(|error| port(operation, error))?;
                 folders.insert(path.clone());
@@ -385,6 +397,64 @@ impl<S: AsyncStorage> Session<S> {
                 vec![ProjectChange::EntryCreated {
                     entry: Box::new(entry),
                 }]
+            }
+            ProjectCommand::RenameEntry {
+                target: ProjectEntryRef::Folder { path },
+                name,
+            } => {
+                let mut manifest = (*manifest).clone();
+                let folders = manifest
+                    .document_folder_paths()
+                    .map_err(|error| port(operation, invalid(error)))?;
+                if !folders.contains(&path) {
+                    return Err(port(
+                        operation,
+                        unsupported("only explicit directories can be renamed"),
+                    ));
+                }
+                let folder = crate::transaction::folder_snapshot(self.project(), path.clone());
+                if folder.display_name == name {
+                    Vec::new()
+                } else {
+                    let destination = self
+                        .check_creation_path(
+                            &reader,
+                            &head,
+                            &folder.parent.expect("folder always has a parent"),
+                            &name,
+                            &folders,
+                            Some(&path),
+                            &mut budget,
+                        )
+                        .await
+                        .map_err(|error| port(operation, error))?;
+                    let folders = folders
+                        .into_iter()
+                        .map(|entry| match entry.as_str().strip_prefix(path.as_str()) {
+                            Some(suffix) if suffix.is_empty() || suffix.starts_with('/') => {
+                                AssetPath::new(format!("{}{suffix}", destination.as_str()))
+                                    .map_err(|error| port(operation, invalid(error.to_string())))
+                            }
+                            _ => Ok(entry),
+                        })
+                        .collect::<PortResult<BTreeSet<_>>>()?;
+                    manifest
+                        .set_document_folder_paths(folders)
+                        .map_err(|error| port(operation, invalid(error)))?;
+                    let metadata = ProjectMetadata {
+                        manifest,
+                        policies: self.metadata.policies.clone(),
+                    };
+                    next.metadata = segment
+                        .append_page(&metadata.encode().map_err(|error| port(operation, error))?)
+                        .map_err(|error| port(operation, error))?;
+                    manifest_update = Some(Arc::new(metadata.manifest));
+                    vec![ProjectChange::EntryRenamed {
+                        target: folder.key,
+                        before: folder.display_name,
+                        after: name,
+                    }]
+                }
             }
             ProjectCommand::SetEntrypoint { role, asset } => {
                 crate::transaction::validate_entrypoint_role(&role)
@@ -630,6 +700,7 @@ impl<S: AsyncStorage> Session<S> {
         parent: &ProjectEntryRef,
         name: &str,
         folders: &BTreeSet<AssetPath>,
+        rename_source: Option<&AssetPath>,
         budget: &mut DocumentStorageReadBudget,
     ) -> Result<AssetPath> {
         crate::transaction::validate_name(name)?;
@@ -670,6 +741,13 @@ impl<S: AsyncStorage> Session<S> {
             let bytes = reader.read_record(row.metadata, PAGE_LIMIT, budget).await?;
             let existing = decode_asset(self.project(), row.asset, &bytes)?;
             let existing = existing.path.as_str();
+            if rename_source.is_some_and(|source| {
+                existing == source.as_str() || nested(existing, source.as_str())
+            }) {
+                return Err(unsupported(
+                    "directories containing resources cannot be renamed",
+                ));
+            }
             if existing == path.as_str()
                 || nested(existing, path.as_str())
                 || nested(path.as_str(), existing)
@@ -704,7 +782,7 @@ impl<S: AsyncStorage> Session<S> {
     ) -> Result<(Opened, Record)> {
         let folders = manifest.document_folder_paths().map_err(invalid)?;
         let path = self
-            .check_creation_path(reader, head, parent, &name, &folders, budget)
+            .check_creation_path(reader, head, parent, &name, &folders, None, budget)
             .await?;
         let source = DocumentDirectorySource::Author(head.author_directory);
         let asset = cell_id::NamespacedIdGenerator::new(self.project().into_raw())

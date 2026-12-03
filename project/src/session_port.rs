@@ -819,6 +819,13 @@ pub trait ProjectSessionQueryPort {
             .map_err(project_browser_query_port_error)
     }
 
+    /// Explicit document-project directories whose subtrees have no resource entries.
+    fn renamable_document_folders(
+        &self,
+    ) -> Result<std::collections::BTreeSet<String>, ProjectSessionPortError> {
+        Ok(Default::default())
+    }
+
     fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError>;
 
     fn current_catalog(&self) -> Result<ResourceCatalog, ProjectSessionPortError>;

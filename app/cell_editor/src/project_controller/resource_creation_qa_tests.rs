@@ -95,7 +95,7 @@ fn fixture() -> (tempfile::TempDir, ProjectController) {
 }
 
 #[test]
-fn resource_creation_qa_browser_creates_empty_directory_and_reopens_it() {
+fn resource_creation_qa_browser_creates_renames_and_reopens_empty_directory() {
     let (temporary, mut controller) = fixture();
     let wait_for_recovery = |controller: &mut ProjectController| {
         let deadline = Instant::now() + Duration::from_secs(30);
@@ -134,6 +134,7 @@ fn resource_creation_qa_browser_creates_empty_directory_and_reopens_it() {
         .expect("project root")
         .key
         .clone();
+    let root = parent.clone();
     for _ in 0..2 {
         let created = controller.handle(
             PROJECT_BROWSER_SOURCE_ID,
@@ -152,10 +153,52 @@ fn resource_creation_qa_browser_creates_empty_directory_and_reopens_it() {
                     && item.label == "New Folder"
                     && item.parent_key.as_deref() == Some(parent.as_str())
             })
+            .filter(|item| item.capabilities.rename)
             .expect("created directory appears under the requested parent")
             .key
             .clone();
     }
+    let outer = "folder:New Folder";
+    let rename = |controller: &mut ProjectController, name: &str| {
+        controller.handle(
+            PROJECT_BROWSER_SOURCE_ID,
+            ProjectExplorerAction::CommitRename {
+                key: outer.into(),
+                name: name.into(),
+            },
+        )
+    };
+    let initial = rename(&mut controller, "New Folder");
+    assert!(initial.error_code.is_none(), "{initial:?}");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let unchanged = loop {
+        if let Some(result) = controller.poll_async() {
+            break result;
+        }
+        assert!(Instant::now() < deadline, "rename did not settle");
+        std::thread::yield_now();
+    };
+    assert!(unchanged.finish_rename, "{unchanged:?}");
+    assert!(unchanged.error_code.is_none(), "{unchanged:?}");
+    let renamed = rename(&mut controller, "Gearbox");
+    complete(&mut controller, renamed);
+    wait_for_recovery(&mut controller);
+    assert!(controller.model.items.iter().any(|item| {
+        item.key == "folder:Gearbox"
+            && item.parent_key.as_deref() == Some(root.as_str())
+            && item.capabilities.rename
+    }));
+    assert!(controller.model.items.iter().any(|item| {
+        item.key == "folder:Gearbox/New Folder"
+            && item.parent_key.as_deref() == Some("folder:Gearbox")
+    }));
+    assert!(
+        !controller
+            .model
+            .items
+            .iter()
+            .any(|item| item.key == outer || item.key == parent)
+    );
     let saved = controller.save_project();
     complete(&mut controller, saved);
     wait_for_recovery(&mut controller);
@@ -171,12 +214,17 @@ fn resource_creation_qa_browser_creates_empty_directory_and_reopens_it() {
         ProjectAccessMode::ReadOnly,
     );
     complete(&mut reopened, opened);
+    assert!(reopened.model.items.iter().any(|item| {
+        item.key == "folder:Gearbox/New Folder"
+            && item.kind == ProjectExplorerItemKind::Folder
+            && !item.capabilities.rename
+    }));
     assert!(
-        reopened
+        !reopened
             .model
             .items
             .iter()
-            .any(|item| item.key == parent && item.kind == ProjectExplorerItemKind::Folder)
+            .any(|item| item.key == outer || item.key == parent)
     );
 }
 

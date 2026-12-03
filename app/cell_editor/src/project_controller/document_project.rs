@@ -854,6 +854,31 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         })
     }
 
+    fn renamable_document_folders(
+        &self,
+    ) -> Result<std::collections::BTreeSet<String>, ProjectSessionPortError> {
+        let mut folders = self
+            .session
+            .project_manifest(ProjectDocumentSource::Author)?
+            .document_folder_paths()
+            .map_err(|cause| error(ProjectSessionErrorCode::InvalidTarget, cause))?
+            .into_iter()
+            .map(|path| path.as_str().to_owned())
+            .collect::<std::collections::BTreeSet<_>>();
+        if !folders.is_empty() {
+            for record in self.records()?.assets.values() {
+                let path = record.path.as_str();
+                for (separator, _) in path.match_indices('/') {
+                    folders.remove(&path[..separator]);
+                }
+                if folders.is_empty() {
+                    break;
+                }
+            }
+        }
+        Ok(folders)
+    }
+
     fn history_state(&self) -> Result<ProjectHistoryState, ProjectSessionPortError> {
         self.session.authorize_project_view()?;
         Ok(ProjectHistoryState::default())
@@ -1123,6 +1148,10 @@ fn is_project_command(command: &ProjectCommand) -> bool {
         ProjectCommand::SaveAll
             | ProjectCommand::CreateAsset { .. }
             | ProjectCommand::CreateFolder { .. }
+            | ProjectCommand::RenameEntry {
+                target: ProjectEntryRef::Folder { .. },
+                ..
+            }
             | ProjectCommand::SetEntrypoint { .. }
     )
 }

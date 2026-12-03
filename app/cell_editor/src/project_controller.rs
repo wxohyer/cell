@@ -4929,7 +4929,10 @@ impl ProjectController {
                 self.scene_import_cancel = None;
                 if result.status == ProjectCommandStatus::Validated && result.diagnostics.is_empty()
                 {
-                    return outcome(format!("{label} · 无变化"));
+                    return ProjectControllerOutcome {
+                        finish_rename: effects.finish_rename,
+                        ..outcome(format!("{label} · 无变化"))
+                    };
                 }
                 if result.status == ProjectCommandStatus::AcceptedInSession {
                     // The direct import API carries the original Diff, but its Revision
@@ -6307,11 +6310,21 @@ fn model_from_project_snapshot(
         model.message = "项目目录".into();
     }
     if read_only || document_scope {
-        for item in &mut model.items {
+        let renamable = if document_scope && !read_only {
+            session
+                .renamable_document_folders()
+                .map_err(|error| error.to_string())?
+        } else {
+            Default::default()
+        };
+        for (entry, item) in snapshot.entries.iter().zip(&mut model.items) {
             if read_only {
                 item.capabilities.create = false;
             }
-            item.capabilities.rename = false;
+            item.capabilities.rename &= matches!(
+                &entry.key,
+                ProjectEntryRef::Folder { path } if renamable.contains(path.as_str())
+            );
             item.capabilities.duplicate = false;
             item.capabilities.delete = false;
         }

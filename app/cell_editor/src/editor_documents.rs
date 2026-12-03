@@ -2657,7 +2657,7 @@ impl EditorDocuments {
                         }
                         ViewportIntent::Zoom(delta) => {
                             preview.stop_camera_view();
-                            preview.orbit.zoom(delta.y)
+                            preview.orbit.zoom(-delta.y)
                         }
                         _ => Ok(()),
                     };
@@ -3474,4 +3474,64 @@ fn sync_navigation(ui: &mut DeclarativeUi, id: WidgetId, orbit: &render::three_d
             .unwrap()
             .set_model(crate::scene_tools::navigation_model(orbit));
     });
+}
+
+#[cfg(test)]
+#[test]
+fn scene_viewport_scroll_zooms_in_the_reversed_direction() {
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    let mut ui = DeclarativeUi::new_with_theme(
+        "<Frame><Label text=\"Scene\"/></Frame>",
+        "",
+        &eui::WidgetFactoryRegistry::new(),
+        Default::default(),
+        eui::Theme::default(),
+        eui::FontAtlas::default(),
+    )
+    .unwrap();
+    let (root, document) = SceneDocumentView::new_with_theme(&ui.theme());
+    let viewport = document.ids.viewport;
+    let root_id = root.id();
+    let mut grid = WorkbenchViewGrid::new();
+    grid.add_group("main");
+    grid.add_view("main", WorkbenchView::new("scene", "Scene", root));
+    let mut documents = EditorDocuments::new(grid.id());
+    documents.active = Some("scene".into());
+    documents.records.insert(
+        "scene".into(),
+        Record {
+            document_view: None,
+            asset: SystemIdGenerator.generate(),
+            kind: EditorKind::Scene,
+            root: root_id,
+            title: "Scene".into(),
+            surface: Surface::Scene(Box::new(document)),
+            spatial: None,
+            blueprint_metadata_context: None,
+            blueprint_metadata_definition: None,
+            ui_observation: None,
+        },
+    );
+    let scene = ui.runtime_mut().scene_mut();
+    let host = scene.root().id();
+    scene
+        .with_widget_mut(host, |widget| {
+            widget
+                .as_any_mut()
+                .downcast_mut::<eui::FrameContainer>()
+                .unwrap()
+                .set_content(Box::new(grid));
+        })
+        .unwrap();
+    scene.update(Vec2::new(1200., 800.), eui::UiInput::default());
+
+    for (dy, zooms_in) in [(40., false), (-40., true)] {
+        let before = documents.scene_camera_for_test().distance();
+        let wheel = ImageViewportAction::Wheel(Vec2::new(0., dy)).to_ui(viewport);
+        documents.camera_action(&mut ui, &wheel).unwrap().unwrap();
+        let after = documents.scene_camera_for_test().distance();
+        assert_ne!(after, before);
+        assert_eq!(after < before, zooms_in);
+    }
 }

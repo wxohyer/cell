@@ -1,5 +1,5 @@
 use eui::{
-    CursorIcon, EventContext, PointerButton, PointerEventKind, Renderer, StrokeStyle,
+    CursorIcon, EventContext, IconRequestCollector, PointerButton, PointerEventKind, Renderer, StrokeStyle,
     TabBarVisibility, TabPage, TabStyle, TabView, UiActionKind, UiActionValue, UiEvent,
     UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetVisibility,
 };
@@ -993,6 +993,7 @@ pub struct SideBarHost {
     pages: Vec<SideBarPageInfo>,
     tabs: TabView,
     toolbar: Option<WidgetRef>,
+    title_icon: Option<ActivityIcon>,
     view_axis: SideBarViewAxis,
     theme: eui::Theme,
     style: SideBarHostStyle,
@@ -1032,6 +1033,7 @@ impl SideBarHost {
             pages: Vec::new(),
             tabs,
             toolbar: None,
+            title_icon: None,
             view_axis: SideBarViewAxis::Vertical,
             theme: eui::Theme::default(),
             style: SideBarHostStyle::default(),
@@ -1420,6 +1422,11 @@ impl SideBarHost {
         self.dirty = true;
     }
 
+    pub fn set_title_icon(&mut self, icon: Option<ActivityIcon>) {
+        self.title_icon = icon;
+        self.dirty = true;
+    }
+
     pub fn view_axis(&self) -> SideBarViewAxis {
         self.view_axis
     }
@@ -1503,6 +1510,14 @@ impl SideBarHost {
         &mut self.style
     }
 
+    fn title_icon_bounds(&self) -> Rect {
+        let height = self.style.title_height.min(self.bounds.height());
+        Rect::from_center_size(
+            self.bounds.min + Vec2::new(20.0, height * 0.5),
+            Vec2::splat(16.0),
+        )
+    }
+
     fn active_title(&self) -> &str {
         self.active_key()
             .and_then(|key| self.pages.iter().find(|page| page.key == key))
@@ -1518,6 +1533,15 @@ impl Default for SideBarHost {
 }
 
 impl Widget for SideBarHost {
+    fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        if self.visible
+            && self.tabs.tab_bar_visibility() == TabBarVisibility::Hidden
+            && let Some(icon) = &self.title_icon
+        {
+            icon.collect_icon_request(collector, self.title_icon_bounds(), 16.0);
+        }
+    }
+
     fn id(&self) -> WidgetId {
         self.id
     }
@@ -1604,12 +1628,18 @@ impl Widget for SideBarHost {
                 ),
             );
             renderer.draw_rect(title_bounds, Some(self.style.title_background), None);
+            let title_offset = if let Some(icon) = &self.title_icon {
+                icon.render(renderer, self.title_icon_bounds(), 16.0, self.style.title);
+                34.0
+            } else {
+                12.0
+            };
             renderer.draw_text(
-                title_bounds.min + Vec2::new(12.0, 11.0),
+                title_bounds.min + Vec2::new(title_offset, 11.0),
                 self.active_title(),
                 self.style.title,
                 11.0,
-                Some((title_bounds.width() - 24.0).max(0.0)),
+                Some((title_bounds.width() - title_offset - 12.0).max(0.0)),
             );
         }
         renderer.render_widget(&self.tabs);

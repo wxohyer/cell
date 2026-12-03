@@ -420,7 +420,7 @@ impl ModelDocument {
             let result = match nav.intent() {
                 ViewportIntent::Orbit(d) => self.preview.orbit.rotate(d),
                 ViewportIntent::Pan(d) => self.preview.orbit.pan(d, size),
-                ViewportIntent::Zoom(d) => self.preview.orbit.zoom(d.y),
+                ViewportIntent::Zoom(d) => self.preview.orbit.zoom(-d.y),
                 _ => Ok(()),
             };
             if let Err(error) = result {

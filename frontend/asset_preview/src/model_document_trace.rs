@@ -30,7 +30,7 @@ impl ModelTrace {
         Self {
             view: RecipeTraceView::new(),
             preference_enabled: false,
-            follow_preference: true,
+            follow_preference: false,
             resume_after_playback: false,
             authorized: false,
             generation: 0,
@@ -284,11 +284,13 @@ impl ModelDocument {
         Ok(p)
     }
     pub(super) fn disable_model_trace(&mut self) {
+        // An already-enabled preference makes Trace available on open. Only
+        // observing it disabled first lets a later live enable select Trace.
+        self.trace.follow_preference = true;
         if !self.trace.preference_enabled {
             return;
         }
         self.trace.preference_enabled = false;
-        self.trace.follow_preference = true;
         self.trace.authorized = false;
         self.trace.resume_after_playback = false;
         self.trace.resync_after_fit = false;
@@ -344,7 +346,6 @@ impl ModelDocument {
         match &setting {
             Ok(Some(true)) if !self.trace.preference_enabled => {
                 self.trace.preference_enabled = true;
-                self.trace.follow_preference = true;
                 self.update_mode_availability(ui);
             }
             Ok(Some(false)) => {

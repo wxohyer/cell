@@ -89,6 +89,10 @@ impl PreviewProjectPort for Port {
     }
 }
 fn fixture() -> (DeclarativeUi, ModelDocument, Port, AssetId) {
+    fixture_with_trace_preference(false)
+}
+
+fn fixture_with_trace_preference(enabled: bool) -> (DeclarativeUi, ModelDocument, Port, AssetId) {
     let m = crate::material_preview::geometry::cylinder();
     let snapshot = Arc::new(scene_editor::AssetResourceSnapshot {
         project: SystemIdGenerator.generate(),
@@ -107,7 +111,7 @@ fn fixture() -> (DeclarativeUi, ModelDocument, Port, AssetId) {
     });
     let asset = snapshot.root.asset;
     let mut port = Port {
-        setting: Ok(Some(false)),
+        setting: Ok(Some(enabled)),
         mesh: Arc::new(ModelPreviewData::Mesh {
             snapshot,
             animations: vec![],
@@ -147,6 +151,35 @@ fn fixture() -> (DeclarativeUi, ModelDocument, Port, AssetId) {
     doc.preview.fit_requested = false;
     (ui, doc, port, asset)
 }
+#[test]
+fn a_new_model_tab_starts_in_material_with_trace_available() {
+    let (mut ui, mut doc, mut port, asset) = fixture_with_trace_preference(true);
+    assert_eq!(doc.viewport_mode(), "material");
+    assert!(port.requests.is_empty());
+    assert!(select_mode(
+        &mut doc,
+        &mut ui,
+        &mut port,
+        asset,
+        DisplayMode::Trace
+    ));
+    assert_eq!(doc.viewport_mode(), "trace");
+    assert_eq!(port.requests.len(), 1);
+}
+
+#[test]
+fn model_viewport_scroll_zooms_in_the_reversed_direction() {
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    let distance = doc.preview.orbit.distance();
+    for (dy, zooms_in) in [(40., false), (-40., true)] {
+        let before = doc.preview.orbit.distance();
+        let action = ImageViewportAction::Wheel(Vec2::new(0., dy)).to_ui(doc.viewport);
+        assert!(doc.action(&mut ui, &mut port, asset, &action));
+        assert_eq!(doc.preview.orbit.distance() < before, zooms_in);
+    }
+    assert!((doc.preview.orbit.distance() - distance).abs() < 1e-6);
+}
+
 #[test]
 fn global_preference_automatically_enables_readonly_model_and_pending_blocks_requests() {
     let (mut ui, mut doc, mut port, asset) = fixture();

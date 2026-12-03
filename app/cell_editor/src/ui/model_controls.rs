@@ -1,7 +1,7 @@
 //! Contextual right dock for the active model. Only preview state is editable here.
 use super::CellEditor;
 use asset_preview::model_controls::{ModelControlAction, ModelControlsPanel};
-use eui::{Icon, TabBarVisibility, UiAction};
+use eui::{TabBarVisibility, UiAction};
 use eui_components::{ActivityIcon, SideBarHost, SideBarPage, WorkbenchRegion};
 #[path = "model_controls/environment.rs"]
 mod environment;
@@ -22,9 +22,9 @@ pub(super) struct ModelControlsDock {
 impl ModelControlsDock {
     pub(super) fn new() -> Self {
         let (root, panel) = ModelControlsPanel::new();
-        let page = SideBarPage::new(MODEL_CONTROLS, "模型控制", root)
+        let page = SideBarPage::new(MODEL_CONTROLS, "模型预览", root)
             .with_icon(ActivityIcon::reference(
-                cell_icons::builtin::editor::MODEL_CONTROL,
+                cell_icons::builtin::resources::MODEL,
             ))
             .with_movable(false);
         Self {
@@ -51,10 +51,9 @@ impl ModelControlsDock {
             } else {
                 self.previous_bar
             });
-            host.set_toolbar(show.then(|| {
-                Box::new(Icon::from_ref(cell_icons::builtin::editor::MODEL_CONTROL))
-                    as eui::WidgetRef
-            }));
+            host.set_title_icon(
+                show.then(|| ActivityIcon::reference(cell_icons::builtin::resources::MODEL)),
+            );
         }
     }
 }

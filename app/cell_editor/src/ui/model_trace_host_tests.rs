@@ -44,8 +44,6 @@ fn enabled_model() -> (tempfile::TempDir, CellEditor, db::AssetId) {
     let saved = app.project_controller.save_project();
     settle(&mut app, Some(saved));
     let asset = app.project_controller.material_preview_models()[0].0;
-    app.project_controller
-        .set_model_preview_ray_tracing_enabled(true);
     open(&mut app, asset);
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -60,6 +58,10 @@ fn enabled_model() -> (tempfile::TempDir, CellEditor, db::AssetId) {
         assert!(Instant::now() < deadline, "Model fixture did not qualify");
         std::thread::sleep(Duration::from_millis(1));
     }
+    app.project_controller
+        .set_model_preview_ray_tracing_enabled(true);
+    app.refresh_scene_ui();
+    pump(&mut app);
     (directory, app, asset)
 }
 

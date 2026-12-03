@@ -636,6 +636,21 @@ impl CellEditor {
     }
 
     pub(super) fn sync_editor_titlebar(&mut self) -> bool {
+        if let Some(document) = self.editor_documents.active_model_mut() {
+            let owner = document.image();
+            if self.model_titlebar_owner == Some(owner) {
+                return false;
+            }
+            let modes = document.mount_workbench_mode_switch();
+            self.model_titlebar_owner = Some(owner);
+            self.editor_titlebar = None;
+            self.with_workbench_mut(|w| {
+                w.set_title_action(None);
+                w.set_command_center(Some(Box::new(modes)));
+            });
+            return true;
+        }
+        let leaving_model = self.model_titlebar_owner.take().is_some();
         let model = self.editor_titlebar_model();
         if let (Some(model), Some((id, owner))) = (&model, &self.editor_titlebar)
             && &model.owner == owner
@@ -666,7 +681,7 @@ impl CellEditor {
                 .unwrap_or(false);
             return changed;
         }
-        if model.is_none() && self.editor_titlebar.is_none() {
+        if model.is_none() && self.editor_titlebar.is_none() && !leaving_model {
             return false;
         }
         if let Some(model) = model {

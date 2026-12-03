@@ -1,5 +1,6 @@
 //! 独立资源创建验收：默认产品 Provider，同一 reference 项目及新 Controller 冷开。
 use super::*;
+use eui_components::ProjectExplorerItemKind;
 
 fn complete(controller: &mut ProjectController, initial: ProjectControllerOutcome) {
     assert!(initial.error_code.is_none(), "{initial:?}");
@@ -91,6 +92,92 @@ fn fixture() -> (tempfile::TempDir, ProjectController) {
             .exists()
     );
     (temporary, controller)
+}
+
+#[test]
+fn resource_creation_qa_browser_creates_empty_directory_and_reopens_it() {
+    let (temporary, mut controller) = fixture();
+    let wait_for_recovery = |controller: &mut ProjectController| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            let document = controller
+                .session
+                .as_ref()
+                .unwrap()
+                .document_session()
+                .unwrap();
+            if !controller.document_recovery.needs_poll()
+                && document.state().is_ok_and(|state| {
+                    state.recovery_synced >= state.author
+                        && !state.save_in_flight
+                        && !state.publication_uncertain
+                })
+            {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "directory recovery did not settle"
+            );
+            if let Some(result) = controller.poll_async() {
+                assert!(result.error_code.is_none(), "{result:?}");
+            }
+            std::thread::yield_now();
+        }
+    };
+    wait_for_recovery(&mut controller);
+    let mut parent = controller
+        .model
+        .items
+        .iter()
+        .find(|item| item.kind == ProjectExplorerItemKind::ProjectRoot)
+        .expect("project root")
+        .key
+        .clone();
+    for _ in 0..2 {
+        let created = controller.handle(
+            PROJECT_BROWSER_SOURCE_ID,
+            ProjectExplorerAction::CreateFolder {
+                parent_key: parent.clone(),
+            },
+        );
+        complete(&mut controller, created);
+        wait_for_recovery(&mut controller);
+        parent = controller
+            .model
+            .items
+            .iter()
+            .find(|item| {
+                item.kind == ProjectExplorerItemKind::Folder
+                    && item.label == "New Folder"
+                    && item.parent_key.as_deref() == Some(parent.as_str())
+            })
+            .expect("created directory appears under the requested parent")
+            .key
+            .clone();
+    }
+    let saved = controller.save_project();
+    complete(&mut controller, saved);
+    wait_for_recovery(&mut controller);
+    let closed = controller.close_project();
+    complete(&mut controller, closed);
+    drop(controller);
+
+    let mut reopened = ProjectController::new();
+    reopened.set_product_user_state_provider_for_test(temporary.path().join("reopened-state"));
+    let opened = reopened.open_project_path_with_access(
+        &temporary.path().join("Resources.cell"),
+        "重新打开目录验收",
+        ProjectAccessMode::ReadOnly,
+    );
+    complete(&mut reopened, opened);
+    assert!(
+        reopened
+            .model
+            .items
+            .iter()
+            .any(|item| item.key == parent && item.kind == ProjectExplorerItemKind::Folder)
+    );
 }
 
 #[test]

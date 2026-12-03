@@ -127,6 +127,7 @@ impl<S: AsyncStorage> Session<S> {
         head: &DocumentStorageHead,
         next: &mut Checkpoint,
         resources: Vec<ProjectDocumentResourceImport>,
+        folders: &BTreeSet<AssetPath>,
         segment_namespace: ProjectCommandId,
         segment: &mut DocumentSegment,
         read_budget: &mut DocumentStorageReadBudget,
@@ -194,6 +195,10 @@ impl<S: AsyncStorage> Session<S> {
             )];
             existing.insert(entry.asset, (record.kind.clone(), entry.saved_revision));
         }
+        let folder_paths: BTreeSet<_> = folders
+            .iter()
+            .map(|path| path.as_str().to_owned())
+            .collect();
         let mut new_paths = BTreeSet::new();
         for resource in &resources {
             let asset = &resource.asset;
@@ -202,7 +207,8 @@ impl<S: AsyncStorage> Session<S> {
                     "resolved resource uses an existing or duplicate identity",
                 ));
             }
-            if paths.contains(asset.path.as_str())
+            if folder_paths.contains(asset.path.as_str())
+                || paths.contains(asset.path.as_str())
                 || !new_paths.insert(asset.path.as_str().to_owned())
             {
                 return Err(path_conflict());
@@ -210,6 +216,14 @@ impl<S: AsyncStorage> Session<S> {
             existing.insert(asset.id, (asset.kind.clone(), Some(resource.revision)));
         }
         for path in &new_paths {
+            let prefix = format!("{path}/");
+            if folder_paths
+                .range(prefix.clone()..)
+                .next()
+                .is_some_and(|folder| folder.starts_with(&prefix))
+            {
+                return Err(path_conflict());
+            }
             for base in [&paths, &new_paths] {
                 if path
                     .match_indices('/')
@@ -217,7 +231,6 @@ impl<S: AsyncStorage> Session<S> {
                 {
                     return Err(path_conflict());
                 }
-                let prefix = format!("{path}/");
                 if base
                     .range(prefix.clone()..)
                     .next()

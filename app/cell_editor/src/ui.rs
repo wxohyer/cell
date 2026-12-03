@@ -363,6 +363,7 @@ pub struct CellEditor {
     recovery_reconciliation: recovery_integration::RecoveryReconciliation,
     ui_resource_author: ui_resource_author::UiResourceAuthorUi,
     plot_author: plot_author::PlotAuthorUi,
+    model_titlebar_owner: Option<eui::ExternalImageId>,
     editor_titlebar: Option<(WidgetId, crate::titlebar_toolbar::ToolbarOwner)>,
     editor_documents: crate::editor_documents::EditorDocuments,
     #[cfg(not(target_arch = "wasm32"))]
@@ -784,6 +785,7 @@ impl CellEditor {
             recovery_reconciliation: Default::default(),
             ui_resource_author: Default::default(),
             plot_author: Default::default(),
+            model_titlebar_owner: None,
             editor_titlebar: None,
             editor_documents,
             #[cfg(not(target_arch = "wasm32"))]

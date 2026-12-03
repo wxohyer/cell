@@ -171,6 +171,12 @@ impl ModelControlsPanel {
         let mut scroll = ScrollView::with_content(Box::new(Label::new("打开模型以查看控制面板")));
         scroll.set_allow_horizontal_scroll(false);
         scroll.set_padding(Vec2::ZERO);
+        let scroll_style = scroll.style_mut();
+        scroll_style.background = None;
+        scroll_style.border_color = None;
+        scroll_style.border_width = 0.;
+        scroll_style.corner_radii = math::CornerRadii::ZERO;
+        scroll_style.shadow = None;
         let panel = Self {
             tabs: tabs.id(),
             scroll: scroll.id(),

@@ -783,41 +783,52 @@ impl ProjectSessionQueryPort for SelectedDocumentPort {
         let mut entries = vec![ProjectEntrySnapshot {
             key: root.clone(),
             parent: None,
-            display_name: manifest.name,
+            display_name: manifest.name.clone(),
             relative_path: None,
             kind: ProjectEntryKind::ProjectRoot,
             state: root_state,
         }];
+        let explicit = manifest
+            .document_folder_paths()
+            .map_err(|cause| error(ProjectSessionErrorCode::InvalidTarget, cause))?;
         let mut folders = std::collections::BTreeSet::new();
-        for record in self.records()?.assets.values() {
+        let mut add_folders = |ancestors: &str, entries: &mut Vec<ProjectEntrySnapshot>| {
             let mut parent = root.clone();
-            let path = &record.path;
-            if let Some((ancestors, _)) = path.as_str().rsplit_once('/') {
-                let mut prefix = String::new();
-                for segment in ancestors.split('/') {
-                    if !prefix.is_empty() {
-                        prefix.push('/');
-                    }
-                    prefix.push_str(segment);
-                    let folder = AssetPath::new(&prefix).map_err(|cause| {
-                        error(ProjectSessionErrorCode::InvalidTarget, cause.to_string())
-                    })?;
-                    let key = ProjectEntryRef::Folder {
-                        path: folder.clone(),
-                    };
-                    if folders.insert(folder.clone()) {
-                        entries.push(ProjectEntrySnapshot {
-                            key: key.clone(),
-                            parent: Some(parent),
-                            display_name: segment.to_owned(),
-                            relative_path: Some(folder),
-                            kind: ProjectEntryKind::Folder,
-                            state: root_state,
-                        });
-                    }
-                    parent = key;
+            let mut prefix = String::new();
+            for segment in ancestors.split('/') {
+                if !prefix.is_empty() {
+                    prefix.push('/');
                 }
+                prefix.push_str(segment);
+                let folder = AssetPath::new(&prefix).map_err(|cause| {
+                    error(ProjectSessionErrorCode::InvalidTarget, cause.to_string())
+                })?;
+                let key = ProjectEntryRef::Folder {
+                    path: folder.clone(),
+                };
+                if folders.insert(folder.clone()) {
+                    entries.push(ProjectEntrySnapshot {
+                        key: key.clone(),
+                        parent: Some(parent),
+                        display_name: segment.to_owned(),
+                        relative_path: Some(folder),
+                        kind: ProjectEntryKind::Folder,
+                        state: root_state,
+                    });
+                }
+                parent = key;
             }
+            Ok::<_, ProjectSessionPortError>(parent)
+        };
+        for folder in explicit {
+            add_folders(folder.as_str(), &mut entries)?;
+        }
+        for record in self.records()?.assets.values() {
+            let path = &record.path;
+            let parent = match path.as_str().rsplit_once('/') {
+                Some((ancestors, _)) => add_folders(ancestors, &mut entries)?,
+                None => root.clone(),
+            };
             let entry_state = if self.session.access_mode() == ProjectAccessMode::ReadOnly {
                 cell_project::ProjectEntryState::ReadOnly
             } else if self.current(record.id).is_ok_and(|doc| doc.dirty) {
@@ -1111,6 +1122,7 @@ fn is_project_command(command: &ProjectCommand) -> bool {
         command,
         ProjectCommand::SaveAll
             | ProjectCommand::CreateAsset { .. }
+            | ProjectCommand::CreateFolder { .. }
             | ProjectCommand::SetEntrypoint { .. }
     )
 }

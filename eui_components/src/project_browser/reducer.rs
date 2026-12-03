@@ -89,6 +89,16 @@ impl ProjectBrowser {
                             .into_iter()
                             .collect()
                     }
+                    Some(ContextCommand::CreateFolder) => self
+                        .creation_destination(&target)
+                        .map(|destination| ProjectBrowserAction::Explorer {
+                            source_id: destination.source_id,
+                            action: ProjectExplorerAction::CreateFolder {
+                                parent_key: destination.entry_key,
+                            },
+                        })
+                        .into_iter()
+                        .collect(),
                     Some(ContextCommand::ImportPackage) => self
                         .package_import_destination(&target)
                         .map(|destination| ProjectBrowserAction::ImportPackage { destination })

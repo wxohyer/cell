@@ -285,7 +285,9 @@ impl<S: AsyncStorage> Session<S> {
         let operation = "prepare document project command";
         let mut requirements = BTreeSet::new();
         let capability = match command {
-            ProjectCommand::CreateAsset { .. } => "project.resource.create",
+            ProjectCommand::CreateAsset { .. } | ProjectCommand::CreateFolder { .. } => {
+                "project.resource.create"
+            }
             ProjectCommand::ImportDocumentResources { .. } => "project.resource.import",
             ProjectCommand::SetEntrypoint { .. } => "project.resource.set_entrypoint",
             ProjectCommand::SaveAll => "project.domain.commit",
@@ -336,6 +338,7 @@ impl<S: AsyncStorage> Session<S> {
                         &head,
                         command_id,
                         &parent,
+                        &manifest,
                         name,
                         kind,
                         &mut segment,
@@ -355,6 +358,33 @@ impl<S: AsyncStorage> Session<S> {
                     },
                     ProjectChange::WorkingCopyChanged { asset, dirty: true },
                 ]
+            }
+            ProjectCommand::CreateFolder { parent, name } => {
+                let mut manifest = (*manifest).clone();
+                let mut folders = manifest
+                    .document_folder_paths()
+                    .map_err(|error| port(operation, invalid(error)))?;
+                let path = self
+                    .check_creation_path(&reader, &head, &parent, &name, &folders, &mut budget)
+                    .await
+                    .map_err(|error| port(operation, error))?;
+                folders.insert(path.clone());
+                manifest
+                    .set_document_folder_paths(folders)
+                    .map_err(|error| port(operation, invalid(error)))?;
+                let metadata = ProjectMetadata {
+                    manifest,
+                    policies: self.metadata.policies.clone(),
+                };
+                next.metadata = segment
+                    .append_page(&metadata.encode().map_err(|error| port(operation, error))?)
+                    .map_err(|error| port(operation, error))?;
+                manifest_update = Some(Arc::new(metadata.manifest));
+                let mut entry = crate::transaction::folder_snapshot(self.project(), path);
+                entry.state = ProjectEntryState::Dirty;
+                vec![ProjectChange::EntryCreated {
+                    entry: Box::new(entry),
+                }]
             }
             ProjectCommand::SetEntrypoint { role, asset } => {
                 crate::transaction::validate_entrypoint_role(&role)
@@ -418,6 +448,9 @@ impl<S: AsyncStorage> Session<S> {
                         &head,
                         &mut next,
                         resources,
+                        &manifest
+                            .document_folder_paths()
+                            .map_err(|error| port(operation, invalid(error)))?,
                         segment_namespace,
                         &mut segment,
                         &mut budget,
@@ -590,18 +623,16 @@ impl<S: AsyncStorage> Session<S> {
         Ok(result)
     }
 
-    async fn prepare_creation(
+    async fn check_creation_path(
         &self,
         reader: &Reader<'_, S>,
         head: &DocumentStorageHead,
-        command_id: ProjectCommandId,
         parent: &ProjectEntryRef,
-        name: String,
-        kind: AssetKind,
-        segment: &mut DocumentSegment,
+        name: &str,
+        folders: &BTreeSet<AssetPath>,
         budget: &mut DocumentStorageReadBudget,
-    ) -> Result<(Opened, Record)> {
-        crate::transaction::validate_name(&name)?;
+    ) -> Result<AssetPath> {
+        crate::transaction::validate_name(name)?;
         let parent_path = match parent {
             ProjectEntryRef::Project { id } if *id == self.project() => None,
             ProjectEntryRef::Project { .. } => {
@@ -615,7 +646,7 @@ impl<S: AsyncStorage> Session<S> {
                 return Err(invalid("destination must be a folder or project"));
             }
         };
-        let path = crate::transaction::join_optional(parent_path, &name)?;
+        let path = crate::transaction::join_optional(parent_path, name)?;
         let source = DocumentDirectorySource::Author(head.author_directory);
         let rows = reader
             .directory_entries(source, None, DIRECTORY_MAX_ASSETS, budget)
@@ -623,16 +654,19 @@ impl<S: AsyncStorage> Session<S> {
         if rows.len() == DIRECTORY_MAX_ASSETS {
             return Err(super::budget("document directory asset limit"));
         }
-        let mut parent_exists = parent_path.is_none();
-        let asset = cell_id::NamespacedIdGenerator::new(self.project().into_raw())
-            .derive::<AssetId>(format!("document-project/create/asset/{command_id}"));
+        let mut parent_exists = parent_path.is_none()
+            || parent_path
+                .is_some_and(|parent| folders.iter().any(|folder| folder.as_str() == parent));
+        if folders
+            .iter()
+            .any(|folder| folder == &path || nested(folder.as_str(), path.as_str()))
+        {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::PathConflict,
+                "path conflicts with an existing directory",
+            ));
+        }
         for row in rows {
-            if row.asset == asset {
-                return Err(ProjectCommandError::new(
-                    ProjectErrorCode::InvalidRequest,
-                    "creation identity was already accepted",
-                ));
-            }
             let bytes = reader.read_record(row.metadata, PAGE_LIMIT, budget).await?;
             let existing = decode_asset(self.project(), row.asset, &bytes)?;
             let existing = existing.path.as_str();
@@ -651,6 +685,34 @@ impl<S: AsyncStorage> Session<S> {
             return Err(ProjectCommandError::new(
                 ProjectErrorCode::TargetNotFound,
                 "document parent folder",
+            ));
+        }
+        Ok(path)
+    }
+
+    async fn prepare_creation(
+        &self,
+        reader: &Reader<'_, S>,
+        head: &DocumentStorageHead,
+        command_id: ProjectCommandId,
+        parent: &ProjectEntryRef,
+        manifest: &ProjectManifest,
+        name: String,
+        kind: AssetKind,
+        segment: &mut DocumentSegment,
+        budget: &mut DocumentStorageReadBudget,
+    ) -> Result<(Opened, Record)> {
+        let folders = manifest.document_folder_paths().map_err(invalid)?;
+        let path = self
+            .check_creation_path(reader, head, parent, &name, &folders, budget)
+            .await?;
+        let source = DocumentDirectorySource::Author(head.author_directory);
+        let asset = cell_id::NamespacedIdGenerator::new(self.project().into_raw())
+            .derive::<AssetId>(format!("document-project/create/asset/{command_id}"));
+        if reader.lookup(source, asset, budget).await?.is_some() {
+            return Err(ProjectCommandError::new(
+                ProjectErrorCode::InvalidRequest,
+                "creation identity was already accepted",
             ));
         }
         let (adapter, upper) = self.creation_adapter(&kind)?;

@@ -488,10 +488,32 @@ impl ProjectBrowser {
                     || template.label().into(),
                     |reason| format!("{}（{}）", template.label(), reason),
                 ));
+                let icon = match template {
+                    ProjectBrowserAssetTemplate::Blueprint => {
+                        item_kind_icon(&ProjectExplorerItemKind::Blueprint)
+                    }
+                    ProjectBrowserAssetTemplate::Ui => {
+                        item_kind_icon(&ProjectExplorerItemKind::UiDocument)
+                    }
+                    ProjectBrowserAssetTemplate::Scene => {
+                        item_kind_icon(&ProjectExplorerItemKind::Scene)
+                    }
+                    ProjectBrowserAssetTemplate::Prefab => {
+                        item_kind_icon(&ProjectExplorerItemKind::Prefab)
+                    }
+                    ProjectBrowserAssetTemplate::RenderRecipe => {
+                        IconRef::from_static("cell/resources/mesh-box")
+                    }
+                };
                 item.id = id;
                 item.enabled = create_enabled && reason.is_none();
-                item
+                item.with_icon_ref(icon)
             });
+        let mut folder = ContextMenuItem::new("创建目录")
+            .with_icon_ref(item_kind_icon(&ProjectExplorerItemKind::Folder));
+        folder.id = self.context_create_folder;
+        folder.enabled = create_enabled;
+        let children = children.chain(std::iter::once(folder));
         let mut create = ContextMenuItem::new("创建").with_children(children);
         create.id = self.context_create;
         create.enabled = create_enabled;

@@ -523,8 +523,8 @@ fn model_controls_existing_petrol_project_preserve_authority() {
         .unwrap();
     assert_eq!(viewport_bounds.min.x, content.min.x);
     assert_eq!(viewport_bounds.max, content.max);
-    assert!(modes_bounds.min.y >= content.min.y);
-    assert!(modes_bounds.max.y <= viewport_bounds.min.y);
+    assert_eq!(viewport_bounds.min.y, content.min.y);
+    assert!(modes_bounds.max.y <= content.min.y);
     assert_eq!(modes.children.len(), 4);
     app.declarative
         .runtime()

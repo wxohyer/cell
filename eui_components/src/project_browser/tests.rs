@@ -30,10 +30,12 @@ fn resource_creation_menu_uses_each_template_capability_and_retires_stale_action
         .iter()
         .find(|item| item.id == browser.context_create)
         .unwrap();
-    assert_eq!(create.children.len(), 5);
+    assert_eq!(create.children.len(), 6);
+    assert!(create.children.iter().all(|item| item.icon.is_some()));
+    assert_eq!(create.children[5].label, "创建目录");
     assert_eq!(
         create.children.iter().filter(|item| item.enabled).count(),
-        1
+        2
     );
     assert!(create.children[4].label.starts_with("创建渲染配方"));
     let menu = browser.context_menu.id();
@@ -52,6 +54,23 @@ fn resource_creation_menu_uses_each_template_capability_and_retires_stale_action
         vec![ProjectBrowserAction::CreateAsset {
             destination: target.clone(),
             template: ProjectBrowserAssetTemplate::Ui
+        }]
+    );
+    browser.open_context_menu(
+        ProjectBrowserEntryRef {
+            source_id: target.source_id.clone(),
+            entry_key: "robot".into(),
+        },
+        Vec2::ZERO,
+    );
+    let directory = action(browser.context_create_folder);
+    assert_eq!(
+        browser.actions_from_ui(&directory),
+        vec![ProjectBrowserAction::Explorer {
+            source_id: target.source_id.clone(),
+            action: ProjectExplorerAction::CreateFolder {
+                parent_key: target.entry_key.clone()
+            },
         }]
     );
     browser.open_context_menu(target, Vec2::ZERO);

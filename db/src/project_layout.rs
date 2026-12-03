@@ -146,6 +146,59 @@ impl ProjectManifest {
         self.updated_at = Utc::now();
     }
 
+    /// Explicit empty-directory metadata for document projects. Older manifests
+    /// omit this extension; directories implied by resource paths are separate.
+    pub fn document_folder_paths(
+        &self,
+    ) -> Result<std::collections::BTreeSet<crate::AssetPath>, String> {
+        let Some(value) = self.extensions.get("cell.document-folders") else {
+            return Ok(Default::default());
+        };
+        let rows = value
+            .as_array()
+            .ok_or("document directories must be an array")?;
+        let mut bytes = 0usize;
+        let mut folders = std::collections::BTreeSet::new();
+        for row in rows {
+            let path = row.as_str().ok_or("invalid document directory path")?;
+            bytes = bytes.saturating_add(path.len());
+            if bytes > 32 * 1024 || folders.len() >= 1024 {
+                return Err("document directory metadata limit exceeded".into());
+            }
+            let path = crate::AssetPath::new(path).map_err(|error| error.to_string())?;
+            if !folders.insert(path) {
+                return Err("duplicate document directory".into());
+            }
+        }
+        Ok(folders)
+    }
+
+    pub fn set_document_folder_paths(
+        &mut self,
+        folders: std::collections::BTreeSet<crate::AssetPath>,
+    ) -> Result<(), String> {
+        if folders.len() > 1024
+            || folders
+                .iter()
+                .map(|path| path.as_str().len())
+                .sum::<usize>()
+                > 32 * 1024
+        {
+            return Err("document directory metadata limit exceeded".into());
+        }
+        self.extensions.insert(
+            "cell.document-folders".into(),
+            serde_json::Value::Array(
+                folders
+                    .into_iter()
+                    .map(|path| path.as_str().into())
+                    .collect(),
+            ),
+        );
+        self.updated_at = Utc::now();
+        Ok(())
+    }
+
     pub fn settings(&self) -> crate::ProjectSettings {
         crate::ProjectSettings {
             name: self.name.clone(),

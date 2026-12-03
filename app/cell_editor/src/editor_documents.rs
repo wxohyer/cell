@@ -410,13 +410,18 @@ impl EditorDocuments {
                 let (content, surface): (WidgetRef, Surface) = match kind {
                     EditorKind::Asset
                     | EditorKind::Effect
-                    | EditorKind::Model
                     | EditorKind::Material
                     | EditorKind::RenderRecipe => {
                         let (content, document) =
                             asset_preview::document::PreviewDocument::create(kind)
                                 .expect("registered resource preview");
                         (content, Surface::Preview(Box::new(document)))
+                    }
+                    EditorKind::Model => {
+                        let (root, model) =
+                            asset_preview::model_document::ModelDocument::new_for_workbench();
+                        let view = PreviewDocument::Model(Box::new(model));
+                        (root, Surface::Preview(Box::new(view)))
                     }
                     EditorKind::Scene | EditorKind::Prefab => {
                         let (root, document) = SceneDocumentView::new_with_theme(&ui.theme());

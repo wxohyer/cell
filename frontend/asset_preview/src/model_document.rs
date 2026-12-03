@@ -60,13 +60,20 @@ pub struct ModelDocument {
 
 impl ModelDocument {
     pub fn new() -> (WidgetRef, Self) {
-        let image = ExternalImageId::new();
-        let mut viewport = ImageViewport::new(image);
-        viewport.set_alt("模型预览 · 拖动旋转 / 右键平移 / 滚轮缩放");
-        let viewport_id = viewport.id();
+        Self::new_with_local_toolbar(true)
+    }
+
+    pub fn new_for_workbench() -> (WidgetRef, Self) {
+        Self::new_with_local_toolbar(false)
+    }
+
+    fn mode_control(
+        selected: DisplayMode,
+        available: impl Fn(DisplayMode) -> bool,
+    ) -> eui::SegmentedControl {
         let mut modes = eui::SegmentedControl::from_items(DisplayMode::ALL.map(|mode| {
             eui::SegmentItem::new(mode.label())
-                .with_enabled(mode.available(None))
+                .with_enabled(available(mode))
                 .with_icon_ref(eui::IconRef::from_static(mode.icon()))
                 .with_selection_value(UiActionValue::Text(mode.key().into()))
         }));
@@ -77,7 +84,22 @@ impl ModelDocument {
         modes.style_mut().min_segment_size.x = 54.;
         modes.style_mut().segment_padding = Vec2::new(4., 4.);
         modes.set_semantics_label(Some("视口显示模式".into()));
-        modes.set_selected_index(DisplayMode::Material as usize);
+        modes.set_selected_index(selected as usize);
+        modes
+    }
+
+    pub fn mount_workbench_mode_switch(&mut self) -> eui::SegmentedControl {
+        let modes = Self::mode_control(self.mode, |mode| self.mode_available(mode));
+        self.mode_switch = modes.id();
+        modes
+    }
+
+    fn new_with_local_toolbar(local_toolbar: bool) -> (WidgetRef, Self) {
+        let image = ExternalImageId::new();
+        let mut viewport = ImageViewport::new(image);
+        viewport.set_alt("模型预览 · 拖动旋转 / 右键平移 / 滚轮缩放");
+        let viewport_id = viewport.id();
+        let modes = Self::mode_control(DisplayMode::Material, |mode| mode.available(None));
         let mode_switch = modes.id();
         let mut view = eui::OverlayPanel::new();
         view.push(
@@ -102,31 +124,36 @@ impl ModelDocument {
             },
         )
         .expect("unavailable model placeholder");
-        let mut toolbar = eui::HBox::new();
-        toolbar.set_padding(Vec2::new(4., 4.));
-        toolbar.set_distribution(eui::layout::LinearDistribution::Center);
-        toolbar.push(modes);
-        let mut layout = eui::DockPanel::new();
-        let style = &mut layout.style_mut().container;
-        style.border_color = None;
-        style.corner_radii = math::CornerRadii::ZERO;
-        layout
-            .set_padding(eui::Insets::default())
-            .expect("zero model view insets");
-        layout
-            .set_item_with_slot(
-                eui::DockRegion::Top,
-                eui::DockItem::new(toolbar, eui::DockSize::Pixels(34.)).min_size(0.),
-                eui::OverlaySlot {
-                    horizontal: eui::Align::Stretch,
-                    vertical: eui::Align::Stretch,
-                    ..Default::default()
-                },
-            )
-            .expect("model header toolbar slot");
-        layout.set_center(view);
+        let root: WidgetRef = if local_toolbar {
+            let mut toolbar = eui::HBox::new();
+            toolbar.set_padding(Vec2::new(4., 4.));
+            toolbar.set_distribution(eui::layout::LinearDistribution::Center);
+            toolbar.push(modes);
+            let mut layout = eui::DockPanel::new();
+            let style = &mut layout.style_mut().container;
+            style.border_color = None;
+            style.corner_radii = math::CornerRadii::ZERO;
+            layout
+                .set_padding(eui::Insets::default())
+                .expect("zero model view insets");
+            layout
+                .set_item_with_slot(
+                    eui::DockRegion::Top,
+                    eui::DockItem::new(toolbar, eui::DockSize::Pixels(34.)).min_size(0.),
+                    eui::OverlaySlot {
+                        horizontal: eui::Align::Stretch,
+                        vertical: eui::Align::Stretch,
+                        ..Default::default()
+                    },
+                )
+                .expect("model header toolbar slot");
+            layout.set_center(view);
+            Box::new(layout)
+        } else {
+            Box::new(view)
+        };
         (
-            Box::new(layout),
+            root,
             Self {
                 #[cfg(feature = "pathtrace")]
                 trace: trace::ModelTrace::new(),

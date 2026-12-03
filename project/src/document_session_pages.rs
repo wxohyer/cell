@@ -378,6 +378,7 @@ impl ProjectMetadata {
         {
             return Err(damaged("document project metadata identity"));
         }
+        manifest.document_folder_paths().map_err(damaged)?;
         // The shared manifest validator currently recognizes the packed bootstrap.
         // Validate its settings and entrypoint contract, after checking the new
         // format and project identity above.

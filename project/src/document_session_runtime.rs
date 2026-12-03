@@ -327,6 +327,55 @@ impl SelectedMount {
     }
 }
 
+async fn validate_selected_folders<S: AsyncStorage>(
+    reader: &Reader<'_, S>,
+    project: ProjectId,
+    source: DocumentDirectorySource,
+    folders: &BTreeSet<AssetPath>,
+) -> Result<()> {
+    let mut budget = DocumentStorageReadBudget::new(64 << 20, 8192);
+    let rows = reader
+        .directory_entries(
+            source,
+            None,
+            crate::document_storage::DIRECTORY_MAX_ASSETS,
+            &mut budget,
+        )
+        .await?;
+    let mut parents: BTreeSet<_> = folders
+        .iter()
+        .filter_map(|folder| folder.as_str().rsplit_once('/').map(|(parent, _)| parent))
+        .filter(|parent| !folders.iter().any(|folder| folder.as_str() == *parent))
+        .collect();
+    let folder_paths: BTreeSet<_> = folders
+        .iter()
+        .map(|folder| folder.as_str().to_owned())
+        .collect();
+    for row in rows {
+        let bytes = reader
+            .read_record(row.metadata, PAGE_LIMIT, &mut budget)
+            .await?;
+        let asset = decode_asset(project, row.asset, &bytes)?;
+        let path = asset.path.as_str();
+        let prefix = format!("{path}/");
+        if folder_paths.contains(path)
+            || folder_paths
+                .range(prefix.clone()..)
+                .next()
+                .is_some_and(|folder| folder.starts_with(&prefix))
+        {
+            return Err(damaged("document directory conflicts with a resource path"));
+        }
+        for (offset, _) in path.match_indices('/') {
+            parents.remove(&path[..offset]);
+        }
+    }
+    if !parents.is_empty() {
+        return Err(damaged("document directory parent is missing"));
+    }
+    Ok(())
+}
+
 pub(super) async fn select_mount<S: AsyncStorage>(storage: &S) -> Result<SelectedMount> {
     let context = OperationContext::default();
     // The bounded decoder rejects unsupported projects before taking a writer lease.
@@ -393,6 +442,10 @@ pub(super) async fn select_mount<S: AsyncStorage>(storage: &S) -> Result<Selecte
             2
         },
     ) {
+        let folders = manifest.document_folder_paths().map_err(damaged)?;
+        if !folders.is_empty() {
+            validate_selected_folders(&reader, head.project, source, &folders).await?;
+        }
         if manifest.entrypoints.is_empty() {
             reader
                 .verify_directory_root(source, &mut read_budget)

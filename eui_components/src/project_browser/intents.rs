@@ -25,6 +25,7 @@ impl EntryGesture {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ContextCommand {
     Create(ProjectBrowserAssetTemplate),
+    CreateFolder,
     Import3d,
     ImportPackage,
     ExportPackage,
@@ -110,6 +111,8 @@ impl ProjectBrowser {
                 .map(|index| ProjectBrowserAssetTemplate::ALL[index]);
             let command = if let Some(template) = create {
                 Some(ContextCommand::Create(template))
+            } else if selected == Some(self.context_create_folder) {
+                Some(ContextCommand::CreateFolder)
             } else if selected == Some(self.context_import_3d) {
                 Some(ContextCommand::Import3d)
             } else if selected == Some(self.context_import_package) {

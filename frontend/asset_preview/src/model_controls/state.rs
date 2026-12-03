@@ -138,7 +138,7 @@ pub struct ModelControlState {
     pub stage: usize,
     pub stage_color: Color32,
     pub material_slot: usize,
-    trace_choices: [usize; 10],
+    pub(super) trace_choices: [usize; 10],
     pub trace_bounces: u8,
     pub trace_advanced: bool,
 }

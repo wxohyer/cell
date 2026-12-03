@@ -814,6 +814,7 @@ fn trace_parameters_change_the_submitted_recipe() {
 
 #[test]
 fn trace_scale_applies_to_both_viewport_axes_with_a_bounded_base_size() {
+    use crate::model_controls::ModelControlAction;
     let (_, mut doc, _, _) = fixture();
     for (index, expected) in [[256, 128], [512, 256], [666, 333], [1024, 512]]
         .into_iter()

@@ -483,6 +483,78 @@ mod tests {
     use super::*;
 
     #[test]
+    fn trace_progress_and_settings_update_the_existing_controls() {
+        let (root, mut panel) = ModelControlsPanel::new();
+        let doc = Some(ExternalImageId::new());
+        let mut scene = UiScene::from_boxed(root);
+        let mut state = ModelControlState {
+            tab: ControlTab::Ray,
+            ..Default::default()
+        };
+        let mut data = ModelControlDetails {
+            trace_progress: (0, 64),
+            ..Default::default()
+        };
+        panel.sync_view(&mut scene, doc, state.clone(), data.clone());
+        let bound_id = |matches: fn(Binding) -> bool| {
+            panel
+                .bindings
+                .iter()
+                .find_map(|&(id, binding)| matches(binding).then_some(id))
+                .unwrap()
+        };
+        let bar = bound_id(|b| matches!(b, Binding::TraceProgress));
+        let count = bound_id(|b| matches!(b, Binding::TraceSamples));
+        let size = bound_id(|b| matches!(b, Binding::TraceSize));
+        let target = bound_id(|b| matches!(b, Binding::Choice(TraceField::Samples)));
+        let trace_readout = |scene: &UiScene| {
+            let progress = scene
+                .with_widget(bar, |w| {
+                    w.as_any()
+                        .downcast_ref::<eui::ProgressBar>()
+                        .unwrap()
+                        .percent()
+                })
+                .unwrap();
+            let read = |id| {
+                scene
+                    .with_widget(id, |w| {
+                        w.as_any()
+                            .downcast_ref::<Label>()
+                            .unwrap()
+                            .text()
+                            .to_owned()
+                    })
+                    .unwrap()
+            };
+            (progress, read(count), read(size))
+        };
+
+        data.trace_preview = true;
+        data.trace_progress = (16, 64);
+        data.trace_size = Some([400, 300]);
+        panel.sync_view(&mut scene, doc, state.clone(), data.clone());
+        assert_eq!(
+            trace_readout(&scene),
+            (25., "16 / 64 SPP".into(), "400 × 300 px".into())
+        );
+
+        state.apply(&ModelControlAction::TraceChoice(TraceField::Samples, 0));
+        data.trace_progress = (0, 16);
+        data.trace_size = None;
+        panel.sync_view(&mut scene, doc, state, data);
+        assert_eq!(trace_readout(&scene), (0., "0 / 16 SPP".into(), "—".into()));
+        assert_eq!(
+            scene.with_widget(target, |w| w
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .unwrap()
+                .selected()),
+            Some(Some(0))
+        );
+    }
+
+    #[test]
     fn camera_preset_follows_orbit_changes_without_replacing_sliders() {
         let (root, mut panel) = ModelControlsPanel::new();
         let doc = Some(ExternalImageId::new());

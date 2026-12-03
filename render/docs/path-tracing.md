@@ -29,6 +29,20 @@ continuation且当前未进入RR。下一次miss同步取消该顶点已省略�
 实际GPU正例与末反弹/黑环境/非均匀环境/RR回归见
 [pathtrace_uniform_lambert](../tests/pathtrace_uniform_lambert.rs)；该测试需显式运行ignored。
 
+## 材质视口与交互几何驻留
+
+材质视口从当前已授权的完整来源获取核验过的网格和纹理。Mesh 保留解码所有者；
+缓存键包括完整几何指纹、派生切线使用的 UV 集与打包版本。后台准备可复用设备级 CPU BLAS 缓存。
+每个设备的交互 GPU 池最多 64 MiB、2048 个网格区间，设备存储限制更低时采用该限制。
+一个存储绑定放置共享的三角形与 BLAS，其余绑定放置当前视口的 TLAS、实例与材质灯光记录、
+纹素和累积像素。区间在编码、提交与回执退休期间保持有效。Compact4 和 Extended8 静态配方仍使用
+各自原有的绑定布局，Solid 的相邻面地址继续使用静态布局。
+
+成员固定时提交同一基线的实例 refit，上传 TLAS、实例和发光面更新。增删、换绑定或新的几何版本
+会准备新 TLAS 和记录，驻留网格按键复用。空投影可显示环境。曝光仅 Resolve，相机变化使用原任务并
+重新累积。普通编辑视口可直接呈现已完成的 GPU 帧，完整 CPU 图像的读取仍由导出路径负责。
+Web 的 CPU 准备具有较低的单批限额。Scene 编辑视口使用光栅渲染。
+
 ## 实际编码工作摘要
 
 `job::EncodedJobBatch::work_summary()` 以固定Copy值返回实际scene复制字节、sample tile、

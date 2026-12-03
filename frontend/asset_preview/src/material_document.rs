@@ -25,6 +25,8 @@ pub struct MaterialDocument {
     image: ExternalImageId,
     model_select: WidgetId,
     ground: WidgetId,
+    #[cfg(feature = "pathtrace")]
+    trace: WidgetId,
     status: WidgetId,
     status_scroll: WidgetId,
     commands: Vec<(WidgetId, &'static str)>,
@@ -78,6 +80,13 @@ impl MaterialDocument {
             row.push(button);
         }
         row.push(ground);
+        #[cfg(feature = "pathtrace")]
+        let trace = {
+            let checkbox = eui::Checkbox::new("交互光追");
+            let id = checkbox.id();
+            row.push(checkbox);
+            id
+        };
         let toolbar = eui_components::EditToolbar::new(Box::new(row));
         let toolbar_id = toolbar.id();
         let tools = eui_components::ViewportTools::new(Box::new(viewport), Box::new(toolbar))
@@ -102,6 +111,8 @@ impl MaterialDocument {
                 image,
                 model_select,
                 ground: ground_id,
+                #[cfg(feature = "pathtrace")]
+                trace,
                 status: status_id,
                 status_scroll: status_scroll_id,
                 commands,
@@ -305,6 +316,11 @@ impl MaterialDocument {
             message
         } else {
             format!("{message} · {}", self.author_feedback)
+        };
+        let message = if self.preview.trace_status().is_empty() {
+            message
+        } else {
+            format!("{message} · {}", self.preview.trace_status())
         };
         self.set_message(ui, message);
     }
@@ -586,6 +602,15 @@ impl MaterialDocument {
             }
             return true;
         }
+        #[cfg(feature = "pathtrace")]
+        if action.source == self.trace
+            && action.kind == UiActionKind::ValueChanged
+            && let UiActionValue::Bool(value) = action.value
+        {
+            self.preview.set_trace_enabled(value);
+            self.feedback_pending = true;
+            return true;
+        }
         if action.source == self.ground
             && action.kind == UiActionKind::ValueChanged
             && let UiActionValue::Bool(value) = action.value
@@ -635,6 +660,7 @@ impl MaterialDocument {
 
     pub fn encode(&mut self, ui: &DeclarativeUi, frame: &mut eui_winit::UiGpuFrame<'_>) {
         if !self.preview_source_status().eligible {
+            self.preview.suspend_gpu_preparation();
             frame.images.unregister(self.image);
             return;
         }
@@ -664,6 +690,7 @@ impl MaterialDocument {
             });
         // 预览失败只属于当前标签页，不影响 Scene 编辑器写入门禁。
         let resources_pending = self.preview.resources_pending();
+        let trace_status = self.preview.trace_status().to_owned();
         if let Err(error) = self
             .preview
             .encode_source(frame, self.image, bounds, &input, lease)
@@ -672,7 +699,9 @@ impl MaterialDocument {
             self.render_error = Some(error);
             self.feedback_pending = true;
         }
-        if resources_pending != self.preview.resources_pending() {
+        if resources_pending != self.preview.resources_pending()
+            || trace_status != self.preview.trace_status()
+        {
             // GPU 准备可能在作者/读取投影稳定后才完成；
             // 即使没有新输入也须发布这次状态变化。
             self.feedback_pending = true;
@@ -690,11 +719,13 @@ impl MaterialDocument {
         if !self.active || self.render_error.is_some() {
             return Default::default();
         }
-        eui_winit::FrameDemand {
+        let mut demand = self.preview.trace_frame_demand();
+        demand.merge(eui_winit::FrameDemand {
             cpu_preparation_pending: self.preview.cpu_preparation_pending(),
             budget_deferred: self.preview.budget_deferred(),
             ..Default::default()
-        }
+        });
+        demand
     }
     pub fn image(&self) -> ExternalImageId {
         self.image

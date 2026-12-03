@@ -31,6 +31,7 @@ pub use diagnostics::TraceDiagnosticSummary;
 pub(in crate::pathtrace) use diagnostics::VerifiedSweepProof;
 use diagnostics::{PublicationValidation, ReadbackOrigin, SnapshotStamp};
 mod instance_refit;
+mod interactive_geometry;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod thin_interval_legacy_raw_tests;
 
@@ -626,6 +627,7 @@ struct DisplayUniform {
     display: [f32; 4],
     output: [u32; 4],
 }
+#[derive(Clone)]
 struct ManagedBuffer {
     buffer: wgpu::Buffer,
     lease: ResourceLease,
@@ -872,6 +874,7 @@ pub struct TraceTransportSpecialization {
     rough_pbr: bool,
     solid: bool,
     advanced_surface: bool,
+    interactive_geometry: bool,
 }
 impl TraceTransportSpecialization {
     pub fn for_prepared(scene: &PreparedScene) -> Self {
@@ -883,6 +886,7 @@ impl TraceTransportSpecialization {
             rough_pbr: scene.has_rough_pbr(),
             solid: scene.has_solid(),
             advanced_surface: scene.has_advanced_surface(),
+            interactive_geometry: !scene.interactive_meshes.is_empty() && !scene.has_solid(),
         }
     }
     pub fn is_solid(self) -> bool {
@@ -905,7 +909,11 @@ impl TraceTransportSpecialization {
         self.advanced_surface
     }
     pub(in crate::pathtrace) fn key_index(self, abi: TraceAbi) -> usize {
-        self.transport_key_index(abi) + if self.advanced_surface { 10 } else { 0 }
+        if self.interactive_geometry && abi == TraceAbi::Compact4 {
+            20 + self.transport_key_index(abi) + if self.advanced_surface { 3 } else { 0 }
+        } else {
+            self.transport_key_index(abi) + if self.advanced_surface { 10 } else { 0 }
+        }
     }
     fn transport_key_index(self, abi: TraceAbi) -> usize {
         if self.solid {
@@ -924,7 +932,9 @@ impl TraceTransportSpecialization {
         base + if self.coat { 2 } else { usize::from(self.thin) }
     }
     pub(in crate::pathtrace) fn source(self, abi: TraceAbi) -> &'static str {
-        if self.controlled_r1 {
+        if self.interactive_geometry && abi == TraceAbi::Compact4 {
+            super::interactive_integrator_source()
+        } else if self.controlled_r1 {
             match abi {
                 TraceAbi::Compact4 => super::CONTROLLED_R1_COMPACT_SOURCE,
                 TraceAbi::Extended8 => super::CONTROLLED_R1_EXTENDED_SOURCE,
@@ -1016,6 +1026,7 @@ pub struct PathTracer {
     snapshot_locked: Arc<std::sync::atomic::AtomicBool>,
     actual_abi: TraceAbi,
     scene_buffers: Vec<ManagedBuffer>,
+    interactive_geometry: Option<interactive_geometry::InteractiveGeometry>,
     accumulation: AccumulationPages,
     presentation_front: ManagedBuffer,
     presentation_back: ManagedBuffer,
@@ -1042,6 +1053,11 @@ pub struct PathTracer {
     static_profile: Option<Arc<StaticRecipeProfile>>,
 }
 impl PathTracer {
+    /// A new viewport can retry after previous encoded mesh users retire.
+    pub fn interactive_geometry_busy(error: &str) -> bool {
+        error == interactive_geometry::ARENA_BUSY
+    }
+
     /// Prepare only the device-local compiled key derived from a checked source.
     /// The returned owner retains no Scene, pixels, author fields or permission.
     /// The device cache starts detached pipeline creation. The Host polls this
@@ -1146,12 +1162,23 @@ impl PathTracer {
                 },
             )
             .map_err(|e| e.to_string())?;
+        let specialization = TraceTransportSpecialization::for_prepared(&scene);
+        let interactive_geometry = (abi == TraceAbi::Compact4
+            && specialization.interactive_geometry)
+            .then(|| interactive_geometry::InteractiveGeometry::new(&domain, &scene))
+            .transpose()?;
         let minimum_bytes = scene_minimum_bytes(abi);
         // Reserve/check managed metadata before this constructor creates any GPU buffer.
         let mut scene_buffers = reserve_scene_buffers(minimum_bytes.len())?;
         let mut upload_total = 0u64;
         for (i, &minimum) in minimum_bytes.iter().enumerate() {
-            let bytes = scene.gpu_scene_bytes(abi, i);
+            if let Some(geometry) = &interactive_geometry
+                && i == 0
+            {
+                scene_buffers.push(geometry.arena.buffer.clone());
+                continue;
+            }
+            let bytes = scene_upload_bytes(&scene, &interactive_geometry, abi, i);
             let size = bytes.len().max(minimum) as u64;
             if size > limits.max_storage_buffer_binding_size || size > limits.max_buffer_size {
                 return Err(format!("Scene buffer {i} exceeds device limits"));
@@ -1185,7 +1212,6 @@ impl PathTracer {
             ResourceClass::ViewTarget,
             "raytrace complete presentation back",
         )?;
-        let specialization = TraceTransportSpecialization::for_prepared(&scene);
         let pipeline_cache =
             domain.shared(|| super::pipelines::PipelineCache::new(domain.budget().clone()));
         let (trace, display) = {
@@ -1207,6 +1233,7 @@ impl PathTracer {
             snapshot_locked: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             actual_abi: abi,
             scene_buffers,
+            interactive_geometry,
             accumulation,
             presentation_front,
             presentation_back,
@@ -1491,7 +1518,13 @@ impl PathTracer {
     pub fn scene_buffer_sizes(&self, index: usize) -> Option<(u64, u64)> {
         self.scene_buffers.get(index).map(|buffer| {
             (
-                self.scene.gpu_scene_bytes(self.actual_abi, index).len() as u64,
+                scene_upload_bytes(
+                    &self.scene,
+                    &self.interactive_geometry,
+                    self.actual_abi,
+                    index,
+                )
+                .len() as u64,
                 buffer.buffer.size(),
             )
         })
@@ -2116,7 +2149,7 @@ impl PathTracer {
             let (buffer_index, destination) = match self.actual_abi {
                 TraceAbi::Compact4 => (
                     1,
-                    16 * (self.scene.record_offsets[2] as u64
+                    16 * (self.record_offsets()[2] as u64
                         + *index as u64 * super::prepare::MATERIAL_RECORDS as u64
                         + 2),
                 ),
@@ -2144,6 +2177,12 @@ impl PathTracer {
     pub fn device_resources(&self) -> &Arc<DeviceResources> {
         &self.domain
     }
+    fn record_offsets(&self) -> [u32; 4] {
+        self.interactive_geometry
+            .as_ref()
+            .map_or(self.scene.record_offsets, |value| value.offsets)
+    }
+
     fn pin(&self, pins: &mut FramePins) -> Result<(), String> {
         if !pins.belongs_to(self.domain.budget()) {
             return Err("Raytrace frame belongs to another device".into());
@@ -2174,6 +2213,19 @@ impl PathTracer {
             }
             self.pending_upload = None;
         }
+        if let Some(geometry) = &self.interactive_geometry
+            && !geometry.advance(
+                &self.scene,
+                &self.domain,
+                &self.consumer,
+                encoder,
+                pins,
+                budget,
+                work,
+            )?
+        {
+            return Ok(false);
+        }
         if self.uploaded == self.upload_total {
             return Ok(true);
         }
@@ -2188,11 +2240,17 @@ impl PathTracer {
         let mut offset = self.uploaded;
         let mut base = 0;
         for i in 0..self.scene_buffers.len() {
-            let source = self.scene.gpu_scene_bytes(self.actual_abi, i);
+            let source =
+                scene_upload_bytes(&self.scene, &self.interactive_geometry, self.actual_abi, i);
             let size = source.len() as u64;
             if offset < base + size && allowed > 0 {
                 let local = offset.saturating_sub(base);
-                let count = (size - local).min(allowed) & !3;
+                let remap = self.interactive_geometry.as_ref().filter(|_| i == 1);
+                let cpu_scale = if remap.is_some() { 2 } else { 1 };
+                let count = (size - local)
+                    .min(allowed)
+                    .min(budget.cpu_prepare_remaining() / cpu_scale)
+                    & !3;
                 if count == 0 {
                     break;
                 }
@@ -2200,16 +2258,20 @@ impl PathTracer {
                     .reserve_dynamic_upload(count)
                     .map_err(|e| e.to_string())?;
                 budget
-                    .report_cpu_prepared(count)
+                    .report_cpu_prepared(count * cpu_scale)
                     .map_err(|e| e.to_string())?;
                 let staging_lease =
                     lease(&self.domain, &self.consumer, ResourceClass::Upload, count)?;
+                let source = &source[local as usize..(local + count) as usize];
+                let remapped = remap
+                    .map(|geometry| geometry.scene_records(&self.scene, local, source))
+                    .transpose()?;
                 let staging =
                     self.domain
                         .device()
                         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                             label: Some("raytrace upload chunk"),
-                            contents: &source[local as usize..(local + count) as usize],
+                            contents: remapped.as_deref().unwrap_or(source),
                             usage: wgpu::BufferUsages::COPY_SRC,
                         });
                 pins.retain_resource(&staging_lease)
@@ -2405,7 +2467,7 @@ impl PathTracer {
                 settings.debug_mode,
                 settings.background_mode,
             ],
-            record_offsets: self.scene.record_offsets,
+            record_offsets: self.record_offsets(),
             light_power: [
                 light_power[0],
                 light_power[1],
@@ -2680,6 +2742,18 @@ impl PathTracer {
         budget: &mut FrameResourceBudget,
     ) -> Result<ReadbackTicket, String> {
         self.encode_snapshot_readback(encoder, pins, budget, false)
+    }
+}
+fn scene_upload_bytes<'a>(
+    scene: &'a PreparedScene,
+    geometry: &'a Option<interactive_geometry::InteractiveGeometry>,
+    abi: TraceAbi,
+    index: usize,
+) -> &'a [u8] {
+    match (geometry, index) {
+        (Some(_), 0) => &[],
+        (Some(_), 1) => interactive_geometry::InteractiveGeometry::dynamic_records(scene),
+        _ => scene.gpu_scene_bytes(abi, index),
     }
 }
 fn allocate_buffer(

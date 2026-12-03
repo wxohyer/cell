@@ -24,7 +24,7 @@ use std::{
 
 mod cpu_metadata;
 
-const TRACE_PIPELINE_KEY_COUNT: usize = 20;
+const TRACE_PIPELINE_KEY_COUNT: usize = 26;
 const DISPLAY_PIPELINE_KEY_COUNT: usize = 1;
 
 pub(super) struct TracePipeline {
@@ -93,6 +93,13 @@ impl PipelineCache {
             trace: SharedGpuPool::new(budget.clone()),
             display: SharedGpuPool::new(budget),
             trace_keys: std::array::from_fn(|index| {
+                if index >= 20 {
+                    return trace_key(
+                        11 + (index as u8 - 20) % 3,
+                        super::interactive_integrator_source(),
+                        index >= 23,
+                    );
+                }
                 let advanced_surface = index >= 10;
                 let (family, source) = match index % 10 {
                     0 => (0, super::INTEGRATOR_SOURCE),
@@ -1147,13 +1154,14 @@ mod tests {
         // A failed/unwanted active task uses the same finish transition.
         assert_eq!(queue.finish(), Some(1));
         assert!(queue.active);
-        assert_eq!(queue.push(21), Ok(None));
-        for id in 2..=21 {
+        let next = TRACE_PIPELINE_KEY_COUNT as u32 + 1;
+        assert_eq!(queue.push(next), Ok(None));
+        for id in 2..=next {
             assert_eq!(queue.finish(), Some(id));
         }
         assert_eq!(queue.finish(), None);
         assert!(!queue.active);
-        assert_eq!(queue.push(22), Ok(Some(22)));
+        assert_eq!(queue.push(next + 1), Ok(Some(next + 1)));
     }
 
     #[test]

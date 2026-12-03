@@ -299,6 +299,7 @@ pub struct RenderJob {
     readback: Option<ReadbackTicket>,
     reset_pending: bool,
     snapshot_requested: bool,
+    viewport_presentation: bool,
     pub snapshot_serial: u64,
     diagnostic_failed: bool,
     submission_invalid: bool,
@@ -341,6 +342,19 @@ impl RenderJob {
             domain, tracer, camera, width, height, target_spp,
         ))
     }
+    /// Progressive GPU presentation for a disposable viewport with no image export.
+    pub fn new_viewport(
+        domain: Arc<DeviceResources>,
+        scene: Arc<PreparedScene>,
+        camera: TraceCamera,
+        size: (u32, u32),
+        target_spp: u32,
+    ) -> Result<Self, String> {
+        let mut job = Self::new(domain, scene, camera, size.0, size.1, target_spp)?;
+        job.viewport_presentation = true;
+        Ok(job)
+    }
+
     fn from_fresh_tracer(
         domain: Arc<DeviceResources>,
         tracer: PathTracer,
@@ -378,6 +392,7 @@ impl RenderJob {
             readback: None,
             reset_pending: false,
             snapshot_requested: false,
+            viewport_presentation: false,
             snapshot_serial: 0,
             diagnostic_failed: false,
             submission_invalid: false,
@@ -775,7 +790,11 @@ impl RenderJob {
         self.snapshot_requested = true;
         self.snapshot_serial
             + 1
-            + u64::from(self.readback.as_ref().is_some_and(|t| !t.is_validation_summary()))
+            + u64::from(
+                self.readback
+                    .as_ref()
+                    .is_some_and(|t| !t.is_validation_summary()),
+            )
     }
     /// Progress is confirmed by the completion of a full-image GPU batch sequence.
     pub fn completed_spp(&self) -> u32 {
@@ -810,10 +829,16 @@ impl RenderJob {
             && self.domain.budget().is_valid()
             && !self.reset_pending
             && self.completed_sweeps >= self.target_spp
-            && self
-                .image
-                .as_ref()
-                .is_some_and(|image| self.published_min_spp(image) >= self.target_spp)
+            && if self.viewport_presentation {
+                self.tracer
+                    .presented_view()
+                    .is_some_and(|view| view.epoch == self.tracer.epoch())
+                    && !self.tracer.publication_pending()
+            } else {
+                self.image
+                    .as_ref()
+                    .is_some_and(|image| self.published_min_spp(image) >= self.target_spp)
+            }
     }
     pub fn pending(&self) -> bool {
         !self.ready.load(Ordering::Acquire)
@@ -835,7 +860,10 @@ impl RenderJob {
     }
     /// Retire completed receipts and apply coalesced view changes. Host polls the device first.
     pub fn retire_completed(&mut self) -> Result<bool, String> {
-        self.retire_completed_with_owned_image_admission(|_| Ok(()), |image, ()| Ok(Arc::new(image)))
+        self.retire_completed_with_owned_image_admission(
+            |_| Ok(()),
+            |image, ()| Ok(Arc::new(image)),
+        )
     }
     /// 跨帧私有图像的已准入上界，供不使用 RAII 预算的 Host 纳入其存量统计。
     pub fn pending_snapshot_cpu_bytes(&self) -> u64 {
@@ -853,10 +881,14 @@ impl RenderJob {
         self.retire_completed_with_decoder(
             |ticket, spp| {
                 if ticket.requires_verified_sweep() {
-                    ticket.poll_verified_with_admission(spp, &mut admit)
-                        .map(|result| result.map(|(image, guard, proof)| (image, guard, Some(proof))))
+                    ticket
+                        .poll_verified_with_admission(spp, &mut admit)
+                        .map(|result| {
+                            result.map(|(image, guard, proof)| (image, guard, Some(proof)))
+                        })
                 } else {
-                    ticket.poll_with_admission(&mut admit)
+                    ticket
+                        .poll_with_admission(&mut admit)
                         .map(|result| result.map(|(image, guard)| (image, guard, None)))
                 }
             },
@@ -873,10 +905,14 @@ impl RenderJob {
         self.retire_completed_with_decoder(
             |ticket, spp| {
                 if ticket.requires_verified_sweep() {
-                    ticket.poll_verified_owned_with_admission(spp, &mut admit)
-                        .map(|result| result.map(|(image, guard, proof)| (image, guard, Some(proof))))
+                    ticket
+                        .poll_verified_owned_with_admission(spp, &mut admit)
+                        .map(|result| {
+                            result.map(|(image, guard, proof)| (image, guard, Some(proof)))
+                        })
                 } else {
-                    ticket.poll_owned_with_admission(&mut admit)
+                    ticket
+                        .poll_owned_with_admission(&mut admit)
                         .map(|result| result.map(|(image, guard)| (image, guard, None)))
                 }
             },
@@ -959,7 +995,8 @@ impl RenderJob {
             let result = if self.reset_pending {
                 ticket.retire_without_decode().map(|_| None)
             } else if ticket.is_validation_summary() {
-                ticket.poll_validation_summary(self.completed_sweeps)
+                ticket
+                    .poll_validation_summary(self.completed_sweeps)
                     .map(|result| Some(result.map(|proof| (None, Some(proof)))))
             } else {
                 decode(ticket, self.completed_sweeps).map(|result| {
@@ -1031,7 +1068,8 @@ impl RenderJob {
             self.reset_pending = false;
             changed = true;
         }
-        if !self.cancelled
+        if !self.viewport_presentation
+            && !self.cancelled
             && self.completed_sweeps >= self.target_spp
             && !self.is_complete()
             && (!self.tracer.requires_verified_sweeps() || self.tracer.thin_sampling_ready())
@@ -1206,7 +1244,8 @@ impl RenderJob {
             || (!thin && self.snapshot_requested && !self.refit_snapshot_deferred)
         {
             let ticket = if thin_readback && !self.snapshot_requested {
-                self.tracer.encode_validation_summary(encoder, pins, budget)?
+                self.tracer
+                    .encode_validation_summary(encoder, pins, budget)?
             } else {
                 self.tracer.encode_job_readback(encoder, pins, budget)?
             };
@@ -1249,9 +1288,10 @@ impl RenderJob {
                             .request_sweep_validation(self.completed_sweeps + 1)?;
                     }
                     // Read back for initial diagnostics and export/final output, not every eight SPP.
-                    if self.completed_sweeps == 0
-                        || (self.completed_sweeps + 1).is_multiple_of(64)
-                        || self.completed_sweeps + 1 >= self.target_spp
+                    if !self.viewport_presentation
+                        && (self.completed_sweeps == 0
+                            || (self.completed_sweeps + 1).is_multiple_of(64)
+                            || self.completed_sweeps + 1 >= self.target_spp)
                     {
                         self.snapshot_requested = true;
                     }
@@ -1264,7 +1304,11 @@ impl RenderJob {
         }
         Ok(Some(self.record_batch(commit, work)))
     }
-    fn record_batch(&mut self, commit: Option<BatchCommit>, work: EncodedJobWork) -> EncodedJobBatch {
+    fn record_batch(
+        &mut self,
+        commit: Option<BatchCommit>,
+        work: EncodedJobWork,
+    ) -> EncodedJobBatch {
         self.ready.store(false, Ordering::Release);
         self.pending_commit = commit;
         let outcome = Arc::new(AtomicU8::new(ENCODED));

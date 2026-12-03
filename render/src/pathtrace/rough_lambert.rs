@@ -57,7 +57,7 @@ pub(super) fn material_candidate(material: &TraceMaterial) -> bool {
 }
 
 pub(super) fn validate_candidate_vertex_colors(
-    scene: &TraceScene,
+    scene: &TraceScene<impl std::borrow::Borrow<cell_3d::asset::DecodedPrimitive>>,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     for instance in &scene.instances {
@@ -77,7 +77,7 @@ pub(super) fn validate_candidate_vertex_colors(
             .ok_or("Invalid mesh index")?;
         // Scalar factor admission alone does not bound an effective HDR vertex
         // color. No source clamp/copy or replacement material is permitted.
-        if let Some(colors) = &mesh.geometry.colors {
+        if let Some(colors) = &std::borrow::Borrow::borrow(&mesh.geometry).colors {
             for color in colors {
                 if cancelled() {
                     return Err("preparation cancelled".into());

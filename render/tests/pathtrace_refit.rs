@@ -217,7 +217,7 @@ fn fixture() -> TraceScene {
                     ]),
                 }],
             },
-            TraceTexture {
+            TraceTexture::Authored {
                 mips: vec![DecodedTextureMip {
                     width: 1,
                     height: 1,
@@ -364,7 +364,16 @@ fn tick(job: &mut RenderJob) {
 fn until(job: &mut RenderJob, done: impl Fn(&RenderJob) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !done(job) {
-        assert!(Instant::now() < deadline, "refit job watchdog");
+        assert!(
+            Instant::now() < deadline,
+            "refit job watchdog, spp={}, needs_encode={}, pending={}, upload={:?}, refit={}, publication={}",
+            job.completed_spp(),
+            job.needs_encode(),
+            job.pending(),
+            job.tracer.preparation_progress(),
+            job.tracer.instance_refit_pending(),
+            job.tracer.publication_pending()
+        );
         tick(job);
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -1239,4 +1248,93 @@ fn actual_old_job_sample_and_readback_receipts_do_not_complete_new_refit_epoch()
         }
         assert!(pollster::block_on(errors.pop()).is_none());
     }
+}
+
+#[test]
+#[ignore = "requires a real four-storage-buffer GPU adapter"]
+fn interactive_meshes_reuse_resident_ranges_across_refit_and_membership_change() {
+    let _serial = GPU_SERIAL.lock().unwrap();
+    let abi = TraceAbi::Compact4;
+    let domain = domain(abi);
+    let errors = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut source = fixture();
+    let prepared = Arc::new(prepare::prepare_interactive(&domain, &source, &|| false).unwrap());
+    assert_eq!(prepared.reused_blas(), 0);
+    let canonical = Arc::new(prepare::prepare(&source).unwrap());
+    let mut initial = new_job(&domain, &prepared, abi, 24);
+    let mut reference = new_job(&domain, &canonical, abi, 24);
+    let validation = pollster::block_on(errors.pop());
+    assert!(
+        validation.is_none(),
+        "{}",
+        validation.map(|e| e.to_string()).unwrap_or_default()
+    );
+    let errors = domain
+        .device()
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    same_image(&finish(&mut initial), &finish(&mut reference));
+    eprintln!("interactive refit");
+
+    let moved = worlds(&source, 1);
+    initial
+        .set_instance_refit(candidate(&prepared, &moved))
+        .unwrap();
+    let oracle = exclusive(&canonical, &moved);
+    same_image(
+        &finish(&mut initial),
+        &finish(&mut new_job(&domain, &oracle, abi, 24)),
+    );
+
+    eprintln!("interactive membership");
+    source.meshes.swap(0, 1);
+    for instance in &mut source.instances {
+        instance.mesh = 1 - instance.mesh;
+    }
+    source.instances.pop();
+    let rebuilt = Arc::new(prepare::prepare_interactive(&domain, &source, &|| false).unwrap());
+    assert_eq!(rebuilt.reused_blas(), 2);
+    let oracle = Arc::new(prepare::prepare(&source).unwrap());
+    let mut current = new_job(&domain, &rebuilt, abi, 24);
+    let mut uploaded = 0;
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while !current.is_complete() {
+        assert!(Instant::now() < deadline, "interactive trace watchdog");
+        poll(&mut current);
+        if current.needs_encode() {
+            let mut encoder = domain.device().create_command_encoder(&Default::default());
+            let mut pins = domain.new_frame().unwrap();
+            let mut budget = FrameResourceBudget::default();
+            if let Some(batch) = current
+                .encode_next(&mut encoder, &mut pins, &mut budget)
+                .unwrap()
+            {
+                uploaded += batch.work_summary().scene_upload_bytes;
+                encoder.on_submitted_work_done(batch.into_completion());
+                domain.submit_tracked(encoder.finish(), pins).unwrap();
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let expected = current.tracer.scene_buffer_sizes(1).unwrap().0
+        + current.tracer.scene_buffer_sizes(2).unwrap().0;
+    assert_eq!(
+        uploaded, expected,
+        "only scene records and texels should upload"
+    );
+    same_image(
+        &finish(&mut current),
+        &finish(&mut new_job(&domain, &oracle, abi, 24)),
+    );
+    source.meshes.clear();
+    source.instances.clear();
+    let empty = Arc::new(prepare::prepare_interactive(&domain, &source, &|| false).unwrap());
+    let camera = empty.default_camera();
+    let mut empty = RenderJob::new_viewport(domain, empty, camera, (16, 16), 2).unwrap();
+    until(&mut empty, RenderJob::is_complete);
+    assert_eq!(empty.completed_spp(), 2);
+    assert!(empty.tracer.presented_view().is_some());
+    assert!(empty.image.is_none(), "viewport output stays on the GPU");
+    assert!(pollster::block_on(errors.pop()).is_none());
 }

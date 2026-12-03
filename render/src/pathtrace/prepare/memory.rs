@@ -112,12 +112,20 @@ pub fn estimate_preparation_preflight_bytes(
     scene: &TraceScene,
     cancelled: &dyn Fn() -> bool,
 ) -> TraceResult<usize> {
+    preparation_preflight(scene, cancelled, false)
+}
+fn preparation_preflight(
+    scene: &TraceScene<impl Sized>,
+    cancelled: &dyn Fn() -> bool,
+    interactive: bool,
+) -> TraceResult<usize> {
     if cancelled() {
         return Err("preparation cancelled".to_owned());
     }
     let instances = scene.instances.len();
     let materials = scene.materials.len();
-    if scene.meshes.is_empty() || instances == 0 || materials == 0 {
+    let empty_projection = interactive && instances == 0 && scene.meshes.is_empty();
+    if !empty_projection && (scene.meshes.is_empty() || instances == 0 || materials == 0) {
         return Err("scene requires geometry, instances and materials".into());
     }
     if instances > MAX_INSTANCES || materials > 4096 || scene.meshes.len() > 16384 {
@@ -143,7 +151,15 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
     if qualification.is_some_and(|owner| !owner.matches_scene(scene)) {
         return Err("Controlled rough estimate belongs to another source".into());
     }
-    let preflight_bytes = estimate_preparation_preflight_bytes(scene, cancelled)?;
+    estimate_checked_source(scene, cancelled, qualification, false)
+}
+pub(super) fn estimate_checked_source(
+    scene: &TraceScene<impl Borrow<DecodedPrimitive>>,
+    cancelled: &dyn Fn() -> bool,
+    qualification: Option<&crate::pathtrace::controlled_rough::R1SourceQualification<'_>>,
+    interactive: bool,
+) -> TraceResult<PreparationEstimate> {
+    let preflight_bytes = preparation_preflight(scene, cancelled, interactive)?;
     let check = || {
         if cancelled() {
             Err("preparation cancelled".to_owned())
@@ -156,11 +172,15 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
     let key_slots = texture_key_slots(materials)?;
     let mut counts = reserved(scene.meshes.len())?;
     let mut triangles = 0usize;
-    let mut nodes = bvh_nodes(instances)?;
+    let mut nodes = if instances == 0 {
+        0
+    } else {
+        bvh_nodes(instances)?
+    };
     let mut max_raw = 0usize;
     for mesh in &scene.meshes {
         check()?;
-        let g = &mesh.geometry;
+        let g = mesh.geometry.borrow();
         // Prior FILTERED triangles plus current RAW faces is the public policy.
         let raw = admit_mesh_triangles(&mesh.name, g.positions.len(), g.indices.len(), triangles)?;
         let mut count = 0usize;
@@ -333,6 +353,11 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
         metadata,
         thin_state.retained_heap_bytes(),
         mul(instances, size_of::<Bounds>())?,
+        if interactive {
+            mul(scene.meshes.len(), size_of::<MeshRange>())?
+        } else {
+            0
+        },
     ])?;
     if retained_bytes > MAX_CPU_BYTES
         || triangle_bytes > MAX_STORAGE_BYTES
@@ -391,6 +416,7 @@ pub(in crate::pathtrace) fn estimate_preparation_with_qualification(
 pub(super) fn retained_bytes(out: &PreparedScene) -> TraceResult<usize> {
     sum(&[
         size_of::<PreparedScene>(),
+        mul(out.interactive_meshes.capacity(), size_of::<MeshRange>())?,
         out.thin_state.retained_heap_bytes()?,
         out.name.capacity(),
         mul(out.triangles.capacity(), size_of::<GpuTriangle>())?,

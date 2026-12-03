@@ -239,3 +239,31 @@ fn tangent_derivation_preserves_cancel_and_rejects_invalid_or_conflicting_attrib
             .contains("conflicting normal-map UV sets")
     );
 }
+
+#[test]
+fn interactive_mesh_cache_distinguishes_derived_tangent_uv_sets() {
+    let cache = interactive_mesh::MeshCache::default();
+    let mut source = scene();
+    source.meshes[0]
+        .geometry
+        .texcoords
+        .push(vec![[0., 0.], [0., 1.], [1., 0.]]);
+    let run = |source: &TraceScene| {
+        prepare_inner(source, &|| false, None, None, Some(&cache), None).unwrap()
+    };
+    let uv0 = run(&source);
+    assert_eq!(uv0.reused_blas(), 0);
+    assert_eq!(run(&source).reused_blas(), 1);
+
+    source.materials[0].maps[2].as_mut().unwrap().uv_set = 1;
+    let uv1 = run(&source);
+    assert_eq!(uv1.reused_blas(), 0);
+    assert_ne!(uv0.triangles[0].tangents, uv1.triangles[0].tangents);
+    assert_eq!(run(&source).reused_blas(), 1);
+
+    source.materials[0].maps[2].as_mut().unwrap().uv_set = 0;
+    assert_eq!(
+        run(&source).triangles[0].tangents,
+        uv0.triangles[0].tangents
+    );
+}

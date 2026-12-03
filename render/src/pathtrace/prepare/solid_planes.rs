@@ -62,7 +62,7 @@ impl<'a, F: Fn() -> TraceResult<()>> Work<'a, F> {
 /// borrow these exact tagged triangles. Opaque-only inputs perform no writes.
 /// Cancellation/budget failure rolls back any tag writes made during publication.
 pub(super) fn tag_solid_coplanar_planes(
-    scene: &TraceScene,
+    scene: &TraceScene<impl Sized>,
     mesh_ranges: &[(u32, usize, usize, Bounds)],
     triangles: &mut [GpuTriangle],
     cancelled: &impl Fn() -> TraceResult<()>,

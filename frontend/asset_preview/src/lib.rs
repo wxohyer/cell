@@ -45,3 +45,6 @@ pub mod thumbnail_write_queue;
 pub mod trace_recipe_data;
 #[cfg(feature = "pathtrace")]
 pub mod trace_recipe_preview;
+
+#[cfg(feature = "pathtrace")]
+mod trace_viewport;

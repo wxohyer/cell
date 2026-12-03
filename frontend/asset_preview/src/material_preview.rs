@@ -38,6 +38,10 @@ pub struct MaterialPreview {
     ground: bool,
     exposure: f32,
     gpu: Option<PreviewGpu>,
+    #[cfg(feature = "pathtrace")]
+    trace_enabled: bool,
+    #[cfg(feature = "pathtrace")]
+    trace: crate::trace_viewport::TraceViewport<(ResourceVersion, MaterialPreviewLease, u64)>,
     deferred: bool,
     studio: StudioCache,
     overlay: Option<MaterialPreviewOverlay>,
@@ -53,6 +57,10 @@ impl Default for MaterialPreview {
             ground: true,
             exposure: 1.,
             gpu: None,
+            #[cfg(feature = "pathtrace")]
+            trace_enabled: false,
+            #[cfg(feature = "pathtrace")]
+            trace: Default::default(),
             deferred: false,
             studio: StudioCache::default(),
             overlay: None,
@@ -93,7 +101,25 @@ struct CommittedMaterial {
     geometry: Arc<StudioGeometry>,
 }
 impl MaterialPreview {
+    #[cfg(feature = "pathtrace")]
+    pub fn set_trace_enabled(&mut self, value: bool) {
+        if self.trace_enabled != value {
+            self.trace.reset();
+            self.trace_enabled = value;
+        }
+    }
+
+    pub fn trace_status(&self) -> &str {
+        #[cfg(feature = "pathtrace")]
+        if self.trace_enabled {
+            return self.trace.status();
+        }
+        ""
+    }
+
     pub fn clear_resources(&mut self) {
+        #[cfg(feature = "pathtrace")]
+        self.trace.reset();
         self.gpu = None;
         self.studio = StudioCache::default();
     }
@@ -198,17 +224,32 @@ impl MaterialPreview {
         if result.is_err() {
             frame.images.unregister(image);
             self.gpu = None;
+            #[cfg(feature = "pathtrace")]
+            self.trace.reset();
         }
         result
     }
     pub fn suspend_gpu_preparation(&mut self) {
+        #[cfg(feature = "pathtrace")]
+        self.trace.reset();
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.renderer.cancel_streamed_update();
             gpu.needs_resource_update = true;
         }
         self.deferred = false;
     }
+    pub fn trace_frame_demand(&self) -> eui_winit::FrameDemand {
+        #[cfg(feature = "pathtrace")]
+        if self.trace_enabled {
+            return self.trace.frame_demand();
+        }
+        Default::default()
+    }
     pub fn cpu_preparation_pending(&self) -> bool {
+        #[cfg(feature = "pathtrace")]
+        if self.trace_enabled && self.trace.pending() {
+            return true;
+        }
         self.gpu
             .as_ref()
             .is_some_and(|gpu| gpu.renderer.streamed_cpu_preparation_pending())
@@ -449,6 +490,94 @@ impl MaterialPreview {
             .orbit
             .camera_with_minimum_far(size, self.orbit.distance() * 20.)
             .map_err(|e| e.to_string())?;
+        let target = match frame.images.get(image) {
+            Some(target) if target.size() == (width, height) => target.clone(),
+            _ => frame
+                .images
+                .create_target(image, width, height, wgpu::TextureFormat::Rgba8UnormSrgb)
+                .map_err(|e| e.to_string())?,
+        };
+        #[cfg(feature = "pathtrace")]
+        let trace_source_eligible = source_lease.is_some()
+            && matches!(
+                source,
+                MaterialPreviewSource::Saved(_)
+                    | MaterialPreviewSource::Author(_)
+                    | MaterialPreviewSource::Draft { .. }
+            );
+        #[cfg(feature = "pathtrace")]
+        if self.trace_enabled && !trace_source_eligible {
+            self.trace.reset();
+        }
+        #[cfg(feature = "pathtrace")]
+        if self.trace_enabled
+            && let Some(lease) = source_lease
+            && trace_source_eligible
+        {
+            let geometry = &prepared.geometry;
+            let trace_source = StudioSource {
+                material: source.texture_view(),
+                model_snapshot: model.map(Arc::as_ref),
+                geometry: geometry.clone(),
+                display_material: &prepared.display_material,
+                display_version: prepared.display_version,
+            };
+            let trace_key = (prepared.display_version, lease, self.studio.builds);
+            let origin = prepared.subject_bounds.map_or([0.; 3], |b| {
+                std::array::from_fn(|i| b.min[i] + (b.max[i] - b.min[i]) * 0.5)
+            });
+            if self.trace.encode(
+                frame,
+                trace_key,
+                origin,
+                self.orbit,
+                self.exposure.log2(),
+                &target,
+                |origin| {
+                    use render::pathtrace::{
+                        input::{TraceEnvironment, TraceLight},
+                        interactive_scene::{InteractiveDraw, ProjectedTraceScene},
+                    };
+                    let draws = geometry
+                        .projection
+                        .draws
+                        .iter()
+                        .map(|draw| InteractiveDraw {
+                            geometry: draw.geometry.clone().into(),
+                            world: draw.world,
+                            material: draw.material.map(|reference| {
+                                if reference.asset == geometry.subject_material.asset {
+                                    AssetRef {
+                                        asset: trace_source.display_version.asset,
+                                        revision: Some(trace_source.display_version.revision),
+                                    }
+                                } else {
+                                    reference
+                                }
+                            }),
+                        });
+                    let lights = vec![
+                        TraceLight::Directional {
+                            direction: [-0.48, -0.75, -0.45],
+                            radiance: [2.3, 2.15, 2.],
+                        },
+                        TraceLight::Directional {
+                            direction: [0.6, -0.55, 0.45],
+                            radiance: [0.55, 0.62, 0.8],
+                        },
+                    ];
+                    ProjectedTraceScene::from_draws(
+                        draws,
+                        &trace_source,
+                        origin,
+                        lights,
+                        TraceEnvironment::default(),
+                    )
+                },
+            ) {
+                return Ok(());
+            }
+        }
         let dynamic = gpu
             .renderer
             .estimated_dynamic_upload_bytes(&gpu.view, None, None)
@@ -457,13 +586,6 @@ impl MaterialPreview {
             self.deferred = true;
             return Ok(());
         }
-        let target = match frame.images.get(image) {
-            Some(target) if target.size() == (width, height) => target.clone(),
-            _ => frame
-                .images
-                .create_target(image, width, height, wgpu::TextureFormat::Rgba8UnormSrgb)
-                .map_err(|e| e.to_string())?,
-        };
         // 中性不透明展示台背景；地面是真实写入深度的模型几何。
         // 灯光使用渲染器固定双光源配置，不是作者 Scene 或 IBL。
         gpu.renderer

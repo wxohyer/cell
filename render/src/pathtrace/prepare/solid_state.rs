@@ -57,7 +57,7 @@ impl PreparedSolidState {
         Ok(())
     }
     pub(super) fn build(
-        scene: &TraceScene,
+        scene: &TraceScene<impl Sized>,
         mesh_ranges: &[(u32, usize, usize, Bounds)],
         triangles: &[GpuTriangle],
         instances: &[GpuInstance],

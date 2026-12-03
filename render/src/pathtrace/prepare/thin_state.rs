@@ -47,7 +47,7 @@ fn bytes(meshes: usize, instances: usize) -> TraceResult<usize> {
         })
         .ok_or("thin state byte count overflow".into())
 }
-fn positive(scene: &TraceScene, material: usize) -> TraceResult<bool> {
+fn positive(scene: &TraceScene<impl Sized>, material: usize) -> TraceResult<bool> {
     let material = scene
         .materials
         .get(material)
@@ -69,7 +69,7 @@ impl PreparedThinState {
     /// All material slots retain the old full-table validation policy. Unused
     /// positive slots do not allocate summary heap, but do not bypass static cap.
     pub(super) fn estimate(
-        scene: &TraceScene,
+        scene: &TraceScene<impl Sized>,
         check: &dyn Fn() -> TraceResult<()>,
     ) -> TraceResult<ThinStateEstimate> {
         check()?;
@@ -114,7 +114,7 @@ impl PreparedThinState {
     /// same canonical prepare, not independent equivalent-looking snapshots.
     /// Qualification is owned by the PreparedScene that retains these arrays.
     pub(super) fn build_checked(
-        scene: &TraceScene,
+        scene: &TraceScene<impl super::Borrow<super::DecodedPrimitive>>,
         triangles: &[GpuTriangle],
         instances: &[GpuInstance],
         mesh_ranges: &[MeshRange],
@@ -188,7 +188,11 @@ impl PreparedThinState {
             let summary = if let Some(summary) = state.mesh_summaries[source.mesh] {
                 summary
             } else {
-                let no_normals = scene.meshes[source.mesh].geometry.normals.is_none();
+                let no_normals = scene.meshes[source.mesh]
+                    .geometry
+                    .borrow()
+                    .normals
+                    .is_none();
                 let mut representative = None;
                 for triangle in &triangles[first..last] {
                     check()?;

@@ -15,6 +15,7 @@ pub mod denoise_oidn;
 pub mod environment_texture;
 pub mod input;
 pub mod input_layout;
+pub mod interactive_scene;
 pub mod job;
 pub mod job_work;
 mod managed_plan;
@@ -62,6 +63,46 @@ pub(super) const INTEGRATOR_SOURCE: &str = concat!(
     include_str!("shaders/solid_integrate.wgsl"),
     include_str!("shaders/clearcoat_integrate.wgsl")
 );
+
+/// Reuse the canonical integrator while substituting only the interactive
+/// geometry ABI. Static shader sources, pipeline keys and recipe bytes stay exact.
+pub(super) fn interactive_integrator_source() -> &'static str {
+    static SOURCE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SOURCE.get_or_init(|| {
+        let compact = include_str!("shaders/bindings_compact4.wgsl");
+        let (head, mut tail) = INTEGRATOR_SOURCE
+            .split_once(compact)
+            .expect("Compact4 integrator binds its canonical records");
+        let record_loaders = &compact[compact
+            .find("fn load_instance")
+            .expect("compact record loaders")..];
+        let mut shader = String::with_capacity(INTEGRATOR_SOURCE.len());
+        shader.push_str(head);
+        shader.push_str(include_str!("shaders/bindings_interactive_geometry.wgsl"));
+        shader.push_str(record_loaders);
+        while let Some((head, lookup)) = tail.split_once("triangles[") {
+            shader.push_str(head);
+            shader.push_str("load_triangle(");
+            let mut depth = 1;
+            let end = lookup
+                .bytes()
+                .position(|ch| {
+                    match ch {
+                        b'[' => depth += 1,
+                        b']' => depth -= 1,
+                        _ => {}
+                    }
+                    depth == 0
+                })
+                .expect("canonical triangle lookup has a closed index expression");
+            shader.push_str(&lookup[..end]);
+            shader.push(')');
+            tail = &lookup[end + 1..];
+        }
+        shader.push_str(tail);
+        shader
+    })
+}
 
 pub(super) const EXTENDED_INTEGRATOR_SOURCE: &str = concat!(
     include_str!("../three_d/grounded_background.wgsl"),

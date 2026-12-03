@@ -1,7 +1,9 @@
 //! Bounded CPU validation, BLAS/TLAS construction and explicit GPU wire layouts.
 use super::input::*;
 use bytemuck::{Pod, Zeroable};
+use cell_3d::asset::DecodedPrimitive;
 use sha2::{Digest, Sha256};
+use std::borrow::Borrow;
 
 /// Digest domains for exact base GPU inputs, before transient material patches.
 /// Every transport uses the environment proposal on the exact u24 selector grid.
@@ -54,6 +56,8 @@ mod lights;
 pub use bvh::BvhBuildStatistics;
 use bvh::build_bvh_with_stats;
 mod input_digest;
+mod interactive_mesh;
+pub(super) use interactive_mesh::MeshRange;
 #[cfg(test)]
 mod input_validation_tests;
 mod memory;
@@ -191,6 +195,8 @@ pub struct PreparedScene {
     pub(super) name: String,
     pub(super) bvh_statistics: BvhBuildStatistics,
     pub(super) triangles: Vec<GpuTriangle>,
+    pub(super) interactive_meshes: Vec<MeshRange>,
+    reused_blas: usize,
     pub(super) nodes: Vec<GpuBvhNode>,
     pub(super) instances: Vec<GpuInstance>,
     /// Unexpanded local geometry bounds, in prepared instance order; CPU refit only.
@@ -259,6 +265,10 @@ fn subsurface_material_cap(m: &TraceMaterial) -> TraceResult<()> {
 }
 
 impl PreparedScene {
+    pub fn reused_blas(&self) -> usize {
+        self.reused_blas
+    }
+
     /// Internal fact only. Positive material remains Unsupported until full T2b.
     pub(in crate::pathtrace) fn has_solid(&self) -> bool {
         self.solid_state.has_solid()
@@ -525,7 +535,7 @@ pub fn prepare_with_cancel_and_observer(
     cancelled: &dyn Fn() -> bool,
     observer: Option<&dyn Fn(PreparationEvent)>,
 ) -> TraceResult<PreparedScene> {
-    prepare_inner(scene, cancelled, None, observer)
+    prepare_inner(scene, cancelled, None, observer, None, None)
 }
 
 pub(in crate::pathtrace) fn prepare_with_qualification(
@@ -533,22 +543,52 @@ pub(in crate::pathtrace) fn prepare_with_qualification(
     cancelled: &dyn Fn() -> bool,
     qualification: Option<&super::controlled_rough::R1SourceQualification<'_>>,
 ) -> TraceResult<PreparedScene> {
-    prepare_inner(scene, cancelled, qualification, None)
+    if qualification.is_some_and(|owner| !owner.matches_scene(scene)) {
+        return Err("Controlled rough preparation belongs to another source".into());
+    }
+    prepare_inner(scene, cancelled, qualification, None, None, None)
+}
+
+pub(super) fn derive_interactive_scene_textures(
+    scene: &mut TraceScene<impl Sized>,
+    max_edge: u32,
+    bytes: usize,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<()> {
+    interactive_textures::derive(scene, max_edge, bytes, cancelled).map(|_| ())
+}
+
+/// Prepare a transient authorized scene, reusing packed mesh-local BLAS from this device.
+pub fn prepare_interactive(
+    device: &crate::core::device_resources::DeviceResources,
+    scene: &TraceScene<impl Borrow<DecodedPrimitive>>,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<PreparedScene> {
+    prepare_interactive_with_fingerprints(device, scene, None, cancelled)
+}
+
+pub(super) fn prepare_interactive_with_fingerprints(
+    device: &crate::core::device_resources::DeviceResources,
+    scene: &TraceScene<impl Borrow<DecodedPrimitive>>,
+    fingerprints: Option<&[[u8; 32]]>,
+    cancelled: &dyn Fn() -> bool,
+) -> TraceResult<PreparedScene> {
+    let cache = device.shared(interactive_mesh::MeshCache::default);
+    prepare_inner(scene, cancelled, None, None, Some(&cache), fingerprints)
 }
 
 fn prepare_inner(
-    scene: &TraceScene,
+    scene: &TraceScene<impl Borrow<DecodedPrimitive>>,
     cancelled: &dyn Fn() -> bool,
     qualification: Option<&super::controlled_rough::R1SourceQualification<'_>>,
     observer: Option<&dyn Fn(PreparationEvent)>,
+    cache: Option<&interactive_mesh::MeshCache>,
+    fingerprints: Option<&[[u8; 32]]>,
 ) -> TraceResult<PreparedScene> {
     emit(
         observer,
         PreparationEvent::Begin(PreparationPhase::Preparation),
     );
-    if qualification.is_some_and(|owner| !owner.matches_scene(scene)) {
-        return Err("Controlled rough preparation belongs to another source".into());
-    }
     use cell_3d::asset::{FilterMode, WrapMode};
     use std::collections::BTreeMap;
     let check = || {
@@ -560,11 +600,8 @@ fn prepare_inner(
     };
     check()?;
     let estimate =
-        memory::estimate_preparation_with_qualification(scene, cancelled, qualification)?;
+        memory::estimate_checked_source(scene, cancelled, qualification, cache.is_some())?;
     check()?;
-    if scene.meshes.is_empty() || scene.instances.is_empty() || scene.materials.is_empty() {
-        return Err("scene requires geometry, instances and materials".into());
-    }
     if scene.instances.len() > MAX_INSTANCES
         || scene.materials.len() > 4096
         || scene.meshes.len() > 16384
@@ -589,6 +626,12 @@ fn prepare_inner(
         solid_state: solid_state::PreparedSolidState::empty(),
         controlled_r1: qualification.map(|owner| owner.prepared_state()),
         triangles: memory::reserved(estimate.triangles)?,
+        interactive_meshes: memory::reserved(if cache.is_some() {
+            scene.meshes.len()
+        } else {
+            0
+        })?,
+        reused_blas: 0,
         nodes: memory::reserved(estimate.bvh_nodes)?,
         instances: memory::reserved(estimate.instances)?,
         instance_local_bounds: memory::reserved(estimate.instances)?,
@@ -813,7 +856,7 @@ fn prepare_inner(
     let mut tangent_fallback_triangles = 0usize;
     for (mesh_ordinal, mesh) in scene.meshes.iter().enumerate() {
         check()?;
-        let g = &mesh.geometry;
+        let g = mesh.geometry.borrow();
         let mut normal_uv = None;
         if g.tangents.is_none() {
             for instance in scene.instances.iter().filter(|i| i.mesh == mesh_ordinal) {
@@ -841,154 +884,54 @@ fn prepare_inner(
             }
         }
 
-        let n = g.positions.len();
-        admit_mesh_triangles(&mesh.name, n, g.indices.len(), out.triangles.len())?;
-        if g.joints.is_some() || g.weights.is_some() {
-            return Err("skinned geometry requires an explicit frozen-pose bake".into());
-        }
-        if g.normals.as_ref().is_some_and(|v| v.len() != n)
-            || g.tangents.as_ref().is_some_and(|v| v.len() != n)
-            || g.colors.as_ref().is_some_and(|v| v.len() != n)
-            || g.texcoords.len() > 4
-            || g.texcoords.iter().any(|v| v.len() != n)
-        {
-            return Err("mesh attribute count mismatch".into());
-        }
-        if g.positions
-            .iter()
-            .flatten()
-            .any(|v| !v.is_finite() || v.abs() > 1e8)
-            || g.normals.iter().flatten().flatten().any(|v| !v.is_finite())
-            || g.tangents
-                .iter()
-                .flatten()
-                .flatten()
-                .any(|v| !v.is_finite())
-            || g.colors
-                .iter()
-                .flatten()
-                .flatten()
-                .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
-            || g.texcoords
-                .iter()
-                .flatten()
-                .flatten()
-                .any(|v| !v.is_finite() || v.abs() > 1e8)
-        {
-            return Err("non-finite or out-of-range mesh attribute".into());
-        }
-        if g.tangents.as_ref().is_some_and(|values| {
-            values
-                .iter()
-                .any(|t| len([t[0], t[1], t[2]]) < 1e-8 || (t[3].abs() - 1.).abs() > 1e-5)
-        }) {
-            return Err("invalid authored tangent basis".into());
-        }
         let start = out.triangles.len();
-        let mut items = memory::reserved(g.indices.len() / 3)?;
-        let mut skipped_degenerate = 0usize;
-        for (i, ix) in g.indices.as_chunks::<3>().0.iter().enumerate() {
-            if i % 1024 == 0 {
-                check()?;
-            }
-            if ix.iter().any(|x| *x as usize >= n) {
-                return Err("triangle index outside vertex array".into());
-            }
-            let p = [
-                g.positions[ix[0] as usize],
-                g.positions[ix[1] as usize],
-                g.positions[ix[2] as usize],
-            ];
-            // Quantized sources can contain repeated or exactly collinear positions. Those
-            // triangles have no surface to trace, but do not invalidate the rest of a model.
-            // Compute differences and cross product in f64, then normalize after scaling:
-            // an arbitrary absolute area threshold would erase valid small geometry that an
-            // instance transform can subsequently magnify.
-            let Some(_) = geometric_normal(p) else {
-                skipped_degenerate += 1;
-                continue;
+        let node_start = out.nodes.len();
+        admit_mesh_triangles(&mesh.name, g.positions.len(), g.indices.len(), start)?;
+        let key = cache
+            .map(|_| {
+                interactive_mesh::MeshCache::key(
+                    g,
+                    fingerprints.map(|values| values[mesh_ordinal]),
+                    normal_uv,
+                    &check,
+                )
+            })
+            .transpose()?;
+        let reusable = match (cache, key) {
+            (Some(cache), Some(key)) => cache.append(key, &mut out, &check)?,
+            _ => None,
+        };
+        let (root, bounds, skipped, fallback) = if let Some((bounds, skipped, fallback)) = reusable
+        {
+            out.reused_blas += 1;
+            (node_start as u32, bounds, skipped, fallback)
+        } else {
+            let (root, _, bounds, skipped, fallback) = pack_mesh(
+                mesh,
+                normal_uv,
+                &mut out.triangles,
+                &mut out.nodes,
+                &mut out.bvh_statistics,
+                mesh_ordinal,
+                observer,
+                &check,
+            )?;
+            debug_assert_eq!(root as usize, node_start);
+            (root, bounds, skipped, fallback)
+        };
+        if let (Some(cache), Some(key)) = (cache, key) {
+            let range = MeshRange {
+                key,
+                triangles: start..out.triangles.len(),
+                nodes: node_start..out.nodes.len(),
             };
-            let mut bounds = Bounds::empty();
-            for position in p {
-                bounds.add(position);
+            if reusable.is_none() {
+                cache.save(&range, &out, (bounds, skipped, fallback), &check)?;
             }
-            // The builder only needs bounds and an immutable source address.
-            // Keep full attributes in the borrowed geometry until final ordering.
-            items.push((bounds, i as u32));
+            out.interactive_meshes.push(range);
         }
-        if items.is_empty() {
-            return Err(format!(
-                "mesh {} contains no traceable triangles after filtering {} zero-area triangles",
-                mesh.name, skipped_degenerate
-            ));
-        }
-        degenerate_triangles += skipped_degenerate;
-        emit(
-            observer,
-            PreparationEvent::Begin(PreparationPhase::Blas { mesh_ordinal }),
-        );
-        let root = build_bvh_with_stats(
-            &mut out.nodes,
-            &mut items,
-            start as u32,
-            0,
-            &check,
-            &mut out.bvh_statistics,
-        )?;
-        emit(
-            observer,
-            PreparationEvent::End(PreparationPhase::Blas { mesh_ordinal }),
-        );
-        let bounds = items.iter().fold(Bounds::empty(), |b, (v, _)| b.union(*v));
-        for (ordered, (_, raw_ordinal)) in items.into_iter().enumerate() {
-            if ordered % 1024 == 0 {
-                check()?;
-            }
-            let ix = g.indices.as_chunks::<3>().0[raw_ordinal as usize];
-            let p = ix.map(|index| g.positions[index as usize]);
-            // Authored normals need no second face calculation. Missing normals
-            // retain the exact original f64 face then f32 unit() path.
-            let face = if g.normals.is_none() {
-                geometric_normal(p).ok_or("traceable source triangle changed during preparation")?
-            } else {
-                [0.; 3]
-            };
-            let mut tri = GpuTriangle::zeroed();
-            for j in 0..3 {
-                let k = ix[j] as usize;
-                tri.positions[j] = v4(p[j], 1.);
-                let normal = g.normals.as_ref().map(|v| v[k]).unwrap_or(face);
-                if len(normal) < 1e-8 {
-                    return Err("zero vertex normal".into());
-                }
-                tri.normals[j] = v4(unit(normal), 0.);
-                tri.tangents[j] = g.tangents.as_ref().map(|v| v[k]).unwrap_or([0.; 4]);
-                tri.colors[j] = g.colors.as_ref().map(|v| v[k]).unwrap_or([1.; 4]);
-                for set in 0..g.texcoords.len() {
-                    let uv = g.texcoords[set][k];
-                    let dst = if set < 2 {
-                        &mut tri.uv01[j]
-                    } else {
-                        &mut tri.uv23[j]
-                    };
-                    dst[(set % 2) * 2] = uv[0];
-                    dst[(set % 2) * 2 + 1] = uv[1];
-                }
-            }
-            if let Some(uv_set) = normal_uv {
-                let uv = ix.map(|index| g.texcoords[uv_set][index as usize]);
-                let normals = std::array::from_fn(|j| {
-                    [tri.normals[j][0], tri.normals[j][1], tri.normals[j][2]]
-                });
-                let (tangents, fallback) = derive_triangle_tangents(p, uv, normals);
-                tri.tangents = tangents;
-                tangent_fallback_triangles += usize::from(fallback);
-            }
-            // Keep the source address before filtering/reordering. Gaps from
-            // zero-area source primitives must not renumber Alpha random keys.
-            tri.normals[0][3] = raw_ordinal as f32;
-            out.triangles.push(tri);
-        }
+        degenerate_triangles += skipped;
+        tangent_fallback_triangles += fallback;
         mesh_ranges.push((root, start, out.triangles.len(), bounds));
     }
     if degenerate_triangles != 0 {
@@ -999,7 +942,7 @@ fn prepare_inner(
     if tangent_fallback_triangles > 0 {
         out.diagnostics.push(format!("Derived normal-map tangents use a deterministic orthogonal frame for {tangent_fallback_triangles} triangles with degenerate UV derivatives; source geometry and normal maps are unchanged."));
     }
-    // Choose one fixed origin from the author scene, never from the observing camera.
+    // Choose the origin from the author scene, never from the observing camera.
     let mut min = [f64::INFINITY; 3];
     let mut max = [f64::NEG_INFINITY; 3];
     for instance in &scene.instances {
@@ -1016,7 +959,13 @@ fn prepare_inner(
             }
         }
     }
-    out.origin = std::array::from_fn(|i| (min[i] + max[i]) * 0.5);
+    if scene.instances.is_empty() {
+        min = [0.; 3];
+        max = [0.; 3];
+    }
+    if fingerprints.is_none() || min.iter().chain(&max).any(|v| v.abs() > 1e8) {
+        out.origin = std::array::from_fn(|i| (min[i] + max[i]) * 0.5);
+    }
     if min.iter().chain(max.iter()).any(|x| !x.is_finite()) || (0..3).any(|i| max[i] - min[i] > 1e8)
     {
         return Err("scene extent exceeds precision budget".into());
@@ -1035,7 +984,7 @@ fn prepare_inner(
             .materials
             .get(instance.material)
             .ok_or("instance references missing material")?;
-        let g = &scene.meshes[instance.mesh].geometry;
+        let g = scene.meshes[instance.mesh].geometry.borrow();
         for (role, binding) in material.texture_bindings() {
             if binding.uv_set as usize >= g.texcoords.len() {
                 return Err(format!(
@@ -1059,14 +1008,16 @@ fn prepare_inner(
         instances.push((bounds, gpu));
     }
     emit(observer, PreparationEvent::Begin(PreparationPhase::Tlas));
-    out.tlas_root = build_bvh_with_stats(
-        &mut out.nodes,
-        &mut instances,
-        0,
-        0,
-        &check,
-        &mut out.bvh_statistics,
-    )?;
+    if !instances.is_empty() {
+        out.tlas_root = build_bvh_with_stats(
+            &mut out.nodes,
+            &mut instances,
+            0,
+            0,
+            &check,
+            &mut out.bvh_statistics,
+        )?;
+    }
     emit(observer, PreparationEvent::End(PreparationPhase::Tlas));
     // Keep the declared 160-byte element allocation, rather than collect reusing
     // the 184-byte TLAS scratch allocation and hiding its original layout.
@@ -1322,6 +1273,168 @@ fn prepare_inner(
         PreparationEvent::End(PreparationPhase::Preparation),
     );
     Ok(out)
+}
+
+// The same packer produces static source-ordered records or a standalone mesh
+// with zero-based node and triangle addresses for interactive reuse.
+fn pack_mesh(
+    mesh: &TraceMesh<impl Borrow<DecodedPrimitive>>,
+    normal_uv: Option<usize>,
+    triangles: &mut Vec<GpuTriangle>,
+    nodes: &mut Vec<GpuBvhNode>,
+    statistics: &mut BvhBuildStatistics,
+    mesh_ordinal: usize,
+    observer: Option<&dyn Fn(PreparationEvent)>,
+    check: &dyn Fn() -> TraceResult<()>,
+) -> TraceResult<(u32, usize, Bounds, usize, usize)> {
+    let g = mesh.geometry.borrow();
+    let n = g.positions.len();
+    admit_mesh_triangles(&mesh.name, n, g.indices.len(), triangles.len())?;
+    if g.joints.is_some() || g.weights.is_some() {
+        return Err("skinned geometry requires an explicit frozen-pose bake".into());
+    }
+    if g.normals.as_ref().is_some_and(|v| v.len() != n)
+        || g.tangents.as_ref().is_some_and(|v| v.len() != n)
+        || g.colors.as_ref().is_some_and(|v| v.len() != n)
+        || g.texcoords.len() > 4
+        || g.texcoords.iter().any(|v| v.len() != n)
+    {
+        return Err("mesh attribute count mismatch".into());
+    }
+    if g.positions
+        .iter()
+        .flatten()
+        .any(|v| !v.is_finite() || v.abs() > 1e8)
+        || g.normals.iter().flatten().flatten().any(|v| !v.is_finite())
+        || g.tangents
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|v| !v.is_finite())
+        || g.colors
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|v| !v.is_finite() || !(0. ..=1.).contains(v))
+        || g.texcoords
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|v| !v.is_finite() || v.abs() > 1e8)
+    {
+        return Err("non-finite or out-of-range mesh attribute".into());
+    }
+    if g.tangents.as_ref().is_some_and(|values| {
+        values
+            .iter()
+            .any(|t| len([t[0], t[1], t[2]]) < 1e-8 || (t[3].abs() - 1.).abs() > 1e-5)
+    }) {
+        return Err("invalid authored tangent basis".into());
+    }
+    let start = triangles.len();
+    let mut tangent_fallback_triangles = 0;
+    let mut items = memory::reserved(g.indices.len() / 3)?;
+    let mut skipped_degenerate = 0usize;
+    for (i, ix) in g.indices.as_chunks::<3>().0.iter().enumerate() {
+        if i % 1024 == 0 {
+            check()?;
+        }
+        if ix.iter().any(|x| *x as usize >= n) {
+            return Err("triangle index outside vertex array".into());
+        }
+        let p = [
+            g.positions[ix[0] as usize],
+            g.positions[ix[1] as usize],
+            g.positions[ix[2] as usize],
+        ];
+        // Quantized sources can contain repeated or exactly collinear positions. Those
+        // triangles have no surface to trace, but do not invalidate the rest of a model.
+        // Compute differences and cross product in f64, then normalize after scaling:
+        // an arbitrary absolute area threshold would erase valid small geometry that an
+        // instance transform can subsequently magnify.
+        let Some(_) = geometric_normal(p) else {
+            skipped_degenerate += 1;
+            continue;
+        };
+        let mut bounds = Bounds::empty();
+        for position in p {
+            bounds.add(position);
+        }
+        // The builder only needs bounds and an immutable source address.
+        // Keep full attributes in the borrowed geometry until final ordering.
+        items.push((bounds, i as u32));
+    }
+    if items.is_empty() {
+        return Err(format!(
+            "mesh {} contains no traceable triangles after filtering {} zero-area triangles",
+            mesh.name, skipped_degenerate
+        ));
+    }
+    emit(
+        observer,
+        PreparationEvent::Begin(PreparationPhase::Blas { mesh_ordinal }),
+    );
+    let root = build_bvh_with_stats(nodes, &mut items, start as u32, 0, check, statistics)?;
+    emit(
+        observer,
+        PreparationEvent::End(PreparationPhase::Blas { mesh_ordinal }),
+    );
+    let bounds = items.iter().fold(Bounds::empty(), |b, (v, _)| b.union(*v));
+    for (ordered, (_, raw_ordinal)) in items.into_iter().enumerate() {
+        if ordered % 1024 == 0 {
+            check()?;
+        }
+        let ix = g.indices.as_chunks::<3>().0[raw_ordinal as usize];
+        let p = ix.map(|index| g.positions[index as usize]);
+        // Authored normals need no second face calculation. Missing normals
+        // retain the exact original f64 face then f32 unit() path.
+        let face = if g.normals.is_none() {
+            geometric_normal(p).ok_or("traceable source triangle changed during preparation")?
+        } else {
+            [0.; 3]
+        };
+        let mut tri = GpuTriangle::zeroed();
+        for j in 0..3 {
+            let k = ix[j] as usize;
+            tri.positions[j] = v4(p[j], 1.);
+            let normal = g.normals.as_ref().map(|v| v[k]).unwrap_or(face);
+            if len(normal) < 1e-8 {
+                return Err("zero vertex normal".into());
+            }
+            tri.normals[j] = v4(unit(normal), 0.);
+            tri.tangents[j] = g.tangents.as_ref().map(|v| v[k]).unwrap_or([0.; 4]);
+            tri.colors[j] = g.colors.as_ref().map(|v| v[k]).unwrap_or([1.; 4]);
+            for set in 0..g.texcoords.len() {
+                let uv = g.texcoords[set][k];
+                let dst = if set < 2 {
+                    &mut tri.uv01[j]
+                } else {
+                    &mut tri.uv23[j]
+                };
+                dst[(set % 2) * 2] = uv[0];
+                dst[(set % 2) * 2 + 1] = uv[1];
+            }
+        }
+        if let Some(uv_set) = normal_uv {
+            let uv = ix.map(|index| g.texcoords[uv_set][index as usize]);
+            let normals =
+                std::array::from_fn(|j| [tri.normals[j][0], tri.normals[j][1], tri.normals[j][2]]);
+            let (tangents, fallback) = derive_triangle_tangents(p, uv, normals);
+            tri.tangents = tangents;
+            tangent_fallback_triangles += usize::from(fallback);
+        }
+        // Keep the source address before filtering/reordering. Gaps from
+        // zero-area source primitives must not renumber Alpha random keys.
+        tri.normals[0][3] = raw_ordinal as f32;
+        triangles.push(tri);
+    }
+    Ok((
+        root,
+        start,
+        bounds,
+        skipped_degenerate,
+        tangent_fallback_triangles,
+    ))
 }
 
 #[derive(Clone, Copy, Debug)]

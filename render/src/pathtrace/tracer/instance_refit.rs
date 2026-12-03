@@ -108,6 +108,9 @@ impl PathTracer {
         self.scene_uses
             .try_update(Ordering::AcqRel, Ordering::Acquire, |v| v.checked_add(1))
             .map_err(|_| "Tracing scene-use count exhausted")?;
+        if let Some(geometry) = &self.interactive_geometry {
+            geometry.pin(encoder);
+        }
         let guard = SceneUseGuard(self.scene_uses.clone());
         encoder.on_submitted_work_done(scene_use_completion(guard));
         Ok(())
@@ -275,7 +278,15 @@ impl PathTracer {
             let size = source.len() as u64;
             if offset < base + size && allowed > 0 {
                 let local = offset.saturating_sub(base);
-                let count = (size - local).min(allowed) & !3;
+                let cpu_scale = if self.interactive_geometry.is_some() && kind != 0 {
+                    2
+                } else {
+                    1
+                };
+                let count = (size - local)
+                    .min(allowed)
+                    .min(budget.cpu_prepare_remaining() / cpu_scale)
+                    & !3;
                 if count == 0 {
                     break;
                 }
@@ -285,15 +296,24 @@ impl PathTracer {
                     .reserve_dynamic_upload(count)
                     .map_err(|e| e.to_string())?;
                 budget
-                    .report_cpu_prepared(count)
+                    .report_cpu_prepared(count * cpu_scale)
                     .map_err(|e| e.to_string())?;
                 let allocation = lease(&self.domain, &self.consumer, ResourceClass::Upload, count)?;
+                let remapped;
+                let contents = &source[local as usize..(local + count) as usize];
+                let contents = if let Some(geometry) = &self.interactive_geometry {
+                    remapped =
+                        geometry.refit_bytes(&self.scene, &candidate, kind, local, contents)?;
+                    remapped.as_deref().unwrap_or(contents)
+                } else {
+                    contents
+                };
                 let staging =
                     self.domain
                         .device()
                         .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                             label: Some("raytrace frozen instance refit span"),
-                            contents: &source[local as usize..(local + count) as usize],
+                            contents,
                             usage: wgpu::BufferUsages::COPY_SRC,
                         });
                 pins.retain_resource(&allocation)
@@ -301,10 +321,15 @@ impl PathTracer {
                 let (buffer, destination) = match (self.actual_abi, kind) {
                     (TraceAbi::Compact4, 0) => (
                         1,
-                        self.scene.record_offsets[0] as u64 * 16 + self.scene.tlas_root as u64 * 48,
+                        if self.interactive_geometry.is_some() {
+                            0
+                        } else {
+                            self.scene.record_offsets[0] as u64 * 16
+                                + self.scene.tlas_root as u64 * 48
+                        },
                     ),
-                    (TraceAbi::Compact4, 1) => (1, self.scene.record_offsets[1] as u64 * 16),
-                    (TraceAbi::Compact4, 2) => (1, self.scene.record_offsets[3] as u64 * 16),
+                    (TraceAbi::Compact4, 1) => (1, self.record_offsets()[1] as u64 * 16),
+                    (TraceAbi::Compact4, 2) => (1, self.record_offsets()[3] as u64 * 16),
                     (TraceAbi::Extended8, 0) => (1, self.scene.tlas_root as u64 * 48),
                     (TraceAbi::Extended8, 1) => (2, 0),
                     (TraceAbi::Extended8, 2) => (4, 0),

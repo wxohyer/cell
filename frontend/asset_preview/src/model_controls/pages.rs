@@ -247,8 +247,11 @@ impl<'a> Page<'a> {
     }
 
     fn select(&mut self, title: &str, choices: &[&str], index: usize, binding: Binding) {
-        let mut row = field_label(title);
+        let mut caption = label(title, 12., false);
+        let accessible_label = caption.field_label();
+        let mut row = field_row(caption);
         let mut select = Select::new(choices.iter().map(|s| s.to_string()).collect());
+        select.set_field_label(accessible_label);
         select.set_selected(Some(index));
         let style = select.style_mut();
         style.size = Vec2::new(190., 26.);
@@ -558,7 +561,7 @@ impl<'a> Page<'a> {
         self.select(
             name,
             choices,
-            self.state.trace_choices[field as usize],
+            self.state.trace_choice(field),
             Binding::Choice(field),
         );
     }
@@ -566,8 +569,8 @@ impl<'a> Page<'a> {
     fn trace(&mut self) {
         self.section("采样设置");
         self.trace_select(TraceField::Samples);
-        self.scalar("最大反弹", Scalar::Bounces, (1., 32.), 1., "0", false);
-        self.trace_select(TraceField::Resolution);
+        self.scalar("最大反弹次数", Scalar::Bounces, (1., 32.), 1., "0", false);
+        self.trace_select(TraceField::Scale);
         self.trace_select(TraceField::Batch);
         self.rule();
         self.section("显示设置");

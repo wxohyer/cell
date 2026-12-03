@@ -99,17 +99,12 @@ impl ModelDocument {
     }
 
     pub(super) fn model_trace_progress(&self) -> (u32, u32) {
-        let target = self.requested_trace_samples();
+        let target = self.controls.trace_samples();
         if !self.trace.view.enabled || !self.trace.view.qualified {
             return (0, target);
         }
         let state = self.trace.view.producer.status();
         (state.completed_spp, state.target_spp)
-    }
-
-    fn requested_trace_samples(&self) -> u32 {
-        const SAMPLES: [u32; 4] = [16, 64, 256, 1024];
-        SAMPLES[self.controls.trace_choices[TraceField::Samples as usize]]
     }
 
     pub fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
@@ -209,10 +204,9 @@ impl ModelDocument {
         let (near, far) = orbit.clip_range(self.preview.minimum_far());
         p.camera.near = near as f32;
         p.camera.far = Some(far as f32);
-        // 限制交互工作量，同时保持显示的光学宽高比。
-        let choice = |field: TraceField| self.controls.trace_choices[field as usize];
-        let max_edge = [256., 512., 768., 1024.][choice(TraceField::Resolution)];
-        let scale = (max_edge / size.x.max(size.y)).min(1.);
+        // 以逻辑视口为基准，限制长边后按同一比例缩放两个方向。
+        let choice = |field| self.controls.trace_choice(field);
+        let scale = (1024. / size.x.max(size.y)).min(1.) * self.controls.trace_scale();
         p.output.size = [
             (size.x * scale).round().max(1.) as u32,
             (size.y * scale).round().max(1.) as u32,
@@ -223,7 +217,7 @@ impl ModelDocument {
         p.trace.diffuse_bounces = p.trace.max_bounces;
         p.trace.glossy_bounces = p.trace.max_bounces;
         p.trace.roulette_start = p.trace.max_bounces;
-        p.output.samples_per_pixel = self.requested_trace_samples();
+        p.output.samples_per_pixel = self.controls.trace_samples();
         p.output.batch_pixels = [4_096, 65_536, 262_144, 1_048_576][choice(TraceField::Batch)];
         p.output.display_profile = RecipeDisplayProfile::ALL[choice(TraceField::Display)];
         p.output.exposure_ev = self.exposure;

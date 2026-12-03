@@ -94,7 +94,7 @@ pub enum ModelControlAction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TraceField {
     Samples,
-    Resolution,
+    Scale,
     Batch,
     Display,
     Sampling,
@@ -108,8 +108,8 @@ pub enum TraceField {
 impl TraceField {
     pub(super) fn choices(self) -> (&'static str, &'static [&'static str]) {
         match self {
-            Self::Samples => ("目标采样", &["16 SPP", "64 SPP", "256 SPP", "1024 SPP"]),
-            Self::Resolution => ("采样长边上限", &["256 px", "512 px", "768 px", "1024 px"]),
+            Self::Samples => ("目标样本数", &["16 SPP", "64 SPP", "256 SPP", "1024 SPP"]),
+            Self::Scale => ("渲染比例", &["25%", "50%", "65%", "100%"]),
             Self::Batch => (
                 "每批像素上限",
                 &[
@@ -138,7 +138,7 @@ pub struct ModelControlState {
     pub stage: usize,
     pub stage_color: Color32,
     pub material_slot: usize,
-    pub trace_choices: [usize; 10],
+    trace_choices: [usize; 10],
     pub trace_bounces: u8,
     pub trace_advanced: bool,
 }
@@ -152,13 +152,27 @@ impl Default for ModelControlState {
             stage: 0,
             stage_color: Color32::from_rgb(80, 88, 84),
             material_slot: 0,
-            trace_choices: [1, 1, 0, 0, 0, 0, 0, 0, 0, 1],
+            trace_choices: [1, 2, 0, 0, 0, 0, 0, 0, 0, 1],
             trace_bounces: 6,
             trace_advanced: false,
         }
     }
 }
 impl ModelControlState {
+    pub(crate) fn trace_choice(&self, field: TraceField) -> usize {
+        self.trace_choices[field as usize]
+    }
+
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn trace_samples(&self) -> u32 {
+        [16, 64, 256, 1024][self.trace_choice(TraceField::Samples)]
+    }
+
+    #[cfg(feature = "pathtrace")]
+    pub(crate) fn trace_scale(&self) -> f32 {
+        [0.25, 0.5, 0.65, 1.][self.trace_choice(TraceField::Scale)]
+    }
+
     pub fn apply(&mut self, action: &ModelControlAction) {
         match *action {
             ModelControlAction::Tab(tab) => self.tab = tab,

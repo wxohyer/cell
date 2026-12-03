@@ -165,7 +165,7 @@ fn project_setting_automatically_enables_readonly_model_and_pending_blocks_reque
     assert_eq!(port.requests.len(), 1);
     assert!(!port.external.is_empty());
     let p = &port.requests[0].0;
-    assert!(p.output.size.iter().all(|v| *v > 0 && *v <= 512));
+    assert!(p.output.size.iter().all(|v| *v > 0 && *v <= 666));
     assert!(matches!(p.lighting, RecipeLighting::Lights { .. }));
     p.validate().unwrap();
     port.setting = Ok(None);
@@ -778,7 +778,7 @@ fn trace_parameters_change_the_submitted_recipe() {
     use crate::model_controls::ModelControlAction::{TraceBounces, TraceChoice};
     for action in [
         TraceChoice(TraceField::Samples, 0),
-        TraceChoice(TraceField::Resolution, 0),
+        TraceChoice(TraceField::Scale, 0),
         TraceChoice(TraceField::Batch, 1),
         TraceChoice(TraceField::Display, 1),
         TraceChoice(TraceField::Sampling, 1),
@@ -792,7 +792,11 @@ fn trace_parameters_change_the_submitted_recipe() {
     }
     let p = &port.requests.last().unwrap().0;
     assert_eq!(p.output.samples_per_pixel, 16);
-    assert_eq!(p.output.size.into_iter().max(), Some(256));
+    let size = doc.trace.view_size.unwrap();
+    assert_eq!(
+        p.output.size,
+        [(size.x / 4.).round() as u32, (size.y / 4.).round() as u32]
+    );
     assert_eq!(p.output.batch_pixels, 65_536);
     assert_eq!(p.output.display_profile, RecipeDisplayProfile::LinearClamp);
     assert_eq!(p.output.denoise, RecipeDenoise::Off);
@@ -804,5 +808,26 @@ fn trace_parameters_change_the_submitted_recipe() {
     assert_eq!(p.trace.max_bounces, 3);
     assert_eq!(p.trace.diffuse_bounces, 3);
     assert_eq!(p.trace.glossy_bounces, 3);
+    assert_eq!(p.trace.roulette_start, 3);
     assert_eq!(doc.model_trace_progress(), (0, 16));
+}
+
+#[test]
+fn trace_scale_applies_to_both_viewport_axes_with_a_bounded_base_size() {
+    let (_, mut doc, _, _) = fixture();
+    for (index, expected) in [[256, 128], [512, 256], [666, 333], [1024, 512]]
+        .into_iter()
+        .enumerate()
+    {
+        doc.controls
+            .apply(&ModelControlAction::TraceChoice(TraceField::Scale, index));
+        let wide = doc.trace_parameters(Vec2::new(2000., 1000.)).unwrap();
+        assert_eq!(wide.output.size, expected);
+        assert_eq!(wide.camera.aspect_ratio, Some(2.));
+        let tall = doc.trace_parameters(Vec2::new(1000., 2000.)).unwrap();
+        assert_eq!(tall.output.size, [expected[1], expected[0]]);
+        assert_eq!(tall.camera.aspect_ratio, Some(0.5));
+    }
+    let small = doc.trace_parameters(Vec2::new(320., 180.)).unwrap();
+    assert_eq!(small.output.size, [320, 180]);
 }

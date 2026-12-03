@@ -262,11 +262,7 @@ impl ModelControlsPanel {
                         || state.hdr_name != self.state.hdr_name
                         || details.lighting_status != self.details.lighting_status
                 }
-                ControlTab::Ray => {
-                    state.trace_advanced != self.state.trace_advanced
-                        || state.trace_choices != self.state.trace_choices
-                        || details.trace_preview != self.details.trace_preview
-                }
+                ControlTab::Ray => state.trace_advanced != self.state.trace_advanced,
                 ControlTab::Material => {
                     details.materials != self.details.materials
                         || details.selection != self.details.selection
@@ -330,6 +326,16 @@ impl ModelControlsPanel {
                             .downcast_mut::<Label>()
                             .unwrap()
                             .set_text(&details.trace_status)
+                    });
+                }
+                if let Binding::Choice(field) = binding
+                    && state.trace_choice(field) != self.state.trace_choice(field)
+                {
+                    scene.with_widget_mut_preserving_structure(id, |w| {
+                        w.as_any_mut()
+                            .downcast_mut::<eui::Select>()
+                            .unwrap()
+                            .set_selected(Some(state.trace_choice(field)));
                     });
                 }
                 if let Binding::Scalar(scalar) = binding {

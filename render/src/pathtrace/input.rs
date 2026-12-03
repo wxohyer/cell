@@ -57,9 +57,9 @@ impl TraceCamera {
 }
 
 #[derive(Clone, Debug)]
-pub struct TraceMesh {
+pub struct TraceMesh<G = DecodedPrimitive> {
     pub name: String,
-    pub geometry: DecodedPrimitive,
+    pub geometry: G,
 }
 #[derive(Clone, Debug)]
 pub struct TraceInstance {
@@ -68,18 +68,44 @@ pub struct TraceInstance {
     pub world: Matrix4,
 }
 #[derive(Clone, Debug)]
-pub struct TraceTexture {
-    /// Exact consecutive source levels. Derived rendering mips never become author data.
-    pub mips: Vec<DecodedTextureMip>,
+pub enum TraceTexture {
+    /// Exact consecutive source levels, validated as authored RGBA8.
+    Authored { mips: Vec<DecodedTextureMip> },
+    /// Bounded, role-specific linear data produced inside the renderer.
+    Interactive(LinearTraceTexture),
 }
+
+impl TraceTexture {
+    pub fn authored_mips(&self) -> Option<&[DecodedTextureMip]> {
+        match self {
+            Self::Authored { mips } => Some(mips),
+            Self::Interactive(_) => None,
+        }
+    }
+
+    pub fn authored_mips_mut(&mut self) -> Option<&mut Vec<DecodedTextureMip>> {
+        match self {
+            Self::Authored { mips } => Some(mips),
+            Self::Interactive(_) => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
+pub struct LinearTraceTexture {
+    pub(super) size: [u32; 2],
+    pub(super) levels: u32,
+    pub(super) purpose: u8,
+    pub(super) texels: Vec<[f32; 4]>,
+}
+#[derive(Clone, Debug, PartialEq)]
 pub struct TraceTextureBinding {
     pub texture: usize,
     pub uv_set: u8,
     pub transform: TextureTransform,
     pub sampler: Sampler,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TraceMaterial {
     pub name: String,
     /// Linear factors, multiplied by linear vertex colors and decoded texture colors.
@@ -129,7 +155,7 @@ impl TraceMaterial {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TraceLight {
     Point {
         position: [f32; 3],
@@ -156,7 +182,7 @@ pub enum TraceLight {
         radiance: [f32; 3],
     },
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TraceEnvironment {
     pub width: u32,
     pub height: u32,
@@ -176,10 +202,10 @@ impl Default for TraceEnvironment {
         }
     }
 }
-#[derive(Clone, Debug, Default)]
-pub struct TraceScene {
+#[derive(Clone, Debug)]
+pub struct TraceScene<G = DecodedPrimitive> {
     pub name: String,
-    pub meshes: Vec<TraceMesh>,
+    pub meshes: Vec<TraceMesh<G>>,
     pub instances: Vec<TraceInstance>,
     pub materials: Vec<TraceMaterial>,
     pub textures: Vec<TraceTexture>,
@@ -187,4 +213,20 @@ pub struct TraceScene {
     pub environment: TraceEnvironment,
     pub default_camera: TraceCamera,
     pub diagnostics: Vec<String>,
+}
+
+impl<G> Default for TraceScene<G> {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            meshes: Vec::new(),
+            instances: Vec::new(),
+            materials: Vec::new(),
+            textures: Vec::new(),
+            lights: Vec::new(),
+            environment: TraceEnvironment::default(),
+            default_camera: TraceCamera::default(),
+            diagnostics: Vec::new(),
+        }
+    }
 }

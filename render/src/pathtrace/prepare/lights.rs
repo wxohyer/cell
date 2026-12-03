@@ -409,7 +409,7 @@ mod tests {
             material: 1,
             world: IDENTITY,
         });
-        s.textures.push(TraceTexture {
+        s.textures.push(TraceTexture::Authored {
             mips: vec![DecodedTextureMip {
                 width: 2,
                 height: 1,
@@ -434,7 +434,7 @@ mod tests {
         sparse.materials[0].maps[3] = Some(binding(0.));
         let mut rgba = vec![0; 256 * 256 * 4];
         rgba[..4].copy_from_slice(&[255; 4]);
-        sparse.textures.push(TraceTexture {
+        sparse.textures.push(TraceTexture::Authored {
             mips: vec![DecodedTextureMip {
                 width: 256,
                 height: 256,

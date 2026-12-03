@@ -343,11 +343,13 @@ fn sealed_model_shared_geometry_six_roles_ao_origin_and_actual_capacity() {
         source.primitive.as_ref().unwrap().positions.as_ptr()
     );
     assert_eq!(
-        scene.textures[0].mips[0].bytes(),
+        scene.textures[0].authored_mips().unwrap()[0].bytes(),
         source.mips.as_ref().unwrap()[0].bytes()
     );
     assert_ne!(
-        scene.textures[0].mips[0].bytes().as_ptr(),
+        scene.textures[0].authored_mips().unwrap()[0]
+            .bytes()
+            .as_ptr(),
         source.mips.as_ref().unwrap()[0].bytes().as_ptr()
     );
     let camera = TraceCamera {
@@ -762,8 +764,13 @@ fn configured_input_moves_hdr_and_preserves_owner_provenance_and_array_allocatio
         .positions
         .as_ptr();
     let materials = input.unconfigured_scene().materials.as_ptr();
-    let mips = input.unconfigured_scene().textures[0].mips.as_ptr();
-    let pixel_bytes = input.unconfigured_scene().textures[0].mips[0]
+    let mips = input.unconfigured_scene().textures[0]
+        .authored_mips()
+        .unwrap()
+        .as_ptr();
+    let pixel_bytes = input.unconfigured_scene().textures[0]
+        .authored_mips()
+        .unwrap()[0]
         .bytes()
         .as_ptr();
     let instances = input.instance_sources().as_ptr();
@@ -796,9 +803,17 @@ fn configured_input_moves_hdr_and_preserves_owner_provenance_and_array_allocatio
         positions
     );
     assert_eq!(configured.scene().materials.as_ptr(), materials);
-    assert_eq!(configured.scene().textures[0].mips.as_ptr(), mips);
     assert_eq!(
-        configured.scene().textures[0].mips[0].bytes().as_ptr(),
+        configured.scene().textures[0]
+            .authored_mips()
+            .unwrap()
+            .as_ptr(),
+        mips
+    );
+    assert_eq!(
+        configured.scene().textures[0].authored_mips().unwrap()[0]
+            .bytes()
+            .as_ptr(),
         pixel_bytes
     );
     assert_eq!(configured.instance_sources().as_ptr(), instances);

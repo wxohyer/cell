@@ -180,7 +180,7 @@ fn texture(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> Trac
             rgba8.extend_from_slice(&pixel(x, y));
         }
     }
-    TraceTexture {
+    TraceTexture::Authored {
         mips: vec![DecodedTextureMip {
             width,
             height,

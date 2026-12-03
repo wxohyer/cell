@@ -1,6 +1,6 @@
 //! CPU regressions for the transient, bounded Model texture derivation.
 use super::*;
-use cell_3d::asset::{FilterMode, Sampler, TextureTransform, WrapMode};
+use cell_3d::asset::{FilterMode, Sampler, TexturePixels, TextureTransform, WrapMode};
 use std::cell::Cell;
 
 fn mip(width: u32, height: u32, bytes: Vec<u8>) -> DecodedTextureMip {
@@ -23,7 +23,7 @@ fn patterned(width: u32, height: u32) -> TraceTexture {
             ]);
         }
     }
-    TraceTexture {
+    TraceTexture::Authored {
         mips: vec![mip(width, height, bytes)],
     }
 }
@@ -57,61 +57,72 @@ fn scene(texture: TraceTexture) -> TraceScene {
     }
 }
 
-// Reference retains the former full-float-chain path and its separate final
-// encoding pass. It deliberately does not use the streaming encoder or caches.
+// Independent full-chain reference. The streamed derivation must match its
+// selected linear levels bit-for-bit without allocating the discarded parents.
 fn full_chain_reference(texture: &TraceTexture, purpose: u8, max_edge: u32) -> TraceTexture {
     let (mut size, levels, count) = textures::dimensions(texture, true).unwrap();
+    let source = texture.authored_mips().unwrap();
+    if source.len() > 1 || levels == 1 {
+        return TraceTexture::Authored {
+            mips: source
+                .iter()
+                .filter(|m| m.width <= max_edge && m.height <= max_edge)
+                .cloned()
+                .collect(),
+        };
+    }
     let mut decoded = memory::reserved(count).unwrap();
     textures::append(texture, purpose, true, &mut decoded, &|| Ok(())).unwrap();
     let mut offset = 0;
-    let mut mips = Vec::new();
-    for _ in 0..levels {
-        let pixels = size[0] as usize * size[1] as usize;
+    for level in 0..levels {
         if size[0] <= max_edge && size[1] <= max_edge {
-            let mut bytes = Vec::with_capacity(pixels * 4);
-            for pixel in &decoded[offset..offset + pixels] {
-                for (channel, &value) in pixel.iter().enumerate() {
-                    let value = if purpose == 0 && channel < 3 {
-                        if value <= 0.0031308 {
-                            12.92 * value
-                        } else {
-                            1.055 * value.powf(1. / 2.4) - 0.055
-                        }
-                    } else {
-                        value
-                    };
-                    bytes.push((value.clamp(0., 1.) * 255.).round() as u8);
-                }
-            }
-            mips.push(mip(size[0], size[1], bytes));
+            return TraceTexture::Interactive(LinearTraceTexture {
+                size,
+                levels: levels - level,
+                purpose,
+                texels: decoded[offset..].to_vec(),
+            });
         }
-        offset += pixels;
+        offset += size[0] as usize * size[1] as usize;
         size = size.map(|n| (n / 2).max(1));
     }
-    TraceTexture { mips }
+    unreachable!()
 }
 
 fn assert_texture_eq(actual: &TraceTexture, expected: &TraceTexture) {
-    assert_eq!(actual.mips.len(), expected.mips.len());
-    for (actual, expected) in actual.mips.iter().zip(&expected.mips) {
-        assert_eq!(
-            [actual.width, actual.height],
-            [expected.width, expected.height]
-        );
-        assert_eq!(actual.bytes(), expected.bytes());
+    match (actual, expected) {
+        (TraceTexture::Authored { mips: actual }, TraceTexture::Authored { mips: expected }) => {
+            assert_eq!(actual, expected);
+        }
+        (TraceTexture::Interactive(actual), TraceTexture::Interactive(expected)) => {
+            assert_eq!(
+                (actual.size, actual.levels, actual.purpose),
+                (expected.size, expected.levels, expected.purpose)
+            );
+            assert_eq!(actual.texels, expected.texels);
+        }
+        _ => panic!("texture domains differ"),
     }
 }
 
+fn linear(texture: &TraceTexture) -> &LinearTraceTexture {
+    let TraceTexture::Interactive(linear) = texture else {
+        panic!("expected a linear mip chain")
+    };
+    linear
+}
+
 fn output_bytes(texture: &TraceTexture) -> usize {
-    texture.mips.capacity() * size_of::<DecodedTextureMip>()
-        + texture
-            .mips
-            .iter()
-            .map(|mip| match &mip.pixels {
-                TexturePixels::Rgba8Unorm(bytes) => bytes.capacity(),
-                _ => unreachable!(),
-            })
-            .sum::<usize>()
+    match texture {
+        TraceTexture::Authored { mips } => {
+            mips.capacity() * size_of::<DecodedTextureMip>()
+                + mips
+                    .iter()
+                    .map(|mip| mip.capacity_bytes() as usize)
+                    .sum::<usize>()
+        }
+        TraceTexture::Interactive(texture) => texture.texels.capacity() * size_of::<[f32; 4]>(),
+    }
 }
 
 #[test]
@@ -142,27 +153,43 @@ fn streamed_levels_match_full_float_chain_for_all_purposes_and_odd_shapes() {
 
 #[test]
 fn color_is_filtered_in_linear_space_and_normal_length_is_retained() {
-    let texture = TraceTexture {
+    let texture = TraceTexture::Authored {
         mips: vec![mip(2, 1, vec![0, 128, 128, 0, 255, 128, 128, 255])],
     };
     let plan = TexturePlan::new(&texture, 1).unwrap();
     let color = derive_texture(&texture, 0, &plan, &|| Ok(())).unwrap();
     let data = derive_texture(&texture, 2, &plan, &|| Ok(())).unwrap();
-    assert_eq!(color.mips[0].bytes(), &[188, 128, 128, 128]);
-    assert_eq!(data.mips[0].bytes(), &[128; 4]);
+    let gray = textures::decode(&[128; 4], 0)[0];
+    assert_eq!(linear(&color).texels, [[0.5, gray, gray, 0.5]]);
+    assert_eq!(linear(&data).texels, [[0.5, 128. / 255., 128. / 255., 0.5]]);
+    let mut packed = memory::reserved(1).unwrap();
+    textures::append(&color, 0, true, &mut packed, &|| Ok(())).unwrap();
+    assert_eq!(packed, linear(&color).texels);
+    packed.clear();
+    assert_eq!(
+        textures::append(&color, 2, true, &mut packed, &|| Ok(())).unwrap_err(),
+        "interactive texture role differs from its prepared texels"
+    );
 
-    let normals = TraceTexture {
+    let normals = TraceTexture::Authored {
         mips: vec![mip(2, 1, vec![204, 128, 230, 255, 51, 128, 230, 255])],
     };
     let normal = derive_texture(&normals, 1, &plan, &|| Ok(())).unwrap();
-    assert_eq!(normal.mips[0].bytes(), &[128, 128, 230, 255]);
+    assert_eq!(
+        linear(&normal).texels,
+        [[0.5, 128. / 255., 230. / 255., 1.]]
+    );
+    let mut packed = memory::reserved(1).unwrap();
+    let layout = textures::append(&normal, 1, true, &mut packed, &|| Ok(())).unwrap();
+    assert!(!layout.normal_aa_certified);
+    assert_eq!(packed, linear(&normal).texels);
 }
 
 #[test]
 fn authored_partial_chain_is_copied_exactly_without_float_scratch_or_completion() {
-    let texture = TraceTexture {
+    let texture = TraceTexture::Authored {
         mips: vec![
-            patterned(512, 2).mips.remove(0),
+            patterned(512, 2).authored_mips_mut().unwrap().remove(0),
             mip(256, 1, (0..=255).flat_map(|v| [v; 4]).collect()),
         ],
     };
@@ -171,16 +198,22 @@ fn authored_partial_chain_is_copied_exactly_without_float_scratch_or_completion(
     for purpose in 0..3 {
         let actual = derive_texture(&texture, purpose, &plan, &|| Ok(())).unwrap();
         assert_eq!(
-            actual.mips.len(),
+            actual.authored_mips().unwrap().len(),
             1,
             "never completes an authored partial chain"
         );
-        assert_eq!(actual.mips[0].bytes(), texture.mips[1].bytes());
+        assert_eq!(
+            actual.authored_mips().unwrap()[0].bytes(),
+            texture.authored_mips().unwrap()[1].bytes()
+        );
         assert_texture_eq(&actual, &full_chain_reference(&texture, purpose, 256));
     }
     assert!(TexturePlan::new(&texture, 128).is_err());
     let mut malformed = texture.clone();
-    malformed.mips[0].rgba8_bytes_mut().unwrap().pop();
+    malformed.authored_mips_mut().unwrap()[0]
+        .rgba8_bytes_mut()
+        .unwrap()
+        .pop();
     assert!(
         TexturePlan::new(&malformed, 256).is_err(),
         "skipped levels are still validated"
@@ -198,7 +231,7 @@ fn four_k_base_derives_512_and_1024_with_bounded_working_rows() {
             }
         })
         .collect();
-    let input = scene(TraceTexture {
+    let input = scene(TraceTexture::Authored {
         mips: vec![mip(4096, 4096, pixels)],
     });
     let texture = &input.textures[0];
@@ -208,7 +241,7 @@ fn four_k_base_derives_512_and_1024_with_bounded_working_rows() {
         let forecast = estimate(&input, max_edge).unwrap();
         let plan = TexturePlan::new(texture, max_edge).unwrap();
         assert!(forecast.scratch_bytes < 1024 * 1024);
-        assert!(forecast.additional_peak_bytes < 8 * 1024 * 1024);
+        assert!(forecast.additional_peak_bytes < 24 * 1024 * 1024);
         assert_eq!(
             forecast.additional_peak_bytes,
             forecast.output_bytes + forecast.scratch_bytes
@@ -228,15 +261,11 @@ fn four_k_base_derives_512_and_1024_with_bounded_working_rows() {
         drop(caches);
 
         let actual = derive_texture(texture, 2, &plan, &|| Ok(())).unwrap();
-        assert_eq!(
-            [actual.mips[0].width, actual.mips[0].height],
-            [max_edge; 2]
-        );
-        let last = actual.mips.last().unwrap();
-        assert_eq!([last.width, last.height], [1, 1]);
-        for mip in &actual.mips {
-            assert!(mip.bytes().iter().all(|&channel| channel == 128));
-        }
+        let decoded = linear(&actual);
+        assert_eq!(decoded.size, [max_edge; 2]);
+        assert_eq!(decoded.levels, max_edge.ilog2() + 1);
+        let value = [0.5, 128. / 255., 0.5, 0.5];
+        assert!(decoded.texels.iter().all(|pixel| *pixel == value));
         assert_eq!(output_bytes(&actual), forecast.output_bytes);
     }
     // A full-size output still has to obey the unchanged renderer texel limit.
@@ -260,9 +289,8 @@ fn shared_bindings_reuse_purpose_variants_and_keep_author_parameters() {
     assert_eq!(input.textures.len(), 3);
     for (material, original) in input.materials.iter().zip(&before.materials) {
         assert_eq!(material.normal_scale, original.normal_scale);
-        for ((role, actual), (_, old)) in material
-            .texture_bindings()
-            .zip(original.texture_bindings())
+        for ((role, actual), (_, old)) in
+            material.texture_bindings().zip(original.texture_bindings())
         {
             assert_eq!(actual.texture, [0, 2, 1, 0, 2, 0][role]);
             assert_eq!(actual.uv_set, old.uv_set);
@@ -277,8 +305,8 @@ fn shared_bindings_reuse_purpose_variants_and_keep_author_parameters() {
     assert!(input.textures.iter().map(output_bytes).sum::<usize>() <= forecast.output_bytes);
     assert_eq!(
         [
-            before.textures[0].mips[0].width,
-            before.textures[0].mips[0].height,
+            before.textures[0].authored_mips().unwrap()[0].width,
+            before.textures[0].authored_mips().unwrap()[0].height,
         ],
         [33, 17]
     );
@@ -300,7 +328,12 @@ fn budget_and_cancellation_at_planning_filtering_and_publish_are_atomic() {
     let original = scene(patterned(129, 65));
     let forecast = estimate(&original, 16).unwrap();
     let mut denied = original.clone();
-    assert!(derive(&mut denied, 16, forecast.additional_peak_bytes - 1, &|| false).is_err());
+    assert!(
+        derive(&mut denied, 16, forecast.additional_peak_bytes - 1, &|| {
+            false
+        })
+        .is_err()
+    );
     assert_unchanged(&denied, &original);
     let mut completed = original.clone();
     let polls = Cell::new(0);
@@ -338,7 +371,10 @@ fn variant_metadata_is_included_in_the_scratch_limit_before_allocation() {
         "interactive texture scratch exceeds limit"
     );
     assert_eq!(input.materials.len(), bindings);
-    assert_eq!(input.textures[0].mips[0].bytes(), &[0; 4]);
+    assert_eq!(
+        input.textures[0].authored_mips().unwrap()[0].bytes(),
+        &[0; 4]
+    );
     input.materials.pop();
     let forecast = estimate(&input, 1).unwrap();
     assert_eq!(forecast.scratch_bytes, (bindings - 1) * 2048 + 1024);
@@ -347,10 +383,10 @@ fn variant_metadata_is_included_in_the_scratch_limit_before_allocation() {
 
 #[test]
 fn authored_level_copy_is_cancellable_before_publication() {
-    let original = scene(TraceTexture {
+    let original = scene(TraceTexture::Authored {
         mips: vec![
-            patterned(512, 256).mips.remove(0),
-            patterned(256, 128).mips.remove(0),
+            patterned(512, 256).authored_mips_mut().unwrap().remove(0),
+            patterned(256, 128).authored_mips_mut().unwrap().remove(0),
         ],
     });
     let forecast = estimate(&original, 256).unwrap();

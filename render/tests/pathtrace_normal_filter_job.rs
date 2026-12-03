@@ -125,7 +125,7 @@ fn fixture() -> TraceScene {
             world: IDENTITY,
         }],
         materials: vec![material],
-        textures: vec![TraceTexture { mips: vec![normal] }],
+        textures: vec![TraceTexture::Authored { mips: vec![normal] }],
         environment: TraceEnvironment {
             width: 16,
             height: 8,
@@ -350,7 +350,8 @@ fn uncertified_or_inapplicable_normal_filter_paths_preserve_exact_job_output() {
         .register(GpuWorkPriority::Background);
     let mut cases = Vec::new();
     let mut constant = fixture();
-    constant.textures[0].mips[0] = checker([128, 128, 255, 255], [128, 128, 255, 255]);
+    constant.textures[0].authored_mips_mut().unwrap()[0] =
+        checker([128, 128, 255, 255], [128, 128, 255, 255]);
     cases.push(("constant unit vector / quantization dead zone", constant));
     for scale in [0., 0.5, 2.] {
         let mut source = fixture();
@@ -365,11 +366,14 @@ fn uncertified_or_inapplicable_normal_filter_paths_preserve_exact_job_output() {
         ));
     }
     let mut authored = fixture();
-    authored.textures[0].mips.push(DecodedTextureMip {
-        width: 8,
-        height: 8,
-        pixels: cell_3d::asset::TexturePixels::Rgba8Unorm([128, 128, 204, 255].repeat(64)),
-    });
+    authored.textures[0]
+        .authored_mips_mut()
+        .unwrap()
+        .push(DecodedTextureMip {
+            width: 8,
+            height: 8,
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm([128, 128, 204, 255].repeat(64)),
+        });
     cases.push((
         "explicit nonunit authored mip has no provenance certificate",
         authored,
@@ -378,13 +382,15 @@ fn uncertified_or_inapplicable_normal_filter_paths_preserve_exact_job_output() {
     no_mip.materials[0].maps[2].as_mut().unwrap().sampler.mip = None;
     cases.push(("mip disabled", no_mip));
     let mut nonunit = fixture();
-    nonunit.textures[0].mips[0] = checker([128, 128, 192, 255], [128, 128, 192, 255]);
+    nonunit.textures[0].authored_mips_mut().unwrap()[0] =
+        checker([128, 128, 192, 255], [128, 128, 192, 255]);
     cases.push(("nonunit base", nonunit));
     let mut absent = fixture();
     absent.materials[0].maps[2] = None;
     cases.push(("normal map absent", absent));
     let mut cancelling = fixture();
-    cancelling.textures[0].mips[0] = checker([255, 128, 128, 255], [0, 127, 128, 255]);
+    cancelling.textures[0].authored_mips_mut().unwrap()[0] =
+        checker([255, 128, 128, 255], [0, 127, 128, 255]);
     cases.push(("near-zero certified mean", cancelling));
     let mut magnifying = fixture();
     magnifying.meshes[0].geometry.texcoords[0] =

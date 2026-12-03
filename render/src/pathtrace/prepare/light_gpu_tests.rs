@@ -123,7 +123,7 @@ fn binding(uv_set: u8, transformed: bool) -> TraceTextureBinding {
 
 fn textured_emitter(mode: &str) -> TraceScene {
     let mut s = input();
-    s.textures.push(TraceTexture {
+    s.textures.push(TraceTexture::Authored {
         mips: vec![DecodedTextureMip {
             width: 2,
             height: 1,
@@ -533,7 +533,7 @@ fn production_light_pdf_pairing_runtime_power_and_sparse_emitter_floor() {
     let mut pixels = vec![0u8; 64 * 64 * 4];
     pixels.chunks_exact_mut(4).for_each(|p| p[3] = 255);
     pixels[(64 + 1) * 4..(64 + 1) * 4 + 3].fill(255);
-    sparse.textures.push(TraceTexture {
+    sparse.textures.push(TraceTexture::Authored {
         mips: vec![DecodedTextureMip {
             width: 64,
             height: 64,

@@ -75,7 +75,7 @@ fn input() -> TraceScene {
                 ..Default::default()
             },
         ],
-        textures: vec![TraceTexture {
+        textures: vec![TraceTexture::Authored {
             mips: vec![DecodedTextureMip {
                 width: 2,
                 height: 1,

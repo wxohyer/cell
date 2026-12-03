@@ -116,17 +116,24 @@ fn layout(
     }
     for texture in &scene.textures {
         check(cancelled)?;
-        bytes = add(bytes, vector(&texture.mips, retained)?)?;
-        for mip in &texture.mips {
-            check(cancelled)?;
-            bytes = add(
-                bytes,
-                if retained {
-                    mip.capacity_bytes() as usize
-                } else {
-                    mip.bytes().len()
-                },
-            )?;
+        match texture {
+            TraceTexture::Authored { mips } => {
+                bytes = add(bytes, vector(mips, retained)?)?;
+                for mip in mips {
+                    check(cancelled)?;
+                    bytes = add(
+                        bytes,
+                        if retained {
+                            mip.capacity_bytes() as usize
+                        } else {
+                            mip.bytes().len()
+                        },
+                    )?;
+                }
+            }
+            TraceTexture::Interactive(texture) => {
+                bytes = add(bytes, vector(&texture.texels, retained)?)?;
+            }
         }
     }
     for diagnostic in &scene.diagnostics {
@@ -285,11 +292,23 @@ pub fn copy_scene_with_capacity(
     }
     let mut textures = reserve(source.textures.len())?;
     for texture in &source.textures {
-        let mut mips = reserve(texture.mips.len())?;
-        for mip in &texture.mips {
-            mips.push(copy_mip(mip, cancelled)?);
-        }
-        textures.push(TraceTexture { mips });
+        textures.push(match texture {
+            TraceTexture::Authored { mips } => {
+                let mut copied = reserve(mips.len())?;
+                for mip in mips {
+                    copied.push(copy_mip(mip, cancelled)?);
+                }
+                TraceTexture::Authored { mips: copied }
+            }
+            TraceTexture::Interactive(texture) => {
+                TraceTexture::Interactive(super::input::LinearTraceTexture {
+                    size: texture.size,
+                    levels: texture.levels,
+                    purpose: texture.purpose,
+                    texels: copy(&texture.texels, cancelled)?,
+                })
+            }
+        });
     }
     let mut lights = reserve(add(source.lights.len(), extra.lights)?)?;
     for light in &source.lights {

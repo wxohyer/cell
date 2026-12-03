@@ -306,7 +306,7 @@ fn fixture(case: usize) -> PreparedScene {
         rotation: 0.17,
     };
     if case == 1 || case == 2 {
-        let tex = |base: Vec<u8>, mip: Vec<u8>| TraceTexture {
+        let tex = |base: Vec<u8>, mip: Vec<u8>| TraceTexture::Authored {
             mips: vec![
                 DecodedTextureMip {
                     width: 2,

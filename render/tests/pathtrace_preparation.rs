@@ -100,7 +100,7 @@ fn forecast_covers_capacities_and_counts_shared_geometry_and_emissive_instances(
 #[test]
 fn forecast_deduplicates_texture_color_usage_and_keeps_black_environment_storage() {
     let mut scene = triangle_scene();
-    scene.textures.push(TraceTexture {
+    scene.textures.push(TraceTexture::Authored {
         mips: vec![cell_3d::asset::DecodedTextureMip {
             width: 2,
             height: 1,
@@ -144,7 +144,7 @@ fn forecast_deduplicates_texture_color_usage_and_keeps_black_environment_storage
 #[test]
 fn forecast_counts_full_chains_hdr_and_distinct_normal_and_data_variants() {
     let mut scene = triangle_scene();
-    scene.textures.push(TraceTexture {
+    scene.textures.push(TraceTexture::Authored {
         mips: vec![cell_3d::asset::DecodedTextureMip {
             width: 1,
             height: 8,
@@ -178,7 +178,8 @@ fn forecast_counts_full_chains_hdr_and_distinct_normal_and_data_variants() {
     let output = prepare::prepare(&scene).unwrap();
     assert!(output.retained_cpu_bytes().unwrap() <= estimate.retained_bytes);
     scene.textures[0]
-        .mips
+        .authored_mips_mut()
+        .unwrap()
         .push(cell_3d::asset::DecodedTextureMip {
             width: 1,
             height: 4,
@@ -193,7 +194,7 @@ fn forecast_counts_full_chains_hdr_and_distinct_normal_and_data_variants() {
     assert_eq!(shared.texture_variants, 3);
     assert_eq!(shared.texels, estimate.texels);
     // Base fits the old eight-million budget; role variants plus generated mips do not.
-    scene.textures[0].mips = vec![cell_3d::asset::DecodedTextureMip {
+    *scene.textures[0].authored_mips_mut().unwrap() = vec![cell_3d::asset::DecodedTextureMip {
         width: 2048,
         height: 2048,
         pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![0; 2048 * 2048 * 4]),

@@ -221,7 +221,7 @@ fn scene() -> TraceScene {
             instance(3, 1, [1.; 3], [4., 0., 0.3]),
             instance(1, 1, [1.; 3], [0., 2., 0.]),
         ],
-        textures: vec![TraceTexture {
+        textures: vec![TraceTexture::Authored {
             mips: vec![DecodedTextureMip {
                 width: 2,
                 height: 2,

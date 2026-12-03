@@ -220,7 +220,7 @@ fn rough_white_furnace_uploads_real_nonzero_energy_table_offsets() {
             ..Default::default()
         };
         if textured {
-            input.textures.push(TraceTexture {
+            input.textures.push(TraceTexture::Authored {
                 mips: vec![DecodedTextureMip {
                     width: 2,
                     height: 2,
@@ -398,7 +398,7 @@ fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
             [v, v, v, v]
         })
         .collect();
-    source.textures = vec![TraceTexture {
+    source.textures = vec![TraceTexture::Authored {
         mips: vec![DecodedTextureMip {
             width: 4,
             height: 4,
@@ -501,11 +501,14 @@ fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
     // Explicit 4x4→2x2 source chain ends at authored red; never append generated 1x1.
     source.materials[0].alpha_cutoff = None;
     source.materials[0].maps[0] = None;
-    source.textures[0].mips.push(DecodedTextureMip {
-        width: 2,
-        height: 2,
-        pixels: cell_3d::asset::TexturePixels::Rgba8Unorm([255, 0, 0, 255].repeat(4)),
-    });
+    source.textures[0]
+        .authored_mips_mut()
+        .unwrap()
+        .push(DecodedTextureMip {
+            width: 2,
+            height: 2,
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm([255, 0, 0, 255].repeat(4)),
+        });
     let authored = render(&source);
     assert!(
         authored
@@ -515,7 +518,7 @@ fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
             .all(|p| p[..3] == [1., 0., 0.])
     );
     // Trilinear interpolation at lambda=0.25, between constant authored red and blue.
-    source.textures[0].mips = vec![
+    *source.textures[0].authored_mips_mut().unwrap() = vec![
         DecodedTextureMip {
             width: 4,
             height: 1,
@@ -538,7 +541,7 @@ fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
             .all(|p| (p[0] - 0.75).abs() < 1e-5 && (p[2] - 0.25).abs() < 1e-5)
     );
     // Legal skinny local geometry becomes screen-sized under a nonuniform instance.
-    source.textures[0].mips = vec![DecodedTextureMip {
+    *source.textures[0].authored_mips_mut().unwrap() = vec![DecodedTextureMip {
         width: 4,
         height: 4,
         pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(
@@ -563,7 +566,7 @@ fn primary_mips_sampler_and_coverage_use_real_metal_pixels() {
             .all(|p| (p[0] - 0.5).abs() < 1e-6)
     );
     // Magnification chooses mag independently, and mip=None does not force nearest min.
-    source.textures[0].mips = vec![DecodedTextureMip {
+    *source.textures[0].authored_mips_mut().unwrap() = vec![DecodedTextureMip {
         width: 2,
         height: 1,
         pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![255, 0, 0, 255, 0, 0, 255, 255]),

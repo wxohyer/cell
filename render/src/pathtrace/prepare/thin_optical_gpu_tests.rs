@@ -329,7 +329,7 @@ fn cases() -> Vec<Case> {
                     ..Default::default()
                 };
                 if s.mask {
-                    input.textures.push(TraceTexture {
+                    input.textures.push(TraceTexture::Authored {
                         mips: vec![DecodedTextureMip {
                             width: 1,
                             height: 1,

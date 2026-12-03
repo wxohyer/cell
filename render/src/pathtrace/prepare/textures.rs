@@ -31,19 +31,27 @@ pub(super) fn key(
     (
         binding.texture,
         purpose(usage),
-        texture.mips.len() == 1 && binding.sampler.mip.is_some(),
+        texture.authored_mips().is_some_and(|mips| mips.len() == 1)
+            && binding.sampler.mip.is_some(),
     )
 }
 
 pub(super) fn decode(rgba: &[u8; 4], purpose: u8) -> [f32; 4] {
-    let mut value = std::array::from_fn(|k| rgba[k] as f32 / 255.);
+    let mut value = std::array::from_fn(|k| f32::from(rgba[k]) / 255.);
     if purpose == 0 {
-        for v in &mut value[..3] {
-            *v = if *v <= 0.04045 {
-                *v / 12.92
-            } else {
-                ((*v + 0.055) / 1.055).powf(2.4)
-            };
+        static SRGB: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+        let srgb = SRGB.get_or_init(|| {
+            std::array::from_fn(|byte| {
+                let v = byte as f32 / 255.;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            })
+        });
+        for i in 0..3 {
+            value[i] = srgb[rgba[i] as usize];
         }
     }
     value
@@ -82,16 +90,22 @@ pub(super) fn dimensions(
     texture: &TraceTexture,
     generate: bool,
 ) -> TraceResult<([u32; 2], u32, usize)> {
-    if texture.mips.is_empty() || texture.mips.len() > 15 {
+    let mips = match texture {
+        TraceTexture::Authored { mips } => mips,
+        TraceTexture::Interactive(texture) => {
+            return Ok((texture.size, texture.levels, texture.texels.len()));
+        }
+    };
+    if mips.is_empty() || mips.len() > 15 {
         return Err("texture mip count invalid".into());
     }
-    let base = &texture.mips[0];
+    let base = &mips[0];
     if base.width == 0 || base.height == 0 || base.width > 16384 || base.height > 16384 {
         return Err("texture dimensions invalid".into());
     }
     let mut size = [base.width, base.height];
     let mut count = 0usize;
-    for (i, mip) in texture.mips.iter().enumerate() {
+    for (i, mip) in mips.iter().enumerate() {
         if mip.format() != cell_3d::asset::PixelFormat::Rgba8Unorm {
             return Err("RGBA16F material texture is unsupported by the pathtrace material profile; use the separate linear environment input".into());
         }
@@ -111,9 +125,9 @@ pub(super) fn dimensions(
         }
         count = count.checked_add(pixels).ok_or("texture overflow")?;
     }
-    let mut levels = texture.mips.len() as u32;
+    let mut levels = mips.len() as u32;
     // Never rebuild or complete an explicit multi-level source chain.
-    if texture.mips.len() == 1 && generate {
+    if mips.len() == 1 && generate {
         while size != [1, 1] {
             size = size.map(|n| (n / 2).max(1));
             count = count
@@ -141,12 +155,31 @@ pub(super) fn append(
         return Err("texture chain exceeds admitted texel budget".into());
     }
     let offset = texels.len();
-    let mut normal_aa_certified = purpose == 1 && texture.mips.len() == 1 && generate && levels > 1;
+    if let TraceTexture::Interactive(texture) = texture {
+        if purpose != texture.purpose {
+            return Err("interactive texture role differs from its prepared texels".into());
+        }
+        for chunk in texture.texels.chunks(4096) {
+            check()?;
+            texels.extend_from_slice(chunk);
+        }
+        return Ok(TextureLayout {
+            offset: offset as u32,
+            width: size[0],
+            height: size[1],
+            levels,
+            normal_aa_certified: false,
+        });
+    }
+    let TraceTexture::Authored { mips } = texture else {
+        unreachable!("interactive data was handled above")
+    };
+    let mut normal_aa_certified = purpose == 1 && mips.len() == 1 && generate && levels > 1;
     // One signed RGBA8 component has a half-step uncertainty of 1/255.
     // Check the actual decoded float values without modifying or normalizing
     // them. This runs inside the one cache-miss decode pass, never per binding.
     let unit_tolerance = 3f64.sqrt() / 255.;
-    for mip in &texture.mips {
+    for mip in mips {
         for (i, rgba) in mip.bytes().as_chunks::<4>().0.iter().enumerate() {
             if i % 4096 == 0 {
                 check()?;
@@ -166,7 +199,7 @@ pub(super) fn append(
     let mut previous = offset;
     let mut width = size[0];
     let mut height = size[1];
-    if texture.mips.len() == 1 && generate {
+    if mips.len() == 1 && generate {
         while width > 1 || height > 1 {
             let next = [(width / 2).max(1), (height / 2).max(1)];
             let start = texels.len();
@@ -199,7 +232,7 @@ pub(super) fn append(
 mod tests {
     #[test]
     fn float_material_mips_are_explicitly_rejected_before_rgba8_interpretation() {
-        let texture = super::TraceTexture {
+        let texture = super::TraceTexture::Authored {
             mips: vec![cell_3d::asset::DecodedTextureMip {
                 width: 1,
                 height: 1,
@@ -223,7 +256,7 @@ mod tests {
     }
     #[test]
     fn area_box_covers_odd_edges_and_linear_color_alpha_vector_data() {
-        let source = TraceTexture {
+        let source = TraceTexture::Authored {
             mips: vec![mip(
                 3,
                 1,
@@ -248,7 +281,7 @@ mod tests {
             }
             assert!((output[3][3] - 382. / 765.).abs() < 1e-7);
         }
-        let gray = TraceTexture {
+        let gray = TraceTexture::Authored {
             mips: vec![mip(2, 1, vec![128; 8])],
         };
         let mut color = memory::reserved(3).unwrap();
@@ -261,7 +294,7 @@ mod tests {
     }
     #[test]
     fn authored_chain_is_preserved_without_completion_and_budgets_are_exact() {
-        let source = TraceTexture {
+        let source = TraceTexture::Authored {
             mips: vec![mip(4, 1, vec![0; 16]), mip(2, 1, vec![255; 8])],
         };
         assert_eq!(dimensions(&source, true).unwrap(), ([4, 1], 2, 6));
@@ -270,12 +303,15 @@ mod tests {
         assert_eq!(&output[4..], &[[1.; 4]; 2]);
         assert!(append(&source, 2, true, &mut output, &|| Ok(())).is_err());
         let mut invalid = source.clone();
-        invalid.mips[1].width = 1;
+        invalid.authored_mips_mut().unwrap()[1].width = 1;
         assert!(dimensions(&invalid, true).is_err());
         invalid = source.clone();
-        invalid.mips[1].rgba8_bytes_mut().unwrap().pop();
+        invalid.authored_mips_mut().unwrap()[1]
+            .rgba8_bytes_mut()
+            .unwrap()
+            .pop();
         assert!(dimensions(&invalid, true).is_err());
-        let long = TraceTexture {
+        let long = TraceTexture::Authored {
             mips: vec![mip(1, 8, vec![0; 32])],
         };
         assert_eq!(dimensions(&long, true).unwrap(), ([1, 8], 4, 15));
@@ -294,7 +330,7 @@ mod tests {
 
     #[test]
     fn generated_flat_and_opposing_unit_normals_are_certified_without_renormalization() {
-        let flat = TraceTexture {
+        let flat = TraceTexture::Authored {
             mips: vec![mip(2, 1, [128, 128, 255, 255].repeat(2))],
         };
         let (layout, values) = prepared_normal(&flat, true);
@@ -304,7 +340,7 @@ mod tests {
 
         // Approximately +/-36.9 degrees about +Z. Quantization retains the
         // unit-base certificate but the generated mean must stay shorter than 1.
-        let pair = TraceTexture {
+        let pair = TraceTexture::Authored {
             mips: vec![mip(2, 1, vec![204, 128, 230, 255, 51, 128, 230, 255])],
         };
         let (layout, values) = prepared_normal(&pair, true);
@@ -328,24 +364,24 @@ mod tests {
             [255, 255, 255, 255], // Long decoded vector.
             [255, 128, 127, 255], // Near-unit but negative encoded Z.
         ] {
-            let source = TraceTexture {
+            let source = TraceTexture::Authored {
                 mips: vec![mip(2, 1, rgba.repeat(2))],
             };
             let (layout, values) = prepared_normal(&source, true);
             assert!(!layout.normal_aa_certified);
             assert_eq!(values.len(), 3, "fallback still generates its ordinary mip");
         }
-        let source = TraceTexture {
+        let source = TraceTexture::Authored {
             mips: vec![mip(2, 1, [128, 128, 255, 255].repeat(2))],
         };
         let (layout, values) = prepared_normal(&source, false);
         assert!(!layout.normal_aa_certified);
         assert_eq!(values.len(), 2);
-        let single = TraceTexture {
+        let single = TraceTexture::Authored {
             mips: vec![mip(1, 1, vec![128, 128, 255, 255])],
         };
         assert!(!prepared_normal(&single, true).0.normal_aa_certified);
-        let explicit = TraceTexture {
+        let explicit = TraceTexture::Authored {
             mips: vec![
                 mip(4, 1, [128, 128, 255, 255].repeat(4)),
                 mip(2, 1, [128, 128, 255, 255].repeat(2)),
@@ -363,7 +399,7 @@ mod tests {
     #[test]
     fn certification_scan_is_cancellable_and_ineligibility_is_not_rejection() {
         use std::cell::Cell;
-        let mut source = TraceTexture {
+        let mut source = TraceTexture::Authored {
             mips: vec![mip(8192, 1, [128, 128, 255, 255].repeat(8192))],
         };
         let (_, _, count) = dimensions(&source, true).unwrap();
@@ -385,8 +421,10 @@ mod tests {
         );
         // A bad last texel must invalidate the entire cache certificate, not
         // merely the mip or binding that happened to inspect that texel.
-        let last = source.mips[0].bytes().len() - 4;
-        source.mips[0].rgba8_bytes_mut().unwrap()[last..last + 4]
+        let last = source.authored_mips().unwrap()[0].bytes().len() - 4;
+        source.authored_mips_mut().unwrap()[0]
+            .rgba8_bytes_mut()
+            .unwrap()[last..last + 4]
             .copy_from_slice(&[128, 128, 192, 255]);
         assert!(!prepared_normal(&source, true).0.normal_aa_certified);
     }
@@ -435,7 +473,7 @@ mod tests {
                 world: IDENTITY,
             }],
             materials: vec![material, second],
-            textures: vec![TraceTexture {
+            textures: vec![TraceTexture::Authored {
                 mips: vec![mip(2, 1, vec![204, 128, 230, 255, 51, 128, 230, 255])],
             }],
             ..Default::default()
@@ -485,7 +523,7 @@ mod specular_tests {
                 mip: None,
             },
         };
-        let source = TraceTexture {
+        let source = TraceTexture::Authored {
             mips: vec![DecodedTextureMip {
                 width: 1,
                 height: 1,

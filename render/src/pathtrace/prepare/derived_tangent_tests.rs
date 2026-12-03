@@ -37,7 +37,7 @@ fn scene() -> TraceScene {
             },
         }],
         materials: vec![material],
-        textures: vec![TraceTexture {
+        textures: vec![TraceTexture::Authored {
             mips: vec![DecodedTextureMip {
                 width: 1,
                 height: 1,

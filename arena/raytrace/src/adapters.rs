@@ -1183,7 +1183,7 @@ fn adapt_material(
                 mips.push(image);
             }
             let i = scene.textures.len();
-            scene.textures.push(TraceTexture { mips });
+            scene.textures.push(TraceTexture::Authored { mips });
             textures.insert(version, i);
             i
         };

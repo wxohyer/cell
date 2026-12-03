@@ -72,7 +72,7 @@ pub(crate) fn domain(slots: u32) -> Arc<DeviceResources> {
 }
 
 fn texture(pixels: [[u8; 4]; 4]) -> TraceTexture {
-    TraceTexture {
+    TraceTexture::Authored {
         mips: vec![DecodedTextureMip {
             width: 2,
             height: 2,

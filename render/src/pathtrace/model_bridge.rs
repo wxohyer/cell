@@ -284,7 +284,7 @@ pub fn model_trace_lights(lighting: &RecipeLighting) -> TraceResult<ModelTraceLi
         _ => Err("Unsupported Model trace Studio/LightBox/custom lights composition".into()),
     }
 }
-fn resolve(source: &dyn SceneRenderSource, r: AssetRef) -> TraceResult<ResourceVersion> {
+pub(super) fn resolve(source: &dyn SceneRenderSource, r: AssetRef) -> TraceResult<ResourceVersion> {
     let v = source
         .resolve(&r)
         .ok_or("missing exact frozen trace reference")?;
@@ -1224,7 +1224,7 @@ impl ModelTracePlan {
             for mip in t.proof.iter() {
                 mips.push(input_layout::copy_mip(mip, cancelled)?);
             }
-            textures.push(TraceTexture { mips });
+            textures.push(TraceTexture::Authored { mips });
             texture_sources.push(t.version);
         }
         let mut diagnostics =

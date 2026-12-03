@@ -22,7 +22,7 @@ fn scene() -> TraceScene {
             world: IDENTITY,
         }],
         materials: vec![TraceMaterial::default()],
-        textures: vec![TraceTexture {
+        textures: vec![TraceTexture::Authored {
             mips: vec![cell_3d::asset::DecodedTextureMip::new_rgba8(
                 1,
                 1,
@@ -73,7 +73,10 @@ fn complete_input_copy_preserves_extensions_and_matches_forecast() {
             .texture,
         0
     );
-    assert_eq!(copied.textures[0].mips, original.textures[0].mips);
+    assert_eq!(
+        copied.textures[0].authored_mips().unwrap(),
+        original.textures[0].authored_mips().unwrap()
+    );
     assert_ne!(
         copied.meshes[0].geometry.positions.as_ptr(),
         original.meshes[0].geometry.positions.as_ptr()

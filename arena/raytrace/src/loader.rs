@@ -1019,7 +1019,7 @@ mod tests {
         }
         assert_eq!(imported.scene.textures.len(), 1);
         assert_eq!(
-            imported.scene.textures[0].mips[0].bytes(),
+            imported.scene.textures[0].authored_mips().unwrap()[0].bytes(),
             [128, 64, 32, 255]
         );
         let proof = source.decoded_primitive(&draw.geometry).unwrap();

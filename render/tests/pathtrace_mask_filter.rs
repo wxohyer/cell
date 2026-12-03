@@ -181,7 +181,7 @@ fn fixture(
             world: IDENTITY,
         }],
         materials: vec![material],
-        textures: vec![TraceTexture {
+        textures: vec![TraceTexture::Authored {
             mips: vec![DecodedTextureMip {
                 width: 2,
                 height: 2,
@@ -539,11 +539,14 @@ fn primary_mask_endpoints_and_declared_query_fallbacks_are_exact() {
     // Explicit authored mip content is kept intact; opt-in sampling deliberately
     // chooses its supplied base level, even when the authored coarse alpha is 1.
     let mut input = fixture(2, FilterMode::Nearest, 0.5, 1., false);
-    input.textures[0].mips.push(DecodedTextureMip {
-        width: 1,
-        height: 1,
-        pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![0, 255, 0, 255]),
-    });
+    input.textures[0]
+        .authored_mips_mut()
+        .unwrap()
+        .push(DecodedTextureMip {
+            width: 1,
+            height: 1,
+            pixels: cell_3d::asset::TexturePixels::Rgba8Unorm(vec![0, 255, 0, 255]),
+        });
     let mut job = job(&domain, &input);
     let old = render(
         &mut job,
@@ -558,6 +561,9 @@ fn primary_mask_endpoints_and_declared_query_fallbacks_are_exact() {
         means.push(mean(&image.pixels, 3));
     }
     assert_mean("explicit author mip base selection", &means, 0.5);
-    assert_eq!(input.textures[0].mips[1].bytes(), [0, 255, 0, 255]);
+    assert_eq!(
+        input.textures[0].authored_mips().unwrap()[1].bytes(),
+        [0, 255, 0, 255]
+    );
     assert!(pollster::block_on(errors.pop()).is_none());
 }

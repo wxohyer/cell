@@ -208,7 +208,7 @@ fn fixture() -> TraceScene {
             },
         ],
         textures: vec![
-            TraceTexture {
+            TraceTexture::Authored {
                 mips: vec![DecodedTextureMip {
                     width: 2,
                     height: 2,

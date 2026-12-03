@@ -69,9 +69,18 @@ fn interactive_256_uses_color_vector_data_variants_without_changing_full_source(
     let before = proof_hash(&source);
     let full = built(&source);
     assert_eq!(full.unconfigured_scene().textures.len(), 1);
-    assert_eq!(full.unconfigured_scene().textures[0].mips[0].width, 512);
     assert_eq!(
-        full.unconfigured_scene().textures[0].mips[0].bytes(),
+        full.unconfigured_scene().textures[0]
+            .authored_mips()
+            .unwrap()[0]
+            .width,
+        512
+    );
+    assert_eq!(
+        full.unconfigured_scene().textures[0]
+            .authored_mips()
+            .unwrap()[0]
+            .bytes(),
         source.mips.as_ref().unwrap()[0].bytes()
     );
     let original = full.unconfigured_scene().materials[1].clone();
@@ -103,29 +112,13 @@ fn interactive_256_uses_color_vector_data_variants_without_changing_full_source(
         assert_eq!(binding.uv_set, old.uv_set);
         assert_eq!(binding.transform, old.transform);
         assert_eq!(binding.sampler, old.sampler);
-        let texture = &scene.textures[binding.texture];
-        assert_eq!(
-            texture.mips.first().map(|m| [m.width, m.height]),
-            Some([256, 256])
-        );
-        assert_eq!(
-            texture.mips.last().map(|m| [m.width, m.height]),
-            Some([1, 1])
-        );
-        assert_eq!(texture.mips.len(), 9);
-        let first = &texture.mips[0].bytes()[..4];
-        let expected_red = if matches!(*usage, 0 | 3 | 5) {
-            188i16
-        } else {
-            128
+        let TraceTexture::Interactive(texture) = &scene.textures[binding.texture] else {
+            panic!("model input requantized its synthesized mip levels");
         };
-        assert!(
-            (i16::from(first[0]) - expected_red).abs() <= 1,
-            "usage={usage}, rgba={first:?}"
-        );
-        assert!((i16::from(first[1]) - 128).abs() <= 1);
-        assert!((i16::from(first[2]) - 128).abs() <= 1);
-        assert!((i16::from(first[3]) - 128).abs() <= 1);
+        assert_eq!(texture.size, [256, 256]);
+        assert_eq!(texture.levels, 9);
+        assert_eq!(texture.texels[0][0], 0.5);
+        assert_eq!(texture.texels[0][3], 0.5);
     }
     let color = bindings
         .iter()
@@ -154,7 +147,13 @@ fn interactive_256_uses_color_vector_data_variants_without_changing_full_source(
     // Default builder/configuration still preserves the original full author resolution.
     let default = built(&source);
     assert_eq!(default.unconfigured_scene().textures.len(), 1);
-    assert_eq!(default.unconfigured_scene().textures[0].mips[0].width, 512);
+    assert_eq!(
+        default.unconfigured_scene().textures[0]
+            .authored_mips()
+            .unwrap()[0]
+            .width,
+        512
+    );
 }
 #[test]
 fn interactive_texture_scratch_admission_cancel_and_full_proof_remain_enforced() {
@@ -228,7 +227,7 @@ fn interactive_existing_authored_mip_is_selected_without_replacing_its_content()
         .derive_interactive_textures(256, estimate.additional_peak_bytes, &|| false)
         .unwrap();
     for texture in &interactive.unconfigured_scene().textures {
-        let mip = &texture.mips[0];
+        let mip = &texture.authored_mips().unwrap()[0];
         assert_eq!([mip.width, mip.height], [256, 256]);
         for (actual, expected) in mip.bytes()[..4].iter().zip([77i16, 99, 123, 145]) {
             assert!(

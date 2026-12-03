@@ -10,7 +10,7 @@ mod tests {
         let mut source = crate::samples::material_spheres();
         source.name.reserve(100);
         source.meshes.reserve(10);
-        source.textures.push(TraceTexture {
+        source.textures.push(TraceTexture::Authored {
             mips: vec![
                 cell_3d::asset::DecodedTextureMip {
                     width: 2,
@@ -24,8 +24,8 @@ mod tests {
                 },
             ],
         });
-        source.textures[0].mips.reserve(5);
-        source.textures[0].mips[0]
+        source.textures[0].authored_mips_mut().unwrap().reserve(5);
+        source.textures[0].authored_mips_mut().unwrap()[0]
             .rgba8_bytes_mut()
             .unwrap()
             .reserve(30);
@@ -43,7 +43,10 @@ mod tests {
         assert_eq!(copied.meshes[0].geometry, source.meshes[0].geometry);
         assert_eq!(copied.environment.pixels, source.environment.pixels);
         assert_eq!(copied.default_camera, source.default_camera);
-        assert_eq!(copied.textures[0].mips, source.textures[0].mips);
+        assert_eq!(
+            copied.textures[0].authored_mips().unwrap(),
+            source.textures[0].authored_mips().unwrap()
+        );
         let omitted = copy_scene(&source, false, &|| false).unwrap();
         assert_eq!(
             retained_scene_bytes(&omitted).unwrap(),

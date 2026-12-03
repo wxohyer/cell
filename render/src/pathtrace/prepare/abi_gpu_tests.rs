@@ -149,7 +149,7 @@ fn fixture() -> TraceScene {
             .collect(),
         materials: (0..3).map(material).collect(),
         textures: (0..6)
-            .map(|role| TraceTexture {
+            .map(|role| TraceTexture::Authored {
                 mips: vec![
                     DecodedTextureMip {
                         width: 2,

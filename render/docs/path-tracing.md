@@ -12,6 +12,8 @@ render = { path = "../render", features = ["pathtrace"] }
 等价提升；默认四个 storage binding，可显式请求同算法八槽布局。当前 BSDF 为 GGX、互易多散射补偿与能量耦合漫反射，
 包含独立镜面 delta 和既有 NEE/MIS。guides来自实际primary样本，
 纹理接入完整来源mip及primary footprint；secondary／shadow／emitter仍LOD0。
+Model 视口由单层生成的低分辨率 mip 保留按绑定用途派生的线性 f32 纹素，并直接填充准备后的纹素缓冲。
+显式作者层逐字节选取，正式配方按原格式解码。
 受控光滑薄片透射已接入同一核心，具体能力及验证边界见下节。厚玻璃／粗糙玻璃
 现有独立的[有限 Solid 能力](solid-glass.md)，实际验证状态以本轮原件与实施记录为准。
 生产烘焙、浏览器实际运行及完整高级材质范围仍未由这些能力完成。
@@ -619,7 +621,7 @@ OIDN保留既有前景条件颜色兼容策略：纯色／透明时beauty RGB和
 
 ## RT3c 来源mip与primary footprint
 
-`TraceTexture.mips`复用规范`DecodedTextureMip`，验证1–15个连续RGBA8级别；没有另一份作者纹理格式。
+`TraceTexture::Authored`复用规范`DecodedTextureMip`，验证1–15个连续RGBA8级别；没有另一份作者纹理格式。
 Arena核对完整proof指纹并复制全部级别，Host按各Vec实际capacity收费，派生场景深复制也覆盖全部链。
 单来源base仍最多16MiB，完整RGBA8链最多32MiB，累计解码128MiB；核心按各用途链加HDR计数，
 保持8,388,608 float texels／128MiB单storage／512MiB准备输出上限。

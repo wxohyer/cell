@@ -1,5 +1,5 @@
 // Shared fluid records, resource bindings, and numerical helpers.
-// Assembled with the other fluid modules by ShaderSources.ts.
+// 由 shader_sources.rs 与其他流体模块组合。
 // Specialized at pipeline creation: disabled scalar kernels omit correction work.
 override SCALAR_MACCORMACK: bool = true;
 // 0.1% of one authored scalar unit. A joint smoke, heat and fuel floor clears numerical

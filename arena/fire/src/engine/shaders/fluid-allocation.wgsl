@@ -1,5 +1,5 @@
 // Deterministic slot allocation, neighbor records, collider masks, and dispatch lists.
-// Assembled with the other fluid modules by ShaderSources.ts.
+// 由 shader_sources.rs 与其他流体模块组合。
 // A brick holds a slot while it computes: when occupied cells request it for their
 // stencil/motion halo, or an emitter requests it. Mesh emitters retain a full-brick
 // margin. A slot given this step starts as still, empty

@@ -1,5 +1,5 @@
 // Velocity predictor, donor bounds, and bounded MacCormack correction.
-// Assembled with the other fluid modules by ShaderSources.ts.
+// 由 shader_sources.rs 与其他流体模块组合。
 // Bounds borrow the fine scalar scratch. Keep the velocity cells inside each
 // fine slot, away from its apron and every other slot. They are point-loaded, and
 // every active brick rewrites them before correction, so no clearing is needed.

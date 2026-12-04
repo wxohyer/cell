@@ -1,5 +1,5 @@
 // Pool growth.
-// Assembled with the other fluid modules by ShaderSources.ts.
+// 由 shader_sources.rs 与其他流体模块组合。
 // The slots a grown pool added: the first new slot and the new slot count.
 struct PoolGrowth {
   slots: vec4u,

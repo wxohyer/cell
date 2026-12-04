@@ -1,5 +1,5 @@
 // Shared MAC velocity sampling, RK2 traces, and packed donor addresses.
-// Assembled with the other fluid modules by ShaderSources.ts.
+// 由 shader_sources.rs 与其他流体模块组合。
 // MAC velocity sampling and cached RK2 traces
 // Bricks without a slot hold still air, and nothing lies below the ground.
 fn cellVelocity(p: vec3i) -> vec3f {

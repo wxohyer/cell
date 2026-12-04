@@ -1,5 +1,5 @@
 // Emitter masks, mesh emission lookup, and seeded burst variation.
-// Assembled with the other fluid modules by ShaderSources.ts.
+// 由 shader_sources.rs 与其他流体模块组合。
 // The table of mesh emission of brick id `id`, or -1.
 fn meshTable(id: i32) -> i32 {
   return select(-1, meshTables[max(id, 0)], id >= 0);

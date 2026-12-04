@@ -1,6 +1,5 @@
-// Forces as rows of vec4s (ForceFields.ts): five per force, then the regions of the
-// emitters that targeted forces follow, two each. Directions and centers are in world
-// space. A tile lists the forces that reach it (fluid-common.wgsl tileList).
+// 每个力场占五行 vec4，每个解析目标区域另占两行。
+// 方向和中心均在世界坐标中，瓦片只保存能够影响它的力场索引。
 struct ForceField {
   axis: vec4f, // direction/axis xyz, acceleration strength
   center: vec4f, // center xyz, kind: wind=0, turbulence=1, vortex=2, radial=3

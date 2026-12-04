@@ -32,6 +32,25 @@ pub struct BrickBox {
     pub max: [i32; 3],
 }
 
+impl BrickBox {
+    pub(super) fn union(self, other: Self) -> Self {
+        Self {
+            min: std::array::from_fn(|axis| self.min[axis].min(other.min[axis])),
+            max: std::array::from_fn(|axis| self.max[axis].max(other.max[axis])),
+        }
+    }
+
+    pub(super) fn padded_in(self, margin: i32, parent: Self) -> Option<Self> {
+        let min =
+            std::array::from_fn(|axis| self.min[axis].saturating_sub(margin).max(parent.min[axis]));
+        let max =
+            std::array::from_fn(|axis| self.max[axis].saturating_add(margin).min(parent.max[axis]));
+        (0..3)
+            .all(|axis| min[axis] <= max[axis])
+            .then_some(Self { min, max })
+    }
+}
+
 /// 由模拟提供的稀疏纹理和目录。页表版本在盒子或目录位置变化时递增。
 pub struct RenderSource<'a> {
     pub field: &'a wgpu::Texture,
@@ -63,6 +82,7 @@ pub struct OpticalParameters {
 
 struct Directory {
     version: u64,
+    source_pages: wgpu::Buffer,
     pages: wgpu::Texture,
     boxes: wgpu::Texture,
     tiles: wgpu::Buffer,
@@ -123,6 +143,8 @@ fn texture(
 }
 
 fn upload_rows(queue: &wgpu::Queue, texture: &wgpu::Texture, row_bytes: u32, data: &[u8]) {
+    let mut extent = texture.size();
+    extent.height = (data.len() / row_bytes as usize) as u32;
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture,
@@ -136,7 +158,7 @@ fn upload_rows(queue: &wgpu::Queue, texture: &wgpu::Texture, row_bytes: u32, dat
             bytes_per_row: Some(row_bytes),
             rows_per_image: None,
         },
-        texture.size(),
+        extent,
     );
 }
 
@@ -179,11 +201,10 @@ impl VolumeLighting {
     }
 
     fn update_directory(&mut self, queue: &wgpu::Queue, source: &RenderSource<'_>) -> Result<bool> {
-        if self
-            .directory
-            .as_ref()
-            .is_some_and(|directory| directory.version == source.directory_version)
-        {
+        if self.directory.as_ref().is_some_and(|directory| {
+            directory.version == source.directory_version
+                && &directory.source_pages == source.brick_pages
+        }) {
             return Ok(false);
         }
         let limit = self.device.limits().max_texture_dimension_2d;
@@ -215,23 +236,6 @@ impl VolumeLighting {
             );
         }
         let page_rows = (entries as u32).div_ceil(PAGE_COLUMNS).max(1);
-        let box_usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
-        let pages = texture(
-            &self.device,
-            "渲染页表",
-            [PAGE_COLUMNS, page_rows, 1],
-            wgpu::TextureDimension::D2,
-            wgpu::TextureFormat::R32Float,
-            box_usage | wgpu::TextureUsages::STORAGE_BINDING,
-        );
-        let boxes = texture(
-            &self.device,
-            "渲染包围盒",
-            [BOX_COLUMNS, rows, 1],
-            wgpu::TextureDimension::D2,
-            wgpu::TextureFormat::Rgba32Float,
-            box_usage,
-        );
         let tile_data = bytemuck::cast_slice(source.tiles);
         let tile_size = (tile_data.len() as u64).max(16);
         let limits = self.device.limits();
@@ -242,35 +246,63 @@ impl VolumeLighting {
                     .min(limits.max_storage_buffer_binding_size),
             "渲染瓦片缓冲超出设备限制"
         );
-        let tiles = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("渲染瓦片目录"),
-            size: tile_size,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        // 烟羽移动会频繁改变页表内容，只在容量不足时重建 GPU 资源和绑定。
+        if self.directory.as_ref().is_none_or(|directory| {
+            directory.pages.height() < page_rows
+                || directory.boxes.height() < rows
+                || directory.tiles.size() != tile_size
+        }) {
+            let box_usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+            let pages = texture(
+                &self.device,
+                "渲染页表",
+                [PAGE_COLUMNS, page_rows.next_power_of_two().min(limit), 1],
+                wgpu::TextureDimension::D2,
+                wgpu::TextureFormat::R32Float,
+                box_usage | wgpu::TextureUsages::STORAGE_BINDING,
+            );
+            let boxes = texture(
+                &self.device,
+                "渲染包围盒",
+                [BOX_COLUMNS, rows.next_power_of_two().min(limit), 1],
+                wgpu::TextureDimension::D2,
+                wgpu::TextureFormat::Rgba32Float,
+                box_usage,
+            );
+            let tiles = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("渲染瓦片目录"),
+                size: tile_size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.directory = Some(Directory {
+                version: source.directory_version,
+                source_pages: source.brick_pages.clone(),
+                pages,
+                boxes,
+                tiles,
+            });
+            self.groups.clear();
+        }
+        let directory = self.directory.as_mut().context("渲染页表尚未初始化")?;
         upload_rows(
             queue,
-            &boxes,
+            &directory.boxes,
             BOX_COLUMNS * 16,
             bytemuck::cast_slice(&box_data),
         );
         let vacant = vec![-1.0_f32; (PAGE_COLUMNS * page_rows) as usize];
         upload_rows(
             queue,
-            &pages,
+            &directory.pages,
             PAGE_COLUMNS * 4,
             bytemuck::cast_slice(&vacant),
         );
         if !tile_data.is_empty() {
-            queue.write_buffer(&tiles, 0, tile_data);
+            queue.write_buffer(&directory.tiles, 0, tile_data);
         }
-        self.directory = Some(Directory {
-            version: source.directory_version,
-            pages,
-            boxes,
-            tiles,
-        });
-        self.groups.clear();
+        directory.version = source.directory_version;
+        directory.source_pages = source.brick_pages.clone();
         Ok(true)
     }
 

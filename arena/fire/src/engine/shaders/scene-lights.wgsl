@@ -1,5 +1,5 @@
 // Scene lights: every brick that computed adds the light of its flames to the anchor
-// nearest it, an emitter or a burning explosion (SceneLights.ts). A workgroup per active
+// nearest it, an emitter or a burning explosion. A workgroup per active
 // brick samples its cells on a 4³ lattice, sums their emission, and adds the sums to its
 // anchor's totals; the host reads the totals back and places each anchor's light at the
 // centroid of its emission. This lights scene surfaces; it is not volumetric GI or

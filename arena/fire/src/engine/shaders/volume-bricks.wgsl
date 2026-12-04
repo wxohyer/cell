@@ -1,4 +1,4 @@
-// The renderer's view of the bricks (VolumeLighting.ts). It marches boxes of bricks, one
+// The renderer's view of the bricks. It marches boxes of bricks, one
 // for each cluster of touching tiles with something to draw, none overlapping another.
 // Each box has a page table: the pages of its bricks (pool.wgsl), x fastest, from the
 // box's first entry of a 2D texture. Positions are in cells of the world lattice with
@@ -10,9 +10,9 @@ struct FireProBox {
   size: vec3i
 };
 
-// Boxes per row of the box texture, two texels each (VolumeLighting.ts BOX_ROW).
+// 每个包围盒占两个纹素。
 const FIRE_PRO_BOX_ROW: u32 = 256u;
-// log2 of the entries per row of the page table (VolumeLighting.ts PAGE_ROW).
+// 页表纹理每行条目数的以 2 为底的对数。
 const FIRE_PRO_PAGE_ROW: u32 = 12u;
 fn fireProBox(boxes: texture_2d<f32>, index: u32) -> FireProBox {
   let texel = vec2u((index % FIRE_PRO_BOX_ROW) * 2u, index / FIRE_PRO_BOX_ROW);

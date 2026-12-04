@@ -1,4 +1,4 @@
-// Tiles: the sparse grid's directory (TileDirectory.ts). A tile is 4x4x4 bricks at integer
+// Tiles: the sparse grid's directory. A tile is 4x4x4 bricks at integer
 // coordinates of the world lattice: brick `b` lies in tile `b >> 2`. Each tile owns a tile
 // slot; a brick's id is its tile slot * 64 plus its place in the tile, and indexes every
 // per-brick array. The directory is read through integer textures, which leave a kernel's

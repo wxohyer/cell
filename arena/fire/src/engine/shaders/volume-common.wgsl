@@ -16,7 +16,7 @@ struct RenderParams {
 @group(0) @binding(9) var pages: texture_2d<f32>;
 @group(0) @binding(10) var boxes: texture_2d<f32>;
 @group(0) @binding(11) var blackbodyLut: texture_2d<f32>;
-// The simulation's bricks (FluidSimulation.ts RenderBricks): each brick id's page, every
+// The simulation's bricks: each brick id's page, every
 // tile slot's coordinates and box, and the bricks that computed in the latest step, a
 // workgroup each (bricks.wgsl).
 @group(0) @binding(12) var<storage, read> brickPages: array<i32>;

@@ -47,6 +47,9 @@ pub trait SimulationBackend {
     fn set_debug(&mut self, field: DebugField);
     fn stats(&self) -> SolverStats;
     fn render_source(&self) -> RenderSource<'_>;
+    fn render_source_with_bricks(&self) -> RenderSource<'_> {
+        self.render_source()
+    }
     fn velocity(&self) -> &wgpu::Texture;
     fn solver_field(&self) -> &wgpu::Texture;
 }
@@ -362,10 +365,11 @@ impl FireSimulation {
     ) -> Result<()> {
         renderer.set_debug(self.debug);
         renderer.show_bricks(self.debug_bricks);
+        let source = self.render_source(backend);
         renderer.encode(
             queue,
             encoder,
-            &backend.render_source(),
+            &source,
             backend.velocity(),
             backend.solver_field(),
             self.grid,
@@ -394,11 +398,19 @@ impl FireSimulation {
             .collect::<Vec<_>>();
         renderer.sample_lights(
             queue,
-            &backend.render_source(),
+            &self.render_source(backend),
             &anchors,
             self.grid,
             self.options,
         )
+    }
+
+    fn render_source<'a>(&self, backend: &'a impl SimulationBackend) -> RenderSource<'a> {
+        if self.debug_bricks {
+            backend.render_source_with_bricks()
+        } else {
+            backend.render_source()
+        }
     }
 
     pub fn stats(

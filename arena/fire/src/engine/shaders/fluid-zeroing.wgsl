@@ -1,5 +1,5 @@
 // Clear new or retired slots and their apron copies before reuse.
-// Assembled with the other fluid modules by ShaderSources.ts.
+// 由 shader_sources.rs 与其他流体模块组合。
 // Zeroing. Every cell of a listed slot, so the slot never holds stale values; a fresh
 // slot's apron too. Zeroed cells also reach the aprons that copy them.
 @group(0) @binding(49) var<storage, read> zeroList: array<u32>;

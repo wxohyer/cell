@@ -1,5 +1,5 @@
 // Corrected scalar evolution: emission, combustion, cooling, dissipation, and expansion.
-// Assembled with the other fluid modules by ShaderSources.ts.
+// 由 shader_sources.rs 与其他流体模块组合。
 struct FieldEvolution {
   value: vec4f,
   expansion: f32,

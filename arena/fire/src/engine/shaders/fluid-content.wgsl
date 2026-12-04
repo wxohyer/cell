@@ -1,5 +1,5 @@
 // Content flags and motion support that keep sparse bricks active.
-// Assembled with the other fluid modules by ShaderSources.ts.
+// 由 shader_sources.rs 与其他流体模块组合。
 // Content tracking and sparse brick allocation
 // Cells that still hold flame, smoke or fuel above the cutoff. Their bricks
 // request padding from the occupied cells, not the entire brick. Their tiles stay

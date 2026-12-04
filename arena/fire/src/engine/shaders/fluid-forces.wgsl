@@ -1,5 +1,5 @@
 // Curl, source/external forces, divergence, and pressure projection.
-// Assembled with the other fluid modules by ShaderSources.ts.
+// 由 shader_sources.rs 与其他流体模块组合。
 fn curlNoise(p: vec3f) -> vec3f {
   let rotation = mat3x3f(vec3f(.36, -.8, .48), vec3f(.48, .6, .64), vec3f(-.8, 0, .6));
   return transpose(rotation) * textureSampleLevel(turbulenceNoise,

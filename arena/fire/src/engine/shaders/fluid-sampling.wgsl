@@ -1,5 +1,5 @@
 // Sparse grid addressing, interpolation, and interior/apron writes.
-// Assembled with the other fluid modules by ShaderSources.ts.
+// 由 shader_sources.rs 与其他流体模块组合。
 // Sparse pool addressing and interpolation
 // Each grid shares the fine brick footprint, with its own cells per side.
 fn brickShift(spacing: vec3f) -> u32 {

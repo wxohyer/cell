@@ -1,5 +1,5 @@
 // Scalar predictor and bounded transport correction for heat, smoke, lifetime, and fuel.
-// Assembled with the other fluid modules by ShaderSources.ts.
+// 由 shader_sources.rs 与其他流体模块组合。
 // Scalar predictor, bounded correction, and combustion
 // Scalars flow in as zero from bricks without a slot. The closed floor and collider cells
 // are cleared by scalar evolution. No per-frame boundary fade changes lifetime.

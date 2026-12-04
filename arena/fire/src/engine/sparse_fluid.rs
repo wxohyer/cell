@@ -2,7 +2,7 @@
 
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -13,8 +13,9 @@ use super::{
     kernel_layouts::{FLUID_KERNELS, fluid_binding_layout},
     pool_layout::{GridDivisor, PoolLayout, PoolLimits},
     pressure_solver::{PressureBricks, PressureSolver},
+    scene_geometry::{Bounds, MeshRasterizer, tile_lists},
     shader_sources::{FLUID_SOURCE, fluid_first_order_source},
-    tile_directory::{HASH_ROW, RECORD_WORDS, TILE_BRICK_COUNT, TileDirectory},
+    tile_directory::{BRICKS_PER_TILE, HASH_ROW, RECORD_WORDS, TILE_BRICK_COUNT, TileDirectory},
     volume_lighting::{BrickBox, RenderSource},
 };
 use crate::gpu_timing::GpuTiming;
@@ -124,9 +125,13 @@ pub struct SparseFluid {
     tiles: u32,
     side: u32,
     directory: TileDirectory,
+    rasterizer: MeshRasterizer,
     version: u64,
+    clusters: Vec<BrickBox>,
+    cluster_tiles: Vec<[i32; 4]>,
     tables: Vec<[i32; 4]>,
     boxes: Vec<BrickBox>,
+    content: Vec<([i32; 3], BrickBox)>,
     tile: TileResources,
     textures: GridTextures,
     field_params: wgpu::Buffer,
@@ -152,6 +157,9 @@ pub struct SparseFluid {
     groups: RefCell<[HashMap<&'static str, wgpu::BindGroup>; 2]>,
     pressure_solver: PressureSolver,
     steps: u64,
+    time: f64,
+    may_have_flame: bool,
+    source_ids: BTreeSet<u64>,
     debug: DebugField,
     geometry_dirty: bool,
     active_voxels: u64,
@@ -366,9 +374,13 @@ impl SparseFluid {
             tiles,
             side,
             directory: TileDirectory::new(true),
+            rasterizer: MeshRasterizer::default(),
             version: 0,
+            clusters: Vec::new(),
+            cluster_tiles: Vec::new(),
             boxes: Vec::new(),
             tables: Vec::new(),
+            content: Vec::new(),
             field_params: uniform("标量网格参数", 192),
             growth_params: uniform("砖块池扩容参数", 16),
             velocity_params,
@@ -393,6 +405,9 @@ impl SparseFluid {
             groups: RefCell::default(),
             pressure_solver,
             steps: 0,
+            time: 0.0,
+            may_have_flame: false,
+            source_ids: BTreeSet::new(),
             debug: DebugField::Beauty,
             geometry_dirty: true,
             active_voxels: 0,
@@ -514,46 +529,39 @@ impl SparseFluid {
         );
     }
 
-    fn update_tiles(&mut self, frame: &SimulationFrame, dt: f32) -> Result<()> {
+    fn update_tiles(&mut self, frame: &SimulationFrame) -> Result<()> {
         self.poll_activity();
         self.directory.retire(self.steps);
         self.directory.set_ground(frame.options.grid.ground);
-        let spacing = self.grid.voxel_size * self.grid.brick_size as u32 as f32 * 4.0;
+        let brick_width = self.grid.voxel_size * self.grid.brick_size as u32 as f32;
+        let tile_width = brick_width * BRICKS_PER_TILE as f32;
+        let mut source_boxes = Vec::with_capacity(frame.sources.len());
         for source in &frame.sources {
-            let (min, max) = match &source.shape {
-                SourceShape::Sphere { radius } => {
-                    let extent = radius + source.outward_speed * dt;
-                    (
-                        source.position.map(|value| value - extent),
-                        source.position.map(|value| value + extent),
-                    )
-                }
-                SourceShape::Mesh { samples, .. } => {
-                    let mut min = [f32::INFINITY; 3];
-                    let mut max = [f32::NEG_INFINITY; 3];
-                    for sample in samples.iter() {
-                        for axis in 0..3 {
-                            min[axis] = min[axis].min(sample.position[axis]);
-                            max[axis] = max[axis].max(sample.position[axis]);
-                        }
-                    }
-                    (min, max)
-                }
+            let margin = if matches!(source.shape, SourceShape::Mesh { .. }) {
+                self.grid.voxel_size
+            } else {
+                source.outward_speed.abs() * 0.25
             };
-            self.directory.need(
-                min.map(|axis| (axis / spacing).floor() as i32 - 1),
-                max.map(|axis| (axis / spacing).floor() as i32 + 1),
-                self.steps,
-                self.tiles as usize,
-            )?;
+            let bounds = self.rasterizer.bounds(source)?.grow(margin);
+            let tiles = bounds
+                .grow(tile_width + 2.0 * brick_width)
+                .lattice(tile_width);
+            self.directory
+                .need(tiles.min, tiles.max, self.steps, self.tiles as usize)?;
+            source_boxes.push(bounds.lattice(brick_width));
         }
-        if !self.directory.changed() {
-            return Ok(());
+        let changed = self.directory.changed();
+        if changed {
+            self.upload_directory()?;
         }
+        self.update_render_bounds(&source_boxes, frame.options.grid.ground, changed);
+        Ok(())
+    }
+
+    fn upload_directory(&mut self) -> Result<()> {
         let table = self.directory.tables(self.tiles as usize)?;
-        self.version = self.version.wrapping_add(1);
-        self.tables = table.tiles;
-        self.boxes = table.boxes;
+        self.cluster_tiles = table.tiles;
+        self.clusters = table.boxes;
         self.write_texture(
             &self.tile.records,
             0,
@@ -590,6 +598,57 @@ impl SparseFluid {
         Ok(())
     }
 
+    /// 从发射范围和异步回读的内部占用裁剪渲染域，保留插值和传播需要的外圈。
+    fn update_render_bounds(
+        &mut self,
+        sources: &[BrickBox],
+        ground: bool,
+        directory_changed: bool,
+    ) {
+        let mut bounds = vec![None::<BrickBox>; self.clusters.len()];
+        let mut include = |tile: [i32; 3], region: BrickBox| {
+            if let Some(slot) = self.directory.slot(tile) {
+                let index = self.cluster_tiles[slot][3] as usize;
+                if let Some(bounds) = bounds.get_mut(index) {
+                    *bounds = Some(bounds.map_or(region, |old| old.union(region)));
+                }
+            }
+        };
+        for &(tile, region) in &self.content {
+            include(tile, region);
+        }
+        for &region in sources {
+            let mut center: [i32; 3] = std::array::from_fn(|axis| {
+                ((i64::from(region.min[axis]) + i64::from(region.max[axis])).div_euclid(2)) as i32
+            });
+            if ground {
+                center[1] = center[1].max(0);
+            }
+            include(
+                center.map(|value| value.div_euclid(BRICKS_PER_TILE)),
+                region,
+            );
+        }
+        let mut indices = vec![-1; bounds.len()];
+        let mut boxes = Vec::with_capacity(bounds.len());
+        for (index, (region, parent)) in bounds.into_iter().zip(&self.clusters).enumerate() {
+            if let Some(region) = region.and_then(|region| region.padded_in(2, *parent)) {
+                indices[index] = boxes.len() as i32;
+                boxes.push(region);
+            }
+        }
+        if directory_changed || boxes != self.boxes {
+            self.version = self.version.wrapping_add(1);
+            self.tables.clone_from(&self.cluster_tiles);
+            for tile in &mut self.tables {
+                if tile[3] >= 0 {
+                    tile[3] = indices[tile[3] as usize];
+                }
+            }
+            self.boxes = boxes;
+        }
+    }
+
     fn poll_activity(&mut self) {
         let Some(readback) = &self.activity_readback else {
             return;
@@ -614,25 +673,44 @@ impl SparseFluid {
                 u64::from(data[0]) * u64::from((self.grid.brick_size as u32).pow(3));
             self.pool_exhausted = data[2] > 0;
             self.limited = self.pool_exhausted;
+            self.content.clear();
             // 回读数据按照提交时的槽位排列，已回收的槽位可能绑定了别的坐标。
             for (slot, (&value, coord)) in data[4..].iter().zip(readback.coordinates).enumerate() {
-                if let Some([x, y, z]) = coord
-                    && value != 0
-                    && self.directory.slot([x, y, z]) == Some(slot)
-                    && self
-                        .directory
-                        .need(
-                            [x - 1, y - 1, z - 1],
-                            [x + 1, y + 1, z + 1],
-                            self.steps,
-                            self.tiles as usize,
-                        )
-                        .is_err()
+                let Some(tile @ [x, y, z]) = coord else {
+                    continue;
+                };
+                if value == 0 || self.directory.slot(tile) != Some(slot) {
+                    continue;
+                }
+                let used = [0, 4, 8].map(|shift| (value >> shift) & 15);
+                if used.contains(&0) {
+                    continue;
+                }
+                self.content.push((
+                    tile,
+                    BrickBox {
+                        min: std::array::from_fn(|axis| {
+                            tile[axis] * BRICKS_PER_TILE + used[axis].trailing_zeros() as i32
+                        }),
+                        max: std::array::from_fn(|axis| {
+                            tile[axis] * BRICKS_PER_TILE + used[axis].ilog2() as i32
+                        }),
+                    },
+                ));
+                if self
+                    .directory
+                    .need(
+                        [x - 1, y - 1, z - 1],
+                        [x + 1, y + 1, z + 1],
+                        self.steps,
+                        self.tiles as usize,
+                    )
+                    .is_err()
                 {
                     self.limited = true;
-                    let _ =
-                        self.directory
-                            .need([x, y, z], [x, y, z], self.steps, self.tiles as usize);
+                    let _ = self
+                        .directory
+                        .need(tile, tile, self.steps, self.tiles as usize);
                 }
             }
         }
@@ -673,10 +751,20 @@ impl SparseFluid {
         let brick_cells = self.grid.brick_size as i32;
         let velocity_cells = brick_cells / self.grid.velocity_divisor as i32;
         let cell = self.grid.voxel_size;
+        let brick_width = cell * brick_cells as f32;
+        let tile_width = brick_width * 4.0;
+        let mut emitter_bins = Vec::new();
+        let mut collider_bins = Vec::new();
+        let mut force_bins = Vec::new();
         let mut emitters = Vec::new();
         let mut mesh_cells = BTreeMap::<[i32; 3], ([f32; 4], [f32; 4])>::new();
         for source in &frame.sources {
             if let SourceShape::Sphere { radius } = source.shape {
+                let bounds = self.rasterizer.bounds(source)?.grow(2.0 * brick_width);
+                emitter_bins.push((
+                    u32::try_from(emitters.len())?,
+                    Some(bounds.lattice(tile_width)),
+                ));
                 let [x, y, z] = source.position;
                 let [vx, vy, vz] = source.velocity;
                 let [period, variation] = source.variation.unwrap_or([0.5, 0.0]);
@@ -704,7 +792,7 @@ impl SparseFluid {
                     0.0,
                 ]);
             } else {
-                for (position, coverage) in Self::mesh_coverage(source, cell)? {
+                for (&position, &coverage) in self.rasterizer.coverage(source, cell)? {
                     let (scalar, motion) = mesh_cells.entry(position).or_default();
                     scalar[0] = scalar[0].max(source.emission.flame * coverage);
                     scalar[1] += source.emission.heat * coverage;
@@ -753,6 +841,10 @@ impl SparseFluid {
         let mut colliders = Vec::new();
         let mut occupancy = Vec::<u32>::new();
         for collider in &frame.colliders {
+            collider_bins.push((
+                u32::try_from(colliders.len())?,
+                Some(Bounds::collider(collider, cell).lattice(tile_width)),
+            ));
             let mut data = [0_u32; 28];
             let mut analytic = |center: Vec3, extent: Vec3, axes: [Vec3; 3], shape: f32| {
                 data[..4]
@@ -820,7 +912,15 @@ impl SparseFluid {
             let offset = forces.len();
             let mut regions = 0_u32;
             let mut mesh = false;
+            let mut reach: Option<Bounds> = None;
             for target in force.targets.iter().flatten() {
+                let bounds = self.rasterizer.bounds(target)?;
+                let bounds = if matches!(target.shape, SourceShape::Mesh { .. }) {
+                    bounds.grow(cell * self.grid.velocity_divisor as u32 as f32)
+                } else {
+                    bounds
+                };
+                reach = Some(reach.map_or(bounds, |previous| previous.union(bounds)));
                 match target.shape {
                     SourceShape::Sphere { radius } => {
                         let [x, y, z] = target.position;
@@ -829,10 +929,11 @@ impl SparseFluid {
                     }
                     SourceShape::Mesh { .. } => {
                         mesh = true;
-                        for (cell, _) in Self::mesh_coverage(
-                            target,
-                            cell * self.grid.velocity_divisor as u32 as f32,
-                        )? {
+                        for &cell in self
+                            .rasterizer
+                            .coverage(target, cell * self.grid.velocity_divisor as u32 as f32)?
+                            .keys()
+                        {
                             let Some(id) = self
                                 .directory
                                 .brick_id(cell.map(|axis| axis.div_euclid(velocity_cells)))
@@ -865,6 +966,14 @@ impl SparseFluid {
                 f32::from(mesh),
                 f32::from(force.targets.is_some()),
             ];
+            if let Some(bounds) = reach {
+                force_bins.push((
+                    u32::try_from(index)?,
+                    Some(bounds.grow(brick_width).lattice(tile_width)),
+                ));
+            } else if force.targets.is_none() {
+                force_bins.push((u32::try_from(index)?, None));
+            }
         }
         let mut force_coverage = vec![u32::MAX; bricks];
         for (id, entries) in coverage_by_brick {
@@ -875,22 +984,11 @@ impl SparseFluid {
                 force_coverage.extend(coverage);
             }
         }
-        // 每个瓦片引用同一份对象索引。着色器仍按几何覆盖判断发射、力场和碰撞。
-        let headers = (self.tiles * 8) as usize;
-        let mut lists = vec![0_u32; headers];
-        let mut offsets = [[0; 2]; 3];
-        for (kind, count) in [emitters.len(), frame.forces.len(), colliders.len()]
-            .into_iter()
-            .enumerate()
-        {
-            offsets[kind] = [u32::try_from(lists.len())?, u32::try_from(count)?];
-            lists.extend(0..offsets[kind][1]);
-        }
-        for header in lists[..headers].chunks_exact_mut(8) {
-            for (index, entry) in offsets.iter().enumerate() {
-                header[index * 2..index * 2 + 2].copy_from_slice(entry);
-            }
-        }
+        let lists = tile_lists(
+            self.directory.coordinates(),
+            self.tiles as usize,
+            [&emitter_bins, &force_bins, &collider_bins],
+        )?;
         let colliders_changed =
             self.scene_upload(10, &colliders)? | self.scene_upload(25, &occupancy)?;
         if colliders_changed {
@@ -904,47 +1002,6 @@ impl SparseFluid {
         self.scene_upload(31, &force_coverage)?;
         self.scene_upload(70, &lists)?;
         Ok(u32::try_from(mesh_records.len() - 1)?)
-    }
-
-    fn mesh_coverage(
-        source: &crate::library::handles::Source,
-        cell: f32,
-    ) -> Result<BTreeMap<[i32; 3], f32>> {
-        let mut coverage = BTreeMap::<[i32; 3], f32>::new();
-        if let SourceShape::Mesh { area, samples, .. } = &source.shape {
-            ensure!(
-                samples.len() <= 8192 && area.is_finite() && *area > 0.0,
-                "网格发射采样无效"
-            );
-            let area_factor = area / (cell * cell);
-            for sample in samples.iter() {
-                let grid = sample.position.map(|axis| axis / cell - 0.5);
-                ensure!(
-                    grid.iter()
-                        .all(|axis| axis.is_finite() && axis.abs() < 33_554_432.0),
-                    "网格发射超出格点坐标范围"
-                );
-                let base = grid.map(f32::floor);
-                let fraction: [f32; 3] = std::array::from_fn(|axis| grid[axis] - base[axis]);
-                for corner in 0..8 {
-                    let offset = [corner & 1, (corner >> 1) & 1, (corner >> 2) & 1];
-                    let weight: f32 = fraction
-                        .iter()
-                        .zip(offset)
-                        .map(
-                            |(&fraction, high)| {
-                                if high == 0 { 1.0 - fraction } else { fraction }
-                            },
-                        )
-                        .product();
-                    let target = std::array::from_fn(|axis| base[axis] as i32 + offset[axis]);
-                    let total = coverage.entry(target).or_default();
-                    *total = (*total + sample.weight * area_factor * weight).min(1.0);
-                }
-            }
-        }
-        coverage.retain(|_, value| *value > 0.0);
-        Ok(coverage)
     }
 
     fn parameters(&mut self, frame: &SimulationFrame, dt: f32, mesh_records: u32) -> Result<()> {
@@ -966,8 +1023,8 @@ impl SparseFluid {
             options.smoke.dissipation,
             options.motion.vorticity,
             options.grid.cutoff,
-            0.0,
-            self.steps as f32 / 60.0,
+            f32::from(!self.may_have_flame),
+            self.time as f32,
             self.grid.seed as f32,
             self.grid.smoke_divisor as u32 as f32,
             (brick / self.grid.smoke_divisor as u32).ilog2() as f32,
@@ -1140,7 +1197,7 @@ impl SparseFluid {
     }
 
     // 按当前槽位的排列扩容。复制仍然存活的场和固体位图，预测纹理由后续步骤重建。
-    fn grow_pool(&mut self, budget: u32) -> Result<()> {
+    fn grow_pool(&mut self, budget: u32, target: u64) -> Result<()> {
         let edge = self.grid.brick_size as u32;
         let velocity = edge / self.grid.velocity_divisor as u32;
         let layout = PoolLayout::new(
@@ -1152,7 +1209,8 @@ impl SparseFluid {
         let limit = (layout.max_voxels() / u64::from(edge.pow(3)))
             .min(u64::from(budget / edge.pow(3)))
             .min(1 << 20);
-        let next = (u64::from(self.slots) * 3 / 2)
+        let next = target
+            .min(limit)
             .next_multiple_of(u64::from(self.side))
             .min(limit) as u32;
         if next <= self.slots {
@@ -1285,6 +1343,42 @@ impl SparseFluid {
         Ok(())
     }
 
+    fn requested_slots(&self, frame: &SimulationFrame, dt: f32) -> u64 {
+        let edge = self.grid.brick_size as u32;
+        let brick = self.grid.voxel_size * edge as f32;
+        let velocity = self.grid.voxel_size * self.grid.velocity_divisor as u32 as f32;
+        let occupied = self.active_voxels / u64::from(edge.pow(3));
+        let mut reserve = 0_u64;
+        // 一次性爆发在本步需要槽位，等到统计回读再扩容会漏掉这次注入。
+        for source in &frame.sources {
+            if let SourceShape::Sphere { radius } = source.shape
+                && !self.source_ids.contains(&source.id)
+            {
+                let count = source.velocity.into_iter().fold(1_u64, |count, direction| {
+                    let pad = brick
+                        .min(2.0 * velocity + (direction.abs() + source.outward_speed.abs()) * dt);
+                    let width = 2.0 * (radius.max(0.03) + pad) / brick;
+                    count.saturating_mul((width.ceil() as u64).saturating_add(1))
+                });
+                reserve = reserve.saturating_add(count);
+            }
+        }
+        let proactive = if reserve == 0 {
+            0
+        } else {
+            occupied
+                .saturating_add(reserve)
+                .saturating_mul(3)
+                .div_ceil(2)
+        };
+        let reactive = if self.pool_exhausted {
+            (u64::from(self.slots) * 3 / 2).max(u64::from(self.slots) + 1)
+        } else {
+            0
+        };
+        proactive.max(reactive)
+    }
+
     fn run_step(&mut self, frame: &SimulationFrame, dt: f32) -> Result<()> {
         #[cfg(not(target_arch = "wasm32"))]
         let cpu_start =
@@ -1294,11 +1388,18 @@ impl SparseFluid {
             "稀疏仿真步长越界"
         );
         frame.options.validate()?;
-        self.update_tiles(frame, dt)?;
-        if self.pool_exhausted {
-            self.grow_pool(frame.options.grid.max_voxels)?;
+        self.rasterizer.begin_step();
+        self.update_tiles(frame)?;
+        let requested = self.requested_slots(frame, dt);
+        if requested > u64::from(self.slots) {
+            self.grow_pool(frame.options.grid.max_voxels, requested)?;
         }
         let mesh_records = self.pack_scene(frame)?;
+        self.may_have_flame |= frame.options.fuel.enabled
+            || frame
+                .sources
+                .iter()
+                .any(|source| source.emission.flame > 0.0);
         self.parameters(frame, dt, mesh_records)?;
         let bricks = self.tiles * TILE_BRICK_COUNT;
         let dispatch_bricks = self.brick_dispatch_count();
@@ -1572,6 +1673,10 @@ impl SparseFluid {
             smoke.swap(0, 2);
         }
         self.steps += 1;
+        self.time += f64::from(dt);
+        self.source_ids.clear();
+        self.source_ids
+            .extend(frame.sources.iter().map(|source| source.id));
         self.geometry_dirty = false;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(started) = cpu_start {
@@ -1601,6 +1706,9 @@ impl SimulationBackend for SparseFluid {
         self.directory = TileDirectory::new(true);
         self.boxes.clear();
         self.tables.clear();
+        self.clusters.clear();
+        self.cluster_tiles.clear();
+        self.content.clear();
         self.version = self.version.wrapping_add(1);
         self.clear_slots(0, self.tiles);
         let free: Vec<_> = (0..self.slots).rev().collect();
@@ -1620,6 +1728,9 @@ impl SimulationBackend for SparseFluid {
             );
         }
         self.steps = 0;
+        self.time = 0.0;
+        self.may_have_flame = false;
+        self.source_ids.clear();
         self.groups.get_mut().iter_mut().for_each(HashMap::clear);
         self.active_voxels = 0;
         self.limited = false;
@@ -1709,26 +1820,11 @@ impl SimulationBackend for SparseFluid {
     }
 
     fn render_source(&self) -> RenderSource<'_> {
-        let v = &self.textures;
-        RenderSource {
-            field: &v.field.raw,
-            smoke: v.smoke.as_ref().map_or(&v.field.raw, |smoke| &smoke[0].raw),
-            field_scratch: &v.field_forward.raw,
-            smoke_scratch: v
-                .smoke
-                .as_ref()
-                .map_or(&v.field_forward.raw, |smoke| &smoke[1].raw),
-            brick_cells: self.grid.brick_size as u32,
-            step: self.steps,
-            directory_version: self.version,
-            boxes: &self.boxes,
-            tiles: &self.tables,
-            brick_pages: &self.tile.pages,
-            active: &self.tile.active,
-            zeroed: &self.tile.zeroed,
-            dispatch: &self.dispatch,
-            dispatch_offsets: [FIELD, SMOKE_RENDER, ACTIVE, ZEROED],
-        }
+        self.volume_source(false)
+    }
+
+    fn render_source_with_bricks(&self) -> RenderSource<'_> {
+        self.volume_source(true)
     }
 
     fn velocity(&self) -> &wgpu::Texture {
@@ -1740,6 +1836,37 @@ impl SimulationBackend for SparseFluid {
             &self.textures.field_corrected.raw
         } else {
             &self.textures.expansion.raw
+        }
+    }
+}
+
+impl SparseFluid {
+    fn volume_source(&self, show_bricks: bool) -> RenderSource<'_> {
+        let v = &self.textures;
+        // 调试边线也显示求解器预留的砖块，正常合成只遍历实际有烟火的区域。
+        let (boxes, tiles) = if show_bricks {
+            (&self.clusters, &self.cluster_tiles)
+        } else {
+            (&self.boxes, &self.tables)
+        };
+        RenderSource {
+            field: &v.field.raw,
+            smoke: v.smoke.as_ref().map_or(&v.field.raw, |smoke| &smoke[0].raw),
+            field_scratch: &v.field_forward.raw,
+            smoke_scratch: v
+                .smoke
+                .as_ref()
+                .map_or(&v.field_forward.raw, |smoke| &smoke[1].raw),
+            brick_cells: self.grid.brick_size as u32,
+            step: self.steps,
+            directory_version: self.version.wrapping_mul(2) | u64::from(show_bricks),
+            boxes,
+            tiles,
+            brick_pages: &self.tile.pages,
+            active: &self.tile.active,
+            zeroed: &self.tile.zeroed,
+            dispatch: &self.dispatch,
+            dispatch_offsets: [FIELD, SMOKE_RENDER, ACTIVE, ZEROED],
         }
     }
 }

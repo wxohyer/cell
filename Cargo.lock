@@ -2180,6 +2180,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cell_fire_lab",
+ "cell_icons",
  "eui",
  "eui_components",
  "eui_winit",

@@ -1,8 +1,29 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Workbench id="workbench" class="fire-workbench" primary-side="left"
-           title-bar-visible="false" activity-bar-visible="false" layout-controls-visible="false"
+           title-bar-visible="true" activity-bar-visible="false" layout-controls-visible="false"
            primary-visible="true" secondary-visible="true" panel-visible="false"
-           status-bar-visible="false" primary-size="196" secondary-size="286">
+           status-bar-visible="true" primary-size="196" secondary-size="286">
+  <TitleBar>
+    <LeadingSlot><Label class="panel-title" text="火焰编辑器"/></LeadingSlot>
+    <CenterSlot><HBox class="tools">
+      <Tooltip title="播放／暂停"><Button id="play" class="button icon-button" icon-ref="cell/actions/pause" semantics-label="暂停" on-click="play"/></Tooltip>
+      <Tooltip title="单步"><Button id="step" class="button icon-button" icon-ref="cell/actions/step-over" semantics-label="单步" on-click="step"/></Tooltip>
+      <Tooltip title="重启"><Button id="restart" class="button icon-button" icon-ref="cell/actions/reset" semantics-label="重启" on-click="reset"/></Tooltip>
+      <Button id="emitter" class="button hot" text="熄火" on-click="emitter"/>
+      <Tooltip title="重置视角"><Button class="button icon-button" icon-ref="cell/navigation/fit-view" semantics-label="重置视角" on-click="camera"/></Tooltip>
+    </HBox></CenterSlot>
+    <TrailingSlot><Select id="view" class="picker" value="beauty">
+      <Option value="beauty" label="最终画面"/>
+      <Option value="flame" label="火焰寿命"/>
+      <Option value="smoke" label="烟雾密度"/>
+      <Option value="heat" label="热量"/>
+      <Option value="bricks" label="活跃砖块"/>
+    </Select></TrailingSlot>
+  </TitleBar>
+  <BottomBar>
+    <LeftSlot><Label id="status" class="status" bind="status"/></LeftSlot>
+    <RightSlot><Label id="timing" class="timing" bind="timing"/></RightSlot>
+  </BottomBar>
   <PrimarySideBar>
     <DockPanel class="side" padding="0">
       <Top size="47"><Frame class="panel-header"><Label class="panel-title" text="预设"/></Frame></Top>
@@ -20,26 +41,6 @@
 
   <EditorArea>
     <DockPanel class="center" padding="0">
-      <Top size="47"><Frame class="toolbar"><DockPanel padding="7">
-        <Right size="122"><Select id="view" class="picker" value="beauty">
-          <Option value="beauty" label="最终画面"/>
-          <Option value="flame" label="火焰寿命"/>
-          <Option value="smoke" label="烟雾密度"/>
-          <Option value="heat" label="热量"/>
-          <Option value="bricks" label="活跃砖块"/>
-        </Select></Right>
-        <Center><HBox class="tools">
-          <Button id="play" class="button" text="暂停" on-click="play"/>
-          <Button id="step" class="button" text="单步" on-click="step"/>
-          <Button id="restart" class="button" text="重启" on-click="reset"/>
-          <Button id="emitter" class="button hot" text="熄火" on-click="emitter"/>
-          <Button class="button" text="重置视角" on-click="camera"/>
-        </HBox></Center>
-      </DockPanel></Frame></Top>
-      <Bottom size="33"><Frame class="footer"><DockPanel padding="5 10">
-        <Left size="200"><Label id="status" class="status" bind="status"/></Left>
-        <Center><Label id="timing" class="timing" bind="timing"/></Center>
-      </DockPanel></Frame></Bottom>
       <Center><ImageViewport id="viewport" alt="营火 3D 视口，拖动环绕，滚轮缩放"/></Center>
     </DockPanel>
   </EditorArea>

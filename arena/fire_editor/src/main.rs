@@ -181,13 +181,22 @@ impl EuiApplication for FireEditor {
     fn init() -> Self {
         let mut factories = WidgetFactoryRegistry::new();
         eui_components::register_declarative_factories(&mut factories).expect("注册编辑器组件");
-        let ui = DeclarativeUi::new_with_theme(
+        let mut icons = cell_icons::IconRegistry::default();
+        icons
+            .register_pack(cell_icons::builtin::pack().expect("读取 Cell 图标包"))
+            .expect("注册 Cell 图标包");
+        let resources = eui::DeclarativeUiResources::new(
+            FontAtlas::default_shared(),
+            eui::image::UiTextureAtlas::default_shared(),
+        )
+        .with_icons(eui::IconResourceContext::shared(icons));
+        let ui = DeclarativeUi::with_shared_resources_and_theme(
             include_str!("../ui/editor.eui.xml"),
             include_str!("../ui/editor.eui.css"),
             &factories,
             BTreeMap::new(),
             ThemeDefinition::dark().resolve().expect("解析深色主题"),
-            FontAtlas::default(),
+            resources,
         )
         .expect("创建火焰工作台");
         let id = |name| ui.output().id(name).expect("火焰工作台控件");

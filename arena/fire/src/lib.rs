@@ -399,18 +399,42 @@ impl FireLab {
         } else {
             "点火"
         };
-        for (id, text) in [(self.controls.play, play), (self.controls.emitter, emitter)] {
+        let play_icon = if self.playback.playing {
+            "cell/actions/pause"
+        } else {
+            "cell/actions/play"
+        };
+        let play_id = self.controls.play;
+        for (id, text) in [(play_id, play), (self.controls.emitter, emitter)] {
             let scene = self.ui.runtime_mut().scene_mut();
+            let icon_only = |button: &Button| {
+                id == play_id && button.label().is_empty() && button.icon_ref().is_some()
+            };
             let unchanged = scene.with_widget(id, |widget| {
                 widget
                     .as_any()
                     .downcast_ref::<Button>()
-                    .is_some_and(|button| button.label() == text)
+                    .is_some_and(|button| {
+                        if icon_only(button) {
+                            button
+                                .icon_ref()
+                                .is_some_and(|icon| icon.as_str() == play_icon)
+                        } else {
+                            button.label() == text
+                        }
+                    })
             }) == Some(true);
             if !unchanged {
                 scene.with_widget_mut_preserving_structure(id, |widget| {
                     if let Some(button) = widget.as_any_mut().downcast_mut::<Button>() {
-                        button.set_label(text);
+                        if icon_only(button) {
+                            button.set_icon_ref(Some(
+                                eui::IconRef::parse(play_icon).expect("播放图标"),
+                            ));
+                            button.set_semantics_label(Some(text.into()));
+                        } else {
+                            button.set_label(text);
+                        }
                     }
                 });
             }

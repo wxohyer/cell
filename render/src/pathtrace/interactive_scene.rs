@@ -1,18 +1,18 @@
-//! Transient projection to trace input. Every resource is obtained from the caller's
-//! already-qualified view source. Workers retain sealed decoded owners and no Project handle.
+//! Zero-copy transient projection from a viewport `SceneRenderSource` to `PreparedScene`.
+//! Retains sealed `Arc<DecodedPrimitive>` and `Arc<VerifiedTextureMips>` directly without
+//! deep-copying vertex streams or expanding RGBA8 textures to float arrays.
 use super::{input::*, input_layout, material_input, model_bridge, prepare};
 use crate::{core::device_resources::DeviceResources, three_d::SceneRenderSource};
 use cell_3d::{
-    asset::{AssetRef, DecodedPrimitive, VerifiedPrimitive, VerifiedTextureMips},
+    asset::{AssetRef, DecodedPrimitive, VerifiedPrimitive},
     projection::{GeometrySourceKey, ResourceVersion},
 };
 use math::core::Affine3d;
 use std::{collections::BTreeMap, sync::Arc};
 
-const MAX_DRAWS: usize = 16_384;
+const MAX_DRAWS: usize = 65_536;
 const MAX_TEXTURES: usize = 4096;
-const MAX_TEXTURE_BYTES: usize = 96 * 1024 * 1024;
-const MAX_DERIVED_TEXTURE_BYTES: usize = 48 * 1024 * 1024;
+const MAX_TEXTURE_BYTES: usize = 512 * 1024 * 1024;
 
 pub struct InteractiveDraw {
     pub geometry: GeometrySourceKey,
@@ -22,9 +22,8 @@ pub struct InteractiveDraw {
 
 pub struct ProjectedTraceScene {
     scene: TraceScene<Arc<DecodedPrimitive>>,
-    textures: Vec<Arc<VerifiedTextureMips>>,
     geometry: Vec<[u8; 32]>,
-    // Ordered draw identity is checked by the Host before trying a refit.
+    texture_digests: Vec<[u8; 32]>,
     bindings: Vec<(GeometrySourceKey, Option<ResourceVersion>)>,
 }
 
@@ -37,7 +36,7 @@ impl ProjectedTraceScene {
         environment: TraceEnvironment,
     ) -> TraceResult<Self> {
         if draws.len() > MAX_DRAWS || !origin.iter().all(|x| x.is_finite()) {
-            return Err("交互光追需要有效场景，最多支持 16384 个网格实例".into());
+            return Err("交互光追需要有效场景，最多支持 65536 个网格实例".into());
         }
         let mut scene = TraceScene {
             name: "Interactive viewport".to_owned(),
@@ -50,10 +49,11 @@ impl ProjectedTraceScene {
         let mut geometry_fingerprints = Vec::new();
         let mut materials = BTreeMap::new();
         let mut texture_keys = BTreeMap::new();
-        let mut textures = Vec::new();
+        let mut texture_digests = Vec::new();
         let mut texture_bytes = 0usize;
         let mut bindings = input_layout::reserve(draws.len())?;
         scene.instances = input_layout::reserve(draws.len())?;
+
         for draw in draws {
             let version = draw
                 .material
@@ -74,7 +74,7 @@ impl ProjectedTraceScene {
                                 if let Some(&index) = texture_keys.get(&version) {
                                     return Ok(index);
                                 }
-                                if textures.len() >= MAX_TEXTURES {
+                                if scene.textures.len() >= MAX_TEXTURES {
                                     return Err("交互光追纹理数量超出预算".into());
                                 }
                                 let proof = source
@@ -86,8 +86,9 @@ impl ProjectedTraceScene {
                                 if texture_bytes > MAX_TEXTURE_BYTES {
                                     return Err("交互光追纹理源数据超出预算".into());
                                 }
-                                let index = textures.len();
-                                textures.push(proof);
+                                let index = scene.textures.len();
+                                texture_digests.push(*proof.fingerprint().as_bytes());
+                                scene.textures.push(TraceTexture::Shared { mips: proof });
                                 texture_keys.insert(version, index);
                                 Ok(index)
                             })?
@@ -111,13 +112,12 @@ impl ProjectedTraceScene {
                     entry.insert(proof)
                 }
             };
-            // Two instances can require different generated tangent frames for the
-            // same authored geometry. Both variants borrow the same decoded streams.
             let normal_uv = if proof.tangents.is_some() {
                 None
             } else {
-                scene.materials[material].maps[2]
-                    .as_ref()
+                scene.materials[material]
+                    .binding_at(2)
+                    .or_else(|| scene.materials[material].binding_at(12))
                     .map(|map| map.uv_set)
             };
             let fingerprint = *proof.fingerprint().as_bytes();
@@ -150,9 +150,9 @@ impl ProjectedTraceScene {
         }
         Ok(Self {
             scene,
-            textures,
-            bindings,
             geometry: geometry_fingerprints,
+            texture_digests,
+            bindings,
         })
     }
 
@@ -162,18 +162,13 @@ impl ProjectedTraceScene {
             && self.scene.materials == previous.scene.materials
             && self.scene.environment == previous.scene.environment
             && self.scene.lights == previous.scene.lights
-            && self
-                .textures
-                .iter()
-                .map(|v| v.fingerprint())
-                .eq(previous.textures.iter().map(|v| v.fingerprint()))
+            && self.texture_digests == previous.texture_digests
     }
 
     pub fn worlds(&self) -> impl ExactSizeIterator<Item = Matrix4> + '_ {
         self.scene.instances.iter().map(|instance| instance.world)
     }
 
-    /// The browser cannot move this device-scoped worker off its event loop.
     #[cfg(target_arch = "wasm32")]
     pub fn validate_browser_preparation(&self) -> TraceResult<()> {
         let indices = self
@@ -182,12 +177,7 @@ impl ProjectedTraceScene {
             .iter()
             .map(|mesh| mesh.geometry.indices.len())
             .sum::<usize>();
-        let images = self
-            .textures
-            .iter()
-            .map(|texture| texture.retained_bytes())
-            .sum::<u64>();
-        if indices > 3 * 12_288 || images > 4 * 1024 * 1024 || self.scene.instances.len() > 1024 {
+        if indices > 3 * 65_536 || self.scene.instances.len() > 4096 {
             return Err("当前场景超出 Web 交互光追的单批准备预算".into());
         }
         Ok(())
@@ -198,25 +188,6 @@ impl ProjectedTraceScene {
         device: &DeviceResources,
         cancelled: &dyn Fn() -> bool,
     ) -> TraceResult<prepare::PreparedScene> {
-        let mut scene = self.scene.clone();
-        for texture in &self.textures {
-            let mut mips = input_layout::reserve(texture.len())?;
-            for mip in texture.iter() {
-                mips.push(input_layout::copy_mip(mip, cancelled)?);
-            }
-            scene.textures.push(TraceTexture::Authored { mips });
-        }
-        prepare::derive_interactive_scene_textures(
-            &mut scene,
-            256,
-            MAX_DERIVED_TEXTURE_BYTES,
-            cancelled,
-        )?;
-        prepare::prepare_interactive_with_fingerprints(
-            device,
-            &scene,
-            Some(&self.geometry),
-            cancelled,
-        )
+        prepare::prepare_for_device(device, &self.scene, cancelled)
     }
 }

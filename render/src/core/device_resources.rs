@@ -18,7 +18,7 @@ pub use cpu_metadata::{
     DeviceRegistryCpuMetadata, RegistryCpuMetadataCoverageGaps, ScopedRegistryCpuMetadata,
     SharedRegistryCpuMetadata,
 };
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 pub(crate) use cpu_metadata::{StaticOneServiceRegistryLayout, static_one_service_registry_layout};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -100,21 +100,21 @@ fn frame_submission_completion(receipt: FrameSubmission) -> impl FnOnce() + Send
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 pub(crate) enum FrameSubmissionMetadataMissingBound {
     CallbackCountAndHistoricalTails,
     NativeActors,
     WgpuCallbackStorage,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 pub(crate) struct FrameSubmissionCallbackCpuLayout {
     pub callback_box_bytes: u64,
     /// This value is inside the callback capture, never an additional charge.
     pub receipt_inline_bytes_included: u64,
     pub missing_bounds: [FrameSubmissionMetadataMissingBound; 3],
 }
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 fn submission_callback_layout<F>(
     _: fn(FrameSubmission) -> F,
 ) -> Result<FrameSubmissionCallbackCpuLayout, ResourceBudgetError>
@@ -136,7 +136,7 @@ where
 impl DeviceResources {
     /// One concrete callback allocation only; no factory invocation. Its Ledger
     /// Arc referent remains owned by the existing Core ledger forecast.
-    #[cfg(any(feature = "pathtrace", test))]
+    #[cfg(test)]
     pub(crate) fn static_frame_submission_callback_layout()
     -> Result<FrameSubmissionCallbackCpuLayout, ResourceBudgetError> {
         submission_callback_layout(frame_submission_completion)

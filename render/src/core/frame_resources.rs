@@ -4,13 +4,12 @@
 
 use super::resource_budget::ResourceBudgetError;
 #[cfg(any(feature = "pathtrace", test))]
-use std::{
-    alloc::Layout,
-    sync::{
-        Weak,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
-    },
+use std::sync::{
+    Weak,
+    atomic::{AtomicU64, Ordering},
 };
+#[cfg(test)]
+use std::{alloc::Layout, sync::atomic::AtomicUsize};
 use std::{
     mem::size_of,
     sync::{Arc, Mutex},
@@ -29,7 +28,7 @@ pub enum RendererPreparationOutcome {
 const MAX_FRAME_READBACKS: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 pub(crate) enum FrameMetadataMissingBound {
     NoWakeQualification,
     ExternalSignalOwners,
@@ -38,7 +37,7 @@ pub(crate) enum FrameMetadataMissingBound {
     WgpuWrappers,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 pub(crate) struct StaticFrameReadbackCpuLayout {
     pub frame_inline_bytes: u64,
     pub readback_capacity: usize,
@@ -48,7 +47,7 @@ pub(crate) struct StaticFrameReadbackCpuLayout {
     pub registered_signal_arc_bytes: u64,
     pub missing_bounds: [FrameMetadataMissingBound; 5],
 }
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 fn arc_layout_bytes<T>() -> Result<u64, ResourceBudgetError> {
     let (layout, _) = Layout::new::<[AtomicUsize; 2]>()
         .extend(Layout::new::<T>())
@@ -79,7 +78,7 @@ impl FixedNoWakeFrameQualification {
     pub(crate) fn limits(&self) -> FrameResourceLimits {
         self.limits
     }
-    #[cfg(feature = "pathtrace")]
+    #[cfg(test)]
     pub(crate) fn static_arc_layout_bytes() -> Result<u64, ResourceBudgetError> {
         arc_layout_bytes::<Self>()
     }
@@ -159,7 +158,7 @@ pub struct GpuReadbackSignal {
 impl GpuReadbackSignal {
     /// Direct Arc only. A subscriber can still allocate an arbitrary wake Box;
     /// this does not qualify NoWake or any external/callback lifetime bound.
-    #[cfg(any(feature = "pathtrace", test))]
+    #[cfg(test)]
     pub(crate) fn static_arc_layout_bytes() -> Result<u64, ResourceBudgetError> {
         arc_layout_bytes::<Self>()
     }
@@ -433,7 +432,7 @@ impl FrameResourceBudget {
     /// Known ingredients for the finite constructor only, never the Dynamic
     /// constructor. Platform mutex/runtime/allocator storage remains excluded.
     /// No result here is a full CPU allowance or wake/lifetime qualification.
-    #[cfg(any(feature = "pathtrace", test))]
+    #[cfg(test)]
     pub(crate) fn static_readback_cpu_layout(
         max_readbacks: usize,
     ) -> Result<StaticFrameReadbackCpuLayout, ResourceBudgetError> {

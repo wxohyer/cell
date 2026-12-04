@@ -1,66 +1,153 @@
-struct Parameters { image: vec4<u32>, display: vec4<f32>, output: vec4<u32> }
-@group(0) @binding(0) var<uniform> params: Parameters;
-@group(0) @binding(1) var<storage, read> pixels: array<PresentationPixel>;
-struct VertexOutput { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> }
-fn presentation_pixel(coordinate: vec2<i32>) -> vec4<f32> {
-    let xy = vec2<u32>(clamp(coordinate, vec2<i32>(0), vec2<i32>(params.image.xy) - vec2<i32>(1)));
-    return pixels[xy.y * params.image.x + xy.x].mean;
+// Non-destructive real-time HDR resolve pass: reads accumulated `output_target` directly,
+// applies exposure, display curve (`display_map`), background / shadow-catcher compositing,
+// and bilinear resampling when viewport resolution differs from internal trace resolution.
+
+struct ResolveParams {
+    // x: src_w, y: src_h, z: dst_w, w: dst_h
+    sizes: vec4<u32>,
+    // x: display_profile, y: background_mode, z: debug_mode, w: flags (bit 0 = has_catcher, bit 1 = encode_srgb_oetf)
+    modes: vec4<u32>,
+    // x: exposure_scale, yzw: unused
+    exposure: vec4<f32>,
 }
-fn receiver_pixel(coordinate:vec2<i32>)->vec3<f32> {
-    let xy=vec2<u32>(clamp(coordinate,vec2<i32>(0),vec2<i32>(params.image.xy)-vec2<i32>(1)));
-    return pixels[xy.y*params.image.x+xy.x].catcher.xyz;
+
+@group(0) @binding(0) var<uniform> resolve_params: ResolveParams;
+@group(0) @binding(1) var resolve_src: texture_2d_array<f32>;
+
+@vertex
+fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4<f32> {
+    let x = f32((vertex_index << 1u) & 2u);
+    let y = f32(vertex_index & 2u);
+    return vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
 }
-@vertex fn vs_main(@builtin(vertex_index) vertex: u32) -> VertexOutput {
-    var uv = vec2<f32>(f32((vertex << 1u) & 2u), f32(vertex & 2u));
-    var output: VertexOutput;
-    output.position = vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
-    output.uv = uv;
-    return output;
-}
-@fragment fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
-    // A newly opened view has no complete sweep yet. Reset/resize otherwise keep the old front.
-    if params.image.w == 0u { return vec4<f32>(0.008, 0.012, 0.018, 1.0); }
-    let source_size = vec2<f32>(params.image.xy);
-    let output_size = vec2<f32>(params.output.xy);
-    let fit = min(output_size.x / source_size.x, output_size.y / source_size.y);
-    let content_size = source_size * fit;
-    let margin = (output_size - content_size) * 0.5;
-    let content_uv = (input.uv * output_size - margin) / content_size;
-    if any(content_uv < vec2<f32>(0.0)) || any(content_uv >= vec2<f32>(1.0)) {
-        return vec4<f32>(0.008, 0.012, 0.018, 1.0);
+
+fn load_accum_texel(ip: vec2<i32>, has_catcher: bool, out_catcher: ptr<function, vec3<f32>>) -> vec4<f32> {
+    let r = textureLoad(resolve_src, ip, 0, 0).x;
+    let g = textureLoad(resolve_src, ip, 1, 0).x;
+    let b = textureLoad(resolve_src, ip, 2, 0).x;
+    let a = textureLoad(resolve_src, ip, 3, 0).x;
+    if has_catcher {
+        let cu = max(textureLoad(resolve_src, ip, 10, 0).x, 0.0);
+        let cb = clamp(textureLoad(resolve_src, ip, 11, 0).x, 0.0, cu);
+        let cc = clamp(textureLoad(resolve_src, ip, 12, 0).x, 0.0, max(1.0 - clamp(a, 0.0, 1.0), 0.0));
+        *out_catcher = vec3<f32>(cu, cb, cc);
+    } else {
+        *out_catcher = vec3<f32>(0.0);
     }
-    // Filter completed HDR means before display mapping, rather than enlarging single pixels.
-    let coordinate = content_uv * source_size - vec2<f32>(0.5);
-    let low = vec2<i32>(floor(coordinate));
-    let weight = fract(coordinate);
-    let mean = mix(
-        mix(presentation_pixel(low), presentation_pixel(low + vec2<i32>(1, 0)), weight.x),
-        mix(presentation_pixel(low + vec2<i32>(0, 1)), presentation_pixel(low + vec2<i32>(1, 1)), weight.x),
-        weight.y,
-    );
-    // Interpolate the sufficient statistics before division at resized edges.
-    let receiver = mix(
-        mix(receiver_pixel(low), receiver_pixel(low + vec2<i32>(1,0)), weight.x),
-        mix(receiver_pixel(low + vec2<i32>(0,1)), receiver_pixel(low + vec2<i32>(1,1)), weight.x), weight.y);
-    var shadow=0.0;
-    if receiver.x>0.0 {shadow=receiver.z*clamp(receiver.y/receiver.x,0.0,1.0);}
-    let composite = params.display.y == 0.0 && params.display.z > 0.0;
-    var coverage = 1.0;
-    if composite { coverage = clamp(mean.w, 0.0, 1.0); }
-    var foreground = vec3<f32>(0.0);
-    if coverage > 0.0 { foreground = mean.xyz / coverage; }
-    let x = max(foreground * params.display.x, vec3<f32>(0.0));
-    var color = display_map(x, u32(params.display.w));
+    return vec4<f32>(r, g, b, a);
+}
+
+fn sample_accum(dst_pos: vec2<f32>, has_catcher: bool, out_catcher: ptr<function, vec3<f32>>) -> vec4<f32> {
+    let src_w = i32(resolve_params.sizes.x);
+    let src_h = i32(resolve_params.sizes.y);
+    let dst_w = i32(resolve_params.sizes.z);
+    let dst_h = i32(resolve_params.sizes.w);
+    let max_c = vec2<i32>(max(src_w - 1, 0), max(src_h - 1, 0));
+
+    if src_w == dst_w && src_h == dst_h {
+        let ip = clamp(vec2<i32>(dst_pos), vec2<i32>(0), max_c);
+        return load_accum_texel(ip, has_catcher, out_catcher);
+    }
+
+    let uv = dst_pos / vec2<f32>(f32(max(dst_w, 1)), f32(max(dst_h, 1)));
+    let src_coord = uv * vec2<f32>(f32(src_w), f32(src_h)) - vec2<f32>(0.5);
+    let base = vec2<i32>(floor(src_coord));
+    let f = fract(src_coord);
+
+    let p00 = clamp(base, vec2<i32>(0), max_c);
+    let p10 = clamp(base + vec2<i32>(1, 0), vec2<i32>(0), max_c);
+    let p01 = clamp(base + vec2<i32>(0, 1), vec2<i32>(0), max_c);
+    let p11 = clamp(base + vec2<i32>(1, 1), vec2<i32>(0), max_c);
+
+    var c00 = vec3<f32>(0.0);
+    var c10 = vec3<f32>(0.0);
+    var c01 = vec3<f32>(0.0);
+    var c11 = vec3<f32>(0.0);
+    let v00 = load_accum_texel(p00, has_catcher, &c00);
+    let v10 = load_accum_texel(p10, has_catcher, &c10);
+    let v01 = load_accum_texel(p01, has_catcher, &c01);
+    let v11 = load_accum_texel(p11, has_catcher, &c11);
+
+    if has_catcher {
+        *out_catcher = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+    } else {
+        *out_catcher = vec3<f32>(0.0);
+    }
+    return mix(mix(v00, v10, f.x), mix(v01, v11, f.x), f.y);
+}
+
+fn linear_to_srgb_channel(v: f32) -> f32 {
+    let x = clamp(v, 0.0, 1.0);
+    if x <= 0.0031308 {
+        return 12.92 * x;
+    }
+    return 1.055 * pow(x, 1.0 / 2.4) - 0.055;
+}
+
+@fragment
+fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
+    let profile = resolve_params.modes.x;
+    let bg_mode = resolve_params.modes.y;
+    let debug_mode = resolve_params.modes.z;
+    let has_catcher = (resolve_params.modes.w & 1u) != 0u;
+    let encode_srgb = (resolve_params.modes.w & 2u) != 0u;
+    let scale = resolve_params.exposure.x;
+
+    var cat = vec3<f32>(0.0);
+    let mean = sample_accum(position.xy, has_catcher, &cat);
+
+    let composite = debug_mode == 0u && bg_mode != 0u;
+    let coverage = select(1.0, clamp(mean.a, 0.0, 1.0), composite);
+    var shadow = 0.0;
+    if composite && has_catcher && cat.x > 0.0 {
+        shadow = cat.z * clamp(cat.y / cat.x, 0.0, 1.0);
+    }
+
+    var fg_linear = vec3<f32>(0.0);
+    if coverage > 0.0 {
+        fg_linear = max(mean.rgb / coverage, vec3<f32>(0.0));
+    }
+
+    var mapped = clamp(mean.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    if debug_mode == 0u {
+        mapped = display_map(fg_linear * scale, profile);
+    }
+
+    var out_rgb = mapped;
+    var out_alpha = 1.0;
     if composite {
-        var background = vec3<f32>(0.0);
-        if params.display.z == 1.0 { background = vec3<f32>(1.0); }
-        else if params.display.z == 2.0 { background = vec3<f32>(0.18); }
-        color = coverage * color + max(0.0,1.0 - coverage - shadow) * background;
+        if bg_mode == 4u {
+            out_alpha = min(coverage + shadow, 1.0);
+            out_rgb = coverage * mapped;
+        } else {
+            var bg_val = 0.0;
+            if bg_mode == 1u {
+                bg_val = 1.0;
+            } else if bg_mode == 2u {
+                bg_val = 0.18;
+            }
+            out_rgb = coverage * mapped + max(1.0 - coverage - shadow, 0.0) * vec3<f32>(bg_val);
+            out_alpha = 1.0;
+        }
     }
-    if params.display.y > 0.0 { color = clamp(mean.xyz, vec3<f32>(0.0), vec3<f32>(1.0)); }
-    // ExternalImage consumes display-transformed LINEAR PREMULTIPLIED RGB. Transparent
-    // mode's black-background composite above is precisely foreground * coverage.
-    // sRGB output attachment encodes RGB once; alpha remains linear.
-    let alpha = select(1.0, min(1.0,coverage+shadow), composite && params.display.z == 4.0);
-    return vec4<f32>(color, alpha);
+
+    if encode_srgb {
+        if composite && bg_mode == 4u {
+            let straight = select(vec3<f32>(0.0), out_rgb / out_alpha, out_alpha > 0.0);
+            let enc = vec3<f32>(
+                linear_to_srgb_channel(straight.x),
+                linear_to_srgb_channel(straight.y),
+                linear_to_srgb_channel(straight.z),
+            );
+            out_rgb = enc * out_alpha;
+        } else {
+            out_rgb = vec3<f32>(
+                linear_to_srgb_channel(out_rgb.x),
+                linear_to_srgb_channel(out_rgb.y),
+                linear_to_srgb_channel(out_rgb.z),
+            );
+        }
+    }
+
+    return vec4<f32>(out_rgb, out_alpha);
 }

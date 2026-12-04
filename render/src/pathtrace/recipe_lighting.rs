@@ -290,7 +290,31 @@ mod tests {
         }
     }
     fn scene() -> TraceScene {
-        let mut s = super::super::controlled_rough::tests::scene();
+        let mut s = TraceScene::default();
+        s.meshes.push(TraceMesh {
+            name: "Quad".into(),
+            geometry: cell_3d::asset::DecodedPrimitive {
+                positions: vec![
+                    [-1.0, -1.0, 0.0],
+                    [1.0, -1.0, 0.0],
+                    [1.0, 1.0, 0.0],
+                    [-1.0, 1.0, 0.0],
+                ],
+                normals: Some(vec![[0.0, 0.0, 1.0]; 4]),
+                tangents: None,
+                texcoords: vec![],
+                colors: None,
+                joints: None,
+                weights: None,
+                indices: vec![0, 1, 2, 0, 2, 3],
+            },
+        });
+        s.materials.push(TraceMaterial::default());
+        s.instances.push(TraceInstance {
+            mesh: 0,
+            material: 0,
+            world: IDENTITY,
+        });
         s.lights = vec![TraceLight::Directional {
             direction: [0., -1., 0.],
             radiance: [7.; 3],

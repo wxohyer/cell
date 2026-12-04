@@ -1,295 +1,862 @@
-// Plain f, solid-angle mixture PDF, and a separate discrete mirror event.
-// GGX uses uncorrelated Smith G1(wo)*G1(wi), matching the generated albedo LUT.
-// Compensation is a reciprocal Kulla/Conty-style separable lobe, not a
-// microsurface random walk. Its colored Fresnel factor is a geometric series.
-struct BsdfState {
-    f0:vec3<f32>, f90:f32, ms:vec3<f32>, diffuse:vec3<f32>,
-    // coupling = outgoing scalar T, hemisphere scalar T, dominant dielectric F0, dominant MS.
-    outgoing:vec4<f32>, outgoing_loss:vec4<f32>, coupling:vec4<f32>, probability:vec3<f32>, ms_log:f32, is_delta:bool
-}
-struct BsdfSample { direction:vec3<f32>, weight:vec3<f32>, pdf:f32, delta:bool, glossy:bool }
-fn schlick_complement(mu:f32)->f32 {
-    let x=clamp(mu,0.0,1.0);
-    // 1-(1-x)^5 in a form that retains small positive grazing residuals.
-    return clamp(x*(5.0+x*(-10.0+x*(10.0+x*(-5.0+x)))),0.0,1.0);
-}
-fn fresnel(f0:vec3<f32>,f90:vec3<f32>,cosine:f32)->vec3<f32> {return f0+(f90-f0)*pow(clamp(1.0-cosine,0.0,1.0),5.0);}
-fn ggx_d(noh:f32,alpha:f32)->f32 {
-    let a2=alpha*alpha;
-    // Equivalent form avoids subtracting near-equal floats near the smooth peak.
-    let d=max(1.0-noh*noh,0.0)+a2*noh*noh;
-    return a2/(PI*d*d);
-}
-fn smith_g1(nov:f32,alpha:f32)->f32 {return 2.0*nov/(nov+sqrt(alpha*alpha+(1.0-alpha*alpha)*nov*nov));}
-fn smooth_bsdf(s:Surface)->bool {return s.roughness*s.roughness<0.001;}
-// Losses are interpolated before moments near one round to f32. Reconstructing
-// 1-E afterwards can erase positive MS support or amplify point-value error.
-// loss = (1-E, E-B, 1-Eavg, Eavg-Bavg), using the same stored coefficients.
-struct BsdfEnergy { moments:vec4<f32>, loss:vec4<f32> }
-fn energy_loss(value:vec2<f32>)->vec2<f32> {return vec2<f32>(1.0-value.x,value.x-value.y);}
-fn bsdf_energy_sample(roughness:f32,mu:f32)->BsdfEnergy {
-    return bsdf_energy_sample_offset(roughness,mu,0u);
-}
-fn bsdf_correlated_energy_sample(roughness:f32,mu:f32)->BsdfEnergy {
-    return bsdf_energy_sample_offset(roughness,mu,16641u);
-}
-// This fixed-eta coat table stores (E,R,Eavg,Ravg), where R already includes Fresnel.
-fn bsdf_coat_fresnel_energy(roughness:f32,mu:f32)->BsdfEnergy {
-    return bsdf_energy_sample_offset(roughness,mu,33282u);
-}
-fn bsdf_coat_fresnel_pass(roughness:f32,mu:f32)->f32 {
-    let energy=bsdf_coat_fresnel_energy(roughness,mu);
-    // Node losses are interpolated before R near one can round away support.
-    return clamp(energy.loss.x+energy.loss.y,0.0,1.0);
-}
-fn bsdf_energy_sample_offset(roughness:f32,mu:f32,table_offset:u32)->BsdfEnergy {
-    let alpha=max(roughness*roughness,0.001);
-    let row=clamp(log2(alpha/0.001)*(128.0/9.965784284662087),0.0,128.0);let r=min(u32(row),127u);
-    let coordinate=clamp(log2(max(mu,1e-6)/1e-6)*(128.0/19.931568569324174),0.0,128.0);let c=min(u32(coordinate),127u);
-    let a=exp2(-19.931568569324174+f32(c)*(19.931568569324174/128.0));
-    let b=exp2(-19.931568569324174+f32(c+1u)*(19.931568569324174/128.0));
-    let t=clamp((mu-a)/(b-a),0.0,1.0);
-    let offset=p.env.w+table_offset+r*129u+c;
-    let low0=bsdf_table_texel(offset).xy;let low1=bsdf_table_texel(offset+1u).xy;
-    let high0=bsdf_table_texel(offset+129u).xy;let high1=bsdf_table_texel(offset+130u).xy;
-    let directional=mix(mix(low0,low1,t),mix(high0,high1,t),row-f32(r));
-    let directional_loss=mix(mix(energy_loss(low0),energy_loss(low1),t),
-                             mix(energy_loss(high0),energy_loss(high1),t),row-f32(r));
-    // Hemisphere averages are constant across each cosine row. Interpolating them
-    // through mu adds direction-dependent rounding, amplified by the small 1-Eavg
-    // denominator near the smooth limit, and breaks BSDF reciprocity.
-    let average_offset=p.env.w+table_offset+r*129u;
-    let average_low=bsdf_table_texel(average_offset).zw;
-    let average_high=bsdf_table_texel(average_offset+129u).zw;
-    let average=average_low+(average_high-average_low)*(row-f32(r));
-    let loss_low=energy_loss(average_low);let loss_high=energy_loss(average_high);
-    let average_loss=loss_low+(loss_high-loss_low)*(row-f32(r));
-    return BsdfEnergy(vec4<f32>(directional,average),vec4<f32>(directional_loss,average_loss));
-}
-fn bsdf_energy(roughness:f32,mu:f32)->vec4<f32> {return bsdf_energy_sample(roughness,mu).moments;}
-fn multiple_scatter(f0:vec3<f32>,f90:vec3<f32>,average_energy:f32)->vec3<f32> {
-    let average=f0+(f90-f0)/21.0;
-    let denominator=(vec3<f32>(1.0)-average)+average*average_energy;
-    return clamp(average*average*average_energy/max(denominator,vec3<f32>(1e-8)),vec3<f32>(0.0),vec3<f32>(1.0));
-}
-fn bsdf_reflectance(f0:vec3<f32>,f90:vec3<f32>,ms:vec3<f32>,energy:vec2<f32>)->vec3<f32> {
-    return clamp(f0*energy.x+(f90-f0)*energy.y+ms*(1.0-energy.x),vec3<f32>(0.0),vec3<f32>(1.0));
-}
-fn dielectric_transmittance(f0:f32,f90:f32,ms:f32,energy:vec2<f32>,loss:vec2<f32>)->f32 {
-    // Nonnegative decomposition of 1-R. Avoid subtracting a rounded R close to 1.
-    return clamp((1.0-f90)*energy.x+(f90-f0)*loss.y+(1.0-ms)*loss.x,0.0,1.0);
-}
-fn smooth_dielectric_transmittance(f0:f32,f90:f32,mu:f32)->f32 {
-    return (1.0-f90)+(f90-f0)*schlick_complement(mu);
-}
-fn positive_energy_proxy(energy:vec3<f32>)->f32 {
-    let value=luminance(energy);
-    return select(max(max(energy.x,energy.y),energy.z),value,value>0.0);
-}
-fn quantized_lobe_probabilities(weights:vec3<f32>)->vec3<f32> {
-    let total=weights.x+weights.y+weights.z;
-    if total<=0.0 {return vec3<f32>(0.0);}
-    // A single active family owns the full selector domain exactly. Even x/x
-    // can round below one through a backend's reciprocal multiplication; no
-    // later active family would receive that last bin in the general branch.
-    if weights.y==0.0 && weights.z==0.0 {return vec3<f32>(1.0,0.0,0.0);}
-    let p=weights/total;let bins=16777216.0;
-    let has_y=select(0.0,1.0,weights.y>0.0);let has_z=select(0.0,1.0,weights.z>0.0);
-    var x=0.0;var y=0.0;var z=0.0;
-    if weights.x>0.0 {x=clamp(round(p.x*bins),1.0,bins-has_y-has_z);}
-    if weights.y>0.0 {
-        if weights.z>0.0 {y=clamp(round(p.y*bins),1.0,bins-x-1.0);}
-        else {y=bins-x;}
-    }
-    if weights.z>0.0 {z=bins-x-y;}
-    return vec3<f32>(x,y,z)*(1.0/16777216.0);
-}
-// Exactly 15,938,355 of the u24 selector bins; derive the remaining mass
-// from this value rather than an independently rounded 0.05 literal.
-const MS_HORIZON_MASS:f32=15938355.0/16777216.0;
-fn stable_expm1_nonnegative(z:f32)->f32 {
-    // Degree-six series: at z<=1/8 its analytic relative remainder is below
-    // 8e-10, before f32 operation rounding. Positive first bins do not cancel.
-    if z<=0.125 {return z*(1.0+z*(0.5+z*(1.0/6.0+z*(1.0/24.0+z*(1.0/120.0+z/720.0)))));}
-    return exp(z)-1.0;
-}
-fn ms_proposal_pdf(alpha:f32,log_norm:f32,mu:f32)->f32 {
-    let cosine=max(mu,0.0)/PI;
-    let horizon=cosine/((alpha*alpha+mu*mu)*log_norm);
-    return MS_HORIZON_MASS*horizon+(1.0-MS_HORIZON_MASS)*cosine;
-}
-fn sample_ms_cosine(alpha:f32,log_norm:f32,u:f32)->f32 {
-    if u<MS_HORIZON_MASS {
-        let remapped=clamp(u/MS_HORIZON_MASS,0.0,1.0);
-        return clamp(alpha*sqrt(stable_expm1_nonnegative(remapped*log_norm)),0.0,1.0);
-    }
-    let remapped=clamp((u-MS_HORIZON_MASS)/(1.0-MS_HORIZON_MASS),0.0,1.0);
-    return sqrt(max(1.0-remapped,0.0));
-}
-fn prepare_bsdf(s:Surface,wo:vec3<f32>,allow_diffuse:bool,allow_glossy:bool)->BsdfState {
-    if CELL_ADVANCED_SURFACE && s.anisotropy.x>0.0 {return prepare_anisotropic_bsdf(s,wo,allow_glossy);}
-    return prepare_bsdf_at_cosine(s,clamp(dot(s.normal,wo),0.0,1.0),allow_diffuse,allow_glossy);
-}
-// Layer adapters may already own an independently normalized geometric cosine.
-// The opaque entry above retains its original dot/clamp and arithmetic body.
-fn prepare_bsdf_at_cosine(s:Surface,mu:f32,allow_diffuse:bool,allow_glossy:bool)->BsdfState {
-    return prepare_bsdf_at_cosine_model(s,mu,allow_diffuse,allow_glossy,false);
-}
-// Energy/coupling algebra is shared; each layer supplies its matching SS model.
-fn prepare_bsdf_at_cosine_model(s:Surface,mu:f32,allow_diffuse:bool,allow_glossy:bool,correlated:bool)->BsdfState {
-    let is_delta=smooth_bsdf(s);
-    var e:vec4<f32>;var loss:vec4<f32>;var ms_log=0.0;var dielectric_ms=vec3<f32>(0.0);var metal_ms=vec3<f32>(0.0);
-    if is_delta {e=vec4<f32>(1.0,pow(1.0-mu,5.0),1.0,1.0/21.0);loss=vec4<f32>(0.0,schlick_complement(mu),0.0,20.0/21.0);}
-    else {
-        var sampled:BsdfEnergy;
-        if correlated {sampled=bsdf_correlated_energy_sample(s.roughness,mu);}
-        else {sampled=bsdf_energy_sample(s.roughness,mu);}
-        e=sampled.moments;loss=sampled.loss;
-        // One log per rough prepared state, shared by NEE/evaluate and sampling.
-        // Compute even when the production MS PMF is zero, so an independent
-        // legal alternative mixture can still use this normalized proposal.
-        let alpha=max(s.roughness*s.roughness,0.001);ms_log=log(1.0+1.0/(alpha*alpha));
-        dielectric_ms=multiple_scatter(s.dielectric_f0,vec3<f32>(s.dielectric_f90),e.z);
-        metal_ms=multiple_scatter(s.base,vec3<f32>(1.0),e.z);
-    }
-    // SS is linear in its endpoints. MS is nonlinear and must be evaluated
-    // independently before mixing physical dielectric and metal lobes.
-    let dielectric=1.0-s.metallic;
-    let f0=dielectric*s.dielectric_f0+s.metallic*s.base;
-    let f90=vec3<f32>(dielectric*s.dielectric_f90+s.metallic);
-    let ms=dielectric*dielectric_ms+s.metallic*metal_ms;
-    let dominant=max(max(s.dielectric_f0.x,s.dielectric_f0.y),s.dielectric_f0.z);
-    let dominant_ms=max(max(dielectric_ms.x,dielectric_ms.y),dielectric_ms.z);
-    var to=dielectric_transmittance(dominant,s.dielectric_f90,dominant_ms,e.xy,loss.xy);
-    var ta=dielectric_transmittance(dominant,s.dielectric_f90,dominant_ms,e.zw,loss.zw);
-    if is_delta {
-        to=smooth_dielectric_transmittance(dominant,s.dielectric_f90,mu);
-        ta=(1.0-s.dielectric_f90)+(s.dielectric_f90-dominant)*(20.0/21.0);
-    }
-    let diffuse=s.base*dielectric;
-    var weights=vec3<f32>(0.0);
-    if allow_glossy {weights.x=positive_energy_proxy(f0*e.x+(f90-f0)*e.y);weights.y=positive_energy_proxy(ms*loss.x);}
-    if allow_diffuse && ta>0.0 {weights.z=positive_energy_proxy(diffuse*to);}
-    return BsdfState(f0,f90.x,ms,diffuse,e,loss,vec4<f32>(to,ta,dominant,dominant_ms),quantized_lobe_probabilities(weights),ms_log,is_delta);
-}
-fn evaluate_base_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,wi:vec3<f32>,allow_diffuse:bool,allow_glossy:bool)->Bsdf {
-    if CELL_ADVANCED_SURFACE && s.anisotropy.x>0.0 {return evaluate_anisotropic_bsdf(s,state,wo,wi,allow_glossy);}
-    let nov=dot(s.normal,wo);let nol=dot(s.normal,wi);
-    if nov<=0.0 || nol<=0.0 || dot(s.geometric,wi)<=0.0 {return Bsdf(vec3<f32>(0.0),0.0);}
-    var incoming:vec4<f32>;var incoming_loss:vec4<f32>;
-    if state.is_delta {incoming=vec4<f32>(1.0,pow(1.0-nol,5.0),1.0,1.0/21.0);incoming_loss=vec4<f32>(0.0,schlick_complement(nol),0.0,20.0/21.0);}
-    else {let sampled=bsdf_energy_sample(s.roughness,nol);incoming=sampled.moments;incoming_loss=sampled.loss;}
-    var value=vec3<f32>(0.0);var specular_pdf=0.0;var multiple_pdf=0.0;
-    if allow_diffuse && state.coupling.y>0.0 {
-        var ti=dielectric_transmittance(state.coupling.z,s.dielectric_f90,state.coupling.w,incoming.xy,incoming_loss.xy);
-        if state.is_delta {ti=smooth_dielectric_transmittance(state.coupling.z,s.dielectric_f90,nol);}
-        value+=state.diffuse*(state.coupling.x*ti/(PI*state.coupling.y));
-    }
-    if allow_glossy && !state.is_delta {
-        let h=safe_normalize(wo+wi);let noh=max(dot(s.normal,h),0.0);let voh=max(dot(wo,h),0.0);
-        let alpha=max(s.roughness*s.roughness,0.001);let d=ggx_d(noh,alpha);let gv=smith_g1(nov,alpha);
-        value+=fresnel(state.f0,vec3<f32>(state.f90),voh)*d*gv*smith_g1(nol,alpha)/(4.0*nov*nol);
-        value+=state.ms*state.outgoing_loss.x*incoming_loss.x/(PI*max(state.outgoing_loss.z,1e-8));
-        specular_pdf=d*gv/(4.0*nov);
-        multiple_pdf=ms_proposal_pdf(alpha,state.ms_log,nol);
-    }
-    return Bsdf(value,state.probability.x*specular_pdf+state.probability.y*multiple_pdf+state.probability.z*nol/PI);
-}
-fn evaluate_bsdf(s:Surface,wo:vec3<f32>,wi:vec3<f32>,allow_diffuse:bool,allow_glossy:bool)->Bsdf {
-    return evaluate_prepared_bsdf(s,prepare_bsdf(s,wo,allow_diffuse,allow_glossy),wo,wi,allow_diffuse,allow_glossy);
-}
-// Heitz GGX VNDF: PDF is D(h)*G1(wo)/(4*N.wo) after reflection.
-fn sample_visible_ggx(wo:vec3<f32>,alpha:f32,u:vec2<f32>)->vec3<f32> {
-    let v=safe_normalize(vec3<f32>(alpha*wo.xy,wo.z));
-    let length_squared=v.x*v.x+v.y*v.y;var t1=vec3<f32>(1.0,0.0,0.0);
-    if length_squared>1e-20 {t1=vec3<f32>(-v.y,v.x,0.0)*inverseSqrt(length_squared);}
-    let t2=cross(v,t1);let r=sqrt(u.x);let phi=2.0*PI*u.y;let a=r*cos(phi);var b=r*sin(phi);
-    let weight=0.5*(1.0+v.z);b=(1.0-weight)*sqrt(max(0.0,1.0-a*a))+weight*b;
-    let nh=a*t1+b*t2+sqrt(max(0.0,1.0-a*a-b*b))*v;
-    return safe_normalize(vec3<f32>(alpha*nh.xy,max(0.0,nh.z)));
-}
-fn sample_base_prepared_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,allow_diffuse:bool,allow_glossy:bool,lobe:f32,u:vec2<f32>)->BsdfSample {
-    var frame=basis(s.normal);
-    if CELL_ADVANCED_SURFACE && s.anisotropy.x>0.0 {frame=anisotropic_frame(s.normal,s.tangent,s.anisotropy.y);}
-    let single=lobe<state.probability.x;
-    let glossy=lobe<state.probability.x+state.probability.y;
-    var wi:vec3<f32>;
-    if single && state.is_delta {
-        wi=reflect(-wo,s.normal);
-        if dot(s.geometric,wi)<=0.0 {return BsdfSample(wi,vec3<f32>(0.0),0.0,true,true);}
-        return BsdfSample(wi,fresnel(state.f0,vec3<f32>(state.f90),dot(s.normal,wo))/state.probability.x,state.probability.x,true,true);
-    }
-    if single {
-        var h:vec3<f32>;
-        if CELL_ADVANCED_SURFACE && s.anisotropy.x>0.0 {h=frame*anisotropic_visible_normal(transpose(frame)*wo,anisotropic_axes(s.roughness,s.anisotropy.x),u);}
-        else {h=frame*sample_visible_ggx(transpose(frame)*wo,max(s.roughness*s.roughness,0.001),u);}
-        wi=reflect(-wo,h);
-    }
-    else if glossy {
-        let mu=sample_ms_cosine(max(s.roughness*s.roughness,0.001),state.ms_log,u.x);
-        let radius=sqrt(max(0.0,1.0-mu*mu));let phi=2.0*PI*u.y;
-        wi=frame*vec3<f32>(radius*cos(phi),radius*sin(phi),mu);
-    }
-    else {let r=sqrt(u.x);let phi=2.0*PI*u.y;wi=frame*vec3<f32>(r*cos(phi),r*sin(phi),sqrt(max(0.0,1.0-u.x)));}
-    let b=evaluate_base_prepared_bsdf(s,state,wo,wi,allow_diffuse,allow_glossy);
-    if b.pdf<=0.0 {return BsdfSample(wi,vec3<f32>(0.0),0.0,false,glossy);}
-    return BsdfSample(wi,b.value*(max(dot(s.normal,wi),0.0)/b.pdf),b.pdf,false,glossy);
+// Unified glTF PBR BSDF cascade (Clearcoat -> Sheen -> Transmission -> Specular -> Diffuse)
+// Ported and adapted from three-gpu-pathtracer/src/webgpu/shadingModels/GLTFShadingModel.js,
+// nodes/ggx.wgsl.js, nodes/eon.wgsl.js, nodes/sheen.wgsl.js, and nodes/material.wgsl.js.
+
+// --- 3D Turquin Multiscatter Energy LUT Sampling ---
+
+const TURQUIN_IOR_STEPS: f32 = 15.0;
+const TURQUIN_DEPTH: f32 = 31.0;
+
+fn sample_turquin_conductor(cos_theta: f32, roughness: f32) -> f32 {
+    let u = clamp(cos_theta, 0.0, 1.0) * (31.0 / 32.0) + (0.5 / 32.0);
+    let v = clamp(roughness, 0.0, 1.0) * (31.0 / 32.0) + (0.5 / 32.0);
+    let w = 0.5 / TURQUIN_DEPTH;
+    return clamp(textureSampleLevel(turquin_lut, lut_sampler, vec3<f32>(u, v, w), 0.0).r, 1e-4, 1.0);
 }
 
-// Two alpha axes, not an alpha/cosine albedo table. Each texel is the
-// cosine-weighted joint integral (E*Tc, (E-B)*Tc, (1-E)*Tc, smoothComplement*Tc).
-fn bsdf_layer_diffuse_energy(base_roughness:f32,coat_roughness:f32)->vec4<f32> {
- let row=clamp(log2(max(base_roughness*base_roughness,0.001)/0.001)*(128.0/9.965784284662087),0.0,128.0);
- let col=clamp(log2(max(coat_roughness*coat_roughness,0.001)/0.001)*(128.0/9.965784284662087),0.0,128.0);
- let r=min(u32(row),127u);let c=min(u32(col),127u);
- let offset=p.env.w+49923u+r*129u+c;
- return mix(mix(bsdf_table_texel(offset),bsdf_table_texel(offset+1u),col-f32(c)),
-            mix(bsdf_table_texel(offset+129u),bsdf_table_texel(offset+130u),col-f32(c)),row-f32(r));
+fn turquin_ior_coord(ior: f32) -> f32 {
+    let clamped = clamp(ior, 1.0, 3.0);
+    // Inverse of `ior = 1.0 + 2.0 * t^2` -> `t = sqrt((ior - 1.0) * 0.5)`.
+    let t = sqrt((clamped - 1.0) * 0.5);
+    return clamp(t * (TURQUIN_IOR_STEPS - 1.0) + 0.5, 0.5, TURQUIN_IOR_STEPS - 0.5);
 }
 
-// Scalar pure-metal profile. These moments are generated for the actual two
-// GGX axes; reusing the isotropic loss causes substantial furnace failure.
-fn anisotropic_energy(s:Surface,direction:vec3<f32>)->BsdfEnergy {
-    let frame=anisotropic_frame(s.normal,s.tangent,s.anisotropy.y);
-    let v=transpose(frame)*direction;let mu=clamp(v.z,1e-6,1.0);
-    let coordinate=clamp(log2(mu/1e-6)*(128.0/19.931568569324174),0.0,128.0);
-    let row=min(u32(coordinate),127u);
-    let lo=exp2(-19.931568569324174+f32(row)*(19.931568569324174/128.0));
-    let hi=exp2(-19.931568569324174+f32(row+1u)*(19.931568569324174/128.0));
-    let t=clamp((mu-lo)/(hi-lo),0.0,1.0);
-    var phi=0.0;
-    if dot(v.xy,v.xy)>1e-20 {phi=atan2(abs(v.y),abs(v.x));}
-    let azimuth=clamp(phi*(64.0/PI),0.0,32.0);let col=min(u32(azimuth),31u);
-    let offset=s.anisotropy_energy+row*33u+col;
-    let low0=texels[offset];let low1=texels[offset+1u];
-    let high0=texels[offset+33u];let high1=texels[offset+34u];
-    let k=azimuth-f32(col);
-    let moments=mix(mix(low0,low1,k),mix(high0,high1,k),t);
-    let dl=mix(mix(energy_loss(low0.xy),energy_loss(low1.xy),k),mix(energy_loss(high0.xy),energy_loss(high1.xy),k),t);
-    // A single stored mean is independent of viewing direction.
-    let average=texels[s.anisotropy_energy].zw;
-    return BsdfEnergy(vec4<f32>(moments.xy,average),vec4<f32>(dl,energy_loss(average)));
-}
-fn prepare_anisotropic_bsdf(s:Surface,wo:vec3<f32>,allow_glossy:bool)->BsdfState {
-    let e=anisotropic_energy(s,wo);
-    let ms=multiple_scatter(s.base,vec3<f32>(1.0),e.moments.z);
-    var weights=vec3<f32>(0.0);
-    if allow_glossy {
-        weights.x=positive_energy_proxy(s.base*e.moments.x+(vec3<f32>(1.0)-s.base)*e.moments.y);
-        weights.y=positive_energy_proxy(ms*e.loss.x);
+fn sample_turquin_dielectric(cos_theta: f32, roughness: f32, ior: f32) -> f32 {
+    if ior == 0.0 || abs(ior - 1.0) < 1e-4 {
+        return 0.0;
     }
-    let alpha=s.roughness*s.roughness;
-    return BsdfState(s.base,1.0,ms,vec3<f32>(0.0),e.moments,e.loss,vec4<f32>(0.0),quantized_lobe_probabilities(weights),log(1.0+1.0/(alpha*alpha)),false);
+    let u = clamp(cos_theta, 0.0, 1.0) * (31.0 / 32.0) + (0.5 / 32.0);
+    let v = clamp(roughness, 0.0, 1.0) * (31.0 / 32.0) + (0.5 / 32.0);
+    let z = (1.0 + turquin_ior_coord(ior)) / TURQUIN_DEPTH;
+    return clamp(textureSampleLevel(turquin_lut, lut_sampler, vec3<f32>(u, v, z), 0.0).r, 0.0, 1.0);
 }
-fn evaluate_anisotropic_bsdf(s:Surface,state:BsdfState,wo:vec3<f32>,wi:vec3<f32>,allow_glossy:bool)->Bsdf {
-    let no=dot(s.normal,wo);let ni=dot(s.normal,wi);
-    if !allow_glossy || no<=0.0 || ni<=0.0 || dot(s.geometric,wi)<=0.0 {return Bsdf(vec3<f32>(0.0),0.0);}
-    let frame=anisotropic_frame(s.normal,s.tangent,s.anisotropy.y);let local=transpose(frame);
-    let h=normalize(wo+wi);let axes=anisotropic_axes(s.roughness,s.anisotropy.x);
-    let d=anisotropic_d(local*h,axes);let go=anisotropic_g1(local*wo,axes);let gi=anisotropic_g1(local*wi,axes);
-    let incoming=anisotropic_energy(s,wi);
-    let single=fresnel(s.base,vec3<f32>(1.0),dot(wo,h))*d*go*gi/(4.0*no*ni);
-    let multiple=state.ms*state.outgoing_loss.x*incoming.loss.x/(PI*max(state.outgoing_loss.z,1e-8));
-    let pdf=state.probability.x*d*go/(4.0*no)+state.probability.y*ms_proposal_pdf(s.roughness*s.roughness,state.ms_log,ni);
-    return Bsdf(single+multiple,pdf);
+
+fn sample_turquin_transmissive(cos_theta: f32, roughness: f32, ior: f32, front_face: bool) -> f32 {
+    if ior == 0.0 || abs(ior - 1.0) < 1e-4 {
+        return 1.0;
+    }
+    let u = clamp(cos_theta, 0.0, 1.0) * (31.0 / 32.0) + (0.5 / 32.0);
+    let v = clamp(roughness, 0.0, 1.0) * (31.0 / 32.0) + (0.5 / 32.0);
+    let base_slice = select(1.0 + TURQUIN_IOR_STEPS, 1.0, front_face);
+    let z = (base_slice + turquin_ior_coord(ior)) / TURQUIN_DEPTH;
+    return clamp(textureSampleLevel(turquin_lut, lut_sampler, vec3<f32>(u, v, z), 0.0).g, 1e-4, 1.0);
+}
+
+// --- Shading Normal Regularization (prevents black fringes on normal-mapped grazing edges) ---
+
+fn ensure_valid_reflection_normal(ns: vec3<f32>, ng: vec3<f32>, wo: vec3<f32>) -> vec3<f32> {
+    let r = reflect(-wo, ns);
+    if dot(ng, r) >= 1e-4 {
+        return ns;
+    }
+    let wi = normalize(r - ng * (dot(ng, r) - 1e-4));
+    return normalize(wo + wi);
+}
+
+fn ensure_valid_view_normal(ns_in: vec3<f32>, ng: vec3<f32>, wo: vec3<f32>) -> vec3<f32> {
+    var ns = ns_in;
+    let n_dot_v = dot(ns, wo);
+    if n_dot_v < 1e-4 {
+        ns = normalize(ns + wo * ((1e-4 - n_dot_v) + 1e-5));
+    }
+    if dot(ns, ng) < 0.0 {
+        ns = normalize(ns - ng * dot(ns, ng));
+    }
+    return ns;
+}
+
+// --- Surface Record Unpacking & Evaluation ---
+
+fn evaluate_surface_record(hit: HitRecord, ray_dir: vec3<f32>, max_roughness_seen: f32) -> SurfaceRecord {
+    var surf: SurfaceRecord;
+    let world_wo = -ray_dir;
+
+    let ibase = hit.inst_idx * GPU_INST_STRIDE;
+    let nr0 = bitcast<vec4<f32>>(scene_geo[ibase + 6u]);
+    let nr1 = bitcast<vec4<f32>>(scene_geo[ibase + 7u]);
+    let nr2 = bitcast<vec4<f32>>(scene_geo[ibase + 8u]);
+    let inst_meta = scene_geo[ibase + 9u];
+    let tri = scene_geo[inst_meta.y + hit.tri_idx];
+    let vert_offset = inst_meta.z;
+
+    let w = 1.0 - hit.bary.x - hit.bary.y;
+    let b0 = vert_offset + tri.x * GPU_VERT_STRIDE;
+    let b1 = vert_offset + tri.y * GPU_VERT_STRIDE;
+    let b2 = vert_offset + tri.z * GPU_VERT_STRIDE;
+
+    let uv01 = bitcast<vec4<f32>>(scene_geo[b0 + 1u]) * w
+        + bitcast<vec4<f32>>(scene_geo[b1 + 1u]) * hit.bary.x
+        + bitcast<vec4<f32>>(scene_geo[b2 + 1u]) * hit.bary.y;
+    let uv23 = bitcast<vec4<f32>>(scene_geo[b0 + 2u]) * w
+        + bitcast<vec4<f32>>(scene_geo[b1 + 2u]) * hit.bary.x
+        + bitcast<vec4<f32>>(scene_geo[b2 + 2u]) * hit.bary.y;
+
+    let c0 = vec4<f32>(unpack2x16float(scene_geo[b0 + 3u].z), unpack2x16float(scene_geo[b0 + 3u].w));
+    let c1 = vec4<f32>(unpack2x16float(scene_geo[b1 + 3u].z), unpack2x16float(scene_geo[b1 + 3u].w));
+    let c2 = vec4<f32>(unpack2x16float(scene_geo[b2 + 3u].z), unpack2x16float(scene_geo[b2 + 3u].w));
+    let vert_col = c0 * w + c1 * hit.bary.x + c2 * hit.bary.y;
+
+    let flat_shading = (tri.w & 1u) != 0u;
+    var shading_n = hit.geom_normal;
+    if !flat_shading {
+        let ln0 = oct_decode_snorm16x2(scene_geo[b0].w);
+        let ln1 = oct_decode_snorm16x2(scene_geo[b1].w);
+        let ln2 = oct_decode_snorm16x2(scene_geo[b2].w);
+        let ln = ln0 * w + ln1 * hit.bary.x + ln2 * hit.bary.y;
+        var wn = normalize(transform_dir3x4(nr0, nr1, nr2, ln));
+        if !hit.front_face {
+            wn = -wn;
+        }
+        shading_n = wn;
+    }
+
+    let lt0 = oct_decode_snorm16x2(scene_geo[b0 + 3u].x);
+    let lt1 = oct_decode_snorm16x2(scene_geo[b1 + 3u].x);
+    let lt2 = oct_decode_snorm16x2(scene_geo[b2 + 3u].x);
+    let lt = lt0 * w + lt1 * hit.bary.x + lt2 * hit.bary.y;
+    let t_sign = select(-1.0, 1.0, bitcast<f32>(scene_geo[b0 + 3u].y) >= 0.0)
+        * select(-1.0, 1.0, hit.front_face);
+    var world_t = transform_dir3x4(nr0, nr1, nr2, lt);
+    world_t = world_t - shading_n * dot(shading_n, world_t);
+    if dot(world_t, world_t) > 1e-12 {
+        world_t = normalize(world_t);
+    } else {
+        world_t = build_orthonormal_basis(shading_n)[0];
+    }
+    let world_b = normalize(cross(shading_n, world_t)) * t_sign;
+
+    // Unpack GpuMaterial (16 vec4s).
+    let m_base = hit.mat_idx * GPU_MAT_STRIDE;
+    let m0 = bitcast<vec4<f32>>(scene_mat_light[m_base + 0u]);
+    let m1 = bitcast<vec4<f32>>(scene_mat_light[m_base + 1u]);
+    let m2 = bitcast<vec4<f32>>(scene_mat_light[m_base + 2u]);
+    let m3 = bitcast<vec4<f32>>(scene_mat_light[m_base + 3u]);
+    let m4 = bitcast<vec4<f32>>(scene_mat_light[m_base + 4u]);
+    let m5 = bitcast<vec4<f32>>(scene_mat_light[m_base + 5u]);
+    let m6 = bitcast<vec4<f32>>(scene_mat_light[m_base + 6u]);
+    let m7 = scene_mat_light[m_base + 7u];
+    let m9 = bitcast<vec4<f32>>(scene_mat_light[m_base + 9u]);
+    let slots_0_3 = bitcast<vec4<i32>>(scene_mat_light[m_base + 11u]);
+    let slots_4_7 = bitcast<vec4<i32>>(scene_mat_light[m_base + 12u]);
+    let slots_8_11 = bitcast<vec4<i32>>(scene_mat_light[m_base + 13u]);
+    let slot_12 = bitcast<vec4<i32>>(scene_mat_light[m_base + 14u]).x;
+
+    let mflags = m7.w;
+    surf.double_sided = (mflags & 1u) != 0u;
+    surf.unlit = (mflags & 2u) != 0u;
+    surf.thin_walled = (mflags & 16u) != 0u;
+    surf.has_volume = (mflags & 32u) != 0u;
+    surf.has_subsurface = (mflags & 64u) != 0u;
+    surf.front_face = hit.front_face;
+    surf.face_normal = hit.geom_normal;
+
+    var base_rgba = vec4<f32>(m0.rgb * max(vert_col.rgb, vec3<f32>(0.0)), m0.a * clamp(vert_col.a, 0.0, 1.0));
+    if slots_0_3.x >= 0 {
+        let tex = sample_atlas_info(slots_0_3.x, uv01, uv23);
+        base_rgba = vec4<f32>(base_rgba.rgb * tex.rgb, base_rgba.a * tex.a);
+    }
+    surf.color = max(base_rgba.rgb, vec3<f32>(0.0));
+    surf.opacity = clamp(base_rgba.a, 0.0, 1.0);
+
+    var metallic = m1.x;
+    var roughness = m1.y;
+    if slots_0_3.y >= 0 {
+        let mr = sample_atlas_info(slots_0_3.y, uv01, uv23);
+        roughness *= mr.g;
+        metallic *= mr.b;
+    }
+    surf.metallic = clamp(metallic, 0.0, 1.0);
+
+    // FilterGlossy secondary bounce roughness regularization eliminates specular-diffuse-specular fireflies.
+    let filter_glossy = params.light_weights.w;
+    if filter_glossy > 0.0 && max_roughness_seen > 0.0 {
+        roughness = max(roughness, min(max_roughness_seen * filter_glossy, 1.0));
+    }
+    surf.roughness = clamp(roughness, 0.02, 1.0);
+    surf.diffuse_roughness = surf.roughness * 0.5;
+
+    let raw_ior = m1.z;
+    surf.matched_ior = raw_ior == 0.0 || abs(raw_ior - 1.0) < 1e-4;
+    surf.ior = select(max(raw_ior, 1.0), 1.0, surf.matched_ior);
+    surf.eta = select(select(surf.ior, 1.0 / surf.ior, hit.front_face), 1.0, surf.matched_ior);
+    surf.f0 = select(ior_to_f0(surf.ior), 0.0, surf.matched_ior);
+
+    var trans = m1.w;
+    if FEAT_TRANSMISSION && slots_4_7.z >= 0 {
+        trans *= sample_atlas_info(slots_4_7.z, uv01, uv23).r;
+    }
+    surf.transmission = select(0.0, clamp(trans, 0.0, 1.0), FEAT_TRANSMISSION);
+
+    var em = m2.xyz;
+    if slots_0_3.w >= 0 {
+        em *= sample_atlas_info(slots_0_3.w, uv01, uv23).rgb;
+    }
+    surf.emissive = max(em, vec3<f32>(0.0));
+
+    var spec_w = m3.w;
+    var spec_c = m3.xyz;
+    if slots_4_7.x >= 0 {
+        spec_w *= sample_atlas_info(slots_4_7.x, uv01, uv23).a;
+    }
+    if slots_4_7.y >= 0 {
+        spec_c *= sample_atlas_info(slots_4_7.y, uv01, uv23).rgb;
+    }
+    surf.specular_weight = clamp(spec_w, 0.0, 1.0);
+    surf.specular_color = max(spec_c, vec3<f32>(0.0));
+
+    // Normal map perturbation + reflection/view validity clamping.
+    var final_n = shading_n;
+    if slots_0_3.z >= 0 && m2.w > 0.0 {
+        let nmap = sample_atlas_info(slots_0_3.z, uv01, uv23).rgb * 2.0 - vec3<f32>(1.0);
+        let scaled_n = normalize(vec3<f32>(nmap.xy * m2.w, max(nmap.z, 1e-4)));
+        final_n = normalize(world_t * scaled_n.x + world_b * scaled_n.y + shading_n * scaled_n.z);
+        final_n = ensure_valid_reflection_normal(final_n, hit.geom_normal, world_wo);
+    }
+    final_n = ensure_valid_view_normal(final_n, hit.geom_normal, world_wo);
+    surf.normal = final_n;
+
+    // Re-orthonormalize tangent frame around `final_n` and apply `KHR_materials_anisotropy` rotation/map.
+    var basis_t = world_t - final_n * dot(final_n, world_t);
+    if dot(basis_t, basis_t) > 1e-12 {
+        basis_t = normalize(basis_t);
+    } else {
+        basis_t = build_orthonormal_basis(final_n)[0];
+    }
+    var basis_b = normalize(cross(final_n, basis_t)) * t_sign;
+
+    surf.anisotropy = 0.0;
+    if FEAT_ANISOTROPY {
+        var aniso_strength = m6.w;
+        var dir_xy = vec2<f32>(1.0, 0.0);
+        if slot_12 >= 0 {
+            let atex = sample_atlas_info(slot_12, uv01, uv23).rgb;
+            let mapped = atex.rg * 2.0 - vec2<f32>(1.0);
+            let mlen = length(mapped);
+            if mlen > 1e-5 {
+                dir_xy = mapped / mlen;
+            }
+            aniso_strength *= atex.b * min(mlen, 1.0);
+        }
+        surf.anisotropy = clamp(aniso_strength, 0.0, 1.0);
+        if surf.anisotropy > 0.0 {
+            let rcos = bitcast<f32>(m7.x);
+            let rsin = bitcast<f32>(m7.y);
+            let rot_dir = vec2<f32>(
+                rcos * dir_xy.x - rsin * dir_xy.y,
+                rsin * dir_xy.x + rcos * dir_xy.y
+            );
+            let new_t = normalize(basis_t * rot_dir.x + basis_b * rot_dir.y);
+            basis_b = normalize(cross(final_n, new_t));
+            basis_t = new_t;
+        }
+    }
+    surf.normal_basis = mat3x3<f32>(basis_t, basis_b, final_n);
+    surf.normal_inv_basis = transpose(surf.normal_basis);
+
+    // Clearcoat.
+    surf.clearcoat = 0.0;
+    surf.clearcoat_roughness = 0.02;
+    surf.clearcoat_ior = 1.5;
+    surf.clearcoat_tint = vec3<f32>(1.0);
+    surf.clearcoat_normal = final_n;
+    surf.clearcoat_basis = surf.normal_basis;
+    surf.clearcoat_inv_basis = surf.normal_inv_basis;
+
+    if FEAT_CLEARCOAT {
+        var cw = m4.x;
+        var cr = m4.y;
+        if slots_4_7.w >= 0 {
+            cw *= sample_atlas_info(slots_4_7.w, uv01, uv23).r;
+        }
+        if slots_8_11.x >= 0 {
+            cr *= sample_atlas_info(slots_8_11.x, uv01, uv23).g;
+        }
+        if filter_glossy > 0.0 && max_roughness_seen > 0.0 {
+            cr = max(cr, min(max_roughness_seen * filter_glossy, 1.0));
+        }
+        surf.clearcoat = clamp(cw, 0.0, 1.0);
+        surf.clearcoat_roughness = clamp(cr, 0.02, 1.0);
+        surf.clearcoat_ior = m4.z;
+        surf.clearcoat_tint = clamp(vec3<f32>(m4.w, m5.x, m5.y), vec3<f32>(0.0), vec3<f32>(1.0));
+
+        var coat_n = shading_n;
+        if slots_8_11.y >= 0 {
+            let cn_tex = sample_atlas_info(slots_8_11.y, uv01, uv23).rgb * 2.0 - vec3<f32>(1.0);
+            coat_n = normalize(world_t * cn_tex.x + world_b * cn_tex.y + shading_n * max(cn_tex.z, 1e-4));
+            coat_n = ensure_valid_reflection_normal(coat_n, hit.geom_normal, world_wo);
+        }
+        coat_n = ensure_valid_view_normal(coat_n, hit.geom_normal, world_wo);
+        surf.clearcoat_normal = coat_n;
+        surf.clearcoat_basis = build_orthonormal_basis(coat_n);
+        surf.clearcoat_inv_basis = transpose(surf.clearcoat_basis);
+    }
+
+    // Sheen.
+    surf.sheen = 0.0;
+    surf.sheen_roughness = 0.07;
+    surf.sheen_color = vec3<f32>(0.0);
+    if FEAT_SHEEN {
+        var sw = m5.z;
+        var sr_val = m5.w;
+        var sc = m6.xyz;
+        if slots_8_11.z >= 0 {
+            sc *= sample_atlas_info(slots_8_11.z, uv01, uv23).rgb;
+        }
+        if slots_8_11.w >= 0 {
+            sr_val *= sample_atlas_info(slots_8_11.w, uv01, uv23).a;
+        }
+        surf.sheen = clamp(sw, 0.0, 1.0);
+        surf.sheen_roughness = clamp(sr_val, 0.07, 1.0);
+        surf.sheen_color = max(sc, vec3<f32>(0.0));
+    }
+
+    surf.sss_weight = select(0.0, clamp(m9.w, 0.0, 1.0), FEAT_SUBSURFACE && surf.has_subsurface);
+    return surf;
+}
+
+// --- GGX Anisotropic Microfacet Distribution, VNDF Sampling & Smith Visibility ---
+
+fn ggx_sample_vndf(wo: vec3<f32>, alpha: vec2<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let v = normalize(vec3<f32>(alpha * wo.xy, max(wo.z, MIN_INCIDENT_COS)));
+    let t1 = select(vec3<f32>(1.0, 0.0, 0.0), normalize(cross(v, vec3<f32>(0.0, 0.0, 1.0))), v.z < 0.9999);
+    let t2 = cross(t1, v);
+    let a = 1.0 / (1.0 + v.z);
+    let r = sqrt(uv.x);
+    let phi = select(PI + (uv.y - a) / max(1.0 - a, 1e-7) * PI, (uv.y / max(a, 1e-7)) * PI, uv.y < a);
+    let p1 = r * cos(phi);
+    let p2 = r * sin(phi) * select(1.0, v.z, uv.y >= a);
+    let n = p1 * t1 + p2 * t2 + v * sqrt(max(0.0, 1.0 - p1 * p1 - p2 * p2));
+    return normalize(vec3<f32>(alpha * n.xy, max(0.0, n.z)));
+}
+
+fn ggx_lambda(v: vec3<f32>, alpha: vec2<f32>) -> f32 {
+    let nz = max(abs(v.z), MIN_INCIDENT_COS);
+    let t = (alpha.x * alpha.x * v.x * v.x + alpha.y * alpha.y * v.y * v.y) / (nz * nz);
+    return (-1.0 + sqrt(1.0 + t)) * 0.5;
+}
+
+fn ggx_g1(v: vec3<f32>, alpha: vec2<f32>) -> f32 {
+    return 1.0 / (1.0 + ggx_lambda(v, alpha));
+}
+
+fn ggx_smith_visibility(v: vec3<f32>, l: vec3<f32>, alpha: vec2<f32>) -> f32 {
+    let nv = max(abs(v.z), MIN_INCIDENT_COS);
+    let nl = max(abs(l.z), MIN_INCIDENT_COS);
+    let gv = nl * length(vec3<f32>(alpha.x * v.x, alpha.y * v.y, nv));
+    let gl = nv * length(vec3<f32>(alpha.x * l.x, alpha.y * l.y, nl));
+    return 0.5 / max(gv + gl, 1e-7);
+}
+
+fn ggx_d(h: vec3<f32>, alpha: vec2<f32>) -> f32 {
+    if h.z <= 0.0 {
+        return 0.0;
+    }
+    let a2 = alpha.x * alpha.y;
+    let v = vec3<f32>(alpha.y * h.x, alpha.x * h.y, a2 * h.z);
+    let v2 = dot(v, v);
+    if v2 <= 1e-20 {
+        return 0.0;
+    }
+    let w2 = a2 / v2;
+    return a2 * w2 * w2 * INV_PI;
+}
+
+fn ggx_specular_brdf(v: vec3<f32>, l: vec3<f32>, h: vec3<f32>, alpha: vec2<f32>) -> f32 {
+    return ggx_d(h, alpha) * ggx_smith_visibility(v, l, alpha);
+}
+
+fn ggx_reflection_pdf(v: vec3<f32>, h: vec3<f32>, alpha: vec2<f32>) -> f32 {
+    let nv = max(v.z, MIN_INCIDENT_COS);
+    return ggx_d(h, alpha) * ggx_g1(v, alpha) / (4.0 * nv);
+}
+
+fn ggx_refraction_btdf(v: vec3<f32>, l: vec3<f32>, h: vec3<f32>, alpha: vec2<f32>, eta: f32) -> f32 {
+    // `eta = n_i / n_t` -> generalized half-vector denominator `eta * (V.H) + (L.H)`.
+    let nv = max(abs(v.z), MIN_INCIDENT_COS);
+    let nl = max(abs(l.z), MIN_INCIDENT_COS);
+    let hv = dot(v, h);
+    let hl = dot(l, h);
+    let denom = eta * hv + hl;
+    if abs(denom) <= 1e-6 {
+        return 0.0;
+    }
+    let d = ggx_d(h, alpha);
+    let g2 = 1.0 / (1.0 + ggx_lambda(v, alpha) + ggx_lambda(l, alpha));
+    return d * g2 * abs(hv) * abs(hl) / max(nv * nl * denom * denom, 1e-7);
+}
+
+fn ggx_refraction_pdf(v: vec3<f32>, l: vec3<f32>, h: vec3<f32>, alpha: vec2<f32>, eta: f32) -> f32 {
+    let nv = max(abs(v.z), MIN_INCIDENT_COS);
+    let hv = dot(v, h);
+    let hl = dot(l, h);
+    let denom = eta * hv + hl;
+    if abs(denom) <= 1e-6 {
+        return 0.0;
+    }
+    return ggx_d(h, alpha) * ggx_g1(v, alpha) * abs(hv) * abs(hl) / max(nv * denom * denom, 1e-7);
+}
+
+fn thin_wall_transmission_alpha(alpha_b: f32, ior: f32) -> f32 {
+    let scale = clamp(0.65 * ior - 0.35, 0.0, 1.0);
+    let r = sqrt(alpha_b) * scale;
+    return max(r * r, 0.0004);
+}
+
+// --- Energy-Preserving Oren-Nayar (EON) Diffuse + Cosine-Hemisphere / CLTC ---
+
+fn eon_directional_albedo(mu: f32, r: f32, a_coeff: f32) -> f32 {
+    let mc = 1.0 - clamp(mu, 0.0, 1.0);
+    let g_over_pi = mc * (0.0571085289 + mc * (0.491881867 + mc * (-0.332181442 + mc * 0.0714429953)));
+    return a_coeff * (1.0 + r * g_over_pi);
+}
+
+fn eval_eon_diffuse(nv: f32, nl: f32, vh: f32, color: vec3<f32>, diff_rough: f32) -> vec3<f32> {
+    if diff_rough < 1e-4 {
+        return color * INV_PI;
+    }
+    let rho = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
+    let a = 1.0 / (1.0 + (0.5 - 2.0 / (3.0 * PI)) * diff_rough);
+    let vl = 2.0 * vh * vh - 1.0;
+    let s = vl - nv * nl;
+    let s_over_t = select(s, s / max(max(nv, nl), 1e-6), s > 0.0);
+    let single = (color * INV_PI) * a * (1.0 + diff_rough * s_over_t);
+
+    let avg_albedo = a * (1.0 + (2.0 / 3.0 - 28.0 / (15.0 * PI)) * diff_rough);
+    let ev = eon_directional_albedo(nv, diff_rough, a);
+    let el = eon_directional_albedo(nl, diff_rough, a);
+    let rho_ms = (rho * rho * avg_albedo) / max(vec3<f32>(1e-6), vec3<f32>(1.0) - rho * (1.0 - avg_albedo));
+    let multi = (rho_ms * INV_PI) * max(0.0, 1.0 - ev) * max(0.0, 1.0 - el) / max(1e-6, 1.0 - avg_albedo);
+    return single + multi;
+}
+
+fn cosine_hemisphere_sample(uv: vec2<f32>) -> vec3<f32> {
+    let r = sqrt(uv.x);
+    let phi = TWO_PI * uv.y;
+    return vec3<f32>(r * cos(phi), r * sin(phi), sqrt(max(0.0, 1.0 - uv.x)));
+}
+
+// --- Estevez & Kulla "Charlie" Velvet Sheen ---
+
+fn velvet_l(x: f32, one_minus_a2: f32) -> f32 {
+    let a = mix(21.5473, 25.3245, one_minus_a2);
+    let b = mix(3.82987, 3.32435, one_minus_a2);
+    let c = mix(0.19823, 0.16801, one_minus_a2);
+    let d = mix(-1.97760, -1.27393, one_minus_a2);
+    let e = mix(-4.32054, -4.85967, one_minus_a2);
+    return a / (1.0 + b * pow(abs(x), c)) + d * x + e;
+}
+
+fn velvet_lambda(cos_t: f32, one_minus_a2: f32) -> f32 {
+    if abs(cos_t) < 0.5 {
+        return exp(velvet_l(cos_t, one_minus_a2));
+    }
+    return exp(2.0 * velvet_l(0.5, one_minus_a2) - velvet_l(1.0 - cos_t, one_minus_a2));
+}
+
+fn eval_sheen_brdf(wo: vec3<f32>, wi: vec3<f32>, wh: vec3<f32>, surf: SurfaceRecord) -> vec3<f32> {
+    let co = clamp(wo.z, 1e-3, 1.0);
+    let ci = clamp(wi.z, 1e-3, 1.0);
+    let alpha = max(surf.sheen_roughness, 0.07) * max(surf.sheen_roughness, 0.07);
+    let inv_a = 1.0 / alpha;
+    let sin_h2 = max(1.0 - wh.z * wh.z, 1e-4);
+    let d = (2.0 + inv_a) * pow(sin_h2, 0.5 * inv_a) * INV_TWO_PI;
+    let oma = 1.0 - alpha;
+    let oma2 = oma * oma;
+    let g = 1.0 / (1.0 + velvet_lambda(co, oma2) + velvet_lambda(ci, oma2));
+    return surf.sheen_color * (d * g / (4.0 * co * ci));
+}
+
+fn sheen_albedo_scaling(wo: vec3<f32>, wi: vec3<f32>, surf: SurfaceRecord) -> f32 {
+    let alpha = max(surf.sheen_roughness, 0.07) * max(surf.sheen_roughness, 0.07);
+    let max_sc = max(max(surf.sheen_color.x, surf.sheen_color.y), surf.sheen_color.z);
+    if max_sc <= 0.0 {
+        return 1.0;
+    }
+    let base_term = 1.0 / (4.16526551 + exp(-7.97291361 * sqrt(alpha) + 6.33516894));
+    let co = 1.0 - clamp(wo.z, 0.0, 1.0);
+    let ci = 1.0 - clamp(wi.z, 0.0, 1.0);
+    let eo = 0.65584461 * co * co * co + base_term;
+    let ei = 0.65584461 * ci * ci * ci + base_term;
+    return clamp(min(1.0 - max_sc * eo, 1.0 - max_sc * ei), 0.0, 1.0);
+}
+
+// --- Lobe Selection Weights, BSDF Evaluation & Importance Sampling ---
+
+fn compute_aniso_alpha(surf: SurfaceRecord) -> vec2<f32> {
+    let ab = surf.roughness * surf.roughness;
+    if !FEAT_ANISOTROPY || surf.anisotropy <= 0.0 {
+        return vec2<f32>(ab);
+    }
+    let at = mix(ab, 1.0, surf.anisotropy * surf.anisotropy);
+    return vec2<f32>(at, ab);
+}
+
+fn compute_lobe_weights(wo: vec3<f32>, wo_coat: vec3<f32>, surf: SurfaceRecord) -> vec4<f32> {
+    // Returns `(w_coat, w_spec, w_trans, w_diff_or_sheen)`.
+    var rem = 1.0;
+    var w_coat = 0.0;
+    if FEAT_CLEARCOAT && surf.clearcoat > 0.0 && surf.clearcoat_ior != 0.0 && abs(surf.clearcoat_ior - 1.0) > 1e-4 {
+        let cf0 = ior_to_f0(surf.clearcoat_ior);
+        w_coat = surf.clearcoat * schlick_fresnel_scalar(clamp(wo_coat.z, 0.0, 1.0), cf0);
+        rem -= w_coat;
+    }
+
+    let diel_f = select(dielectric_fresnel_exact(clamp(wo.z, 0.0, 1.0), surf.eta), 0.0, surf.matched_ior);
+    let f_est = mix(diel_f * surf.specular_weight, 1.0, surf.metallic);
+    let w_spec = rem * (surf.metallic + (1.0 - surf.metallic) * (1.0 - surf.transmission) * f_est);
+    rem = max(0.0, rem - w_spec);
+
+    var w_trans = 0.0;
+    if FEAT_TRANSMISSION && surf.transmission > 0.0 && surf.metallic < 1.0 {
+        w_trans = rem * surf.transmission;
+        rem = max(0.0, rem - w_trans);
+    }
+
+    var w_diff = rem * (1.0 - surf.sss_weight);
+    // Ensure non-zero diffuse/sheen weight when sheen is active even on dark/metallic bases.
+    if FEAT_SHEEN && surf.sheen > 0.0 && max(max(surf.sheen_color.x, surf.sheen_color.y), surf.sheen_color.z) > 0.0 {
+        w_diff = max(w_diff, 0.1 * surf.sheen);
+    }
+    let sum = w_coat + w_spec + w_trans + w_diff;
+    if sum <= 1e-7 {
+        return vec4<f32>(0.0, 0.0, 0.0, 0.0);
+    }
+    return vec4<f32>(w_coat, w_spec, w_trans, w_diff) / sum;
+}
+
+fn bsdf_eval(wo: vec3<f32>, wi: vec3<f32>, wh: vec3<f32>, surf: SurfaceRecord) -> vec3<f32> {
+    let nv = max(wo.z, MIN_INCIDENT_COS);
+    let nl = wi.z;
+    let vh = clamp(abs(dot(wo, wh)), 0.0, 1.0);
+
+    var result = vec3<f32>(0.0);
+    var attenuation = vec3<f32>(1.0);
+
+    // 1. Clearcoat layer (supports arbitrary coat IOR + coat absorption tint).
+    if FEAT_CLEARCOAT && surf.clearcoat > 0.0 {
+        let to_coat = surf.clearcoat_inv_basis * surf.normal_basis;
+        let vc = normalize(to_coat * wo);
+        let lc = normalize(to_coat * wi);
+        if vc.z > 0.0 {
+            let coat_matched = surf.clearcoat_ior == 0.0 || abs(surf.clearcoat_ior - 1.0) < 1e-4;
+            if nl > 0.0 && lc.z > 0.0 && !coat_matched {
+                let hc = normalize(vc + lc);
+                let ca = surf.clearcoat_roughness * surf.clearcoat_roughness;
+                let cf0 = ior_to_f0(surf.clearcoat_ior);
+                let ess = sample_turquin_conductor(vc.z, surf.clearcoat_roughness);
+                let boost = 1.0 + cf0 * (1.0 - ess) / ess;
+                let c_spec = ggx_specular_brdf(vc, lc, hc, vec2<f32>(ca)) * boost;
+                let c_fr = schlick_fresnel_scalar(abs(dot(vc, hc)), cf0);
+                result += surf.clearcoat * c_fr * c_spec;
+            }
+            let c_ess_fr = select(
+                sample_turquin_dielectric(vc.z, surf.clearcoat_roughness, surf.clearcoat_ior)
+                    * (1.0 + ior_to_f0(surf.clearcoat_ior) * (1.0 - sample_turquin_conductor(vc.z, surf.clearcoat_roughness)) / sample_turquin_conductor(vc.z, surf.clearcoat_roughness)),
+                0.0,
+                coat_matched
+            );
+            let tint_factor = mix(vec3<f32>(1.0), surf.clearcoat_tint, surf.clearcoat);
+            attenuation *= (1.0 - surf.clearcoat * clamp(c_ess_fr, 0.0, 1.0)) * tint_factor;
+        }
+    }
+
+    // 2. Sheen layer.
+    if FEAT_SHEEN && nl > 0.0 && surf.sheen > 0.0 {
+        result += attenuation * surf.sheen * eval_sheen_brdf(wo, wi, wh, surf);
+        attenuation *= mix(1.0, sheen_albedo_scaling(wo, wi, surf), surf.sheen);
+    }
+
+    let alpha = compute_aniso_alpha(surf);
+    let comp_rough = sqrt(sqrt(0.5 * dot(alpha, alpha)));
+
+    // 3. Transmission lobe (reflection + refraction for ThinSheet and Solid dielectrics).
+    if FEAT_TRANSMISSION && surf.transmission > 0.0 && surf.metallic < 1.0 {
+        let f_cos = select(vh, nv, surf.thin_walled);
+        let f_diel = select(dielectric_fresnel_exact(f_cos, surf.eta), 0.0, surf.matched_ior);
+        let glass_boost = select(
+            select(
+                1.0 / sample_turquin_transmissive(nv, comp_rough, surf.ior, surf.front_face),
+                1.0 / sample_turquin_conductor(nv, comp_rough),
+                surf.thin_walled
+            ),
+            1.0,
+            surf.matched_ior
+        );
+        if nl < 0.0 {
+            if !surf.matched_ior {
+                var refr = vec3<f32>(0.0);
+                if surf.thin_walled {
+                    let wi_mirror = vec3<f32>(wi.xy, -wi.z);
+                    let tw_a = vec2<f32>(thin_wall_transmission_alpha(alpha.y, surf.ior));
+                    let tw_ess = sample_turquin_conductor(nv, sqrt(tw_a.x));
+                    refr = vec3<f32>((1.0 - f_diel) * ggx_specular_brdf(wo, wi_mirror, wh, tw_a) / tw_ess);
+                } else {
+                    refr = vec3<f32>((1.0 - f_diel) * ggx_refraction_btdf(wo, wi, wh, alpha, surf.eta) * glass_boost);
+                }
+                let t_tint = select(sqrt(clamp(surf.color, vec3<f32>(0.0), vec3<f32>(1.0))), surf.color, surf.thin_walled);
+                result += (1.0 - surf.metallic) * surf.transmission * refr * t_tint;
+            }
+        } else if nl > 0.0 && !surf.matched_ior {
+            let refl = ggx_specular_brdf(wo, wi, wh, alpha) * glass_boost * f_diel;
+            result += attenuation * (1.0 - surf.metallic) * surf.transmission * refl;
+        }
+    }
+
+    // 4. Specular lobe (conductor + KHR_materials_specular / KHR_materials_ior dielectric).
+    if nl > 0.0 {
+        let ess = sample_turquin_conductor(nv, comp_rough);
+        let spec_val = ggx_specular_brdf(wo, wi, wh, alpha);
+
+        let metal_boost = vec3<f32>(1.0) + surf.color * ((1.0 - ess) / ess);
+        let metal_fr = schlick_fresnel_vec(vh, surf.color, vec3<f32>(1.0));
+        let metal_term = spec_val * metal_boost * metal_fr;
+
+        let diel_f0 = min(vec3<f32>(surf.f0) * surf.specular_color, vec3<f32>(1.0));
+        let diel_boost = 1.0 + surf.f0 * ((1.0 - ess) / ess);
+        let diel_fr = surf.specular_weight * schlick_fresnel_vec(vh, diel_f0, vec3<f32>(1.0));
+        let diel_term = spec_val * diel_boost * diel_fr;
+
+        let ior_ess = sample_turquin_dielectric(nv, comp_rough, surf.ior);
+        let denom_f0 = max(1.0 - surf.f0, 1e-5);
+        let tinted_ess = vec3<f32>(ior_ess) + (diel_f0 - vec3<f32>(surf.f0)) * ((ess - ior_ess) / denom_f0);
+        let fresnel_ess = clamp(surf.specular_weight * tinted_ess * diel_boost, vec3<f32>(0.0), vec3<f32>(1.0));
+
+        result += attenuation * mix((1.0 - surf.transmission) * diel_term, metal_term, surf.metallic);
+        attenuation *= (1.0 - surf.metallic) * (vec3<f32>(1.0) - fresnel_ess);
+    }
+
+    // 5. Diffuse lobe (EON energy-preserving diffuse, scaled down by transmission & subsurface weight).
+    if nl > 0.0 {
+        let diff_scale = (1.0 - surf.transmission) * (1.0 - surf.sss_weight);
+        if diff_scale > 0.0 {
+            let d_vh = sqrt(clamp(0.5 * (1.0 + dot(wo, wi)), 0.0, 1.0));
+            result += attenuation * diff_scale * eval_eon_diffuse(nv, nl, d_vh, surf.color, surf.diffuse_roughness);
+        }
+    }
+
+    return max(result, vec3<f32>(0.0));
+}
+
+fn bsdf_eval_pdf(surf: SurfaceRecord, world_wo: vec3<f32>, world_wi: vec3<f32>) -> ScatterRecord {
+    var rec: ScatterRecord;
+    rec.color = vec3<f32>(0.0);
+    rec.pdf = 0.0;
+    rec.direction = world_wi;
+    rec.is_transmissive = false;
+    rec.is_diffuse = false;
+
+    let wo = normalize(surf.normal_inv_basis * world_wo);
+    let wi = normalize(surf.normal_inv_basis * world_wi);
+    if wo.z <= 0.0 {
+        return rec;
+    }
+
+    let is_trans = wi.z < 0.0;
+    if is_trans && (!FEAT_TRANSMISSION || surf.transmission <= 0.0 || surf.matched_ior) {
+        return rec;
+    }
+
+    var wh = vec3<f32>(0.0, 0.0, 1.0);
+    if !is_trans {
+        let s = wo + wi;
+        if dot(s, s) <= 1e-12 {
+            return rec;
+        }
+        wh = normalize(s);
+    } else if surf.thin_walled {
+        let s = wo + vec3<f32>(wi.xy, -wi.z);
+        if dot(s, s) <= 1e-12 {
+            return rec;
+        }
+        wh = normalize(s);
+    } else {
+        let s = wi + wo * surf.eta;
+        if dot(s, s) <= 1e-12 {
+            return rec;
+        }
+        wh = normalize(s);
+        if wh.z < 0.0 {
+            wh = -wh;
+        }
+    }
+
+    var wo_coat = wo;
+    if FEAT_CLEARCOAT && surf.clearcoat > 0.0 {
+        wo_coat = normalize(surf.clearcoat_inv_basis * world_wo);
+    }
+
+    let weights = compute_lobe_weights(wo, wo_coat, surf);
+    let alpha = compute_aniso_alpha(surf);
+
+    if FEAT_CLEARCOAT && weights.x > 0.0 && !is_trans {
+        let to_coat = surf.clearcoat_inv_basis * surf.normal_basis;
+        let wi_coat = normalize(to_coat * wi);
+        if wi_coat.z > 0.0 && wo_coat.z > 0.0 {
+            let wh_coat = normalize(wo_coat + wi_coat);
+            let ca = vec2<f32>(surf.clearcoat_roughness * surf.clearcoat_roughness);
+            rec.pdf += weights.x * ggx_reflection_pdf(wo_coat, wh_coat, ca);
+        }
+    }
+
+    if weights.y > 0.0 && wi.z > 0.0 {
+        rec.pdf += weights.y * ggx_reflection_pdf(wo, wh, alpha);
+    }
+
+    if FEAT_TRANSMISSION && weights.z > 0.0 && !surf.matched_ior {
+        let f_cos = select(abs(dot(wo, wh)), wo.z, surf.thin_walled);
+        let f_prob = dielectric_fresnel_exact(f_cos, surf.eta);
+        if wi.z > 0.0 {
+            rec.pdf += weights.z * f_prob * ggx_reflection_pdf(wo, wh, alpha);
+        } else if surf.thin_walled {
+            let tw_a = vec2<f32>(thin_wall_transmission_alpha(alpha.y, surf.ior));
+            rec.pdf += weights.z * (1.0 - f_prob) * ggx_reflection_pdf(wo, wh, tw_a);
+        } else {
+            rec.pdf += weights.z * (1.0 - f_prob) * ggx_refraction_pdf(wo, wi, wh, alpha, surf.eta);
+        }
+    }
+
+    if weights.w > 0.0 && wi.z > 0.0 {
+        rec.pdf += weights.w * (wi.z * INV_PI);
+    }
+
+    rec.color = bsdf_eval(wo, wi, wh, surf) * abs(wi.z);
+    rec.is_transmissive = is_trans && dot(world_wi, surf.face_normal) < 0.0;
+    return rec;
+}
+
+fn bsdf_sample(surf: SurfaceRecord, world_wo: vec3<f32>) -> ScatterRecord {
+    var rec: ScatterRecord;
+    rec.color = vec3<f32>(0.0);
+    rec.pdf = 0.0;
+    rec.direction = vec3<f32>(0.0);
+    rec.is_transmissive = false;
+    rec.is_diffuse = false;
+
+    let wo = normalize(surf.normal_inv_basis * world_wo);
+    if wo.z <= 0.0 {
+        return rec;
+    }
+
+    var wo_coat = wo;
+    if FEAT_CLEARCOAT && surf.clearcoat > 0.0 {
+        wo_coat = normalize(surf.clearcoat_inv_basis * world_wo);
+    }
+
+    // Random-Walk Subsurface entry choice before surface lobes using an independent 2D draw.
+    let lobe_r = rand2(RNG_DIM_LOBE);
+    let uv = rand2(RNG_DIM_BSDF);
+
+    if FEAT_SUBSURFACE && surf.sss_weight > 0.0 {
+        // Coat + specular still reflect above the subsurface boundary; remaining energy enters SSS with probability `sss_weight`.
+        let diel_f = select(dielectric_fresnel_exact(clamp(wo.z, 0.0, 1.0), surf.eta), 0.0, surf.matched_ior);
+        let top_refl = clamp(
+            surf.clearcoat * schlick_fresnel_scalar(clamp(wo_coat.z, 0.0, 1.0), ior_to_f0(surf.clearcoat_ior))
+                + (1.0 - surf.metallic) * diel_f * surf.specular_weight
+                + surf.metallic,
+            0.0,
+            0.95
+        );
+        let p_sss = (1.0 - top_refl) * surf.sss_weight * (1.0 - surf.transmission);
+        if lobe_r.x < p_sss {
+            // Enter subsurface volume through the surface with cosine hemisphere into -face_normal.
+            let local_in = cosine_hemisphere_sample(uv);
+            let into_basis = build_orthonormal_basis(-surf.face_normal);
+            let world_in = normalize(into_basis * local_in);
+            rec.direction = world_in;
+            rec.color = vec3<f32>((1.0 - top_refl) * surf.sss_weight * (1.0 - surf.transmission));
+            rec.pdf = max(p_sss, 1e-5);
+            rec.is_transmissive = true;
+            rec.is_diffuse = true;
+            return rec;
+        }
+    }
+
+    let weights = compute_lobe_weights(wo, wo_coat, surf);
+    if dot(weights, vec4<f32>(1.0)) <= 0.0 {
+        return rec;
+    }
+
+    let sel = lobe_r.y;
+    let c0 = weights.x;
+    let c1 = c0 + weights.y;
+    let c2 = c1 + weights.z;
+
+    let alpha = compute_aniso_alpha(surf);
+    var wi = vec3<f32>(0.0, 0.0, 1.0);
+    var is_trans_lobe = false;
+    var is_dead = false;
+    var is_delta_trans = false;
+    var delta_prob = 1.0;
+
+    if FEAT_CLEARCOAT && sel < c0 {
+        let ca = vec2<f32>(surf.clearcoat_roughness * surf.clearcoat_roughness);
+        let wh_coat = ggx_sample_vndf(wo_coat, ca, uv);
+        let wi_coat = reflect(-wo_coat, wh_coat);
+        wi = normalize(surf.normal_inv_basis * (surf.clearcoat_basis * wi_coat));
+    } else if sel < c1 {
+        let wh = ggx_sample_vndf(wo, alpha, uv);
+        wi = reflect(-wo, wh);
+    } else if FEAT_TRANSMISSION && sel < c2 {
+        is_trans_lobe = true;
+        let wh = ggx_sample_vndf(wo, alpha, uv);
+        let f_cos = select(abs(dot(wo, wh)), wo.z, surf.thin_walled);
+        let f_prob = select(dielectric_fresnel_exact(f_cos, surf.eta), 0.0, surf.matched_ior);
+        let sub_u = (sel - c1) / max(c2 - c1, 1e-6);
+        let do_reflect = sub_u < f_prob;
+        if do_reflect {
+            wi = reflect(-wo, wh);
+        } else if surf.matched_ior {
+            wi = -wo;
+            is_delta_trans = true;
+            delta_prob = 1.0 - f_prob;
+        } else if surf.thin_walled {
+            let tw_a = vec2<f32>(thin_wall_transmission_alpha(alpha.y, surf.ior));
+            let wh_tw = ggx_sample_vndf(wo, tw_a, uv);
+            let r_tw = reflect(-wo, wh_tw);
+            wi = vec3<f32>(r_tw.xy, -r_tw.z);
+        } else {
+            let refr = refract(-wo, wh, surf.eta);
+            if dot(refr, refr) <= 1e-12 {
+                wi = reflect(-wo, wh);
+            } else {
+                wi = normalize(refr);
+            }
+        }
+        is_dead = do_reflect != (wi.z > 0.0);
+    } else {
+        wi = cosine_hemisphere_sample(uv);
+        rec.is_diffuse = true;
+    }
+
+    // Flip reflected directions that land below the geometric surface due to normal mapping.
+    if !is_trans_lobe && wi.z > 0.0 {
+        let fn_local = normalize(surf.normal_inv_basis * surf.face_normal);
+        let g_dot = dot(wi, fn_local);
+        if g_dot < 0.0 {
+            wi = normalize(wi - 2.0 * g_dot * fn_local);
+        }
+    }
+
+    let world_wi = normalize(surf.normal_basis * wi);
+    if is_delta_trans {
+        let t_tint = select(sqrt(clamp(surf.color, vec3<f32>(0.0), vec3<f32>(1.0))), surf.color, surf.thin_walled);
+        var coat_tint = vec3<f32>(1.0);
+        if FEAT_CLEARCOAT && surf.clearcoat > 0.0 {
+            coat_tint = mix(vec3<f32>(1.0), surf.clearcoat_tint, surf.clearcoat);
+        }
+        rec.color = (1.0 - surf.metallic) * surf.transmission * t_tint * coat_tint * SINGULAR_EVENT_SCALE;
+        rec.pdf = max(weights.z * delta_prob, 1e-6) * SINGULAR_EVENT_SCALE;
+        rec.direction = world_wi;
+        rec.is_transmissive = dot(world_wi, surf.face_normal) < 0.0;
+        return rec;
+    }
+
+    let was_diff = rec.is_diffuse;
+    rec = bsdf_eval_pdf(surf, world_wo, world_wi);
+    rec.is_diffuse = was_diff;
+    if is_dead || (!is_trans_lobe && wi.z <= 0.0) {
+        rec.color = vec3<f32>(0.0);
+        rec.pdf = 0.0;
+    }
+    return rec;
 }

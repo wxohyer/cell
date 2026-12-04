@@ -68,7 +68,7 @@ pub struct DeviceRegistryCpuMetadata {
 /// lifetimes or opaque allocator/platform/runtime/backend allocations.
 /// The caller must establish that the actual service set is exactly this T.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 pub(crate) struct StaticOneServiceRegistryLayout {
     /// Includes DeviceResources inline, all registry headers and handle fields once.
     pub domain_arc_allocation_bytes: u64,
@@ -89,7 +89,7 @@ pub(crate) struct StaticOneServiceRegistryLayout {
     /// Compose DeviceBudget's forecast using its heap/transient, not its inline again.
     pub budget_value_inline_bytes: u64,
 }
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 pub(crate) fn static_one_service_registry_layout<T: DeviceResourceValue>()
 -> Result<StaticOneServiceRegistryLayout> {
     let service = registration_layout::<T>()?;
@@ -130,7 +130,7 @@ pub(crate) fn static_one_service_registry_layout<T: DeviceResourceValue>()
     .try_fold(0, add)?;
     Ok(layout)
 }
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 fn device_lost_callback_layout<F>(_: fn(Arc<DeviceBudget>) -> F) -> Result<u64>
 where
     F: Fn(wgpu::DeviceLostReason, String) + Send + 'static,

@@ -718,20 +718,7 @@ fn transmission_fixture(factor: f64) -> Fixture {
         .iter()
         .enumerate()
         .map(|(index, (usage, _, _))| {
-            let (color_space, channels) = match usage {
-                TextureUsage::BaseColor => (ColorSpace::Srgb, TextureChannels::Rgba),
-                TextureUsage::MetallicRoughness => (
-                    ColorSpace::Linear,
-                    TextureChannels::RoughnessGreenMetallicBlue,
-                ),
-                TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
-                TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
-                TextureUsage::SpecularWeight => (ColorSpace::Linear, TextureChannels::Alpha),
-                TextureUsage::SpecularColor | TextureUsage::Emissive => {
-                    (ColorSpace::Srgb, TextureChannels::Rgb)
-                }
-                TextureUsage::MatCap => unreachable!(),
-            };
+            let (color_space, channels) = usage.expected_color_and_channels();
             TextureBinding {
                 id: LocalId::new(format!("retained-{index}")).unwrap(),
                 texture: f.options[index % 2].reference,

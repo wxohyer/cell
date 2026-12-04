@@ -6,7 +6,7 @@ use cell_3d::{
 use eui::ExternalImageId;
 use math::Color32;
 
-pub(crate) const MATERIAL_MAP_COUNT: usize = 7;
+pub(crate) const MATERIAL_MAP_COUNT: usize = 14;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ControlTab {
@@ -241,6 +241,13 @@ impl ControlMaterialMap {
             TextureUsage::MatCap => "MatCap",
             TextureUsage::SpecularWeight => "镜面反射权重",
             TextureUsage::SpecularColor => "镜面反射颜色",
+            TextureUsage::Transmission => "透射率",
+            TextureUsage::Clearcoat => "清漆强度",
+            TextureUsage::ClearcoatRoughness => "清漆粗糙度",
+            TextureUsage::ClearcoatNormal => "清漆法线",
+            TextureUsage::SheenColor => "光泽颜色",
+            TextureUsage::SheenRoughness => "光泽粗糙度",
+            TextureUsage::Anisotropy => "各向异性",
         }
     }
 }
@@ -261,6 +268,7 @@ impl ControlTextureBinding {
             TextureChannels::Rgba => "RGBA",
             TextureChannels::Rgb => "RGB",
             TextureChannels::Red => "R",
+            TextureChannels::Green => "G",
             TextureChannels::Alpha => "A",
             TextureChannels::RoughnessGreenMetallicBlue => "G 粗糙度 · B 金属度",
             TextureChannels::NormalRgbPositiveY => "RGB · +Y",

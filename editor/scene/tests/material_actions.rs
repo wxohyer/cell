@@ -513,20 +513,8 @@ async fn import_texture(s: &DesktopProjectSession, label: &str) -> AssetRef {
     }
 }
 fn binding(texture: AssetRef, usage: TextureUsage) -> TextureBinding {
-    let (color_space, channels) = match usage {
-        TextureUsage::BaseColor => (ColorSpace::Srgb, TextureChannels::Rgba),
-        TextureUsage::MetallicRoughness => (
-            ColorSpace::Linear,
-            TextureChannels::RoughnessGreenMetallicBlue,
-        ),
-        TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
-        TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
-        TextureUsage::SpecularWeight => (ColorSpace::Linear, TextureChannels::Alpha),
-        TextureUsage::SpecularColor | TextureUsage::Emissive => {
-            (ColorSpace::Srgb, TextureChannels::Rgb)
-        }
-        TextureUsage::MatCap => unreachable!(),
-    };
+    assert_ne!(usage, TextureUsage::MatCap);
+    let (color_space, channels) = usage.expected_color_and_channels();
     TextureBinding {
         id: LocalId::new("ignored-client-template").unwrap(),
         texture,

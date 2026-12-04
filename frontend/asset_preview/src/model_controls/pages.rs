@@ -488,9 +488,13 @@ impl<'a> Page<'a> {
         }
         self.group("PBR 通道", true, |page| {
             for (index, map) in material.maps.iter().enumerate() {
-                let optional = matches!(
+                let optional = !matches!(
                     map.usage,
-                    TextureUsage::SpecularWeight | TextureUsage::SpecularColor
+                    TextureUsage::BaseColor
+                        | TextureUsage::MetallicRoughness
+                        | TextureUsage::Normal
+                        | TextureUsage::Occlusion
+                        | TextureUsage::Emissive
                 );
                 if !optional || map.binding.is_some() {
                     page.material_map(index, map);

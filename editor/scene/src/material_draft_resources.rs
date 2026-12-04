@@ -606,10 +606,10 @@ fn sum(values: impl IntoIterator<Item = u64>) -> Result<u64, Error> {
     })
 }
 fn bounded_references(references: &[AssetRef]) -> Result<Vec<AssetRef>, Error> {
-    if references.len() > 7 {
+    if references.len() > cell_3d::asset::TextureUsage::MAX_PBR_BINDINGS {
         return Err(fail(
             Code::BudgetExceeded,
-            "Draft has at most seven Texture bindings",
+            "Draft has at most 14 Texture bindings",
         ));
     }
     Ok(references

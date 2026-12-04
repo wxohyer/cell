@@ -1,6 +1,6 @@
 #[path = "material_extensions.rs"]
 mod extensions;
-pub(crate) use extensions::{pbr_extensions, specular_infos, validate_pbr_extensions};
+pub(crate) use extensions::{extension_texture_infos, pbr_extensions, validate_pbr_extensions};
 
 use crate::{
     source::{IdentityTable, Inventory, Parsed},
@@ -109,7 +109,9 @@ pub(crate) fn convert_material(
             TextureChannels::Rgb,
         ),
     ];
-    for (name, info, usage, color_space, channels) in infos.into_iter().chain(specular_infos(raw)) {
+    for (name, info, usage, color_space, channels) in
+        infos.into_iter().chain(extension_texture_infos(raw))
+    {
         if material.unlit() && usage != TextureUsage::BaseColor {
             continue;
         }

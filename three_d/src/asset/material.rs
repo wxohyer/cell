@@ -683,6 +683,40 @@ pub enum TextureUsage {
     MatCap,
     SpecularWeight,
     SpecularColor,
+    Transmission,
+    Clearcoat,
+    ClearcoatRoughness,
+    ClearcoatNormal,
+    SheenColor,
+    SheenRoughness,
+    Anisotropy,
+}
+impl TextureUsage {
+    pub const MAX_PBR_BINDINGS: usize = 14;
+
+    pub const fn expected_color_and_channels(self) -> (ColorSpace, TextureChannels) {
+        match self {
+            Self::BaseColor => (ColorSpace::Srgb, TextureChannels::Rgba),
+            Self::Emissive | Self::MatCap | Self::SpecularColor | Self::SheenColor => {
+                (ColorSpace::Srgb, TextureChannels::Rgb)
+            }
+            Self::MetallicRoughness => (
+                ColorSpace::Linear,
+                TextureChannels::RoughnessGreenMetallicBlue,
+            ),
+            Self::Normal | Self::ClearcoatNormal => {
+                (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY)
+            }
+            Self::SpecularWeight | Self::SheenRoughness => {
+                (ColorSpace::Linear, TextureChannels::Alpha)
+            }
+            Self::Occlusion | Self::Transmission | Self::Clearcoat => {
+                (ColorSpace::Linear, TextureChannels::Red)
+            }
+            Self::ClearcoatRoughness => (ColorSpace::Linear, TextureChannels::Green),
+            Self::Anisotropy => (ColorSpace::Linear, TextureChannels::Rgb),
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -696,6 +730,7 @@ pub enum TextureChannels {
     Rgba,
     Rgb,
     Red,
+    Green,
     Alpha,
     RoughnessGreenMetallicBlue,
     NormalRgbPositiveY,
@@ -760,7 +795,15 @@ impl MaterialAsset {
             || self.textures.iter().any(|b| {
                 matches!(
                     b.usage,
-                    TextureUsage::SpecularWeight | TextureUsage::SpecularColor
+                    TextureUsage::SpecularWeight
+                        | TextureUsage::SpecularColor
+                        | TextureUsage::Transmission
+                        | TextureUsage::Clearcoat
+                        | TextureUsage::ClearcoatRoughness
+                        | TextureUsage::ClearcoatNormal
+                        | TextureUsage::SheenColor
+                        | TextureUsage::SheenRoughness
+                        | TextureUsage::Anisotropy
                 )
             })
     }
@@ -780,7 +823,7 @@ impl MaterialAsset {
         if let AlphaMode::Mask { cutoff } = self.alpha {
             require(unit(&[cutoff]), "alpha cutoff")?;
         }
-        if self.textures.len() > 7 {
+        if self.textures.len() > TextureUsage::MAX_PBR_BINDINGS {
             return Err(AssetError::Budget);
         }
         let mut ids = BTreeSet::new();
@@ -796,19 +839,7 @@ impl MaterialAsset {
                 MaterialModel::MatCap { .. } => binding.usage == TextureUsage::MatCap,
             };
             require(allowed, "texture usage incompatible with material")?;
-            let (space, channels) = match binding.usage {
-                TextureUsage::BaseColor => (ColorSpace::Srgb, TextureChannels::Rgba),
-                TextureUsage::Emissive | TextureUsage::MatCap | TextureUsage::SpecularColor => {
-                    (ColorSpace::Srgb, TextureChannels::Rgb)
-                }
-                TextureUsage::MetallicRoughness => (
-                    ColorSpace::Linear,
-                    TextureChannels::RoughnessGreenMetallicBlue,
-                ),
-                TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
-                TextureUsage::SpecularWeight => (ColorSpace::Linear, TextureChannels::Alpha),
-                TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
-            };
+            let (space, channels) = binding.usage.expected_color_and_channels();
             require(
                 binding.color_space == space && binding.channels == channels,
                 "texture color space or channels",

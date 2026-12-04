@@ -541,6 +541,13 @@ fn describe_maps(
         TextureUsage::Emissive,
         TextureUsage::SpecularWeight,
         TextureUsage::SpecularColor,
+        TextureUsage::Transmission,
+        TextureUsage::Clearcoat,
+        TextureUsage::ClearcoatRoughness,
+        TextureUsage::ClearcoatNormal,
+        TextureUsage::SheenColor,
+        TextureUsage::SheenRoughness,
+        TextureUsage::Anisotropy,
     ]
     .map(|usage| {
         let binding = material
@@ -568,6 +575,17 @@ fn describe_maps(
             TextureUsage::SpecularColor => {
                 specular.map(|p| p.specular_color.map(scalar_label).join(" / "))
             }
+            TextureUsage::Transmission => specular.map(|p| scalar_label(p.transmission.factor)),
+            TextureUsage::Clearcoat => specular.map(|p| scalar_label(p.clearcoat.weight)),
+            TextureUsage::ClearcoatRoughness => {
+                specular.map(|p| scalar_label(p.clearcoat.roughness))
+            }
+            TextureUsage::ClearcoatNormal => None,
+            TextureUsage::SheenColor => {
+                specular.map(|p| p.sheen.tint.map(scalar_label).join(" / "))
+            }
+            TextureUsage::SheenRoughness => specular.map(|p| scalar_label(p.sheen.roughness)),
+            TextureUsage::Anisotropy => specular.map(|p| scalar_label(p.anisotropy.strength)),
             TextureUsage::MatCap => None,
         };
         ControlMaterialMap {
@@ -623,6 +641,7 @@ fn texture_map_thumbnail(
             let color = match channels {
                 TextureChannels::Rgba => [r, g, b, a],
                 TextureChannels::Red => [r, r, r, 255],
+                TextureChannels::Green => [g, g, g, 255],
                 TextureChannels::Alpha => [a, a, a, 255],
                 _ => [r, g, b, 255],
             };

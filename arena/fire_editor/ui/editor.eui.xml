@@ -4,7 +4,10 @@
            primary-visible="true" secondary-visible="true" panel-visible="false"
            status-bar-visible="true" primary-size="196" secondary-size="286">
   <TitleBar>
-    <LeadingSlot><Label class="panel-title" text="火焰编辑器"/></LeadingSlot>
+    <LeadingSlot><HBox class="tools">
+      <Tooltip title="显示／隐藏预设"><Button id="toggle-left" class="sidebar-toggle" icon-ref="cell/navigation/sidebar-left" semantics-label="显示／隐藏预设"/></Tooltip>
+      <Label class="panel-title" text="火焰编辑器"/>
+    </HBox></LeadingSlot>
     <CenterSlot><HBox class="tools">
       <Tooltip title="播放／暂停"><Button id="play" class="button icon-button" icon-ref="cell/actions/pause" semantics-label="暂停" on-click="play"/></Tooltip>
       <Tooltip title="单步"><Button id="step" class="button icon-button" icon-ref="cell/actions/step-over" semantics-label="单步" on-click="step"/></Tooltip>
@@ -12,20 +15,22 @@
       <Button id="emitter" class="button hot" text="熄火" on-click="emitter"/>
       <Tooltip title="重置视角"><Button class="button icon-button" icon-ref="cell/navigation/fit-view" semantics-label="重置视角" on-click="camera"/></Tooltip>
     </HBox></CenterSlot>
-    <TrailingSlot><Select id="view" class="picker" value="beauty">
+    <TrailingSlot><HBox class="tools"><Select id="view" class="picker" value="beauty">
       <Option value="beauty" label="最终画面"/>
       <Option value="flame" label="火焰寿命"/>
       <Option value="smoke" label="烟雾密度"/>
       <Option value="heat" label="热量"/>
       <Option value="bricks" label="活跃砖块"/>
-    </Select></TrailingSlot>
+    </Select>
+      <Tooltip title="显示／隐藏层级和属性"><Button id="toggle-right" class="sidebar-toggle" icon-ref="cell/navigation/sidebar-right" semantics-label="显示／隐藏层级和属性"/></Tooltip>
+    </HBox></TrailingSlot>
   </TitleBar>
   <BottomBar>
     <LeftSlot><Label id="status" class="status" bind="status"/></LeftSlot>
     <RightSlot><Label id="timing" class="timing" bind="timing"/></RightSlot>
   </BottomBar>
   <PrimarySideBar>
-    <DockPanel class="side" padding="0">
+    <DockPanel class="side" padding="0" render-surface="cached">
       <Top size="47"><Frame class="panel-header"><Label class="panel-title" text="预设"/></Frame></Top>
       <Center><DockPanel class="presets" padding="10">
         <Top size="70">
@@ -46,39 +51,74 @@
   </EditorArea>
 
   <SecondarySideBar>
-    <DockPanel class="side" padding="0">
-      <Top size="225"><DockPanel padding="0">
-        <Top size="47"><Frame class="panel-header"><Label class="panel-title" text="层级"/></Frame></Top>
-        <Center><TreeView id="hierarchy" class="tree" compact="true">
-          <TreeNode key="simulation" label="模拟" icon="◇" expanded="true">
-            <TreeNode key="emitters" label="发射器" expanded="true">
-              <TreeNode key="emitter" label="营火发射器" icon="✦"/>
+    <DockPanel class="side" padding="0" render-surface="cached"><Center>
+    <Splitter id="hierarchy-properties" orientation="vertical" semantics-label="层级与属性分隔条">
+      <SplitterPanel default-size="34%" min="155" max="65%">
+        <DockPanel class="side" padding="0">
+          <Top size="32"><Frame class="panel-header"><Label class="panel-title" text="层级"/></Frame></Top>
+          <Center><TreeView id="hierarchy" class="tree" compact="true">
+            <TreeNode key="simulation" label="模拟" icon="◇" expanded="true">
+              <TreeNode key="emitters" label="发射器" expanded="true">
+                <TreeNode key="emitter" label="营火发射器" icon="✦"/>
+              </TreeNode>
+              <TreeNode key="forces" label="力场" expanded="true">
+                <TreeNode key="wind" label="横风" icon="↝"/>
+              </TreeNode>
             </TreeNode>
-            <TreeNode key="forces" label="力场" expanded="true">
-              <TreeNode key="wind" label="横风" icon="↝"/>
-            </TreeNode>
-          </TreeNode>
-        </TreeView></Center>
-      </DockPanel></Top>
-      <Center><DockPanel padding="0">
-        <Top size="47"><Frame class="panel-header"><Label class="panel-title" text="属性"/></Frame></Top>
-        <Center><ScrollView padding="0" horizontal-scroll="false"><VBox class="inspector">
-        <Label id="selection-title" class="selection-title" text="模拟"/>
-        <Label id="property-1" class="property"/>
-        <Label id="property-2" class="property"/>
-        <Label id="property-3" class="property"/>
-        <Label id="property-4" class="property"/>
-        <Label class="section" text="预览"/>
-        <Label class="hint" bind="backend"/>
-        <Label class="hint" text="左键环绕 · 滚轮缩放"/>
-        <HBox class="wind-header">
-          <Label class="property" text="横风"/>
-          <Label class="hint" bind="wind"/>
-        </HBox>
-        <Slider id="wind" class="wind" min="-1" max="1" value="0.16" bind="wind_value"/>
-        </VBox></ScrollView></Center>
-      </DockPanel></Center>
-    </DockPanel>
+          </TreeView></Center>
+        </DockPanel>
+      </SplitterPanel>
+      <SplitterPanel min="180">
+        <DockPanel class="side" padding="0">
+          <Top size="32"><Frame class="panel-header"><Label class="panel-title" text="属性"/></Frame></Top>
+          <Center><ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false">
+            <VBox padding="0" spacing="0">
+              <Label id="selection-title" class="inspector-title" text="模拟" slot-cross-align="stretch"/>
+              <Collapse class="inspector-group" bordered="false" slot-cross-align="stretch">
+                <CollapseItem key="properties" label="参数" expanded="true"><VBox padding="0" spacing="0">
+                  <Visibility id="row-1" slot-cross-align="stretch">
+                    <InspectorRow>
+                    <Label id="caption-1" class="inspector-label"/>
+                    <Label id="property-1" class="inspector-label"/>
+                  </InspectorRow>
+                  </Visibility>
+                  <Visibility id="row-2" slot-cross-align="stretch">
+                    <InspectorRow>
+                    <Label id="caption-2" class="inspector-label"/>
+                    <Label id="property-2" class="inspector-label"/>
+                  </InspectorRow>
+                  </Visibility>
+                  <Visibility id="row-3" slot-cross-align="stretch">
+                    <InspectorRow>
+                    <Label id="caption-3" class="inspector-label"/>
+                    <Label id="property-3" class="inspector-label"/>
+                  </InspectorRow>
+                  </Visibility>
+                  <Visibility id="row-4" slot-cross-align="stretch">
+                    <InspectorRow>
+                    <Label id="caption-4" class="inspector-label"/>
+                    <Label id="property-4" class="inspector-label"/>
+                  </InspectorRow>
+                  </Visibility>
+                </VBox></CollapseItem>
+                <CollapseItem key="preview" label="预览" expanded="true"><VBox padding="0" spacing="0">
+                  <InspectorRow slot-cross-align="stretch">
+                    <Label text="横风" class="inspector-label"/>
+                    <InputNumber id="inspector-wind" class="inspector-number" value="0.16" min="-1" max="1" step="0.01" format="0.00" spinner-width="20"/>
+                  </InspectorRow>
+                  <InspectorRow slot-cross-align="stretch">
+                    <Label text="渲染路径" class="inspector-label"/>
+                    <Label class="inspector-label" bind="backend"/>
+                  </InspectorRow>
+                </VBox></CollapseItem>
+              </Collapse>
+            </VBox>
+          </ScrollView></Center>
+        </DockPanel>
+      </SplitterPanel>
+    </Splitter>
+    </Center></DockPanel>
   </SecondarySideBar>
+
   <PanelRegion><VBox/></PanelRegion>
 </Workbench>

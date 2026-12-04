@@ -149,7 +149,7 @@ struct Controls {
     viewport: WidgetId,
     play: WidgetId,
     emitter: WidgetId,
-    wind: WidgetId,
+    wind: Option<WidgetId>,
     view: WidgetId,
 }
 
@@ -239,7 +239,7 @@ impl FireLab {
             viewport: id("viewport"),
             play: id("play"),
             emitter: id("emitter"),
-            wind: id("wind"),
+            wind: ui.output().id("wind"),
             view: id("view"),
         };
         let (scene, emitter, wind) = campfire();
@@ -320,7 +320,13 @@ impl FireLab {
         }
     }
 
-    fn set_wind_strength(&mut self, signed_strength: f32) {
+    /// 设置临时预览的横风强度。
+    pub fn set_preview_wind(&mut self, signed_strength: f32) {
+        if !signed_strength.is_finite() {
+            return;
+        }
+        let signed_strength = signed_strength.clamp(-1.0, 1.0);
+        self.refresh_status = true;
         let force = self.scene.force_mut(self.wind).expect("试炼横风");
         let wind = ForceOptions {
             active: force.options().active,
@@ -367,10 +373,9 @@ impl FireLab {
         }
         match &action.value {
             UiActionValue::Number(value)
-                if action.source == self.controls.wind && value.is_finite() =>
+                if Some(action.source) == self.controls.wind && value.is_finite() =>
             {
-                self.set_wind_strength(value.clamp(-1.0, 1.0) as f32);
-                self.refresh_status = true;
+                self.set_preview_wind(*value as f32);
             }
             UiActionValue::Selection {
                 key: Some(UiSelectionKey::Text(value)),

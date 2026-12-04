@@ -71,6 +71,19 @@
             "args": []
         },
         {
+            "name": "Debug executable 'fire_editor'",
+            "type": "lldb",
+            "request": "launch",
+            "cargo": {
+                "args": [
+                    "run",
+                    "--bin=fire_editor",
+                    "--package=fire_editor"
+                ]
+            },
+            "args": []
+        },
+        {
             "name": "Debug executable 'ui_showcase'",
             "type": "lldb",
             "request": "launch",

@@ -1,0 +1,29 @@
+Label { padding: 0; }
+VBox, HBox { padding: 0; background: #00000000; border-color: none; }
+.root { background: #16191e; }
+.toolbar-frame, .status-frame { padding: 0; background: #1e2228; border-color: #2a2f36; border-width: 1; }
+.toolbar { padding: 10px 16px; }
+.title { color: #f4e8dc; font-size: 19px; }
+.actions { spacing: 8px; }
+.button {
+  width: 74px; height: 34px; min-height: 34px; padding: 6px 10px;
+  background: #2c3139; background-hover: #3c444f; color: #ebedf0;
+  border-color: #404752; border-width: 1; corner-radius: 6;
+}
+.accent { background: #6d3b22; background-hover: #8a4c2a; color: #ffe4ca; border-color: #895233; }
+.status { padding: 5px 16px; }
+.readout { color: #e5b790; font-size: 13px; }
+.hint { color: #aab0bc; font-size: 13px; }
+.inspector-frame { padding: 0; background: #1c2026; border-color: #2b3037; border-width: 1; }
+.inspector { padding: 22px 16px; spacing: 12px; background: #1c2026; }
+.scene-name { color: #f4e8dc; font-size: 24px; }
+.field { color: #ece7e0; font-size: 14px; }
+.field-row { spacing: 18px; }
+
+.view-picker {
+  width: 172px; height: 34px; padding: 7px 10px;
+  background: #272c34; color: #eeece9; border-color: #484e58;
+  popup-background: #272c34; popup-border-color: #484e58; hover-background: #3c444f;
+  selected-background: #483a31; border-width: 1; corner-radius: 6;
+}
+.wind-slider { width: 172px; height: 24px; track-color: #3b424d; fill-color: #bb7548; handle-color: #ffe2c6; }

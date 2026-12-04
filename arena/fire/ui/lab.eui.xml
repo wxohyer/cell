@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<DockPanel class="root" padding="0">
+  <Top size="58">
+    <Frame class="toolbar-frame"><DockPanel class="toolbar">
+      <Left size="172"><Label class="title" text="Cell · 火焰试炼"/></Left>
+      <Right size="88"><Button class="button" text="重置视角" on-click="camera"/></Right>
+      <Center><HBox class="actions">
+        <Button id="play" class="button" text="暂停" on-click="play"/>
+        <Button id="step" class="button" text="单步" on-click="step"/>
+        <Button id="reset" class="button" text="重启" on-click="reset"/>
+        <Button id="emitter" class="button accent" text="熄火" on-click="emitter"/>
+      </HBox></Center>
+    </DockPanel></Frame>
+  </Top>
+  <Bottom size="32">
+    <Frame class="status-frame"><DockPanel class="status">
+      <Right size="270"><Label id="timing" class="readout" bind="timing"/></Right>
+      <Left size="258"><Label id="status" class="readout" bind="status"/></Left>
+      <Center><Label class="hint" text="左键拖动旋转 · 滚轮缩放"/></Center>
+    </DockPanel></Frame>
+  </Bottom>
+  <Center><DockPanel padding="0">
+    <Right size="210">
+      <Frame class="inspector-frame"><VBox class="inspector">
+        <Label class="scene-name" text="营火"/>
+        <Label class="hint" text="实时体积 · 64 × 96 × 64"/>
+        <Label class="field" text="显示"/>
+        <Select id="view" class="view-picker" value="final">
+          <Option value="final" label="火焰与烟雾"/>
+          <Option value="flame" label="火焰寿命"/>
+          <Option value="smoke" label="烟雾密度"/>
+          <Option value="heat" label="热量"/>
+        </Select>
+        <HBox class="field-row"><Label class="field" text="横风"/><Label class="readout" bind="wind"/></HBox>
+        <Slider id="wind" class="wind-slider" min="-1" max="1" value="0.16"/>
+        <Label class="hint" text="熄火后，余焰和烟雾继续扩散。"/>
+      </VBox></Frame>
+    </Right>
+    <Center><ImageViewport id="viewport" alt="营火体积预览，拖动旋转，滚轮缩放"/></Center>
+  </DockPanel></Center>
+</DockPanel>

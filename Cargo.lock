@@ -912,6 +912,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cell_fire_lab"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "eui",
+ "eui_components",
+ "eui_winit",
+ "math",
+ "wasm-bindgen",
+ "web-time",
+ "wgpu",
+]
+
+[[package]]
 name = "cell_function_numeric_fixture"
 version = "0.1.0"
 dependencies = [

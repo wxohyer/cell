@@ -44,7 +44,9 @@ fn brickCount() -> u32 {
 }
 
 fn rankBlocks() -> u32 {
-  return (brickCount() + RANK_BLOCK - 1u) / RANK_BLOCK;
+  // 缓冲区仍按完整容量索引，前缀扫描只处理已登记的瓦片槽位。
+  let used = select(brickCount(), u32(u.bricks.y), u.bricks.y > 0.0);
+  return (used + RANK_BLOCK - 1u) / RANK_BLOCK;
 }
 
 struct WorkgroupScan {

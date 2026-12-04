@@ -53,13 +53,14 @@ struct Solid {
     depth: f32,
     normal: vec3f,
     color: vec3f,
+    is_prop: bool,
 };
 
 fn scene(origin: vec3f, ray: vec3f) -> Solid {
     let ground = select(1e6, -origin.y / min(ray.y, -1e-6), ray.y < -1e-6);
     let floor_point = origin + ray * ground;
     let soil = noise(floor_point * 5.0) * 0.48 + noise(floor_point * 21.0) * 0.22;
-    var hit = Solid(ground, vec3f(0, 1, 0), vec3f(0.055, 0.047, 0.043) * (0.65 + soil));
+    var hit = Solid(ground, vec3f(0, 1, 0), vec3f(0.055, 0.047, 0.043) * (0.65 + soil), false);
 
     if sphere_hit(origin - vec3f(0, 0.2, 0), ray, 1.65) >= hit.depth {
         return hit;
@@ -74,7 +75,7 @@ fn scene(origin: vec3f, ray: vec3f) -> Solid {
         if depth < hit.depth {
             let p = o + r * depth;
             let shade = 0.62 + 0.58 * noise(p * 24.0 + f32(i));
-            hit = Solid(depth, normalize(p * scale), vec3f(0.095, 0.088, 0.078) * shade);
+            hit = Solid(depth, normalize(p * scale), vec3f(0.095, 0.088, 0.078) * shade, true);
         }
     }
     for (var i = 0u; i < 5u; i++) {
@@ -91,7 +92,7 @@ fn scene(origin: vec3f, ray: vec3f) -> Solid {
             let side = vec3f(0.075, 0.026, 0.011) * (0.48 + bark);
             let end = vec3f(0.125, 0.06, 0.026) * grain;
             let cap = t.y != 0.0;
-            hit = Solid(t.x, select(normalize(radial), axis * t.y, cap), select(side, end, cap));
+            hit = Solid(t.x, select(normalize(radial), axis * t.y, cap), select(side, end, cap), true);
         }
     }
     return hit;

@@ -418,6 +418,7 @@ impl PressureSolver {
         pressure: &[wgpu::Buffer; 2],
         rhs: &wgpu::Buffer,
         cycles: u32,
+        timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) -> Result<wgpu::Buffer> {
         ensure!(
             (1..=16).contains(&cycles),
@@ -486,7 +487,7 @@ impl PressureSolver {
         let plan = self.plan.as_ref().expect("压力计划已建立");
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("压力多重网格 V 循环"),
-            timestamp_writes: None,
+            timestamp_writes,
         });
         for command in topology.iter().chain(&plan.commands) {
             pass.set_pipeline(&command.pipeline);

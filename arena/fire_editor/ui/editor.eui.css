@@ -1,0 +1,35 @@
+Label { padding: 0; color: #e4e6e9; }
+.fire-workbench {
+  background: #11151a; side-bar-background: #1c2128; editor-background: #101318;
+  border-color: #363d47; splitter-size: 3; splitter-hover-color: #c88655;
+  region-border-width: 0; region-corner-radius: 0; editor-min-width: 440;
+}
+.side, .presets, .inspector, .blank { background: #1c2128; border-color: none; }
+.center { background: #101318; }
+.panel-header { padding: 14px 15px; background: #242a32; border-color: #363d47; border-width: 1; }
+.panel-title { font-size: 14px; color: #f0e7de; }
+.toolbar, .footer { padding: 0; background: #232932; border-color: #363d47; border-width: 1; }
+.tools, .wind-header { padding: 0; spacing: 7; background: #00000000; border-color: none; }
+.button {
+  min-width: 52; height: 31; padding: 4 9; color: #ebedf0;
+  background: #303844; background-hover: #3d4a5a; border-color: #434e5d; border-width: 1; corner-radius: 5;
+}
+.hot { background: #8c4e32; background-hover: #ac6240; border-color: #b16c48; }
+.picker {
+  height: 31; background: #303844; color: #e4e6e9; border-color: #434e5d; border-width: 1;
+  popup-background: #262d37; hover-background: #414d5b; corner-radius: 5;
+}
+.preset-list, .tree {
+  padding: 4; background: #1c2128; border-color: none; color: #e1e5ea;
+  hover-background: #2c3540; selected-background: #453529;
+}
+.preset-list { row-height: 56; secondary-color: #b6a496; selection-indicator-color: #d59264; }
+.tree { row-height: 27; }
+.inspector { padding: 14 15; spacing: 10; }
+.selection-title { font-size: 17px; color: #f0dbcc; }
+.section { padding: 4 0; color: #dfaa83; font-size: 12px; }
+.property, .hint, .status, .timing { font-size: 13px; }
+.hint { color: #aab4c3; }
+.status { color: #aab4c3; }
+.timing { color: #dfaa83; }
+.wind { width: 230px; height: 23; track-color: #46505d; fill-color: #c58457; handle-color: #ffe0cc; }

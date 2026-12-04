@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Workbench id="workbench" class="fire-workbench" primary-side="left"
+           title-bar-visible="false" activity-bar-visible="false" layout-controls-visible="false"
+           primary-visible="true" secondary-visible="true" panel-visible="false"
+           status-bar-visible="false" primary-size="196" secondary-size="286">
+  <PrimarySideBar>
+    <DockPanel class="side" padding="0">
+      <Top size="47"><Frame class="panel-header"><Label class="panel-title" text="预设"/></Frame></Top>
+      <Center><DockPanel class="presets" padding="10">
+        <Top size="70">
+          <ListView id="presets" class="preset-list" selected="campfire">
+            <ListItem key="campfire" icon="✦" label="营火" secondary="Campfire"/>
+          </ListView>
+        </Top>
+        <Bottom size="36"><Button id="reload-preset" class="button" text="重新载入营火"/></Bottom>
+        <Center><VBox class="blank"/></Center>
+      </DockPanel></Center>
+    </DockPanel>
+  </PrimarySideBar>
+
+  <EditorArea>
+    <DockPanel class="center" padding="0">
+      <Top size="47"><Frame class="toolbar"><DockPanel padding="7">
+        <Right size="122"><Select id="view" class="picker" value="beauty">
+          <Option value="beauty" label="最终画面"/>
+          <Option value="flame" label="火焰寿命"/>
+          <Option value="smoke" label="烟雾密度"/>
+          <Option value="heat" label="热量"/>
+          <Option value="bricks" label="活跃砖块"/>
+        </Select></Right>
+        <Center><HBox class="tools">
+          <Button id="play" class="button" text="暂停" on-click="play"/>
+          <Button id="step" class="button" text="单步" on-click="step"/>
+          <Button id="restart" class="button" text="重启" on-click="reset"/>
+          <Button id="emitter" class="button hot" text="熄火" on-click="emitter"/>
+          <Button class="button" text="重置视角" on-click="camera"/>
+        </HBox></Center>
+      </DockPanel></Frame></Top>
+      <Bottom size="33"><Frame class="footer"><DockPanel padding="5 10">
+        <Left size="200"><Label id="status" class="status" bind="status"/></Left>
+        <Center><Label id="timing" class="timing" bind="timing"/></Center>
+      </DockPanel></Frame></Bottom>
+      <Center><ImageViewport id="viewport" alt="营火 3D 视口，拖动环绕，滚轮缩放"/></Center>
+    </DockPanel>
+  </EditorArea>
+
+  <SecondarySideBar>
+    <DockPanel class="side" padding="0">
+      <Top size="225"><DockPanel padding="0">
+        <Top size="47"><Frame class="panel-header"><Label class="panel-title" text="层级"/></Frame></Top>
+        <Center><TreeView id="hierarchy" class="tree" compact="true">
+          <TreeNode key="simulation" label="模拟" icon="◇" expanded="true">
+            <TreeNode key="emitters" label="发射器" expanded="true">
+              <TreeNode key="emitter" label="营火发射器" icon="✦"/>
+            </TreeNode>
+            <TreeNode key="forces" label="力场" expanded="true">
+              <TreeNode key="wind" label="横风" icon="↝"/>
+            </TreeNode>
+          </TreeNode>
+        </TreeView></Center>
+      </DockPanel></Top>
+      <Center><DockPanel padding="0">
+        <Top size="47"><Frame class="panel-header"><Label class="panel-title" text="属性"/></Frame></Top>
+        <Center><ScrollView padding="0" horizontal-scroll="false"><VBox class="inspector">
+        <Label id="selection-title" class="selection-title" text="模拟"/>
+        <Label id="property-1" class="property"/>
+        <Label id="property-2" class="property"/>
+        <Label id="property-3" class="property"/>
+        <Label id="property-4" class="property"/>
+        <Label class="section" text="预览"/>
+        <Label class="hint" bind="backend"/>
+        <Label class="hint" text="左键环绕 · 滚轮缩放"/>
+        <HBox class="wind-header">
+          <Label class="property" text="横风"/>
+          <Label class="hint" bind="wind"/>
+        </HBox>
+        <Slider id="wind" class="wind" min="-1" max="1" value="0.16" bind="wind_value"/>
+        </VBox></ScrollView></Center>
+      </DockPanel></Center>
+    </DockPanel>
+  </SecondarySideBar>
+  <PanelRegion><VBox/></PanelRegion>
+</Workbench>

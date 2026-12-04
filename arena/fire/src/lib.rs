@@ -3,6 +3,7 @@
 pub mod engine;
 mod flow;
 mod gpu;
+mod gpu_timing;
 pub mod library;
 mod sparse_demo;
 
@@ -152,9 +153,11 @@ struct Controls {
     view: WidgetId,
 }
 
-struct FireLab {
+/// 营火预览宿主，可由不同工作台提供声明式布局。
+pub struct FireLab {
     ui: DeclarativeUi,
     controls: Controls,
+    preview_limit: [u32; 2],
     camera: Camera,
     playback: Playback,
     gpu: Option<FireGpu>,
@@ -177,14 +180,16 @@ struct Timing {
     previous: Option<Instant>,
     intervals: Vec<f64>,
     label: String,
+    host_ms: f64,
 }
 
 impl Timing {
-    fn observe(&mut self, tick: u64, playing: bool) -> bool {
+    fn observe(&mut self, tick: u64, playing: bool, stats: HostFrameStats) -> bool {
         if !playing {
             self.start = None;
             self.previous = None;
             self.intervals.clear();
+            self.host_ms = 0.0;
             return false;
         }
         let now = Instant::now();
@@ -193,10 +198,12 @@ impl Timing {
             self.start = Some((now, tick));
             self.previous = Some(now);
             self.intervals.clear();
+            self.host_ms = 0.0;
             return false;
         }
         if let Some(previous) = self.previous.replace(now) {
             self.intervals.push((now - previous).as_secs_f64() * 1000.0);
+            self.host_ms += stats.cpu_frame_ms;
         }
         let seconds = (now - start).as_secs_f64();
         if seconds < 5.0 {
@@ -209,29 +216,89 @@ impl Timing {
         let p95 = self.intervals[(frames * 95).div_ceil(100) - 1];
         self.label = format!("{fps:.1} FPS  ·  {ticks:.1} 步/秒  ·  P95 {p95:.1} ms");
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(output) = std::env::var_os("CELL_FIRE_LAB_METRICS") {
-            use std::{fs::OpenOptions, io::Write};
-            let sample = format!(
-                "火焰试炼测量 {seconds:.3} s · {fps:.3} FPS · {ticks:.3} 步/秒 · P95 {p95:.3} ms"
-            );
-            if output == "1" {
-                eprintln!("{sample}");
-            } else if let Err(error) = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(output)
-                .and_then(|mut log| writeln!(log, "{sample}"))
-            {
-                eprintln!("火焰试炼测量日志写入失败 · {error}");
-            }
-        }
+        gpu_timing::frames(|| {
+            format!(
+                "火焰试炼测量 {seconds:.3} s · {fps:.3} FPS · {ticks:.3} 步/秒 · P95 {p95:.3} ms · 超过 25 ms {} 帧 · 最大 {:.3} ms · 宿主 CPU 均值 {:.3} ms · 第 {tick} 步",
+                frames - self.intervals.partition_point(|&interval| interval <= 25.0),
+                self.intervals[frames - 1],
+                self.host_ms / frames as f64,
+            )
+        });
         self.start = Some((now, tick));
         self.intervals.clear();
+        self.host_ms = 0.0;
         true
     }
 }
 
 impl FireLab {
+    /// 接收已注册控件的布局。预览控件沿用试炼布局的标识。
+    pub fn with_ui(ui: DeclarativeUi, preview_limit: [u32; 2]) -> Self {
+        let id = |name| ui.output().id(name).expect("fire control ID");
+        let controls = Controls {
+            viewport: id("viewport"),
+            play: id("play"),
+            emitter: id("emitter"),
+            wind: id("wind"),
+            view: id("view"),
+        };
+        let (scene, emitter, wind) = campfire();
+        let mut lab = Self {
+            ui,
+            controls,
+            preview_limit: preview_limit.map(|size| size.max(1)),
+            camera: Camera::default(),
+            playback: Playback::default(),
+            gpu: None,
+            sparse: None,
+            encoded_turn: None,
+            scene,
+            emitter,
+            wind,
+            view: 0,
+            light: 0.,
+            error: None,
+            refresh_status: true,
+            timing: Timing::default(),
+            focused: true,
+        };
+        lab.sync_ui();
+        lab
+    }
+
+    /// 重新载入营火试验，原子替换临时场景和对应对象句柄。
+    pub fn reload_campfire(&mut self, options: SimulationOptions) -> anyhow::Result<()> {
+        let (mut scene, emitter, wind) = campfire();
+        scene.configure(options)?;
+        (self.scene, self.emitter, self.wind) = (scene, emitter, wind);
+        self.camera = Camera::default();
+        self.playback.pause_or_play(true);
+        self.playback.request = Some(Turn::Reset);
+        self.timing = Timing::default();
+        self.refresh_status = true;
+        Ok(())
+    }
+
+    /// 返回供面板展示的实时营火设定。
+    pub fn campfire_settings(
+        &self,
+    ) -> (
+        SimulationGrid,
+        SimulationOptions,
+        EmitterOptions,
+        [f32; 3],
+        f32,
+    ) {
+        let emitter = self.scene.emitter(self.emitter).expect("营火发射器");
+        (
+            self.scene.grid(),
+            self.scene.options(),
+            emitter.options(),
+            emitter.position(),
+            self.wind_strength(),
+        )
+    }
+
     fn emitter_active(&self) -> bool {
         self.scene
             .emitter(self.emitter)
@@ -383,6 +450,10 @@ impl FireLab {
         self.ui
             .view_model_mut()
             .insert("backend".into(), UiValue::Text(backend.into()));
+        let wind = f64::from(self.wind_strength());
+        self.ui
+            .view_model_mut()
+            .insert("wind_value".into(), UiValue::Number(wind));
         self.ui.apply_bindings();
         self.refresh_status = false;
     }
@@ -406,10 +477,14 @@ impl FireLab {
         }
         // 高分屏限制渲染像素数，并保留视口宽高比。
         let [max_width, max_height] = if self.sparse.is_some() && self.view != 0 {
-            [560.0, 400.0]
+            [
+                self.preview_limit[0].min(560),
+                self.preview_limit[1].min(400),
+            ]
         } else {
-            [840.0, 600.0]
-        };
+            self.preview_limit
+        }
+        .map(|size| size as f32);
         let scale = frame
             .scale_factor
             .min((max_width / size.x).min(max_height / size.y));
@@ -531,6 +606,47 @@ impl FireLab {
     }
 }
 
+fn campfire() -> (FireSimulation, ObjectId, ObjectId) {
+    let mut scene = FireSimulation::new(
+        SimulationGrid {
+            voxel_size: 0.08,
+            // 保持体素间距，让砖块边界更紧贴烟羽，减少空体素求解。
+            brick_size: engine::pool_layout::BrickSize::Eight,
+            ..Default::default()
+        },
+        SimulationOptions {
+            grid: crate::library::options::GridOptions {
+                max_voxels: sparse_demo::BRICK_SLOTS * 8_u32.pow(3),
+                ..SimulationOptions::default().grid
+            },
+            ..Default::default()
+        },
+    )
+    .expect("试炼场景配置有效");
+    let emitter = scene
+        .add_emitter(
+            EmitterOptions {
+                radius: 0.58,
+                ..EmitterOptions::preset(EmitterKind::Fire)
+            },
+            RigidTransform::translation([0.0, 0.34, 0.0]).expect("营火发射位置有效"),
+        )
+        .expect("营火发射器配置有效");
+    let wind = scene
+        .add_force(
+            ForceOptions {
+                active: true,
+                field: ForceField::Wind {
+                    direction: [1.0, 0.0, 0.0],
+                    strength: 0.16,
+                },
+            },
+            None,
+        )
+        .expect("营火横风配置有效");
+    (scene, emitter, wind)
+}
+
 impl EuiApplication for FireLab {
     fn gpu_requirements() -> eui_winit::GpuRequirements {
         eui_winit::GpuRequirements {
@@ -540,7 +656,12 @@ impl EuiApplication for FireLab {
     }
 
     fn optional_gpu_features() -> wgpu::Features {
-        sparse_demo::OPTIONAL_FEATURES
+        let timing = if gpu_timing::requested() {
+            gpu_timing::GpuTiming::FEATURES
+        } else {
+            wgpu::Features::empty()
+        };
+        sparse_demo::OPTIONAL_FEATURES | timing
     }
 
     fn init() -> Self {
@@ -556,71 +677,7 @@ impl EuiApplication for FireLab {
             FontAtlas::default(),
         )
         .expect("build fire trial UI");
-        let id = |name| ui.output().id(name).expect("fire control ID");
-        let controls = Controls {
-            viewport: id("viewport"),
-            play: id("play"),
-            emitter: id("emitter"),
-            wind: id("wind"),
-            view: id("view"),
-        };
-        let mut scene = FireSimulation::new(
-            SimulationGrid {
-                voxel_size: 0.08,
-                // 保持体素间距，让砖块边界更紧贴烟羽，减少空体素求解。
-                brick_size: engine::pool_layout::BrickSize::Eight,
-                ..Default::default()
-            },
-            SimulationOptions {
-                grid: crate::library::options::GridOptions {
-                    max_voxels: sparse_demo::BRICK_SLOTS * 8_u32.pow(3),
-                    ..SimulationOptions::default().grid
-                },
-                ..Default::default()
-            },
-        )
-        .expect("试炼场景配置有效");
-        let emitter = scene
-            .add_emitter(
-                EmitterOptions {
-                    radius: 0.58,
-                    ..EmitterOptions::preset(EmitterKind::Fire)
-                },
-                RigidTransform::translation([0.0, 0.34, 0.0]).expect("营火发射位置有效"),
-            )
-            .expect("营火发射器配置有效");
-        let wind = scene
-            .add_force(
-                ForceOptions {
-                    active: true,
-                    field: ForceField::Wind {
-                        direction: [1.0, 0.0, 0.0],
-                        strength: 0.16,
-                    },
-                },
-                None,
-            )
-            .expect("营火横风配置有效");
-        let mut lab = Self {
-            ui,
-            controls,
-            camera: Camera::default(),
-            playback: Playback::default(),
-            gpu: None,
-            sparse: None,
-            encoded_turn: None,
-            scene,
-            emitter,
-            wind,
-            view: 0,
-            light: 0.,
-            error: None,
-            refresh_status: true,
-            timing: Timing::default(),
-            focused: true,
-        };
-        lab.sync_ui();
-        lab
+        Self::with_ui(ui, [720, 512])
     }
 
     fn runtime(&self) -> &UiRuntime {
@@ -671,7 +728,7 @@ impl EuiApplication for FireLab {
         }
     }
 
-    fn observe_host_frame(&mut self, _: HostFrameStats) {
+    fn observe_host_frame(&mut self, stats: HostFrameStats) {
         let encoded = self.encoded_turn.take();
         if let Some(sparse) = &mut self.sparse
             && let Err(error) = sparse.submitted(&mut self.scene, encoded.map(|(turn, _)| turn))
@@ -694,9 +751,11 @@ impl EuiApplication for FireLab {
                 || !self.playback.playing
                 || self.playback.tick.is_multiple_of(30);
         }
-        self.refresh_status |= self
-            .timing
-            .observe(self.playback.tick, self.playback.playing && self.focused);
+        self.refresh_status |= self.timing.observe(
+            self.playback.tick,
+            self.playback.playing && self.focused,
+            stats,
+        );
     }
 
     fn frame_policy(&self) -> FramePolicy {

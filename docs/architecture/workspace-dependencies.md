@@ -359,6 +359,10 @@ flowchart LR
     p52 -->|"normal"| p51
     p52 -->|"normal"| p57
     p53 -->|"normal"| p23
+    p53 -->|"normal"| p47
+    p53 -->|"normal"| p48
+    p53 -->|"normal"| p51
+    p53 -->|"normal"| p57
     p54 -->|"normal"| p12
     p54 -->|"normal"| p27
     p54 -->|"normal"| p29

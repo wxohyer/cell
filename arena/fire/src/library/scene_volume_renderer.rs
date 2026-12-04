@@ -8,6 +8,7 @@ use super::{
     scene_lights::{LightAnchor, SceneLights},
 };
 use crate::engine::volume_lighting::{OpticalParameters, RenderSource, VolumeLighting};
+use crate::gpu_timing::GpuTiming;
 
 const MARCH: &str = concat!(
     include_str!("../engine/shaders/fire-emission.wgsl"),
@@ -55,6 +56,13 @@ struct FrameUniform {
     divisors: [f32; 4],
 }
 
+struct VolumeGroups {
+    textures: [wgpu::Texture; 10],
+    depth: wgpu::TextureView,
+    slices: Option<wgpu::BindGroup>,
+    composite: wgpu::BindGroup,
+}
+
 pub struct SceneVolumeRenderer {
     device: wgpu::Device,
     volume: wgpu::RenderPipeline,
@@ -62,10 +70,12 @@ pub struct SceneVolumeRenderer {
     frame_uniform: wgpu::Buffer,
     slice_uniform: wgpu::Buffer,
     slices: Option<wgpu::Texture>,
+    groups: Vec<VolumeGroups>,
     lighting: VolumeLighting,
     lights: SceneLights,
     debug: DebugField,
     debug_bricks: bool,
+    timing: Option<GpuTiming>,
 }
 
 impl SceneVolumeRenderer {
@@ -227,10 +237,12 @@ impl SceneVolumeRenderer {
             frame_uniform: uniform(size_of::<FrameUniform>() as u64, "体积帧参数"),
             slice_uniform: uniform(size_of::<SliceUniform>() as u64, "体积切片参数"),
             slices: None,
+            groups: Vec::with_capacity(2),
             lighting: VolumeLighting::new(device, queue)?,
             lights: SceneLights::new(device)?,
             debug: DebugField::Beauty,
             debug_bricks: false,
+            timing: GpuTiming::new(device, queue, &["体积光照", "射线切片", "体积合成"]),
         })
     }
 
@@ -240,6 +252,12 @@ impl SceneVolumeRenderer {
 
     pub fn show_bricks(&mut self, enabled: bool) {
         self.debug_bricks = enabled;
+    }
+
+    pub(crate) fn submitted(&mut self) {
+        if let Some(timing) = &mut self.timing {
+            timing.submitted();
+        }
     }
 
     pub fn invalidate(&mut self) {
@@ -284,6 +302,9 @@ impl SceneVolumeRenderer {
         if source.boxes.is_empty() {
             return Ok(());
         }
+        if let Some(timing) = &mut self.timing {
+            timing.begin();
+        }
         let viewport = view.size;
         let limit = self.device.limits().max_texture_dimension_3d;
         ensure!(viewport.iter().all(|&value| value > 0), "体积视口不能为空");
@@ -304,6 +325,7 @@ impl SceneVolumeRenderer {
                 slices.depth_or_array_layers(),
             ] != [width, height, depth]
         }) {
+            self.groups.clear();
             self.slices = Some(self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("体积深度切片"),
                 size: wgpu::Extent3d {
@@ -340,6 +362,7 @@ impl SceneVolumeRenderer {
             source,
             optics,
             options.rendering.lighting_divisor,
+            self.timing.as_ref().and_then(|timer| timer.compute(0)),
         )?;
         let (pages, boxes, occupancy, incident) = self
             .lighting
@@ -390,7 +413,7 @@ impl SceneVolumeRenderer {
         };
         queue.write_buffer(&self.frame_uniform, 0, bytemuck::bytes_of(&frame));
         let slices = self.slices.as_ref().context("体积切片尚未分配")?;
-        let views = [
+        let textures = [
             fields,
             incident,
             occupancy,
@@ -401,8 +424,64 @@ impl SceneVolumeRenderer {
             smoke,
             velocity,
             solver_field,
-        ]
-        .map(|texture| texture.create_view(&Default::default()));
+        ];
+        // 稀疏场随时间步交换纹理，复用对应的两组切片和合成绑定。
+        let index = self.groups.iter().position(|groups| {
+            &groups.depth == view.depth
+                && groups.slices.is_some() == half
+                && groups.textures.iter().eq(textures)
+        });
+        let groups = if let Some(index) = index {
+            &self.groups[index]
+        } else {
+            let groups = self.prepare_groups(textures, view.depth, half);
+            if self.groups.len() == 2 {
+                self.groups.remove(0);
+            }
+            self.groups.push(groups);
+            self.groups.last().expect("体积资源绑定已创建")
+        };
+        if let Some(group) = &groups.slices {
+            queue.write_buffer(&self.slice_uniform, 0, bytemuck::bytes_of(&slice));
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("体积射线切片"),
+                timestamp_writes: self.timing.as_ref().and_then(|timer| timer.compute(1)),
+            });
+            pass.set_pipeline(&self.slice_pipeline);
+            pass.set_bind_group(0, group, &[]);
+            pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
+        }
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("合成烟火体积"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: view.color,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            timestamp_writes: self.timing.as_ref().and_then(|timer| timer.render(2)),
+            ..Default::default()
+        });
+        pass.set_pipeline(&self.volume);
+        pass.set_bind_group(0, &groups.composite, &[]);
+        pass.draw(0..3, 0..1);
+        drop(pass);
+        if let Some(timing) = &mut self.timing {
+            timing.finish(encoder);
+        }
+        Ok(())
+    }
+
+    fn prepare_groups(
+        &self,
+        textures: [&wgpu::Texture; 10],
+        depth: &wgpu::TextureView,
+        half: bool,
+    ) -> VolumeGroups {
+        let views = textures.map(|texture| texture.create_view(&Default::default()));
         use wgpu::BindingResource as Binding;
         let shared = [
             Binding::TextureView(&views[0]),
@@ -415,46 +494,30 @@ impl SceneVolumeRenderer {
             Binding::TextureView(&views[6]),
             Binding::TextureView(&views[7]),
         ];
-        if half {
-            queue.write_buffer(&self.slice_uniform, 0, bytemuck::bytes_of(&slice));
-            let group = self.group(
+        let slices = half.then(|| {
+            self.group(
                 &self.slice_pipeline.get_bind_group_layout(0),
                 self.slice_uniform.as_entire_binding(),
                 &shared,
                 &[],
-            );
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.slice_pipeline);
-            pass.set_bind_group(0, &group, &[]);
-            pass.dispatch_workgroups(width.div_ceil(8), height.div_ceil(8), 1);
-        }
-        let group = self.group(
+            )
+        });
+        let composite = self.group(
             &self.volume.get_bind_group_layout(0),
             self.frame_uniform.as_entire_binding(),
             &shared,
             &[
                 Binding::TextureView(&views[8]),
                 Binding::TextureView(&views[9]),
-                Binding::TextureView(view.depth),
+                Binding::TextureView(depth),
             ],
         );
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("合成烟火体积"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: view.color,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        pass.set_pipeline(&self.volume);
-        pass.set_bind_group(0, &group, &[]);
-        pass.draw(0..3, 0..1);
-        Ok(())
+        VolumeGroups {
+            textures: textures.map(Clone::clone),
+            depth: depth.clone(),
+            slices,
+            composite,
+        }
     }
 
     fn group(

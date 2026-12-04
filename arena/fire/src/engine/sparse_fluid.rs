@@ -1,6 +1,9 @@
 //! 有界稀疏烟火求解器。砖块槽位由 GPU 分配，压力使用多重网格。
 
-use std::collections::{BTreeMap, HashMap};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+};
 
 use anyhow::{Context, Result, ensure};
 
@@ -14,6 +17,7 @@ use super::{
     tile_directory::{HASH_ROW, RECORD_WORDS, TILE_BRICK_COUNT, TileDirectory},
     volume_lighting::{BrickBox, RenderSource},
 };
+use crate::gpu_timing::GpuTiming;
 use crate::library::{
     fire_simulation::{SimulationBackend, SimulationFrame, SolverStats},
     handles::{ColliderFrame, SourceShape},
@@ -131,6 +135,7 @@ pub struct SparseFluid {
     smoke_params: wgpu::Buffer,
     flame_params: wgpu::Buffer,
     flame_knots: wgpu::Buffer,
+    flame_settings: Option<[f32; 5]>,
     dispatch: wgpu::Buffer,
     free: wgpu::Buffer,
     pool_state: wgpu::Buffer,
@@ -143,6 +148,8 @@ pub struct SparseFluid {
     noise_sampler: wgpu::Sampler,
     scene: HashMap<u32, SceneBuffer>,
     pipelines: HashMap<&'static str, wgpu::ComputePipeline>,
+    // 两组绑定对应场和速度纹理的两种读写顺序。
+    groups: RefCell<[HashMap<&'static str, wgpu::BindGroup>; 2]>,
     pressure_solver: PressureSolver,
     steps: u64,
     debug: DebugField,
@@ -152,6 +159,7 @@ pub struct SparseFluid {
     pool_exhausted: bool,
     activity_read: wgpu::Buffer,
     activity_readback: Option<ActivityReadback>,
+    timing: Option<GpuTiming>,
 }
 
 fn buffer(device: &wgpu::Device, name: &str, size: u64, usage: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -367,6 +375,7 @@ impl SparseFluid {
             smoke_params: uniform("烟雾网格参数", 192),
             flame_params: uniform("火焰演化参数", 48),
             flame_knots: buffer(device, "火焰响应曲线", 192, storage),
+            flame_settings: None,
             dispatch,
             textures,
             tile,
@@ -381,6 +390,7 @@ impl SparseFluid {
             noise_sampler,
             scene,
             pipelines,
+            groups: RefCell::default(),
             pressure_solver,
             steps: 0,
             debug: DebugField::Beauty,
@@ -395,6 +405,7 @@ impl SparseFluid {
                 U::MAP_READ | U::COPY_DST,
             ),
             activity_readback: None,
+            timing: GpuTiming::new(device, queue, &["分配", "对流", "压力", "投影与回读"]),
         };
         result.reset()?;
         Ok(result)
@@ -647,6 +658,7 @@ impl SparseFluid {
                 padding,
                 wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             );
+            self.groups.get_mut().iter_mut().for_each(HashMap::clear);
         }
         if size != 0 {
             self.queue.write_buffer(&target.buffer, 0, bytes);
@@ -935,7 +947,7 @@ impl SparseFluid {
         Ok(coverage)
     }
 
-    fn parameters(&self, frame: &SimulationFrame, dt: f32, mesh_records: u32) -> Result<()> {
+    fn parameters(&mut self, frame: &SimulationFrame, dt: f32, mesh_records: u32) -> Result<()> {
         let options = frame.options;
         let cell = self.grid.voxel_size;
         let brick = self.grid.brick_size as u32;
@@ -979,12 +991,13 @@ impl SparseFluid {
         let held = self
             .slots
             .saturating_sub(options.grid.max_voxels / brick.pow(3));
-        data[28..33].copy_from_slice(&[
+        data[28..34].copy_from_slice(&[
             self.side as f32,
             self.side as f32,
             held as f32,
             brick.ilog2() as f32,
             (self.tiles * TILE_BRICK_COUNT) as f32,
+            self.brick_dispatch_count() as f32,
         ]);
         data[36..40].copy_from_slice(&[
             options.fuel.ignition_heat,
@@ -997,23 +1010,36 @@ impl SparseFluid {
         data[..3].fill(velocity);
         self.queue
             .write_buffer(&self.velocity_params, 0, bytemuck::cast_slice(&data));
-        data[..3].fill(smoke);
-        self.queue
-            .write_buffer(&self.smoke_params, 0, bytemuck::cast_slice(&data));
-        let flame = pack_flame_step(
-            &FlameSettings {
-                lifespan: options.flame.lifespan,
-                heat_rate: options.flame.heat_rate,
-                smoke_rate: options.flame.smoke_rate,
-                expansion_rate: options.flame.expansion_rate,
-                ..FlameSettings::default()
-            },
+        if self.textures.smoke.is_some() {
+            data[..3].fill(smoke);
+            self.queue
+                .write_buffer(&self.smoke_params, 0, bytemuck::cast_slice(&data));
+        }
+        let flame_settings = [
             dt,
-        )?;
-        self.queue
-            .write_buffer(&self.flame_params, 0, bytemuck::bytes_of(&flame.uniform));
-        self.queue
-            .write_buffer(&self.flame_knots, 0, bytemuck::cast_slice(&flame.ramps));
+            options.flame.lifespan,
+            options.flame.heat_rate,
+            options.flame.smoke_rate,
+            options.flame.expansion_rate,
+        ];
+        // 固定步长下，火焰曲线和燃烧速率只在参数改变时上传。
+        if self.flame_settings != Some(flame_settings) {
+            let flame = pack_flame_step(
+                &FlameSettings {
+                    lifespan: options.flame.lifespan,
+                    heat_rate: options.flame.heat_rate,
+                    smoke_rate: options.flame.smoke_rate,
+                    expansion_rate: options.flame.expansion_rate,
+                    ..FlameSettings::default()
+                },
+                dt,
+            )?;
+            self.queue
+                .write_buffer(&self.flame_params, 0, bytemuck::bytes_of(&flame.uniform));
+            self.queue
+                .write_buffer(&self.flame_knots, 0, bytemuck::cast_slice(&flame.ramps));
+            self.flame_settings = Some(flame_settings);
+        }
         Ok(())
     }
 
@@ -1025,6 +1051,32 @@ impl SparseFluid {
         params: &wgpu::Buffer,
         overrides: &[(u32, wgpu::BindingResource<'_>)],
     ) -> Result<()> {
+        let mut groups = self.groups.borrow_mut();
+        let groups = &mut groups[(self.steps & 1) as usize];
+        let pipeline = &self.pipelines[name];
+        let group = if let Some(group) = groups.get(name) {
+            group
+        } else {
+            groups
+                .entry(name)
+                .or_insert(self.prepare_group(name, pipeline, params, overrides)?)
+        };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, group, &[]);
+        match work {
+            Work::Indirect(offset) => pass.dispatch_workgroups_indirect(&self.dispatch, offset),
+            Work::Direct(x, y) => pass.dispatch_workgroups(x, y, 1),
+        }
+        Ok(())
+    }
+
+    fn prepare_group(
+        &self,
+        name: &'static str,
+        pipeline: &wgpu::ComputePipeline,
+        params: &wgpu::Buffer,
+        overrides: &[(u32, wgpu::BindingResource<'_>)],
+    ) -> Result<wgpu::BindGroup> {
         use wgpu::BindingResource::{Sampler as S, TextureView as T};
         let v = &self.textures;
         let tile = &self.tile;
@@ -1068,7 +1120,6 @@ impl SparseFluid {
             .iter()
             .find(|&&(entry, _)| entry == name)
             .context("缺少流体绑定定义")?;
-        let pipeline = &self.pipelines[name];
         let entries = bindings
             .iter()
             .map(|&binding| {
@@ -1081,18 +1132,11 @@ impl SparseFluid {
                 Ok(wgpu::BindGroupEntry { binding, resource })
             })
             .collect::<Result<Vec<_>>>()?;
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        Ok(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(name),
             layout: &pipeline.get_bind_group_layout(0),
             entries: &entries,
-        });
-        pass.set_pipeline(pipeline);
-        pass.set_bind_group(0, &group, &[]);
-        match work {
-            Work::Indirect(offset) => pass.dispatch_workgroups_indirect(&self.dispatch, offset),
-            Work::Direct(x, y) => pass.dispatch_workgroups(x, y, 1),
-        }
-        Ok(())
+        }))
     }
 
     // 按当前槽位的排列扩容。复制仍然存活的场和固体位图，预测纹理由后续步骤重建。
@@ -1160,6 +1204,7 @@ impl SparseFluid {
             zeroed_offset: ZEROED,
             coarse_offsets: vec![96, 108, 120, 132],
         })?;
+        self.groups.get_mut().iter_mut().for_each(HashMap::clear);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -1241,6 +1286,9 @@ impl SparseFluid {
     }
 
     fn run_step(&mut self, frame: &SimulationFrame, dt: f32) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let cpu_start =
+            (self.timing.is_some() && self.steps % 60 == 59).then(web_time::Instant::now);
         ensure!(
             dt.is_finite() && dt > 0.0 && dt <= 1.0 / 30.0,
             "稀疏仿真步长越界"
@@ -1253,11 +1301,15 @@ impl SparseFluid {
         let mesh_records = self.pack_scene(frame)?;
         self.parameters(frame, dt, mesh_records)?;
         let bricks = self.tiles * TILE_BRICK_COUNT;
+        let dispatch_bricks = self.brick_dispatch_count();
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("稀疏流体固定步"),
             });
+        if let Some(timing) = &mut self.timing {
+            timing.begin();
+        }
         encoder.clear_buffer(&self.tile.active, 0, Some(4));
         encoder.clear_buffer(&self.tile.zeroed, 0, Some(4));
         encoder.clear_buffer(
@@ -1270,20 +1322,26 @@ impl SparseFluid {
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("分配和初始化活跃砖块"),
-                timestamp_writes: None,
+                timestamp_writes: self.timing.as_ref().and_then(|timer| timer.compute(0)),
             });
             let params = &self.field_params;
             for (name, work) in [
-                ("buildBricks", Work::Direct(bricks.div_ceil(256), 1)),
-                ("freeBricks", Work::Direct(bricks.div_ceil(64), 1)),
-                ("allocateBricks", Work::Direct(bricks.div_ceil(64), 1)),
-                ("linkBricks", Work::Direct(bricks.div_ceil(64), 1)),
+                (
+                    "buildBricks",
+                    Work::Direct(dispatch_bricks.div_ceil(256), 1),
+                ),
+                ("freeBricks", Work::Direct(dispatch_bricks.div_ceil(64), 1)),
+                (
+                    "allocateBricks",
+                    Work::Direct(dispatch_bricks.div_ceil(64), 1),
+                ),
+                ("linkBricks", Work::Direct(dispatch_bricks.div_ceil(64), 1)),
                 ("finishBricks", Work::Direct(1, 1)),
             ] {
                 self.pass(&mut pass, name, work, params, &[])?;
             }
             let solid = if self.geometry_dirty {
-                Work::Direct(bricks.min(SPLIT), bricks.div_ceil(SPLIT))
+                Work::Direct(dispatch_bricks.min(SPLIT), dispatch_bricks.div_ceil(SPLIT))
             } else {
                 Work::Indirect(ZEROED)
             };
@@ -1292,7 +1350,7 @@ impl SparseFluid {
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("稀疏对流与外力"),
-                timestamp_writes: None,
+                timestamp_writes: self.timing.as_ref().and_then(|timer| timer.compute(1)),
             });
             let vel = &self.velocity_params;
             let field = &self.field_params;
@@ -1437,13 +1495,17 @@ impl SparseFluid {
                 ],
             )?;
         }
-        self.latest_pressure =
-            self.pressure_solver
-                .encode(&mut encoder, &self.pressure, &self.divergence, 1)?;
+        self.latest_pressure = self.pressure_solver.encode(
+            &mut encoder,
+            &self.pressure,
+            &self.divergence,
+            1,
+            self.timing.as_ref().and_then(|timer| timer.compute(2)),
+        )?;
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("稀疏速度压力投影"),
-                timestamp_writes: None,
+                timestamp_writes: self.timing.as_ref().and_then(|timer| timer.compute(3)),
             });
             self.pass(
                 &mut pass,
@@ -1484,7 +1546,13 @@ impl SparseFluid {
             );
             encoder.clear_buffer(&self.pool_state, 4, Some(4));
         }
+        if let Some(timing) = &mut self.timing {
+            timing.finish(&mut encoder);
+        }
         self.queue.submit([encoder.finish()]);
+        if let Some(timing) = &mut self.timing {
+            timing.submitted();
+        }
         if capture {
             let (sender, receiver) = std::sync::mpsc::channel();
             self.activity_read
@@ -1505,7 +1573,22 @@ impl SparseFluid {
         }
         self.steps += 1;
         self.geometry_dirty = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(started) = cpu_start {
+            crate::gpu_timing::report(&format!(
+                "CPU {} · 求解 {:.3} ms · 活跃体素 {} · 瓦片 {}",
+                self.steps,
+                started.elapsed().as_secs_f64() * 1e3,
+                self.active_voxels,
+                self.directory.slots_used(),
+            ));
+        }
         Ok(())
+    }
+
+    fn brick_dispatch_count(&self) -> u32 {
+        // 跳过目录中从未分配的尾部。已回收的中间槽位仍保留原索引。
+        self.directory.slots_used().max(1) as u32 * TILE_BRICK_COUNT
     }
 }
 
@@ -1537,6 +1620,7 @@ impl SimulationBackend for SparseFluid {
             );
         }
         self.steps = 0;
+        self.groups.get_mut().iter_mut().for_each(HashMap::clear);
         self.active_voxels = 0;
         self.limited = false;
         self.pool_exhausted = false;
@@ -1546,6 +1630,12 @@ impl SimulationBackend for SparseFluid {
     }
 
     fn set_debug(&mut self, field: DebugField) {
+        if self.debug != field {
+            // 压力和散度共用调试管线，但从不同的缓冲区读取。
+            for groups in self.groups.get_mut() {
+                groups.remove("exportScalars");
+            }
+        }
         self.debug = field;
     }
 

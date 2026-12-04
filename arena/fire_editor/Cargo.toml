@@ -4,4 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+anyhow = { workspace = true }
 cell_fire_lab = { path = "../fire" }
+eui = { path = "../../eui" }
+eui_components = { workspace = true }
+eui_winit = { workspace = true }
+math = { path = "../../math" }
+wgpu = { workspace = true }

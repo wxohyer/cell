@@ -12,7 +12,7 @@
 | `sdf/` | 使用 wgpu 演示 SDF 网格渲染及相关着色器实验。 | `cargo run -p sdf` | [SDF 实验说明](sdf/README.md) |
 | `gaussian_splatting/` | 真实 3D Gaussian 数据、屏幕过滤和 Mesh 共享深度/HDR 的只读渲染实验。 | `cargo run --locked -p gaussian_splatting` | [Gaussian Splatting Lab](gaussian_splatting/README.md) |
 | `fire/` | 营火、烟雾的 GPU 体积演化与 EUI 交互试炼。 | `cargo run --locked -p cell_fire_lab` | [火焰试炼](fire/README.md) |
-| `fire_editor/` | 火焰编辑器空项目。 | `cargo run --locked -p fire_editor` | [火焰编辑器](fire_editor/README.md) |
+| `fire_editor/` | 基于 EUI Workbench 的营火预设、层级、属性和 3D 预览。 | `cargo run --locked -p fire_editor` | [火焰编辑器](fire_editor/README.md) |
 
 ## 迭代建议
 

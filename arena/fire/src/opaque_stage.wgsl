@@ -23,6 +23,8 @@ fn opaque_stage(@builtin(position) pixel: vec4f) -> OpaqueStageOutput {
     let far = 100.0;
     let distance = max(near, dot(ray, frame.forward.xyz) * solid.depth);
     let depth = far / (far - near) * (1.0 - near / distance);
+    // 封闭地面以下没有烟火。只有柴堆和围石需要截断体积积分。
+    let shades_volume = solid.is_prop || frame.reset.w == 0u;
     return OpaqueStageOutput(vec4f(display_transform(select(surface, sky, distant)), 1.0),
-        select(clamp(depth, 0.0, 1.0), 1.0, distant));
+        select(1.0, clamp(depth, 0.0, 1.0), shades_volume && !distant));
 }

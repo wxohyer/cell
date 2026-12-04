@@ -8,6 +8,7 @@ use crate::{
     Turn,
     engine::sparse_fluid::SparseFluid,
     gpu::{TARGET_FORMAT, Uniform},
+    gpu_timing::GpuTiming,
     library::{
         fire_simulation::{FIXED_DT, FireSimulation},
         options::DebugField,
@@ -36,6 +37,7 @@ pub struct SparseDemo {
     depth: Option<Depth>,
     encoded_unconfirmed: bool,
     last_error: Option<String>,
+    timing: Option<GpuTiming>,
 }
 
 impl SparseDemo {
@@ -99,6 +101,11 @@ impl SparseDemo {
                 resource: uniform.as_entire_binding(),
             }],
         });
+        let timing = GpuTiming::new(&device, queue, &["不透明场景"]);
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::gpu_timing::requested() && timing.is_none() {
+            crate::gpu_timing::report("GPU 时间戳功能不可用");
+        }
         Ok(Self {
             device,
             queue: queue.clone(),
@@ -110,6 +117,7 @@ impl SparseDemo {
             depth: None,
             encoded_unconfirmed: false,
             last_error: None,
+            timing,
         })
     }
 
@@ -127,6 +135,9 @@ impl SparseDemo {
             self.volume.invalidate();
         }
         self.encoded_unconfirmed = true;
+        if let Some(timing) = &mut self.timing {
+            timing.begin();
+        }
 
         let extent = [uniform.control[1], uniform.control[2]];
         if self
@@ -155,6 +166,7 @@ impl SparseDemo {
             });
         }
         let depth = &self.depth.as_ref().context("营地深度未初始化")?.view;
+        uniform.control[3] = u32::from(scene.options().grid.ground);
         let [x, y, z, _] = uniform.eye;
         if let Some(light) = self.volume.lights().point_lights([x, y, z], false).first() {
             let [x, y, z] = light.position;
@@ -182,6 +194,7 @@ impl SparseDemo {
                     }),
                     stencil_ops: None,
                 }),
+                timestamp_writes: self.timing.as_ref().and_then(|timer| timer.render(0)),
                 ..Default::default()
             });
             pass.set_pipeline(&self.stage);
@@ -218,6 +231,9 @@ impl SparseDemo {
         if let Some(solver) = &self.solver {
             scene.encode_volume(&self.queue, encoder, solver, &mut self.volume, &view)?;
         }
+        if let Some(timing) = &mut self.timing {
+            timing.finish(encoder);
+        }
         Ok(())
     }
 
@@ -227,6 +243,14 @@ impl SparseDemo {
         scene: &mut FireSimulation,
         turn: Option<Turn>,
     ) -> Result<()> {
+        if self.encoded_unconfirmed
+            && let Some(timing) = &mut self.timing
+        {
+            timing.submitted();
+        }
+        if self.encoded_unconfirmed {
+            self.volume.submitted();
+        }
         self.encoded_unconfirmed = false;
         if self.solver.is_none() {
             self.solver = Some(SparseFluid::new(

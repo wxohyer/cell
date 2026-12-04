@@ -35,6 +35,11 @@ fn fireProSceneVolume(
   displayField: f32,
   debugScale: vec2f
 ) -> vec4f {
+  // 射线未被不透明物体截断时，最后一层切片已经包含完整积分。
+  if halfResolution > .5 && displayField < .5 && sceneDepth >= .999999 {
+    let count = f32(textureDimensions(slices).z);
+    return textureSampleLevel(slices, linearSampler, vec3f(uv, 1.0 - .5 / count), 0);
+  }
   let ray = fireProRay(inverseViewProjection, uv);
   let span = fireProSpan(ray, boxes, u32(grid.z), grid.x * exp2(grid.y));
   if span.x >= span.y {
@@ -43,6 +48,10 @@ fn fireProSceneVolume(
   let end = fireProSceneDistance(inverseViewProjection, uv, ray, span.y, sceneDepth);
   if end <= span.x {
     return vec4f(0);
+  }
+  if halfResolution > .5 && displayField < .5 && end >= span.y {
+    let count = f32(textureDimensions(slices).z);
+    return textureSampleLevel(slices, linearSampler, vec3f(uv, 1.0 - .5 / count), 0);
   }
   let stepSize = fireProStep(grid, span.z, sampling.x);
   let jitter = fireProJitter(vec2u(uv * viewport), sampling.y);

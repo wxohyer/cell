@@ -427,6 +427,7 @@ impl VolumeLighting {
         source: &RenderSource<'_>,
         params: OpticalParameters,
         divisor: GridDivisor,
+        timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
     ) -> Result<bool> {
         for offset in source.dispatch_offsets {
             ensure!(
@@ -475,7 +476,7 @@ impl VolumeLighting {
         let groups = &self.groups[group_index].groups;
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("体积光照与占用"),
-            timestamp_writes: None,
+            timestamp_writes,
         });
         let set_pipeline = |pass: &mut wgpu::ComputePass<'_>, name| {
             pass.set_pipeline(&self.pipelines[name]);

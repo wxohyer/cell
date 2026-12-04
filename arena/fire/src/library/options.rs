@@ -84,7 +84,7 @@ impl DebugField {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SimulationGrid {
     pub voxel_size: f32,
     pub brick_size: BrickSize,

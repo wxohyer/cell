@@ -12,6 +12,7 @@ use super::{
     },
 };
 use crate::{
+    ImageHandle,
     motion::{InteractionMotion, MotionTheme},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
@@ -27,6 +28,7 @@ pub struct ListItem {
     pub key: String,
     pub label: String,
     pub secondary: Option<String>,
+    pub thumbnail: Option<ImageHandle>,
     pub enabled: bool,
 }
 
@@ -39,6 +41,7 @@ impl ListItem {
             key: id.to_string(),
             label: label.into(),
             secondary: None,
+            thumbnail: None,
             enabled: true,
         }
     }
@@ -52,6 +55,12 @@ impl ListItem {
     /// 为列表项附加第二行说明。
     pub fn with_secondary(mut self, secondary: impl Into<String>) -> Self {
         self.secondary = Some(secondary.into());
+        self
+    }
+
+    /// 在条目文字前绘制已登记到场景图集的缩略图。
+    pub fn with_thumbnail(mut self, thumbnail: ImageHandle) -> Self {
+        self.thumbnail = Some(thumbnail);
         self
     }
 
@@ -404,11 +413,24 @@ impl ListView {
             } else {
                 0.0
             };
-            let total =
-                text_width + secondary_width + secondary_gap + self.style.text_padding.x * 2.0;
+            let total = text_width
+                + secondary_width
+                + secondary_gap
+                + self.style.text_padding.x * 2.0
+                + self.thumbnail_offset(item);
             max_width = max_width.max(total);
         }
         max_width + self.style.padding.x * 2.0
+    }
+
+    fn thumbnail_size(&self) -> Vec2 {
+        let height = (self.style.row_height - 8.0).clamp(0.0, 38.0);
+        Vec2::new(height * (52.0 / 38.0), height)
+    }
+
+    fn thumbnail_offset(&self, item: &ListItem) -> f32 {
+        item.thumbnail
+            .map_or(0.0, |_| self.thumbnail_size().x + 9.0)
     }
 
     fn preferred_height(&self) -> f32 {
@@ -432,7 +454,7 @@ impl ListView {
             self.style.text_padding.x,
             (self.style.row_height - self.style.font_size) * 0.5 + self.style.text_padding.y,
         );
-        for _ in &self.items {
+        for item in &self.items {
             let item_rect = Rect::from_min_max(
                 Vec2::new(self.bounds.min.x + self.style.padding.x, cursor_y),
                 Vec2::new(
@@ -442,10 +464,9 @@ impl ListView {
             );
             self.item_bounds.push(item_rect);
             self.text_origins.push(Vec2::new(
-                item_rect.min.x + text_offset.x,
+                item_rect.min.x + text_offset.x + self.thumbnail_offset(item),
                 item_rect.min.y + text_offset.y,
             ));
-            let item = &self.items[self.item_bounds.len() - 1];
             self.secondary_origins
                 .push(item.secondary.as_deref().map(|text| {
                     let text_width = estimate_text_size(text, self.style.secondary_font_size).x;
@@ -726,6 +747,22 @@ impl Widget for ListView {
                         CornerRadii::same(self.style.selection_indicator_width * 0.5),
                         Some(self.style.selection_indicator_color),
                         None,
+                    );
+                }
+                if let Some(info) = item
+                    .thumbnail
+                    .and_then(|handle| renderer.image_info(handle))
+                {
+                    let size = self.thumbnail_size();
+                    let origin = Vec2::new(
+                        rect.min.x + self.style.text_padding.x,
+                        rect.min.y + (rect.size().y - size.y) * 0.5,
+                    );
+                    renderer.draw_image_quad(
+                        Rect::from_min_max(origin, origin + size),
+                        info.uv_min,
+                        info.uv_max,
+                        Color32::from_rgb(255, 255, 255),
                     );
                 }
                 let origin = self.text_origins.get(index).copied().unwrap_or(rect.min);

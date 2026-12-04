@@ -35,3 +35,5 @@ Label { padding: 0; color: #e4e6e9; }
 .status, .timing { font-size: 13px; }
 .status { color: #aab4c3; }
 .timing { color: #dfaa83; }
+.fire-inspector-rail { width: 40; item-height: 34; icon-size: 18; }
+.fire-inspector-heading { padding: 10 12; font-size: 13px; color: token(color.text); }

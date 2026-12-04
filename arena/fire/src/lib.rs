@@ -4,7 +4,11 @@ pub mod engine;
 mod flow;
 mod gpu;
 mod gpu_timing;
+mod hdr_output;
+
 pub mod library;
+pub mod native_stage;
+pub mod recipe;
 mod sparse_demo;
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
@@ -21,12 +25,13 @@ use web_time::Instant;
 use crate::gpu::{FireGpu, TARGET_FORMAT, Uniform};
 use crate::library::{
     fire_simulation::FireSimulation,
-    handles::{ObjectId, RigidTransform},
+    handles::{EmitterPreview, Force, ObjectId, RigidTransform},
     options::{
         DebugField, EmitterKind, EmitterOptions, ForceField, ForceOptions, SimulationGrid,
         SimulationOptions,
     },
 };
+use crate::recipe::{PresetRecipe, RecipeRuntime};
 
 const DT: Duration = Duration::from_nanos(16_666_667);
 
@@ -102,7 +107,9 @@ impl Playback {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Camera {
+    target: Vec3,
     yaw: f32,
     pitch: f32,
     distance: f32,
@@ -111,6 +118,7 @@ struct Camera {
 impl Default for Camera {
     fn default() -> Self {
         Self {
+            target: Vec3::new(0., 1.44, 0.),
             yaw: -0.66,
             pitch: 0.14,
             distance: 6.76,
@@ -119,22 +127,35 @@ impl Default for Camera {
 }
 
 impl Camera {
+    fn look_at(eye: [f32; 3], target: [f32; 3]) -> anyhow::Result<Self> {
+        let target = Vec3::from(target);
+        let offset = Vec3::from(eye) - target;
+        let distance = offset.length();
+        anyhow::ensure!(distance.is_finite() && distance > 0.01, "预设相机距离无效");
+        let direction = offset / distance;
+        Ok(Self {
+            target,
+            yaw: direction.x.atan2(direction.z),
+            pitch: direction.y.asin().clamp(-1.55, 1.55),
+            distance,
+        })
+    }
     fn navigate(&mut self, intent: ViewportIntent) {
         match intent {
             ViewportIntent::Orbit(delta) => {
                 self.yaw = (self.yaw - delta.x * 0.008).rem_euclid(std::f32::consts::TAU);
-                self.pitch = (self.pitch + delta.y * 0.008).clamp(-0.075, 1.38);
+                self.pitch = (self.pitch + delta.y * 0.008).clamp(-1.45, 1.45);
             }
             ViewportIntent::Zoom(delta) => {
                 self.distance =
-                    (self.distance * (delta.y * 0.0025).clamp(-1.0, 1.0).exp()).clamp(3.0, 15.0);
+                    (self.distance * (delta.y * 0.0025).clamp(-1.0, 1.0).exp()).clamp(0.15, 40.0);
             }
             _ => {}
         }
     }
 
     fn pose(&self) -> [[f32; 4]; 4] {
-        let target = Vec3::new(0., 1.44, 0.);
+        let target = self.target;
         let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
         let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
         let outward = Vec3::new(sin_yaw * cos_pitch, sin_pitch, cos_yaw * cos_pitch);
@@ -153,12 +174,36 @@ struct Controls {
     view: WidgetId,
 }
 
+/// 供属性面板显示已选发射器与当前力场的关系。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewForceScope {
+    Everywhere,
+    Emitter,
+    None,
+}
+
+/// 已解析的原生预设，切换时一起替换场景、取景和演示脚本。
+pub struct PreviewScene {
+    pub simulation: FireSimulation,
+    pub emitter: ObjectId,
+    pub force: ObjectId,
+    pub recipe: PresetRecipe,
+    pub sky: bool,
+    pub assets: Option<native_stage::Assets>,
+    pub eye: [f32; 3],
+    pub target: [f32; 3],
+}
+
 /// 营火预览宿主，可由不同工作台提供声明式布局。
 pub struct FireLab {
     ui: DeclarativeUi,
     controls: Controls,
     preview_limit: [u32; 2],
     camera: Camera,
+    initial_camera: Camera,
+    recipe: RecipeRuntime,
+    stage_assets: Option<native_stage::Assets>,
+    preset_recipe: PresetRecipe,
     playback: Playback,
     gpu: Option<FireGpu>,
     sparse: Option<sparse_demo::SparseDemo>,
@@ -169,6 +214,7 @@ pub struct FireLab {
     view: u32,
     light: f32,
     error: Option<String>,
+    preview_notice: Option<String>,
     refresh_status: bool,
     timing: Timing,
     focused: bool,
@@ -184,7 +230,13 @@ struct Timing {
 }
 
 impl Timing {
-    fn observe(&mut self, tick: u64, playing: bool, stats: HostFrameStats) -> bool {
+    fn observe(
+        &mut self,
+        tick: u64,
+        playing: bool,
+        stats: HostFrameStats,
+        _recipe: PresetRecipe,
+    ) -> bool {
         if !playing {
             self.start = None;
             self.previous = None;
@@ -218,7 +270,7 @@ impl Timing {
         #[cfg(not(target_arch = "wasm32"))]
         gpu_timing::frames(|| {
             format!(
-                "火焰试炼测量 {seconds:.3} s · {fps:.3} FPS · {ticks:.3} 步/秒 · P95 {p95:.3} ms · 超过 25 ms {} 帧 · 最大 {:.3} ms · 宿主 CPU 均值 {:.3} ms · 第 {tick} 步",
+                "火焰试炼测量 {seconds:.3} s · {fps:.3} FPS · {ticks:.3} 步/秒 · P95 {p95:.3} ms · 超过 25 ms {} 帧 · 最大 {:.3} ms · 宿主 CPU 均值 {:.3} ms · 第 {tick} 步 · 预设 {_recipe:?}",
                 frames - self.intervals.partition_point(|&interval| interval <= 25.0),
                 self.intervals[frames - 1],
                 self.host_ms / frames as f64,
@@ -248,6 +300,10 @@ impl FireLab {
             controls,
             preview_limit: preview_limit.map(|size| size.max(1)),
             camera: Camera::default(),
+            initial_camera: Camera::default(),
+            recipe: RecipeRuntime::new(PresetRecipe::Campfire, false, Some(emitter)),
+            stage_assets: None,
+            preset_recipe: PresetRecipe::Campfire,
             playback: Playback::default(),
             gpu: None,
             sparse: None,
@@ -258,6 +314,7 @@ impl FireLab {
             view: 0,
             light: 0.,
             error: None,
+            preview_notice: None,
             refresh_status: true,
             timing: Timing::default(),
             focused: true,
@@ -270,13 +327,78 @@ impl FireLab {
     pub fn reload_campfire(&mut self, options: SimulationOptions) -> anyhow::Result<()> {
         let (mut scene, emitter, wind) = campfire();
         scene.configure(options)?;
-        (self.scene, self.emitter, self.wind) = (scene, emitter, wind);
-        self.camera = Camera::default();
+        self.replace_preview(
+            scene,
+            emitter,
+            wind,
+            PresetRecipe::Campfire,
+            false,
+            Camera::default(),
+        );
+        self.stage_assets = None;
+        Ok(())
+    }
+
+    pub fn load_preview(&mut self, preset: PreviewScene) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            preset.simulation.emitter(preset.emitter).is_some(),
+            "预设缺少发射器"
+        );
+        anyhow::ensure!(
+            preset.simulation.force(preset.force).is_some(),
+            "预设缺少力场"
+        );
+        let camera = Camera::look_at(preset.eye, preset.target)?;
+        self.replace_preview(
+            preset.simulation,
+            preset.emitter,
+            preset.force,
+            preset.recipe,
+            preset.sky,
+            camera,
+        );
+        self.stage_assets = preset.assets;
+        Ok(())
+    }
+
+    fn replace_preview(
+        &mut self,
+        simulation: FireSimulation,
+        emitter: ObjectId,
+        force: ObjectId,
+        recipe: PresetRecipe,
+        sky: bool,
+        camera: Camera,
+    ) {
+        (self.scene, self.emitter, self.wind) = (simulation, emitter, force);
+        self.recipe = RecipeRuntime::new(recipe, sky, Some(emitter));
+        self.preset_recipe = recipe;
+        self.initial_camera = camera;
+        self.camera = camera;
         self.playback.pause_or_play(true);
         self.playback.request = Some(Turn::Reset);
+        self.encoded_turn = None;
         self.timing = Timing::default();
+        self.preview_notice = None;
         self.refresh_status = true;
-        Ok(())
+    }
+
+    pub fn select_preview_emitter(&mut self, id: ObjectId) -> bool {
+        if self.scene.emitter(id).is_none() {
+            return false;
+        }
+        self.emitter = id;
+        self.refresh_status = true;
+        true
+    }
+
+    pub fn select_preview_force(&mut self, id: ObjectId) -> bool {
+        if self.scene.force(id).is_none() {
+            return false;
+        }
+        self.wind = id;
+        self.refresh_status = true;
+        true
     }
 
     /// 返回供面板展示的实时营火设定。
@@ -299,6 +421,111 @@ impl FireLab {
         )
     }
 
+    /// 校验并更新临时预览参数，保留当前模拟场和对象。
+    pub fn configure_preview(&mut self, options: SimulationOptions) -> bool {
+        if self.scene.configure(options).is_err() {
+            return false;
+        }
+        self.preview_notice = None;
+        self.refresh_status = true;
+        true
+    }
+
+    /// 先准备新求解器，再提交网格，并从干净的体积场继续当前播放状态。
+    pub fn configure_preview_grid(&mut self, grid: SimulationGrid) -> anyhow::Result<()> {
+        if grid != self.scene.grid() {
+            self.sparse
+                .as_mut()
+                .ok_or_else(|| anyhow::anyhow!("网格编辑需要已初始化的稀疏 GPU 后端"))?
+                .reconfigure_grid(&mut self.scene, grid)?;
+            self.playback.request = Some(Turn::Reset);
+        }
+        self.preview_notice = None;
+        self.refresh_status = true;
+        Ok(())
+    }
+
+    /// 提供桌面验收使用的已提交模拟步与渲染错误。
+    pub fn preview_timing_state(&self) -> (u64, Option<&str>) {
+        (self.playback.tick, self.error.as_deref())
+    }
+
+    pub fn report_preview_error(&mut self, error: anyhow::Error) {
+        self.preview_notice = Some(format!("预览参数未应用 · {error}"));
+        self.refresh_status = true;
+    }
+
+    pub fn preview_emitter(&self) -> EmitterPreview {
+        self.scene
+            .emitter_preview(self.emitter)
+            .expect("营火发射器")
+    }
+
+    /// 更新发射器的模式、变换和参数，保留已有流体。
+    pub fn configure_preview_emitter(&mut self, preview: EmitterPreview) -> bool {
+        if let Err(error) = self.scene.configure_emitter_preview(self.emitter, preview) {
+            self.report_preview_error(error);
+            return false;
+        }
+        self.preview_notice = None;
+        self.refresh_status = true;
+        true
+    }
+
+    pub fn trigger_preview_burst(&mut self) -> bool {
+        if self.playback.request == Some(Turn::Reset) {
+            self.report_preview_error(anyhow::anyhow!("等待网格重置完成后再触发爆发"));
+            return false;
+        }
+        if let Err(error) = self.scene.trigger_emitter_burst(self.emitter) {
+            self.report_preview_error(error);
+            return false;
+        }
+        if !self.playback.playing && self.playback.request.is_none() {
+            self.playback.request = Some(Turn::Step);
+        }
+        self.preview_notice = None;
+        self.refresh_status = true;
+        true
+    }
+
+    pub fn preview_force(&self) -> (ForceOptions, PreviewForceScope) {
+        let force = self.scene.force(self.wind).expect("试炼力场");
+        let scope = match force.targets.as_deref() {
+            None => PreviewForceScope::Everywhere,
+            Some(targets) if targets.contains(&self.emitter) => PreviewForceScope::Emitter,
+            Some(_) => PreviewForceScope::None,
+        };
+        (force.options(), scope)
+    }
+
+    /// 原子更新试炼力场的类型、参数和目标，保留稳定对象标识。
+    pub fn configure_preview_force(
+        &mut self,
+        options: ForceOptions,
+        scope: PreviewForceScope,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            scope != PreviewForceScope::Emitter || !self.preview_emitter().burst_mode,
+            "选定范围需要持续发射器"
+        );
+        let force = self.scene.force_mut(self.wind).expect("试炼力场");
+        let targets = if scope == PreviewForceScope::Everywhere {
+            None
+        } else {
+            let mut targets = force.targets.clone().unwrap_or_default();
+            targets.retain(|target| *target != self.emitter);
+            if scope == PreviewForceScope::Emitter {
+                targets.push(self.emitter);
+            }
+            Some(targets)
+        };
+        *force = Force::new(options, targets)?;
+        self.preview_notice = None;
+        self.refresh_status = true;
+        Ok(())
+    }
+
     fn emitter_active(&self) -> bool {
         self.scene
             .emitter(self.emitter)
@@ -316,7 +543,7 @@ impl FireLab {
         {
             direction[0] * strength
         } else {
-            unreachable!("试炼横风类型固定");
+            0.0
         }
     }
 
@@ -358,6 +585,9 @@ impl FireLab {
                     self.playback.request = Some(Turn::Reset);
                     self.timing = Timing::default();
                 }
+                Some("emitter") if self.preview_emitter().burst_mode => {
+                    self.trigger_preview_burst();
+                }
                 Some("emitter") => {
                     let emitter = self.scene.emitter_mut(self.emitter).expect("试炼发射器");
                     if emitter.options().active {
@@ -367,7 +597,7 @@ impl FireLab {
                     }
                     self.refresh_status = true;
                 }
-                Some("camera") => self.camera = Camera::default(),
+                Some("camera") => self.camera = self.initial_camera,
                 _ => {}
             }
         }
@@ -399,7 +629,9 @@ impl FireLab {
         } else {
             "播放"
         };
-        let emitter = if self.emitter_active() {
+        let emitter = if self.preview_emitter().burst_mode {
+            "触发爆发"
+        } else if self.emitter_active() {
             "熄火"
         } else {
             "点火"
@@ -444,18 +676,22 @@ impl FireLab {
                 });
             }
         }
-        let status = self.error.clone().unwrap_or_else(|| {
-            let state = if self.playback.playing {
-                "播放中"
-            } else {
-                "已暂停"
-            };
-            format!(
-                "{state}  ·  {:.2} s  ·  第 {} 步",
-                self.playback.tick as f64 * DT.as_secs_f64(),
-                self.playback.tick
-            )
-        });
+        let status = self
+            .error
+            .clone()
+            .or_else(|| self.preview_notice.clone())
+            .unwrap_or_else(|| {
+                let state = if self.playback.playing {
+                    "播放中"
+                } else {
+                    "已暂停"
+                };
+                format!(
+                    "{state}  ·  {:.2} s  ·  第 {} 步",
+                    self.playback.tick as f64 * DT.as_secs_f64(),
+                    self.playback.tick
+                )
+            });
         self.ui
             .view_model_mut()
             .insert("status".into(), UiValue::Text(status));
@@ -574,7 +810,12 @@ impl FireLab {
             None => self.light,
         };
         let [eye, forward, right, up] = self.camera.pose();
-        let lens = (20.0_f32.to_radians()).tan();
+        let fov_half = if self.stage_assets.is_some() {
+            22.0_f32
+        } else {
+            20.0_f32
+        };
+        let lens = fov_half.to_radians().tan();
         let uniform = Uniform {
             eye,
             forward,
@@ -619,9 +860,14 @@ impl FireLab {
                     target.view(),
                     uniform,
                     debug,
+                    &self.recipe,
+                    self.stage_assets,
                 )
                 .map_err(|error| format!("稀疏营火渲染失败 · {error}"))?;
         } else {
+            if self.stage_assets.is_some() || self.preset_recipe != PresetRecipe::Campfire {
+                return Err("此预设需要稀疏 GPU 后端".into());
+            }
             self.gpu.as_ref().expect("已初始化稠密营火").encode(
                 frame.encoder,
                 frame.context.queue(),
@@ -760,7 +1006,11 @@ impl EuiApplication for FireLab {
     fn observe_host_frame(&mut self, stats: HostFrameStats) {
         let encoded = self.encoded_turn.take();
         if let Some(sparse) = &mut self.sparse
-            && let Err(error) = sparse.submitted(&mut self.scene, encoded.map(|(turn, _)| turn))
+            && let Err(error) = sparse.submitted(
+                &mut self.scene,
+                encoded.map(|(turn, _)| turn),
+                &mut self.recipe,
+            )
         {
             let error = format!("稀疏仿真推进失败 · {error}");
             if self.error.as_deref() != Some(&error) {
@@ -784,6 +1034,7 @@ impl EuiApplication for FireLab {
             self.playback.tick,
             self.playback.playing && self.focused,
             stats,
+            self.preset_recipe,
         );
     }
 

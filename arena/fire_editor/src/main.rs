@@ -1,15 +1,23 @@
 //! 火焰工作台组合预设、场景层级、属性投影和营火预览宿主。
 
+mod emitter_page;
+mod force_page;
 mod inspector;
+#[cfg(not(target_arch = "wasm32"))]
+mod preset_audit;
+mod preset_catalog;
+mod preset_data;
+mod simulation_pages;
 
 use std::collections::BTreeMap;
 
 use inspector::{FireInspector, Selection};
 
-use cell_fire_lab::{FireLab, library::options::ReconstructionFilter};
+use cell_fire_lab::{FireLab, PreviewScene, library::handles::ObjectId, recipe::PresetRecipe};
 use eui::{
-    DeclarativeUi, FontAtlas, ThemeDefinition, TreeView, UiAction, UiActionKind, UiActionValue,
-    UiFrame, UiInputFrame, UiRuntime, UiSelectionKey, WidgetFactoryRegistry, WidgetId,
+    DeclarativeUi, FontAtlas, ListView, ThemeDefinition, TreeNode, TreeView, UiAction,
+    UiActionKind, UiActionValue, UiFrame, UiInputFrame, UiRuntime, UiSelectionKey,
+    WidgetFactoryRegistry, WidgetId,
 };
 use eui_components::{Workbench, WorkbenchStylePatch};
 use eui_winit::{
@@ -28,6 +36,11 @@ fn main() -> anyhow::Result<()> {
 
 struct FireEditor {
     lab: FireLab,
+    preset: &'static str,
+    emitters: Vec<(ObjectId, String)>,
+    forces: Vec<(ObjectId, String)>,
+    emitter: usize,
+    force: usize,
     workbench: WidgetId,
     toggle_left: WidgetId,
     toggle_right: WidgetId,
@@ -36,21 +49,140 @@ struct FireEditor {
     hierarchy: WidgetId,
     inspector: FireInspector,
     selection: Selection,
+    #[cfg(not(target_arch = "wasm32"))]
+    audit: Option<preset_audit::PresetAudit>,
+    #[cfg(not(target_arch = "wasm32"))]
+    audit_focused: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    viewport: WidgetId,
 }
 
 impl FireEditor {
-    fn open_campfire(&mut self) {
-        // 保留试炼的网格预算，使用原营火的火焰曲线参数和预览采样上限。
-        let (_, mut options, _, _, _) = self.lab.campfire_settings();
-        options.flame.lifespan = 0.65;
-        options.flame.heat_rate = 3.0;
-        options.flame.smoke_rate = 1.2;
-        options.flame.expansion_rate = 0.30;
-        options.flame.brightness = 0.90;
-        options.rendering.filter = ReconstructionFilter::Quadratic;
-        options.rendering.ray_steps = 128;
-        self.lab.reload_campfire(options).expect("营火预设参数有效");
+    fn open_preset(&mut self, key: &str) -> anyhow::Result<()> {
+        let preset = preset_catalog::find(key).ok_or_else(|| anyhow::anyhow!("未知预设 {key}"))?;
+        let loaded = preset_data::load(preset.key)?;
+        let emitter = loaded
+            .emitters
+            .first()
+            .ok_or_else(|| anyhow::anyhow!("预设缺少发射器"))?
+            .0;
+        let force = loaded
+            .forces
+            .first()
+            .ok_or_else(|| anyhow::anyhow!("预设缺少力场"))?
+            .0;
+        self.lab.load_preview(PreviewScene {
+            simulation: loaded.scene,
+            emitter,
+            force,
+            recipe: PresetRecipe::try_from(loaded.recipe.as_str())?,
+            sky: loaded.sky,
+            assets: Some(preset_catalog::STAGE_ASSETS),
+            eye: loaded.camera_eye,
+            target: loaded.camera_target,
+        })?;
+        self.preset = preset.key;
+        (self.emitters, self.forces) = (loaded.emitters, loaded.forces);
+        (self.emitter, self.force) = (0, 0);
+        self.selection = Selection::Simulation;
+        self.project_preset_selection();
+        self.project_hierarchy();
+        self.project_objects();
         self.inspector.reset(&mut self.lab);
+        Ok(())
+    }
+
+    fn project_preset_selection(&mut self) {
+        self.lab
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.presets, |widget| {
+                let list = widget
+                    .as_any_mut()
+                    .downcast_mut::<ListView>()
+                    .expect("预设列表");
+                let selected = list
+                    .items()
+                    .iter()
+                    .find(|item| item.key == self.preset)
+                    .map(|item| item.id);
+                list.set_selected(selected);
+            });
+    }
+
+    fn project_hierarchy(&mut self) {
+        let mut root = TreeNode::new("模拟").with_key("simulation");
+        for (key, title, glyph, objects) in [
+            ("emitters", "发射器", "✦", self.emitters.as_slice()),
+            ("forces", "力场", "↝", self.forces.as_slice()),
+        ] {
+            let mut folder = TreeNode::new(title).with_key(key);
+            folder.children = objects
+                .iter()
+                .enumerate()
+                .map(|(index, (_, name))| {
+                    TreeNode::new(name)
+                        .with_key(format!("{key}/{index}"))
+                        .with_icon(eui::widgets::tree::TreeNodeIcon::glyph(glyph))
+                })
+                .collect();
+            root.children.push(folder);
+        }
+        self.lab
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(self.hierarchy, |widget| {
+                let tree = widget
+                    .as_any_mut()
+                    .downcast_mut::<TreeView>()
+                    .expect("层级树");
+                tree.set_roots(vec![root]);
+                tree.set_selected_keys(&["simulation".into()], Some("simulation"));
+            });
+    }
+
+    fn project_objects(&mut self) {
+        self.inspector.set_object_names(
+            &mut self.lab,
+            &self.emitters[self.emitter].1,
+            &self.forces[self.force].1,
+        );
+    }
+
+    fn select_hierarchy(&mut self, key: &str) -> bool {
+        if let Some((group, index)) = key.split_once('/')
+            && let Ok(index) = index.parse::<usize>()
+        {
+            match group {
+                "emitters"
+                    if self
+                        .emitters
+                        .get(index)
+                        .is_some_and(|(id, _)| self.lab.select_preview_emitter(*id)) =>
+                {
+                    self.emitter = index;
+                    self.selection = Selection::Emitter;
+                }
+                "forces"
+                    if self
+                        .forces
+                        .get(index)
+                        .is_some_and(|(id, _)| self.lab.select_preview_force(*id)) =>
+                {
+                    self.force = index;
+                    self.selection = Selection::Wind;
+                }
+                _ => return false,
+            }
+            self.project_objects();
+            self.inspector.reset(&mut self.lab);
+            return true;
+        }
+        if let Some(selection) = Selection::from_key(key) {
+            self.selection = selection;
+            return true;
+        }
+        false
     }
 
     // 使用工作台的布局结果区分原生拖动区和 EUI 控件。
@@ -118,12 +250,24 @@ impl FireEditor {
         true
     }
 
-    fn route(&mut self, action: &UiAction) {
-        self.inspector.apply_preview_edit(&mut self.lab, action);
-        if action.kind == UiActionKind::Activated
-            && (action.source == self.reload || action.source == self.presets)
+    fn route(&mut self, action: &UiAction) -> bool {
+        let preset = if action.kind == UiActionKind::Activated && action.source == self.reload {
+            Some(self.preset)
+        } else if action.source == self.presets
+            && action.kind == UiActionKind::SelectionChanged
+            && let UiActionValue::Item { key: Some(key), .. } = &action.value
+            && key != self.preset
         {
-            self.open_campfire();
+            Some(key.as_str())
+        } else {
+            None
+        };
+        if let Some(key) = preset {
+            if let Err(error) = self.open_preset(key) {
+                self.lab.report_preview_error(error);
+                self.project_preset_selection();
+            }
+            return true;
         }
         if action.source == self.hierarchy
             && action.kind == UiActionKind::SelectionChanged
@@ -131,10 +275,10 @@ impl FireEditor {
                 key: Some(UiSelectionKey::Text(key)),
                 ..
             } = &action.value
-            && let Some(selection) = Selection::from_key(key)
         {
-            self.selection = selection;
+            return self.select_hierarchy(key);
         }
+        self.inspector.apply_preview_edit(&mut self.lab, action)
     }
 }
 
@@ -154,11 +298,11 @@ impl EuiApplication for FireEditor {
         icons
             .register_pack(cell_icons::builtin::pack().expect("读取 Cell 图标包"))
             .expect("注册 Cell 图标包");
-        let resources = eui::DeclarativeUiResources::new(
-            FontAtlas::default_shared(),
-            eui::image::UiTextureAtlas::default_shared(),
-        )
-        .with_icons(eui::IconResourceContext::shared(icons));
+        let atlas = eui::image::UiTextureAtlas::default_shared();
+        let items =
+            preset_catalog::list_items(&mut atlas.borrow_mut()).expect("读取本地预设缩略图");
+        let resources = eui::DeclarativeUiResources::new(FontAtlas::default_shared(), atlas)
+            .with_icons(eui::IconResourceContext::shared(icons));
         let ui = DeclarativeUi::with_shared_resources_and_theme(
             include_str!("../ui/editor.eui.xml"),
             eui_components::inspector_styles!(include_str!("../ui/editor.eui.css")),
@@ -177,8 +321,22 @@ impl EuiApplication for FireEditor {
             reload: id("reload-preset"),
             hierarchy: id("hierarchy"),
             inspector: FireInspector::new(id),
-            lab: FireLab::with_ui(ui, [700, 500]),
+            preset: preset_catalog::CAMPFIRE,
+            emitters: Vec::new(),
+            forces: Vec::new(),
+            emitter: 0,
+            force: 0,
             selection: Selection::Simulation,
+            #[cfg(not(target_arch = "wasm32"))]
+            audit: preset_audit::PresetAudit::from_env().unwrap_or_else(|error| {
+                eprintln!("启动预设验收失败：{error}");
+                None
+            }),
+            #[cfg(not(target_arch = "wasm32"))]
+            audit_focused: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            viewport: id("viewport"),
+            lab: FireLab::with_ui(ui, [700, 500]),
         };
         editor
             .runtime_mut()
@@ -202,18 +360,22 @@ impl EuiApplication for FireEditor {
                         });
                 });
         }
-        let hierarchy = editor.hierarchy;
+        let presets = editor.presets;
         editor
             .runtime_mut()
             .scene_mut()
-            .with_widget_mut_preserving_structure(hierarchy, |widget| {
-                let tree = widget
+            .with_widget_mut_preserving_structure(presets, |widget| {
+                let list = widget
                     .as_any_mut()
-                    .downcast_mut::<TreeView>()
-                    .expect("层级树");
-                tree.set_selected_keys(&["simulation".into()], Some("simulation"));
+                    .downcast_mut::<ListView>()
+                    .expect("预设列表");
+                for item in items {
+                    list.add_item(item);
+                }
             });
-        editor.open_campfire();
+        editor
+            .open_preset(preset_catalog::CAMPFIRE)
+            .expect("载入默认营火");
         editor.inspector.project(&mut editor.lab, editor.selection);
         editor
     }
@@ -227,6 +389,22 @@ impl EuiApplication for FireEditor {
     }
 
     fn update(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(audit) = &mut self.audit {
+            if let Some(focused) = input.window_focused() {
+                self.audit_focused = focused;
+                if !focused {
+                    audit.lose_focus();
+                }
+            }
+            if self.audit_focused
+                && let Some(key) = audit.next_preset()
+                && let Err(error) = self.open_preset(key)
+                && let Some(audit) = &mut self.audit
+            {
+                audit.fail(&error.to_string());
+            }
+        }
         self.lab.update(input, size)
     }
 
@@ -234,7 +412,7 @@ impl EuiApplication for FireEditor {
         let mut layout_changed = false;
         for action in &frame.actions {
             layout_changed |= self.toggle_sidebar(action);
-            self.route(action);
+            layout_changed |= self.route(action);
         }
         let inspect = frame.actions.iter().any(|action| {
             action.source == self.hierarchy
@@ -282,10 +460,31 @@ impl EuiApplication for FireEditor {
 
     fn encode_gpu_frame(&mut self, frame: &mut UiGpuFrame<'_>) {
         self.lab.encode_gpu_frame(frame);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(audit) = &mut self.audit
+            && let Some(image) = self
+                .lab
+                .runtime()
+                .scene()
+                .with_widget(self.viewport, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<eui_components::ImageViewport>()
+                        .map(|view| view.image_id())
+                })
+                .flatten()
+        {
+            audit.encode(frame, image);
+        }
     }
 
     fn observe_host_frame(&mut self, stats: HostFrameStats) {
         self.lab.observe_host_frame(stats);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(audit) = &mut self.audit {
+            let (tick, error) = self.lab.preview_timing_state();
+            audit.observe(self.audit_focused, tick, stats, error);
+        }
     }
 
     fn frame_policy(&self) -> FramePolicy {
@@ -302,6 +501,42 @@ mod tests {
     use super::*;
     use eui::Label;
     use eui_components::{ImageViewport, Workbench};
+
+    #[test]
+    fn all_thumbnail_rows_activate_their_native_scenes() {
+        let mut editor = FireEditor::init();
+        let items = editor
+            .runtime()
+            .scene()
+            .with_widget(editor.presets, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ListView>()
+                    .unwrap()
+                    .items()
+                    .to_vec()
+            })
+            .unwrap();
+        assert_eq!(items.len(), 12);
+        for (index, item) in items.into_iter().enumerate() {
+            assert!(item.thumbnail.is_some());
+            let action = UiAction::new(editor.presets, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Item {
+                    index,
+                    id: item.id,
+                    key: Some(item.key.clone()),
+                },
+            );
+            editor.route(&action);
+            assert_eq!(editor.preset, item.key);
+            assert!(!editor.emitters.is_empty());
+            assert!(!editor.forces.is_empty());
+        }
+        editor.open_preset("fire-tornado").unwrap();
+        assert_eq!(editor.emitters.len(), 3);
+        assert!(editor.select_hierarchy("emitters/2"));
+        assert_eq!(editor.emitter, 2);
+    }
 
     #[test]
     fn workbench_layout_and_hierarchy_use_the_campfire() {
@@ -328,7 +563,7 @@ mod tests {
         let action = UiAction::new(editor.hierarchy, UiActionKind::SelectionChanged).with_value(
             UiActionValue::Selection {
                 index: 2,
-                key: Some(UiSelectionKey::Text("emitter".into())),
+                key: Some(UiSelectionKey::Text("emitters/0".into())),
             },
         );
         editor.route(&action);
@@ -344,22 +579,98 @@ mod tests {
                     .text()
                     .to_owned()
             });
-        assert_eq!(title.as_deref(), Some("营火发射器"));
+        assert_eq!(title.as_deref(), Some(editor.emitters[0].1.as_str()));
+    }
+
+    #[test]
+    fn inspector_switches_pages_and_only_confirms_numeric_edits() {
+        let mut editor = FireEditor::init();
+        let rail = editor.inspector.pages.rail;
+        let tabs = editor.inspector.pages.tabs;
+        for (index, key) in [
+            "flame",
+            "smoke",
+            "fuel",
+            "lighting",
+            "rendering",
+            "quality",
+            "simulation",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let action = UiAction::new(rail, UiActionKind::SelectionChanged).with_value(
+                UiActionValue::Selection {
+                    index,
+                    key: Some(UiSelectionKey::Text(key.into())),
+                },
+            );
+            assert!(editor.route(&action));
+            assert_eq!(
+                editor
+                    .runtime()
+                    .scene()
+                    .with_widget(tabs, |widget| {
+                        widget
+                            .as_any()
+                            .downcast_ref::<eui::TabView>()
+                            .unwrap()
+                            .active_key()
+                            .unwrap()
+                            .to_owned()
+                    })
+                    .as_deref(),
+                Some(key)
+            );
+        }
+        let field = editor.inspector.pages.buoyancy;
+        let initial = editor.lab.campfire_settings().1.motion.buoyancy;
+        let edit = |kind| UiAction::new(field, kind).with_value(UiActionValue::Number(0.5));
+        editor.route(&edit(UiActionKind::ValueChanged));
+        assert_eq!(editor.lab.campfire_settings().1.motion.buoyancy, initial);
+        editor.route(&edit(UiActionKind::EditConfirmed));
+        assert_eq!(editor.lab.campfire_settings().1.motion.buoyancy, 0.5);
+        editor.open_preset(preset_catalog::CAMPFIRE).unwrap();
+        assert_eq!(editor.lab.campfire_settings().1.motion.buoyancy, initial);
     }
 
     #[test]
     fn wind_preview_changes_only_after_field_confirmation() {
         let mut editor = FireEditor::init();
-        let wind = editor.inspector.wind;
+        let wind = editor.inspector.force.wind_id();
         let initial = editor.lab.campfire_settings().4;
-        let action = |kind| UiAction::new(wind, kind).with_value(UiActionValue::Number(-0.5));
+        let action = |kind| UiAction::new(wind, kind).with_value(UiActionValue::Number(0.5));
         editor.route(&action(UiActionKind::ValueChanged));
         editor.route(&action(UiActionKind::EditCancelled));
         assert_eq!(editor.lab.campfire_settings().4, initial);
         editor.route(&action(UiActionKind::EditConfirmed));
-        assert_eq!(editor.lab.campfire_settings().4, -0.5);
-        editor.open_campfire();
+        assert_eq!(editor.lab.campfire_settings().4, 0.5);
+        editor.open_preset(preset_catalog::CAMPFIRE).unwrap();
         assert_eq!(editor.lab.campfire_settings().4, initial);
+    }
+
+    #[test]
+    fn force_type_replaces_parameters_and_reload_restores_wind() {
+        use cell_fire_lab::library::options::ForceField;
+        let mut editor = FireEditor::init();
+        let kind = editor.inspector.force.kind_id();
+        for index in 1..=3 {
+            let action = UiAction::new(kind, UiActionKind::SelectionChanged)
+                .with_value(UiActionValue::Selection { index, key: None });
+            assert!(editor.route(&action));
+            let field = editor.lab.preview_force().0.field;
+            assert!(match index {
+                1 => matches!(field, ForceField::Turbulence { .. }),
+                2 => matches!(field, ForceField::Vortex { .. }),
+                3 => matches!(field, ForceField::Radial { .. }),
+                _ => false,
+            });
+        }
+        editor.open_preset(preset_catalog::CAMPFIRE).unwrap();
+        assert!(matches!(
+            editor.lab.preview_force().0.field,
+            ForceField::Wind { .. }
+        ));
     }
 
     #[test]

@@ -61,6 +61,36 @@ impl RigidTransform {
         Ok(result)
     }
 
+    pub fn euler_xyz(position: Vec3, rotation: Vec3) -> Result<Self> {
+        options::vector(position, "发射器位置", -1e6, 1e6)?;
+        options::vector(rotation, "发射器旋转角度", -360.0, 360.0)?;
+        let [(sx, cx), (sy, cy), (sz, cz)] =
+            rotation.map(|deg| f64::from(deg).to_radians().sin_cos());
+        let [x, y, z] = position.map(f64::from);
+        Self::new([
+            [cy * cz, cx * sz + sx * sy * cz, sx * sz - cx * sy * cz, 0.0],
+            [
+                -cy * sz,
+                cx * cz - sx * sy * sz,
+                sx * cz + cx * sy * sz,
+                0.0,
+            ],
+            [sy, -sx * cy, cx * cy, 0.0],
+            [x, y, z, 1.0],
+        ])
+    }
+
+    fn angles_xyz(self) -> Vec3 {
+        let [x, y, z, _] = self.0;
+        let pitch = z[0].clamp(-1.0, 1.0).asin();
+        let (roll, yaw) = if z[0].abs() < 1.0 - 1e-10 {
+            ((-z[1]).atan2(z[2]), (-y[0]).atan2(x[0]))
+        } else {
+            (y[2].atan2(y[1]), 0.0)
+        };
+        [roll, pitch, yaw].map(|angle| angle.to_degrees() as f32)
+    }
+
     pub fn position(self) -> Vec3 {
         self.0[3][..3]
             .try_into()
@@ -112,10 +142,54 @@ pub struct Source {
     pub variation: Option<[f32; 2]>,
 }
 
-struct MeshEmitter {
+pub(super) struct MeshEmitter {
     surface: MeshSurface,
     cell_size: f32,
     samples: std::sync::Arc<[SurfaceSample]>,
+}
+
+/// 连续发射的几何。盒体使用独立的三轴尺寸，其他形状使用发射器半径。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmitterShape {
+    #[default]
+    Sphere,
+    Box,
+    Disk,
+    Torus,
+    Letters,
+}
+
+/// 临时预览的发射状态。持续和爆发各自保留发射量。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EmitterPreview {
+    pub options: EmitterOptions,
+    pub position: Vec3,
+    pub rotation: Vec3,
+    pub shape: EmitterShape,
+    pub size: Vec3,
+    pub burst_mode: bool,
+    pub burst: ExplosionOptions,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct EmitterPreviewState {
+    rotation: Vec3,
+    shape: EmitterShape,
+    size: Vec3,
+    burst_mode: bool,
+    burst: ExplosionOptions,
+}
+
+impl Default for EmitterPreviewState {
+    fn default() -> Self {
+        Self {
+            rotation: [0.0; 3],
+            shape: EmitterShape::Sphere,
+            size: [1.0; 3],
+            burst_mode: false,
+            burst: ExplosionOptions::default(),
+        }
+    }
 }
 
 pub struct Emitter {
@@ -123,6 +197,7 @@ pub struct Emitter {
     options: EmitterOptions,
     transform: RigidTransform,
     mesh: Option<MeshEmitter>,
+    preview: Option<EmitterPreviewState>,
 }
 
 impl Emitter {
@@ -136,6 +211,10 @@ impl Emitter {
             options: options.validate()?,
             transform,
             mesh: None,
+            preview: Some(EmitterPreviewState {
+                rotation: transform.angles_xyz(),
+                ..EmitterPreviewState::default()
+            }),
         })
     }
 
@@ -151,6 +230,7 @@ impl Emitter {
         let mut emitter = Self::sphere(id, options, transform)?;
         let surface = MeshSurface::new(positions, indices, f64::from(cell_size), seed)?;
         let samples = Self::transform_samples(&surface, transform);
+        emitter.preview = None;
         emitter.mesh = Some(MeshEmitter {
             surface,
             cell_size,
@@ -177,6 +257,9 @@ impl Emitter {
             return;
         }
         self.transform = transform;
+        if let Some(preview) = &mut self.preview {
+            preview.rotation = transform.angles_xyz();
+        }
         if let Some(mesh) = &mut self.mesh {
             mesh.samples = Self::transform_samples(&mesh.surface, transform);
         }
@@ -196,6 +279,109 @@ impl Emitter {
             .collect()
     }
 
+    pub fn preview(&self) -> Option<EmitterPreview> {
+        let state = self.preview?;
+        Some(EmitterPreview {
+            options: self.options,
+            position: self.position(),
+            rotation: state.rotation,
+            shape: state.shape,
+            size: state.size,
+            burst_mode: state.burst_mode,
+            burst: state.burst,
+        })
+    }
+
+    pub(crate) fn configure_preview(
+        &mut self,
+        preview: EmitterPreview,
+        cell_size: f32,
+        seed: u32,
+    ) -> Result<()> {
+        let previous = self
+            .preview
+            .ok_or_else(|| anyhow::anyhow!("外部网格发射器不支持形状预览替换"))?;
+        let options = preview.options.validate()?;
+        let burst = preview.burst.validate()?;
+        options::vector(preview.size, "盒体发射尺寸", 0.01, 16.0)?;
+        let transform = RigidTransform::euler_xyz(preview.position, preview.rotation)?;
+        let geometry_changed = previous.shape != preview.shape
+            || match preview.shape {
+                EmitterShape::Sphere => false,
+                EmitterShape::Box | EmitterShape::Letters => previous.size != preview.size,
+                EmitterShape::Disk | EmitterShape::Torus => options.radius != self.options.radius,
+            };
+        if geometry_changed {
+            self.mesh = Self::preview_mesh(
+                preview.shape,
+                preview.size,
+                options.radius,
+                transform,
+                cell_size,
+                seed,
+            )?;
+            self.transform = transform;
+        } else {
+            self.set_transform(transform);
+        }
+        self.options = options;
+        self.preview = Some(EmitterPreviewState {
+            rotation: preview.rotation,
+            shape: preview.shape,
+            size: preview.size,
+            burst_mode: preview.burst_mode,
+            burst,
+        });
+        Ok(())
+    }
+
+    fn preview_mesh(
+        shape: EmitterShape,
+        size: Vec3,
+        radius: f32,
+        transform: RigidTransform,
+        cell_size: f32,
+        seed: u32,
+    ) -> Result<Option<MeshEmitter>> {
+        if shape == EmitterShape::Sphere {
+            return Ok(None);
+        }
+        let triangles = super::emitter_geometry::triangles(shape, size, radius);
+        let surface = MeshSurface::new(&triangles, None, f64::from(cell_size), seed)?;
+        let samples = Self::transform_samples(&surface, transform);
+        Ok(Some(MeshEmitter {
+            surface,
+            cell_size,
+            samples,
+        }))
+    }
+
+    pub(super) fn sample_preview_grid(
+        &self,
+        cell_size: f32,
+        seed: u32,
+    ) -> Result<Option<MeshEmitter>> {
+        let Some(preview) = self.preview else {
+            return Ok(None);
+        };
+        Self::preview_mesh(
+            preview.shape,
+            preview.size,
+            self.options.radius,
+            self.transform,
+            cell_size,
+            seed,
+        )
+    }
+
+    pub(super) fn replace_preview_mesh(&mut self, mesh: MeshEmitter) {
+        self.mesh = Some(mesh);
+    }
+
+    pub(crate) fn uses_burst(&self) -> bool {
+        self.preview.is_some_and(|preview| preview.burst_mode)
+    }
+
     pub fn start(&mut self) {
         self.options.active = true;
     }
@@ -207,7 +393,7 @@ impl Emitter {
     }
 
     pub fn source(&self, include_inactive: bool) -> Option<Source> {
-        if !self.options.active && !include_inactive {
+        if self.uses_burst() || (!self.options.active && !include_inactive) {
             return None;
         }
         let shape = match &self.mesh {

@@ -239,6 +239,10 @@ opt-level = 1
 [profile.web-dev.package.eui]
 opt-level = 2
 
+# 桌面开发构建也需在前台维持火焰固定步的 CPU 预算。
+[profile.dev.package.cell_fire_lab]
+opt-level = 2
+
 [profile.test.package.eui]
 opt-level = 0
 

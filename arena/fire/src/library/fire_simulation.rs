@@ -6,8 +6,8 @@ use anyhow::{Context, Result, ensure};
 
 use super::{
     handles::{
-        Collider, ColliderFrame, Emitter, Explosion, Force, ObjectId, RigidTransform, Source,
-        SourceShape,
+        Collider, ColliderFrame, Emitter, EmitterPreview, Explosion, Force, ObjectId,
+        RigidTransform, Source, SourceShape,
     },
     options::{
         self, DebugField, Emission, EmitterOptions, ExplosionOptions, ForceOptions, SimulationGrid,
@@ -124,6 +124,29 @@ impl FireSimulation {
         self.grid
     }
 
+    /// 仅在宿主已准备好对应的新求解器后替换网格，保留场景对象和参数。
+    pub(crate) fn replace_grid(&mut self, grid: SimulationGrid) -> Result<()> {
+        let grid = grid.validate()?;
+        if grid.voxel_size != self.grid.voxel_size || grid.seed != self.grid.seed {
+            // 几何采样的偏移和密度取决于体素尺寸，准备齐全后才替换预览样本。
+            let mut replacements = Vec::new();
+            for (&id, emitter) in &self.emitters {
+                if let Some(mesh) = emitter.sample_preview_grid(grid.voxel_size, grid.seed)? {
+                    replacements.push((id, mesh));
+                }
+            }
+            for (id, mesh) in replacements {
+                self.emitters
+                    .get_mut(&id)
+                    .expect("预览发射器存在")
+                    .replace_preview_mesh(mesh);
+            }
+        }
+        self.grid = grid;
+        self.reset_clock();
+        Ok(())
+    }
+
     pub fn add_emitter(
         &mut self,
         options: EmitterOptions,
@@ -165,6 +188,36 @@ impl FireSimulation {
         self.emitters.get_mut(&id)
     }
 
+    pub fn emitter_preview(&self, id: ObjectId) -> Option<EmitterPreview> {
+        self.emitter(id)?.preview()
+    }
+
+    /// 原子更新临时发射器，保持对象标识及持续发射的力场关联。
+    pub fn configure_emitter_preview(
+        &mut self,
+        id: ObjectId,
+        preview: EmitterPreview,
+    ) -> Result<()> {
+        let emitter = self.emitters.get_mut(&id).context("发射器不存在")?;
+        emitter.configure_preview(preview, self.grid.voxel_size, self.grid.seed)?;
+        if preview.burst_mode {
+            for targets in self
+                .forces
+                .values_mut()
+                .filter_map(|force| force.targets.as_mut())
+            {
+                targets.retain(|target| *target != id);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn trigger_emitter_burst(&mut self, owner: ObjectId) -> Result<()> {
+        let preview = self.emitter_preview(owner).context("发射器不存在")?;
+        ensure!(preview.burst_mode, "发射器必须切换到爆发模式");
+        self.queue_burst(owner, preview.position, preview.burst)
+    }
+
     pub fn add_explosion(
         &mut self,
         options: ExplosionOptions,
@@ -183,8 +236,16 @@ impl FireSimulation {
     pub fn trigger(&mut self, owner: ObjectId, world_position: Option<Vec3>) -> Result<()> {
         let explosion = self.explosions.get(&owner).context("爆发对象不存在")?;
         let position = world_position.unwrap_or_else(|| explosion.transform.position());
+        self.queue_burst(owner, position, explosion.options)
+    }
+
+    fn queue_burst(
+        &mut self,
+        owner: ObjectId,
+        position: Vec3,
+        options: ExplosionOptions,
+    ) -> Result<()> {
         options::vector(position, "爆发位置", -1e6, 1e6)?;
-        let options = explosion.options;
         let id = self.next_id()?;
         self.pending.push(Burst {
             owner,
@@ -234,6 +295,8 @@ impl FireSimulation {
 
     pub fn remove(&mut self, id: ObjectId) -> bool {
         if self.emitters.remove(&id).is_some() {
+            self.pending.retain(|event| event.owner != id);
+            self.bursts.retain(|(owner, _)| *owner != id);
             for target in self
                 .forces
                 .values_mut()
@@ -389,6 +452,7 @@ impl FireSimulation {
         let anchors = self
             .emitters
             .iter()
+            .filter(|(_, emitter)| !emitter.uses_burst())
             .map(|(&id, emitter)| LightAnchor {
                 id,
                 position: emitter.position(),
@@ -435,11 +499,164 @@ impl FireSimulation {
     ) -> Result<()> {
         backend.reset()?;
         renderer.reset();
+        self.reset_clock();
+        Ok(())
+    }
+
+    fn reset_clock(&mut self) {
         self.pending.clear();
         self.bursts.clear();
         self.accumulator = 0.0;
         self.dropped = 0.0;
         self.steps = 0;
-        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::pool_layout::{BrickSize, GridDivisor};
+
+    #[test]
+    fn preview_modes_keep_the_emitter_identity_and_queue_one_burst() {
+        use crate::library::{handles::EmitterShape, options::VelocityOptions};
+
+        let mut simulation =
+            FireSimulation::new(SimulationGrid::default(), SimulationOptions::default()).unwrap();
+        let id = simulation
+            .add_emitter(
+                EmitterOptions::preset(options::EmitterKind::Fire),
+                RigidTransform::translation([1.0, 2.0, 3.0]).unwrap(),
+            )
+            .unwrap();
+        let force = simulation
+            .add_force(
+                ForceOptions {
+                    active: true,
+                    field: options::ForceField::Wind {
+                        direction: [1.0, 0.0, 0.0],
+                        strength: 0.2,
+                    },
+                },
+                Some(vec![id]),
+            )
+            .unwrap();
+        let mut preview = simulation.emitter_preview(id).unwrap();
+        preview.rotation = [0.0, 90.0, 0.0];
+        preview.options.velocity = Some(VelocityOptions {
+            direction: [1.0, 0.0, 0.0],
+            speed: 2.0,
+        });
+        for shape in [EmitterShape::Box, EmitterShape::Disk, EmitterShape::Torus] {
+            preview.shape = shape;
+            simulation.configure_emitter_preview(id, preview).unwrap();
+            let frame = simulation.collect_frame().unwrap();
+            let [source] = frame.sources.as_slice() else {
+                panic!("连续模式应保留一个发射器")
+            };
+            assert_eq!(source.id, id);
+            assert_eq!(source.position, preview.position);
+            assert!((source.velocity[2] + 2.0).abs() < 1e-5);
+            assert!(
+                matches!(&source.shape, SourceShape::Mesh { samples, .. } if !samples.is_empty())
+            );
+        }
+        let invalid = EmitterPreview {
+            size: [0.0; 3],
+            ..preview
+        };
+        assert!(simulation.configure_emitter_preview(id, invalid).is_err());
+        assert_eq!(simulation.emitter_preview(id), Some(preview));
+
+        let grid = SimulationGrid {
+            voxel_size: 0.1,
+            ..simulation.grid()
+        };
+        simulation.replace_grid(grid).unwrap();
+        let frame = simulation.collect_frame().unwrap();
+        assert!(matches!(
+            frame.sources[0].shape,
+            SourceShape::Mesh { cell_size, .. } if cell_size == grid.voxel_size
+        ));
+        assert_eq!(simulation.emitter_preview(id), Some(preview));
+
+        preview.burst_mode = true;
+        preview.burst.charge.heat = 3.0;
+        simulation.configure_emitter_preview(id, preview).unwrap();
+        assert!(simulation.collect_frame().unwrap().sources.is_empty());
+        assert_eq!(
+            simulation.force(force).unwrap().targets.as_deref(),
+            Some([].as_slice())
+        );
+        simulation.trigger_emitter_burst(id).unwrap();
+        let frame = simulation.collect_frame().unwrap();
+        let [burst] = frame.sources.as_slice() else {
+            panic!("触发仅入队一次爆发")
+        };
+        assert_ne!(burst.id, id);
+        assert_eq!(burst.position, preview.position);
+        assert!((burst.emission.heat * FIXED_DT as f32 - 3.0).abs() < 1e-5);
+        assert!(simulation.remove(id));
+        assert!(simulation.collect_frame().unwrap().sources.is_empty());
+    }
+
+    #[test]
+    fn grid_replacement_preserves_objects_and_discards_old_fluid_state() {
+        let initial_grid = SimulationGrid::default();
+        let mut options = SimulationOptions::default();
+        options.motion.buoyancy = 1.0;
+        let mut simulation = FireSimulation::new(initial_grid, options).unwrap();
+        let transform = RigidTransform::translation([0.0, 1.0, 0.0]).unwrap();
+        let emitter_options = EmitterOptions::preset(options::EmitterKind::Fire);
+        let emitter = simulation.add_emitter(emitter_options, transform).unwrap();
+        let force_options = ForceOptions {
+            active: true,
+            field: options::ForceField::Turbulence {
+                strength: 0.5,
+                scale: 2.0,
+            },
+        };
+        let force = simulation
+            .add_force(force_options, Some(vec![emitter]))
+            .unwrap();
+        let explosion = simulation
+            .add_explosion(ExplosionOptions::default(), transform)
+            .unwrap();
+        simulation.trigger(explosion, None).unwrap();
+        simulation.steps = 120;
+
+        let invalid = SimulationGrid {
+            voxel_size: f32::NAN,
+            ..initial_grid
+        };
+        assert!(simulation.replace_grid(invalid).is_err());
+        assert_eq!(simulation.grid(), initial_grid);
+        assert_eq!(simulation.steps, 120);
+        assert_eq!(simulation.pending.len(), 1);
+
+        let grid = SimulationGrid {
+            voxel_size: 0.1,
+            brick_size: BrickSize::ThirtyTwo,
+            velocity_divisor: GridDivisor::Full,
+            smoke_divisor: GridDivisor::Quarter,
+            scalar_correction: false,
+            ..initial_grid
+        };
+        simulation.replace_grid(grid).unwrap();
+        assert_eq!(simulation.grid(), grid);
+        assert_eq!(simulation.steps, 0);
+        assert!(simulation.pending.is_empty());
+        assert_eq!(simulation.options().motion.buoyancy, 1.0);
+        assert_eq!(
+            simulation.emitter(emitter).unwrap().options(),
+            emitter_options
+        );
+        assert_eq!(
+            simulation.emitter(emitter).unwrap().position(),
+            [0.0, 1.0, 0.0]
+        );
+        let force = simulation.force(force).unwrap();
+        assert_eq!(force.options(), force_options);
+        assert_eq!(force.targets.as_deref(), Some(&[emitter][..]));
     }
 }

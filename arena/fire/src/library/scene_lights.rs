@@ -10,6 +10,9 @@ use crate::engine::{
     volume_lighting::{LIGHTING_COMMON, RenderSource, VolumeLighting},
 };
 
+/// 网页的固定点光源槽位数，按相机位置的照度排名。
+pub(crate) const FIXED_LIGHTS: usize = 4;
+
 #[derive(Clone, Copy, Debug)]
 pub struct LightAnchor {
     pub id: u64,
@@ -331,7 +334,7 @@ impl SceneLights {
                 .then_with(|| a.0.cmp(&b.0))
         });
         if !clustered {
-            result.truncate(4);
+            result.truncate(FIXED_LIGHTS);
         }
         result.into_iter().map(|(_, light)| light).collect()
     }

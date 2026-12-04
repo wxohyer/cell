@@ -920,6 +920,7 @@ dependencies = [
  "eui",
  "eui_components",
  "eui_winit",
+ "gltf",
  "half",
  "math",
  "wasm-bindgen",
@@ -2184,7 +2185,10 @@ dependencies = [
  "eui",
  "eui_components",
  "eui_winit",
+ "image",
  "math",
+ "serde",
+ "serde_json",
  "wgpu",
 ]
 

@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = { workspace = true }
 bytemuck = { workspace = true }
+gltf = { workspace = true, features = ["import", "utils", "names", "KHR_texture_transform", "KHR_materials_emissive_strength"] }
 half = { workspace = true }
 eui = { path = "../../eui" }
 eui_components = { workspace = true }

@@ -3,6 +3,7 @@
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, HashMap},
+    sync::{Arc, Weak},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -21,8 +22,8 @@ use super::{
 use crate::gpu_timing::GpuTiming;
 use crate::library::{
     fire_simulation::{SimulationBackend, SimulationFrame, SolverStats},
-    handles::{ColliderFrame, SourceShape},
-    options::{DebugField, ForceField, SimulationGrid, Vec3},
+    handles::{ColliderFrame, Source, SourceShape, SurfaceSample},
+    options::{DebugField, Emission, ForceField, SimulationGrid, Vec3},
 };
 
 const TILE_WORDS: u64 = 28;
@@ -117,6 +118,52 @@ struct ActivityReadback {
     coordinates: Vec<Option<[i32; 3]>>,
 }
 
+struct PackedMesh {
+    directory_version: u64,
+    sources: Vec<MeshPayload>,
+    records: u32,
+}
+
+struct MeshPayload {
+    samples: Weak<[SurfaceSample]>,
+    area: f32,
+    emission: Emission,
+    velocity: Vec3,
+    response: f32,
+}
+
+impl MeshPayload {
+    fn new(source: &Source) -> Self {
+        let SourceShape::Mesh {
+            area, ref samples, ..
+        } = source.shape
+        else {
+            unreachable!("网格发射载荷需要表面样本");
+        };
+        Self {
+            samples: Arc::downgrade(samples),
+            area,
+            emission: source.emission,
+            velocity: source.velocity,
+            response: source.velocity_response,
+        }
+    }
+
+    fn matches(&self, source: &Source) -> bool {
+        let SourceShape::Mesh {
+            area, ref samples, ..
+        } = source.shape
+        else {
+            return false;
+        };
+        std::ptr::addr_eq(self.samples.as_ptr(), Arc::as_ptr(samples))
+            && self.area == area
+            && self.emission == source.emission
+            && self.velocity == source.velocity
+            && self.response == source.velocity_response
+    }
+}
+
 pub struct SparseFluid {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -126,6 +173,7 @@ pub struct SparseFluid {
     side: u32,
     directory: TileDirectory,
     rasterizer: MeshRasterizer,
+    packed_mesh: Option<PackedMesh>,
     version: u64,
     clusters: Vec<BrickBox>,
     cluster_tiles: Vec<[i32; 4]>,
@@ -180,6 +228,10 @@ fn buffer(device: &wgpu::Device, name: &str, size: u64, usage: wgpu::BufferUsage
 }
 
 impl SparseFluid {
+    pub(crate) fn grid(&self) -> SimulationGrid {
+        self.grid
+    }
+
     /// 在给定容量内创建完整的砖块分配、对流、压力投影及渲染读出资源。
     pub fn new(
         device: &wgpu::Device,
@@ -375,6 +427,7 @@ impl SparseFluid {
             side,
             directory: TileDirectory::new(true),
             rasterizer: MeshRasterizer::default(),
+            packed_mesh: None,
             version: 0,
             clusters: Vec::new(),
             cluster_tiles: Vec::new(),
@@ -757,7 +810,7 @@ impl SparseFluid {
         let mut collider_bins = Vec::new();
         let mut force_bins = Vec::new();
         let mut emitters = Vec::new();
-        let mut mesh_cells = BTreeMap::<[i32; 3], ([f32; 4], [f32; 4])>::new();
+        let mesh_records = self.pack_mesh_sources(frame)?;
         for source in &frame.sources {
             if let SourceShape::Sphere { radius } = source.shape {
                 let bounds = self.rasterizer.bounds(source)?.grow(2.0 * brick_width);
@@ -791,52 +844,7 @@ impl SparseFluid {
                     rate.fuel,
                     0.0,
                 ]);
-            } else {
-                for (&position, &coverage) in self.rasterizer.coverage(source, cell)? {
-                    let (scalar, motion) = mesh_cells.entry(position).or_default();
-                    scalar[0] = scalar[0].max(source.emission.flame * coverage);
-                    scalar[1] += source.emission.heat * coverage;
-                    scalar[2] += source.emission.smoke * coverage;
-                    scalar[3] += source.emission.fuel * coverage;
-                    let response = source.velocity_response * coverage;
-                    for (axis, value) in motion.iter_mut().take(3).enumerate() {
-                        *value += source.velocity[axis] * response;
-                    }
-                    motion[3] += response;
-                }
             }
-        }
-        let mut mesh_table = vec![-1_i32; bricks];
-        let mut mesh_records = vec![[0_u32; 12]];
-        for (pos, (scalar, motion)) in mesh_cells {
-            let Some(id) = self
-                .directory
-                .brick_id(pos.map(|axis| axis.div_euclid(brick_cells)))
-            else {
-                continue;
-            };
-            let entry = if mesh_table[id] == -1 {
-                let table = (mesh_table.len() - bricks) / brick_cells.pow(3) as usize;
-                mesh_table[id] = i32::try_from(table)?;
-                ensure!(
-                    mesh_table.len().saturating_add(brick_cells.pow(3) as usize) <= 16_777_216,
-                    "网格发射页表超出预算"
-                );
-                mesh_table.resize(mesh_table.len() + brick_cells.pow(3) as usize, 0);
-                table
-            } else {
-                mesh_table[id] as usize
-            };
-            let [x, y, z] = pos.map(|axis| axis.rem_euclid(brick_cells) as usize);
-            let local = x + y * brick_cells as usize + z * brick_cells.pow(2) as usize;
-            mesh_table[bricks + entry * brick_cells.pow(3) as usize + local] =
-                i32::try_from(mesh_records.len())?;
-            let [x, y, z] = pos;
-            let mut record = [0; 12];
-            record[..3].copy_from_slice(&[x as u32, y as u32, z as u32]);
-            record[4..8].copy_from_slice(&scalar.map(f32::to_bits));
-            record[8..].copy_from_slice(&motion.map(f32::to_bits));
-            mesh_records.push(record);
         }
         let mut colliders = Vec::new();
         let mut occupancy = Vec::<u32>::new();
@@ -996,12 +1004,95 @@ impl SparseFluid {
             self.pressure_solver.invalidate_geometry();
         }
         self.scene_upload(9, &emitters)?;
-        self.scene_upload(26, &mesh_table)?;
-        self.scene_upload(27, &mesh_records)?;
         self.scene_upload(30, &forces)?;
         self.scene_upload(31, &force_coverage)?;
         self.scene_upload(70, &lists)?;
-        Ok(u32::try_from(mesh_records.len() - 1)?)
+        Ok(mesh_records)
+    }
+
+    fn pack_mesh_sources(&mut self, frame: &SimulationFrame) -> Result<u32> {
+        let sources = || {
+            frame
+                .sources
+                .iter()
+                .filter(|source| matches!(source.shape, SourceShape::Mesh { .. }))
+        };
+        let directory_version = self.directory.version();
+        let count = sources().count();
+        let cell = self.grid.voxel_size;
+        // 按瓦片槽位和发射载荷复用已经上传的网格页表，保留静态表面原有精度。
+        if let Some(cached) = &self.packed_mesh
+            && (count == 0 || cached.directory_version == directory_version)
+            && cached.sources.len() == count
+            && cached
+                .sources
+                .iter()
+                .zip(sources())
+                .all(|(payload, source)| payload.matches(source))
+        {
+            for source in sources() {
+                self.rasterizer.coverage(source, cell)?;
+            }
+            return Ok(cached.records);
+        }
+        let bricks = (self.tiles * TILE_BRICK_COUNT) as usize;
+        let brick_cells = self.grid.brick_size as i32;
+        let mut mesh_cells = BTreeMap::<[i32; 3], ([f32; 4], [f32; 4])>::new();
+        for source in sources() {
+            for (&position, &coverage) in self.rasterizer.coverage(source, cell)? {
+                let (scalar, motion) = mesh_cells.entry(position).or_default();
+                scalar[0] = scalar[0].max(source.emission.flame * coverage);
+                scalar[1] += source.emission.heat * coverage;
+                scalar[2] += source.emission.smoke * coverage;
+                scalar[3] += source.emission.fuel * coverage;
+                let response = source.velocity_response * coverage;
+                for (axis, value) in motion.iter_mut().take(3).enumerate() {
+                    *value += source.velocity[axis] * response;
+                }
+                motion[3] += response;
+            }
+        }
+        let mut mesh_table = vec![-1_i32; bricks];
+        let mut mesh_records = vec![[0_u32; 12]];
+        for (pos, (scalar, motion)) in mesh_cells {
+            let Some(id) = self
+                .directory
+                .brick_id(pos.map(|axis| axis.div_euclid(brick_cells)))
+            else {
+                continue;
+            };
+            let entry = if mesh_table[id] == -1 {
+                let table = (mesh_table.len() - bricks) / brick_cells.pow(3) as usize;
+                mesh_table[id] = i32::try_from(table)?;
+                ensure!(
+                    mesh_table.len().saturating_add(brick_cells.pow(3) as usize) <= 16_777_216,
+                    "网格发射页表超出预算"
+                );
+                mesh_table.resize(mesh_table.len() + brick_cells.pow(3) as usize, 0);
+                table
+            } else {
+                mesh_table[id] as usize
+            };
+            let [x, y, z] = pos.map(|axis| axis.rem_euclid(brick_cells) as usize);
+            let local = x + y * brick_cells as usize + z * brick_cells.pow(2) as usize;
+            mesh_table[bricks + entry * brick_cells.pow(3) as usize + local] =
+                i32::try_from(mesh_records.len())?;
+            let [x, y, z] = pos;
+            let mut record = [0; 12];
+            record[..3].copy_from_slice(&[x as u32, y as u32, z as u32]);
+            record[4..8].copy_from_slice(&scalar.map(f32::to_bits));
+            record[8..].copy_from_slice(&motion.map(f32::to_bits));
+            mesh_records.push(record);
+        }
+        self.scene_upload(26, &mesh_table)?;
+        self.scene_upload(27, &mesh_records)?;
+        let records = u32::try_from(mesh_records.len() - 1)?;
+        self.packed_mesh = Some(PackedMesh {
+            directory_version,
+            sources: sources().map(MeshPayload::new).collect(),
+            records,
+        });
+        Ok(records)
     }
 
     fn parameters(&mut self, frame: &SimulationFrame, dt: f32, mesh_records: u32) -> Result<()> {
@@ -1704,6 +1795,7 @@ impl SimulationBackend for SparseFluid {
 
     fn reset(&mut self) -> Result<()> {
         self.directory = TileDirectory::new(true);
+        self.packed_mesh = None;
         self.boxes.clear();
         self.tables.clear();
         self.clusters.clear();
@@ -1868,5 +1960,53 @@ impl SparseFluid {
             dispatch: &self.dispatch,
             dispatch_offsets: [FIELD, SMOKE_RENDER, ACTIVE, ZEROED],
         }
+    }
+}
+
+#[cfg(test)]
+mod packed_mesh_tests {
+    use super::*;
+
+    #[test]
+    fn static_mesh_payload_reuses_samples_and_invalidates_on_edits() {
+        let samples: Arc<[SurfaceSample]> = vec![SurfaceSample {
+            position: [0.0, 1.0, 0.0],
+            weight: 1.0,
+        }]
+        .into();
+        let source = Source {
+            id: 1,
+            shape: SourceShape::Mesh {
+                area: 1.0,
+                cell_size: 0.05,
+                samples: samples.clone(),
+            },
+            position: [0.0, 1.0, 0.0],
+            emission: Emission {
+                flame: 1.0,
+                heat: 2.0,
+                ..Default::default()
+            },
+            velocity: [0.0; 3],
+            velocity_response: 0.0,
+            outward_speed: 0.0,
+            variation: None,
+        };
+        let packed = MeshPayload::new(&source);
+        assert!(packed.matches(&source.clone()));
+        let mut edited = source.clone();
+        edited.emission.heat = 0.5;
+        assert!(!packed.matches(&edited));
+        let mut moved = source;
+        moved.shape = SourceShape::Mesh {
+            area: 1.0,
+            cell_size: 0.05,
+            samples: vec![SurfaceSample {
+                position: [0.2, 1.0, 0.0],
+                weight: 1.0,
+            }]
+            .into(),
+        };
+        assert!(!packed.matches(&moved));
     }
 }

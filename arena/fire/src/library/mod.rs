@@ -2,6 +2,7 @@
 
 use anyhow::{Result, ensure};
 
+mod emitter_geometry;
 pub mod fire_simulation;
 pub mod handles;
 

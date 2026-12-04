@@ -97,14 +97,16 @@ fn scene(origin: vec3f, ray: vec3f) -> Solid {
     return hit;
 }
 
-// 用 Fire Pro 的归一化热量响应驱动手配 RGB 色带。
+@group(0) @binding(3) var blackbody_spectrum: texture_2d<f32>;
+
+// 将对流热量映射到光谱色，并恢复相对于 1800 K 的辐亮度。
 fn flame_color(heat: f32) -> vec3f {
-    let hot = heat / (heat + 2.0);
-    let rust = vec3f(0.65, 0.018, 0.002);
-    let orange = vec3f(3.8, 0.31, 0.012);
-    let gold = vec3f(12.5, 5.0, 0.44);
-    return mix(mix(rust, orange, smoothstep(0.08, 0.53, hot)),
-        gold, smoothstep(0.48, 0.75, hot));
+    let kelvin = 800.0 + heat / (heat + 2.0) * (3200.0 - 800.0);
+    let width = f32(textureDimensions(blackbody_spectrum).x);
+    let normalized = clamp((kelvin - 500.0) / 9500.0, 0.0, 1.0);
+    let u = (normalized * (width - 1.0) + 0.5) / width;
+    let spectrum = textureSampleLevel(blackbody_spectrum, linear_sampler, vec2f(u, 0.5), 0.0);
+    return spectrum.rgb * exp2(clamp(spectrum.a, -24.0, 10.0));
 }
 
 fn debug_source(values: vec3f, mode: u32) -> vec4f {

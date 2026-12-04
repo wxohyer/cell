@@ -1,0 +1,433 @@
+//! 火焰对象的生命周期、固定时间步、爆发队列及渲染协调。
+
+use std::collections::BTreeMap;
+
+use anyhow::{Context, Result, ensure};
+
+use super::{
+    handles::{
+        Collider, ColliderFrame, Emitter, Explosion, Force, ObjectId, RigidTransform, Source,
+        SourceShape,
+    },
+    options::{
+        self, DebugField, Emission, EmitterOptions, ExplosionOptions, ForceOptions, SimulationGrid,
+        SimulationOptions, Vec3,
+    },
+    scene_lights::LightAnchor,
+    scene_volume_renderer::{SceneVolumeRenderer, VolumeView},
+};
+use crate::engine::volume_lighting::RenderSource;
+
+pub const FIXED_DT: f64 = 1.0 / 60.0;
+
+pub struct ForceFrame {
+    pub options: ForceOptions,
+    /// None 作用于全局；空列表表示没有剩余目标。
+    pub targets: Option<Vec<Source>>,
+}
+
+pub struct SimulationFrame {
+    pub options: SimulationOptions,
+    pub sources: Vec<Source>,
+    pub forces: Vec<ForceFrame>,
+    pub colliders: Vec<ColliderFrame>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SolverStats {
+    pub memory_bytes: u64,
+    pub grid_limited: bool,
+    pub active_voxels: u64,
+}
+
+/// 稀疏求解器的宿主接口。几何和光照资源由求解器持有，渲染器按帧借用。
+pub trait SimulationBackend {
+    fn step(&mut self, frame: &SimulationFrame, dt: f32) -> Result<()>;
+    fn reset(&mut self) -> Result<()>;
+    fn set_debug(&mut self, field: DebugField);
+    fn stats(&self) -> SolverStats;
+    fn render_source(&self) -> RenderSource<'_>;
+    fn velocity(&self) -> &wgpu::Texture;
+    fn solver_field(&self) -> &wgpu::Texture;
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SimulationStats {
+    pub simulation_time: f64,
+    pub dropped_time: f64,
+    pub estimated_memory_bytes: u64,
+    pub grid_limited: bool,
+    pub active_voxels: u64,
+}
+
+struct Burst {
+    owner: ObjectId,
+    anchor: LightAnchor,
+    options: ExplosionOptions,
+}
+
+pub struct FireSimulation {
+    grid: SimulationGrid,
+    options: SimulationOptions,
+    emitters: BTreeMap<ObjectId, Emitter>,
+    explosions: BTreeMap<ObjectId, Explosion>,
+    forces: BTreeMap<ObjectId, Force>,
+    colliders: BTreeMap<ObjectId, Collider>,
+    pending: Vec<Burst>,
+    bursts: Vec<(ObjectId, LightAnchor)>,
+    next_id: ObjectId,
+    accumulator: f64,
+    dropped: f64,
+    steps: u64,
+    debug: DebugField,
+    debug_bricks: bool,
+}
+
+impl FireSimulation {
+    pub fn new(grid: SimulationGrid, options: SimulationOptions) -> Result<Self> {
+        Ok(Self {
+            grid: grid.validate()?,
+            options: options.validate()?,
+            emitters: BTreeMap::new(),
+            explosions: BTreeMap::new(),
+            forces: BTreeMap::new(),
+            colliders: BTreeMap::new(),
+            pending: Vec::new(),
+            bursts: Vec::new(),
+            next_id: 1,
+            accumulator: 0.0,
+            dropped: 0.0,
+            steps: 0,
+            debug: DebugField::Beauty,
+            debug_bricks: false,
+        })
+    }
+
+    fn next_id(&mut self) -> Result<ObjectId> {
+        let id = self.next_id;
+        self.next_id = id.checked_add(1).context("火焰对象标识已用尽")?;
+        Ok(id)
+    }
+
+    pub fn configure(&mut self, options: SimulationOptions) -> Result<()> {
+        self.options = options.validate()?;
+        Ok(())
+    }
+
+    pub fn options(&self) -> SimulationOptions {
+        self.options
+    }
+    pub fn grid(&self) -> SimulationGrid {
+        self.grid
+    }
+
+    pub fn add_emitter(
+        &mut self,
+        options: EmitterOptions,
+        transform: RigidTransform,
+    ) -> Result<ObjectId> {
+        let id = self.next_id()?;
+        self.emitters
+            .insert(id, Emitter::sphere(id, options, transform)?);
+        Ok(id)
+    }
+
+    pub fn add_mesh_emitter(
+        &mut self,
+        options: EmitterOptions,
+        transform: RigidTransform,
+        positions: &[[f64; 3]],
+        indices: Option<&[u32]>,
+    ) -> Result<ObjectId> {
+        let id = self.next_id()?;
+        self.emitters.insert(
+            id,
+            Emitter::mesh(
+                id,
+                options,
+                transform,
+                positions,
+                indices,
+                self.grid.voxel_size,
+                self.grid.seed,
+            )?,
+        );
+        Ok(id)
+    }
+
+    pub fn emitter(&self, id: ObjectId) -> Option<&Emitter> {
+        self.emitters.get(&id)
+    }
+    pub fn emitter_mut(&mut self, id: ObjectId) -> Option<&mut Emitter> {
+        self.emitters.get_mut(&id)
+    }
+
+    pub fn add_explosion(
+        &mut self,
+        options: ExplosionOptions,
+        transform: RigidTransform,
+    ) -> Result<ObjectId> {
+        let id = self.next_id()?;
+        self.explosions
+            .insert(id, Explosion::new(options, transform)?);
+        Ok(id)
+    }
+
+    pub fn explosion_mut(&mut self, id: ObjectId) -> Option<&mut Explosion> {
+        self.explosions.get_mut(&id)
+    }
+
+    pub fn trigger(&mut self, owner: ObjectId, world_position: Option<Vec3>) -> Result<()> {
+        let explosion = self.explosions.get(&owner).context("爆发对象不存在")?;
+        let position = world_position.unwrap_or_else(|| explosion.transform.position());
+        options::vector(position, "爆发位置", -1e6, 1e6)?;
+        let options = explosion.options;
+        let id = self.next_id()?;
+        self.pending.push(Burst {
+            owner,
+            anchor: LightAnchor {
+                id,
+                position,
+                transient: true,
+            },
+            options,
+        });
+        Ok(())
+    }
+
+    pub fn add_force(
+        &mut self,
+        options: ForceOptions,
+        targets: Option<Vec<ObjectId>>,
+    ) -> Result<ObjectId> {
+        ensure!(
+            targets
+                .iter()
+                .flatten()
+                .all(|id| self.emitters.contains_key(id)),
+            "力场包含未知的发射器目标"
+        );
+        let id = self.next_id()?;
+        self.forces.insert(id, Force::new(options, targets)?);
+        Ok(id)
+    }
+
+    pub fn force(&self, id: ObjectId) -> Option<&Force> {
+        self.forces.get(&id)
+    }
+    pub fn force_mut(&mut self, id: ObjectId) -> Option<&mut Force> {
+        self.forces.get_mut(&id)
+    }
+
+    pub fn add_collider(&mut self, collider: Collider) -> Result<ObjectId> {
+        let id = self.next_id()?;
+        self.colliders.insert(id, collider);
+        Ok(id)
+    }
+
+    pub fn collider_mut(&mut self, id: ObjectId) -> Option<&mut Collider> {
+        self.colliders.get_mut(&id)
+    }
+
+    pub fn remove(&mut self, id: ObjectId) -> bool {
+        if self.emitters.remove(&id).is_some() {
+            for target in self
+                .forces
+                .values_mut()
+                .filter_map(|force| force.targets.as_mut())
+            {
+                target.retain(|target| *target != id);
+            }
+            true
+        } else if self.explosions.remove(&id).is_some() {
+            self.pending.retain(|event| event.owner != id);
+            self.bursts.retain(|(owner, _)| *owner != id);
+            true
+        } else {
+            self.forces.remove(&id).is_some() || self.colliders.remove(&id).is_some()
+        }
+    }
+
+    pub fn set_debug(&mut self, field: DebugField) {
+        self.debug = field;
+    }
+
+    /// 显示当前 GPU 页表中已分配的砖块边线，可叠加在任意调试场上。
+    pub fn show_bricks(&mut self, enabled: bool) {
+        self.debug_bricks = enabled;
+    }
+
+    fn collect_frame(&mut self) -> Result<SimulationFrame> {
+        let mut sources: Vec<_> = self
+            .emitters
+            .values()
+            .filter_map(|emitter| emitter.source(false))
+            .collect();
+        sources.extend(self.pending.iter().map(|event| {
+            let options = event.options;
+            Source {
+                id: event.anchor.id,
+                shape: SourceShape::Sphere {
+                    radius: options.radius,
+                },
+                position: event.anchor.position,
+                emission: Emission {
+                    flame: options.charge.flame,
+                    heat: options.charge.heat / FIXED_DT as f32,
+                    smoke: options.charge.smoke / FIXED_DT as f32,
+                    fuel: options.charge.fuel / FIXED_DT as f32,
+                },
+                velocity: [0.0; 3],
+                velocity_response: if options.outward_speed > 0.0 {
+                    60.0
+                } else {
+                    0.0
+                },
+                outward_speed: options.outward_speed,
+                variation: Some([options.variation_period, options.variation_strength]),
+            }
+        }));
+        let forces = self
+            .forces
+            .values()
+            .filter_map(|force| {
+                let options = force.options();
+                options.active.then(|| ForceFrame {
+                    options,
+                    targets: force.targets.as_ref().map(|targets| {
+                        targets
+                            .iter()
+                            .filter_map(|id| self.emitters.get(id)?.source(true))
+                            .collect()
+                    }),
+                })
+            })
+            .collect();
+        let colliders = self
+            .colliders
+            .values_mut()
+            .map(|collider| collider.frame(self.grid.voxel_size))
+            .collect::<Result<_>>()?;
+        Ok(SimulationFrame {
+            options: self.options,
+            sources,
+            forces,
+            colliders,
+        })
+    }
+
+    /// 每次调用至多接受一个固定步。GPU 求解失败时保留爆发队列以便调用方重试。
+    pub fn update(
+        &mut self,
+        delta_seconds: f64,
+        backend: &mut impl SimulationBackend,
+    ) -> Result<bool> {
+        ensure!(
+            delta_seconds.is_finite() && delta_seconds >= 0.0,
+            "仿真时间增量无效"
+        );
+        backend.set_debug(self.debug);
+        let accumulated = self.accumulator + delta_seconds;
+        ensure!(accumulated.is_finite(), "仿真时间累积溢出");
+        if accumulated + 1e-12 < FIXED_DT {
+            self.accumulator = accumulated;
+            return Ok(false);
+        }
+        let rest = (accumulated - FIXED_DT).max(0.0);
+        let remainder = rest % FIXED_DT;
+        let dropped = self.dropped + rest - remainder;
+        ensure!(dropped.is_finite(), "丢弃的仿真时间累积溢出");
+        let next_step = self.steps.checked_add(1).context("仿真步数已用尽")?;
+        backend.step(&self.collect_frame()?, FIXED_DT as f32)?;
+        self.accumulator = remainder;
+        self.dropped = dropped;
+        self.steps = next_step;
+        if self.options.lighting.illuminate_scene {
+            self.bursts
+                .extend(self.pending.iter().map(|event| (event.owner, event.anchor)));
+        } else {
+            self.bursts.clear();
+        }
+        self.pending.clear();
+        Ok(true)
+    }
+
+    pub fn encode_volume(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        backend: &impl SimulationBackend,
+        renderer: &mut SceneVolumeRenderer,
+        view: &VolumeView<'_>,
+    ) -> Result<()> {
+        renderer.set_debug(self.debug);
+        renderer.show_bricks(self.debug_bricks);
+        renderer.encode(
+            queue,
+            encoder,
+            &backend.render_source(),
+            backend.velocity(),
+            backend.solver_field(),
+            self.grid,
+            self.options,
+            view,
+        )
+    }
+
+    pub fn update_lighting(
+        &mut self,
+        queue: &wgpu::Queue,
+        backend: &impl SimulationBackend,
+        renderer: &mut SceneVolumeRenderer,
+    ) -> Result<bool> {
+        self.bursts
+            .retain(|(_, anchor)| !renderer.lights().finished(anchor.id));
+        let anchors = self
+            .emitters
+            .iter()
+            .map(|(&id, emitter)| LightAnchor {
+                id,
+                position: emitter.position(),
+                transient: false,
+            })
+            .chain(self.bursts.iter().map(|(_, anchor)| *anchor))
+            .collect::<Vec<_>>();
+        renderer.sample_lights(
+            queue,
+            &backend.render_source(),
+            &anchors,
+            self.grid,
+            self.options,
+        )
+    }
+
+    pub fn stats(
+        &self,
+        backend: &impl SimulationBackend,
+        renderer: &SceneVolumeRenderer,
+    ) -> SimulationStats {
+        let solver = backend.stats();
+        SimulationStats {
+            simulation_time: self.steps as f64 * FIXED_DT,
+            dropped_time: self.dropped,
+            estimated_memory_bytes: solver.memory_bytes.saturating_add(renderer.memory_bytes()),
+            grid_limited: solver.grid_limited,
+            active_voxels: solver.active_voxels,
+        }
+    }
+
+    pub fn reset(
+        &mut self,
+        backend: &mut impl SimulationBackend,
+        renderer: &mut SceneVolumeRenderer,
+    ) -> Result<()> {
+        backend.reset()?;
+        renderer.reset();
+        self.pending.clear();
+        self.bursts.clear();
+        self.accumulator = 0.0;
+        self.dropped = 0.0;
+        self.steps = 0;
+        Ok(())
+    }
+}

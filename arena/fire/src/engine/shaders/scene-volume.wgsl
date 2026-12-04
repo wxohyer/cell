@@ -48,6 +48,11 @@ fn fireProSceneVolume(
   let jitter = fireProJitter(vec2u(uv * viewport), sampling.y);
   if displayField > .5 {
     let shift = u32(grid.y);
+    let brick_size = grid.x * exp2(grid.y);
+    let safe_ray = select(vec3f(0.000001), ray.direction, abs(ray.direction) > vec3f(0.000001));
+    let exit_side = select(vec3f(0), vec3f(1), ray.direction > vec3f(0));
+    // 调试色带读逐体素值，空页直接跨过整个砖块。
+    let debug_step = fireProStep(grid, span.z, min(sampling.x, 96.0));
     var t = span.x;
     var transmittance = 1.0;
     var radiance = vec3f(0);
@@ -62,8 +67,15 @@ fn fireProSceneVolume(
         }
         continue;
       }
-      let ds = min(stepSize, min(end, cursor.exit) - t);
-      let cell = (ray.origin + ray.direction * (t + jitter * ds)) / grid.x;
+      let ds = min(debug_step, min(end, cursor.exit) - t);
+      let p = ray.origin + ray.direction * (t + jitter * ds);
+      let cell = p / grid.x;
+      if fireProPage(pages, cursor.box, vec3i(floor(cell)) >> vec3u(shift)) < 0 {
+        let edge = (floor(p / brick_size) + exit_side) * brick_size;
+        let distance = min3((edge - p) / safe_ray);
+        t = min(t + max(1.0, floor(distance / debug_step) + 1.0) * debug_step, cursor.exit);
+        continue;
+      }
       // Velocity spacing and brick footprint are independent.
       let velocityShift = shift - u32(log2(velocityDivisor));
       let velocityCell = cell / velocityDivisor;
@@ -103,9 +115,7 @@ fn fireProSceneVolume(
           velocityCell);
         scalar = select(raw / (spacing * spacing), raw / spacing, displayField < 9.5);
       } else {
-        let f = fireProReconstruct(
-          fields, linearSampler, pages, cursor.box, shift, cell, reconstructionFilter,
-        );
+        let f = fireProField(fields, linearSampler, pages, cursor.box, shift, cell);
         if displayField < 1.5 {
           scalar = f.z;
         } else if displayField < 2.5 {

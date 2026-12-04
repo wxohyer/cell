@@ -17,6 +17,7 @@ pub struct Uniform {
     pub optics: [f32; 4],
     pub simulation: [f32; 4],
     pub control: [u32; 4],
+    pub stage_light: [f32; 4],
 }
 
 pub struct FireGpu {
@@ -31,7 +32,7 @@ pub struct FireGpu {
 }
 
 impl FireGpu {
-    pub fn new(device: Arc<wgpu::Device>) -> Self {
+    pub fn new(device: Arc<wgpu::Device>, queue: &wgpu::Queue) -> Self {
         let shader = |label, source: &'static str| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -144,12 +145,23 @@ impl FireGpu {
                 ],
             })
         });
+        let spectrum = crate::engine::blackbody_lut::create_blackbody_texture(&device, queue)
+            .create_view(&Default::default());
         let preview_layout = preview.get_bind_group_layout(0);
         let preview_groups = std::array::from_fn(|index| {
+            let [parameters, field, sampler] = common_entries(index);
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("fire preview field"),
                 layout: &preview_layout,
-                entries: &common_entries(index),
+                entries: &[
+                    parameters,
+                    field,
+                    sampler,
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&spectrum),
+                    },
+                ],
             })
         });
         Self {

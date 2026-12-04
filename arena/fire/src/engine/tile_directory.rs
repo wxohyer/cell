@@ -1,0 +1,311 @@
+//! 稀疏求解器和渲染器共享的世界瓦片目录。
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{Result, ensure};
+
+use super::volume_lighting::BrickBox;
+
+pub const BRICKS_PER_TILE: i32 = 4;
+pub const TILE_BRICK_COUNT: u32 = 64;
+pub const RECORD_WORDS: usize = 32;
+pub const HASH_ROW: usize = 256;
+const LINGER_STEPS: u64 = 60;
+type Coord = [i32; 3];
+
+#[derive(Clone, Copy)]
+struct Tile {
+    coord: Coord,
+    needed: u64,
+    closing: bool,
+}
+
+pub struct TileTables {
+    pub records: Vec<i32>,
+    pub hash: Vec<[i32; 4]>,
+    pub tiles: Vec<[i32; 4]>,
+    pub boxes: Vec<BrickBox>,
+}
+
+#[derive(Default)]
+pub struct TileDirectory {
+    entries: BTreeMap<Coord, usize>,
+    slots: Vec<Option<Tile>>,
+    free: BTreeSet<usize>,
+    created: BTreeSet<usize>,
+    ground: bool,
+    changed: bool,
+    version: u64,
+}
+
+impl TileDirectory {
+    pub fn new(ground: bool) -> Self {
+        Self {
+            ground,
+            changed: true,
+            ..Default::default()
+        }
+    }
+
+    pub fn slots_used(&self) -> usize {
+        self.slots.len()
+    }
+    pub fn changed(&self) -> bool {
+        self.changed
+    }
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    pub fn coordinates(&self) -> impl Iterator<Item = Option<Coord>> + '_ {
+        self.slots.iter().map(|tile| tile.map(|tile| tile.coord))
+    }
+
+    pub fn set_ground(&mut self, ground: bool) {
+        if self.ground == ground {
+            return;
+        }
+        self.ground = ground;
+        if ground {
+            for tile in self.slots.iter_mut().flatten() {
+                if tile.coord[1] < 0 {
+                    tile.closing = true;
+                }
+            }
+        }
+        self.changed = true;
+    }
+
+    pub fn slot(&self, tile: Coord) -> Option<usize> {
+        self.entries.get(&tile).copied()
+    }
+
+    pub fn brick_id(&self, brick: Coord) -> Option<usize> {
+        let tile = brick.map(|axis| axis.div_euclid(BRICKS_PER_TILE));
+        let [x, y, z] = brick.map(|axis| axis.rem_euclid(BRICKS_PER_TILE) as usize);
+        Some(self.slot(tile)? * TILE_BRICK_COUNT as usize + x + y * 4 + z * 16)
+    }
+
+    /// 超出预算时不改变已有目录，也不分配部分包围盒。
+    pub fn need(&mut self, min: Coord, max: Coord, step: u64, capacity: usize) -> Result<()> {
+        let mut min = min;
+        if self.ground {
+            min[1] = min[1].max(0);
+        }
+        if (0..3).any(|i| min[i] > max[i]) {
+            return Ok(());
+        }
+        ensure!(
+            min.iter()
+                .chain(&max)
+                .all(|n| (-536_870_911..=536_870_910).contains(n)),
+            "瓦片坐标超出砖块地址范围"
+        );
+        let count = (0..3).try_fold(1_u64, |total, i| {
+            total.checked_mul((i64::from(max[i]) - i64::from(min[i]) + 1) as u64)
+        });
+        ensure!(
+            count.is_some_and(|count| count <= capacity as u64),
+            "请求的瓦片包围盒超出容量"
+        );
+        let coordinates = (min[2]..=max[2]).flat_map(|z| {
+            (min[1]..=max[1]).flat_map(move |y| (min[0]..=max[0]).map(move |x| [x, y, z]))
+        });
+        let extra = coordinates
+            .clone()
+            .filter(|coord| !self.entries.contains_key(coord))
+            .count();
+        ensure!(
+            self.entries.len().saturating_add(extra) <= capacity,
+            "瓦片目录已满"
+        );
+        for coord in coordinates {
+            if let Some(&slot) = self.entries.get(&coord) {
+                let tile = self.slots[slot].as_mut().expect("目录中的瓦片必须有槽位");
+                tile.needed = step;
+                if tile.closing {
+                    tile.closing = false;
+                    self.changed = true;
+                }
+                continue;
+            }
+            let tile = Tile {
+                coord,
+                needed: step,
+                closing: false,
+            };
+            let slot = if let Some(slot) = self.free.pop_first() {
+                self.slots[slot] = Some(tile);
+                slot
+            } else {
+                self.slots.push(Some(tile));
+                self.slots.len() - 1
+            };
+            self.entries.insert(coord, slot);
+            self.created.insert(slot);
+            self.changed = true;
+        }
+        Ok(())
+    }
+
+    /// GPU 已处理上一轮关闭标记后，回收对应的瓦片槽位。
+    pub fn retire(&mut self, step: u64) {
+        for (slot, entry) in self.slots.iter_mut().enumerate() {
+            let Some(tile) = entry.as_mut() else {
+                continue;
+            };
+            if tile.closing {
+                self.entries.remove(&tile.coord);
+                self.free.insert(slot);
+                self.created.remove(&slot);
+                *entry = None;
+                self.changed = true;
+            } else if step.saturating_sub(tile.needed) > LINGER_STEPS {
+                tile.closing = true;
+                self.changed = true;
+            }
+        }
+        while self.slots.last().is_some_and(Option::is_none) {
+            self.slots.pop();
+            self.free.remove(&self.slots.len());
+        }
+    }
+
+    pub fn take_created(&mut self) -> impl Iterator<Item = usize> {
+        std::mem::take(&mut self.created).into_iter()
+    }
+
+    pub fn tables(&mut self, capacity: usize) -> Result<TileTables> {
+        ensure!(
+            capacity >= self.slots.len() && capacity <= u16::MAX as usize,
+            "瓦片表容量无效"
+        );
+        let (clusters, cluster_of) = self.clusters();
+        let mut records = vec![-1; capacity * RECORD_WORDS];
+        let hash_len = (self.entries.len() * 2).max(HASH_ROW).next_power_of_two();
+        let mut hash = vec![[-1; 4]; hash_len];
+        let mut tiles = vec![[0, 0, 0, -1]; capacity];
+        for (slot, record) in records.chunks_exact_mut(RECORD_WORDS).enumerate() {
+            let Some(tile) = self.slots.get(slot).copied().flatten() else {
+                record[..4].fill(0);
+                continue;
+            };
+            let [x, y, z] = tile.coord;
+            record[..4].copy_from_slice(&[x, y, z, if tile.closing { 2 } else { 1 }]);
+            let mut entry = tile_hash(tile.coord) as usize & (hash_len - 1);
+            while hash[entry][3] >= 0 {
+                entry = (entry + 1) & (hash_len - 1);
+            }
+            hash[entry] = [x, y, z, slot as i32];
+            for (offset, neighbor) in neighbors(tile.coord).enumerate() {
+                if let Some(slot) = self.slot(neighbor) {
+                    record[4 + offset] = slot as i32;
+                }
+            }
+            tiles[slot] = [x, y, z, cluster_of[slot] as i32];
+        }
+        self.changed = false;
+        self.version = self.version.wrapping_add(1);
+        let boxes = clusters
+            .into_iter()
+            .map(|(min, max)| BrickBox {
+                min: min.map(|axis| axis * BRICKS_PER_TILE),
+                max: max.map(|axis| axis * BRICKS_PER_TILE + BRICKS_PER_TILE - 1),
+            })
+            .collect();
+        Ok(TileTables {
+            records,
+            hash,
+            tiles,
+            boxes,
+        })
+    }
+
+    fn clusters(&self) -> (Vec<(Coord, Coord)>, Vec<usize>) {
+        let mut groups = vec![usize::MAX; self.slots.len()];
+        let mut boxes = Vec::new();
+        for (slot, tile) in self.slots.iter().enumerate() {
+            let Some(tile) = tile else {
+                continue;
+            };
+            if groups[slot] != usize::MAX {
+                continue;
+            }
+            let index = boxes.len();
+            let mut bounds = (tile.coord, tile.coord);
+            let mut stack = vec![tile.coord];
+            groups[slot] = index;
+            while let Some(coord) = stack.pop() {
+                bounds = union(bounds, (coord, coord));
+                for neighbor in neighbors(coord) {
+                    if let Some(slot) = self.slot(neighbor)
+                        && groups[slot] == usize::MAX
+                    {
+                        groups[slot] = index;
+                        stack.push(neighbor);
+                    }
+                }
+            }
+            boxes.push(bounds);
+        }
+        // 分离的连通分量也可能拥有相交的包围盒，合并后重新扫描。
+        let mut parent: Vec<_> = (0..boxes.len()).collect();
+        loop {
+            let mut changed = false;
+            for a in 0..boxes.len() {
+                if parent[a] != a {
+                    continue;
+                }
+                for b in a + 1..boxes.len() {
+                    if parent[b] != b {
+                        continue;
+                    }
+                    if (0..3)
+                        .all(|i| boxes[a].0[i] <= boxes[b].1[i] && boxes[b].0[i] <= boxes[a].1[i])
+                    {
+                        boxes[a] = union(boxes[a], boxes[b]);
+                        parent[b] = a;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let mut output = Vec::new();
+        let mut indices = vec![0; boxes.len()];
+        for (index, bounds) in boxes.into_iter().enumerate() {
+            if parent[index] == index {
+                indices[index] = output.len();
+                output.push(bounds);
+            }
+        }
+        for index in groups.iter_mut().filter(|i| **i != usize::MAX) {
+            while *index != parent[*index] {
+                *index = parent[*index];
+            }
+            *index = indices[*index];
+        }
+        (output, groups)
+    }
+}
+
+fn tile_hash([x, y, z]: Coord) -> u32 {
+    x.wrapping_mul(73_856_093) as u32
+        ^ y.wrapping_mul(19_349_663) as u32
+        ^ z.wrapping_mul(83_492_791) as u32
+}
+
+fn neighbors([x, y, z]: Coord) -> impl Iterator<Item = Coord> {
+    (-1..=1).flat_map(move |dz| {
+        (-1..=1).flat_map(move |dy| (-1..=1).map(move |dx| [x + dx, y + dy, z + dz]))
+    })
+}
+
+fn union((a, b): (Coord, Coord), (c, d): (Coord, Coord)) -> (Coord, Coord) {
+    (
+        std::array::from_fn(|i| a[i].min(c[i])),
+        std::array::from_fn(|i| b[i].max(d[i])),
+    )
+}

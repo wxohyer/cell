@@ -57,6 +57,7 @@ members = [
     "arena/sdf",
     "arena/gaussian_splatting",
     "arena/fire",
+    "arena/fire_editor",
     "arena/altas",
     "arena/console",
     "arena/cell_eui_console",
@@ -130,6 +131,7 @@ accesskit = "0.25.0"
 accesskit_macos = "0.27.0"
 ahash = "0.8.12"
 bytemuck = { version = "1.25.2", features = ["derive"] }
+half = "=2.7.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"] }
 criterion = { version = "0.7.0", features = ["html_reports"] }
 crc32fast = "1.5.1"

@@ -41,10 +41,10 @@ pub use render::core::frame_resources::{
 use render::core::upload_scheduler::UploadScheduler;
 use render::{
     ActivityTransition, FrameScheduler, SurfaceErrorAction, UiMeshRenderer, UiRenderStats,
-    core::bootstrap::{RenderBootstrap, initialize_with_requirements, resize_surface},
+    core::bootstrap::{RenderBootstrap, initialize_with_optional_features, resize_surface},
     frame_time_seconds, surface_error_action,
 };
-pub use render::{FramePolicy, UiDebugMode};
+pub use render::{FramePolicy, UiDebugMode, core::device_profile::GpuRequirements};
 #[cfg(target_arch = "wasm32")]
 use std::sync::atomic::{AtomicBool, Ordering};
 use wgpu::{Color, CurrentSurfaceTexture};
@@ -465,6 +465,11 @@ pub trait EuiApplication: 'static {
     /// Aggregate registered renderer preferences before requesting the window device.
     fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
         Default::default()
+    }
+
+    /// 适配器支持时才开启的应用 GPU 功能。
+    fn optional_gpu_features() -> wgpu::Features {
+        wgpu::Features::empty()
     }
 
     fn input_config() -> InputConfig {
@@ -2763,7 +2768,11 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             None
         };
         let bootstrap =
-            match initialize_with_requirements(Arc::clone(&window), U::gpu_requirements()).await {
+            match initialize_with_optional_features(
+                Arc::clone(&window),
+                U::gpu_requirements(),
+                U::optional_gpu_features(),
+            ).await {
                 Ok(bootstrap) => bootstrap,
                 Err(error) => return Err((error.into(), app)),
             };

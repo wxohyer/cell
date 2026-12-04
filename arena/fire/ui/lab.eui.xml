@@ -23,13 +23,14 @@
     <Right size="210">
       <Frame class="inspector-frame"><VBox class="inspector">
         <Label class="scene-name" text="营火"/>
-        <Label class="hint" text="实时体积 · 64 × 96 × 64"/>
+        <Label class="hint" bind="backend"/>
         <Label class="field" text="显示"/>
         <Select id="view" class="view-picker" value="final">
           <Option value="final" label="火焰与烟雾"/>
           <Option value="flame" label="火焰寿命"/>
           <Option value="smoke" label="烟雾密度"/>
           <Option value="heat" label="热量"/>
+          <Option value="bricks" label="稀疏砖块边线"/>
         </Select>
         <HBox class="field-row"><Label class="field" text="横风"/><Label class="readout" bind="wind"/></HBox>
         <Slider id="wind" class="wind-slider" min="-1" max="1" value="0.16"/>

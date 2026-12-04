@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = { workspace = true }
 bytemuck = { workspace = true }
+half = { workspace = true }
 eui = { path = "../../eui" }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }

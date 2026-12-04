@@ -7,6 +7,7 @@ struct Frame {
     optics: vec4f, // 相机半视角正切 x/y、调试通道、地面光照
     simulation: vec4f, // 模拟时间、固定步长、发射器开关、横风
     reset: vec4u,
+    stage_light: vec4f, // 稀疏体积归约得到的光源位置和强度
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;

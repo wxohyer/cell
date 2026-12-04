@@ -1,7 +1,10 @@
 //! 独立营火试炼。模拟和控件状态随 Arena 窗口释放。
 
+pub mod engine;
 mod flow;
 mod gpu;
+pub mod library;
+mod sparse_demo;
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -15,6 +18,14 @@ use math::{Vec2, Vec3};
 use web_time::Instant;
 
 use crate::gpu::{FireGpu, TARGET_FORMAT, Uniform};
+use crate::library::{
+    fire_simulation::FireSimulation,
+    handles::{ObjectId, RigidTransform},
+    options::{
+        DebugField, EmitterKind, EmitterOptions, ForceField, ForceOptions, SimulationGrid,
+        SimulationOptions,
+    },
+};
 
 const DT: Duration = Duration::from_nanos(16_666_667);
 
@@ -38,7 +49,6 @@ enum Turn {
 
 struct Playback {
     playing: bool,
-    emitter: bool,
     tick: u64,
     request: Option<Turn>,
     accrued: Duration,
@@ -49,7 +59,6 @@ impl Default for Playback {
     fn default() -> Self {
         Self {
             playing: true,
-            emitter: true,
             tick: 0,
             request: None,
             accrued: Duration::ZERO,
@@ -149,8 +158,11 @@ struct FireLab {
     camera: Camera,
     playback: Playback,
     gpu: Option<FireGpu>,
+    sparse: Option<sparse_demo::SparseDemo>,
     encoded_turn: Option<(Turn, f32)>,
-    wind: f32,
+    scene: FireSimulation,
+    emitter: ObjectId,
+    wind: ObjectId,
     view: u32,
     light: f32,
     error: Option<String>,
@@ -220,6 +232,38 @@ impl Timing {
 }
 
 impl FireLab {
+    fn emitter_active(&self) -> bool {
+        self.scene
+            .emitter(self.emitter)
+            .expect("试炼发射器")
+            .options()
+            .active
+    }
+
+    fn wind_strength(&self) -> f32 {
+        let wind = self.scene.force(self.wind).expect("试炼横风").options();
+        if let ForceField::Wind {
+            direction,
+            strength,
+        } = wind.field
+        {
+            direction[0] * strength
+        } else {
+            unreachable!("试炼横风类型固定");
+        }
+    }
+
+    fn set_wind_strength(&mut self, signed_strength: f32) {
+        let force = self.scene.force_mut(self.wind).expect("试炼横风");
+        let wind = ForceOptions {
+            active: force.options().active,
+            field: ForceField::Wind {
+                direction: [if signed_strength < 0.0 { -1.0 } else { 1.0 }, 0.0, 0.0],
+                strength: signed_strength.abs(),
+            },
+        };
+        force.configure(wind).expect("滑块已限制横风范围");
+    }
     fn action(&mut self, action: &UiAction) {
         if let Some(viewport) = ImageViewportAction::from_ui(action, self.controls.viewport) {
             self.camera.navigate(viewport.intent());
@@ -242,7 +286,12 @@ impl FireLab {
                     self.timing = Timing::default();
                 }
                 Some("emitter") => {
-                    self.playback.emitter = !self.playback.emitter;
+                    let emitter = self.scene.emitter_mut(self.emitter).expect("试炼发射器");
+                    if emitter.options().active {
+                        emitter.stop();
+                    } else {
+                        emitter.start();
+                    }
                     self.refresh_status = true;
                 }
                 Some("camera") => self.camera = Camera::default(),
@@ -253,7 +302,7 @@ impl FireLab {
             UiActionValue::Number(value)
                 if action.source == self.controls.wind && value.is_finite() =>
             {
-                self.wind = value.clamp(-1.0, 1.0) as f32;
+                self.set_wind_strength(value.clamp(-1.0, 1.0) as f32);
                 self.refresh_status = true;
             }
             UiActionValue::Selection {
@@ -264,6 +313,7 @@ impl FireLab {
                     "flame" => 1,
                     "smoke" => 2,
                     "heat" => 3,
+                    "bricks" => 4,
                     _ => 0,
                 };
             }
@@ -277,7 +327,7 @@ impl FireLab {
         } else {
             "播放"
         };
-        let emitter = if self.playback.emitter {
+        let emitter = if self.emitter_active() {
             "熄火"
         } else {
             "点火"
@@ -313,9 +363,10 @@ impl FireLab {
         self.ui
             .view_model_mut()
             .insert("status".into(), UiValue::Text(status));
+        let wind = format!("{:+.2}", self.wind_strength());
         self.ui
             .view_model_mut()
-            .insert("wind".into(), UiValue::Text(format!("{:+.2}", self.wind)));
+            .insert("wind".into(), UiValue::Text(wind));
         let timing = if self.playback.playing && self.focused {
             self.timing.label.clone()
         } else {
@@ -324,6 +375,14 @@ impl FireLab {
         self.ui
             .view_model_mut()
             .insert("timing".into(), UiValue::Text(timing));
+        let backend = if self.sparse.is_some() {
+            "GPU 稀疏体积"
+        } else {
+            "GPU 稠密体积"
+        };
+        self.ui
+            .view_model_mut()
+            .insert("backend".into(), UiValue::Text(backend.into()));
         self.ui.apply_bindings();
         self.refresh_status = false;
     }
@@ -346,7 +405,14 @@ impl FireLab {
             return Ok(());
         }
         // 高分屏限制渲染像素数，并保留视口宽高比。
-        let scale = frame.scale_factor.min((840. / size.x).min(600. / size.y));
+        let [max_width, max_height] = if self.sparse.is_some() && self.view != 0 {
+            [560.0, 400.0]
+        } else {
+            [840.0, 600.0]
+        };
+        let scale = frame
+            .scale_factor
+            .min((max_width / size.x).min(max_height / size.y));
         let size_px = (
             (size.x * scale).ceil() as u32,
             (size.y * scale).ceil() as u32,
@@ -367,15 +433,28 @@ impl FireLab {
             .map_err(|error| format!("帧上传延期 · {error}"))?;
 
         let device = frame.context.shared_device();
-        if self
-            .gpu
+        let active_device = self
+            .sparse
             .as_ref()
-            .is_none_or(|gpu| !Arc::ptr_eq(&gpu.device, &device))
-        {
-            if self.gpu.is_some() {
+            .map(|gpu| &gpu.device)
+            .or_else(|| self.gpu.as_ref().map(|gpu| &gpu.device));
+        if active_device.is_none_or(|active| !Arc::ptr_eq(active, &device)) {
+            if active_device.is_some() {
                 self.playback.request = Some(Turn::Reset);
             }
-            self.gpu = Some(FireGpu::new(device));
+            self.gpu = None;
+            self.sparse = if sparse_demo::SparseDemo::supported(&device) {
+                Some(
+                    sparse_demo::SparseDemo::new(device.clone(), frame.context.queue())
+                        .map_err(|error| format!("稀疏营火初始化失败 · {error}"))?,
+                )
+            } else {
+                None
+            };
+            if self.sparse.is_none() {
+                self.gpu = Some(FireGpu::new(device, frame.context.queue()));
+            }
+            self.refresh_status = true;
         }
         let turn = self.playback.plan(Instant::now());
         let tick = match turn {
@@ -386,7 +465,7 @@ impl FireLab {
         let time = tick as f32 * DT.as_secs_f32();
         let light = match turn {
             Some(Turn::Reset) => 0.0,
-            Some(Turn::Step) if self.playback.emitter => (self.light + 0.15).min(1.0),
+            Some(Turn::Step) if self.emitter_active() => (self.light + 0.15).min(1.0),
             Some(Turn::Step) => self.light * 0.89,
             None => self.light,
         };
@@ -400,14 +479,18 @@ impl FireLab {
             optics: [
                 lens * size.x / size.y,
                 lens,
-                self.view as f32,
+                if self.view == 4 {
+                    0.0
+                } else {
+                    self.view as f32
+                },
                 light * (0.91 + 0.09 * (time * 17.).sin()),
             ],
             simulation: [
                 time,
                 DT.as_secs_f32(),
-                f32::from(u8::from(self.playback.emitter)),
-                self.wind,
+                f32::from(u8::from(self.emitter_active())),
+                self.wind_strength(),
             ],
             control: [
                 u32::from(turn == Some(Turn::Reset)),
@@ -415,20 +498,51 @@ impl FireLab {
                 size_px.1,
                 0,
             ],
+            stage_light: [0.0; 4],
         };
-        self.gpu.as_ref().expect("GPU initialized").encode(
-            frame.encoder,
-            frame.context.queue(),
-            target.view(),
-            &uniform,
-            turn.is_some(),
-        );
+        if let Some(sparse) = &mut self.sparse {
+            self.scene.show_bricks(self.view == 4);
+            let debug = match self.view {
+                1 => DebugField::Lifetime,
+                2 => DebugField::Smoke,
+                3 => DebugField::Heat,
+                _ => DebugField::Beauty,
+            };
+            sparse
+                .encode(
+                    &mut self.scene,
+                    frame.encoder,
+                    target.view(),
+                    uniform,
+                    debug,
+                )
+                .map_err(|error| format!("稀疏营火渲染失败 · {error}"))?;
+        } else {
+            self.gpu.as_ref().expect("已初始化稠密营火").encode(
+                frame.encoder,
+                frame.context.queue(),
+                target.view(),
+                &uniform,
+                turn.is_some(),
+            );
+        }
         self.encoded_turn = turn.map(|turn| (turn, light));
         Ok(())
     }
 }
 
 impl EuiApplication for FireLab {
+    fn gpu_requirements() -> eui_winit::GpuRequirements {
+        eui_winit::GpuRequirements {
+            preferred_compute_storage_buffers: 8,
+            ..Default::default()
+        }
+    }
+
+    fn optional_gpu_features() -> wgpu::Features {
+        sparse_demo::OPTIONAL_FEATURES
+    }
+
     fn init() -> Self {
         let mut factories = WidgetFactoryRegistry::new();
         eui_components::register_declarative_factories(&mut factories)
@@ -450,14 +564,54 @@ impl EuiApplication for FireLab {
             wind: id("wind"),
             view: id("view"),
         };
+        let mut scene = FireSimulation::new(
+            SimulationGrid {
+                voxel_size: 0.08,
+                // 保持体素间距，让砖块边界更紧贴烟羽，减少空体素求解。
+                brick_size: engine::pool_layout::BrickSize::Eight,
+                ..Default::default()
+            },
+            SimulationOptions {
+                grid: crate::library::options::GridOptions {
+                    max_voxels: sparse_demo::BRICK_SLOTS * 8_u32.pow(3),
+                    ..SimulationOptions::default().grid
+                },
+                ..Default::default()
+            },
+        )
+        .expect("试炼场景配置有效");
+        let emitter = scene
+            .add_emitter(
+                EmitterOptions {
+                    radius: 0.58,
+                    ..EmitterOptions::preset(EmitterKind::Fire)
+                },
+                RigidTransform::translation([0.0, 0.34, 0.0]).expect("营火发射位置有效"),
+            )
+            .expect("营火发射器配置有效");
+        let wind = scene
+            .add_force(
+                ForceOptions {
+                    active: true,
+                    field: ForceField::Wind {
+                        direction: [1.0, 0.0, 0.0],
+                        strength: 0.16,
+                    },
+                },
+                None,
+            )
+            .expect("营火横风配置有效");
         let mut lab = Self {
             ui,
             controls,
             camera: Camera::default(),
             playback: Playback::default(),
             gpu: None,
+            sparse: None,
             encoded_turn: None,
-            wind: 0.16,
+            scene,
+            emitter,
+            wind,
             view: 0,
             light: 0.,
             error: None,
@@ -518,8 +672,22 @@ impl EuiApplication for FireLab {
     }
 
     fn observe_host_frame(&mut self, _: HostFrameStats) {
-        if let Some((turn, light)) = self.encoded_turn.take() {
-            self.gpu.as_mut().expect("submitted fire field").submitted();
+        let encoded = self.encoded_turn.take();
+        if let Some(sparse) = &mut self.sparse
+            && let Err(error) = sparse.submitted(&mut self.scene, encoded.map(|(turn, _)| turn))
+        {
+            let error = format!("稀疏仿真推进失败 · {error}");
+            if self.error.as_deref() != Some(&error) {
+                eprintln!("{error}");
+                self.error = Some(error);
+                self.refresh_status = true;
+            }
+            return;
+        }
+        if let Some((turn, light)) = encoded {
+            if let Some(gpu) = &mut self.gpu {
+                gpu.submitted();
+            }
             self.playback.submitted(turn);
             self.light = light;
             self.refresh_status |= turn == Turn::Reset

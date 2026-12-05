@@ -1,3 +1,4 @@
+Tooltip { enter-delay: 1; }
 Label { padding: 0; color: #e4e6e9; }
 .fire-workbench {
   background: #11151a; side-bar-background: #1c2128; editor-background: #101318;
@@ -50,7 +51,14 @@ Label { padding: 0; color: #e4e6e9; }
 .status { color: #aab4c3; }
 .timing { color: #dfaa83; }
 .fire-inspector-rail { width: 40; item-height: 34; icon-size: 18; }
-.fire-inspector-heading { padding: 5 12; font-size: 13px; color: token(color.text); }
+.fire-inspector-heading { padding: 8 12; font-size: 14; font-weight: 600; color: #f0ceb3; }
+.fire-inspector-object { padding: 3 12; font-size: 16; font-weight: 600; color: token(color.text); }
+.fire-inspector-kind { padding: 4 12; font-size: 10; font-weight: 600; color: #aab4c3; }
+.fire-inspector-divider { background: #363d47; }
+.fire-inspector-section-end { height: 10; padding: 0; }
+.fire-inspector-section-start { height: 5; padding: 0; }
+.fire-axis-fields { spacing: 6; }
+.fire-axis-number { min-width: 0; padding: 3 4; spinner-width: 13; }
 
-.hierarchy-header { padding: 0px 6px 0px 10px; background: #242a32; border-width: 0; corner-radius: 0; }
-.hierarchy-add { width: 24; min-width: 24; height: 24; }
+.sidebar-list-header { padding: 0px 6px 0px 10px; background: #242a32; border-width: 0; corner-radius: 0; }
+.sidebar-add { width: 24; min-width: 24; height: 24; }

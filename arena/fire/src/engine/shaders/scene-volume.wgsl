@@ -32,6 +32,7 @@ fn fireProSceneVolume(
   uv: vec2f,
   sceneLight: vec4f,
   ambientLight: vec4f,
+  materialParams: vec4f,
   displayField: f32,
   debugScale: vec2f
 ) -> vec4f {
@@ -181,7 +182,7 @@ fn fireProSceneVolume(
   fireProMarch(
     &state, end, ray, stepSize, jitter, fields, smokeField, pages, boxes, grid, reconstructionFilter,
     linearSampler, lighting, occupancy, lut, optical, light, smoke, fire, sootGlow, sceneLight,
-    ambientLight,
+    ambientLight, materialParams,
   );
   return vec4f(state.radiance, 1 - state.transmittance);
 }

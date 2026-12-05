@@ -19,6 +19,12 @@ use crate::{
 pub struct Assets {
     pub stages: &'static [u8],
     pub daylight: &'static [u8],
+    /// 可选的舞台布光函数，提供 `stageEnvironment` 和 `stageLighting`。
+    pub stage_lighting_shader: Option<&'static str>,
+    /// 可选的深度测试叠加层，提供 `overlay_vertex` 和 `overlay_fragment`。
+    pub overlay_shader: Option<&'static str>,
+    /// 可选的体积材质函数 `volumeMaterial`，由直接光线积分和切片共用。
+    pub volume_shader: Option<&'static str>,
 }
 
 impl Assets {
@@ -90,6 +96,7 @@ struct Frame {
     point_lights: [PointLight; FIXED_LIGHTS],
     motion: [f32; 4],
     control: [u32; 4],
+    overlay: [f32; 4],
 }
 
 #[repr(C)]
@@ -130,7 +137,7 @@ struct PrimitiveGpu {
 
 struct Gathered<'a> {
     primitive: Primitive<'a>,
-    instances: Vec<Instance>,
+    instances: Vec<(usize, Instance)>,
 }
 
 struct Batch {
@@ -148,12 +155,17 @@ pub(crate) struct NativeStage {
     geometry: HashMap<(usize, usize), PrimitiveGpu>,
     instances: Option<wgpu::Buffer>,
     batches: Vec<Batch>,
-    active: Option<PresetRecipe>,
+    animated_nodes: Vec<usize>,
+    animated_instances: Vec<Instance>,
+    animated_tick: Option<u64>,
+    active: Option<(PresetRecipe, bool)>,
     frame: wgpu::Buffer,
     frame_group: wgpu::BindGroup,
     material_layout: wgpu::BindGroupLayout,
     stage_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
+    overlay_pipeline: Option<wgpu::RenderPipeline>,
+    show_overlay: bool,
     white: wgpu::TextureView,
     neutral_normal: wgpu::TextureView,
     black: wgpu::TextureView,
@@ -168,6 +180,9 @@ impl NativeStage {
     pub(crate) fn matches(&self, asset: Assets) -> bool {
         std::ptr::eq(self.asset.stages, asset.stages)
             && std::ptr::eq(self.asset.daylight, asset.daylight)
+            && self.asset.stage_lighting_shader == asset.stage_lighting_shader
+            && self.asset.overlay_shader == asset.overlay_shader
+            && self.asset.volume_shader == asset.volume_shader
     }
 
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, asset: Assets) -> Result<Self> {
@@ -176,7 +191,17 @@ impl NativeStage {
         let daylight = cube_map(device, queue, asset.daylight)?;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("原生 Fire Pro 舞台着色器"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("native_stage.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(
+                [
+                    include_str!("native_stage.wgsl"),
+                    asset
+                        .stage_lighting_shader
+                        .unwrap_or(include_str!("native_daylight.wgsl")),
+                    asset.overlay_shader.unwrap_or_default(),
+                ]
+                .join("\n")
+                .into(),
+            ),
         });
         let uniform_entry = |binding, visibility| wgpu::BindGroupLayoutEntry {
             binding,
@@ -314,6 +339,51 @@ impl NativeStage {
         };
         let sky_pipeline = make_pipeline(true);
         let stage_pipeline = make_pipeline(false);
+        let overlay_pipeline = asset.overlay_shader.map(|_| {
+            let overlay_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("视口叠加布局"),
+                bind_group_layouts: &[Some(&frame_layout)],
+                immediate_size: 0,
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("视口叠加"),
+                layout: Some(&overlay_layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("overlay_vertex"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("overlay_fragment"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend: Some(wgpu::BlendState {
+                            color: wgpu::BlendComponent {
+                                src_factor: wgpu::BlendFactor::One,
+                                dst_factor: wgpu::BlendFactor::One,
+                                operation: wgpu::BlendOperation::Add,
+                            },
+                            alpha: wgpu::BlendComponent::REPLACE,
+                        }),
+                        write_mask: wgpu::ColorWrites::COLOR,
+                    })],
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        });
         Ok(Self {
             asset,
             document,
@@ -324,12 +394,17 @@ impl NativeStage {
             geometry: HashMap::new(),
             instances: None,
             batches: Vec::new(),
+            animated_nodes: Vec::new(),
+            animated_instances: Vec::new(),
+            animated_tick: None,
             active: None,
             frame,
             frame_group,
             material_layout,
             stage_pipeline,
             sky_pipeline,
+            overlay_pipeline,
+            show_overlay: false,
             white: create_texture(device, queue, 1, 1, &[255, 255, 255, 255], false),
             neutral_normal: create_texture(device, queue, 1, 1, &[128, 128, 255, 255], false),
             black: create_texture(device, queue, 1, 1, &[0, 0, 0, 255], false),
@@ -341,20 +416,26 @@ impl NativeStage {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         recipe: PresetRecipe,
+        animated: bool,
     ) -> Result<()> {
-        if self.active == Some(recipe) {
+        if self.active == Some((recipe, animated)) {
             return Ok(());
         }
-        let scene = self
-            .document
-            .scenes()
-            .find(|scene| scene.name() == Some(recipe_name(recipe)))
-            .context("GLB 中缺少对应预设舞台")?;
+        let scene = if animated {
+            self.document.default_scene()
+        } else {
+            self.document
+                .scenes()
+                .find(|scene| scene.name() == Some(recipe_name(recipe)))
+        }
+        .context("GLB 中缺少对应预设舞台")?;
         let mut gathered = std::collections::BTreeMap::new();
         for node in scene.nodes() {
             gather(node, Mat4::IDENTITY, [0.; 4], &mut gathered)?;
         }
         let mut instances = Vec::new();
+        self.animated_nodes.clear();
+        self.animated_tick = None;
         let mut batches = Vec::with_capacity(gathered.len());
         for (key, group) in gathered {
             if !self.geometry.contains_key(&key) {
@@ -365,7 +446,12 @@ impl NativeStage {
                 }
             }
             let first = instances.len() as u32;
-            instances.extend(group.instances);
+            for (node, instance) in group.instances {
+                instances.push(instance);
+                if animated {
+                    self.animated_nodes.push(node);
+                }
+            }
             batches.push(Batch {
                 key,
                 instances: first..instances.len() as u32,
@@ -391,11 +477,12 @@ impl NativeStage {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("舞台实例变换"),
                 contents: bytemuck::cast_slice(&instances),
-                usage: wgpu::BufferUsages::VERTEX,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             })
         });
+        self.animated_instances = if animated { instances } else { Vec::new() };
         self.batches = batches;
-        self.active = Some(recipe);
+        self.active = Some((recipe, animated));
         Ok(())
     }
 
@@ -407,8 +494,21 @@ impl NativeStage {
         view_projection: Mat4,
         uniform: Uniform,
         lights: &[ScenePointLight],
+        node_poses: Option<(u64, &[Mat4])>,
+        overlay: [f32; 4],
     ) -> Result<()> {
-        self.select(device, queue, recipe)?;
+        self.select(device, queue, recipe, node_poses.is_some())?;
+        if let Some((tick, worlds)) = node_poses
+            && self.animated_tick != Some(tick)
+            && let Some(buffer) = &self.instances
+        {
+            for (&node, instance) in self.animated_nodes.iter().zip(&mut self.animated_instances) {
+                *instance =
+                    instance_at(*worlds.get(node).context("舞台节点缺少预览变换")?, [0.; 4])?;
+            }
+            queue.write_buffer(buffer, 0, bytemuck::cast_slice(&self.animated_instances));
+            self.animated_tick = Some(tick);
+        }
         let mut point_lights = [PointLight::zeroed(); FIXED_LIGHTS];
         for (slot, light) in point_lights.iter_mut().zip(lights.iter().copied()) {
             *slot = light.into();
@@ -427,14 +527,15 @@ impl NativeStage {
                 uniform.up[3],
                 uniform.right[3],
             ],
-            // 原生舞台的尺寸来自附件，只有天空和地面标记沿用共享控制字。
             control: [
                 lights.len().min(FIXED_LIGHTS) as u32,
                 uniform.control[1],
                 uniform.control[2],
                 uniform.control[3],
             ],
+            overlay,
         };
+        self.show_overlay = overlay[3] > 0.;
         queue.write_buffer(&self.frame, 0, bytemuck::bytes_of(&params));
         Ok(())
     }
@@ -459,6 +560,13 @@ impl NativeStage {
             pass.set_vertex_buffer(0, model.vertices.slice(..));
             pass.set_index_buffer(model.indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..model.count, 0, batch.instances.clone());
+        }
+        if self.show_overlay
+            && let Some(pipeline) = &self.overlay_pipeline
+        {
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &self.frame_group, &[]);
+            pass.draw(0..6, 0..1);
         }
     }
 }
@@ -506,23 +614,7 @@ fn gather<'a>(
         [x, y, z, marker]
     };
     if let Some(mesh) = node.mesh() {
-        let inverse = world
-            .inverse()
-            .context("舞台网格变换不可逆")?
-            .to_cols_array_2d();
-        let normal = std::array::from_fn(|column| {
-            [
-                inverse[0][column],
-                inverse[1][column],
-                inverse[2][column],
-                0.,
-            ]
-        });
-        let instance = Instance {
-            world: world.to_cols_array_2d(),
-            normal,
-            pivot,
-        };
+        let instance = instance_at(world, pivot)?;
         for primitive in mesh.primitives() {
             grouped
                 .entry((mesh.index(), primitive.index()))
@@ -531,13 +623,33 @@ fn gather<'a>(
                     instances: Vec::new(),
                 })
                 .instances
-                .push(instance);
+                .push((node.index(), instance));
         }
     }
     for child in node.children() {
         gather(child, world, pivot, grouped)?;
     }
     Ok(())
+}
+
+fn instance_at(world: Mat4, pivot: [f32; 4]) -> Result<Instance> {
+    let inverse = world
+        .inverse()
+        .context("舞台网格变换不可逆")?
+        .to_cols_array_2d();
+    let normal = std::array::from_fn(|column| {
+        [
+            inverse[0][column],
+            inverse[1][column],
+            inverse[2][column],
+            0.,
+        ]
+    });
+    Ok(Instance {
+        world: world.to_cols_array_2d(),
+        normal,
+        pivot,
+    })
 }
 
 fn load_primitive(

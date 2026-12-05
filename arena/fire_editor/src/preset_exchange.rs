@@ -106,7 +106,7 @@ pub(crate) fn snapshot(editor: &FireEditor, id: &str, name: &str) -> Result<Valu
         };
         let velocity = e.options.velocity.map(|v| json!({"direction": v.direction, "speed": v.speed}));
         let b = e.burst;
-        Ok(json!({
+        let mut document = json!({
             "id": format!("emitter-{id}"), "name": name, "shape": shape,
             "mode": if e.burst_mode { "burst" } else { "continuous" },
             "radius": e.options.radius, "size": e.size, "position": e.position,
@@ -117,7 +117,11 @@ pub(crate) fn snapshot(editor: &FireEditor, id: &str, name: &str) -> Result<Valu
             "burst": {"radius": b.radius, "outwardSpeed": b.outward_speed,
                 "charge": {"flame": b.charge.flame, "heat": b.charge.heat, "smoke": b.charge.smoke, "fuel": b.charge.fuel},
                 "variation": {"period": b.variation_period, "strength": b.variation_strength}}
-        }))
+        });
+        if let Some((_, role)) = editor.petrol_emitters.iter().find(|(owner, _)| owner == id) {
+            document["cycleRole"] = json!(role.key());
+        }
+        Ok(document)
     }).collect::<Result<Vec<_>>>()?;
     let forces = editor.forces.iter().map(|(id, name)| {
         let force = scene.force(*id).context("力场已不存在")?.options();

@@ -18,8 +18,11 @@ use cell_fire_lab::{
 };
 use serde::Deserialize;
 
+use crate::petrol::PetrolRole;
+
 pub(crate) struct LoadedPreset {
     pub scene: FireSimulation,
+    pub petrol_emitters: Vec<(ObjectId, PetrolRole)>,
     pub emitters: Vec<(ObjectId, String)>,
     pub forces: Vec<(ObjectId, String)>,
     pub colliders: Vec<(ObjectId, String)>,
@@ -158,6 +161,8 @@ impl From<Filter> for ReconstructionFilter {
 #[derive(Deserialize)]
 struct Emitter {
     id: String,
+    #[serde(rename = "cycleRole")]
+    cycle_role: Option<String>,
     name: String,
     mode: EmitterMode,
     shape: Shape,
@@ -323,6 +328,21 @@ enum ColliderShape {
     Box,
 }
 
+pub(crate) fn empty() -> Result<LoadedPreset> {
+    // 网页的空白模拟使用内核默认参数和独立取景。
+    Ok(LoadedPreset {
+        scene: FireSimulation::new(SimulationGrid::default(), SimulationOptions::default())?,
+        petrol_emitters: Vec::new(),
+        emitters: Vec::new(),
+        forces: Vec::new(),
+        colliders: Vec::new(),
+        camera_eye: [6.0, 4.5, 7.0],
+        camera_target: [0.0, 1.7, 0.0],
+        recipe: "empty".to_owned(),
+        sky: false,
+    })
+}
+
 pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
     let asset = crate::preset_catalog::find(id).context("找不到内置火焰预设")?;
     let document: Document = serde_json::from_str(asset.json).context("解析 Fire Pro 预设")?;
@@ -346,7 +366,7 @@ fn resolve(document: Document, builtin: Option<&str>) -> Result<LoadedPreset> {
         !document.name.trim().is_empty() && document.name.chars().count() <= 120,
         "预设名称须为 1 至 120 个字符"
     );
-    cell_fire_lab::recipe::PresetRecipe::try_from(document.scene.recipe.as_str())?;
+    crate::preset_catalog::stage_recipe(document.scene.recipe.as_str())?;
     ensure!(
         document.emitters.len() <= 32
             && document.forces.len() <= 32
@@ -434,6 +454,7 @@ fn resolve(document: Document, builtin: Option<&str>) -> Result<LoadedPreset> {
     let mut scene = FireSimulation::new(grid, options)?;
     let mut known_emitters = HashMap::new();
     let mut emitters = Vec::new();
+    let mut petrol_emitters = Vec::new();
     for emitter in document.emitters {
         let preview = emitter.preview();
         let native_id = scene.add_emitter(
@@ -448,6 +469,13 @@ fn resolve(document: Document, builtin: Option<&str>) -> Result<LoadedPreset> {
                 native_id,
                 crate::preset_catalog::STAGE_ASSETS.letter_triangles()?,
             )?;
+        }
+        if let Some(role) = emitter.cycle_role.as_deref() {
+            ensure!(
+                document.scene.recipe == crate::preset_catalog::PETROL,
+                "四冲程发射角色需要发动机预设"
+            );
+            petrol_emitters.push((native_id, PetrolRole::try_from(role)?));
         }
         if !preview.burst_mode {
             known_emitters.insert(emitter.id, native_id);
@@ -512,6 +540,7 @@ fn resolve(document: Document, builtin: Option<&str>) -> Result<LoadedPreset> {
     }
     Ok(LoadedPreset {
         scene,
+        petrol_emitters,
         emitters,
         forces,
         colliders,

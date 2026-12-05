@@ -7,7 +7,7 @@ use super::{
     mesh_surface::MeshSurface,
     options::{self, Emission, EmitterOptions, ExplosionOptions, ForceOptions, Vec3},
 };
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 
 pub type ObjectId = u64;
 
@@ -663,6 +663,18 @@ impl Collider {
             ColliderShape::Analytic(shape) => Some(shape),
             ColliderShape::Mesh { .. } => None,
         }
+    }
+
+    pub(crate) fn configure_analytic_shape(&mut self, shape: AnalyticCollider) -> Result<bool> {
+        let current = self
+            .analytic_shape()
+            .context("网格碰撞体不能切换解析形状")?;
+        if current == shape {
+            return Ok(false);
+        }
+        // 校验尺寸后替换形状，保留原有刚性变换和场景对象标识。
+        self.shape = Self::analytic(shape, self.transform)?.shape;
+        Ok(true)
     }
 
     pub(super) fn transform(&self) -> RigidTransform {

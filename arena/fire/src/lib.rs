@@ -14,6 +14,7 @@ mod wireframe;
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
+use anyhow::Context;
 use eui::{
     Button, DeclarativeUi, FontAtlas, ThemeDefinition, UiAction, UiActionKind, UiActionValue,
     UiFrame, UiInputFrame, UiRuntime, UiSelectionKey, UiValue, WidgetFactoryRegistry, WidgetId,
@@ -183,6 +184,39 @@ pub enum PreviewForceScope {
     None,
 }
 
+/// 固定步预览由调用者提供脚本，求解器和作品配置仍由 Fire 管理。
+pub trait PreviewScript {
+    fn step(
+        &mut self,
+        scene: &mut FireSimulation,
+        tick: u64,
+        advance: &mut dyn FnMut(&mut FireSimulation) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()>;
+
+    fn reset(&mut self) {}
+
+    fn status(&self, _tick: u64) -> Option<&'static str> {
+        None
+    }
+
+    fn node_poses(&self, _tick: u64) -> Option<&[math::core::Mat4]> {
+        None
+    }
+
+    fn appearance(&self, _scene: &FireSimulation, _tick: u64) -> PreviewAppearance {
+        PreviewAppearance::default()
+    }
+}
+
+/// 调用者提供的线性舞台和体积材质参数。它们只影响预览。
+#[derive(Default)]
+pub struct PreviewAppearance {
+    pub overlay: [f32; 4],
+    pub overlay_light: Option<library::scene_lights::ScenePointLight>,
+    pub volume_material: [f32; 4],
+    pub volume_light: Option<[[f32; 4]; 3]>,
+}
+
 /// 已解析的原生预设，切换时一起替换场景、取景和演示脚本。
 pub struct PreviewScene {
     pub simulation: FireSimulation,
@@ -191,6 +225,8 @@ pub struct PreviewScene {
     pub recipe: PresetRecipe,
     pub sky: bool,
     pub assets: Option<native_stage::Assets>,
+    pub script: Option<Box<dyn PreviewScript>>,
+    pub resolution: Option<[u32; 2]>,
     pub eye: [f32; 3],
     pub target: [f32; 3],
 }
@@ -208,6 +244,7 @@ pub struct FireLab {
     ui: DeclarativeUi,
     controls: Controls,
     preview_limit: [u32; 2],
+    preview_resolution: Option<[u32; 2]>,
     camera: Camera,
     initial_camera: Camera,
     recipe: RecipeRuntime,
@@ -341,6 +378,7 @@ impl FireLab {
             ui,
             controls,
             preview_limit: preview_limit.map(|size| size.max(1)),
+            preview_resolution: None,
             camera: Camera::default(),
             initial_camera: Camera::default(),
             recipe: RecipeRuntime::new(PresetRecipe::Campfire, false, Some(emitter)),
@@ -385,6 +423,11 @@ impl FireLab {
         Ok(())
     }
 
+    /// 单独更新环境光照，保留正在运行的烟火。
+    pub fn set_preview_sky(&mut self, enabled: bool) {
+        self.recipe.set_sky(enabled);
+    }
+
     pub fn load_preview(&mut self, preset: PreviewScene) -> anyhow::Result<()> {
         anyhow::ensure!(
             preset.emitter == 0 || preset.simulation.emitter(preset.emitter).is_some(),
@@ -403,6 +446,8 @@ impl FireLab {
             preset.sky,
             camera,
         );
+        self.recipe.script = preset.script;
+        self.preview_resolution = preset.resolution.map(|size| size.map(|axis| axis.max(1)));
         self.stage_assets = preset.assets;
         Ok(())
     }
@@ -420,6 +465,7 @@ impl FireLab {
         self.numeric_preview = None;
         self.emitter_wireframe = Arc::default();
         self.recipe = RecipeRuntime::new(recipe, sky, Some(emitter));
+        self.preview_resolution = None;
         self.preset_recipe = recipe;
         self.initial_camera = camera;
         self.camera = camera;
@@ -585,6 +631,18 @@ impl FireLab {
             shape,
             RigidTransform::translation([0.0, 0.8, 0.0])?,
         )?)
+    }
+
+    pub fn configure_preview_collider(
+        &mut self,
+        id: ObjectId,
+        shape: AnalyticCollider,
+    ) -> anyhow::Result<()> {
+        let collider = self.scene.collider_mut(id).context("碰撞体不存在")?;
+        if collider.configure_analytic_shape(shape)? {
+            self.preview_changed();
+        }
+        Ok(())
     }
 
     pub fn duplicate_preview_object(&mut self, source: ObjectId) -> anyhow::Result<ObjectId> {
@@ -992,8 +1050,14 @@ impl FireLab {
                 } else {
                     "已暂停"
                 };
+                let phase = self
+                    .recipe
+                    .script
+                    .as_ref()
+                    .and_then(|script| script.status(self.playback.tick))
+                    .map_or_else(String::new, |label| format!("  ·  {label}"));
                 format!(
-                    "{state}  ·  {:.2} s  ·  第 {} 步",
+                    "{state}{phase}  ·  {:.2} s  ·  第 {} 步",
                     self.playback.tick as f64 * DT.as_secs_f64(),
                     self.playback.tick
                 )
@@ -1059,7 +1123,7 @@ impl FireLab {
                 self.preview_limit[1].min(430),
             ]
         } else {
-            self.preview_limit
+            self.preview_resolution.unwrap_or(self.preview_limit)
         }
         .map(|size| size as f32);
         let scale = frame

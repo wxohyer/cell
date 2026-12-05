@@ -15,7 +15,7 @@
 - `Plot`：独立点列/标量函数绘图，分段采样、网格/轴、缩放平移、锁轴、等比例与可选受控视图；
   [使用说明](docs/plot.md)，不依赖蓝图或项目服务。
 
-- [`InspectorPanel` 与 `InspectorRow`](src/inspector.rs) 为属性面板提供按行键挂载的字段组。`inspector_panel_xml!` 将领域分组放入原生 Tab 和纵向 ScrollView。声明式 `<InspectorRow>` 接受标签和一个编辑器，行高为 32 个逻辑像素。分组内重排保留原控件，值更新通过已挂载行的元数据定位编辑器。字段依赖和比较由前端的[行级投影控制器](../frontend/shared/src/inspector.rs)处理。
+- [`InspectorPanel` 与 `InspectorRow`](src/inspector.rs) 为属性面板提供按行键挂载的字段组。`inspector_panel_xml!` 将领域分组放入原生 Tab 和纵向 ScrollView。声明式 `<InspectorRow>` 接受标签和一个编辑器，默认行高为 32 个逻辑像素。设置 `stacked="true"` 可将标签放在编辑器上方，并让编辑器占满行宽。标签可用 `Tooltip` 包裹，字段仍保留原有的无障碍名称。分组内重排保留原控件，值更新通过已挂载行的元数据定位编辑器。字段依赖和比较由前端的[行级投影控制器](../frontend/shared/src/inspector.rs)处理。
 
   `inspector_styles!` 提供属性页标题、分组头、字段标签和常用编辑器的共用外观。单独构建的动态行也使用这套样式。分组头默认高 30，次级组头高 28，字段标签字号 12，尺寸单位为逻辑像素。
 

@@ -104,6 +104,7 @@ fn bind_field(widget: &mut dyn eui::Widget, name: eui::semantics::FieldLabel) {
 pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), DeclarativeError> {
     let mut descriptor = WidgetDescriptor::custom("InspectorRow");
     descriptor.child_policy = WidgetChildPolicy::Multiple;
+    descriptor.properties = vec!["stacked".into()];
     registry.register_composite_descriptor(descriptor, |context, element, _style| {
         let [label, editor] = element.children.as_slice() else {
             return Err(error("InspectorRow requires a label and an editor"));
@@ -113,7 +114,17 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
         caption.set_padding(Vec2::ZERO);
         let mut label = context.build_widget(label)?;
         let mut field = context.build_widget(editor)?;
-        if let Some(label) = label.as_any_mut().downcast_mut::<eui::Label>() {
+        // 标签的悬停提示保留原标签与编辑字段之间的无障碍关联。
+        let caption_label = if label.as_any().is::<eui::Tooltip>() {
+            label
+                .as_any_mut()
+                .downcast_mut::<eui::Tooltip>()
+                .unwrap()
+                .child_mut()
+        } else {
+            label.as_mut()
+        };
+        if let Some(label) = caption_label.as_any_mut().downcast_mut::<eui::Label>() {
             let name = label.field_label();
             if editor.tag == "AxisTripleField" {
                 // AxisTripleField 总是按 X、Y、Z 输出。外置轴名与编辑器同排，内置轴名使用编辑器前缀。
@@ -131,6 +142,22 @@ pub fn register_row_factory(registry: &mut WidgetFactoryRegistry) -> Result<(), 
             } else {
                 bind_field(field.as_mut(), name);
             }
+        }
+        if element.attribute("stacked") == Some("true") {
+            let mut column = VBox::new();
+            column.set_padding(Vec2::new(12., 4.));
+            column.set_spacing(5.);
+            column.add_child(label);
+            column
+                .add_child_with_slot(
+                    field,
+                    LinearSlot {
+                        cross_align: Align::Stretch,
+                        ..Default::default()
+                    },
+                )
+                .map_err(|cause| error(cause.to_string()))?;
+            return Ok(Box::new(column));
         }
         caption.set_child(label);
         let mut line = HBox::new();
@@ -445,8 +472,9 @@ mod tests {
         let mut registry = WidgetFactoryRegistry::new();
         crate::register_declarative_factories(&mut registry).unwrap();
         for mode in ["inside", "outside"] {
+            let stacked = mode == "inside";
             let xml = format!(
-                r#"<InspectorRow><Label text="位置"/><AxisTripleField labels="{mode}">
+                r#"<InspectorRow stacked="{stacked}"><Tooltip title="位置说明"><Label text="位置"/></Tooltip><AxisTripleField labels="{mode}">
                 <Z><InputNumber id="z"/></Z><X><InputNumber id="x"/></X><Y><InputNumber id="y"/></Y>
             </AxisTripleField></InspectorRow>"#
             );
@@ -456,7 +484,16 @@ mod tests {
                 .unwrap();
             let ids = ["x", "y", "z"].map(|s| out.id(s).unwrap());
             let mut scene = UiScene::from_boxed(out.take_root());
-            scene.update(Vec2::new(380., 160.), Default::default());
+            let width = if stacked { 246. } else { 380. };
+            scene.update(Vec2::new(width, 160.), Default::default());
+            if stacked {
+                let bounds = ids.map(|id| scene.with_widget(id, |widget| widget.bounds()).unwrap());
+                assert_eq!(bounds[0].min.y, bounds[1].min.y);
+                assert_eq!(bounds[1].min.y, bounds[2].min.y);
+                assert!(bounds[0].max.x <= bounds[1].min.x);
+                assert!(bounds[1].max.x <= bounds[2].min.x);
+                assert!(bounds[2].max.x <= width, "{bounds:?}");
+            }
             for (id, label) in ids.into_iter().zip(["位置 X", "位置 Y", "位置 Z"]) {
                 let snap = scene
                     .semantics_subtree_bounded(id, Default::default())

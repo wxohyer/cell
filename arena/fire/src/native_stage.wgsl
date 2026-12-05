@@ -14,6 +14,7 @@ struct Frame {
     point_lights: array<PointLight, 4>,
     motion: vec4f,
     control: vec4u,
+    overlay: vec4f,
 };
 
 struct Surface {
@@ -46,7 +47,7 @@ fn sky_radiance(direction: vec3f) -> vec3f {
     if (frame.control.w & 256u) == 0u {
         return vec3f(0.00605, 0.00913, 0.01444);
     }
-    return environment(direction) * 0.45;
+    return stageEnvironment(direction);
 }
 
 fn environment_diffuse(n: vec3f) -> vec3f {
@@ -188,19 +189,10 @@ fn mesh_fragment(v: Interpolants, @builtin(front_facing) front: bool) -> @locati
     let alpha = roughness * roughness;
     let view = normalize(frame.eye.xyz - v.position);
     let daylight = (frame.control.w & 256u) != 0u;
-    let diffuse = base.rgb * (1. - metallic);
     var color = vec3f(0.0);
     if daylight {
-        let sun = vec3f(0.39036, 0.78072, 0.48795);
-        let fill = normalize(vec3f(4.0, 7.0, 6.0));
-        let fill_color = vec3f(0.55834, 0.66539, 0.79130);
-        let hemi = mix(vec3f(0.03190, 0.03071, 0.04374), fill_color, 0.5 + 0.5 * n.y);
-        color = diffuse * (environment_diffuse(n) + hemi * (0.7 / 3.14159265));
-        color *= mix(1.0, ao, surface.properties.w);
-        color += reflectance(n, view, sun, base.rgb, metallic, alpha) * 3.0;
-        color += fill_color * reflectance(n, view, fill, base.rgb, metallic, alpha) * 1.5;
-        let reflected = mix(environment(reflect(-view, n)), environment_diffuse(n), roughness);
-        color += reflected * mix(vec3f(0.04), base.rgb, metallic) * (1.0 - roughness * 0.4);
+        color = stageLighting(n, view, base.rgb, metallic, roughness, alpha,
+            mix(1.0, ao, surface.properties.w));
     }
     for (var i = 0u; i < frame.control.x; i++) {
         let point = frame.point_lights[i];

@@ -11,6 +11,7 @@ struct SliceParams {
   sceneLight: vec4f,
   ambientLight: vec4f,
   sampling: vec4f, // ray steps, simulation time, reconstruction filter, soot glow
+  materialParams: vec4f,
 };
 
 @group(0) @binding(0) var<uniform> params: SliceParams;
@@ -92,6 +93,7 @@ fn buildSlices(@builtin(global_invocation_id) id: vec3u) {
           let sample = fireProShade(
             f, cell, direct, lighting, linearSampler, pages, cursor.box, lightShift, lightRatio, lut,
             params.optical, params.smoke, params.fire, params.sampling.w, params.ambientLight,
+            p, params.materialParams,
           );
           let tau = sample.w * ds;
           var integral = ds * (1 - .5 * tau + tau * tau / 6);

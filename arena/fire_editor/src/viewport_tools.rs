@@ -64,6 +64,7 @@ impl Gesture {
 
 pub(crate) struct Snapshot {
     configuration: PreviewConfiguration,
+    sky: bool,
     selected: Option<ObjectKey>,
     emitters: Vec<(ObjectId, String)>,
     forces: Vec<(ObjectId, String)>,
@@ -147,7 +148,7 @@ fn marker(center: Vec2, radius: f32, color: Color32) -> ViewportGuide {
 }
 
 impl FireEditor {
-    fn current_object(&self) -> Option<ObjectKey> {
+    pub(crate) fn current_object(&self) -> Option<ObjectKey> {
         match self.selection {
             Selection::Emitter => Some(ObjectKey {
                 kind: ObjectKind::Emitter,
@@ -172,6 +173,7 @@ impl FireEditor {
     fn tool_snapshot(&self) -> Snapshot {
         Snapshot {
             configuration: self.lab.preview_configuration(),
+            sky: self.sky,
             selected: self.current_object(),
             emitters: self.emitters.clone(),
             forces: self.forces.clone(),
@@ -272,6 +274,7 @@ impl FireEditor {
         self.close_hierarchy_overlays();
         let Snapshot {
             selected,
+            sky,
             emitters,
             forces,
             colliders,
@@ -286,10 +289,16 @@ impl FireEditor {
             self.emitter,
             self.force,
         ) = (emitters, forces, colliders, emitter, force);
+        self.project_lights(sky);
         self.select_after_edit(selected);
     }
 
     pub(crate) fn route_viewport_tool(&mut self, action: &UiAction) -> bool {
+        if action.source == self.lights && action.kind == UiActionKind::Activated {
+            self.tools.record(self.tool_snapshot());
+            self.project_lights(!self.sky);
+            return true;
+        }
         if action.kind == UiActionKind::Activated
             && let Some(index) = self
                 .tools
@@ -342,6 +351,16 @@ impl FireEditor {
                             Ok(()) => {
                                 self.tools.record(snapshot);
                                 self.inspector.reset(&mut self.lab);
+                                if drag.object.kind == ObjectKind::Collider
+                                    && let Some((_, name)) =
+                                        self.colliders.iter().find(|(id, _)| *id == drag.object.id)
+                                {
+                                    self.inspector.collider.project(
+                                        &mut self.lab,
+                                        drag.object.id,
+                                        name,
+                                    );
+                                }
                             }
                             Err(error) => self.lab.report_preview_error(error),
                         }
@@ -374,10 +393,22 @@ impl FireEditor {
             )
     }
 
+    fn displayed_emitter(&self, id: ObjectId) -> Option<EmitterPreview> {
+        let mut emitter = self.lab.displayed_emitter(id)?;
+        if let Some(intake) = self.petrol_intake
+            && self
+                .petrol_emitters
+                .contains(&(id, crate::petrol::PetrolRole::IntakeDisk))
+        {
+            intake.apply(&mut emitter, self.lab.preview_timing_state().0);
+        }
+        Some(emitter)
+    }
+
     fn displayed_pose(&self, object: ObjectKey) -> Option<ObjectPose> {
         let mut pose = self.lab.preview_object_pose(object.id)?;
         if object.kind == ObjectKind::Emitter
-            && let Some(emitter) = self.lab.displayed_emitter(object.id)
+            && let Some(emitter) = self.displayed_emitter(object.id)
         {
             pose.position = emitter.position;
             pose.rotation = Some(emitter.rotation);
@@ -533,17 +564,6 @@ impl FireEditor {
             .emitters
             .iter()
             .filter_map(|&(id, _)| {
-                let mut emitter = self.lab.displayed_emitter(id)?;
-                if let Some(drag) = &self.tools.drag
-                    && drag.object.kind == ObjectKind::Emitter
-                    && drag.object.id == id
-                {
-                    let pose = drag.displayed_draft();
-                    emitter.position = pose.position;
-                    if let Some(rotation) = pose.rotation {
-                        emitter.rotation = rotation;
-                    }
-                }
                 let object = selected?;
                 let visible = match object.kind {
                     ObjectKind::Emitter => object.id == id,
@@ -554,7 +574,18 @@ impl FireEditor {
                         .is_none_or(|targets| targets.contains(&id)),
                     _ => false,
                 };
-                visible.then_some(emitter)
+                let mut emitter = visible.then(|| self.displayed_emitter(id)).flatten()?;
+                if let Some(drag) = &self.tools.drag
+                    && drag.object.kind == ObjectKind::Emitter
+                    && drag.object.id == id
+                {
+                    let pose = drag.displayed_draft();
+                    emitter.position = pose.position;
+                    if let Some(rotation) = pose.rotation {
+                        emitter.rotation = rotation;
+                    }
+                }
+                Some(emitter)
             })
             .collect();
         Some(GuideProjection {

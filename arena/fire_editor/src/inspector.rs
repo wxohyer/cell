@@ -1,6 +1,7 @@
 //! 火焰属性页的对象投影和临时预览编辑。
 
 use super::{emitter_page::EmitterPage, force_page::ForcePage, simulation_pages::SimulationPages};
+use crate::collider_page::ColliderPage;
 use cell_fire_lab::FireLab;
 use eui::{Label, Switch, UiAction, UiScene, WidgetId};
 use eui_winit::EuiApplication;
@@ -31,7 +32,7 @@ impl Selection {
 pub(crate) struct FireInspector {
     pub(crate) title: WidgetId,
     force_title: WidgetId,
-    pub(crate) collider_title: WidgetId,
+    pub(crate) collider: ColliderPage,
     force_target: WidgetId,
     pub(crate) pages: SimulationPages,
     pub(crate) force: ForcePage,
@@ -43,7 +44,7 @@ impl FireInspector {
         Self {
             title: id("emitter-title"),
             force_title: id("force-title"),
-            collider_title: id("collider-title"),
+            collider: ColliderPage::new(&id),
             force_target: id("force-target-title"),
             pages: SimulationPages::new(&id),
             force: ForcePage::new(&id),

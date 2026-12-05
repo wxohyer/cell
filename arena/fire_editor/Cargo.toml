@@ -10,6 +10,7 @@ cell_icons = { workspace = true, features = ["builtin"] }
 eui = { path = "../../eui", features = ["color-picker"] }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
+gltf = { workspace = true, features = ["utils", "names"] }
 image = { workspace = true, features = ["png"] }
 math = { path = "../../math" }
 serde = { workspace = true }

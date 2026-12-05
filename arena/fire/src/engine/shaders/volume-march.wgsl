@@ -1,3 +1,8 @@
+struct VolumeMaterial {
+  field: vec4f,
+  albedo: vec3f,
+};
+
 // Camera raymarch shared by the full-resolution volume draw and the half-resolution depth
 // slices. Rays are in world meters and march the renderer's boxes (volume-bricks.wgsl) in
 // order along the ray. `grid` holds the voxel size in meters, log2 of the field cells per
@@ -116,22 +121,27 @@ fn fireProShade(
   smoke: vec4f,
   fire: vec4f,
   sootGlow: f32,
-  ambientLight: vec4f
+  ambientLight: vec4f,
+  position: vec3f,
+  materialParams: vec4f
 ) -> vec4f {
-  let glow = fireProEmission(f,
-    vec4f(smoke.xyz, sootGlow),
+  let material = volumeMaterial(f, smoke.xyz, position, materialParams);
+  let field = material.field;
+  let albedo = material.albedo;
+  let glow = fireProEmission(field,
+    vec4f(albedo, sootGlow),
     fire,
     optical,
     smoke.w,
     lut,
     linearSampler);
-  let density = max(0.0, f.x) * optical.x;
+  let density = max(0.0, field.x) * optical.x;
   var scattering = vec3f(0);
   if density > 0.0 {
     let incident = fireProLight(lighting, linearSampler, pages, box, lightShift, cell / lightRatio);
-    scattering = smoke.xyz * (ambientLight.xyz + direct * incident.w + incident.rgb * .65) * density;
+    scattering = albedo * (ambientLight.xyz + direct * incident.w + incident.rgb * .65) * density;
   }
-  return vec4f(scattering + glow, fireProExtinction(f, optical, smoke.w));
+  return vec4f(scattering + glow, fireProExtinction(field, optical, smoke.w));
 }
 
 // The sun term's sample-independent factors, applied once per ray.
@@ -199,7 +209,8 @@ fn fireProMarch(
   fire: vec4f,
   sootGlow: f32,
   sceneLight: vec4f,
-  ambientLight: vec4f
+  ambientLight: vec4f,
+  materialParams: vec4f
 ) {
   let rd = ray.direction;
   let safeRay = select(vec3f(.000001), rd, abs(rd) > vec3f(.000001));
@@ -252,7 +263,7 @@ fn fireProMarch(
     if f.x + fireProGlow(f.z) > .002 {
       let sample = fireProShade(
         f, cell, direct, lighting, linearSampler, pages, cursor.box, lightShift, lightRatio, lut, optical, smoke,
-        fire, sootGlow, ambientLight,
+        fire, sootGlow, ambientLight, p, materialParams,
       );
       let tau = sample.w * ds;
       var integral = ds * (1 - .5 * tau + tau * tau / 6);

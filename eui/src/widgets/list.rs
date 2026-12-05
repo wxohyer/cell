@@ -30,6 +30,7 @@ pub struct ListItem {
     pub secondary: Option<String>,
     pub thumbnail: Option<ImageHandle>,
     pub enabled: bool,
+    pub menu: bool,
 }
 
 impl ListItem {
@@ -43,6 +44,7 @@ impl ListItem {
             secondary: None,
             thumbnail: None,
             enabled: true,
+            menu: false,
         }
     }
 
@@ -80,6 +82,7 @@ pub struct ListViewEvent {
     pub hover_changed: bool,
     pub activated: Option<ListItemId>,
     pub highlighted: Option<ListItemId>,
+    pub menu_requested: Option<ListItemId>,
 }
 
 /// 垂直排列的列表控件，支持选择、高亮与禁用项。
@@ -96,6 +99,7 @@ pub struct ListView {
     selected: Option<usize>,
     pressed: bool,
     pressed_item: Option<ListItemId>,
+    pressed_menu: bool,
     enabled: bool,
     focused: bool,
     focused_item: Option<ListItemId>,
@@ -137,6 +141,7 @@ impl ListView {
             selected: None,
             pressed: false,
             pressed_item: None,
+            pressed_menu: false,
             enabled: true,
             focused: false,
             focused_item: None,
@@ -170,6 +175,19 @@ impl ListView {
         self.layout_dirty = true;
         self.dirty = true;
         id
+    }
+
+    /// 返回指定菜单按钮的布局范围。
+    pub fn item_menu_bounds(&self, index: usize) -> Option<Rect> {
+        if !self.items.get(index)?.menu {
+            return None;
+        }
+        let row = *self.item_bounds.get(index)?;
+        let center = Vec2::new(row.max.x - 16., (row.min.y + row.max.y) * 0.5);
+        Some(Rect::from_min_max(
+            center - Vec2::splat(12.),
+            center + Vec2::splat(12.),
+        ))
     }
 
     /// 清空列表、条目几何、选择与悬停状态，并请求布局。
@@ -305,7 +323,12 @@ impl ListView {
                         .position(|rect| rect_contains(*rect, pointer.position))
                 })
                 .flatten();
+            let over_menu = self
+                .hovered
+                .and_then(|index| self.item_menu_bounds(index))
+                .is_some_and(|bounds| rect_contains(bounds, pointer.position));
             if pointer.pressed && !self.pressed {
+                self.pressed_menu = over_menu;
                 self.pressed = true;
                 self.pressed_item = self
                     .hovered
@@ -320,7 +343,9 @@ impl ListView {
                 if let Some(index) = self.hovered.filter(|&i| {
                     self.items[i].enabled && self.pressed_item == Some(self.items[i].id)
                 }) {
-                    if self.selected != Some(index) {
+                    if self.pressed_menu && over_menu {
+                        event.menu_requested = Some(self.items[index].id);
+                    } else if !self.pressed_menu && !over_menu && self.selected != Some(index) {
                         self.selected = Some(index);
                         event.selected = Some(self.items[index].id);
                         event.selection_changed = true;
@@ -582,10 +607,14 @@ impl Widget for ListView {
                         description: item.secondary.clone(),
                         selected: Some(self.selected == Some(index)),
                         actions: if self.enabled && item.enabled {
-                            vec![
+                            let mut actions = vec![
                                 crate::SemanticsActionKind::Focus,
                                 crate::SemanticsActionKind::Activate,
-                            ]
+                            ];
+                            if item.menu {
+                                actions.push(crate::SemanticsActionKind::ShowContextMenu);
+                            }
+                            actions
                         } else {
                             Vec::new()
                         },
@@ -609,6 +638,12 @@ impl Widget for ListView {
             .items
             .iter()
             .position(|item| item.id == target && item.enabled)?;
+        if *action == crate::SemanticsAction::ShowContextMenu && self.items[index].menu {
+            return Some(self.event_update(ListViewEvent {
+                menu_requested: Some(target),
+                ..Default::default()
+            }));
+        }
         if !matches!(
             action,
             crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
@@ -765,15 +800,40 @@ impl Widget for ListView {
                         Color32::from_rgb(255, 255, 255),
                     );
                 }
+                if let Some(menu) = self.item_menu_bounds(index) {
+                    for offset in [-5., 0., 5.] {
+                        let center = (menu.min + menu.max) * 0.5 + Vec2::new(offset, 0.);
+                        renderer.draw_rounded_rect_aa(
+                            Rect::from_min_max(
+                                center - Vec2::splat(1.5),
+                                center + Vec2::splat(1.5),
+                            ),
+                            CornerRadii::same(1.5),
+                            Some(self.style.secondary_text_color),
+                            None,
+                        );
+                    }
+                }
                 let origin = self.text_origins.get(index).copied().unwrap_or(rect.min);
                 let text_color = if self.enabled && item.enabled {
                     self.style.text_color
                 } else {
                     self.style.disabled_text_color
                 };
+                let menu = self.item_menu_bounds(index);
+                if let Some(menu) = menu {
+                    renderer.push_clip(Rect::from_min_max(
+                        rect.min,
+                        Vec2::new(menu.min.x, rect.max.y),
+                    ));
+                }
                 renderer.draw_text(origin, &item.label, text_color, self.style.font_size, None);
-                if let (Some(text), Some(origin)) =
-                    (item.secondary.as_deref(), self.secondary_origins[index])
+                if menu.is_some() {
+                    renderer.pop_clip();
+                }
+                if !item.menu
+                    && let (Some(text), Some(origin)) =
+                        (item.secondary.as_deref(), self.secondary_origins[index])
                 {
                     renderer.draw_text(
                         origin,
@@ -862,6 +922,11 @@ impl ListView {
     fn event_update(&self, event: ListViewEvent) -> WidgetUpdate {
         let mut output = WidgetUpdate::default();
         for (kind, id, emit) in [
+            (
+                UiActionKind::ContextRequested,
+                event.menu_requested,
+                event.menu_requested.is_some(),
+            ),
             (
                 UiActionKind::Highlighted,
                 event.hovered,

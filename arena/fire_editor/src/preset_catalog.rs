@@ -9,7 +9,39 @@ pub(crate) const STAGE_ASSETS: cell_fire_lab::native_stage::Assets =
     cell_fire_lab::native_stage::Assets {
         stages: include_bytes!("../assets/fire-pro/native/stages.glb"),
         daylight: include_bytes!("../assets/fire-pro/assets/daylight-sky-BNdoVM2F.bin"),
+        stage_lighting_shader: None,
+        overlay_shader: None,
+        volume_shader: None,
     };
+
+pub(crate) const PETROL: &str = "petrol-engine";
+
+pub(crate) const PETROL_ASSETS: cell_fire_lab::native_stage::Assets =
+    cell_fire_lab::native_stage::Assets {
+        stages: include_bytes!("../assets/models/petrol.glb"),
+        daylight: STAGE_ASSETS.daylight,
+        stage_lighting_shader: Some(include_str!("petrol_studio.wgsl")),
+        overlay_shader: Some(concat!(
+            include_str!("petrol_chamber.wgsl"),
+            "\n",
+            include_str!("petrol_overlay.wgsl"),
+        )),
+        volume_shader: Some(concat!(
+            include_str!("petrol_chamber.wgsl"),
+            "\n",
+            include_str!("petrol_volume.wgsl"),
+        )),
+    };
+
+pub(crate) fn stage_recipe(key: &str) -> Result<cell_fire_lab::recipe::PresetRecipe> {
+    use cell_fire_lab::recipe::PresetRecipe;
+    if key == PETROL {
+        // 模型的默认场景由编辑器脚本提供节点姿态。
+        Ok(PresetRecipe::Empty)
+    } else {
+        PresetRecipe::try_from(key)
+    }
+}
 
 pub(crate) const CAMPFIRE: &str = "campfire";
 
@@ -31,7 +63,7 @@ macro_rules! preset {
     };
 }
 
-pub(crate) const PRESETS: [Preset; 12] = [
+pub(crate) const PRESETS: [Preset; 13] = [
     preset!("small-flame", "小火苗"),
     preset!("campfire", "营火"),
     preset!("flaming-letters", "火焰文字"),
@@ -44,6 +76,7 @@ pub(crate) const PRESETS: [Preset; 12] = [
     preset!("fire-tornado", "火焰龙卷"),
     preset!("fuel-fireball", "燃料火球"),
     preset!("moving-emitter", "移动球体"),
+    preset!("petrol-engine", "内燃机四冲程"),
 ];
 
 pub(crate) fn find(key: &str) -> Option<&'static Preset> {

@@ -9,6 +9,7 @@ struct SceneVolumeFrame {
     scene_light: vec4f,
     ambient_light: vec4f,
     sampling: vec4f,
+    material_params: vec4f,
     viewport: vec4f,
     display: vec4f,
     divisors: vec4f,
@@ -88,7 +89,8 @@ fn volume_fragment(@builtin(position) pixel: vec4f) -> @location(0) vec4f {
         frame.sampling.z, velocity_field, solver_field, linear_sampler, incident, occupancy,
         spectrum, slices, frame.display.w, frame.inverse_view_projection, frame.optical,
         frame.light, frame.smoke, frame.fire, frame.sampling.w, frame.sampling.xy,
-        frame.viewport.xy, depth, uv, frame.scene_light, frame.ambient_light, frame.display.x,
+        frame.viewport.xy, depth, uv, frame.scene_light, frame.ambient_light,
+        frame.material_params, frame.display.x,
         frame.display.yz,
     );
     if frame.divisors.z > 0.5 {

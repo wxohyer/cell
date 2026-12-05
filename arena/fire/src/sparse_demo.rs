@@ -92,6 +92,7 @@ pub struct SparseDemo {
     queue: wgpu::Queue,
     solver: Option<SparseFluid>,
     volume: SceneVolumeRenderer,
+    volume_shader: Option<&'static str>,
     hdr: Option<HdrOutput>,
     wireframe: Option<crate::wireframe::Wireframe>,
     campfire_stage: Stage,
@@ -139,6 +140,7 @@ impl SparseDemo {
             queue: queue.clone(),
             solver: None,
             volume,
+            volume_shader: None,
             hdr: None,
             wireframe: None,
             campfire_stage,
@@ -163,14 +165,21 @@ impl SparseDemo {
         assets: Option<Assets>,
         wireframe_vertices: &Arc<[[f32; 3]]>,
     ) -> Result<()> {
-        if assets.is_some() != self.hdr.is_some() {
+        let volume_shader = assets.and_then(|assets| assets.volume_shader);
+        if assets.is_some() != self.hdr.is_some() || self.volume_shader != volume_shader {
             let hdr = assets.is_some().then(|| HdrOutput::new(&self.device));
             let format = if hdr.is_some() {
                 HDR_FORMAT
             } else {
                 TARGET_FORMAT
             };
-            self.volume = SceneVolumeRenderer::new(&self.device, &self.queue, format)?;
+            self.volume = SceneVolumeRenderer::with_material(
+                &self.device,
+                &self.queue,
+                format,
+                volume_shader,
+            )?;
+            self.volume_shader = volume_shader;
             self.hdr = hdr;
             self.wireframe = None;
         }
@@ -227,11 +236,19 @@ impl SparseDemo {
         uniform.control[3] = u32::from(scene.options().grid.ground);
         recipe.setup_stage(scene, &mut uniform);
         let [x, y, z, _] = uniform.eye;
-        let point_lights = if scene.options().lighting.illuminate_scene {
+        let appearance = recipe.appearance(scene);
+        let beauty = debug == DebugField::Beauty;
+        let mut point_lights = if scene.options().lighting.illuminate_scene {
             self.volume.lights().point_lights([x, y, z], false)
         } else {
             Vec::new()
         };
+        if beauty
+            && scene.options().lighting.illuminate_scene
+            && let Some(light) = appearance.overlay_light
+        {
+            point_lights.insert(0, light);
+        }
         if let Some(light) = point_lights.first() {
             let [x, y, z] = light.position;
             uniform.stage_light = [x, y, z, light.intensity];
@@ -272,6 +289,8 @@ impl SparseDemo {
                     view_projection,
                     uniform,
                     &point_lights,
+                    recipe.stage_pose(),
+                    if beauty { appearance.overlay } else { [0.; 4] },
                 )?;
         }
         let wireframe = if wireframe_vertices.is_empty() {
@@ -347,7 +366,11 @@ impl SparseDemo {
             }
         }
         // 网页体积只接收最亮的方向光和 AmbientLight。日光关掉时仍保留火焰自发光。
-        let (sunlight, sunlight_color, ambient) = if assets.is_some() {
+        let (sunlight, sunlight_color, ambient) = if recipe.sky_enabled()
+            && let Some([sunlight, color, ambient]) = appearance.volume_light
+        {
+            (sunlight, color, ambient)
+        } else if assets.is_some() {
             if recipe.sky_enabled() {
                 ([0.39036, 0.78072, 0.48795, 3.0], [1.0; 4], [0.0; 4])
             } else {
@@ -368,6 +391,7 @@ impl SparseDemo {
             sunlight,
             sunlight_color,
             ambient,
+            material_params: appearance.volume_material,
         };
         if let Some(solver) = &self.solver {
             scene.encode_volume(&self.queue, encoder, solver, &mut self.volume, &view)?;

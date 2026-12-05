@@ -247,7 +247,7 @@ impl FireEditor {
         self.inspector.project(&mut self.lab, self.selection);
     }
 
-    fn open_hierarchy_menu(&mut self, menu: WidgetId, position: Vec2) {
+    pub(crate) fn open_hierarchy_menu(&mut self, menu: WidgetId, position: Vec2) {
         let bounds = self.runtime().scene().root().bounds();
         let opened = self
             .runtime_mut()
@@ -270,7 +270,7 @@ impl FireEditor {
             .with_widget(id, |widget| widget.bounds())
     }
 
-    fn hierarchy_menu_command(&self, action: &UiAction) -> Option<String> {
+    pub(crate) fn hierarchy_menu_command(&self, action: &UiAction) -> Option<String> {
         let UiActionValue::Selection {
             key: Some(UiSelectionKey::StableId(id)),
             ..
@@ -361,7 +361,7 @@ impl FireEditor {
         Ok(())
     }
 
-    fn close_hierarchy_menu(&mut self, menu: WidgetId) {
+    pub(crate) fn close_hierarchy_menu(&mut self, menu: WidgetId) {
         self.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(menu, |widget| {

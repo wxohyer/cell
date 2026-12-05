@@ -2185,6 +2185,7 @@ dependencies = [
  "eui",
  "eui_components",
  "eui_winit",
+ "gltf",
  "image",
  "js-sys",
  "math",

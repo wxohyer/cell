@@ -1,5 +1,6 @@
 //! 火焰工作台组合预设、场景层级、属性投影和营火预览宿主。
 
+mod collider_page;
 mod emitter_page;
 mod emitter_wireframe;
 mod force_page;
@@ -7,6 +8,7 @@ mod hierarchy_edit;
 mod hierarchy_icons;
 mod inspector;
 mod personal_presets;
+mod petrol;
 #[cfg(not(target_arch = "wasm32"))]
 mod preset_audit;
 mod preset_catalog;
@@ -20,7 +22,7 @@ use std::collections::BTreeMap;
 use hierarchy_edit::{HierarchyEdit, ObjectKey, ObjectKind};
 use inspector::{FireInspector, Selection};
 
-use cell_fire_lab::{FireLab, PreviewScene, library::handles::ObjectId, recipe::PresetRecipe};
+use cell_fire_lab::{FireLab, PreviewScene, library::handles::ObjectId};
 use eui::{
     DeclarativeUi, FontAtlas, ListView, ThemeDefinition, TreeNode, TreeView, UiAction,
     UiActionKind, UiActionValue, UiFrame, UiInputFrame, UiRuntime, UiSelectionKey,
@@ -33,6 +35,8 @@ use eui_winit::{
 };
 use math::{Rect, Vec2};
 use viewport_tools::ViewportTools;
+
+const DRAFT_PRESET_PREFIX: &str = "fire-draft-";
 
 fn main() -> anyhow::Result<()> {
     let mut spec = WindowSpec::new("Cell · 火焰编辑器", (1320, 800)).with_min_size(980, 560);
@@ -47,7 +51,11 @@ struct FireEditor {
     preset: String,
     preset_name: String,
     recipe: String,
+    petrol_emitters: Vec<(ObjectId, petrol::PetrolRole)>,
+    petrol_intake: Option<petrol::IntakeAnimation>,
     sky: bool,
+    lights: WidgetId,
+    lights_tooltip: WidgetId,
     personal: personal_presets::PersonalPresets,
     emitters: Vec<(ObjectId, String)>,
     forces: Vec<(ObjectId, String)>,
@@ -58,6 +66,7 @@ struct FireEditor {
     toggle_left: WidgetId,
     toggle_right: WidgetId,
     presets: WidgetId,
+    new_simulation: WidgetId,
     reload: WidgetId,
     hierarchy: WidgetId,
     hierarchy_edit: HierarchyEdit,
@@ -74,6 +83,13 @@ struct FireEditor {
 
 impl FireEditor {
     fn open_preset(&mut self, key: &str) -> anyhow::Result<()> {
+        if key.starts_with(DRAFT_PRESET_PREFIX) {
+            return self.install_preset(
+                key.to_owned(),
+                "未命名模拟".to_owned(),
+                preset_data::empty()?,
+            );
+        }
         if let Some(preset) = preset_catalog::find(key) {
             return self.install_preset(
                 key.to_owned(),
@@ -96,24 +112,47 @@ impl FireEditor {
         &mut self,
         key: String,
         name: String,
-        loaded: preset_data::LoadedPreset,
+        mut loaded: preset_data::LoadedPreset,
     ) -> anyhow::Result<()> {
         let emitter = loaded.emitters.first().map_or(0, |value| value.0);
         let force = loaded.forces.first().map_or(0, |value| value.0);
+        let is_petrol = loaded.recipe == preset_catalog::PETROL;
+        let (script, petrol_intake) = if is_petrol {
+            let runtime = petrol::PetrolRuntime::new(
+                &mut loaded.scene,
+                preset_catalog::PETROL_ASSETS.stages,
+                loaded.petrol_emitters.clone(),
+            )?;
+            let intake = runtime.intake;
+            (
+                Some(Box::new(runtime) as Box<dyn cell_fire_lab::PreviewScript>),
+                intake,
+            )
+        } else {
+            (None, None)
+        };
         self.lab.load_preview(PreviewScene {
             simulation: loaded.scene,
             emitter,
             force,
-            recipe: PresetRecipe::try_from(loaded.recipe.as_str())?,
+            recipe: preset_catalog::stage_recipe(loaded.recipe.as_str())?,
             sky: loaded.sky,
-            assets: Some(preset_catalog::STAGE_ASSETS),
+            assets: Some(if is_petrol {
+                preset_catalog::PETROL_ASSETS
+            } else {
+                preset_catalog::STAGE_ASSETS
+            }),
+            script,
+            resolution: is_petrol.then_some([900, 650]),
             eye: loaded.camera_eye,
             target: loaded.camera_target,
         })?;
         self.preset = key;
         self.preset_name = name;
         self.recipe = loaded.recipe;
-        self.sky = loaded.sky;
+        self.petrol_emitters = loaded.petrol_emitters;
+        self.petrol_intake = petrol_intake;
+        self.project_lights(loaded.sky);
         (self.emitters, self.forces, self.colliders) =
             (loaded.emitters, loaded.forces, loaded.colliders);
         self.close_hierarchy_overlays();
@@ -126,6 +165,51 @@ impl FireEditor {
         self.project_objects();
         self.inspector.reset(&mut self.lab);
         Ok(())
+    }
+
+    fn project_lights(&mut self, enabled: bool) {
+        self.sky = enabled;
+        self.lab.set_preview_sky(enabled);
+        let text = if enabled {
+            "灯光开启"
+        } else {
+            "灯光关闭"
+        };
+        let icon = if enabled {
+            "fire-editor/toolbar/lightbulb"
+        } else {
+            "fire-editor/toolbar/lightbulb-off"
+        };
+        let id = self.lights;
+        self.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |widget| {
+                let button = widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Button>()
+                    .expect("灯光开关");
+                button.set_semantics_label(Some(text.into()));
+                button.set_icon_ref(Some(cell_icons::IconRef::from_static(icon)));
+                button.style_mut().normal.text_color = if enabled {
+                    math::Color32::from_rgb(255, 199, 96)
+                } else {
+                    math::Color32::from_rgb(228, 235, 243)
+                };
+            });
+        let tooltip = self.lights_tooltip;
+        self.runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(tooltip, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui::Tooltip>()
+                    .expect("灯光提示")
+                    .set_title(if enabled {
+                        "灯光已开启，点击关闭"
+                    } else {
+                        "灯光已关闭，点击开启"
+                    });
+            });
     }
 
     fn project_preset_selection(&mut self) {
@@ -228,9 +312,11 @@ impl FireEditor {
                     Selection::Wind
                 }
                 ObjectKind::Collider => {
-                    let name = self.colliders[index].1.clone();
-                    let title = self.inspector.collider_title;
-                    inspector::label(self.runtime_mut().scene_mut(), title, name);
+                    self.inspector.collider.project(
+                        &mut self.lab,
+                        object.id,
+                        &self.colliders[index].1,
+                    );
                     Selection::Collider
                 }
                 _ => return false,
@@ -315,19 +401,23 @@ impl FireEditor {
         if self.route_personal_presets(action) || self.route_hierarchy_edit(action) {
             return true;
         }
-        let preset = if action.kind == UiActionKind::Activated && action.source == self.reload {
-            Some(self.preset.as_str())
-        } else if action.source == self.presets
-            && action.kind == UiActionKind::SelectionChanged
-            && let UiActionValue::Item { key: Some(key), .. } = &action.value
-            && key != &self.preset
-        {
-            Some(key.as_str())
-        } else {
-            None
-        };
+        let preset =
+            if action.kind == UiActionKind::Activated && action.source == self.new_simulation {
+                // 每次新建都有独立标识，异步保存回执仍归属于发起保存的场景。
+                Some(format!("{DRAFT_PRESET_PREFIX}{}", WidgetId::new_v4()))
+            } else if action.kind == UiActionKind::Activated && action.source == self.reload {
+                Some(self.preset.clone())
+            } else if action.source == self.presets
+                && action.kind == UiActionKind::SelectionChanged
+                && let UiActionValue::Item { key: Some(key), .. } = &action.value
+                && key != &self.preset
+            {
+                Some(key.clone())
+            } else {
+                None
+            };
         if let Some(key) = preset {
-            if let Err(error) = self.open_preset(&key.to_owned()) {
+            if let Err(error) = self.open_preset(&key) {
                 self.lab.report_preview_error(error);
                 self.project_preset_selection();
             }
@@ -341,6 +431,16 @@ impl FireEditor {
             } = &action.value
         {
             return self.select_hierarchy(key);
+        }
+        if let Some(object) = self
+            .current_object()
+            .filter(|object| object.kind == ObjectKind::Collider)
+            && self
+                .inspector
+                .collider
+                .route(&mut self.lab, object.id, action)
+        {
+            return true;
         }
         self.inspector.apply_preview_edit(&mut self.lab, action)
     }
@@ -385,6 +485,7 @@ impl EuiApplication for FireEditor {
             toggle_left: id("toggle-left"),
             toggle_right: id("toggle-right"),
             presets: id("presets"),
+            new_simulation: id("new-simulation"),
             reload: id("reload-preset"),
             hierarchy: id("hierarchy"),
             hierarchy_edit: HierarchyEdit::new(id),
@@ -394,7 +495,11 @@ impl EuiApplication for FireEditor {
             preset: String::new(),
             preset_name: String::new(),
             recipe: String::new(),
+            petrol_emitters: Vec::new(),
+            petrol_intake: None,
             sky: false,
+            lights: id("preview-lights"),
+            lights_tooltip: id("preview-lights-tooltip"),
             personal: personal_presets::PersonalPresets::new(id),
             emitters: Vec::new(),
             forces: Vec::new(),
@@ -608,6 +713,24 @@ mod tests {
     use eui_components::{ImageViewport, Workbench};
 
     #[test]
+    fn petrol_cycle_roles_survive_previews_and_preset_exchange() {
+        let mut editor = FireEditor::init();
+        editor.open_preset(preset_catalog::PETROL).unwrap();
+        let document = preset_exchange::snapshot(&editor, "petrol-qa", "四冲程验收").unwrap();
+        let loaded = preset_data::imported(&document).unwrap();
+        assert_eq!(loaded.petrol_emitters.len(), 9);
+        assert_eq!(
+            loaded
+                .petrol_emitters
+                .iter()
+                .filter(|(_, role)| { *role == crate::petrol::PetrolRole::Ignition })
+                .count(),
+            1
+        );
+        assert!(loaded.colliders.is_empty(), "演示碰撞体由舞台创建");
+    }
+
+    #[test]
     fn all_thumbnail_rows_activate_their_native_scenes() {
         let mut editor = FireEditor::init();
         let items = editor
@@ -622,7 +745,7 @@ mod tests {
                     .to_vec()
             })
             .unwrap();
-        assert_eq!(items.len(), 12);
+        assert_eq!(items.len(), preset_catalog::PRESETS.len());
         for (index, item) in items.into_iter().enumerate() {
             assert!(item.thumbnail.is_some());
             let action = UiAction::new(editor.presets, UiActionKind::SelectionChanged).with_value(
@@ -649,6 +772,81 @@ mod tests {
             )
         );
         assert_eq!(editor.emitter, 2);
+    }
+
+    #[test]
+    fn preview_lights_toggle_is_included_in_preset_snapshots() {
+        let mut editor = FireEditor::init();
+        editor.open_preset("industrial-smoke").unwrap();
+        assert!(editor.sky);
+        let tooltip_title = |editor: &FireEditor| {
+            editor
+                .runtime()
+                .scene()
+                .with_widget(editor.lights_tooltip, |widget| {
+                    let tooltip = widget.as_any().downcast_ref::<eui::Tooltip>().unwrap();
+                    assert_eq!(tooltip.enter_delay(), 1.);
+                    let button = tooltip
+                        .child()
+                        .as_any()
+                        .downcast_ref::<eui::Button>()
+                        .unwrap();
+                    assert!(button.label().is_empty());
+                    assert!(button.icon_ref().is_some());
+                    tooltip.title().to_owned()
+                })
+                .unwrap()
+        };
+        assert_eq!(tooltip_title(&editor), "灯光已开启，点击关闭");
+        let camera = editor.lab.preview_camera();
+        let lights = UiAction::new(editor.lights, UiActionKind::Activated);
+        assert!(editor.route_viewport_tool(&lights));
+        assert!(!editor.sky);
+        assert_eq!(tooltip_title(&editor), "灯光已关闭，点击开启");
+        assert_eq!(editor.lab.preview_camera(), camera);
+        let saved = preset_exchange::snapshot(&editor, "test", "灯光").unwrap();
+        assert_eq!(saved["scene"]["sky"], false);
+    }
+
+    #[test]
+    fn preset_header_creates_a_reloadable_empty_simulation() {
+        let mut editor = FireEditor::init();
+        editor.open_preset("industrial-smoke").unwrap();
+        let new = UiAction::new(editor.new_simulation, UiActionKind::Activated);
+        assert!(editor.route_recorded_edit(&new));
+        let first = editor.preset.clone();
+        assert!(first.starts_with(DRAFT_PRESET_PREFIX));
+        assert_eq!(editor.preset_name, "未命名模拟");
+        assert_eq!(editor.recipe, "empty");
+        assert!(!editor.sky);
+        assert!(
+            editor.emitters.is_empty() && editor.forces.is_empty() && editor.colliders.is_empty()
+        );
+        assert!(editor.selection == Selection::Simulation);
+        assert_eq!(editor.lab.preview_camera().1, [0.0, 1.7, 0.0]);
+        assert_eq!(editor.lab.preview_scene().grid(), Default::default());
+        assert_eq!(editor.lab.preview_scene().options(), Default::default());
+        let selected = editor
+            .runtime()
+            .scene()
+            .with_widget(editor.presets, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ListView>()
+                    .unwrap()
+                    .selected()
+            });
+        assert_eq!(selected, Some(None));
+        let saved = preset_exchange::snapshot(&editor, "saved-empty", &editor.preset_name).unwrap();
+        assert_eq!(preset_data::imported(&saved).unwrap().recipe, "empty");
+
+        let reload = UiAction::new(editor.reload, UiActionKind::Activated);
+        assert!(editor.route_recorded_edit(&reload));
+        assert_eq!(editor.preset, first);
+        assert!(editor.route_recorded_edit(&new));
+        assert_ne!(editor.preset, first);
+        editor.open_preset(preset_catalog::CAMPFIRE).unwrap();
+        assert!(!editor.emitters.is_empty());
     }
 
     #[test]

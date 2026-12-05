@@ -22,6 +22,12 @@ const MARCH: &str = concat!(
     include_str!("../engine/shaders/volume-march.wgsl"),
 );
 
+const DEFAULT_MATERIAL: &str = r"
+fn volumeMaterial(f: vec4f, albedo: vec3f, position: vec3f, params: vec4f) -> VolumeMaterial {
+    return VolumeMaterial(f, albedo);
+}
+";
+
 /// 逆视图投影矩阵按列存储，深度采用 WebGPU 的 0 到 1 约定。
 pub struct VolumeView<'a> {
     pub inverse_view_projection: [[f32; 4]; 4],
@@ -31,6 +37,8 @@ pub struct VolumeView<'a> {
     pub sunlight: [f32; 4],
     pub sunlight_color: [f32; 4],
     pub ambient: [f32; 4],
+    /// 传给体积材质扩展的预览参数。默认材质不使用这些值。
+    pub material_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -45,6 +53,7 @@ struct SliceUniform {
     scene_light: [f32; 4],
     ambient_light: [f32; 4],
     sampling: [f32; 4],
+    material_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -84,6 +93,16 @@ impl SceneVolumeRenderer {
         queue: &wgpu::Queue,
         target_format: wgpu::TextureFormat,
     ) -> Result<Self> {
+        Self::with_material(device, queue, target_format, None)
+    }
+
+    pub(crate) fn with_material(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target_format: wgpu::TextureFormat,
+        material_shader: Option<&str>,
+    ) -> Result<Self> {
+        let material = material_shader.unwrap_or(DEFAULT_MATERIAL);
         let make_shader = |label, parts: &[&str]| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -94,6 +113,7 @@ impl SceneVolumeRenderer {
             "体积合成",
             &[
                 MARCH,
+                material,
                 include_str!("../engine/shaders/scene-volume.wgsl"),
                 include_str!("scene_volume_pass.wgsl"),
             ],
@@ -167,7 +187,11 @@ impl SceneVolumeRenderer {
         });
         let slice_shader = make_shader(
             "半分辨率体积切片",
-            &[MARCH, include_str!("../engine/shaders/volume-slices.wgsl")],
+            &[
+                MARCH,
+                material,
+                include_str!("../engine/shaders/volume-slices.wgsl"),
+            ],
         );
         // 页表和包围盒以 textureLoad 读取，必须显式声明为非过滤纹理。
         let slice_layout: Vec<_> = (0..10)
@@ -394,6 +418,7 @@ impl SceneVolumeRenderer {
                 options.rendering.filter as u8 as f32,
                 options.flame.soot_glow,
             ],
+            material_params: view.material_params,
         };
         let (range, signed, _) = self.debug.scale();
         let frame = FrameUniform {

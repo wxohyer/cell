@@ -59,6 +59,7 @@ pub struct RecipeRuntime {
     emitter: Option<ObjectId>,
     elapsed_steps: u64,
     queued_demo_burst: bool,
+    pub(crate) script: Option<Box<dyn crate::PreviewScript>>,
 }
 
 impl RecipeRuntime {
@@ -69,11 +70,31 @@ impl RecipeRuntime {
             emitter,
             elapsed_steps: 0,
             queued_demo_burst: false,
+            script: None,
         }
+    }
+
+    pub(crate) fn stage_pose(&self) -> Option<(u64, &[math::core::Mat4])> {
+        self.script
+            .as_ref()?
+            .node_poses(self.elapsed_steps)
+            .map(|poses| (self.elapsed_steps, poses))
+    }
+
+    pub(crate) fn appearance(&self, scene: &FireSimulation) -> crate::PreviewAppearance {
+        self.script
+            .as_ref()
+            .map_or_else(crate::PreviewAppearance::default, |script| {
+                script.appearance(scene, self.elapsed_steps)
+            })
     }
 
     pub(crate) fn kind(&self) -> PresetRecipe {
         self.recipe
+    }
+
+    pub(crate) fn set_sky(&mut self, enabled: bool) {
+        self.sky = enabled;
     }
 
     pub(crate) fn sky_enabled(&self) -> bool {
@@ -87,14 +108,18 @@ impl RecipeRuntime {
     pub(crate) fn reset(&mut self) {
         self.elapsed_steps = 0;
         self.queued_demo_burst = false;
+        if let Some(script) = &mut self.script {
+            script.reset();
+        }
     }
 
     pub(crate) fn setup_stage(&self, scene: &FireSimulation, uniform: &mut Uniform) {
+        // 营火的原生舞台也读取环境灯光位。
+        uniform.control[3] |= u32::from(self.sky) << 8;
         if self.uses_campfire_stage() {
             return;
         }
-        // 复用统一帧参数的空分量，不增加每帧上传流量。
-        uniform.control[3] |= (self.recipe as u32) << 1 | u32::from(self.sky) << 8;
+        uniform.control[3] |= (self.recipe as u32) << 1;
         let Some(source) = self.emitter.and_then(|id| scene.emitter_preview(id)) else {
             return;
         };
@@ -132,6 +157,13 @@ impl RecipeRuntime {
             return Ok(());
         }
         let tick = self.elapsed_steps.saturating_add(1);
+        if let Some(script) = &mut self.script {
+            script.step(scene, tick, &mut |scene| {
+                scene.update(FIXED_DT, solver).map(|_| ())
+            })?;
+            self.elapsed_steps = tick;
+            return Ok(());
+        }
         let source = self
             .emitter
             .and_then(|id| Some((id, scene.emitter_preview(id)?)));

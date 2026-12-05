@@ -441,7 +441,9 @@ impl ContextMenu {
                     rect_contains(*rect, pointer.position)
                         && rect_contains(self.content_viewport(), pointer.position)
                 });
-                if !pointer.pressed
+                // 只有扫过另一条实际菜单项才启动切换计时，留白持续保留当前子菜单。
+                if hit_index.is_some()
+                    && !pointer.pressed
                     && !pointer.released
                     && self
                         .submenu

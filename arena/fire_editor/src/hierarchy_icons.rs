@@ -10,7 +10,7 @@ pub(crate) const FLAME: IconRef = IconRef::from_static("fire-editor/hierarchy/fl
 pub(crate) const WIND: IconRef = IconRef::from_static("fire-editor/hierarchy/wind");
 
 pub(crate) fn pack() -> IconPack {
-    let sources: [(IconRef, &str, &[u8]); 11] = [
+    let sources: [(IconRef, &str, &[u8]); 13] = [
         (
             BOX,
             "box.svg",
@@ -65,6 +65,16 @@ pub(crate) fn pack() -> IconPack {
             IconRef::from_static("fire-editor/toolbar/boxes"),
             "toolbar/boxes.svg",
             include_bytes!("../assets/toolbar/boxes.svg"),
+        ),
+        (
+            IconRef::from_static("fire-editor/toolbar/lightbulb"),
+            "toolbar/lightbulb.svg",
+            include_bytes!("../assets/toolbar/lightbulb.svg"),
+        ),
+        (
+            IconRef::from_static("fire-editor/toolbar/lightbulb-off"),
+            "toolbar/lightbulb-off.svg",
+            include_bytes!("../assets/toolbar/lightbulb-off.svg"),
         ),
     ];
     IconPack {

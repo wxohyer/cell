@@ -15,6 +15,32 @@ fn velocityComponentAt(position: vec3f, component: u32) -> f32 {
 }
 
 fn velocityAt(position: vec3f) -> vec3f {
+  let spacing = u.velocityGrid.xyz;
+  let shift = u32(u.velocityGrid.w);
+  let x = (position - vec3f(.5 * spacing.x, 0, 0)) / spacing;
+  let y = (position - vec3f(0, .5 * spacing.y, 0)) / spacing;
+  let z = (position - vec3f(0, 0, .5 * spacing.z)) / spacing;
+  let first = vec3i(floor(vec3f(x.x, y.y, z.z) - .5));
+  let last = vec3i(floor(vec3f(y.x, z.y, x.z) - .5));
+  let brick = first >> vec3u(shift);
+  // 三个交错采样位于同一砖块时，只查一次页表。仍使用原有硬件插值和纹理坐标。
+  if all(brick == (last >> vec3u(shift))) {
+    let entry = brickEntry(brick);
+    let page = entryPage(entry);
+    let mask = vec3i(i32((1u << shift) - 1u));
+    let edge = any((last & mask) == mask);
+    if page >= 0 && !(edge && entryFresh(entry)) {
+      let slot = vec3f(poolOrigin(page, shift));
+      let corner = vec3f(brick << vec3u(shift));
+      let size = vec3f(textureDimensions(velocity));
+      return vec3f(textureSampleLevel(velocity, linearSampler, (slot + x - corner) / size, 0).x,
+        textureSampleLevel(velocity, linearSampler, (slot + y - corner) / size, 0).y,
+        textureSampleLevel(velocity, linearSampler, (slot + z - corner) / size, 0).z);
+    }
+    if page < 0 && !edge {
+      return vec3f(0);
+    }
+  }
   return vec3f(velocityComponentAt(position, 0u),
     velocityComponentAt(position, 1u),
     velocityComponentAt(position, 2u));

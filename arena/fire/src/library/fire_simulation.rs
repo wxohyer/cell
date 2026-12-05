@@ -158,6 +158,25 @@ impl FireSimulation {
     pub fn options(&self) -> SimulationOptions {
         self.options
     }
+    // 仅在求解与绘制期间覆盖配置，退出时用同一次交换复原。
+    pub(crate) fn swap_numeric_preview(&mut self, draft: &mut crate::NumericPreview) {
+        match draft {
+            crate::NumericPreview::Simulation(options) => {
+                std::mem::swap(&mut self.options, options)
+            }
+            crate::NumericPreview::Emitter(id, options) => {
+                if let Some(emitter) = self.emitters.get_mut(id) {
+                    emitter.swap_numeric_options(options);
+                }
+            }
+            crate::NumericPreview::Force(id, options) => {
+                if let Some(force) = self.forces.get_mut(id) {
+                    force.swap_options(options);
+                }
+            }
+        }
+    }
+
     pub fn grid(&self) -> SimulationGrid {
         self.grid
     }
@@ -442,6 +461,10 @@ impl FireSimulation {
     pub fn force(&self, id: ObjectId) -> Option<&Force> {
         self.forces.get(&id)
     }
+    pub fn force_targets(&self, id: ObjectId) -> Option<&[ObjectId]> {
+        self.force(id)?.targets.as_deref()
+    }
+
     pub fn force_mut(&mut self, id: ObjectId) -> Option<&mut Force> {
         self.forces.get_mut(&id)
     }
@@ -450,6 +473,10 @@ impl FireSimulation {
         let id = self.next_id()?;
         self.colliders.insert(id, collider);
         Ok(id)
+    }
+
+    pub fn collider(&self, id: ObjectId) -> Option<&Collider> {
+        self.colliders.get(&id)
     }
 
     pub fn collider_mut(&mut self, id: ObjectId) -> Option<&mut Collider> {

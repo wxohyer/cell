@@ -126,7 +126,11 @@ pub struct InputNumber {
     hovered: Option<InputRegion>,
     active: Option<InputRegion>,
     dragging: bool,
-    drag_origin_y: f32,
+    drag_origin: Vec2,
+    scrub_value: f64,
+    scrub_fine: bool,
+    drag_to_adjust: bool,
+    field_text_mode: bool,
     drag_moved: bool,
     pointer_selecting: bool,
     buffer_modified: bool,
@@ -197,7 +201,11 @@ impl InputNumber {
             hovered: None,
             active: None,
             dragging: false,
-            drag_origin_y: 0.0,
+            drag_origin: Vec2::ZERO,
+            scrub_value: 0.0,
+            scrub_fine: false,
+            drag_to_adjust: false,
+            field_text_mode: false,
             drag_moved: false,
             pointer_selecting: false,
             buffer_modified: false,
@@ -418,7 +426,10 @@ impl InputNumber {
     }
 
     fn is_editing(&self) -> bool {
-        self.focused && self.enabled && !self.read_only
+        self.focused
+            && self.enabled
+            && !self.read_only
+            && (!self.drag_to_adjust || self.field_text_mode || self.focus_visible)
     }
 
     /// 返回控件当前可用状态。
@@ -451,6 +462,7 @@ impl InputNumber {
     /// 此操作不提交数值，也不发出 ValueChanged 动作。
     pub fn cancel_edit(&mut self) {
         self.edit_session = false;
+        self.field_text_mode = false;
         self.pointer_selecting = false;
         self.active = None;
         self.dragging = false;
@@ -735,23 +747,53 @@ impl InputNumber {
         }
     }
 
-    fn update_drag_value(&mut self, pointer_y: f32) -> Option<InputNumberEvent> {
-        if !self.dragging || self.read_only || !self.enabled {
-            return None;
-        }
+    /// 设置数字文本区是否支持横向拖动调值，默认关闭。
+    pub fn set_drag_to_adjust(&mut self, enabled: bool) {
+        self.drag_to_adjust = enabled;
+        self.field_text_mode = false;
+    }
+
+    /// 返回文本区横向拖动调值的配置。
+    pub fn drag_to_adjust(&self) -> bool {
+        self.drag_to_adjust
+    }
+
+    fn drag_steps(&self, position: Vec2) -> f64 {
         let sensitivity =
             if self.style.drag_sensitivity.is_finite() && self.style.drag_sensitivity > 0.0 {
                 self.style.drag_sensitivity
             } else {
                 8.0
             };
-        let increments = f64::from((self.drag_origin_y - pointer_y) / sensitivity).trunc();
-        self.drag_moved |= increments != 0.0;
-        let target = self.clamp_value(decimal_step(
-            self.drag_start_value,
-            self.effective_step(),
-            increments,
-        ));
+        f64::from((self.drag_origin.y - position.y) / sensitivity).trunc()
+    }
+
+    fn field_drag_enabled(&self) -> bool {
+        self.drag_to_adjust && !self.field_text_mode && self.enabled && !self.read_only
+    }
+
+    fn starts_field_drag(&self, position: Vec2) -> bool {
+        self.field_drag_enabled()
+            && self.active == Some(InputRegion::Field)
+            && !self.dragging
+            && (position.x - self.drag_origin.x).abs() >= 3.0
+    }
+
+    fn update_drag_value(&mut self, position: Vec2) -> Option<InputNumberEvent> {
+        if !self.dragging || self.read_only || !self.enabled {
+            return None;
+        }
+        let target = if self.active == Some(InputRegion::Field) {
+            self.scrub_target(position.x)
+        } else {
+            let increments = self.drag_steps(position);
+            self.drag_moved |= increments != 0.0;
+            self.clamp_value(decimal_step(
+                self.drag_start_value,
+                self.effective_step(),
+                increments,
+            ))
+        };
         if target.is_finite() && target != self.value {
             self.value = target;
             self.sync_buffer_with_value();
@@ -759,6 +801,32 @@ impl InputNumber {
         } else {
             None
         }
+    }
+
+    fn scrub_target(&mut self, x: f32) -> f64 {
+        let delta = f64::from(x - self.drag_origin.x);
+        if delta == 0.0 || !delta.is_finite() {
+            return self.value;
+        }
+        let integer = self.effective_step() >= 1.0;
+        let precision = self.effective_step().min(1.0);
+        let magnitude = self.scrub_value.abs();
+        // 每个逻辑像素推进当前数量级的一步，Shift 降至十分之一。
+        let mut step = if magnitude < 10.0 * precision {
+            precision
+        } else {
+            10.0_f64.powf(magnitude.log10().floor() - 1.0)
+        };
+        if self.scrub_fine {
+            step *= 0.1;
+        }
+        if integer {
+            step = step.max(1.0);
+        }
+        self.scrub_value = self.clamp_value(self.scrub_value + delta * step);
+        self.drag_origin.x = x;
+        let scale = 10.0_f64.powf((-precision.log10().floor()).clamp(0.0, 100.0));
+        self.clamp_value((self.scrub_value * scale).round() / scale)
     }
 
     fn text_origin(&self) -> Vec2 {
@@ -1031,7 +1099,9 @@ impl InputNumber {
         // 先聚焦再做指针命中测试，防止格式化清除新选择。
         if !self.focused && interaction.focus {
             self.focused = true;
-            self.sync_buffer_with_value();
+            if !self.field_text_mode {
+                self.sync_buffer_with_value();
+            }
         }
         if let Some(pointer) = interaction.pointer {
             let region = self.hit_test(pointer.position);
@@ -1043,15 +1113,19 @@ impl InputNumber {
                 self.active = region;
                 self.edit_revision = self.edit_revision.wrapping_add(1);
                 if region == Some(InputRegion::Field) {
-                    self.cursor = self.cursor_from_pointer(pointer.position);
-                    self.selection_anchor = Some(self.cursor);
-                    self.pointer_selecting = true;
+                    if self.field_drag_enabled() {
+                        self.drag_origin = pointer.position;
+                    } else {
+                        self.cursor = self.cursor_from_pointer(pointer.position);
+                        self.selection_anchor = Some(self.cursor);
+                        self.pointer_selecting = true;
+                    }
                 } else if region.is_some() && !self.read_only {
                     // 应用步进前，先按已输入值延续文本草稿。
                     result = self.commit_edit_buffer().unwrap_or(result);
                     self.dragging = true;
                     self.drag_moved = false;
-                    self.drag_origin_y = pointer.position.y;
+                    self.drag_origin = pointer.position;
                     self.drag_start_value = self.value;
                     self.selection_anchor = None;
                 }
@@ -1065,10 +1139,27 @@ impl InputNumber {
                     self.dirty = true;
                 }
             }
+            // 单击仍定位文本光标，横移达到一个完整步长才开始调值。
+            if self.starts_field_drag(pointer.position) {
+                result = self.commit_edit_buffer().unwrap_or(result);
+                self.dragging = true;
+                self.drag_start_value = self.value;
+                self.scrub_value = self.value;
+                self.selection_anchor = None;
+            }
             if self.dragging {
-                result = self.update_drag_value(pointer.position.y).unwrap_or(result);
+                result = self.update_drag_value(pointer.position).unwrap_or(result);
             }
             if pointer.released {
+                if self.field_drag_enabled()
+                    && self.active == region
+                    && region == Some(InputRegion::Field)
+                    && !self.dragging
+                {
+                    self.field_text_mode = true;
+                    self.cursor = self.edit_buffer.len();
+                    self.selection_anchor = Some(0);
+                }
                 if !self.drag_moved && self.active == region {
                     if self.active == Some(InputRegion::Increment) {
                         result = self.adjust_by_step(1.0).unwrap_or(result);
@@ -1090,6 +1181,7 @@ impl InputNumber {
             if self.focused {
                 self.sync_buffer_with_value();
             } else {
+                self.field_text_mode = false;
                 self.active = None;
                 self.dragging = false;
                 self.pointer_selecting = false;
@@ -1122,6 +1214,7 @@ impl InputNumber {
                 self.dirty = true;
             }
             if edit.submit && !self.read_only && !self.composition_pending {
+                self.field_text_mode = false;
                 self.submitted_value = if self.buffer_modified {
                     self.edit_buffer
                         .trim()
@@ -1202,9 +1295,19 @@ impl Widget for InputNumber {
             return;
         }
         if let crate::UiEventKind::Pointer(p) = &event.kind {
+            self.scrub_fine = p.modifiers.shift;
             if p.kind == crate::PointerEventKind::Leave {
+                if !self.dragging {
+                    ctx.set_cursor_icon(crate::CursorIcon::Default);
+                }
                 self.hovered = None;
                 self.dirty = true;
+            }
+            if p.kind == crate::PointerEventKind::Enter
+                && self.field_drag_enabled()
+                && self.hit_test(p.position) == Some(InputRegion::Field)
+            {
+                ctx.set_cursor_icon(crate::CursorIcon::HorizontalScrub);
             }
             if p.kind == crate::PointerEventKind::Down {
                 ctx.capture_pointer();
@@ -1223,9 +1326,27 @@ impl Widget for InputNumber {
             {
                 pointer.pressed = false;
             }
+            let was_text_mode = self.field_text_mode;
+            let was_dragging = self.dragging;
             let update = self.apply_event_state(interaction, 0., ctx.motion_theme());
             ctx.apply_widget_update(update);
-            if self.dragging {
+            if (!was_text_mode && self.field_text_mode)
+                || (!was_dragging && self.dragging && self.active == Some(InputRegion::Field))
+            {
+                ctx.request_focus();
+            }
+            if self.drag_to_adjust
+                && self.enabled
+                && (self.active == Some(InputRegion::Field)
+                    || (!self.dragging && self.hovered == Some(InputRegion::Field)))
+            {
+                let adjust = self.field_drag_enabled();
+                ctx.set_cursor_icon(if adjust {
+                    crate::CursorIcon::HorizontalScrub
+                } else {
+                    crate::CursorIcon::Text
+                });
+            } else if self.dragging {
                 // Down 立即取得指针所有权，但仍按单击处理，
                 // 直到纵向移动达到完整步进的既有阈值。
                 ctx.set_cursor_icon(if self.drag_moved {
@@ -1233,8 +1354,7 @@ impl Widget for InputNumber {
                 } else {
                     crate::CursorIcon::Default
                 });
-            } else if matches!(&event.kind, crate::UiEventKind::Pointer(p) if p.kind == crate::PointerEventKind::Up)
-            {
+            } else if matches!(&event.kind, crate::UiEventKind::Pointer(_)) {
                 ctx.set_cursor_icon(crate::CursorIcon::Default);
             }
         }
@@ -1292,6 +1412,14 @@ impl Widget for InputNumber {
 
     fn id(&self) -> WidgetId {
         self.id
+    }
+
+    fn activation_focus_policy(&self) -> crate::ActivationFocusPolicy {
+        crate::ActivationFocusPolicy::TargetPosition
+    }
+
+    fn preserves_pointer_focus_at(&self, position: Vec2) -> bool {
+        self.field_drag_enabled() && self.hit_test(position) == Some(InputRegion::Field)
     }
 
     fn is_focusable(&self) -> bool {
@@ -1370,14 +1498,18 @@ impl Widget for InputNumber {
         motion_theme: MotionTheme,
     ) -> WidgetUpdate {
         let mut interaction = interaction;
-        let pointer_begin = interaction.pointer.is_some_and(|p| {
-            p.pressed
-                && self.active.is_none()
-                && matches!(
-                    self.hit_test(p.position),
-                    Some(InputRegion::Increment | InputRegion::Decrement)
-                )
-        });
+        let field_drag_begin = interaction
+            .pointer
+            .is_some_and(|p| self.starts_field_drag(p.position));
+        let pointer_begin = field_drag_begin
+            || interaction.pointer.is_some_and(|p| {
+                p.pressed
+                    && self.active.is_none()
+                    && matches!(
+                        self.hit_test(p.position),
+                        Some(InputRegion::Increment | InputRegion::Decrement)
+                    )
+            });
         let text_begin = interaction.focus
             && interaction.text_edit.as_ref().is_some_and(|e| {
                 (!e.paste_requested && e.paste.is_none() && e.insert.is_some())
@@ -1396,8 +1528,12 @@ impl Widget for InputNumber {
             self.edit_session = true;
             self.edit_session_value = self.value;
         }
+        if self.dragging && self.active == Some(InputRegion::Field) {
+            interaction.text_edit = None;
+        }
         let confirm = self.edit_session
-            && (interaction.pointer.is_some_and(|p| p.released) && self.dragging
+            && (interaction.pointer.is_some_and(|p| p.released)
+                && (self.dragging || field_drag_begin)
                 || interaction.text_edit.as_ref().is_some_and(|e| {
                     (e.submit && !self.composition_pending) || e.move_up > 0 || e.move_down > 0
                 })
@@ -1806,7 +1942,7 @@ impl Widget for InputNumber {
                 );
             }
 
-            if self.focused && self.enabled && !self.read_only {
+            if self.is_editing() {
                 let caret_offset = text_layout
                     .geometry
                     .caret(self.cursor.min(self.edit_buffer.len()))
@@ -2811,6 +2947,132 @@ mod drag_snap_tests {
             vec![UiActionKind::EditStarted]
         );
     }
+    #[test]
+    fn field_drag_is_opt_in_and_confirms_once_on_release() {
+        for enabled in [false, true] {
+            let (mut runtime, id, mut collector, spinner) = fixture(true, 4.7, 0.01);
+            let origin = Vec2::new(42., spinner.y);
+            runtime
+                .scene_mut()
+                .with_widget_mut_preserving_structure(id, |widget| {
+                    let input = widget.as_any_mut().downcast_mut::<InputNumber>().unwrap();
+                    assert!(!input.drag_to_adjust());
+                    input.set_drag_to_adjust(enabled);
+                    input.set_bounds(None, Some(9.));
+                });
+            collector.pointer_moved(origin);
+            let hover = frame(&mut runtime, &mut collector);
+            assert_eq!(
+                hover.cursor_icon == Some(crate::CursorIcon::HorizontalScrub),
+                enabled
+            );
+            collector.primary_pressed();
+            collector.pointer_moved(origin + Vec2::new(2., 0.));
+            assert!(frame(&mut runtime, &mut collector).actions.is_empty());
+            collector.pointer_moved(origin + Vec2::new(40., 0.));
+            let draft = frame(&mut runtime, &mut collector);
+            if enabled {
+                assert_eq!(
+                    draft.actions.iter().map(|a| a.kind).collect::<Vec<_>>(),
+                    [UiActionKind::EditStarted, UiActionKind::ValueChanged]
+                );
+                assert_eq!(value(&runtime, id), 8.7);
+            } else {
+                assert!(draft.actions.is_empty());
+            }
+            collector.pointer_moved(origin + Vec2::new(60., SIZE.y));
+            collector.primary_released();
+            let released = frame(&mut runtime, &mut collector);
+            if enabled {
+                assert_eq!(
+                    released.actions.iter().map(|a| a.kind).collect::<Vec<_>>(),
+                    [UiActionKind::ValueChanged, UiActionKind::EditConfirmed]
+                );
+                assert_eq!(value(&runtime, id), 9.);
+            } else {
+                assert!(released.actions.is_empty());
+                assert_eq!(value(&runtime, id), 4.7);
+            }
+        }
+    }
+
+    #[test]
+    fn field_click_switches_to_text_cursor_and_keeps_normal_selection() {
+        let (mut runtime, id, mut collector, spinner) = fixture(true, 12., 1.);
+        let origin = Vec2::new(7., spinner.y);
+        runtime
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<InputNumber>()
+                    .unwrap()
+                    .set_drag_to_adjust(true);
+            });
+        collector.pointer_moved(origin);
+        collector.primary_pressed();
+        let pressed = frame(&mut runtime, &mut collector);
+        assert_eq!(
+            pressed.cursor_icon,
+            Some(crate::CursorIcon::HorizontalScrub)
+        );
+        assert!(pressed.actions.is_empty());
+        assert_eq!(runtime.scene().focused_widget(), None);
+        collector.primary_released();
+        let released = frame(&mut runtime, &mut collector);
+        assert_eq!(released.cursor_icon, Some(crate::CursorIcon::Text));
+        assert!(released.actions.is_empty());
+        assert_eq!(runtime.scene().focused_widget(), Some(id));
+
+        collector.primary_pressed();
+        collector.pointer_moved(origin + Vec2::new(35., 0.));
+        collector.primary_released();
+        assert!(frame(&mut runtime, &mut collector).actions.is_empty());
+        assert_eq!(value(&runtime, id), 12.);
+        assert!(
+            runtime
+                .scene()
+                .with_widget(id, |widget| {
+                    widget
+                        .as_any()
+                        .downcast_ref::<InputNumber>()
+                        .unwrap()
+                        .selection_range()
+                        .is_some()
+                })
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn field_drag_escape_restores_value_and_retires_capture() {
+        let (mut runtime, id, mut collector, spinner) = fixture(true, 12., 1.);
+        let origin = Vec2::new(42., spinner.y);
+        runtime
+            .scene_mut()
+            .with_widget_mut_preserving_structure(id, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<InputNumber>()
+                    .unwrap()
+                    .set_drag_to_adjust(true);
+            });
+        collector.pointer_moved(origin);
+        collector.primary_pressed();
+        collector.pointer_moved(origin + Vec2::new(16., 0.));
+        frame(&mut runtime, &mut collector);
+        assert_eq!(value(&runtime, id), 28.);
+        collector.key_input(UiInputKey::Escape, true, false);
+        let cancelled = frame(&mut runtime, &mut collector);
+        assert_eq!(cancelled.actions.len(), 1);
+        assert_eq!(cancelled.actions[0].kind, UiActionKind::EditCancelled);
+        assert_eq!(cancelled.actions[0].value, UiActionValue::Number(12.));
+        collector.pointer_moved(origin + Vec2::new(32., 0.));
+        collector.primary_released();
+        assert!(frame(&mut runtime, &mut collector).actions.is_empty());
+        assert_eq!(value(&runtime, id), 12.);
+    }
+
     #[test]
     fn real_collector_spinner_drag_is_whole_steps_even_with_legacy_false() {
         assert!(InputNumber::new().drag_snap_to_step());

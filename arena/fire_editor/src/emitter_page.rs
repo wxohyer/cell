@@ -1,9 +1,9 @@
 //! 营火发射器的临时属性与模式切换。
 
 use cell_fire_lab::{
-    FireLab, PreviewForceScope,
+    FireLab, NumericPreview, PreviewForceScope,
     library::{
-        handles::{EmitterPreview, EmitterShape},
+        handles::{EmitterPreview, EmitterShape, ObjectId},
         options::{Emission, ForceField, VelocityOptions},
     },
 };
@@ -126,6 +126,27 @@ impl EmitterPage {
                 number!("burst-variation", burst.variation_strength),
             ],
         }
+    }
+
+    pub(crate) fn numeric_preview(
+        &self,
+        lab: &FireLab,
+        emitter: ObjectId,
+        id: WidgetId,
+        value: f64,
+    ) -> Option<NumericPreview> {
+        let field = self.numbers.iter().find(|field| field.id == id)?;
+        let current = lab.preview_emitter();
+        if current.burst_mode {
+            return None;
+        }
+        let mut draft = current;
+        (field.write)(&mut draft, value as f32);
+        // 形状和变换仍在确认时应用，避免拖动时重采样网格发射面。
+        if draft.options == current.options || draft.options.radius != current.options.radius {
+            return None;
+        }
+        Some(NumericPreview::Emitter(emitter, draft.options))
     }
 
     pub(crate) fn route(&self, lab: &mut FireLab, action: &UiAction) -> bool {

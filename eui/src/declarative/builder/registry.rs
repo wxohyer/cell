@@ -1794,6 +1794,7 @@ impl WidgetFactoryRegistry {
                 "max",
                 "step",
                 "disabled",
+                "drag-to-adjust",
                 "read-only",
                 "error",
                 "bind"

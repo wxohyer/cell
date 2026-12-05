@@ -2186,10 +2186,15 @@ dependencies = [
  "eui_components",
  "eui_winit",
  "image",
+ "js-sys",
  "math",
+ "rfd",
  "serde",
  "serde_json",
+ "wasm-bindgen-futures",
+ "web-sys",
  "wgpu",
+ "zip",
 ]
 
 [[package]]

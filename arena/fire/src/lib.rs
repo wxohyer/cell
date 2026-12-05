@@ -10,6 +10,7 @@ pub mod library;
 pub mod native_stage;
 pub mod recipe;
 mod sparse_demo;
+mod wireframe;
 
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
@@ -194,6 +195,14 @@ pub struct PreviewScene {
     pub target: [f32; 3],
 }
 
+/// 仅供视口求解和渲染读取的数字草稿。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NumericPreview {
+    Simulation(SimulationOptions),
+    Emitter(ObjectId, EmitterOptions),
+    Force(ObjectId, ForceOptions),
+}
+
 /// 营火预览宿主，可由不同工作台提供声明式布局。
 pub struct FireLab {
     ui: DeclarativeUi,
@@ -213,7 +222,9 @@ pub struct FireLab {
     wind: ObjectId,
     view: u32,
     show_bricks: bool,
+    emitter_wireframe: Arc<[[f32; 3]]>,
     preview_revision: u64,
+    numeric_preview: Option<NumericPreview>,
     light: f32,
     error: Option<String>,
     preview_notice: Option<String>,
@@ -229,6 +240,9 @@ struct Timing {
     intervals: Vec<f64>,
     label: String,
     host_ms: f64,
+    scrub_intervals: usize,
+    scrub_seconds: f64,
+    was_scrubbing: bool,
 }
 
 impl Timing {
@@ -238,12 +252,16 @@ impl Timing {
         playing: bool,
         stats: HostFrameStats,
         _recipe: PresetRecipe,
+        scrubbing: bool,
     ) -> bool {
         if !playing {
             self.start = None;
             self.previous = None;
             self.intervals.clear();
             self.host_ms = 0.0;
+            self.scrub_intervals = 0;
+            self.scrub_seconds = 0.0;
+            self.was_scrubbing = false;
             return false;
         }
         let now = Instant::now();
@@ -253,12 +271,22 @@ impl Timing {
             self.previous = Some(now);
             self.intervals.clear();
             self.host_ms = 0.0;
+            self.scrub_intervals = 0;
+            self.scrub_seconds = 0.0;
+            self.was_scrubbing = false;
             return false;
         }
         if let Some(previous) = self.previous.replace(now) {
-            self.intervals.push((now - previous).as_secs_f64() * 1000.0);
+            let interval = (now - previous).as_secs_f64();
+            self.intervals.push(interval * 1000.0);
+            // 只统计两端都在拖动预览期间的呈现间隔。
+            if scrubbing && self.was_scrubbing {
+                self.scrub_intervals += 1;
+                self.scrub_seconds += interval;
+            }
             self.host_ms += stats.cpu_frame_ms;
         }
+        self.was_scrubbing = scrubbing;
         let seconds = (now - start).as_secs_f64();
         if seconds < 5.0 {
             return false;
@@ -271,8 +299,18 @@ impl Timing {
         self.label = format!("{fps:.1} FPS  ·  {ticks:.1} 步/秒  ·  P95 {p95:.1} ms");
         #[cfg(not(target_arch = "wasm32"))]
         gpu_timing::frames(|| {
+            let scrub = if self.scrub_intervals == 0 {
+                String::new()
+            } else {
+                format!(
+                    " · 数值拖动 {:.3} FPS / {} 个间隔 / {:.6} s",
+                    self.scrub_intervals as f64 / self.scrub_seconds,
+                    self.scrub_intervals,
+                    self.scrub_seconds,
+                )
+            };
             format!(
-                "火焰试炼测量 {seconds:.3} s · {fps:.3} FPS · {ticks:.3} 步/秒 · P95 {p95:.3} ms · 超过 25 ms {} 帧 · 最大 {:.3} ms · 宿主 CPU 均值 {:.3} ms · 第 {tick} 步 · 预设 {_recipe:?}",
+                "火焰试炼测量 {seconds:.3} s · {fps:.3} FPS · {ticks:.3} 步/秒 · P95 {p95:.3} ms · 超过 25 ms {} 帧 · 最大 {:.3} ms · 宿主 CPU 均值 {:.3} ms · 第 {tick} 步 · 预设 {_recipe:?}{scrub}",
                 frames - self.intervals.partition_point(|&interval| interval <= 25.0),
                 self.intervals[frames - 1],
                 self.host_ms / frames as f64,
@@ -281,6 +319,8 @@ impl Timing {
         self.start = Some((now, tick));
         self.intervals.clear();
         self.host_ms = 0.0;
+        self.scrub_intervals = 0;
+        self.scrub_seconds = 0.0;
         true
     }
 }
@@ -315,7 +355,9 @@ impl FireLab {
             wind,
             view: 0,
             show_bricks: false,
+            emitter_wireframe: Arc::default(),
             preview_revision: 0,
+            numeric_preview: None,
             light: 0.,
             error: None,
             preview_notice: None,
@@ -345,11 +387,11 @@ impl FireLab {
 
     pub fn load_preview(&mut self, preset: PreviewScene) -> anyhow::Result<()> {
         anyhow::ensure!(
-            preset.simulation.emitter(preset.emitter).is_some(),
+            preset.emitter == 0 || preset.simulation.emitter(preset.emitter).is_some(),
             "预设缺少发射器"
         );
         anyhow::ensure!(
-            preset.simulation.force(preset.force).is_some(),
+            preset.force == 0 || preset.simulation.force(preset.force).is_some(),
             "预设缺少力场"
         );
         let camera = Camera::look_at(preset.eye, preset.target)?;
@@ -375,6 +417,8 @@ impl FireLab {
         camera: Camera,
     ) {
         (self.scene, self.emitter, self.wind) = (simulation, emitter, force);
+        self.numeric_preview = None;
+        self.emitter_wireframe = Arc::default();
         self.recipe = RecipeRuntime::new(recipe, sky, Some(emitter));
         self.preset_recipe = recipe;
         self.initial_camera = camera;
@@ -385,6 +429,14 @@ impl FireLab {
         self.timing = Timing::default();
         self.preview_notice = None;
         self.refresh_status = true;
+    }
+
+    pub fn set_emitter_wireframe(&mut self, vertices: Vec<[f32; 3]>) {
+        self.emitter_wireframe = vertices.into();
+    }
+
+    pub fn emitter_wireframe_vertex_count(&self) -> usize {
+        self.emitter_wireframe.len()
     }
 
     pub fn select_preview_emitter(&mut self, id: ObjectId) -> bool {
@@ -403,6 +455,23 @@ impl FireLab {
         self.wind = id;
         self.refresh_status = true;
         true
+    }
+
+    /// 预设交换读取当前已确认的模拟配置和视角。
+    pub fn preview_scene(&self) -> &FireSimulation {
+        &self.scene
+    }
+
+    pub fn preview_camera(&self) -> ([f32; 3], [f32; 3]) {
+        let [x, y, z, _] = self.camera.pose()[0];
+        (
+            [x, y, z],
+            [
+                self.camera.target.x,
+                self.camera.target.y,
+                self.camera.target.z,
+            ],
+        )
     }
 
     pub fn preview_configuration(&self) -> PreviewConfiguration {
@@ -557,8 +626,58 @@ impl FireLab {
         )
     }
 
+    /// 只接纳无需重建求解器或重新采样发射形状的配置。
+    pub fn set_numeric_preview(&mut self, draft: Option<NumericPreview>) {
+        use NumericPreview::*;
+        let draft = draft.and_then(|draft| match draft {
+            Simulation(options)
+                if options.grid.max_voxels == self.scene.options().grid.max_voxels =>
+            {
+                options.validate().ok().map(Simulation)
+            }
+            Emitter(id, options)
+                if self
+                    .scene
+                    .emitter(id)
+                    .is_some_and(|emitter| emitter.options().radius == options.radius) =>
+            {
+                options.validate().ok().map(|options| Emitter(id, options))
+            }
+            Force(id, options)
+                if self.scene.force(id).is_some_and(|force| {
+                    std::mem::discriminant(&force.options().field)
+                        == std::mem::discriminant(&options.field)
+                }) =>
+            {
+                options.validate().ok().map(|options| Force(id, options))
+            }
+            _ => None,
+        });
+        if self.numeric_preview != draft {
+            self.numeric_preview = draft;
+            self.refresh_status |= !self.playback.playing;
+        }
+    }
+
+    pub fn numeric_preview(&self) -> Option<NumericPreview> {
+        self.numeric_preview
+    }
+
+    fn with_numeric_preview<T>(&mut self, render: impl FnOnce(&mut Self) -> T) -> T {
+        let Some(mut preview) = self.numeric_preview else {
+            return render(self);
+        };
+        self.scene.swap_numeric_preview(&mut preview);
+        let result = render(self);
+        self.scene.swap_numeric_preview(&mut preview);
+        result
+    }
+
     /// 校验并更新临时预览参数，保留当前模拟场和对象。
     pub fn configure_preview(&mut self, options: SimulationOptions) -> bool {
+        if self.scene.options() == options {
+            return true;
+        }
         if self.scene.configure(options).is_err() {
             return false;
         }
@@ -587,9 +706,20 @@ impl FireLab {
         (self.playback.tick, self.error.as_deref())
     }
 
+    pub fn report_preview_notice(&mut self, message: impl Into<String>) {
+        self.preview_notice = Some(message.into());
+        self.refresh_status = true;
+    }
+
     pub fn report_preview_error(&mut self, error: anyhow::Error) {
         self.preview_notice = Some(format!("预览参数未应用 · {error}"));
         self.refresh_status = true;
+    }
+
+    /// 返回预览帧实际显示的发射器位姿，保留独立的作者变换。
+    pub fn displayed_emitter(&self, id: ObjectId) -> Option<EmitterPreview> {
+        let emitter = self.scene.emitter_preview(id)?;
+        Some(self.recipe.display_emitter(id, emitter, self.playback.tick))
     }
 
     pub fn preview_emitter(&self) -> EmitterPreview {
@@ -611,6 +741,9 @@ impl FireLab {
 
     /// 更新发射器的模式、变换和参数，保留已有流体。
     pub fn configure_preview_emitter(&mut self, preview: EmitterPreview) -> bool {
+        if self.scene.emitter_preview(self.emitter) == Some(preview) {
+            return true;
+        }
         if let Err(error) = self.scene.configure_emitter_preview(self.emitter, preview) {
             self.report_preview_error(error);
             return false;
@@ -672,6 +805,9 @@ impl FireLab {
                     .is_some_and(|emitter| !emitter.burst_mode),
             "选定范围需要持续发射器"
         );
+        if self.preview_force() == (options, scope) && self.scene.force(self.wind).is_some() {
+            return Ok(());
+        }
         let force = self
             .scene
             .force_mut(self.wind)
@@ -916,6 +1052,12 @@ impl FireLab {
                 self.preview_limit[0].min(560),
                 self.preview_limit[1].min(400),
             ]
+        } else if self.stage_assets.is_some() && self.preset_recipe == PresetRecipe::Campfire {
+            // 给营火长时间运行及连续属性编辑预留 GPU 帧预算。
+            [
+                self.preview_limit[0].min(600),
+                self.preview_limit[1].min(430),
+            ]
         } else {
             self.preview_limit
         }
@@ -1027,6 +1169,7 @@ impl FireLab {
                     debug,
                     &self.recipe,
                     self.stage_assets,
+                    &self.emitter_wireframe,
                 )
                 .map_err(|error| format!("稀疏营火渲染失败 · {error}"))?;
         } else {
@@ -1158,7 +1301,7 @@ impl EuiApplication for FireLab {
 
     fn encode_gpu_frame(&mut self, frame: &mut UiGpuFrame<'_>) {
         self.encoded_turn = None;
-        let error = self.encode(frame).err();
+        let error = self.with_numeric_preview(|lab| lab.encode(frame)).err();
         if error != self.error {
             if let Some(error) = &error {
                 eprintln!("Fire Lab · {error}");
@@ -1170,13 +1313,17 @@ impl EuiApplication for FireLab {
 
     fn observe_host_frame(&mut self, stats: HostFrameStats) {
         let encoded = self.encoded_turn.take();
-        if let Some(sparse) = &mut self.sparse
-            && let Err(error) = sparse.submitted(
-                &mut self.scene,
-                encoded.map(|(turn, _)| turn),
-                &mut self.recipe,
-            )
-        {
+        let result = self.with_numeric_preview(|lab| {
+            if let Some(sparse) = &mut lab.sparse {
+                sparse.submitted(
+                    &mut lab.scene,
+                    encoded.map(|(turn, _)| turn),
+                    &mut lab.recipe,
+                )?;
+            }
+            Ok::<_, anyhow::Error>(())
+        });
+        if let Err(error) = result {
             let error = format!("稀疏仿真推进失败 · {error}");
             if self.error.as_deref() != Some(&error) {
                 eprintln!("{error}");
@@ -1200,6 +1347,7 @@ impl EuiApplication for FireLab {
             self.playback.playing && self.focused,
             stats,
             self.preset_recipe,
+            self.numeric_preview.is_some(),
         );
     }
 

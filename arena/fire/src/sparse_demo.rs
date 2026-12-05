@@ -93,6 +93,7 @@ pub struct SparseDemo {
     solver: Option<SparseFluid>,
     volume: SceneVolumeRenderer,
     hdr: Option<HdrOutput>,
+    wireframe: Option<crate::wireframe::Wireframe>,
     campfire_stage: Stage,
     native_stage: Option<NativeStage>,
     recipe_stage: Option<Stage>,
@@ -139,6 +140,7 @@ impl SparseDemo {
             solver: None,
             volume,
             hdr: None,
+            wireframe: None,
             campfire_stage,
             native_stage: None,
             recipe_stage: None,
@@ -159,6 +161,7 @@ impl SparseDemo {
         debug: DebugField,
         recipe: &RecipeRuntime,
         assets: Option<Assets>,
+        wireframe_vertices: &Arc<[[f32; 3]]>,
     ) -> Result<()> {
         if assets.is_some() != self.hdr.is_some() {
             let hdr = assets.is_some().then(|| HdrOutput::new(&self.device));
@@ -169,6 +172,7 @@ impl SparseDemo {
             };
             self.volume = SceneVolumeRenderer::new(&self.device, &self.queue, format)?;
             self.hdr = hdr;
+            self.wireframe = None;
         }
         // 重新载入营火预设也可能切换网格，必须在体积编码前更新求解器。
         if self
@@ -270,6 +274,25 @@ impl SparseDemo {
                     &point_lights,
                 )?;
         }
+        let wireframe = if wireframe_vertices.is_empty() {
+            None
+        } else {
+            let format = if self.hdr.is_some() {
+                HDR_FORMAT
+            } else {
+                TARGET_FORMAT
+            };
+            let wireframe = self
+                .wireframe
+                .get_or_insert_with(|| crate::wireframe::Wireframe::new(&self.device, format));
+            wireframe.prepare(
+                &self.device,
+                &self.queue,
+                wireframe_vertices,
+                view_projection,
+            );
+            Some(wireframe)
+        };
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         {
@@ -317,6 +340,10 @@ impl SparseDemo {
                 pass.set_pipeline(&stage.pipeline);
                 pass.set_bind_group(0, &stage.group, &[]);
                 pass.draw(0..3, 0..1);
+            }
+            // 线框读取模型深度，烟火随后与线框和舞台一起合成。
+            if let Some(wireframe) = wireframe {
+                wireframe.draw(&mut pass);
             }
         }
         // 网页体积只接收最亮的方向光和 AmbientLight。日光关掉时仍保留火焰自发光。

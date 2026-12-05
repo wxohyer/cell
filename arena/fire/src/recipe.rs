@@ -167,6 +167,24 @@ impl RecipeRuntime {
         Ok(())
     }
 
+    pub(crate) fn display_emitter(
+        &self,
+        id: ObjectId,
+        emitter: EmitterPreview,
+        tick: u64,
+    ) -> EmitterPreview {
+        if self.emitter == Some(id)
+            && matches!(
+                self.recipe,
+                PresetRecipe::MovingEmitter | PresetRecipe::Flamethrower
+            )
+        {
+            self.animate(emitter, tick).unwrap_or(emitter)
+        } else {
+            emitter
+        }
+    }
+
     fn animate(&self, mut emitter: EmitterPreview, tick: u64) -> Option<EmitterPreview> {
         match self.recipe {
             PresetRecipe::MovingEmitter if !emitter.burst_mode => {

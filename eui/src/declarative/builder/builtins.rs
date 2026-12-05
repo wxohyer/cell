@@ -2780,6 +2780,7 @@ impl Builder<'_> {
         style: &ResolvedStyle,
     ) -> Result<InputNumber, DeclarativeError> {
         let mut input = InputNumber::new();
+        input.set_drag_to_adjust(bool_attribute(element, "drag-to-adjust")?.unwrap_or(false));
         if let Some(snap) = bool_attribute(element, "drag-snap-to-step")? {
             input.set_drag_snap_to_step(snap);
         }

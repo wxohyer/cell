@@ -35,7 +35,7 @@ pub(crate) struct FireInspector {
     force_target: WidgetId,
     pub(crate) pages: SimulationPages,
     pub(crate) force: ForcePage,
-    emitter: EmitterPage,
+    pub(crate) emitter: EmitterPage,
 }
 
 impl FireInspector {

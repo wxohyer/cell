@@ -113,6 +113,11 @@ impl RigidTransform {
             .expect("三维平移")
     }
 
+    /// 将发射器局部坐标转换到世界坐标，供辅助线和场景工具复用。
+    pub fn transform_point(self, point: Vec3) -> Vec3 {
+        self.point(point.map(f64::from)).map(|value| value as f32)
+    }
+
     fn vector(self, vector: [f64; 3]) -> [f64; 3] {
         std::array::from_fn(|axis| {
             (0..3)
@@ -266,6 +271,11 @@ impl Emitter {
 
     pub fn options(&self) -> EmitterOptions {
         self.options
+    }
+
+    pub(crate) fn swap_numeric_options(&mut self, options: &mut EmitterOptions) {
+        std::mem::swap(&mut self.options.emission, &mut options.emission);
+        std::mem::swap(&mut self.options.velocity, &mut options.velocity);
     }
 
     pub fn configure(&mut self, options: EmitterOptions) -> Result<()> {
@@ -563,6 +573,10 @@ impl Force {
     pub fn options(&self) -> ForceOptions {
         self.options
     }
+    pub(crate) fn swap_options(&mut self, options: &mut ForceOptions) {
+        std::mem::swap(&mut self.options, options);
+    }
+
     pub fn configure(&mut self, options: ForceOptions) -> Result<()> {
         ensure!(
             std::mem::discriminant(&self.options.field) == std::mem::discriminant(&options.field),
@@ -642,6 +656,13 @@ impl Collider {
             },
             transform,
         })
+    }
+
+    pub fn analytic_shape(&self) -> Option<AnalyticCollider> {
+        match self.shape {
+            ColliderShape::Analytic(shape) => Some(shape),
+            ColliderShape::Mesh { .. } => None,
+        }
     }
 
     pub(super) fn transform(&self) -> RigidTransform {

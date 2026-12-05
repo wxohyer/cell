@@ -2,7 +2,10 @@
 
 use std::collections::VecDeque;
 
-use cell_fire_lab::library::fire_simulation::{ObjectPose, PreviewConfiguration};
+use cell_fire_lab::library::{
+    fire_simulation::{ObjectPose, PreviewConfiguration},
+    handles::EmitterPreview,
+};
 use eui::{
     Button, IconRef, PointerButton, TreeView, UiAction, UiActionKind, UiActionValue, WidgetId,
 };
@@ -10,7 +13,7 @@ use eui_components::{
     ImageViewport, ImageViewportAction, ImageViewportGestureAction, ViewportGuide,
 };
 use eui_winit::EuiApplication;
-use math::{Color32, Vec2};
+use math::{Color32, Rect, Vec2};
 
 use crate::{FireEditor, ObjectId, ObjectKey, ObjectKind, Selection};
 
@@ -30,12 +33,33 @@ enum Mode {
 struct Gesture {
     object: ObjectKey,
     original: ObjectPose,
+    displayed: ObjectPose,
     draft: ObjectPose,
     start: Vec2,
     axis: usize,
     screen_direction: Vec2,
     units_per_pixel: f32,
     mode: Mode,
+}
+
+impl Gesture {
+    fn displayed_draft(&self) -> ObjectPose {
+        // 动画只影响辅助线的基准，提交仍使用作者位姿上的增量。
+        let mut pose = self.draft;
+        pose.position = std::array::from_fn(|i| {
+            self.displayed.position[i] + self.draft.position[i] - self.original.position[i]
+        });
+        if let (Some(base), Some(original), Some(draft)) = (
+            self.displayed.rotation,
+            self.original.rotation,
+            self.draft.rotation,
+        ) {
+            pose.rotation = Some(std::array::from_fn(|i| {
+                (base[i] + draft[i] - original[i]).rem_euclid(360.0)
+            }));
+        }
+        pose
+    }
 }
 
 pub(crate) struct Snapshot {
@@ -48,6 +72,19 @@ pub(crate) struct Snapshot {
     force: usize,
 }
 
+// 视角及形状不变时复用整组投影线，播放营火无需逐帧重建叠加网格。
+#[derive(PartialEq)]
+struct GuideProjection {
+    revision: u64,
+    camera: ([f32; 3], [f32; 3]),
+    image: Rect,
+    offset: Vec2,
+    selected: Option<ObjectKey>,
+    mode: Option<Mode>,
+    draft: Option<ObjectPose>,
+    emitters: Vec<EmitterPreview>,
+}
+
 pub(crate) struct ViewportTools {
     buttons: [WidgetId; 6],
     mode: Option<Mode>,
@@ -57,6 +94,7 @@ pub(crate) struct ViewportTools {
     before: VecDeque<Snapshot>,
     after: VecDeque<Snapshot>,
     projected_buttons: Option<[(bool, bool); 6]>,
+    projected_guides: Option<GuideProjection>,
 }
 
 impl ViewportTools {
@@ -78,11 +116,13 @@ impl ViewportTools {
             before: VecDeque::new(),
             after: VecDeque::new(),
             projected_buttons: None,
+            projected_guides: None,
         }
     }
 
     pub(crate) fn reset_history(&mut self) {
         self.drag = None;
+        self.projected_guides = None;
         self.before.clear();
         self.after.clear();
     }
@@ -142,6 +182,49 @@ impl FireEditor {
     }
 
     pub(crate) fn route_recorded_edit(&mut self, action: &UiAction) -> bool {
+        match (action.kind, &action.value) {
+            (UiActionKind::EditStarted, _) => {
+                self.numeric_source = Some(action.source);
+                self.lab.set_numeric_preview(None);
+            }
+            (UiActionKind::ValueChanged, UiActionValue::Number(value))
+                if self.numeric_source == Some(action.source) && value.is_finite() =>
+            {
+                let draft = self
+                    .inspector
+                    .pages
+                    .numeric_preview(&self.lab, action.source, *value)
+                    .or_else(|| {
+                        self.emitters.get(self.emitter).and_then(|(id, _)| {
+                            self.inspector.emitter.numeric_preview(
+                                &self.lab,
+                                *id,
+                                action.source,
+                                *value,
+                            )
+                        })
+                    })
+                    .or_else(|| {
+                        self.forces.get(self.force).and_then(|(id, _)| {
+                            self.inspector.force.numeric_preview(
+                                &self.lab,
+                                *id,
+                                action.source,
+                                *value,
+                            )
+                        })
+                    });
+                self.lab.set_numeric_preview(draft);
+                return false;
+            }
+            (UiActionKind::EditConfirmed | UiActionKind::EditCancelled, _)
+                if self.numeric_source == Some(action.source) =>
+            {
+                self.numeric_source = None;
+                self.lab.set_numeric_preview(None);
+            }
+            _ => {}
+        }
         let candidate = matches!(
             action.kind,
             UiActionKind::EditConfirmed | UiActionKind::SelectionChanged | UiActionKind::Submitted
@@ -165,6 +248,8 @@ impl FireEditor {
     }
 
     fn apply_tool_history(&mut self, redo: bool) {
+        self.numeric_source = None;
+        self.lab.set_numeric_preview(None);
         let current = self.tool_snapshot();
         let (source, destination) = if redo {
             (&mut self.tools.after, &mut self.tools.before)
@@ -289,6 +374,17 @@ impl FireEditor {
             )
     }
 
+    fn displayed_pose(&self, object: ObjectKey) -> Option<ObjectPose> {
+        let mut pose = self.lab.preview_object_pose(object.id)?;
+        if object.kind == ObjectKind::Emitter
+            && let Some(emitter) = self.lab.displayed_emitter(object.id)
+        {
+            pose.position = emitter.position;
+            pose.rotation = Some(emitter.rotation);
+        }
+        Some(pose)
+    }
+
     fn object_markers(&self) -> impl Iterator<Item = (ObjectKey, Vec2)> + '_ {
         let size = self.image_size();
         ObjectKind::ALL.into_iter().flat_map(move |kind| {
@@ -296,7 +392,7 @@ impl FireEditor {
                 .iter()
                 .filter_map(move |(id, _)| {
                     let object = ObjectKey { kind, id: *id };
-                    let pose = self.lab.preview_object_pose(*id)?;
+                    let pose = self.displayed_pose(object)?;
                     let (point, _) = self.lab.preview_project(pose.position, size?)?;
                     Some((object, point))
                 })
@@ -354,7 +450,8 @@ impl FireEditor {
         let mode = self.tools.mode.filter(|_| self.tools.guides)?;
         let object = self.current_object()?;
         let original = self.lab.preview_object_pose(object.id)?;
-        let (handles, world_length) = self.handles(original, mode)?;
+        let displayed = self.displayed_pose(object)?;
+        let (handles, world_length) = self.handles(displayed, mode)?;
         let mut nearest = (8.0_f32, 0, Vec2::ZERO, 0.0);
         for (axis, points) in handles.iter().enumerate() {
             for pair in points.windows(2) {
@@ -384,6 +481,7 @@ impl FireEditor {
         Some(Gesture {
             object,
             original,
+            displayed,
             draft: original,
             start: position,
             axis,
@@ -412,6 +510,63 @@ impl FireEditor {
             }
             Mode::Move | Mode::Rotate => {}
         }
+    }
+
+    fn guide_projection(&self) -> Option<GuideProjection> {
+        if !self.tools.guides {
+            return None;
+        }
+        let (image, offset) = self
+            .runtime()
+            .scene()
+            .with_widget(self.viewport, |widget| {
+                let view = widget
+                    .as_any()
+                    .downcast_ref::<ImageViewport>()
+                    .expect("火焰视口");
+                let image = view.image_draw_bounds();
+                (image, image.min - widget.bounds().min)
+            })?;
+        let selected = self.current_object();
+        let draft = self.tools.drag.as_ref().map(|drag| drag.draft);
+        let emitters = self
+            .emitters
+            .iter()
+            .filter_map(|&(id, _)| {
+                let mut emitter = self.lab.displayed_emitter(id)?;
+                if let Some(drag) = &self.tools.drag
+                    && drag.object.kind == ObjectKind::Emitter
+                    && drag.object.id == id
+                {
+                    let pose = drag.displayed_draft();
+                    emitter.position = pose.position;
+                    if let Some(rotation) = pose.rotation {
+                        emitter.rotation = rotation;
+                    }
+                }
+                let object = selected?;
+                let visible = match object.kind {
+                    ObjectKind::Emitter => object.id == id,
+                    ObjectKind::Force => self
+                        .lab
+                        .preview_scene()
+                        .force_targets(object.id)
+                        .is_none_or(|targets| targets.contains(&id)),
+                    _ => false,
+                };
+                visible.then_some(emitter)
+            })
+            .collect();
+        Some(GuideProjection {
+            revision: self.lab.preview_revision(),
+            camera: self.lab.preview_camera(),
+            image,
+            offset,
+            selected,
+            mode: self.tools.mode,
+            draft,
+            emitters,
+        })
     }
 
     pub(crate) fn project_viewport_tools(&mut self) -> bool {
@@ -481,12 +636,32 @@ impl FireEditor {
             }
             changed = true;
         }
+        let projection = self.guide_projection();
+        if projection.is_some() && self.tools.projected_guides == projection {
+            return changed;
+        }
         let selected = self.current_object();
         let mut guides = Vec::new();
+        fn emitters(projection: &Option<GuideProjection>) -> &[EmitterPreview] {
+            projection
+                .as_ref()
+                .map_or(&[][..], |state| &state.emitters[..])
+        }
+        if emitters(&self.tools.projected_guides) != emitters(&projection) {
+            let mut vertices = Vec::new();
+            for &emitter in emitters(&projection) {
+                crate::emitter_wireframe::append_vertices(emitter, &mut vertices);
+            }
+            self.lab.set_emitter_wireframe(vertices);
+            changed = true;
+        }
+        self.tools.projected_guides = projection;
         if self.tools.guides {
             guides.extend(
                 self.object_markers()
-                    .filter(|(object, _)| Some(*object) != selected)
+                    .filter(|(object, _)| {
+                        object.kind != ObjectKind::Emitter && Some(*object) != selected
+                    })
                     .map(|(_, center)| marker(center, 3.0, Color32::from_rgb(192, 158, 136))),
             );
         }
@@ -497,8 +672,8 @@ impl FireEditor {
                 .drag
                 .as_ref()
                 .filter(|drag| drag.object == object)
-                .map(|drag| drag.draft)
-                .or_else(|| self.lab.preview_object_pose(object.id))
+                .map(Gesture::displayed_draft)
+                .or_else(|| self.displayed_pose(object))
         {
             if let Some((paths, _)) = self.tools.mode.and_then(|mode| self.handles(pose, mode)) {
                 for (axis, points) in paths
@@ -527,9 +702,10 @@ impl FireEditor {
                     });
                 }
             }
-            if let Some((center, _)) = self
-                .image_size()
-                .and_then(|size| self.lab.preview_project(pose.position, size))
+            if object.kind != ObjectKind::Emitter
+                && let Some((center, _)) = self
+                    .image_size()
+                    .and_then(|size| self.lab.preview_project(pose.position, size))
             {
                 guides.push(marker(center, 4.0, Color32::from_rgb(255, 205, 160)));
             }
@@ -564,6 +740,70 @@ impl FireEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn emitter_wireframe_follows_the_guide_toggle_and_emitter_selection() {
+        let mut editor = FireEditor::init();
+        let size = Vec2::new(1320.0, 800.0);
+        let frame = editor.update(&eui::UiInputFrame::default(), size);
+        editor.process_frame(frame, size);
+        let count = |editor: &FireEditor| editor.lab.emitter_wireframe_vertex_count();
+        assert_eq!(count(&editor), 0);
+        let emitter = ObjectKey {
+            kind: ObjectKind::Emitter,
+            id: editor.emitters[0].0,
+        };
+        editor.select_after_edit(Some(emitter));
+        assert!(editor.project_viewport_tools());
+        assert!(count(&editor) >= 80);
+        assert!(!editor.project_viewport_tools());
+        let toggle = UiAction::new(editor.tools.buttons[4], UiActionKind::Activated);
+        assert!(editor.route_viewport_tool(&toggle));
+        assert!(editor.project_viewport_tools());
+        assert_eq!(count(&editor), 0);
+        assert!(editor.route_viewport_tool(&toggle));
+        assert!(editor.project_viewport_tools());
+        assert!(count(&editor) >= 80);
+        editor.select_after_edit(None);
+        assert!(editor.project_viewport_tools());
+        assert_eq!(count(&editor), 0);
+    }
+
+    #[test]
+    fn numeric_drag_previews_without_history_until_confirmation() {
+        use cell_fire_lab::NumericPreview;
+
+        let mut editor = FireEditor::init();
+        let source = editor.inspector.pages.buoyancy;
+        let initial = editor.lab.campfire_settings().1;
+        let edit = |editor: &mut FireEditor, kind, value| {
+            editor.route_recorded_edit(
+                &UiAction::new(source, kind).with_value(UiActionValue::Number(value)),
+            );
+        };
+        for ending in [UiActionKind::EditCancelled, UiActionKind::EditConfirmed] {
+            edit(&mut editor, UiActionKind::EditStarted, 0.0);
+            for value in [3.0, 2.0] {
+                edit(&mut editor, UiActionKind::ValueChanged, value);
+                let Some(NumericPreview::Simulation(draft)) = editor.lab.numeric_preview() else {
+                    panic!("拖动应生成视口草稿");
+                };
+                assert_eq!(draft.motion.buoyancy, value as f32);
+                assert_eq!(editor.lab.campfire_settings().1, initial);
+                assert!(editor.tools.before.is_empty());
+            }
+            edit(&mut editor, ending, 2.0);
+            assert!(editor.lab.numeric_preview().is_none());
+            if ending == UiActionKind::EditCancelled {
+                assert_eq!(editor.lab.campfire_settings().1, initial);
+                assert!(editor.tools.before.is_empty());
+            }
+        }
+        assert_eq!(editor.lab.campfire_settings().1.motion.buoyancy, 2.0);
+        assert_eq!(editor.tools.before.len(), 1);
+        editor.apply_tool_history(false);
+        assert_eq!(editor.lab.campfire_settings().1, initial);
+    }
 
     #[test]
     fn viewport_drag_commits_once_and_supports_undo_redo() {

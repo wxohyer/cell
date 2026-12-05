@@ -10,6 +10,10 @@ pub enum CursorIcon {
     Crosshair,
     /// 保留式 UI 界面在指针位置绘制自定义光标。
     Hidden,
+    /// 文本插入和选区使用的工字光标。
+    Text,
+    /// 数值拖动的无分隔线水平双箭头。
+    HorizontalScrub,
     EwResize,
     NsResize,
     NeswResize,

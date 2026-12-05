@@ -1,14 +1,17 @@
 //! 火焰工作台组合预设、场景层级、属性投影和营火预览宿主。
 
 mod emitter_page;
+mod emitter_wireframe;
 mod force_page;
 mod hierarchy_edit;
 mod hierarchy_icons;
 mod inspector;
+mod personal_presets;
 #[cfg(not(target_arch = "wasm32"))]
 mod preset_audit;
 mod preset_catalog;
 mod preset_data;
+mod preset_exchange;
 mod simulation_pages;
 mod viewport_tools;
 
@@ -41,7 +44,11 @@ fn main() -> anyhow::Result<()> {
 
 struct FireEditor {
     lab: FireLab,
-    preset: &'static str,
+    preset: String,
+    preset_name: String,
+    recipe: String,
+    sky: bool,
+    personal: personal_presets::PersonalPresets,
     emitters: Vec<(ObjectId, String)>,
     forces: Vec<(ObjectId, String)>,
     colliders: Vec<(ObjectId, String)>,
@@ -56,6 +63,7 @@ struct FireEditor {
     hierarchy_edit: HierarchyEdit,
     tools: ViewportTools,
     inspector: FireInspector,
+    numeric_source: Option<WidgetId>,
     selection: Selection,
     #[cfg(not(target_arch = "wasm32"))]
     audit: Option<preset_audit::PresetAudit>,
@@ -66,18 +74,32 @@ struct FireEditor {
 
 impl FireEditor {
     fn open_preset(&mut self, key: &str) -> anyhow::Result<()> {
-        let preset = preset_catalog::find(key).ok_or_else(|| anyhow::anyhow!("未知预设 {key}"))?;
-        let loaded = preset_data::load(preset.key)?;
-        let emitter = loaded
-            .emitters
-            .first()
-            .ok_or_else(|| anyhow::anyhow!("预设缺少发射器"))?
-            .0;
-        let force = loaded
-            .forces
-            .first()
-            .ok_or_else(|| anyhow::anyhow!("预设缺少力场"))?
-            .0;
+        if let Some(preset) = preset_catalog::find(key) {
+            return self.install_preset(
+                key.to_owned(),
+                preset.name.to_owned(),
+                preset_data::load(key)?,
+            );
+        }
+        let document = self
+            .personal
+            .get(key)
+            .ok_or_else(|| anyhow::anyhow!("未知预设 {key}"))?;
+        self.install_preset(
+            key.to_owned(),
+            preset_exchange::name(document).to_owned(),
+            preset_data::imported(document)?,
+        )
+    }
+
+    fn install_preset(
+        &mut self,
+        key: String,
+        name: String,
+        loaded: preset_data::LoadedPreset,
+    ) -> anyhow::Result<()> {
+        let emitter = loaded.emitters.first().map_or(0, |value| value.0);
+        let force = loaded.forces.first().map_or(0, |value| value.0);
         self.lab.load_preview(PreviewScene {
             simulation: loaded.scene,
             emitter,
@@ -88,11 +110,15 @@ impl FireEditor {
             eye: loaded.camera_eye,
             target: loaded.camera_target,
         })?;
-        self.preset = preset.key;
+        self.preset = key;
+        self.preset_name = name;
+        self.recipe = loaded.recipe;
+        self.sky = loaded.sky;
         (self.emitters, self.forces, self.colliders) =
             (loaded.emitters, loaded.forces, loaded.colliders);
         self.close_hierarchy_overlays();
         self.tools.reset_history();
+        self.numeric_source = None;
         (self.emitter, self.force) = (0, 0);
         self.selection = Selection::Simulation;
         self.project_preset_selection();
@@ -286,22 +312,22 @@ impl FireEditor {
     }
 
     fn route(&mut self, action: &UiAction) -> bool {
-        if self.route_hierarchy_edit(action) {
+        if self.route_personal_presets(action) || self.route_hierarchy_edit(action) {
             return true;
         }
         let preset = if action.kind == UiActionKind::Activated && action.source == self.reload {
-            Some(self.preset)
+            Some(self.preset.as_str())
         } else if action.source == self.presets
             && action.kind == UiActionKind::SelectionChanged
             && let UiActionValue::Item { key: Some(key), .. } = &action.value
-            && key != self.preset
+            && key != &self.preset
         {
             Some(key.as_str())
         } else {
             None
         };
         if let Some(key) = preset {
-            if let Err(error) = self.open_preset(key) {
+            if let Err(error) = self.open_preset(&key.to_owned()) {
                 self.lab.report_preview_error(error);
                 self.project_preset_selection();
             }
@@ -364,7 +390,12 @@ impl EuiApplication for FireEditor {
             hierarchy_edit: HierarchyEdit::new(id),
             tools: ViewportTools::new(id),
             inspector: FireInspector::new(id),
-            preset: preset_catalog::CAMPFIRE,
+            numeric_source: None,
+            preset: String::new(),
+            preset_name: String::new(),
+            recipe: String::new(),
+            sky: false,
+            personal: personal_presets::PersonalPresets::new(id),
             emitters: Vec::new(),
             forces: Vec::new(),
             colliders: Vec::new(),
@@ -431,6 +462,8 @@ impl EuiApplication for FireEditor {
         editor
             .open_preset(preset_catalog::CAMPFIRE)
             .expect("载入默认营火");
+        #[cfg(not(test))]
+        editor.load_personal_presets();
         editor.inspector.project(&mut editor.lab, editor.selection);
         editor
     }
@@ -443,7 +476,17 @@ impl EuiApplication for FireEditor {
         self.lab.runtime_mut()
     }
 
+    fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
+        self.personal.wake = Some(wake);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn attach_host_window(&mut self, window: eui_winit::NativeHostWindow) {
+        self.personal.window = Some(window);
+    }
+
     fn update(&mut self, input: &UiInputFrame, size: Vec2) -> UiFrame {
+        self.poll_personal_presets();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(audit) = &mut self.audit {
             if let Some(focused) = input.window_focused() {
@@ -485,6 +528,7 @@ impl EuiApplication for FireEditor {
                         | UiActionKind::EditConfirmed
                 )
         });
+        layout_changed |= self.poll_personal_presets();
         let output = self.lab.process_frame(frame, size);
         layout_changed |= self.project_viewport_tools();
         if (inspect && self.inspector.project(&mut self.lab, self.selection)) || layout_changed {
@@ -625,6 +669,12 @@ mod tests {
         assert_eq!(tabs.min.x, rail.max.x);
         assert_eq!(rail.width(), 40.0);
         let root = scene.root();
+        assert!(!contains(root, &|widget| {
+            widget
+                .as_any()
+                .downcast_ref::<eui::InputNumber>()
+                .is_some_and(|input| !input.drag_to_adjust())
+        }));
         assert!(contains(root, &|widget| {
             widget.as_any().is::<Workbench>()
                 && contains(widget, &|child| {
@@ -792,6 +842,10 @@ mod tests {
             );
             assert_eq!(
                 editor.window_chrome_hit_test(Vec2::new(350.0, 18.0), size),
+                WindowChromeHitTest::InteractiveTitleBar
+            );
+            assert_eq!(
+                editor.window_chrome_hit_test(Vec2::new(700.0, 18.0), size),
                 WindowChromeHitTest::DragRegion
             );
         }

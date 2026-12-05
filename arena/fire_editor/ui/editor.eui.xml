@@ -8,23 +8,28 @@
   <TitleBar>
     <LeadingSlot><HBox class="tools">
       <Tooltip title="显示／隐藏预设"><Button id="toggle-left" class="sidebar-toggle" icon-ref="cell/navigation/sidebar-left" semantics-label="显示／隐藏预设"/></Tooltip>
-      <Label class="panel-title" text="火焰编辑器"/>
+      <Label class="panel-title" slot-cross-align="center" text="火焰编辑器"/>
+      <HBox class="tools toolbar" slot-cross-align="center">
+        <Tooltip title="撤销"><Button id="tool-undo" class="toolbar-icon" icon-ref="fire-editor/toolbar/undo-2" semantics-label="撤销"/></Tooltip>
+        <Tooltip title="重做"><Button id="tool-redo" class="toolbar-icon" icon-ref="fire-editor/toolbar/redo-2" semantics-label="重做"/></Tooltip>
+        <Tooltip title="移动工具"><Button id="tool-move" class="toolbar-icon" icon-ref="fire-editor/toolbar/move" semantics-label="移动工具"/></Tooltip>
+        <Tooltip title="旋转工具"><Button id="tool-rotate" class="toolbar-icon" icon-ref="fire-editor/toolbar/rotate-3d" semantics-label="旋转工具"/></Tooltip>
+        <Tooltip title="显示／隐藏辅助线"><Button id="tool-guides" class="toolbar-icon" icon-ref="fire-editor/toolbar/eye" semantics-label="显示／隐藏辅助线"/></Tooltip>
+        <Tooltip title="显示／隐藏活跃砖块"><Button id="tool-bricks" class="toolbar-icon" icon-ref="fire-editor/toolbar/boxes" semantics-label="显示／隐藏活跃砖块"/></Tooltip>
+        <Divider class="toolbar-divider" orientation="vertical" slot-cross-align="center"/>
+        <Tooltip title="播放／暂停"><Button id="play" class="toolbar-icon" icon-ref="cell/actions/pause" semantics-label="暂停" on-click="play"/></Tooltip>
+        <Tooltip title="单步"><Button id="step" class="toolbar-icon" icon-ref="cell/actions/step-over" semantics-label="单步" on-click="step"/></Tooltip>
+        <Tooltip title="重启"><Button id="restart" class="toolbar-icon" icon-ref="cell/actions/reset" semantics-label="重启" on-click="reset"/></Tooltip>
+        <Button id="emitter" class="toolbar-text" text="熄火" on-click="emitter"/>
+        <Tooltip title="重置视角"><Button class="toolbar-icon" icon-ref="cell/navigation/fit-view" semantics-label="重置视角" on-click="camera"/></Tooltip>
+      </HBox>
     </HBox></LeadingSlot>
-    <CenterSlot><HBox class="tools toolbar">
-      <Tooltip title="撤销"><Button id="tool-undo" class="toolbar-icon" icon-ref="fire-editor/toolbar/undo-2" semantics-label="撤销"/></Tooltip>
-      <Tooltip title="重做"><Button id="tool-redo" class="toolbar-icon" icon-ref="fire-editor/toolbar/redo-2" semantics-label="重做"/></Tooltip>
-      <Tooltip title="移动工具"><Button id="tool-move" class="toolbar-icon" icon-ref="fire-editor/toolbar/move" semantics-label="移动工具"/></Tooltip>
-      <Tooltip title="旋转工具"><Button id="tool-rotate" class="toolbar-icon" icon-ref="fire-editor/toolbar/rotate-3d" semantics-label="旋转工具"/></Tooltip>
-      <Tooltip title="显示／隐藏辅助线"><Button id="tool-guides" class="toolbar-icon" icon-ref="fire-editor/toolbar/eye" semantics-label="显示／隐藏辅助线"/></Tooltip>
-      <Tooltip title="显示／隐藏活跃砖块"><Button id="tool-bricks" class="toolbar-icon" icon-ref="fire-editor/toolbar/boxes" semantics-label="显示／隐藏活跃砖块"/></Tooltip>
-      <Divider class="toolbar-divider" orientation="vertical" slot-cross-align="center"/>
-      <Tooltip title="播放／暂停"><Button id="play" class="toolbar-icon" icon-ref="cell/actions/pause" semantics-label="暂停" on-click="play"/></Tooltip>
-      <Tooltip title="单步"><Button id="step" class="toolbar-icon" icon-ref="cell/actions/step-over" semantics-label="单步" on-click="step"/></Tooltip>
-      <Tooltip title="重启"><Button id="restart" class="toolbar-icon" icon-ref="cell/actions/reset" semantics-label="重启" on-click="reset"/></Tooltip>
-      <Button id="emitter" class="toolbar-text" text="熄火" on-click="emitter"/>
-      <Tooltip title="重置视角"><Button class="toolbar-icon" icon-ref="cell/navigation/fit-view" semantics-label="重置视角" on-click="camera"/></Tooltip>
-    </HBox></CenterSlot>
-    <TrailingSlot><HBox class="tools"><Select id="view" class="picker" value="beauty">
+    <!-- 显式保留空的中间槽，避免工作台绘制默认搜索框。 -->
+    <CenterSlot><HBox class="tools"/></CenterSlot>
+    <TrailingSlot><HBox class="tools">
+      <Button id="preset-import" class="toolbar-text" text="导入"/>
+      <Button id="preset-save" class="toolbar-text" text="保存预设"/>
+      <Select id="view" class="picker" value="beauty">
       <Option value="beauty" label="最终画面"/>
       <Option value="flame" label="火焰寿命"/>
       <Option value="smoke" label="烟雾密度"/>
@@ -95,42 +100,42 @@
                 <Tab key="simulation" title="模拟">
                   <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
                     <Label class="fire-inspector-heading" text="模拟"/>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="浮力"/><InputNumber id="fire-field-motion-buoyancy" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="阻尼"/><InputNumber id="fire-field-motion-damping" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="涡量"/><InputNumber id="fire-field-motion-vorticity" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="浮力"/><InputNumber drag-to-adjust="true" id="fire-field-motion-buoyancy" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="阻尼"/><InputNumber drag-to-adjust="true" id="fire-field-motion-damping" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="涡量"/><InputNumber drag-to-adjust="true" id="fire-field-motion-vorticity" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="地面"/><Switch id="fire-field-grid-ground" size="small"/></InspectorRow>
                   </VBox></ScrollView>
                 </Tab>
                 <Tab key="flame" title="火焰">
                   <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
                     <Label class="fire-inspector-heading" text="火焰"/>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="持续时间"/><InputNumber id="fire-field-flame-lifespan" class="inspector-number" min="0.01" max="5" step="0.01" format="0.00" suffix=" s"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="热量生成"/><InputNumber id="fire-field-flame-heat_rate" class="inspector-number" min="0" max="20" step="0.01" format="0.00" suffix=" /s"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="烟量生成"/><InputNumber id="fire-field-flame-smoke_rate" class="inspector-number" min="0" max="20" step="0.01" format="0.00" suffix=" /s"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="膨胀"/><InputNumber id="fire-field-flame-expansion_rate" class="inspector-number" min="0" max="20" step="0.01" format="0.00" suffix=" /s"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="热量衰减"/><InputNumber id="fire-field-flame-cooling" class="inspector-number" min="0" max="20" step="0.01" format="0.00" suffix=" /s"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="持续时间"/><InputNumber drag-to-adjust="true" id="fire-field-flame-lifespan" class="inspector-number" min="0.01" max="5" step="0.01" format="0.00" suffix=" s"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="热量生成"/><InputNumber drag-to-adjust="true" id="fire-field-flame-heat_rate" class="inspector-number" min="0" max="20" step="0.01" format="0.00" suffix=" /s"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="烟量生成"/><InputNumber drag-to-adjust="true" id="fire-field-flame-smoke_rate" class="inspector-number" min="0" max="20" step="0.01" format="0.00" suffix=" /s"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="膨胀"/><InputNumber drag-to-adjust="true" id="fire-field-flame-expansion_rate" class="inspector-number" min="0" max="20" step="0.01" format="0.00" suffix=" /s"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="热量衰减"/><InputNumber drag-to-adjust="true" id="fire-field-flame-cooling" class="inspector-number" min="0" max="20" step="0.01" format="0.00" suffix=" /s"/></InspectorRow>
                   </VBox></ScrollView>
                 </Tab>
                 <Tab key="smoke" title="烟雾">
                   <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
                     <Label class="fire-inspector-heading" text="烟雾"/>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="消散"/><InputNumber id="fire-field-smoke-dissipation" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="重量"/><InputNumber id="fire-field-motion-smoke_weight" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="消散"/><InputNumber drag-to-adjust="true" id="fire-field-smoke-dissipation" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="重量"/><InputNumber drag-to-adjust="true" id="fire-field-motion-smoke_weight" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
                   </VBox></ScrollView>
                 </Tab>
                 <Tab key="fuel" title="燃料">
                   <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
                     <Label class="fire-inspector-heading" text="燃料"/>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="启用"/><Switch id="fire-field-fuel-enabled" size="small"/></InspectorRow>
-                    <Visibility id="fuel-row-ignition_heat" slot-cross-align="stretch"><InspectorRow><Label class="inspector-label" text="点火热量"/><InputNumber id="fire-field-fuel-ignition_heat" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow></Visibility>
-                    <Visibility id="fuel-row-burn_rate" slot-cross-align="stretch"><InspectorRow><Label class="inspector-label" text="燃烧速度"/><InputNumber id="fire-field-fuel-burn_rate" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow></Visibility>
+                    <Visibility id="fuel-row-ignition_heat" slot-cross-align="stretch"><InspectorRow><Label class="inspector-label" text="点火热量"/><InputNumber drag-to-adjust="true" id="fire-field-fuel-ignition_heat" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow></Visibility>
+                    <Visibility id="fuel-row-burn_rate" slot-cross-align="stretch"><InspectorRow><Label class="inspector-label" text="燃烧速度"/><InputNumber drag-to-adjust="true" id="fire-field-fuel-burn_rate" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow></Visibility>
                   </VBox></ScrollView>
                 </Tab>
                 <Tab key="lighting" title="照明">
                   <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
                     <Label class="fire-inspector-heading" text="照明"/>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="照亮场景"/><Switch id="fire-field-lighting-illuminate_scene" size="small"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="强度"/><InputNumber id="fire-field-lighting-intensity" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="强度"/><InputNumber drag-to-adjust="true" id="fire-field-lighting-intensity" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
                   </VBox></ScrollView>
                 </Tab>
                 <Tab key="rendering" title="渲染">
@@ -138,31 +143,31 @@
                     <Label class="fire-inspector-heading" text="渲染"/>
                     <Label class="fire-inspector-heading" text="火焰"/>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="颜色"/><ColorPicker id="fire-field-flame-color" size="small" show-text="true" allow-clear="false" disabled-alpha="true" placement="bottom-right"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="亮度"/><InputNumber id="fire-field-flame-brightness" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="不透明度"/><InputNumber id="fire-field-flame-opacity" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="色温"/><InputNumber id="fire-field-flame-temperature" class="inspector-number" min="800" max="10000" step="25" format="#" suffix=" K"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="烟雾发光"/><InputNumber id="fire-field-flame-soot_glow" class="inspector-number" min="0" max="5" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="亮度"/><InputNumber drag-to-adjust="true" id="fire-field-flame-brightness" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="不透明度"/><InputNumber drag-to-adjust="true" id="fire-field-flame-opacity" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="色温"/><InputNumber drag-to-adjust="true" id="fire-field-flame-temperature" class="inspector-number" min="800" max="10000" step="25" format="#" suffix=" K"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="烟雾发光"/><InputNumber drag-to-adjust="true" id="fire-field-flame-soot_glow" class="inspector-number" min="0" max="5" step="0.01" format="0.00"/></InspectorRow>
                     <Label class="fire-inspector-heading" text="烟雾"/>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="颜色"/><ColorPicker id="fire-field-smoke-color" size="small" show-text="true" allow-clear="false" disabled-alpha="true" placement="bottom-right"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="密度"/><InputNumber id="fire-field-smoke-density" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="散射"/><InputNumber id="fire-field-smoke-scattering" class="inspector-number" min="-0.9" max="0.9" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="阴影密度"/><InputNumber id="fire-field-smoke-shadow_density" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="密度"/><InputNumber drag-to-adjust="true" id="fire-field-smoke-density" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="散射"/><InputNumber drag-to-adjust="true" id="fire-field-smoke-scattering" class="inspector-number" min="-0.9" max="0.9" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="阴影密度"/><InputNumber drag-to-adjust="true" id="fire-field-smoke-shadow_density" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
                   </VBox></ScrollView>
                 </Tab>
                 <Tab key="quality" title="质量">
                   <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
                     <Label class="fire-inspector-heading" text="质量"/>
                     <Label class="fire-inspector-heading" text="模拟质量"/>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="体素大小"/><InputNumber id="fire-field-voxel-size" class="inspector-number" min="0.002" max="4" step="0.0001" format="0.0000" suffix=" m"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="最大体素"/><InputNumber id="fire-field-grid-max_voxels" class="inspector-number" min="4096" max="268435456" step="512" format="#"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="阈值"/><InputNumber id="fire-field-grid-cutoff" class="inspector-number" min="0" max="1" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="体素大小"/><InputNumber drag-to-adjust="true" id="fire-field-voxel-size" class="inspector-number" min="0.002" max="4" step="0.0001" format="0.0000" suffix=" m"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="最大体素"/><InputNumber drag-to-adjust="true" id="fire-field-grid-max_voxels" class="inspector-number" min="4096" max="268435456" step="512" format="#"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="阈值"/><InputNumber drag-to-adjust="true" id="fire-field-grid-cutoff" class="inspector-number" min="0" max="1" step="0.01" format="0.00"/></InspectorRow>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="精细细节"/><Switch id="fire-field-fine-detail" size="small"/></InspectorRow>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="砖块尺寸"/><Select id="fire-field-brick-size" class="inspector-choice"><Option value="0" label="8"/><Option value="1" label="16"/><Option value="2" label="32"/></Select></InspectorRow>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="速度网格"/><Select id="fire-field-velocity-grid" class="inspector-choice"><Option value="0" label="全分辨率"/><Option value="1" label="半分辨率"/><Option value="2" label="四分之一分辨率"/></Select></InspectorRow>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="烟雾网格"/><Select id="fire-field-smoke-grid" class="inspector-choice"><Option value="0" label="全分辨率"/><Option value="1" label="半分辨率"/><Option value="2" label="四分之一分辨率"/></Select></InspectorRow>
                     <Label class="fire-inspector-heading" text="渲染质量"/>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="滤波"/><Select id="fire-field-rendering-filter" class="inspector-choice"><Option value="0" label="三线性"/><Option value="1" label="二次 B 样条"/><Option value="2" label="三次 B 样条"/></Select></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="射线步数"/><InputNumber id="fire-field-rendering-ray_steps" class="inspector-number" min="8" max="1024" step="1" format="#"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="射线步数"/><InputNumber drag-to-adjust="true" id="fire-field-rendering-ray_steps" class="inspector-number" min="8" max="1024" step="1" format="#"/></InspectorRow>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="照明分辨率"/><Select id="fire-field-rendering-lighting_divisor" class="inspector-choice"><Option value="0" label="全分辨率"/><Option value="1" label="半分辨率"/><Option value="2" label="四分之一分辨率"/></Select></InspectorRow>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="渲染分辨率"/><Select id="fire-field-rendering-half_resolution" class="inspector-choice"><Option value="0" label="全分辨率"/><Option value="1" label="半分辨率"/></Select></InspectorRow>
                   </VBox></ScrollView>
@@ -171,46 +176,46 @@
                   <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
                     <Label id="emitter-title" class="fire-inspector-heading" text="营火发射器"/>
                     <Label class="fire-inspector-heading" text="变换"/>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="位置 X"/><InputNumber id="emitter-position-x" class="inspector-number" min="-12" max="12" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="位置 Y"/><InputNumber id="emitter-position-y" class="inspector-number" min="0" max="12" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="位置 Z"/><InputNumber id="emitter-position-z" class="inspector-number" min="-12" max="12" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="旋转 X（度）"/><InputNumber id="emitter-rotation-x" class="inspector-number" min="-360" max="360" step="1" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="旋转 Y（度）"/><InputNumber id="emitter-rotation-y" class="inspector-number" min="-360" max="360" step="1" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="旋转 Z（度）"/><InputNumber id="emitter-rotation-z" class="inspector-number" min="-360" max="360" step="1" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="位置 X"/><InputNumber drag-to-adjust="true" id="emitter-position-x" class="inspector-number" min="-12" max="12" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="位置 Y"/><InputNumber drag-to-adjust="true" id="emitter-position-y" class="inspector-number" min="0" max="12" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="位置 Z"/><InputNumber drag-to-adjust="true" id="emitter-position-z" class="inspector-number" min="-12" max="12" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="旋转 X（度）"/><InputNumber drag-to-adjust="true" id="emitter-rotation-x" class="inspector-number" min="-360" max="360" step="1" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="旋转 Y（度）"/><InputNumber drag-to-adjust="true" id="emitter-rotation-y" class="inspector-number" min="-360" max="360" step="1" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="旋转 Z（度）"/><InputNumber drag-to-adjust="true" id="emitter-rotation-z" class="inspector-number" min="-360" max="360" step="1" format="0.00"/></InspectorRow>
                     <Label class="fire-inspector-heading" text="发射"/>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="发射模式"/><Select id="emitter-mode" class="inspector-choice"><Option value="0" label="持续"/><Option value="1" label="爆发"/></Select></InspectorRow>
                     <Visibility id="emitter-active-row" slot-cross-align="stretch"><VBox padding="0" spacing="0">
                         <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="正在发射"/><Switch id="emitter-active" size="small"/></InspectorRow>
                     </VBox></Visibility>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="火焰"/><InputNumber id="emitter-flame" class="inspector-number" min="0" max="1" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="热量"/><InputNumber id="emitter-heat" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="烟雾"/><InputNumber id="emitter-smoke" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow>
-                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="燃料"/><InputNumber id="emitter-fuel" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="火焰"/><InputNumber drag-to-adjust="true" id="emitter-flame" class="inspector-number" min="0" max="1" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="热量"/><InputNumber drag-to-adjust="true" id="emitter-heat" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="烟雾"/><InputNumber drag-to-adjust="true" id="emitter-smoke" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="燃料"/><InputNumber drag-to-adjust="true" id="emitter-fuel" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow>
                     <Visibility id="emitter-burst-rows" slot-cross-align="stretch"><VBox padding="0" spacing="0">
                         <Label class="fire-inspector-heading" text="爆发"/>
-                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="半径"/><InputNumber id="emitter-burst-radius" class="inspector-number" min="0.01" max="16" step="0.01" format="0.00"/></InspectorRow>
-                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="向外速度"/><InputNumber id="emitter-burst-speed" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
-                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="变化尺度"/><InputNumber id="emitter-burst-period" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00"/></InspectorRow>
-                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="变化强度"/><InputNumber id="emitter-burst-variation" class="inspector-number" min="0" max="1" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="半径"/><InputNumber drag-to-adjust="true" id="emitter-burst-radius" class="inspector-number" min="0.01" max="16" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="向外速度"/><InputNumber drag-to-adjust="true" id="emitter-burst-speed" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="变化尺度"/><InputNumber drag-to-adjust="true" id="emitter-burst-period" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="变化强度"/><InputNumber drag-to-adjust="true" id="emitter-burst-variation" class="inspector-number" min="0" max="1" step="0.01" format="0.00"/></InspectorRow>
                         <Button id="emitter-trigger" class="button hot" text="触发爆发"/>
                     </VBox></Visibility>
                     <Visibility id="emitter-continuous-rows" slot-cross-align="stretch"><VBox padding="0" spacing="0">
                         <Label class="fire-inspector-heading" text="形状"/>
                         <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="形状"/><Select id="emitter-shape" class="inspector-choice"><Option value="0" label="球体"/><Option value="1" label="盒体"/><Option value="2" label="圆盘"/><Option value="3" label="圆环"/><Option value="4" label="字母"/></Select></InspectorRow>
                         <Visibility id="emitter-radius-row" slot-cross-align="stretch"><VBox padding="0" spacing="0">
-                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="半径"/><InputNumber id="emitter-radius" class="inspector-number" min="0.01" max="16" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="半径"/><InputNumber drag-to-adjust="true" id="emitter-radius" class="inspector-number" min="0.01" max="16" step="0.01" format="0.00"/></InspectorRow>
                     </VBox></Visibility>
                         <Visibility id="emitter-size-rows" slot-cross-align="stretch"><VBox padding="0" spacing="0">
-                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="尺寸 X"/><InputNumber id="emitter-size-x" class="inspector-number" min="0.01" max="16" step="0.01" format="0.00"/></InspectorRow>
-                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="尺寸 Y"/><InputNumber id="emitter-size-y" class="inspector-number" min="0.01" max="16" step="0.01" format="0.00"/></InspectorRow>
-                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="尺寸 Z"/><InputNumber id="emitter-size-z" class="inspector-number" min="0.01" max="16" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="尺寸 X"/><InputNumber drag-to-adjust="true" id="emitter-size-x" class="inspector-number" min="0.01" max="16" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="尺寸 Y"/><InputNumber drag-to-adjust="true" id="emitter-size-y" class="inspector-number" min="0.01" max="16" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="尺寸 Z"/><InputNumber drag-to-adjust="true" id="emitter-size-z" class="inspector-number" min="0.01" max="16" step="0.01" format="0.00"/></InspectorRow>
                     </VBox></Visibility>
                         <Label class="fire-inspector-heading" text="初速度"/>
                         <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="初速度"/><Switch id="emitter-velocity" size="small"/></InspectorRow>
-                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="方向 X"/><InputNumber id="emitter-direction-x" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
-                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="方向 Y"/><InputNumber id="emitter-direction-y" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
-                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="方向 Z"/><InputNumber id="emitter-direction-z" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
-                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="速度"/><InputNumber id="emitter-speed" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="方向 X"/><InputNumber drag-to-adjust="true" id="emitter-direction-x" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="方向 Y"/><InputNumber drag-to-adjust="true" id="emitter-direction-y" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="方向 Z"/><InputNumber drag-to-adjust="true" id="emitter-direction-z" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="速度"/><InputNumber drag-to-adjust="true" id="emitter-speed" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
                         <Label class="fire-inspector-heading" text="影响的力场"/>
                         <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="影响该发射器的力场"/><Label id="emitter-force-label" class="inspector-label"/></InspectorRow>
                         <Visibility id="emitter-force-scope-row" slot-cross-align="stretch"><Button id="emitter-force-scope" class="button" text="添加现有力场"/></Visibility>
@@ -223,33 +228,33 @@
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="启用"/><Switch id="inspector-wind-active" size="small"/></InspectorRow>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="力场类型"/><Select id="force-kind" class="inspector-choice"><Option value="0" label="风"/><Option value="1" label="湍流"/><Option value="2" label="涡旋"/><Option value="3" label="径向力"/></Select></InspectorRow>
                     <Visibility id="force-group-wind" slot-cross-align="stretch"><VBox padding="0" spacing="0">
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="方向 X"/><InputNumber id="force-direction-x" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="方向 Y"/><InputNumber id="force-direction-y" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="方向 Z"/><InputNumber id="force-direction-z" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="强度"/><InputNumber id="inspector-wind" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="方向 X"/><InputNumber drag-to-adjust="true" id="force-direction-x" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="方向 Y"/><InputNumber drag-to-adjust="true" id="force-direction-y" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="方向 Z"/><InputNumber drag-to-adjust="true" id="force-direction-z" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="强度"/><InputNumber drag-to-adjust="true" id="inspector-wind" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
                     </VBox></Visibility>
                     <Visibility id="force-group-turbulence" slot-cross-align="stretch"><VBox padding="0" spacing="0">
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="强度"/><InputNumber id="force-turbulence-strength" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="尺度"/><InputNumber id="force-scale" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="强度"/><InputNumber drag-to-adjust="true" id="force-turbulence-strength" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="尺度"/><InputNumber drag-to-adjust="true" id="force-scale" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00"/></InspectorRow>
                     </VBox></Visibility>
                     <Visibility id="force-group-vortex" slot-cross-align="stretch"><VBox padding="0" spacing="0">
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="中心 X"/><InputNumber id="force-center-x" class="inspector-number" min="-32" max="32" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="中心 Y"/><InputNumber id="force-center-y" class="inspector-number" min="-32" max="32" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="中心 Z"/><InputNumber id="force-center-z" class="inspector-number" min="-32" max="32" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="轴向 X"/><InputNumber id="force-axis-x" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="轴向 Y"/><InputNumber id="force-axis-y" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="轴向 Z"/><InputNumber id="force-axis-z" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="强度"/><InputNumber id="force-vortex-strength" class="inspector-number" min="-50" max="50" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="半径"/><InputNumber id="force-vortex-radius" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="升力"/><InputNumber id="force-lift" class="inspector-number" min="-50" max="50" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="向内吸力"/><InputNumber id="force-inward" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="中心 X"/><InputNumber drag-to-adjust="true" id="force-center-x" class="inspector-number" min="-32" max="32" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="中心 Y"/><InputNumber drag-to-adjust="true" id="force-center-y" class="inspector-number" min="-32" max="32" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="中心 Z"/><InputNumber drag-to-adjust="true" id="force-center-z" class="inspector-number" min="-32" max="32" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="轴向 X"/><InputNumber drag-to-adjust="true" id="force-axis-x" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="轴向 Y"/><InputNumber drag-to-adjust="true" id="force-axis-y" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="轴向 Z"/><InputNumber drag-to-adjust="true" id="force-axis-z" class="inspector-number" min="-1" max="1" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="强度"/><InputNumber drag-to-adjust="true" id="force-vortex-strength" class="inspector-number" min="-50" max="50" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="半径"/><InputNumber drag-to-adjust="true" id="force-vortex-radius" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="升力"/><InputNumber drag-to-adjust="true" id="force-lift" class="inspector-number" min="-50" max="50" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="向内吸力"/><InputNumber drag-to-adjust="true" id="force-inward" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
                     </VBox></Visibility>
                     <Visibility id="force-group-radial" slot-cross-align="stretch"><VBox padding="0" spacing="0">
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="中心 X"/><InputNumber id="force-radial-center-x" class="inspector-number" min="-32" max="32" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="中心 Y"/><InputNumber id="force-radial-center-y" class="inspector-number" min="-32" max="32" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="中心 Z"/><InputNumber id="force-radial-center-z" class="inspector-number" min="-32" max="32" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="强度"/><InputNumber id="force-radial-strength" class="inspector-number" min="-50" max="50" step="0.01" format="0.00"/></InspectorRow>
-                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="半径"/><InputNumber id="force-radial-radius" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="中心 X"/><InputNumber drag-to-adjust="true" id="force-radial-center-x" class="inspector-number" min="-32" max="32" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="中心 Y"/><InputNumber drag-to-adjust="true" id="force-radial-center-y" class="inspector-number" min="-32" max="32" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="中心 Z"/><InputNumber drag-to-adjust="true" id="force-radial-center-z" class="inspector-number" min="-32" max="32" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="强度"/><InputNumber drag-to-adjust="true" id="force-radial-strength" class="inspector-number" min="-50" max="50" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="半径"/><InputNumber drag-to-adjust="true" id="force-radial-radius" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00"/></InspectorRow>
                     </VBox></Visibility>
                     <Label class="fire-inspector-heading" text="作用范围"/>
                     <InspectorRow slot-cross-align="stretch"><Label class="inspector-label" text="应用到"/><Select id="force-scope" class="inspector-choice"><Option value="0" label="全场"/><Option value="1" label="选定发射器"/></Select></InspectorRow>
@@ -289,6 +294,27 @@
       <HBox class="tools">
         <Button id="hierarchy-cancel" class="button" text="取消"/>
         <Button id="hierarchy-confirm" class="button hot" text="确认"/>
+      </HBox>
+    </VBox></SizeBox>
+  </Modal>
+  <Modal id="preset-save-dialog" open="false" dismiss-on-background="true" dismiss-on-escape="true">
+    <SizeBox width="340"><VBox padding="16" spacing="10">
+      <Label text="保存到个人预设"/>
+      <TextInput id="preset-save-name" semantics-label="预设名称"/>
+      <HBox class="tools">
+        <Button id="preset-save-cancel" class="button" text="取消"/>
+        <Button id="preset-save-confirm" class="button hot" text="保存预设"/>
+      </HBox>
+    </VBox></SizeBox>
+  </Modal>
+  <Modal id="preset-import-dialog" open="false" dismiss-on-background="true" dismiss-on-escape="true">
+    <SizeBox width="380"><VBox padding="16" spacing="10">
+      <Label text="打开已验证的预设"/>
+      <Label id="preset-import-review"/>
+      <Label text="当前场景将保存在个人预设中。"/>
+      <HBox class="tools">
+        <Button id="preset-import-cancel" class="button" text="取消"/>
+        <Button id="preset-import-confirm" class="button hot" text="打开预设"/>
       </HBox>
     </VBox></SizeBox>
   </Modal>

@@ -1,6 +1,6 @@
 //! 将随程序发布的 Fire Pro v11 文档转换为原生预览场景。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, bail, ensure};
 use cell_fire_lab::{
@@ -40,6 +40,7 @@ struct Document {
     format: String,
     version: u32,
     id: String,
+    name: String,
     scene: Scene,
     camera: Camera,
     simulation: Simulation,
@@ -226,6 +227,7 @@ settings!(Charge {
 
 #[derive(Deserialize)]
 struct Force {
+    id: String,
     name: String,
     options: ForceSettings,
     targets: Option<Vec<String>>,
@@ -305,6 +307,7 @@ impl From<Field> for ForceField {
 
 #[derive(Deserialize)]
 struct ColliderDocument {
+    id: String,
     name: String,
     shape: ColliderShape,
     size: Vec3,
@@ -323,16 +326,51 @@ enum ColliderShape {
 pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
     let asset = crate::preset_catalog::find(id).context("找不到内置火焰预设")?;
     let document: Document = serde_json::from_str(asset.json).context("解析 Fire Pro 预设")?;
+    ensure!(document.id == id, "内置预设标识不匹配");
+    resolve(document, Some(id))
+}
+
+pub(crate) fn imported(value: &serde_json::Value) -> Result<LoadedPreset> {
+    resolve(
+        serde_json::from_value(value.clone()).context("解析 Fire Pro 预设")?,
+        None,
+    )
+}
+
+fn resolve(document: Document, builtin: Option<&str>) -> Result<LoadedPreset> {
     ensure!(
-        document.id == id && document.format == "fire-pro" && document.version == 11,
+        document.format == "fire-pro" && document.version == 11,
         "预设标识或文档版本不匹配"
     );
     ensure!(
-        (1..=32).contains(&document.emitters.len())
+        !document.name.trim().is_empty() && document.name.chars().count() <= 120,
+        "预设名称须为 1 至 120 个字符"
+    );
+    cell_fire_lab::recipe::PresetRecipe::try_from(document.scene.recipe.as_str())?;
+    ensure!(
+        document.emitters.len() <= 32
             && document.forces.len() <= 32
             && document.colliders.len() <= 32,
         "预设对象数量超出预览预算"
     );
+    let mut identities = HashSet::from([document.id.as_str()]);
+    ensure!(!document.id.trim().is_empty(), "预设标识为空");
+    for (id, name) in document
+        .emitters
+        .iter()
+        .map(|item| (&item.id, &item.name))
+        .chain(document.forces.iter().map(|item| (&item.id, &item.name)))
+        .chain(document.colliders.iter().map(|item| (&item.id, &item.name)))
+    {
+        ensure!(
+            !id.trim().is_empty() && identities.insert(id.as_str()),
+            "对象标识为空或重复"
+        );
+        ensure!(
+            !name.trim().is_empty() && name.chars().count() <= 120,
+            "对象名称须为 1 至 120 个字符"
+        );
+    }
     let Camera {
         position: camera_eye,
         target: camera_target,
@@ -347,12 +385,12 @@ pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
                 .zip(camera_target)
                 .map(|(eye, target)| (eye - target).powi(2))
                 .sum::<f32>()
-                > 1e-6,
+                > 0.01_f32.powi(2),
         "预设相机位置无效"
     );
 
     let (mut grid, mut options) = document.simulation.resolve()?;
-    match id {
+    match builtin.unwrap_or_default() {
         "small-flame" => {
             // 小火苗的光程只有数厘米，提高消光让火芯遮住背后的地面。
             // 消光也会增强自发光，因此单独校准亮度，保留火芯与边缘的层次。
@@ -405,16 +443,15 @@ pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
         scene
             .configure_emitter_preview(native_id, preview)
             .with_context(|| format!("加载发射器 {}", emitter.name))?;
-        if id == "flaming-letters" && preview.shape == EmitterShape::Letters {
+        if document.scene.recipe == "flaming-letters" && preview.shape == EmitterShape::Letters {
             scene.set_emitter_letter_mesh(
                 native_id,
                 crate::preset_catalog::STAGE_ASSETS.letter_triangles()?,
             )?;
         }
-        ensure!(
-            known_emitters.insert(emitter.id, native_id).is_none(),
-            "重复的发射器标识"
-        );
+        if !preview.burst_mode {
+            known_emitters.insert(emitter.id, native_id);
+        }
         emitters.push((native_id, emitter.name));
     }
     let mut forces = Vec::new();
@@ -422,6 +459,11 @@ pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
         let targets = force
             .targets
             .map(|targets| {
+                ensure!(
+                    targets.len() <= 32
+                        && targets.iter().collect::<HashSet<_>>().len() == targets.len(),
+                    "力场目标数量超限或重复"
+                );
                 targets
                     .into_iter()
                     .map(|target| {

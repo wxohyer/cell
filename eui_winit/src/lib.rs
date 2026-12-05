@@ -12,6 +12,8 @@ mod macos_drawable_recovery;
 #[cfg(target_os = "macos")]
 mod macos_font_fault_title;
 #[cfg(target_os = "macos")]
+mod macos_scrub_cursor;
+#[cfg(target_os = "macos")]
 mod macos_titlebar_zoom;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_dialog;
@@ -812,6 +814,10 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
         spec.clear_color,
         spec.effective_title_bar_style(),
     ))?;
+    #[cfg(target_os = "macos")]
+    {
+        state.scrub_cursor = Some(event_loop.create_custom_cursor(macos_scrub_cursor::source()));
+    }
     state
         .app
         .set_host_waker(application_waker(accessibility_proxy.clone(), window.id()));
@@ -1016,6 +1022,10 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
         spec.clear_color,
         spec.effective_title_bar_style(),
     ))?;
+    #[cfg(target_os = "macos")]
+    {
+        state.scrub_cursor = Some(event_loop.create_custom_cursor(macos_scrub_cursor::source()));
+    }
     state
         .app
         .set_host_waker(application_waker(accessibility_proxy.clone(), window.id()));
@@ -1184,6 +1194,12 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                     app,
                 )) {
                     Ok(mut state) => {
+                        #[cfg(target_os = "macos")]
+                        {
+                            state.scrub_cursor = windows
+                                .get(&primary_window)
+                                .and_then(|primary| primary.state.scrub_cursor.clone());
+                        }
                         state.app.set_host_waker(application_waker(accessibility_proxy.clone(), window_id));
                         #[cfg(target_os = "macos")]
                         state
@@ -2703,6 +2719,8 @@ struct HostState<'a, U: EuiApplication> {
     physical_size: PhysicalSize<u32>,
     logical_size: Vec2,
     cursor_icon: Option<CursorIcon>,
+    #[cfg(target_os = "macos")]
+    scrub_cursor: Option<winit::window::CustomCursor>,
     input: InputManager,
     clear_color: Color,
     #[cfg(target_os = "macos")]
@@ -2903,6 +2921,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             physical_size,
             logical_size,
             cursor_icon: None,
+            #[cfg(target_os = "macos")]
+            scrub_cursor: None,
             input,
             clear_color,
             #[cfg(target_os = "macos")]
@@ -3415,6 +3435,13 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         }
         self.cursor_icon = Some(cursor);
         self.window.set_cursor_visible(cursor != CursorIcon::Hidden);
+        #[cfg(target_os = "macos")]
+        if cursor == CursorIcon::HorizontalScrub
+            && let Some(custom) = &self.scrub_cursor
+        {
+            self.window.set_cursor(custom.clone());
+            return;
+        }
         self.window.set_cursor(map_cursor(cursor));
     }
 
@@ -4329,7 +4356,8 @@ fn map_cursor(icon: CursorIcon) -> WinitCursorIcon {
         CursorIcon::Pointer => WinitCursorIcon::Pointer,
         CursorIcon::Grabbing => WinitCursorIcon::Grabbing,
         CursorIcon::Crosshair => WinitCursorIcon::Crosshair,
-        CursorIcon::EwResize => WinitCursorIcon::EwResize,
+        CursorIcon::Text => WinitCursorIcon::Text,
+        CursorIcon::HorizontalScrub | CursorIcon::EwResize => WinitCursorIcon::EwResize,
         CursorIcon::NsResize => WinitCursorIcon::NsResize,
         CursorIcon::NeswResize => WinitCursorIcon::NeswResize,
         CursorIcon::NwseResize => WinitCursorIcon::NwseResize,

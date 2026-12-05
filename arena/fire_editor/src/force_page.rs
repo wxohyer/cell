@@ -73,6 +73,21 @@ impl ForcePage {
         self.numbers[0][3]
     }
 
+    pub(crate) fn numeric_preview(
+        &self,
+        lab: &FireLab,
+        force: cell_fire_lab::library::handles::ObjectId,
+        id: WidgetId,
+        value: f64,
+    ) -> Option<cell_fire_lab::NumericPreview> {
+        let (mut options, _) = lab.preview_force();
+        let index = self.numbers[kind(options.field)]
+            .iter()
+            .position(|&field| field == id)?;
+        edit_number(&mut options.field, index, value as f32);
+        Some(cell_fire_lab::NumericPreview::Force(force, options))
+    }
+
     pub(crate) fn route(&self, lab: &mut FireLab, action: &UiAction) -> bool {
         let (mut options, mut scope) = lab.preview_force();
         match (&action.kind, &action.value) {

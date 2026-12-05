@@ -2,7 +2,7 @@
 
 use super::inspector::Selection;
 use cell_fire_lab::{
-    FireLab,
+    FireLab, NumericPreview,
     engine::pool_layout::{BrickSize, GridDivisor},
     library::options::{ReconstructionFilter, SimulationGrid, SimulationOptions, srgb},
 };
@@ -240,6 +240,22 @@ impl SimulationPages {
         true
     }
 
+    pub(crate) fn numeric_preview(
+        &self,
+        lab: &FireLab,
+        id: WidgetId,
+        value: f64,
+    ) -> Option<NumericPreview> {
+        let field = self.fields.iter().find(|field| field.id == id)?;
+        let mut options = lab.campfire_settings().1;
+        if !matches!((field.read)(&options), Value::Number(_)) {
+            return None;
+        }
+        let max_voxels = options.grid.max_voxels;
+        (field.write)(&mut options, Value::Number(value));
+        (options.grid.max_voxels == max_voxels).then_some(NumericPreview::Simulation(options))
+    }
+
     pub(crate) fn route(&mut self, lab: &mut FireLab, action: &UiAction) -> bool {
         if action.source == self.rail
             && matches!(
@@ -384,7 +400,7 @@ fn widget_mut<T: Widget + 'static>(widget: &mut dyn Widget) -> &mut T {
     widget.as_any_mut().downcast_mut().expect("属性页控件类型")
 }
 
-fn encode_color(rgb: [f32; 3]) -> [u8; 4] {
+pub(crate) fn encode_color(rgb: [f32; 3]) -> [u8; 4] {
     let [r, g, b] = rgb.map(|channel| {
         let srgb = if channel <= 0.0031308 {
             12.92 * channel

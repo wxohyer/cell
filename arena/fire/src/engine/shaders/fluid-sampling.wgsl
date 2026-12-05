@@ -90,7 +90,8 @@ fn sampleCells(field: texture_3d<f32>, position: vec3f, spacing: vec3f) -> vec4f
   let page = entryPage(entry);
   let last = (1 << shift) - 1;
   // Whether the sample reaches the cells after the base brick, which its apron copies.
-  let apron = any((base & vec3i(last)) == vec3i(last));
+  let edge = (base & vec3i(last)) == vec3i(last);
+  let apron = any(edge);
   if page >= 0 && !(apron && entryFresh(entry)) {
     let texel = vec3f(poolOrigin(page, shift)) + position - vec3f(brick << vec3u(shift));
     return textureSampleLevel(field, linearSampler, texel / vec3f(textureDimensions(field)), 0);
@@ -101,10 +102,15 @@ fn sampleCells(field: texture_3d<f32>, position: vec3f, spacing: vec3f) -> vec4f
     return vec4f(0);
   }
   let fraction = position - .5 - vec3f(base);
+  // 手动插值只读取有贡献的体素。MAC 面在切向轴上常有零权重。
+  let count = select(vec3i(1), vec3i(2), fraction != vec3f(0));
+  if page < 0 && !any(edge & (count == vec3i(2))) {
+    return vec4f(0);
+  }
   var value = vec4f(0);
-  for (var z = 0; z < 2; z++) {
-    for (var y = 0; y < 2; y++) {
-      for (var x = 0; x < 2; x++) {
+  for (var z = 0; z < count.z; z++) {
+    for (var y = 0; y < count.y; y++) {
+      for (var x = 0; x < count.x; x++) {
         let weights = mix(1.0 - fraction, fraction, vec3f(f32(x), f32(y), f32(z)));
         value += loadCell(field, base + vec3i(x, y, z), spacing) * (weights.x * weights.y * weights.z);
       }

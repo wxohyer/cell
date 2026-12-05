@@ -337,10 +337,15 @@ fn pressureCellAddress(p: vec3i, level: u32) -> PressureCellAddress {
 }
 
 fn nearPressure(here: PressureCellAddress, p: vec3i, side: u32, level: u32) -> f32 {
-  let q = vec3i(here.local) + OFFSETS[side];
-  if all(q >= vec3i(0)) && all(q < vec3i(i32(here.side))) {
-    let c = vec3u(q);
-    return f32(pressure[here.origin + (c.z * here.side + c.y) * here.side + c.x]);
+  // 同一槽内的相邻压力地址只差一个轴向步幅。
+  let axis = side >> 1u;
+  let positive = (side & 1u) == 0u;
+  let coordinate = here.local[axis];
+  let inSlot = select(coordinate > 0u, coordinate + 1u < here.side, positive);
+  if inSlot {
+    let stride = vec3u(1u, here.side, here.side * here.side)[axis];
+    let address = select(here.address - stride, here.address + stride, positive);
+    return f32(pressure[address]);
   }
   return readPressure(p + OFFSETS[side]);
 }
@@ -369,6 +374,17 @@ fn nearValue(here: PressureCellAddress, p: vec3i, flags: u32, side: u32, level: 
 // The diagonal uses per-axis cell spacing.
 fn stencil(here: PressureCellAddress, p: vec3i, flags: u32, level: u32) -> vec2f {
   let weights = axisWeights();
+  // 砖块内部的开阔区可以一次判断，随后直接读取六个邻居。
+  if flags == 63u && all(here.local > vec3u(0)) && all(here.local + 1u < vec3u(here.side)) {
+    let row = here.side;
+    let slab = row * row;
+    let a = here.address;
+    let sum = weights.x * (f32(pressure[a + 1u]) + f32(pressure[a - 1u]))
+      + weights.y * (f32(pressure[a + row]) + f32(pressure[a - row]))
+      + weights.z * (f32(pressure[a + slab]) + f32(pressure[a - slab]));
+    let diagonal = weights.x * 2.0 + weights.y * 2.0 + weights.z * 2.0;
+    return vec2f(sum, diagonal);
+  }
   let sum = weights.x * (nearValue(here,
       p,
       flags,

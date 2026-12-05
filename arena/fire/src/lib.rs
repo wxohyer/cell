@@ -764,6 +764,11 @@ impl FireLab {
         (self.playback.tick, self.error.as_deref())
     }
 
+    /// 返回预览的播放状态，供宿主同步显示辅助控件。
+    pub fn preview_is_playing(&self) -> bool {
+        self.playback.playing
+    }
+
     pub fn report_preview_notice(&mut self, message: impl Into<String>) {
         self.preview_notice = Some(message.into());
         self.refresh_status = true;

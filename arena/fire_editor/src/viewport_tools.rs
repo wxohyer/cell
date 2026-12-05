@@ -325,6 +325,7 @@ impl FireEditor {
             return true;
         }
         if let Some(gesture) = ImageViewportGestureAction::from_ui(action, self.viewport) {
+            self.discard_hidden_transform();
             match gesture {
                 ImageViewportGestureAction::Begin {
                     button: PointerButton::Primary,
@@ -394,26 +395,40 @@ impl FireEditor {
     }
 
     fn displayed_emitter(&self, id: ObjectId) -> Option<EmitterPreview> {
-        let mut emitter = self.lab.displayed_emitter(id)?;
+        let emitter = self.lab.displayed_emitter(id)?;
         if let Some(intake) = self.petrol_intake
             && self
                 .petrol_emitters
                 .contains(&(id, crate::petrol::PetrolRole::IntakeDisk))
         {
-            intake.apply(&mut emitter, self.lab.preview_timing_state().0);
+            return intake.gizmo(
+                emitter,
+                self.lab.preview_timing_state().0,
+                self.lab.preview_is_playing(),
+            );
         }
         Some(emitter)
     }
 
     fn displayed_pose(&self, object: ObjectKey) -> Option<ObjectPose> {
         let mut pose = self.lab.preview_object_pose(object.id)?;
-        if object.kind == ObjectKind::Emitter
-            && let Some(emitter) = self.displayed_emitter(object.id)
-        {
+        if object.kind == ObjectKind::Emitter {
+            let emitter = self.displayed_emitter(object.id)?;
             pose.position = emitter.position;
             pose.rotation = Some(emitter.rotation);
         }
         Some(pose)
+    }
+
+    fn discard_hidden_transform(&mut self) {
+        if self
+            .tools
+            .drag
+            .as_ref()
+            .is_some_and(|drag| self.displayed_pose(drag.object).is_none())
+        {
+            self.tools.drag = None;
+        }
     }
 
     fn object_markers(&self) -> impl Iterator<Item = (ObjectKey, Vec2)> + '_ {
@@ -601,6 +616,7 @@ impl FireEditor {
     }
 
     pub(crate) fn project_viewport_tools(&mut self) -> bool {
+        self.discard_hidden_transform();
         let mut changed = false;
         let states = [
             (!self.tools.before.is_empty(), false),

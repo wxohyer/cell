@@ -336,6 +336,10 @@ pub(crate) struct IntakeAnimation {
 }
 
 impl IntakeAnimation {
+    fn is_open(self, tick: u64) -> bool {
+        (self.start..=self.end).contains(&(tick % CYCLE_STEPS))
+    }
+
     fn progress(self, tick: u64) -> f32 {
         let phase = tick % CYCLE_STEPS;
         (phase.saturating_sub(self.start) as f32 / (self.end - self.start).max(1) as f32).min(1.0)
@@ -343,13 +347,27 @@ impl IntakeAnimation {
 
     // 求解与 Gizmo 共用圆盘运动，作者设置始终以未动画的位姿为准。
     pub(crate) fn apply(self, emitter: &mut EmitterPreview, tick: u64) {
-        if (self.start..=self.end).contains(&(tick % CYCLE_STEPS))
+        if self.is_open(tick)
             && emitter.options.active
             && !emitter.burst_mode
             && emitter.shape == EmitterShape::Disk
         {
             animate_intake_disk(emitter, self.progress(tick));
         }
+    }
+
+    pub(crate) fn gizmo(
+        self,
+        mut emitter: EmitterPreview,
+        tick: u64,
+        playing: bool,
+    ) -> Option<EmitterPreview> {
+        // 关阀后隐藏播放中的圆盘，暂停时仍显示可编辑的基准位姿。
+        if playing && !self.is_open(tick) {
+            return None;
+        }
+        self.apply(&mut emitter, tick);
+        Some(emitter)
     }
 }
 
@@ -626,14 +644,15 @@ impl PreviewScript for PetrolRuntime {
                     animated.position[1] += (crown + 0.14).min(3.22) - 3.22;
                 }
                 if animated != authored {
-                    // 圆盘缩径时保留原采样，避免还原属性时再生成一次固定尺寸的网格。
-                    let authored_mesh = (animated.shape == EmitterShape::Disk
-                        && animated.options.radius != authored.options.radius)
+                    // 球体直接复原方向，避免每步重复归一化。圆盘缩径时复用原采样。
+                    let authored_emitter = (animated.shape == EmitterShape::Sphere
+                        || (animated.shape == EmitterShape::Disk
+                            && animated.options.radius != authored.options.radius))
                         .then(|| scene.emitter(id).cloned())
                         .flatten();
                     scene.configure_emitter_preview(id, animated)?;
-                    if let Some(authored_mesh) = authored_mesh {
-                        restore_meshes.push((id, authored_mesh));
+                    if let Some(authored_emitter) = authored_emitter {
+                        restore_meshes.push((id, authored_emitter));
                     } else {
                         restore.push((id, authored));
                     }
@@ -756,6 +775,33 @@ mod tests {
         assert!(approach.position[0] < mouth.position[0] && mouth.position[0] < inside.position[0]);
         assert!(mouth.position[1] < inside.position[1]);
         assert!(inside.rotation[2] < mouth.rotation[2]);
+    }
+
+    #[test]
+    fn intake_gizmo_hides_between_openings_but_can_be_edited_when_paused() {
+        let loaded = crate::preset_data::load(crate::preset_catalog::PETROL).unwrap();
+        let &(disk, _) = loaded
+            .petrol_emitters
+            .iter()
+            .find(|(_, role)| *role == PetrolRole::IntakeDisk)
+            .unwrap();
+        let authored = loaded.scene.emitter_preview(disk).unwrap();
+        let motion = Motion::load(crate::preset_catalog::PETROL_ASSETS.stages).unwrap();
+        let (start, end) = motion.valve_window(motion.intake_valve).unwrap();
+        let intake = IntakeAnimation { start, end };
+
+        let first = intake.gizmo(authored, start, true).unwrap();
+        let last = intake.gizmo(authored, end, true).unwrap();
+        assert_eq!(first.position, authored.position);
+        assert_ne!(last.position, first.position);
+        for tick in end + 1..CYCLE_STEPS + start {
+            assert!(intake.gizmo(authored, tick, true).is_none());
+            assert_eq!(intake.gizmo(authored, tick, false), Some(authored));
+        }
+        assert_eq!(
+            intake.gizmo(authored, CYCLE_STEPS + start, true),
+            Some(first)
+        );
     }
 
     #[test]

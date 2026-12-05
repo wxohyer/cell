@@ -16,7 +16,7 @@ cargo run --locked -p fire_editor
 
 左右侧栏默认使用 EUI 离屏缓存。
 
-营火采用 Fire Pro 的 0.65 秒火焰寿命和 128 步射线采样上限。燃料火球和延迟点火使用较粗的原生预览网格，模型与贴图仍以原始资源渲染。最终画面保持视口比例，预览目标上限为 700 × 500。
+营火采用 Fire Pro 的 0.65 秒火焰寿命和 128 步射线采样上限。燃料火球、延迟点火、火龙卷和移动球使用针对前台预览调节的网格，模型与贴图仍以原始资源渲染。最终画面保持视口比例，预览目标上限为 700 × 500。
 
 营火复用[火焰试炼](../fire/README.md)的 GPU 内核、呈现回执与 60 Hz 固定步长。前台播放时状态栏显示呈现频率、模拟步频和 P95 帧间隔。设置 `CELL_FIRE_LAB_METRICS` 为绝对路径可记录测量。
 
@@ -30,9 +30,8 @@ cargo run --locked -p fire_editor
 python3 -m http.server 5173 --bind 127.0.0.1 --directory arena/fire_editor/assets/fire-pro
 ```
 
-在支持 WebGPU 的浏览器打开 [本地 Fire Pro](http://127.0.0.1:5173/)。预设数据也可从 [presets](assets/fire-pro/presets/) 直接读取。原生编辑器在构建时打包这 12 组 JSON 和缩略图，由 Fire 内核解析和运行。原生舞台使用从原项目导出的 [GLB 场景包](assets/fire-pro/native/SOURCE.md)，包括模型、材质、贴图和实例变换，并复用本地天空立方图。舞台先输出颜色和深度，Fire 内核再合成体积烟火。网页构建可独立访问。
-
+在支持 WebGPU 的浏览器打开 [本地 Fire Pro](http://127.0.0.1:5173/)。预设数据也可从 [presets](assets/fire-pro/presets/) 直接读取。原生编辑器在构建时打包这 12 组 JSON 和缩略图，由 Fire 内核解析和运行。原生舞台使用从原项目导出的 [GLB 场景包](assets/fire-pro/native/SOURCE.md)，包括模型、材质、贴图和实例变换，并复用本地天空立方图。舞台先输出线性 HDR 颜色和深度，Fire 内核合成体积烟火后对整幅画面应用色调映射。火焰文字共用原始字形网格进行渲染、表面发射和碰撞，壁炉的炉柱和炉楣参与碰撞。网页构建可独立访问。
 
 ## 桌面预设验收
 
-设置 `CELL_FIRE_EDITOR_AUDIT` 为生成物目录的绝对路径，从终端启动编辑器并让窗口处于前台。程序依次运行 12 个预设，预热后截取原生视口并记录约 6 秒的呈现帧率、模拟步频和 P95 帧间隔。结果保存在目录内的 `foreground.tsv`。窗口失焦时重新开始该预设的采样。
+使用 `cargo build --locked --profile perf -p fire_editor` 构建优化版。设置 `CELL_FIRE_EDITOR_AUDIT` 为生成物目录的绝对路径，从终端启动编辑器并让窗口处于前台。程序依次运行 12 个预设，预热后截取原生视口并记录约 6 秒的呈现帧率、模拟步频和 P95 帧间隔。结果保存在目录内的 `foreground.tsv`。窗口失焦时重新开始该预设的采样。

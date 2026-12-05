@@ -1,5 +1,7 @@
 //! 持有刚性网格、发射器和力场参数，并生成求解器使用的世界坐标快照。
 
+use std::sync::Arc;
+
 use super::{
     mesh_collider::MeshCollider,
     mesh_surface::MeshSurface,
@@ -198,6 +200,8 @@ pub struct Emitter {
     transform: RigidTransform,
     mesh: Option<MeshEmitter>,
     preview: Option<EmitterPreviewState>,
+    letter_triangles: Option<Vec<[f64; 3]>>,
+    letter_collider: Option<Collider>,
 }
 
 impl Emitter {
@@ -211,6 +215,8 @@ impl Emitter {
             options: options.validate()?,
             transform,
             mesh: None,
+            letter_triangles: None,
+            letter_collider: None,
             preview: Some(EmitterPreviewState {
                 rotation: transform.angles_xyz(),
                 ..EmitterPreviewState::default()
@@ -259,6 +265,9 @@ impl Emitter {
         self.transform = transform;
         if let Some(preview) = &mut self.preview {
             preview.rotation = transform.angles_xyz();
+        }
+        if let Some(collider) = &mut self.letter_collider {
+            collider.set_transform(transform);
         }
         if let Some(mesh) = &mut self.mesh {
             mesh.samples = Self::transform_samples(&mesh.surface, transform);
@@ -312,14 +321,22 @@ impl Emitter {
                 EmitterShape::Disk | EmitterShape::Torus => options.radius != self.options.radius,
             };
         if geometry_changed {
-            self.mesh = Self::preview_mesh(
+            let authored = self.scaled_letter_triangles(preview.shape, preview.size);
+            let mesh = Self::preview_mesh(
                 preview.shape,
                 preview.size,
                 options.radius,
                 transform,
                 cell_size,
                 seed,
+                authored.as_deref(),
             )?;
+            let collider = authored
+                .as_deref()
+                .map(|triangles| Collider::mesh(triangles, None, transform))
+                .transpose()?;
+            self.mesh = mesh;
+            self.letter_collider = collider;
             self.transform = transform;
         } else {
             self.set_transform(transform);
@@ -335,6 +352,52 @@ impl Emitter {
         Ok(())
     }
 
+    pub(super) fn set_letter_mesh(
+        &mut self,
+        triangles: Vec<[f64; 3]>,
+        cell_size: f32,
+        seed: u32,
+    ) -> Result<()> {
+        let preview = self
+            .preview
+            .filter(|preview| preview.shape == EmitterShape::Letters)
+            .ok_or_else(|| anyhow::anyhow!("发射器必须使用文字形状"))?;
+        let scaled = Self::scale_triangles(&triangles, preview.size);
+        let mesh = Self::preview_mesh(
+            preview.shape,
+            preview.size,
+            self.options.radius,
+            self.transform,
+            cell_size,
+            seed,
+            Some(&scaled),
+        )?;
+        let collider = Collider::mesh(&scaled, None, self.transform)?;
+        self.mesh = mesh;
+        self.letter_triangles = Some(triangles);
+        self.letter_collider = Some(collider);
+        Ok(())
+    }
+
+    pub(super) fn letter_collider_mut(&mut self) -> Option<&mut Collider> {
+        if self.uses_burst() {
+            return None;
+        }
+        self.letter_collider.as_mut()
+    }
+
+    fn scaled_letter_triangles(&self, shape: EmitterShape, size: Vec3) -> Option<Vec<[f64; 3]>> {
+        let triangles = self.letter_triangles.as_deref()?;
+        (shape == EmitterShape::Letters).then(|| Self::scale_triangles(triangles, size))
+    }
+
+    fn scale_triangles(triangles: &[[f64; 3]], size: Vec3) -> Vec<[f64; 3]> {
+        triangles
+            .iter()
+            .map(|point| std::array::from_fn(|axis| point[axis] * f64::from(size[axis])))
+            .collect()
+    }
+
     fn preview_mesh(
         shape: EmitterShape,
         size: Vec3,
@@ -342,12 +405,19 @@ impl Emitter {
         transform: RigidTransform,
         cell_size: f32,
         seed: u32,
+        authored_triangles: Option<&[[f64; 3]]>,
     ) -> Result<Option<MeshEmitter>> {
         if shape == EmitterShape::Sphere {
             return Ok(None);
         }
-        let triangles = super::emitter_geometry::triangles(shape, size, radius);
-        let surface = MeshSurface::new(&triangles, None, f64::from(cell_size), seed)?;
+        let generated;
+        let triangles = if let Some(authored) = authored_triangles {
+            authored
+        } else {
+            generated = super::emitter_geometry::triangles(shape, size, radius);
+            &generated
+        };
+        let surface = MeshSurface::new(triangles, None, f64::from(cell_size), seed)?;
         let samples = Self::transform_samples(&surface, transform);
         Ok(Some(MeshEmitter {
             surface,
@@ -371,6 +441,8 @@ impl Emitter {
             self.transform,
             cell_size,
             seed,
+            self.scaled_letter_triangles(preview.shape, preview.size)
+                .as_deref(),
         )
     }
 
@@ -496,9 +568,11 @@ enum ColliderShape {
     Mesh {
         collider: MeshCollider,
         vertices: Box<[[f64; 3]]>,
+        cached_frame: Option<(f32, ColliderFrame)>,
     },
 }
 
+#[derive(Clone)]
 pub enum ColliderFrame {
     Sphere {
         center: Vec3,
@@ -512,7 +586,7 @@ pub enum ColliderFrame {
     Mesh {
         origin: [i32; 3],
         shape: [usize; 3],
-        occupancy: Vec<u32>,
+        occupancy_words: Arc<[u32]>,
     },
 }
 
@@ -541,13 +615,19 @@ impl Collider {
             shape: ColliderShape::Mesh {
                 collider: MeshCollider::new(positions, indices)?,
                 vertices: positions.into(),
+                cached_frame: None,
             },
             transform,
         })
     }
 
     pub fn set_transform(&mut self, transform: RigidTransform) {
-        self.transform = transform;
+        if self.transform != transform {
+            self.transform = transform;
+            if let ColliderShape::Mesh { cached_frame, .. } = &mut self.shape {
+                *cached_frame = None;
+            }
+        }
     }
 
     pub fn frame(&mut self, voxel_size: f32) -> Result<ColliderFrame> {
@@ -563,7 +643,17 @@ impl Collider {
                 half_extents: size.map(|value| value * 0.5),
                 axes: [0, 1, 2].map(|column| [0, 1, 2].map(|row| transform.0[column][row] as f32)),
             },
-            ColliderShape::Mesh { collider, vertices } => {
+            ColliderShape::Mesh {
+                collider,
+                vertices,
+                cached_frame,
+            } => {
+                if let Some((_, frame)) = cached_frame
+                    .as_ref()
+                    .filter(|(cell, _)| *cell == voxel_size)
+                {
+                    return Ok(frame.clone());
+                }
                 options::number(voxel_size, "体素边长", 0.002, 4.0)?;
                 let cell = f64::from(voxel_size);
                 let mut min = [f64::INFINITY; 3];
@@ -593,12 +683,23 @@ impl Collider {
                         to_box[3][axis] -= extent[axis] * 0.5;
                     }
                 }
-                let occupancy = collider.voxelize(to_box, extent, shape)?.to_vec();
-                ColliderFrame::Mesh {
+                // 静态碰撞体只在刚性变换或网格尺寸变化时重新打包。
+                let occupancy_words = collider
+                    .voxelize(to_box, extent, shape)?
+                    .chunks(32)
+                    .map(|chunk| {
+                        chunk.iter().enumerate().fold(0, |word, (bit, &filled)| {
+                            word | (u32::from(filled != 0) << bit)
+                        })
+                    })
+                    .collect();
+                let frame = ColliderFrame::Mesh {
                     origin,
                     shape,
-                    occupancy,
-                }
+                    occupancy_words,
+                };
+                *cached_frame = Some((voxel_size, frame.clone()));
+                frame
             }
         })
     }

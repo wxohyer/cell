@@ -28,6 +28,12 @@ pub(crate) struct LoadedPreset {
     pub sky: bool,
 }
 
+const FIREPLACE_COLLIDERS: [(Vec3, Vec3); 3] = [
+    ([-1.42, 1.27, -0.55], [0.52, 2.1, 1.1]),
+    ([1.42, 1.27, -0.55], [0.52, 2.1, 1.1]),
+    ([0.0, 2.47, -0.55], [3.5, 0.3, 1.5]),
+];
+
 #[derive(Deserialize)]
 struct Document {
     format: String,
@@ -363,8 +369,17 @@ pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
         }
         "delayed-ignition" => {
             // 延迟点火的长烟羽采用略粗的预览体素，发射和点火时序仍按原预设。
-            grid.voxel_size = 0.06;
+            grid.voxel_size = 0.075;
+            options.grid.max_voxels = 393_216;
+        }
+        "fire-tornado" => {
+            // 保留涡流和发射器参数，降低长火柱每步的求解规模。
+            grid.voxel_size = 0.08;
             options.grid.max_voxels = 524_288;
+        }
+        "moving-emitter" => {
+            // 略放宽移动源扫过区域的体素间距，减小帧耗时波动。
+            grid.voxel_size *= 1.2;
         }
         _ => {}
     }
@@ -380,6 +395,12 @@ pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
         scene
             .configure_emitter_preview(native_id, preview)
             .with_context(|| format!("加载发射器 {}", emitter.name))?;
+        if id == "flaming-letters" && preview.shape == EmitterShape::Letters {
+            scene.set_emitter_letter_mesh(
+                native_id,
+                crate::preset_catalog::STAGE_ASSETS.letter_triangles()?,
+            )?;
+        }
         ensure!(
             known_emitters.insert(emitter.id, native_id).is_none(),
             "重复的发射器标识"
@@ -426,6 +447,15 @@ pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
         )
         .with_context(|| format!("加载碰撞体 {}", collider.name))?;
         scene.add_collider(collider_object)?;
+    }
+    if document.scene.recipe == "fireplace" {
+        // 网页运行时会把两侧炉柱和炉楣注册为实体盒。它们不在预设 JSON 的 colliders 里。
+        for (center, size) in FIREPLACE_COLLIDERS {
+            scene.add_collider(Collider::analytic(
+                AnalyticCollider::Box { size },
+                RigidTransform::translation(center)?,
+            )?)?;
+        }
     }
     Ok(LoadedPreset {
         scene,
@@ -564,6 +594,31 @@ fn divisor(value: u32) -> Result<GridDivisor> {
 mod tests {
     use super::*;
     use crate::preset_catalog::PRESETS;
+
+    #[test]
+    fn fireplace_registers_the_two_posts_and_mantel_as_solids() {
+        use cell_fire_lab::library::handles::ColliderFrame;
+        let mut loaded = load("fireplace").unwrap();
+        // 壁炉的源发射器和力场先注册；配方的炉体依次注册在二者之后。
+        let last_source = loaded.forces[0].0;
+        let voxel_size = loaded.scene.grid().voxel_size;
+        for (index, (expected_center, expected_size)) in FIREPLACE_COLLIDERS.iter().enumerate() {
+            let collider = loaded
+                .scene
+                .collider_mut(last_source + 1 + index as u64)
+                .unwrap();
+            let ColliderFrame::Box {
+                center,
+                half_extents,
+                ..
+            } = collider.frame(voxel_size).unwrap()
+            else {
+                panic!("炉体应使用解析盒");
+            };
+            assert_eq!(center, *expected_center);
+            assert_eq!(half_extents, expected_size.map(|size| size * 0.5));
+        }
+    }
 
     #[test]
     fn every_embedded_document_loads_as_a_native_scene() {

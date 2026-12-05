@@ -21,6 +21,46 @@ pub struct Assets {
     pub daylight: &'static [u8],
 }
 
+impl Assets {
+    /// 从舞台资源提取可见字形的局部三角形，供发射与碰撞共用。
+    pub fn letter_triangles(self) -> Result<Vec<[f64; 3]>> {
+        let glb = gltf::Gltf::from_slice(self.stages).context("解析文字舞台资源")?;
+        let blob = glb.blob.as_deref().context("文字舞台缺少二进制网格")?;
+        let scene = glb
+            .scenes()
+            .find(|scene| scene.name() == Some("flaming-letters"))
+            .context("未找到火焰文字舞台")?;
+        let mut glyphs = scene
+            .nodes()
+            .filter(|node| node.name() != Some("stage-ground"))
+            .filter_map(|node| node.mesh());
+        let mesh = glyphs.next().context("文字舞台缺少字形网格")?;
+        ensure!(glyphs.next().is_none(), "文字舞台包含多个字形网格");
+        let mut triangles = Vec::new();
+        for primitive in mesh.primitives() {
+            ensure!(
+                primitive.mode() == mesh::Mode::Triangles,
+                "字形需要三角形拓扑"
+            );
+            let reader = primitive
+                .reader(|buffer| matches!(buffer.source(), buffer::Source::Bin).then_some(blob));
+            let positions: Vec<_> = reader
+                .read_positions()
+                .context("字形缺少位置")?
+                .map(|point| point.map(f64::from))
+                .collect();
+            if let Some(indices) = reader.read_indices() {
+                for index in indices.into_u32() {
+                    triangles.push(*positions.get(index as usize).context("字形顶点索引越界")?);
+                }
+            } else {
+                triangles.extend(positions);
+            }
+        }
+        Ok(triangles)
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Vertex {

@@ -875,7 +875,7 @@ impl SparseFluid {
                 ColliderFrame::Mesh {
                     origin,
                     shape,
-                    occupancy: mask,
+                    occupancy_words,
                 } => {
                     analytic([0.0; 3], [1.0; 3], unit, 2.0);
                     data[20..23].copy_from_slice(&origin.map(|value| value as u32));
@@ -883,11 +883,7 @@ impl SparseFluid {
                     for (axis, size) in shape.iter().enumerate() {
                         data[24 + axis] = u32::try_from(*size)?;
                     }
-                    occupancy.extend(mask.chunks(32).map(|chunk| {
-                        chunk.iter().enumerate().fold(0, |word, (bit, &filled)| {
-                            word | (u32::from(filled != 0) << bit)
-                        })
-                    }));
+                    occupancy.extend_from_slice(occupancy_words);
                 }
             };
             colliders.push(data);

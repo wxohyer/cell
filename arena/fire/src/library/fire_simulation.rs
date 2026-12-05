@@ -212,6 +212,18 @@ impl FireSimulation {
         Ok(())
     }
 
+    /// 使用舞台字形作为发射表面和碰撞体，保留原有的发射器标识。
+    pub fn set_emitter_letter_mesh(
+        &mut self,
+        id: ObjectId,
+        triangles: Vec<[f64; 3]>,
+    ) -> Result<()> {
+        self.emitters
+            .get_mut(&id)
+            .context("发射器不存在")?
+            .set_letter_mesh(triangles, self.grid.voxel_size, self.grid.seed)
+    }
+
     pub fn trigger_emitter_burst(&mut self, owner: ObjectId) -> Result<()> {
         let preview = self.emitter_preview(owner).context("发射器不存在")?;
         ensure!(preview.burst_mode, "发射器必须切换到爆发模式");
@@ -372,6 +384,11 @@ impl FireSimulation {
         let colliders = self
             .colliders
             .values_mut()
+            .chain(
+                self.emitters
+                    .values_mut()
+                    .filter_map(Emitter::letter_collider_mut),
+            )
             .map(|collider| collider.frame(self.grid.voxel_size))
             .collect::<Result<_>>()?;
         Ok(SimulationFrame {
@@ -598,6 +615,71 @@ mod tests {
         assert!((burst.emission.heat * FIXED_DT as f32 - 3.0).abs() < 1e-5);
         assert!(simulation.remove(id));
         assert!(simulation.collect_frame().unwrap().sources.is_empty());
+    }
+
+    #[test]
+    fn authored_letter_mesh_tracks_the_preview_and_grid() {
+        use crate::library::{emitter_geometry, handles::EmitterShape};
+
+        let mut simulation =
+            FireSimulation::new(SimulationGrid::default(), SimulationOptions::default()).unwrap();
+        let id = simulation
+            .add_emitter(
+                EmitterOptions::preset(options::EmitterKind::Fire),
+                RigidTransform::default(),
+            )
+            .unwrap();
+        let mut preview = simulation.emitter_preview(id).unwrap();
+        preview.shape = EmitterShape::Letters;
+        simulation.configure_emitter_preview(id, preview).unwrap();
+        let mesh = emitter_geometry::triangles(EmitterShape::Box, [1.0; 3], 1.0);
+        simulation.set_emitter_letter_mesh(id, mesh).unwrap();
+
+        let check_mesh = |simulation: &mut FireSimulation, expected_area: f32| {
+            let frame = simulation.collect_frame().unwrap();
+            assert!(matches!(
+                frame.sources[0].shape,
+                SourceShape::Mesh { area, cell_size, .. }
+                    if (area - expected_area).abs() < 1e-5 && cell_size == simulation.grid().voxel_size
+            ));
+            let [
+                ColliderFrame::Mesh {
+                    origin,
+                    shape,
+                    occupancy_words,
+                },
+            ] = frame.colliders.as_slice()
+            else {
+                panic!("文字发射器应提供同一网格的碰撞体")
+            };
+            assert!(occupancy_words.iter().any(|&word| word != 0));
+            (*origin, *shape)
+        };
+        let (origin, shape) = check_mesh(&mut simulation, 6.0);
+        preview.position[0] = simulation.grid().voxel_size * 10.0;
+        simulation.configure_emitter_preview(id, preview).unwrap();
+        let (moved_origin, _) = check_mesh(&mut simulation, 6.0);
+        assert!((9..=11).contains(&(moved_origin[0] - origin[0])));
+
+        preview.shape = EmitterShape::Sphere;
+        simulation.configure_emitter_preview(id, preview).unwrap();
+        assert!(simulation.collect_frame().unwrap().colliders.is_empty());
+        preview.shape = EmitterShape::Letters;
+        preview.size = [2.0; 3];
+        simulation.configure_emitter_preview(id, preview).unwrap();
+        let (_, scaled_shape) = check_mesh(&mut simulation, 24.0);
+        assert!(scaled_shape[0] > shape[0]);
+
+        simulation
+            .replace_grid(SimulationGrid {
+                voxel_size: 0.1,
+                ..simulation.grid()
+            })
+            .unwrap();
+        check_mesh(&mut simulation, 24.0);
+        preview.burst_mode = true;
+        simulation.configure_emitter_preview(id, preview).unwrap();
+        assert!(simulation.collect_frame().unwrap().colliders.is_empty());
     }
 
     #[test]

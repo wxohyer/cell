@@ -10,18 +10,19 @@
       <Tooltip title="显示／隐藏预设"><Button id="toggle-left" class="sidebar-toggle" icon-ref="cell/navigation/sidebar-left" semantics-label="显示／隐藏预设"/></Tooltip>
       <Label class="panel-title" text="火焰编辑器"/>
     </HBox></LeadingSlot>
-    <CenterSlot><HBox class="tools">
-      <Tooltip title="播放／暂停"><Button id="play" class="button icon-button" icon-ref="cell/actions/pause" semantics-label="暂停" on-click="play"/></Tooltip>
-      <Tooltip title="单步"><Button id="step" class="button icon-button" icon-ref="cell/actions/step-over" semantics-label="单步" on-click="step"/></Tooltip>
-      <Tooltip title="重启"><Button id="restart" class="button icon-button" icon-ref="cell/actions/reset" semantics-label="重启" on-click="reset"/></Tooltip>
-      <Button id="emitter" class="button hot" text="熄火" on-click="emitter"/>
-      <Tooltip title="重置视角"><Button class="button icon-button" icon-ref="cell/navigation/fit-view" semantics-label="重置视角" on-click="camera"/></Tooltip>
-      <Tooltip title="撤销"><Button id="tool-undo" class="button icon-button" icon-ref="fire-editor/toolbar/undo-2" semantics-label="撤销"/></Tooltip>
-      <Tooltip title="重做"><Button id="tool-redo" class="button icon-button" icon-ref="fire-editor/toolbar/redo-2" semantics-label="重做"/></Tooltip>
-      <Tooltip title="移动工具"><Button id="tool-move" class="button icon-button" icon-ref="fire-editor/toolbar/move" semantics-label="移动工具"/></Tooltip>
-      <Tooltip title="旋转工具"><Button id="tool-rotate" class="button icon-button" icon-ref="fire-editor/toolbar/rotate-3d" semantics-label="旋转工具"/></Tooltip>
-      <Tooltip title="显示／隐藏辅助线"><Button id="tool-guides" class="button icon-button" icon-ref="fire-editor/toolbar/eye" semantics-label="显示／隐藏辅助线"/></Tooltip>
-      <Tooltip title="显示／隐藏活跃砖块"><Button id="tool-bricks" class="button icon-button" icon-ref="fire-editor/toolbar/boxes" semantics-label="显示／隐藏活跃砖块"/></Tooltip>
+    <CenterSlot><HBox class="tools toolbar">
+      <Tooltip title="撤销"><Button id="tool-undo" class="toolbar-icon" icon-ref="fire-editor/toolbar/undo-2" semantics-label="撤销"/></Tooltip>
+      <Tooltip title="重做"><Button id="tool-redo" class="toolbar-icon" icon-ref="fire-editor/toolbar/redo-2" semantics-label="重做"/></Tooltip>
+      <Tooltip title="移动工具"><Button id="tool-move" class="toolbar-icon" icon-ref="fire-editor/toolbar/move" semantics-label="移动工具"/></Tooltip>
+      <Tooltip title="旋转工具"><Button id="tool-rotate" class="toolbar-icon" icon-ref="fire-editor/toolbar/rotate-3d" semantics-label="旋转工具"/></Tooltip>
+      <Tooltip title="显示／隐藏辅助线"><Button id="tool-guides" class="toolbar-icon" icon-ref="fire-editor/toolbar/eye" semantics-label="显示／隐藏辅助线"/></Tooltip>
+      <Tooltip title="显示／隐藏活跃砖块"><Button id="tool-bricks" class="toolbar-icon" icon-ref="fire-editor/toolbar/boxes" semantics-label="显示／隐藏活跃砖块"/></Tooltip>
+      <Divider class="toolbar-divider" orientation="vertical" slot-cross-align="center"/>
+      <Tooltip title="播放／暂停"><Button id="play" class="toolbar-icon" icon-ref="cell/actions/pause" semantics-label="暂停" on-click="play"/></Tooltip>
+      <Tooltip title="单步"><Button id="step" class="toolbar-icon" icon-ref="cell/actions/step-over" semantics-label="单步" on-click="step"/></Tooltip>
+      <Tooltip title="重启"><Button id="restart" class="toolbar-icon" icon-ref="cell/actions/reset" semantics-label="重启" on-click="reset"/></Tooltip>
+      <Button id="emitter" class="toolbar-text" text="熄火" on-click="emitter"/>
+      <Tooltip title="重置视角"><Button class="toolbar-icon" icon-ref="cell/navigation/fit-view" semantics-label="重置视角" on-click="camera"/></Tooltip>
     </HBox></CenterSlot>
     <TrailingSlot><HBox class="tools"><Select id="view" class="picker" value="beauty">
       <Option value="beauty" label="最终画面"/>

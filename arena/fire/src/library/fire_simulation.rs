@@ -87,6 +87,7 @@ pub struct FireSimulation {
 }
 
 /// 临时试炼的对象和配置快照。GPU 场、模拟时钟和对象标识分配器不参与历史。
+#[derive(Clone)]
 pub struct PreviewConfiguration {
     pub(crate) grid: SimulationGrid,
     options: SimulationOptions,
@@ -104,13 +105,23 @@ pub struct ObjectPose {
 }
 
 fn axis_angles([x, y, z]: Vec3) -> Vec3 {
-    [0.0, (-z).atan2(x).to_degrees(), y.atan2(x.hypot(z)).to_degrees()]
+    [
+        0.0,
+        (-z).atan2(x).to_degrees(),
+        y.atan2(x.hypot(z)).to_degrees(),
+    ]
 }
 
-fn angles_axis([_, yaw, elevation]: Vec3) -> Vec3 {
+fn angles_axis([roll, yaw, elevation]: Vec3) -> Vec3 {
     let (yaw_sin, yaw_cos) = yaw.to_radians().sin_cos();
     let (elevation_sin, elevation_cos) = elevation.to_radians().sin_cos();
-    [yaw_cos * elevation_cos, elevation_sin, -yaw_sin * elevation_cos]
+    let (roll_sin, roll_cos) = roll.to_radians().sin_cos();
+    let z = -yaw_sin * elevation_cos;
+    [
+        yaw_cos * elevation_cos,
+        roll_cos * elevation_sin - roll_sin * z,
+        roll_sin * elevation_sin + roll_cos * z,
+    ]
 }
 
 impl FireSimulation {
@@ -185,12 +196,12 @@ impl FireSimulation {
         }
     }
 
-    pub(crate) fn restore_preview_configuration(&mut self, snapshot: PreviewConfiguration) {
+    pub(crate) fn restore_preview_configuration(&mut self, snapshot: &PreviewConfiguration) {
         self.options = snapshot.options;
-        self.emitters = snapshot.emitters;
-        self.explosions = snapshot.explosions;
-        self.forces = snapshot.forces;
-        self.colliders = snapshot.colliders;
+        self.emitters.clone_from(&snapshot.emitters);
+        self.explosions.clone_from(&snapshot.explosions);
+        self.forces.clone_from(&snapshot.forces);
+        self.colliders.clone_from(&snapshot.colliders);
         self.pending.clear();
         self.bursts.clear();
     }
@@ -198,11 +209,19 @@ impl FireSimulation {
     pub(crate) fn object_pose(&self, id: ObjectId) -> Option<ObjectPose> {
         use super::options::ForceField::*;
         if let Some(emitter) = self.emitter_preview(id) {
-            return Some(ObjectPose { position: emitter.position, rotation: Some(emitter.rotation), movable: true });
+            return Some(ObjectPose {
+                position: emitter.position,
+                rotation: Some(emitter.rotation),
+                movable: true,
+            });
         }
         if let Some(collider) = self.colliders.get(&id) {
             let transform = collider.transform();
-            return Some(ObjectPose { position: transform.position(), rotation: Some(transform.angles_xyz()), movable: true });
+            return Some(ObjectPose {
+                position: transform.position(),
+                rotation: Some(transform.angles_xyz()),
+                movable: true,
+            });
         }
         let (position, rotation, movable) = match self.force(id)?.options().field {
             Vortex { center, axis, .. } => (center, Some(axis_angles(axis)), true),
@@ -210,7 +229,36 @@ impl FireSimulation {
             Wind { direction, .. } => ([0.0, 0.6, 0.0], Some(axis_angles(direction)), false),
             Turbulence { .. } => return None,
         };
-        Some(ObjectPose { position, rotation, movable })
+        Some(ObjectPose {
+            position,
+            rotation,
+            movable,
+        })
+    }
+
+    pub(crate) fn rotate_object_pose(
+        &self,
+        id: ObjectId,
+        mut pose: ObjectPose,
+        axis: usize,
+        degrees: f32,
+    ) -> Option<ObjectPose> {
+        let rotation = pose.rotation?;
+        if self.force(id).is_some() {
+            let mut direction = angles_axis(rotation);
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let y = (axis + 1) % 3;
+            let z = (axis + 2) % 3;
+            (direction[y], direction[z]) = (
+                direction[y] * cos - direction[z] * sin,
+                direction[y] * sin + direction[z] * cos,
+            );
+            pose.rotation = Some(axis_angles(direction));
+        } else {
+            let transform = RigidTransform::euler_xyz(pose.position, rotation).ok()?;
+            pose.rotation = Some(transform.rotated_world(axis, degrees).angles_xyz());
+        }
+        Some(pose)
     }
 
     pub(crate) fn set_object_pose(&mut self, id: ObjectId, pose: ObjectPose) -> Result<()> {
@@ -222,7 +270,8 @@ impl FireSimulation {
         }
         if let Some(collider) = self.colliders.get_mut(&id) {
             collider.set_transform(RigidTransform::euler_xyz(
-                pose.position, pose.rotation.unwrap_or(collider.transform().angles_xyz()),
+                pose.position,
+                pose.rotation.unwrap_or(collider.transform().angles_xyz()),
             )?);
             return Ok(());
         }
@@ -232,11 +281,17 @@ impl FireSimulation {
         match &mut options.field {
             Vortex { center, axis, .. } => {
                 *center = pose.position;
-                if let Some(direction) = direction { *axis = direction; }
+                if let Some(direction) = direction {
+                    *axis = direction;
+                }
             }
             Radial { center, .. } => *center = pose.position,
-            Wind { direction: axis, .. } => {
-                if let Some(direction) = direction { *axis = direction; }
+            Wind {
+                direction: axis, ..
+            } => {
+                if let Some(direction) = direction {
+                    *axis = direction;
+                }
             }
             Turbulence { .. } => anyhow::bail!("全局湍流无变换"),
         }

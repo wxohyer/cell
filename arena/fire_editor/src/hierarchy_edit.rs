@@ -235,7 +235,7 @@ impl FireEditor {
         Ok(())
     }
 
-    fn select_after_edit(&mut self, selected: Option<ObjectKey>) {
+    pub(crate) fn select_after_edit(&mut self, selected: Option<ObjectKey>) {
         self.project_hierarchy(selected, true);
         if let Some(key) = selected {
             self.select_hierarchy(&key.tree_key());
@@ -383,6 +383,10 @@ impl FireEditor {
         self.hierarchy_edit.menu_target = None;
         self.hierarchy_edit.rename_target = None;
         self.set_rename_visible(false);
+    }
+
+    pub(crate) fn is_hierarchy_confirmation(&self, action: &UiAction) -> bool {
+        action.source == self.hierarchy_edit.confirm && action.kind == UiActionKind::Activated
     }
 
     pub(crate) fn route_hierarchy_edit(&mut self, action: &UiAction) -> bool {

@@ -82,6 +82,19 @@ impl RigidTransform {
         ])
     }
 
+    pub(super) fn rotated_world(mut self, axis: usize, degrees: f32) -> Self {
+        let (sin, cos) = f64::from(degrees).to_radians().sin_cos();
+        let y = (axis + 1) % 3;
+        let z = (axis + 2) % 3;
+        for column in &mut self.0[..3] {
+            (column[y], column[z]) = (
+                column[y] * cos - column[z] * sin,
+                column[y] * sin + column[z] * cos,
+            );
+        }
+        self
+    }
+
     pub(super) fn angles_xyz(self) -> Vec3 {
         let [x, y, z, _] = self.0;
         let pitch = z[0].clamp(-1.0, 1.0).asin();

@@ -10,6 +10,7 @@ mod preset_audit;
 mod preset_catalog;
 mod preset_data;
 mod simulation_pages;
+mod viewport_tools;
 
 use std::collections::BTreeMap;
 
@@ -28,6 +29,7 @@ use eui_winit::{
     PlatformCapabilities, UiGpuFrame, WindowChromeHitTest, WindowSpec,
 };
 use math::{Rect, Vec2};
+use viewport_tools::ViewportTools;
 
 fn main() -> anyhow::Result<()> {
     let mut spec = WindowSpec::new("Cell · 火焰编辑器", (1320, 800)).with_min_size(980, 560);
@@ -52,13 +54,13 @@ struct FireEditor {
     reload: WidgetId,
     hierarchy: WidgetId,
     hierarchy_edit: HierarchyEdit,
+    tools: ViewportTools,
     inspector: FireInspector,
     selection: Selection,
     #[cfg(not(target_arch = "wasm32"))]
     audit: Option<preset_audit::PresetAudit>,
     #[cfg(not(target_arch = "wasm32"))]
     audit_focused: bool,
-    #[cfg(not(target_arch = "wasm32"))]
     viewport: WidgetId,
 }
 
@@ -90,6 +92,7 @@ impl FireEditor {
         (self.emitters, self.forces, self.colliders) =
             (loaded.emitters, loaded.forces, loaded.colliders);
         self.close_hierarchy_overlays();
+        self.tools.reset_history();
         (self.emitter, self.force) = (0, 0);
         self.selection = Selection::Simulation;
         self.project_preset_selection();
@@ -359,6 +362,7 @@ impl EuiApplication for FireEditor {
             reload: id("reload-preset"),
             hierarchy: id("hierarchy"),
             hierarchy_edit: HierarchyEdit::new(id),
+            tools: ViewportTools::new(id),
             inspector: FireInspector::new(id),
             preset: preset_catalog::CAMPFIRE,
             emitters: Vec::new(),
@@ -374,7 +378,6 @@ impl EuiApplication for FireEditor {
             }),
             #[cfg(not(target_arch = "wasm32"))]
             audit_focused: false,
-            #[cfg(not(target_arch = "wasm32"))]
             viewport: id("viewport"),
             lab: FireLab::with_ui(ui, [700, 500]),
         };
@@ -382,6 +385,18 @@ impl EuiApplication for FireEditor {
             .runtime_mut()
             .scene_mut()
             .set_surface_cache_enabled(true);
+        let viewport = editor.viewport;
+        editor
+            .runtime_mut()
+            .scene_mut()
+            .with_widget_mut_preserving_structure(viewport, |widget| {
+                widget
+                    .as_any_mut()
+                    .downcast_mut::<eui_components::ImageViewport>()
+                    .expect("火焰视口")
+                    .set_emit_gestures(true);
+            });
+        editor.project_viewport_tools();
         if cfg!(target_os = "macos") {
             let id = editor.workbench;
             editor
@@ -448,12 +463,17 @@ impl EuiApplication for FireEditor {
         self.lab.update(input, size)
     }
 
-    fn process_frame(&mut self, frame: UiFrame, size: Vec2) -> FrameOutput {
+    fn process_frame(&mut self, mut frame: UiFrame, size: Vec2) -> FrameOutput {
         let mut layout_changed = false;
-        for action in &frame.actions {
+        frame.actions.retain(|action| {
+            if self.route_viewport_tool(action) {
+                layout_changed |= action.kind == UiActionKind::Activated;
+                return false;
+            }
             layout_changed |= self.toggle_sidebar(action);
-            layout_changed |= self.route(action);
-        }
+            layout_changed |= self.route_recorded_edit(action);
+            true
+        });
         let inspect = frame.actions.iter().any(|action| {
             action.source == self.hierarchy
                 || action.source == self.reload
@@ -466,6 +486,7 @@ impl EuiApplication for FireEditor {
                 )
         });
         let output = self.lab.process_frame(frame, size);
+        layout_changed |= self.project_viewport_tools();
         if (inspect && self.inspector.project(&mut self.lab, self.selection)) || layout_changed {
             FrameOutput::new(self.runtime_mut().render(size), true)
         } else {

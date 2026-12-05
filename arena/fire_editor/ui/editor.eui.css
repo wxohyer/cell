@@ -1,7 +1,7 @@
 Label { padding: 0; color: #e4e6e9; }
 .fire-workbench {
   background: #11151a; side-bar-background: #1c2128; editor-background: #101318;
-  title-background: #242a32; status-background: #232932;
+  title-background: #181f28; status-background: #232932;
   title-bar-height: 36; status-bar-height: 28;
   border-color: #363d47; splitter-size: 3; splitter-hover-color: #c88655;
   region-border-width: 0; region-corner-radius: 0; editor-min-width: 440;
@@ -18,7 +18,16 @@ Label { padding: 0; color: #e4e6e9; }
   min-width: 52; height: 31; padding: 4 9; color: #ebedf0;
   background: #303844; background-hover: #3d4a5a; border-color: #434e5d; border-width: 1; corner-radius: 5;
 }
-.button.icon-button { width: 32; min-width: 32; padding: 0; }
+.toolbar { spacing: 5; }
+.toolbar-icon, .toolbar-text {
+  height: 28; min-height: 28; padding: 0; color: #e4ebf3;
+  background: #00000000; hover-background: #242e3a; hover-color: #e4ebf3;
+  focus-background: #242e3a; pressed-background: #10161e;
+  border-color: none; border-width: 0; corner-radius: 6;
+}
+.toolbar-icon { width: 30; min-width: 30; }
+.toolbar-text { min-width: 50; padding: 0 7; }
+.toolbar-divider { color: #394957; width: 16; height: 1; }
 .sidebar-toggle {
   width: 28; min-width: 28; height: 28; padding: 0;
   background: #00000000; background-hover: #303a46; color: #96a7b8;
@@ -26,7 +35,7 @@ Label { padding: 0; color: #e4e6e9; }
 }
 .hot { background: #8c4e32; background-hover: #ac6240; border-color: #b16c48; }
 .picker {
-  width: 122; height: 31; background: #303844; color: #e4e6e9; border-color: #434e5d; border-width: 1;
+  width: 122; height: 28; background: #111820; color: #e4ebf3; border-color: #354552; border-width: 1;
   popup-background: #262d37; hover-background: #414d5b; corner-radius: 5;
 }
 .preset-list, .tree {

@@ -280,8 +280,14 @@ impl ImageViewport {
             guides: Vec::new(),
         }
     }
+    pub fn guides(&self) -> &[ViewportGuide] {
+        &self.guides
+    }
+
     pub fn set_guides(&mut self, guides: Vec<ViewportGuide>) -> bool {
-        if self.guides == guides { return false; }
+        if self.guides == guides {
+            return false;
+        }
         self.guides = guides;
         self.image_fit_dirty = true;
         true
@@ -464,7 +470,10 @@ impl Widget for ImageViewport {
             renderer.push_clip(self.bounds());
             for guide in &self.guides {
                 let points: Vec<_> = guide.points.iter().map(|point| origin + *point).collect();
-                renderer.draw_polyline_aa(&points, eui::renderer::StrokeStyle::new(guide.color, guide.width));
+                renderer.draw_polyline_aa(
+                    &points,
+                    eui::renderer::StrokeStyle::new(guide.color, guide.width),
+                );
             }
             renderer.pop_clip();
         }

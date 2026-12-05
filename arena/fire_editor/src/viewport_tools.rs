@@ -1,0 +1,632 @@
+//! 顶栏视口工具与当前试炼会话的确认历史。
+
+use std::collections::VecDeque;
+
+use cell_fire_lab::library::fire_simulation::{ObjectPose, PreviewConfiguration};
+use eui::{
+    Button, IconRef, PointerButton, TreeView, UiAction, UiActionKind, UiActionValue, WidgetId,
+};
+use eui_components::{
+    ImageViewport, ImageViewportAction, ImageViewportGestureAction, ViewportGuide,
+};
+use eui_winit::EuiApplication;
+use math::{Color32, Vec2};
+
+use crate::{FireEditor, ObjectId, ObjectKey, ObjectKind, Selection};
+
+const HISTORY_LIMIT: usize = 32;
+const AXIS_COLOR: [Color32; 3] = [
+    Color32::from_rgb(238, 99, 89),
+    Color32::from_rgb(124, 204, 112),
+    Color32::from_rgb(95, 164, 255),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Move,
+    Rotate,
+}
+
+struct Gesture {
+    object: ObjectKey,
+    original: ObjectPose,
+    draft: ObjectPose,
+    start: Vec2,
+    axis: usize,
+    screen_direction: Vec2,
+    units_per_pixel: f32,
+    mode: Mode,
+}
+
+pub(crate) struct Snapshot {
+    configuration: PreviewConfiguration,
+    selected: Option<ObjectKey>,
+    emitters: Vec<(ObjectId, String)>,
+    forces: Vec<(ObjectId, String)>,
+    colliders: Vec<(ObjectId, String)>,
+    emitter: usize,
+    force: usize,
+}
+
+pub(crate) struct ViewportTools {
+    buttons: [WidgetId; 6],
+    mode: Option<Mode>,
+    guides: bool,
+    bricks: bool,
+    drag: Option<Gesture>,
+    before: VecDeque<Snapshot>,
+    after: VecDeque<Snapshot>,
+    projected_buttons: Option<[(bool, bool); 6]>,
+}
+
+impl ViewportTools {
+    pub(crate) fn new(id: impl Fn(&str) -> WidgetId) -> Self {
+        Self {
+            buttons: [
+                "tool-undo",
+                "tool-redo",
+                "tool-move",
+                "tool-rotate",
+                "tool-guides",
+                "tool-bricks",
+            ]
+            .map(id),
+            mode: Some(Mode::Move),
+            guides: true,
+            bricks: false,
+            drag: None,
+            before: VecDeque::new(),
+            after: VecDeque::new(),
+            projected_buttons: None,
+        }
+    }
+
+    pub(crate) fn reset_history(&mut self) {
+        self.drag = None;
+        self.before.clear();
+        self.after.clear();
+    }
+
+    fn record(&mut self, snapshot: Snapshot) {
+        if self.before.len() == HISTORY_LIMIT {
+            self.before.pop_front();
+        }
+        self.before.push_back(snapshot);
+        self.after.clear();
+    }
+}
+
+fn marker(center: Vec2, radius: f32, color: Color32) -> ViewportGuide {
+    let x = Vec2::new(radius, 0.0);
+    let y = Vec2::new(0.0, radius);
+    ViewportGuide {
+        points: vec![center - x, center - y, center + x, center + y, center - x],
+        color,
+        width: 1.5,
+    }
+}
+
+impl FireEditor {
+    fn current_object(&self) -> Option<ObjectKey> {
+        match self.selection {
+            Selection::Emitter => Some(ObjectKey {
+                kind: ObjectKind::Emitter,
+                id: self.emitters.get(self.emitter)?.0,
+            }),
+            Selection::Wind => Some(ObjectKey {
+                kind: ObjectKind::Force,
+                id: self.forces.get(self.force)?.0,
+            }),
+            Selection::Collider => self
+                .runtime()
+                .scene()
+                .with_widget(self.hierarchy, |widget| {
+                    let tree = widget.as_any().downcast_ref::<TreeView>()?;
+                    ObjectKey::parse(tree.state().selected_key.as_deref()?)
+                })
+                .flatten(),
+            _ => None,
+        }
+    }
+
+    fn tool_snapshot(&self) -> Snapshot {
+        Snapshot {
+            configuration: self.lab.preview_configuration(),
+            selected: self.current_object(),
+            emitters: self.emitters.clone(),
+            forces: self.forces.clone(),
+            colliders: self.colliders.clone(),
+            emitter: self.emitter,
+            force: self.force,
+        }
+    }
+
+    pub(crate) fn route_recorded_edit(&mut self, action: &UiAction) -> bool {
+        let candidate = matches!(
+            action.kind,
+            UiActionKind::EditConfirmed | UiActionKind::SelectionChanged | UiActionKind::Submitted
+        ) || matches!(action.kind, UiActionKind::ValueChanged)
+            && matches!(action.value, UiActionValue::Bool(_))
+            || self.is_hierarchy_confirmation(action);
+        let candidate =
+            candidate && ![self.presets, self.hierarchy, self.reload].contains(&action.source);
+        let before = candidate.then(|| (self.lab.preview_revision(), self.tool_snapshot()));
+        let handled = self.route(action);
+        if handled
+            && let Some((revision, snapshot)) = before
+            && (revision != self.lab.preview_revision()
+                || snapshot.emitters != self.emitters
+                || snapshot.forces != self.forces
+                || snapshot.colliders != self.colliders)
+        {
+            self.tools.record(snapshot);
+        }
+        handled
+    }
+
+    fn apply_tool_history(&mut self, redo: bool) {
+        let current = self.tool_snapshot();
+        let (source, destination) = if redo {
+            (&mut self.tools.after, &mut self.tools.before)
+        } else {
+            (&mut self.tools.before, &mut self.tools.after)
+        };
+        let Some(snapshot) = source.pop_back() else {
+            return;
+        };
+        if let Err(error) = self.lab.restore_preview_configuration(
+            &snapshot.configuration,
+            snapshot.emitters.get(snapshot.emitter).map(|(id, _)| *id),
+            snapshot.forces.get(snapshot.force).map(|(id, _)| *id),
+        ) {
+            source.push_back(snapshot);
+            self.lab.report_preview_error(error);
+            return;
+        }
+        destination.push_back(current);
+        self.close_hierarchy_overlays();
+        let Snapshot {
+            selected,
+            emitters,
+            forces,
+            colliders,
+            emitter,
+            force,
+            ..
+        } = snapshot;
+        (
+            self.emitters,
+            self.forces,
+            self.colliders,
+            self.emitter,
+            self.force,
+        ) = (emitters, forces, colliders, emitter, force);
+        self.select_after_edit(selected);
+    }
+
+    pub(crate) fn route_viewport_tool(&mut self, action: &UiAction) -> bool {
+        if action.kind == UiActionKind::Activated
+            && let Some(index) = self
+                .tools
+                .buttons
+                .iter()
+                .position(|id| *id == action.source)
+        {
+            self.tools.drag = None;
+            match index {
+                0 => self.apply_tool_history(false),
+                1 => self.apply_tool_history(true),
+                2 => self.tools.mode = (self.tools.mode != Some(Mode::Move)).then_some(Mode::Move),
+                3 => {
+                    self.tools.mode =
+                        (self.tools.mode != Some(Mode::Rotate)).then_some(Mode::Rotate)
+                }
+                4 => self.tools.guides = !self.tools.guides,
+                5 => {
+                    self.tools.bricks = !self.tools.bricks;
+                    self.lab.set_preview_bricks(self.tools.bricks);
+                }
+                _ => unreachable!("工具栏按钮"),
+            }
+            return true;
+        }
+        if let Some(gesture) = ImageViewportGestureAction::from_ui(action, self.viewport) {
+            match gesture {
+                ImageViewportGestureAction::Begin {
+                    button: PointerButton::Primary,
+                    position,
+                } => {
+                    self.tools.drag = self.start_transform(position);
+                }
+                ImageViewportGestureAction::Update {
+                    button: PointerButton::Primary,
+                    position,
+                } => {
+                    self.update_transform(position);
+                }
+                ImageViewportGestureAction::End {
+                    button: PointerButton::Primary,
+                    position,
+                } => {
+                    self.update_transform(position);
+                    if let Some(drag) = self.tools.drag.take()
+                        && drag.original != drag.draft
+                    {
+                        let snapshot = self.tool_snapshot();
+                        match self.lab.set_preview_object_pose(drag.object.id, drag.draft) {
+                            Ok(()) => {
+                                self.tools.record(snapshot);
+                                self.inspector.reset(&mut self.lab);
+                            }
+                            Err(error) => self.lab.report_preview_error(error),
+                        }
+                    }
+                }
+                ImageViewportGestureAction::Cancel => self.tools.drag = None,
+                _ => {}
+            }
+            return true;
+        }
+        if self.tools.guides
+            && let Some(ImageViewportAction::Activate(point)) =
+                ImageViewportAction::from_ui(action, self.viewport)
+        {
+            let picked = self
+                .object_markers()
+                .map(|(object, center)| (object, (point - center).length_squared()))
+                .filter(|(_, distance)| *distance <= 81.0)
+                .min_by(|(_, first), (_, second)| first.total_cmp(second))
+                .map(|(object, _)| object);
+            if let Some(object) = picked {
+                self.select_after_edit(Some(object));
+                return true;
+            }
+        }
+        self.tools.drag.is_some()
+            && matches!(
+                ImageViewportAction::from_ui(action, self.viewport),
+                Some(ImageViewportAction::PrimaryDrag(_))
+            )
+    }
+
+    fn object_markers(&self) -> impl Iterator<Item = (ObjectKey, Vec2)> + '_ {
+        let size = self.image_size();
+        ObjectKind::ALL.into_iter().flat_map(move |kind| {
+            self.hierarchy_objects(kind)
+                .iter()
+                .filter_map(move |(id, _)| {
+                    let object = ObjectKey { kind, id: *id };
+                    let pose = self.lab.preview_object_pose(*id)?;
+                    let (point, _) = self.lab.preview_project(pose.position, size?)?;
+                    Some((object, point))
+                })
+        })
+    }
+
+    fn image_size(&self) -> Option<Vec2> {
+        self.runtime()
+            .scene()
+            .with_widget(self.viewport, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<ImageViewport>()
+                    .map(|view| view.image_draw_bounds().size())
+            })
+            .flatten()
+    }
+
+    /// 轴柄与命中测试共用同一投影折线，避免鼠标命中区和显示位置偏离。
+    fn handles(&self, pose: ObjectPose, mode: Mode) -> Option<([Vec<Vec2>; 3], f32)> {
+        let size = self.image_size()?;
+        let (center, scale) = self.lab.preview_project(pose.position, size)?;
+        let world_length = 48.0 / scale;
+        let projected = std::array::from_fn(|axis| match mode {
+            Mode::Move if pose.movable => {
+                let mut point = pose.position;
+                point[axis] += world_length;
+                self.lab
+                    .preview_project(point, size)
+                    .map_or_else(Vec::new, |(tip, _)| {
+                        if (tip - center).length() >= 10.0 {
+                            vec![center, tip]
+                        } else {
+                            Vec::new()
+                        }
+                    })
+            }
+            Mode::Rotate if pose.rotation.is_some() => (0..=36)
+                .filter_map(|step| {
+                    let (sin, cos) = (step as f32 * std::f32::consts::TAU / 36.0).sin_cos();
+                    let mut point = pose.position;
+                    point[(axis + 1) % 3] += world_length * cos;
+                    point[(axis + 2) % 3] += world_length * sin;
+                    self.lab
+                        .preview_project(point, size)
+                        .map(|(point, _)| point)
+                })
+                .collect(),
+            _ => Vec::new(),
+        });
+        Some((projected, world_length))
+    }
+
+    fn start_transform(&self, position: Vec2) -> Option<Gesture> {
+        let mode = self.tools.mode.filter(|_| self.tools.guides)?;
+        let object = self.current_object()?;
+        let original = self.lab.preview_object_pose(object.id)?;
+        let (handles, world_length) = self.handles(original, mode)?;
+        let mut nearest = (8.0_f32, 0, Vec2::ZERO, 0.0);
+        for (axis, points) in handles.iter().enumerate() {
+            for pair in points.windows(2) {
+                let delta = pair[1] - pair[0];
+                let length = delta.length();
+                if length < 0.5 {
+                    continue;
+                }
+                let direction = delta / length;
+                let distance = (position
+                    - (pair[0]
+                        + direction * (position - pair[0]).dot(direction).clamp(0.0, length)))
+                .length();
+                if distance < nearest.0 {
+                    nearest = (distance, axis, direction, length);
+                }
+            }
+        }
+        let (_, axis, screen_direction, length) = nearest;
+        if length == 0.0 {
+            return None;
+        }
+        let units_per_pixel = match mode {
+            Mode::Move => world_length / length,
+            Mode::Rotate => (10.0 / length).clamp(0.5, 5.0),
+        };
+        Some(Gesture {
+            object,
+            original,
+            draft: original,
+            start: position,
+            axis,
+            screen_direction,
+            units_per_pixel,
+            mode,
+        })
+    }
+
+    fn update_transform(&mut self, point: Vec2) {
+        let Some(drag) = self.tools.drag.as_mut() else {
+            return;
+        };
+        let offset = (point - drag.start).dot(drag.screen_direction) * drag.units_per_pixel;
+        drag.draft = drag.original;
+        match drag.mode {
+            Mode::Move if offset.abs() > 0.0001 => {
+                drag.draft.position[drag.axis] =
+                    (drag.original.position[drag.axis] + offset).clamp(-100.0, 100.0)
+            }
+            Mode::Rotate if offset.abs() > 0.001 => {
+                drag.draft = self
+                    .lab
+                    .rotate_preview_object_pose(drag.object.id, drag.original, drag.axis, offset)
+                    .unwrap_or(drag.original);
+            }
+            Mode::Move | Mode::Rotate => {}
+        }
+    }
+
+    pub(crate) fn project_viewport_tools(&mut self) -> bool {
+        let mut changed = false;
+        let states = [
+            (!self.tools.before.is_empty(), false),
+            (!self.tools.after.is_empty(), false),
+            (true, self.tools.mode == Some(Mode::Move)),
+            (true, self.tools.mode == Some(Mode::Rotate)),
+            (true, self.tools.guides),
+            (true, self.tools.bricks),
+        ];
+        if self.tools.projected_buttons != Some(states) {
+            let buttons = self.tools.buttons;
+            self.tools.projected_buttons = Some(states);
+            let scene = self.runtime_mut().scene_mut();
+            for (index, (enabled, active)) in states.into_iter().enumerate() {
+                scene.with_widget_mut_preserving_structure(buttons[index], |widget| {
+                    let button = widget
+                        .as_any_mut()
+                        .downcast_mut::<Button>()
+                        .expect("视口工具按钮");
+                    button.set_enabled(enabled);
+                    let style = button.style_mut();
+                    style.disabled.background = Color32::from_rgba_unmultiplied(0, 0, 0, 0);
+                    style.disabled.text_color = Color32::from_rgb(143, 161, 178);
+                    if index >= 2 {
+                        // 选中态在悬停、焦点和按下时保留蓝色图标。
+                        let ink = if active {
+                            Color32::from_rgb(0, 180, 248)
+                        } else {
+                            Color32::from_rgb(228, 235, 243)
+                        };
+                        style.normal.text_color = ink;
+                        style.hover.text_color = ink;
+                        style.focus.text_color = ink;
+                        style.pressed.text_color = ink;
+                        style.normal.background = if active {
+                            Color32::from_rgb(16, 22, 30)
+                        } else {
+                            Color32::from_rgba_unmultiplied(0, 0, 0, 0)
+                        };
+                        style.hover.background = if active {
+                            Color32::from_rgb(26, 36, 47)
+                        } else {
+                            Color32::from_rgb(36, 46, 58)
+                        };
+                        style.focus.background = style.hover.background;
+                    }
+                    if index == 4 {
+                        let icon = if active {
+                            "fire-editor/toolbar/eye"
+                        } else {
+                            "fire-editor/toolbar/eye-off"
+                        };
+                        button.set_icon_ref(Some(IconRef::from_static(icon)));
+                        button.set_semantics_label(Some(
+                            if active {
+                                "隐藏辅助线"
+                            } else {
+                                "显示辅助线"
+                            }
+                            .into(),
+                        ));
+                    }
+                });
+            }
+            changed = true;
+        }
+        let selected = self.current_object();
+        let mut guides = Vec::new();
+        if self.tools.guides {
+            guides.extend(
+                self.object_markers()
+                    .filter(|(object, _)| Some(*object) != selected)
+                    .map(|(_, center)| marker(center, 3.0, Color32::from_rgb(192, 158, 136))),
+            );
+        }
+        if self.tools.guides
+            && let Some(object) = self.current_object()
+            && let Some(pose) = self
+                .tools
+                .drag
+                .as_ref()
+                .filter(|drag| drag.object == object)
+                .map(|drag| drag.draft)
+                .or_else(|| self.lab.preview_object_pose(object.id))
+        {
+            if let Some((paths, _)) = self.tools.mode.and_then(|mode| self.handles(pose, mode)) {
+                for (axis, points) in paths
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, points)| !points.is_empty())
+                {
+                    if points.len() == 2 {
+                        let tip = points[1];
+                        let direction = (tip - points[0]).normalize_or_zero();
+                        let wing = Vec2::new(-direction.y, direction.x) * 4.0;
+                        guides.push(ViewportGuide {
+                            points: vec![
+                                tip - direction * 9.0 + wing,
+                                tip,
+                                tip - direction * 9.0 - wing,
+                            ],
+                            color: AXIS_COLOR[axis],
+                            width: 2.0,
+                        });
+                    }
+                    guides.push(ViewportGuide {
+                        points,
+                        color: AXIS_COLOR[axis],
+                        width: 2.0,
+                    });
+                }
+            }
+            if let Some((center, _)) = self
+                .image_size()
+                .and_then(|size| self.lab.preview_project(pose.position, size))
+            {
+                guides.push(marker(center, 4.0, Color32::from_rgb(255, 205, 160)));
+            }
+        }
+        let viewport = self.viewport;
+        let unchanged = self.runtime().scene().with_widget(viewport, |widget| {
+            widget
+                .as_any()
+                .downcast_ref::<ImageViewport>()
+                .expect("火焰视口")
+                .guides()
+                == guides
+        }) == Some(true);
+        if unchanged {
+            return changed;
+        }
+        changed
+            | self
+                .runtime_mut()
+                .scene_mut()
+                .with_widget_mut_preserving_structure(viewport, |widget| {
+                    widget
+                        .as_any_mut()
+                        .downcast_mut::<ImageViewport>()
+                        .expect("火焰视口")
+                        .set_guides(guides)
+                })
+                .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn viewport_drag_commits_once_and_supports_undo_redo() {
+        let mut editor = FireEditor::init();
+        let size = Vec2::new(1320.0, 800.0);
+        let input = editor.update(&eui::UiInputFrame::default(), size);
+        editor.process_frame(input, size);
+        let object = ObjectKey {
+            kind: ObjectKind::Emitter,
+            id: editor.emitters[0].0,
+        };
+        editor.select_after_edit(Some(object));
+        let pose = editor.lab.preview_object_pose(object.id).unwrap();
+        let (handles, _) = editor.handles(pose, Mode::Move).unwrap();
+        let points = handles
+            .iter()
+            .filter(|points| points.len() == 2)
+            .max_by(|a, b| (a[1] - a[0]).length().total_cmp(&(b[1] - b[0]).length()))
+            .unwrap();
+        let start = points[1];
+        let end = start + (points[1] - points[0]).normalize_or_zero() * 30.0;
+        let id = editor.viewport;
+        let run = |editor: &mut FireEditor, action: ImageViewportGestureAction| {
+            assert!(editor.route_viewport_tool(&action.to_ui(id)));
+        };
+        let button = PointerButton::Primary;
+        run(
+            &mut editor,
+            ImageViewportGestureAction::Begin {
+                button,
+                position: start,
+            },
+        );
+        run(
+            &mut editor,
+            ImageViewportGestureAction::Update {
+                button,
+                position: end,
+            },
+        );
+        assert_eq!(editor.lab.preview_object_pose(object.id), Some(pose));
+        run(&mut editor, ImageViewportGestureAction::Cancel);
+        assert!(editor.tools.before.is_empty());
+        run(
+            &mut editor,
+            ImageViewportGestureAction::Begin {
+                button,
+                position: start,
+            },
+        );
+        run(
+            &mut editor,
+            ImageViewportGestureAction::End {
+                button,
+                position: end,
+            },
+        );
+        let moved = editor.lab.preview_object_pose(object.id).unwrap();
+        assert_ne!(moved.position, pose.position);
+        assert_eq!(editor.tools.before.len(), 1);
+        editor.apply_tool_history(false);
+        assert_eq!(editor.lab.preview_object_pose(object.id), Some(pose));
+        editor.apply_tool_history(true);
+        assert_eq!(editor.lab.preview_object_pose(object.id), Some(moved));
+    }
+}

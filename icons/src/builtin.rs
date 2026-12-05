@@ -1078,7 +1078,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/navigation/sidebar-left-closed.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/sidebar-left-closed.svg")
             }
-            // sha256: 8a71b698b1439d354b3a412a7c2819f6a9ad9194d00daf294ee733258e93e040
+            // sha256: c85a95aacba06b6b0dbd3509132d5b12128586adcc138c2cbe43dc40e0a9c796
             "assets/navigation/sidebar-left.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/sidebar-left.svg")
             }
@@ -1086,7 +1086,7 @@ pub fn pack() -> Result<IconPack, IconError> {
             "assets/navigation/sidebar-right-closed.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/sidebar-right-closed.svg")
             }
-            // sha256: ed991f3b0a5c77a8817afd15ccbedb29aa6a649ca9960ce67eb51323322536b3
+            // sha256: 640f5da8f50cbd973cb59626cda2a4b0b65a991f2ce9cd9ae99d1fef32a06cfb
             "assets/navigation/sidebar-right.svg" => {
                 include_bytes!("../packs/cell/assets/navigation/sidebar-right.svg")
             }

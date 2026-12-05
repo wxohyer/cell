@@ -410,7 +410,10 @@ impl FireLab {
     }
 
     pub fn restore_preview_configuration(
-        &mut self, snapshot: PreviewConfiguration, emitter: Option<ObjectId>, force: Option<ObjectId>,
+        &mut self,
+        snapshot: &PreviewConfiguration,
+        emitter: Option<ObjectId>,
+        force: Option<ObjectId>,
     ) -> anyhow::Result<()> {
         self.configure_preview_grid(snapshot.grid)?;
         self.scene.restore_preview_configuration(snapshot);
@@ -433,7 +436,21 @@ impl FireLab {
         self.scene.object_pose(id)
     }
 
-    pub fn set_preview_object_pose(&mut self, id: ObjectId, pose: ObjectPose) -> anyhow::Result<()> {
+    pub fn rotate_preview_object_pose(
+        &self,
+        id: ObjectId,
+        pose: ObjectPose,
+        axis: usize,
+        degrees: f32,
+    ) -> Option<ObjectPose> {
+        self.scene.rotate_object_pose(id, pose, axis, degrees)
+    }
+
+    pub fn set_preview_object_pose(
+        &mut self,
+        id: ObjectId,
+        pose: ObjectPose,
+    ) -> anyhow::Result<()> {
         self.scene.set_object_pose(id, pose)?;
         self.preview_changed();
         Ok(())
@@ -446,17 +463,30 @@ impl FireLab {
 
     /// 投影视口叠加层时，与原生烟火的相机基向量及焦距保持一致。
     pub fn preview_project(&self, point: [f32; 3], size: Vec2) -> Option<(Vec2, f32)> {
-        if size.x <= 0.0 || size.y <= 0.0 { return None; }
+        if size.x <= 0.0 || size.y <= 0.0 {
+            return None;
+        }
         let [eye, forward, right, up] = self.camera.pose().map(|[x, y, z, _]| Vec3::new(x, y, z));
         let relative = Vec3::from(point) - eye;
         let depth = relative.dot(forward);
-        if !depth.is_finite() || depth <= 0.05 { return None; }
+        if !depth.is_finite() || depth <= 0.05 {
+            return None;
+        }
         let scale = size.y * 0.5 / (depth * self.preview_lens());
-        Some((size * 0.5 + Vec2::new(relative.dot(right), -relative.dot(up)) * scale, scale))
+        Some((
+            size * 0.5 + Vec2::new(relative.dot(right), -relative.dot(up)) * scale,
+            scale,
+        ))
     }
 
     fn preview_lens(&self) -> f32 {
-        (if self.stage_assets.is_some() { 22.0_f32 } else { 20.0_f32 }).to_radians().tan()
+        (if self.stage_assets.is_some() {
+            22.0_f32
+        } else {
+            20.0_f32
+        })
+        .to_radians()
+        .tan()
     }
 
     /// 这些操作仅修改当前试炼场景，并在下一模拟步生效。

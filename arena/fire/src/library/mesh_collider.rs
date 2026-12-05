@@ -12,6 +12,7 @@ struct Grid {
 }
 
 /// 刚性闭合网格的碰撞体。缓存保留最近一次体素化的结果。
+#[derive(Clone)]
 pub struct MeshCollider {
     faces: Vec<Triangle>,
     cached: Option<(Grid, Vec<u32>)>,

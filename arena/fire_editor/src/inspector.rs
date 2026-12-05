@@ -12,6 +12,7 @@ pub(crate) enum Selection {
     Emitter,
     Forces,
     Wind,
+    Collider,
 }
 
 impl Selection {
@@ -30,6 +31,7 @@ impl Selection {
 pub(crate) struct FireInspector {
     pub(crate) title: WidgetId,
     force_title: WidgetId,
+    pub(crate) collider_title: WidgetId,
     force_target: WidgetId,
     pub(crate) pages: SimulationPages,
     pub(crate) force: ForcePage,
@@ -41,6 +43,7 @@ impl FireInspector {
         Self {
             title: id("emitter-title"),
             force_title: id("force-title"),
+            collider_title: id("collider-title"),
             force_target: id("force-target-title"),
             pages: SimulationPages::new(&id),
             force: ForcePage::new(&id),

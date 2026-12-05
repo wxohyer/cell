@@ -377,7 +377,8 @@ impl SceneVolumeRenderer {
             inverse_view_projection: view.inverse_view_projection,
             optical: optics.optical,
             light: optics.light,
-            smoke: optics.smoke,
+            // 相机与切片在烟雾向量的第四通道读取火焰消光。烟尘发光单独传入。
+            smoke: [sr, sg, sb, options.flame.opacity],
             fire: optics.fire,
             grid: [
                 grid.voxel_size,

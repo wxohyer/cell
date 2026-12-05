@@ -225,11 +225,12 @@ impl SimulationPages {
         let context = match selection {
             Selection::Emitter => Some("emitter"),
             Selection::Wind => Some("force"),
+            Selection::Collider => Some("collider"),
             _ => None,
         };
         scene.with_widget_mut_preserving_structure(self.rail, |widget| {
             for item in widget_mut::<ActivityBar>(widget).items_mut() {
-                if matches!(item.key.as_str(), "emitter" | "force") {
+                if matches!(item.key.as_str(), "emitter" | "force" | "collider") {
                     item.visible = context == Some(item.key.as_str());
                 }
             }

@@ -9,6 +9,7 @@ pub struct MeshSurfaceSample {
 }
 
 /// 按三角形面积分配样本，固定种子生成可重复的局部坐标。
+#[derive(Clone)]
 pub struct MeshSurface {
     pub samples: Vec<MeshSurfaceSample>,
     pub surface_area: f64,

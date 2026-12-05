@@ -6,9 +6,12 @@ Label { padding: 0; color: #e4e6e9; }
   border-color: #363d47; splitter-size: 3; splitter-hover-color: #c88655;
   region-border-width: 0; region-corner-radius: 0; editor-min-width: 440;
 }
-.side, .presets, .blank { background: #1c2128; border-color: none; }
+.side, .presets, .blank, .inspector-body {
+  background: #1c2128; border-color: none; border-width: 0; corner-radius: 0;
+}
+.presets, .inspector-body { splitter-size: 0; }
 .center { background: #101318; }
-.panel-header { padding: 6px 12px; background: #242a32; border-color: #363d47; border-width: 1; }
+.panel-header { padding: 5px 10px; background: #242a32; border-width: 0; corner-radius: 0; }
 .panel-title { font-size: 14px; color: #f0e7de; }
 .tools { padding: 0; spacing: 7; background: #00000000; border-color: none; }
 .button {
@@ -27,13 +30,18 @@ Label { padding: 0; color: #e4e6e9; }
   popup-background: #262d37; hover-background: #414d5b; corner-radius: 5;
 }
 .preset-list, .tree {
-  padding: 4; background: #1c2128; border-color: none; color: #e1e5ea;
+  background: #1c2128; border-color: none; border-width: 0; corner-radius: 0; color: #e1e5ea;
   hover-background: #2c3540; selected-background: #453529;
 }
-.preset-list { row-height: 56; secondary-color: #b6a496; selection-indicator-color: #d59264; }
-.tree { row-height: 27; }
+.preset-list { padding: 0; row-height: 56; secondary-color: #b6a496; selection-indicator-color: #d59264; }
+.tree { padding: 4; row-height: 27; indent: 14; icon-size: 15; icon-gap: 6; toggle-size: 12; indent-guide-width: 0; }
+.side-scroll, .inspector-scroll { background: none; border-color: none; border-width: 0; corner-radius: 0; }
+.inspector-tabs { outer-padding: 0; content-padding: 0; background: none; border-color: none; border-width: 0; }
 .status, .timing { font-size: 13px; }
 .status { color: #aab4c3; }
 .timing { color: #dfaa83; }
 .fire-inspector-rail { width: 40; item-height: 34; icon-size: 18; }
-.fire-inspector-heading { padding: 10 12; font-size: 13px; color: token(color.text); }
+.fire-inspector-heading { padding: 5 12; font-size: 13px; color: token(color.text); }
+
+.hierarchy-header { padding: 0px 6px 0px 10px; background: #242a32; border-width: 0; corner-radius: 0; }
+.hierarchy-add { width: 24; min-width: 24; height: 24; }

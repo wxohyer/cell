@@ -2,6 +2,8 @@
 
 mod emitter_page;
 mod force_page;
+mod hierarchy_edit;
+mod hierarchy_icons;
 mod inspector;
 #[cfg(not(target_arch = "wasm32"))]
 mod preset_audit;
@@ -11,13 +13,14 @@ mod simulation_pages;
 
 use std::collections::BTreeMap;
 
+use hierarchy_edit::{HierarchyEdit, ObjectKey, ObjectKind};
 use inspector::{FireInspector, Selection};
 
 use cell_fire_lab::{FireLab, PreviewScene, library::handles::ObjectId, recipe::PresetRecipe};
 use eui::{
     DeclarativeUi, FontAtlas, ListView, ThemeDefinition, TreeNode, TreeView, UiAction,
     UiActionKind, UiActionValue, UiFrame, UiInputFrame, UiRuntime, UiSelectionKey,
-    WidgetFactoryRegistry, WidgetId,
+    WidgetFactoryRegistry, WidgetId, widgets::tree::TreeNodeIcon,
 };
 use eui_components::{Workbench, WorkbenchStylePatch};
 use eui_winit::{
@@ -39,6 +42,7 @@ struct FireEditor {
     preset: &'static str,
     emitters: Vec<(ObjectId, String)>,
     forces: Vec<(ObjectId, String)>,
+    colliders: Vec<(ObjectId, String)>,
     emitter: usize,
     force: usize,
     workbench: WidgetId,
@@ -47,6 +51,7 @@ struct FireEditor {
     presets: WidgetId,
     reload: WidgetId,
     hierarchy: WidgetId,
+    hierarchy_edit: HierarchyEdit,
     inspector: FireInspector,
     selection: Selection,
     #[cfg(not(target_arch = "wasm32"))]
@@ -82,11 +87,13 @@ impl FireEditor {
             target: loaded.camera_target,
         })?;
         self.preset = preset.key;
-        (self.emitters, self.forces) = (loaded.emitters, loaded.forces);
+        (self.emitters, self.forces, self.colliders) =
+            (loaded.emitters, loaded.forces, loaded.colliders);
+        self.close_hierarchy_overlays();
         (self.emitter, self.force) = (0, 0);
         self.selection = Selection::Simulation;
         self.project_preset_selection();
-        self.project_hierarchy();
+        self.project_hierarchy(None, false);
         self.project_objects();
         self.inspector.reset(&mut self.lab);
         Ok(())
@@ -110,20 +117,29 @@ impl FireEditor {
             });
     }
 
-    fn project_hierarchy(&mut self) {
-        let mut root = TreeNode::new("模拟").with_key("simulation");
-        for (key, title, glyph, objects) in [
-            ("emitters", "发射器", "✦", self.emitters.as_slice()),
-            ("forces", "力场", "↝", self.forces.as_slice()),
-        ] {
-            let mut folder = TreeNode::new(title).with_key(key);
+    fn project_hierarchy(&mut self, selected: Option<ObjectKey>, preserve_expansion: bool) {
+        let mut root = TreeNode::new("模拟")
+            .with_key("simulation")
+            .with_icon(TreeNodeIcon::reference(hierarchy_icons::BOX));
+        for kind in ObjectKind::ALL {
+            let objects = self.hierarchy_objects(kind);
+            if objects.is_empty() {
+                continue;
+            }
+            let mut folder = TreeNode::new(kind.label())
+                .with_key(kind.group())
+                .with_icon(TreeNodeIcon::reference(hierarchy_icons::FOLDER));
             folder.children = objects
                 .iter()
-                .enumerate()
-                .map(|(index, (_, name))| {
+                .map(|(id, name)| {
                     TreeNode::new(name)
-                        .with_key(format!("{key}/{index}"))
-                        .with_icon(eui::widgets::tree::TreeNodeIcon::glyph(glyph))
+                        .with_key(ObjectKey { kind, id: *id }.tree_key())
+                        .with_icon(TreeNodeIcon::reference(kind.icon()))
+                        .with_row_action(
+                            cell_icons::builtin::navigation::MORE,
+                            format!("{name}的操作"),
+                            true,
+                        )
                 })
                 .collect();
             root.children.push(folder);
@@ -136,44 +152,60 @@ impl FireEditor {
                     .as_any_mut()
                     .downcast_mut::<TreeView>()
                     .expect("层级树");
+                let previous = tree.state();
                 tree.set_roots(vec![root]);
-                tree.set_selected_keys(&["simulation".into()], Some("simulation"));
+                let mut state = if preserve_expansion {
+                    previous
+                } else {
+                    tree.state()
+                };
+                state.selected_key =
+                    Some(selected.map_or_else(|| "simulation".into(), ObjectKey::tree_key));
+                if let Some(object) = selected {
+                    state
+                        .expanded_keys
+                        .extend(["simulation".into(), object.kind.group().into()]);
+                }
+                tree.restore_state(&state);
             });
     }
 
     fn project_objects(&mut self) {
-        self.inspector.set_object_names(
-            &mut self.lab,
-            &self.emitters[self.emitter].1,
-            &self.forces[self.force].1,
-        );
+        let emitter = self
+            .emitters
+            .get(self.emitter)
+            .map_or("—", |(_, name)| name);
+        let force = self.forces.get(self.force).map_or("—", |(_, name)| name);
+        self.inspector
+            .set_object_names(&mut self.lab, emitter, force);
     }
 
     fn select_hierarchy(&mut self, key: &str) -> bool {
-        if let Some((group, index)) = key.split_once('/')
-            && let Ok(index) = index.parse::<usize>()
-        {
-            match group {
-                "emitters"
-                    if self
-                        .emitters
-                        .get(index)
-                        .is_some_and(|(id, _)| self.lab.select_preview_emitter(*id)) =>
-                {
+        if let Some(object) = ObjectKey::parse(key) {
+            let Some(index) = self
+                .hierarchy_objects(object.kind)
+                .iter()
+                .position(|(id, _)| *id == object.id)
+            else {
+                return false;
+            };
+            self.selection = match object.kind {
+                ObjectKind::Emitter if self.lab.select_preview_emitter(object.id) => {
                     self.emitter = index;
-                    self.selection = Selection::Emitter;
+                    Selection::Emitter
                 }
-                "forces"
-                    if self
-                        .forces
-                        .get(index)
-                        .is_some_and(|(id, _)| self.lab.select_preview_force(*id)) =>
-                {
+                ObjectKind::Force if self.lab.select_preview_force(object.id) => {
                     self.force = index;
-                    self.selection = Selection::Wind;
+                    Selection::Wind
+                }
+                ObjectKind::Collider => {
+                    let name = self.colliders[index].1.clone();
+                    let title = self.inspector.collider_title;
+                    inspector::label(self.runtime_mut().scene_mut(), title, name);
+                    Selection::Collider
                 }
                 _ => return false,
-            }
+            };
             self.project_objects();
             self.inspector.reset(&mut self.lab);
             return true;
@@ -251,6 +283,9 @@ impl FireEditor {
     }
 
     fn route(&mut self, action: &UiAction) -> bool {
+        if self.route_hierarchy_edit(action) {
+            return true;
+        }
         let preset = if action.kind == UiActionKind::Activated && action.source == self.reload {
             Some(self.preset)
         } else if action.source == self.presets
@@ -298,6 +333,9 @@ impl EuiApplication for FireEditor {
         icons
             .register_pack(cell_icons::builtin::pack().expect("读取 Cell 图标包"))
             .expect("注册 Cell 图标包");
+        icons
+            .register_pack(hierarchy_icons::pack())
+            .expect("注册 Fire Pro 层级图标");
         let atlas = eui::image::UiTextureAtlas::default_shared();
         let items =
             preset_catalog::list_items(&mut atlas.borrow_mut()).expect("读取本地预设缩略图");
@@ -320,10 +358,12 @@ impl EuiApplication for FireEditor {
             presets: id("presets"),
             reload: id("reload-preset"),
             hierarchy: id("hierarchy"),
+            hierarchy_edit: HierarchyEdit::new(id),
             inspector: FireInspector::new(id),
             preset: preset_catalog::CAMPFIRE,
             emitters: Vec::new(),
             forces: Vec::new(),
+            colliders: Vec::new(),
             emitter: 0,
             force: 0,
             selection: Selection::Simulation,
@@ -534,7 +574,15 @@ mod tests {
         }
         editor.open_preset("fire-tornado").unwrap();
         assert_eq!(editor.emitters.len(), 3);
-        assert!(editor.select_hierarchy("emitters/2"));
+        assert!(
+            editor.select_hierarchy(
+                &ObjectKey {
+                    kind: ObjectKind::Emitter,
+                    id: editor.emitters[2].0
+                }
+                .tree_key()
+            )
+        );
         assert_eq!(editor.emitter, 2);
     }
 
@@ -545,7 +593,17 @@ mod tests {
         let frame = editor.update(&UiInputFrame::default(), size);
         editor.process_frame(frame, size);
         assert_eq!(editor.runtime().scene().surface_plans().len(), 2);
-        let root = editor.runtime().scene().root();
+        let scene = editor.runtime().scene();
+        let bounds = |id| scene.with_widget(id, |widget| widget.bounds()).unwrap();
+        assert_eq!(bounds(editor.workbench).size(), size);
+        let list = bounds(editor.presets);
+        let tree = bounds(editor.hierarchy);
+        let tabs = bounds(editor.inspector.pages.tabs);
+        let rail = bounds(editor.inspector.pages.rail);
+        assert_eq!(list.min.y, tree.min.y);
+        assert_eq!(tabs.min.x, rail.max.x);
+        assert_eq!(rail.width(), 40.0);
+        let root = scene.root();
         assert!(contains(root, &|widget| {
             widget.as_any().is::<Workbench>()
                 && contains(widget, &|child| {
@@ -563,7 +621,13 @@ mod tests {
         let action = UiAction::new(editor.hierarchy, UiActionKind::SelectionChanged).with_value(
             UiActionValue::Selection {
                 index: 2,
-                key: Some(UiSelectionKey::Text("emitters/0".into())),
+                key: Some(UiSelectionKey::Text(
+                    ObjectKey {
+                        kind: ObjectKind::Emitter,
+                        id: editor.emitters[0].0,
+                    }
+                    .tree_key(),
+                )),
             },
         );
         editor.route(&action);

@@ -22,6 +22,7 @@ pub(crate) struct LoadedPreset {
     pub scene: FireSimulation,
     pub emitters: Vec<(ObjectId, String)>,
     pub forces: Vec<(ObjectId, String)>,
+    pub colliders: Vec<(ObjectId, String)>,
     pub camera_eye: Vec3,
     pub camera_target: Vec3,
     pub recipe: String,
@@ -352,6 +353,12 @@ pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
 
     let (mut grid, mut options) = document.simulation.resolve()?;
     match id {
+        "small-flame" => {
+            // 小火苗的光程只有数厘米，提高消光让火芯遮住背后的地面。
+            // 消光也会增强自发光，因此单独校准亮度，保留火芯与边缘的层次。
+            options.flame.opacity = 20.0;
+            options.flame.brightness = 0.32;
+        }
         crate::preset_catalog::CAMPFIRE => {
             // 沿用营火通过前台验收的网格，保留原预设的发射和渲染参数。
             grid.voxel_size = 0.08;
@@ -366,6 +373,9 @@ pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
             grid.voxel_size = 0.075;
             grid.scalar_correction = false;
             options.grid.max_voxels = 1_048_576;
+            // 粗网格在火团内部留有较厚的烟层。降低自遮蔽，让热烟保留暖色层次。
+            options.smoke.density *= 0.80;
+            options.smoke.shadow_density *= 0.73;
         }
         "delayed-ignition" => {
             // 延迟点火的长烟羽采用略粗的预览体素，发射和点火时序仍按原预设。
@@ -432,6 +442,7 @@ pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
             .with_context(|| format!("加载力场 {}", force.name))?;
         forces.push((native_id, force.name));
     }
+    let mut colliders = Vec::new();
     for collider in document.colliders {
         let shape = match collider.shape {
             ColliderShape::Sphere => AnalyticCollider::Sphere {
@@ -446,7 +457,7 @@ pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
             RigidTransform::euler_xyz(collider.position, collider.rotation.map(f32::to_degrees))?,
         )
         .with_context(|| format!("加载碰撞体 {}", collider.name))?;
-        scene.add_collider(collider_object)?;
+        colliders.push((scene.add_collider(collider_object)?, collider.name));
     }
     if document.scene.recipe == "fireplace" {
         // 网页运行时会把两侧炉柱和炉楣注册为实体盒。它们不在预设 JSON 的 colliders 里。
@@ -461,6 +472,7 @@ pub(crate) fn load(id: &str) -> Result<LoadedPreset> {
         scene,
         emitters,
         forces,
+        colliders,
         camera_eye,
         camera_target,
         recipe: document.scene.recipe,

@@ -86,6 +86,33 @@ pub struct FireSimulation {
     debug_bricks: bool,
 }
 
+/// 临时试炼的对象和配置快照。GPU 场、模拟时钟和对象标识分配器不参与历史。
+pub struct PreviewConfiguration {
+    pub(crate) grid: SimulationGrid,
+    options: SimulationOptions,
+    emitters: BTreeMap<ObjectId, Emitter>,
+    explosions: BTreeMap<ObjectId, Explosion>,
+    forces: BTreeMap<ObjectId, Force>,
+    colliders: BTreeMap<ObjectId, Collider>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObjectPose {
+    pub position: Vec3,
+    pub rotation: Option<Vec3>,
+    pub movable: bool,
+}
+
+fn axis_angles([x, y, z]: Vec3) -> Vec3 {
+    [0.0, (-z).atan2(x).to_degrees(), y.atan2(x.hypot(z)).to_degrees()]
+}
+
+fn angles_axis([_, yaw, elevation]: Vec3) -> Vec3 {
+    let (yaw_sin, yaw_cos) = yaw.to_radians().sin_cos();
+    let (elevation_sin, elevation_cos) = elevation.to_radians().sin_cos();
+    [yaw_cos * elevation_cos, elevation_sin, -yaw_sin * elevation_cos]
+}
+
 impl FireSimulation {
     pub fn new(grid: SimulationGrid, options: SimulationOptions) -> Result<Self> {
         Ok(Self {
@@ -145,6 +172,75 @@ impl FireSimulation {
         self.grid = grid;
         self.reset_clock();
         Ok(())
+    }
+
+    pub(crate) fn preview_configuration(&self) -> PreviewConfiguration {
+        PreviewConfiguration {
+            grid: self.grid,
+            options: self.options,
+            emitters: self.emitters.clone(),
+            explosions: self.explosions.clone(),
+            forces: self.forces.clone(),
+            colliders: self.colliders.clone(),
+        }
+    }
+
+    pub(crate) fn restore_preview_configuration(&mut self, snapshot: PreviewConfiguration) {
+        self.options = snapshot.options;
+        self.emitters = snapshot.emitters;
+        self.explosions = snapshot.explosions;
+        self.forces = snapshot.forces;
+        self.colliders = snapshot.colliders;
+        self.pending.clear();
+        self.bursts.clear();
+    }
+
+    pub(crate) fn object_pose(&self, id: ObjectId) -> Option<ObjectPose> {
+        use super::options::ForceField::*;
+        if let Some(emitter) = self.emitter_preview(id) {
+            return Some(ObjectPose { position: emitter.position, rotation: Some(emitter.rotation), movable: true });
+        }
+        if let Some(collider) = self.colliders.get(&id) {
+            let transform = collider.transform();
+            return Some(ObjectPose { position: transform.position(), rotation: Some(transform.angles_xyz()), movable: true });
+        }
+        let (position, rotation, movable) = match self.force(id)?.options().field {
+            Vortex { center, axis, .. } => (center, Some(axis_angles(axis)), true),
+            Radial { center, .. } => (center, None, true),
+            Wind { direction, .. } => ([0.0, 0.6, 0.0], Some(axis_angles(direction)), false),
+            Turbulence { .. } => return None,
+        };
+        Some(ObjectPose { position, rotation, movable })
+    }
+
+    pub(crate) fn set_object_pose(&mut self, id: ObjectId, pose: ObjectPose) -> Result<()> {
+        use super::options::ForceField::*;
+        if let Some(mut emitter) = self.emitter_preview(id) {
+            emitter.position = pose.position;
+            emitter.rotation = pose.rotation.unwrap_or(emitter.rotation);
+            return self.configure_emitter_preview(id, emitter);
+        }
+        if let Some(collider) = self.colliders.get_mut(&id) {
+            collider.set_transform(RigidTransform::euler_xyz(
+                pose.position, pose.rotation.unwrap_or(collider.transform().angles_xyz()),
+            )?);
+            return Ok(());
+        }
+        let force = self.force_mut(id).context("模拟对象不存在")?;
+        let mut options = force.options();
+        let direction = pose.rotation.map(angles_axis);
+        match &mut options.field {
+            Vortex { center, axis, .. } => {
+                *center = pose.position;
+                if let Some(direction) = direction { *axis = direction; }
+            }
+            Radial { center, .. } => *center = pose.position,
+            Wind { direction: axis, .. } => {
+                if let Some(direction) = direction { *axis = direction; }
+            }
+            Turbulence { .. } => anyhow::bail!("全局湍流无变换"),
+        }
+        force.configure(options)
     }
 
     pub fn add_emitter(
@@ -303,6 +399,23 @@ impl FireSimulation {
 
     pub fn collider_mut(&mut self, id: ObjectId) -> Option<&mut Collider> {
         self.colliders.get_mut(&id)
+    }
+
+    /// 复制对象配置及网格，分配新的标识，不复制已排队的爆发。
+    pub fn duplicate_object(&mut self, source: ObjectId) -> Result<ObjectId> {
+        if self.emitters.contains_key(&source) {
+            let id = self.next_id()?;
+            self.emitters
+                .insert(id, self.emitters[&source].duplicate(id));
+            return Ok(id);
+        }
+        if let Some(force) = self.forces.get(&source) {
+            return self.add_force(force.options(), force.targets.clone());
+        }
+        if let Some(collider) = self.colliders.get(&source) {
+            return self.add_collider(collider.clone());
+        }
+        anyhow::bail!("模拟对象不存在")
     }
 
     pub fn remove(&mut self, id: ObjectId) -> bool {
@@ -679,6 +792,33 @@ mod tests {
         check_mesh(&mut simulation, 24.0);
         preview.burst_mode = true;
         simulation.configure_emitter_preview(id, preview).unwrap();
+        assert!(simulation.collect_frame().unwrap().colliders.is_empty());
+    }
+
+    #[test]
+    fn copying_and_removing_a_collider_changes_solver_geometry() {
+        use crate::library::handles::AnalyticCollider;
+
+        let mut simulation =
+            FireSimulation::new(SimulationGrid::default(), SimulationOptions::default()).unwrap();
+        let shape = Collider::analytic(
+            AnalyticCollider::Sphere { radius: 0.4 },
+            RigidTransform::translation([0.0, 0.8, 0.0]).unwrap(),
+        )
+        .unwrap();
+        let original = simulation.add_collider(shape).unwrap();
+        let copy = simulation.duplicate_object(original).unwrap();
+        assert_ne!(original, copy);
+        assert_eq!(simulation.collect_frame().unwrap().colliders.len(), 2);
+        assert!(simulation.remove(original));
+        assert!(matches!(
+            simulation.collect_frame().unwrap().colliders.as_slice(),
+            [ColliderFrame::Sphere {
+                center: [0.0, 0.8, 0.0],
+                radius: 0.4
+            }]
+        ));
+        assert!(simulation.remove(copy));
         assert!(simulation.collect_frame().unwrap().colliders.is_empty());
     }
 

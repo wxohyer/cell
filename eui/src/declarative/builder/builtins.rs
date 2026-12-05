@@ -4036,6 +4036,7 @@ impl Builder<'_> {
     ) -> Result<ContextMenu, DeclarativeError> {
         validate_context_menu_properties(element)?;
         let mut menu = ContextMenu::themed();
+        menu.set_global_overlay(bool_property(element, style, "global-overlay")?.unwrap_or(false));
         let items = context_menu_items(element, menu.id())?;
         menu.set_items(items)
             .map_err(|e| build_error(element, e.to_string()))?;
@@ -5438,6 +5439,11 @@ pub(super) fn validate_context_menu_properties(
     element: &UiElement,
 ) -> Result<(), DeclarativeError> {
     strict_segmented_bool(element.attribute("open"), element, "ContextMenu open")?;
+    strict_segmented_bool(
+        element.attribute("global-overlay"),
+        element,
+        "ContextMenu global-overlay",
+    )?;
     context_menu_items(element, uuid::Uuid::nil()).map(|_| ())
 }
 fn context_menu_items(

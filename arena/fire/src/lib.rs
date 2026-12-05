@@ -24,11 +24,11 @@ use web_time::Instant;
 
 use crate::gpu::{FireGpu, TARGET_FORMAT, Uniform};
 use crate::library::{
-    fire_simulation::FireSimulation,
-    handles::{EmitterPreview, Force, ObjectId, RigidTransform},
+    fire_simulation::{FireSimulation, ObjectPose, PreviewConfiguration},
+    handles::{AnalyticCollider, Collider, EmitterPreview, Force, ObjectId, RigidTransform},
     options::{
-        DebugField, EmitterKind, EmitterOptions, ForceField, ForceOptions, SimulationGrid,
-        SimulationOptions,
+        DebugField, EmitterKind, EmitterOptions, ExplosionOptions, ForceField, ForceOptions,
+        SimulationGrid, SimulationOptions,
     },
 };
 use crate::recipe::{PresetRecipe, RecipeRuntime};
@@ -212,6 +212,8 @@ pub struct FireLab {
     emitter: ObjectId,
     wind: ObjectId,
     view: u32,
+    show_bricks: bool,
+    preview_revision: u64,
     light: f32,
     error: Option<String>,
     preview_notice: Option<String>,
@@ -312,6 +314,8 @@ impl FireLab {
             emitter,
             wind,
             view: 0,
+            show_bricks: false,
+            preview_revision: 0,
             light: 0.,
             error: None,
             preview_notice: None,
@@ -401,6 +405,108 @@ impl FireLab {
         true
     }
 
+    pub fn preview_configuration(&self) -> PreviewConfiguration {
+        self.scene.preview_configuration()
+    }
+
+    pub fn restore_preview_configuration(
+        &mut self, snapshot: PreviewConfiguration, emitter: Option<ObjectId>, force: Option<ObjectId>,
+    ) -> anyhow::Result<()> {
+        self.configure_preview_grid(snapshot.grid)?;
+        self.scene.restore_preview_configuration(snapshot);
+        self.emitter = emitter.unwrap_or(0);
+        self.wind = force.unwrap_or(0);
+        self.preview_changed();
+        Ok(())
+    }
+
+    pub fn preview_revision(&self) -> u64 {
+        self.preview_revision
+    }
+
+    fn preview_changed(&mut self) {
+        self.preview_revision = self.preview_revision.wrapping_add(1);
+        self.refresh_status = true;
+    }
+
+    pub fn preview_object_pose(&self, id: ObjectId) -> Option<ObjectPose> {
+        self.scene.object_pose(id)
+    }
+
+    pub fn set_preview_object_pose(&mut self, id: ObjectId, pose: ObjectPose) -> anyhow::Result<()> {
+        self.scene.set_object_pose(id, pose)?;
+        self.preview_changed();
+        Ok(())
+    }
+
+    pub fn set_preview_bricks(&mut self, visible: bool) {
+        self.show_bricks = visible;
+        self.refresh_status = true;
+    }
+
+    /// 投影视口叠加层时，与原生烟火的相机基向量及焦距保持一致。
+    pub fn preview_project(&self, point: [f32; 3], size: Vec2) -> Option<(Vec2, f32)> {
+        if size.x <= 0.0 || size.y <= 0.0 { return None; }
+        let [eye, forward, right, up] = self.camera.pose().map(|[x, y, z, _]| Vec3::new(x, y, z));
+        let relative = Vec3::from(point) - eye;
+        let depth = relative.dot(forward);
+        if !depth.is_finite() || depth <= 0.05 { return None; }
+        let scale = size.y * 0.5 / (depth * self.preview_lens());
+        Some((size * 0.5 + Vec2::new(relative.dot(right), -relative.dot(up)) * scale, scale))
+    }
+
+    fn preview_lens(&self) -> f32 {
+        (if self.stage_assets.is_some() { 22.0_f32 } else { 20.0_f32 }).to_radians().tan()
+    }
+
+    /// 这些操作仅修改当前试炼场景，并在下一模拟步生效。
+    pub fn add_preview_emitter(&mut self) -> anyhow::Result<ObjectId> {
+        self.scene.add_emitter(
+            EmitterOptions::preset(EmitterKind::Fire),
+            RigidTransform::translation([0.0, 0.35, 0.0])?,
+        )
+    }
+
+    pub fn add_preview_force(
+        &mut self,
+        field: ForceField,
+        target: Option<ObjectId>,
+    ) -> anyhow::Result<ObjectId> {
+        self.scene.add_force(
+            ForceOptions {
+                active: true,
+                field,
+            },
+            target.map(|id| vec![id]),
+        )
+    }
+
+    pub fn add_preview_collider(&mut self, shape: AnalyticCollider) -> anyhow::Result<ObjectId> {
+        self.scene.add_collider(Collider::analytic(
+            shape,
+            RigidTransform::translation([0.0, 0.8, 0.0])?,
+        )?)
+    }
+
+    pub fn duplicate_preview_object(&mut self, source: ObjectId) -> anyhow::Result<ObjectId> {
+        self.scene.duplicate_object(source)
+    }
+
+    pub fn remove_preview_object(&mut self, id: ObjectId) -> bool {
+        if !self.scene.remove(id) {
+            return false;
+        }
+        // 零保留为未选择，场景标识从一开始分配。
+        if self.emitter == id {
+            self.emitter = 0;
+        }
+        if self.wind == id {
+            self.wind = 0;
+        }
+        self.preview_changed();
+        true
+    }
+
     /// 返回供面板展示的实时营火设定。
     pub fn campfire_settings(
         &self,
@@ -411,12 +517,12 @@ impl FireLab {
         [f32; 3],
         f32,
     ) {
-        let emitter = self.scene.emitter(self.emitter).expect("营火发射器");
+        let emitter = self.preview_emitter();
         (
             self.scene.grid(),
             self.scene.options(),
-            emitter.options(),
-            emitter.position(),
+            emitter.options,
+            emitter.position,
             self.wind_strength(),
         )
     }
@@ -427,7 +533,7 @@ impl FireLab {
             return false;
         }
         self.preview_notice = None;
-        self.refresh_status = true;
+        self.preview_changed();
         true
     }
 
@@ -439,6 +545,7 @@ impl FireLab {
                 .ok_or_else(|| anyhow::anyhow!("网格编辑需要已初始化的稀疏 GPU 后端"))?
                 .reconfigure_grid(&mut self.scene, grid)?;
             self.playback.request = Some(Turn::Reset);
+            self.preview_changed();
         }
         self.preview_notice = None;
         self.refresh_status = true;
@@ -458,7 +565,18 @@ impl FireLab {
     pub fn preview_emitter(&self) -> EmitterPreview {
         self.scene
             .emitter_preview(self.emitter)
-            .expect("营火发射器")
+            .unwrap_or_else(|| EmitterPreview {
+                options: EmitterOptions {
+                    active: false,
+                    ..EmitterOptions::preset(EmitterKind::Fire)
+                },
+                position: [0.0; 3],
+                rotation: [0.0; 3],
+                shape: Default::default(),
+                size: [1.0; 3],
+                burst_mode: false,
+                burst: ExplosionOptions::default(),
+            })
     }
 
     /// 更新发射器的模式、变换和参数，保留已有流体。
@@ -468,7 +586,7 @@ impl FireLab {
             return false;
         }
         self.preview_notice = None;
-        self.refresh_status = true;
+        self.preview_changed();
         true
     }
 
@@ -490,7 +608,18 @@ impl FireLab {
     }
 
     pub fn preview_force(&self) -> (ForceOptions, PreviewForceScope) {
-        let force = self.scene.force(self.wind).expect("试炼力场");
+        let Some(force) = self.scene.force(self.wind) else {
+            return (
+                ForceOptions {
+                    active: false,
+                    field: ForceField::Wind {
+                        direction: [1.0, 0.0, 0.0],
+                        strength: 0.0,
+                    },
+                },
+                PreviewForceScope::None,
+            );
+        };
         let scope = match force.targets.as_deref() {
             None => PreviewForceScope::Everywhere,
             Some(targets) if targets.contains(&self.emitter) => PreviewForceScope::Emitter,
@@ -506,10 +635,17 @@ impl FireLab {
         scope: PreviewForceScope,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
-            scope != PreviewForceScope::Emitter || !self.preview_emitter().burst_mode,
+            scope != PreviewForceScope::Emitter
+                || self
+                    .scene
+                    .emitter_preview(self.emitter)
+                    .is_some_and(|emitter| !emitter.burst_mode),
             "选定范围需要持续发射器"
         );
-        let force = self.scene.force_mut(self.wind).expect("试炼力场");
+        let force = self
+            .scene
+            .force_mut(self.wind)
+            .ok_or_else(|| anyhow::anyhow!("未选择力场"))?;
         let targets = if scope == PreviewForceScope::Everywhere {
             None
         } else {
@@ -522,20 +658,20 @@ impl FireLab {
         };
         *force = Force::new(options, targets)?;
         self.preview_notice = None;
-        self.refresh_status = true;
+        self.preview_changed();
         Ok(())
     }
 
     fn emitter_active(&self) -> bool {
         self.scene
             .emitter(self.emitter)
-            .expect("试炼发射器")
-            .options()
-            .active
+            .is_some_and(|emitter| emitter.options().active)
     }
 
     fn wind_strength(&self) -> f32 {
-        let wind = self.scene.force(self.wind).expect("试炼横风").options();
+        let Some(wind) = self.scene.force(self.wind).map(Force::options) else {
+            return 0.0;
+        };
         if let ForceField::Wind {
             direction,
             strength,
@@ -554,7 +690,9 @@ impl FireLab {
         }
         let signed_strength = signed_strength.clamp(-1.0, 1.0);
         self.refresh_status = true;
-        let force = self.scene.force_mut(self.wind).expect("试炼横风");
+        let Some(force) = self.scene.force_mut(self.wind) else {
+            return;
+        };
         let wind = ForceOptions {
             active: force.options().active,
             field: ForceField::Wind {
@@ -589,7 +727,9 @@ impl FireLab {
                     self.trigger_preview_burst();
                 }
                 Some("emitter") => {
-                    let emitter = self.scene.emitter_mut(self.emitter).expect("试炼发射器");
+                    let Some(emitter) = self.scene.emitter_mut(self.emitter) else {
+                        return;
+                    };
                     if emitter.options().active {
                         emitter.stop();
                     } else {
@@ -810,12 +950,7 @@ impl FireLab {
             None => self.light,
         };
         let [eye, forward, right, up] = self.camera.pose();
-        let fov_half = if self.stage_assets.is_some() {
-            22.0_f32
-        } else {
-            20.0_f32
-        };
-        let lens = fov_half.to_radians().tan();
+        let lens = self.preview_lens();
         let uniform = Uniform {
             eye,
             forward,
@@ -846,7 +981,7 @@ impl FireLab {
             stage_light: [0.0; 4],
         };
         if let Some(sparse) = &mut self.sparse {
-            self.scene.show_bricks(self.view == 4);
+            self.scene.show_bricks(self.show_bricks || self.view == 4);
             let debug = match self.view {
                 1 => DebugField::Lifetime,
                 2 => DebugField::Smoke,

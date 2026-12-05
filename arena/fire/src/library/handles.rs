@@ -82,7 +82,7 @@ impl RigidTransform {
         ])
     }
 
-    fn angles_xyz(self) -> Vec3 {
+    pub(super) fn angles_xyz(self) -> Vec3 {
         let [x, y, z, _] = self.0;
         let pitch = z[0].clamp(-1.0, 1.0).asin();
         let (roll, yaw) = if z[0].abs() < 1.0 - 1e-10 {
@@ -144,6 +144,7 @@ pub struct Source {
     pub variation: Option<[f32; 2]>,
 }
 
+#[derive(Clone)]
 pub(super) struct MeshEmitter {
     surface: MeshSurface,
     cell_size: f32,
@@ -194,6 +195,7 @@ impl Default for EmitterPreviewState {
     }
 }
 
+#[derive(Clone)]
 pub struct Emitter {
     id: ObjectId,
     options: EmitterOptions,
@@ -205,6 +207,10 @@ pub struct Emitter {
 }
 
 impl Emitter {
+    pub(super) fn duplicate(&self, id: ObjectId) -> Self {
+        Self { id, ..self.clone() }
+    }
+
     pub(crate) fn sphere(
         id: ObjectId,
         options: EmitterOptions,
@@ -500,6 +506,7 @@ impl Emitter {
     }
 }
 
+#[derive(Clone)]
 pub struct Explosion {
     pub(crate) options: ExplosionOptions,
     pub transform: RigidTransform,
@@ -522,6 +529,7 @@ impl Explosion {
     }
 }
 
+#[derive(Clone)]
 pub struct Force {
     options: ForceOptions,
     pub(crate) targets: Option<Vec<ObjectId>>,
@@ -558,11 +566,13 @@ pub enum AnalyticCollider {
     Box { size: Vec3 },
 }
 
+#[derive(Clone)]
 pub struct Collider {
     transform: RigidTransform,
     shape: ColliderShape,
 }
 
+#[derive(Clone)]
 enum ColliderShape {
     Analytic(AnalyticCollider),
     Mesh {
@@ -619,6 +629,10 @@ impl Collider {
             },
             transform,
         })
+    }
+
+    pub(super) fn transform(&self) -> RigidTransform {
+        self.transform
     }
 
     pub fn set_transform(&mut self, transform: RigidTransform) {

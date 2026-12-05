@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<ApplicationLayerHost>
+<Content>
 <Workbench id="workbench" class="fire-workbench" primary-side="left"
            title-bar-visible="true" activity-bar-visible="false" layout-controls-visible="false"
            primary-visible="true" secondary-visible="true" panel-visible="false"
@@ -14,6 +16,12 @@
       <Tooltip title="重启"><Button id="restart" class="button icon-button" icon-ref="cell/actions/reset" semantics-label="重启" on-click="reset"/></Tooltip>
       <Button id="emitter" class="button hot" text="熄火" on-click="emitter"/>
       <Tooltip title="重置视角"><Button class="button icon-button" icon-ref="cell/navigation/fit-view" semantics-label="重置视角" on-click="camera"/></Tooltip>
+      <Tooltip title="撤销"><Button id="tool-undo" class="button icon-button" icon-ref="fire-editor/toolbar/undo-2" semantics-label="撤销"/></Tooltip>
+      <Tooltip title="重做"><Button id="tool-redo" class="button icon-button" icon-ref="fire-editor/toolbar/redo-2" semantics-label="重做"/></Tooltip>
+      <Tooltip title="移动工具"><Button id="tool-move" class="button icon-button" icon-ref="fire-editor/toolbar/move" semantics-label="移动工具"/></Tooltip>
+      <Tooltip title="旋转工具"><Button id="tool-rotate" class="button icon-button" icon-ref="fire-editor/toolbar/rotate-3d" semantics-label="旋转工具"/></Tooltip>
+      <Tooltip title="显示／隐藏辅助线"><Button id="tool-guides" class="button icon-button" icon-ref="fire-editor/toolbar/eye" semantics-label="显示／隐藏辅助线"/></Tooltip>
+      <Tooltip title="显示／隐藏活跃砖块"><Button id="tool-bricks" class="button icon-button" icon-ref="fire-editor/toolbar/boxes" semantics-label="显示／隐藏活跃砖块"/></Tooltip>
     </HBox></CenterSlot>
     <TrailingSlot><HBox class="tools"><Select id="view" class="picker" value="beauty">
       <Option value="beauty" label="最终画面"/>
@@ -31,12 +39,12 @@
   </BottomBar>
   <PrimarySideBar>
     <DockPanel class="side" padding="0" render-surface="cached">
-      <Top size="47"><Frame class="panel-header"><Label class="panel-title" text="预设"/></Frame></Top>
-      <Center><DockPanel class="presets" padding="10">
-        <Center><ScrollView padding="0" horizontal-scroll="false">
+      <Top size="28" min-size="28"><Frame class="panel-header"><Label class="panel-title" text="预设"/></Frame></Top>
+      <Center><DockPanel class="presets" padding="0">
+        <Center><ScrollView class="side-scroll" padding="0" horizontal-scroll="false">
           <ListView id="presets" class="preset-list"/>
         </ScrollView></Center>
-        <Bottom size="36"><Button id="reload-preset" class="button" text="重新载入预设"/></Bottom>
+        <Bottom size="38" min-size="38"><Button id="reload-preset" class="button" text="重新载入预设"/></Bottom>
       </DockPanel></Center>
     </DockPanel>
   </PrimarySideBar>
@@ -52,17 +60,22 @@
     <Splitter id="hierarchy-properties" orientation="vertical" semantics-label="层级与属性分隔条">
       <SplitterPanel default-size="34%" min="155" max="65%">
         <DockPanel class="side" padding="0">
-          <Top size="32"><Frame class="panel-header"><Label class="panel-title" text="层级"/></Frame></Top>
-          <Center><ScrollView padding="0" horizontal-scroll="false">
-            <TreeView id="hierarchy" class="tree" compact="true"/>
+          <Top size="28" min-size="28"><Frame class="hierarchy-header">
+            <HBox padding="0" spacing="0">
+              <Label class="panel-title" text="层级" slot-grow="1" slot-cross-align="center"/>
+              <Button id="hierarchy-add" class="sidebar-toggle hierarchy-add" icon-ref="cell/actions/add" semantics-label="添加对象" slot-cross-align="center"/>
+            </HBox>
+          </Frame></Top>
+          <Center><ScrollView class="side-scroll" padding="0" horizontal-scroll="false">
+            <TreeView id="hierarchy" class="tree"/>
           </ScrollView></Center>
         </DockPanel>
       </SplitterPanel>
       <SplitterPanel min="180">
         <DockPanel class="side" padding="0">
-          <Top size="32"><Frame class="panel-header"><Label class="panel-title" text="属性"/></Frame></Top>
-          <Center><DockPanel padding="0">
-            <Left size="40"><ActivityBar id="inspector-rail" class="fire-inspector-rail" selected-key="simulation">
+          <Top size="28" min-size="28"><Frame class="panel-header"><Label class="panel-title" text="属性"/></Frame></Top>
+          <Center><DockPanel class="inspector-body" padding="0">
+            <Left size="40" min-size="40"><ActivityBar id="inspector-rail" class="fire-inspector-rail" selected-key="simulation">
                   <ActivityItem key="simulation" label="模拟" icon-path="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z M3.3 7l8.7 5 8.7-5 M12 22V12" icon-stroke-width="2"/>
                   <ActivityItem key="flame" label="火焰" icon-path="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4" icon-stroke-width="2"/>
                   <ActivityItem key="smoke" label="烟雾" icon-path="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242 M16 17H7 M17 21H9" icon-stroke-width="2"/>
@@ -72,8 +85,12 @@
                   <ActivityItem key="quality" label="质量" icon-path="M10 5H3 M12 19H3 M14 3v4 M16 17v4 M21 12h-9 M21 19h-5 M21 5h-7 M8 10v4 M8 12H3" icon-stroke-width="2"/>
                   <ActivityItem key="emitter" label="发射器" visible="false" icon-path="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z M20 2v4 M22 4h-4 M2 20a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" icon-stroke-width="2"/>
                   <ActivityItem key="force" label="力场" visible="false" icon-path="M12.8 19.6A2 2 0 1 0 14 16H2 M17.5 8a2.5 2.5 0 1 1 2 4H2 M9.8 4.4A2 2 0 1 1 11 8H2" icon-stroke-width="2"/>
+                  <ActivityItem key="collider" label="碰撞体" visible="false" icon-ref="fire-editor/hierarchy/box"/>
             </ActivityBar></Left>
-            <Center><TabView id="inspector-tabs" tab-bar="hidden" selected-key="simulation">
+            <Center><TabView id="inspector-tabs" class="inspector-tabs" tab-bar="hidden" selected-key="simulation">
+                <Tab key="collider" title="碰撞体">
+                  <VBox padding="0" spacing="0"><Label id="collider-title" class="fire-inspector-heading" text="碰撞体"/></VBox>
+                </Tab>
                 <Tab key="simulation" title="模拟">
                   <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
                     <Label class="fire-inspector-heading" text="模拟"/>
@@ -248,3 +265,31 @@
 
   <PanelRegion><VBox/></PanelRegion>
 </Workbench>
+</Content>
+<GlobalOverlays>
+  <ContextMenu id="hierarchy-add-menu" global-overlay="true">
+    <MenuItem key="emitter" label="发射器"/>
+    <MenuItem key="wind" label="风"/>
+    <MenuItem key="turbulence" label="湍流"/>
+    <MenuItem key="vortex" label="涡旋"/>
+    <MenuItem key="radial" label="径向力"/>
+    <MenuItem key="box" label="盒形碰撞体"/>
+    <MenuItem key="sphere" label="球形碰撞体"/>
+  </ContextMenu>
+  <ContextMenu id="hierarchy-object-menu" global-overlay="true">
+    <MenuItem key="rename" label="重命名"/>
+    <MenuItem key="duplicate" label="复制"/>
+    <MenuItem key="delete" label="删除" danger="true"/>
+  </ContextMenu>
+  <Modal id="hierarchy-rename" open="false" dismiss-on-background="true" dismiss-on-escape="true">
+    <SizeBox width="320" padding="0"><VBox padding="16" spacing="10">
+      <Label text="重命名对象"/>
+      <TextInput id="hierarchy-name" semantics-label="对象名称"/>
+      <HBox class="tools">
+        <Button id="hierarchy-cancel" class="button" text="取消"/>
+        <Button id="hierarchy-confirm" class="button hot" text="确认"/>
+      </HBox>
+    </VBox></SizeBox>
+  </Modal>
+</GlobalOverlays>
+</ApplicationLayerHost>

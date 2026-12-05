@@ -40,6 +40,7 @@ pub struct ContextMenu {
     bounds: Rect,
     item_bounds: Vec<Rect>,
     visible: bool,
+    global_overlay: bool,
     highlighted: Option<usize>,
     submenu: Option<(usize, Box<ContextMenu>)>,
     viewport: Option<Rect>,
@@ -79,6 +80,7 @@ impl ContextMenu {
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             item_bounds: Vec::new(),
             visible: false,
+            global_overlay: false,
             highlighted: None,
             submenu: None,
             viewport: None,
@@ -94,6 +96,11 @@ impl ContextMenu {
             grace_pending: None,
             last_pointer: None,
         }
+    }
+
+    /// 显式挂入应用级浮层时不参与流式布局，保留局部锚点菜单的布局行为。
+    pub(crate) fn set_global_overlay(&mut self, enabled: bool) {
+        self.global_overlay = enabled;
     }
 
     pub const MAX_ITEMS: usize = 4096;
@@ -1405,6 +1412,14 @@ impl Widget for ContextMenu {
                     .submenu
                     .as_ref()
                     .is_some_and(|(_, child)| child.needs_frame()))
+    }
+
+    fn layout_participation(&self) -> crate::LayoutParticipation {
+        if self.global_overlay {
+            crate::LayoutParticipation::Overlay
+        } else {
+            crate::LayoutParticipation::Flow
+        }
     }
 
     fn prepare_overlay(&mut self, viewport: Rect) {

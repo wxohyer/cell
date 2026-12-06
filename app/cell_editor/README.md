@@ -8,7 +8,7 @@
 | 启用原生无障碍 | 开启 | macOS 重启后应用于所有窗口。 |
 | UI 实时渲染 | 关闭 | 立即为可见的 UI 编辑画布持续请求重绘。 |
 | 场景实时渲染 | 关闭 | 立即为可见的场景编辑视口持续请求帧。 |
-| UI 离屏渲染 | 关闭 | 重启后启用桌面工作台已声明的离屏缓存。 |
+| UI 离屏渲染 | 关闭 | 桌面与 Web 均支持，立即控制整层 UI 保留合成与工作台离屏缓存。 |
 | 模型预览光追 | 关闭 | 支持光追的构建中，立即控制模型预览使用光追或常规渲染。 |
 
 实时设置关闭时，编辑器沿用原有的按需调度。交互、动画与资源完成事件仍可触发刷新。`CELL_NATIVE_ACCESSIBILITY=0` 或 `1` 可覆盖单次启动的无障碍设置。
@@ -822,7 +822,7 @@ PrintString 沿用屏幕消息、日志、颜色、持续时间和 key 更新语
 
 ## 左右面板离屏缓存
 
-桌面工作台的层级树和 Inspector 容器声明了 `render-surface="cached"`。在系统设置打开「UI 离屏渲染」后，重启编辑器启用这两个区域的缓存。性能诊断仍可在单次启动设 `CELL_UI_SURFACE_CACHE=1` 启用缓存，或设 `0` 强制直绘。诊断与真实窗口的拖动配方见[二次函数课件基线](../../docs/development/ui-surface-splitter-baseline.md)。
+工作台的层级树和 Inspector 容器声明了 `render-surface="cached"`，宿主同时支持整层 UI 保留合成（`RetainedUiLayer`）。在系统设置打开「UI 离屏渲染」后，桌面与 Web 版本均会立即生效并保存到本地偏好。桌面性能诊断仍可在单次启动设 `CELL_UI_SURFACE_CACHE=1/0` 或 `CELL_UI_RETAINED_LAYER=1/0` 覆盖偏好。诊断与真实窗口的拖动配方见[二次函数课件基线](../../docs/development/ui-surface-splitter-baseline.md)。
 
 ## UI 作者与视口工具
 

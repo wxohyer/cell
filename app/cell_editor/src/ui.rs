@@ -316,6 +316,7 @@ struct EditorInputState {
 pub struct CellEditor {
     status_fps: Option<status_fps::FrameRate>,
     realtime_rendering: crate::editor_documents::RealtimeRendering,
+    ui_offscreen_rendering: bool,
     automation_lifecycle: automation_lifecycle::AutomationLifecycleState,
     #[cfg(all(target_arch = "wasm32", feature = "read-scale-benchmark"))]
     browser_lifecycle: browser_lifecycle::BrowserLifecycleBridge,
@@ -636,12 +637,12 @@ impl CellEditor {
         let preferences = crate::global_preferences::GlobalPreferences::load()
             .inspect_err(|error| log::warn!("无法读取编辑器偏好：{error}"))
             .unwrap_or_default();
-        // 保留环境变量作为单次性能诊断覆盖，普通启动使用设备上的用户偏好。
+        // 保留环境变量作为桌面单次性能诊断覆盖；桌面与 Web 均读取并应用持久化偏好。
         #[cfg(not(target_arch = "wasm32"))]
         let surface_cache_enabled = preferences
             .ui_surface_cache_enabled(std::env::var("CELL_UI_SURFACE_CACHE").ok().as_deref());
         #[cfg(target_arch = "wasm32")]
-        let surface_cache_enabled = false;
+        let surface_cache_enabled = preferences.ui_surface_cache_enabled(None);
         declarative
             .runtime_mut()
             .scene_mut()
@@ -734,6 +735,7 @@ impl CellEditor {
         let mut app = Self {
             status_fps: None,
             realtime_rendering: Default::default(),
+            ui_offscreen_rendering: surface_cache_enabled,
             #[cfg(feature = "read-scale-benchmark")]
             read_scale_benchmark: read_scale_benchmark::Driver::from_environment(),
             authoring_observations: crate::authoring_diagnostics::UiObservations::from_environment(
@@ -4238,6 +4240,10 @@ impl EuiApplication for CellEditor {
         }
     }
 
+    fn ui_retained_layer_enabled(&self) -> bool {
+        self.ui_offscreen_rendering
+    }
+
     fn needs_continuous_redraw(&self) -> bool {
         if self.realtime_rendering.enabled()
             && self.editor_area_visible()
@@ -5885,6 +5891,18 @@ impl CellEditor {
             ui: preferences.ui_realtime_rendering,
             scene: preferences.scene_realtime_rendering,
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let offscreen = preferences
+            .ui_surface_cache_enabled(std::env::var("CELL_UI_SURFACE_CACHE").ok().as_deref());
+        #[cfg(target_arch = "wasm32")]
+        let offscreen = preferences.ui_surface_cache_enabled(None);
+        if self.ui_offscreen_rendering != offscreen {
+            self.ui_offscreen_rendering = offscreen;
+            self.declarative
+                .runtime_mut()
+                .scene_mut()
+                .set_surface_cache_enabled(offscreen);
+        }
         #[cfg(feature = "pathtrace")]
         if self
             .project_controller

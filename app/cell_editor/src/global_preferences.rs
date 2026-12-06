@@ -30,9 +30,8 @@ impl Default for GlobalPreferences {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl GlobalPreferences {
-    /// 性能诊断可在单次启动覆盖偏好，保留成对对照直绘与离屏的入口。
+    /// 性能诊断可在单次启动覆盖偏好，保留成对对照直绘与离屏的入口（桌面与 Web 共用）。
     pub(crate) fn ui_surface_cache_enabled(&self, startup_override: Option<&str>) -> bool {
         match startup_override {
             Some("1") => true,
@@ -40,7 +39,10 @@ impl GlobalPreferences {
             _ => self.ui_offscreen_rendering,
         }
     }
+}
 
+#[cfg(not(target_arch = "wasm32"))]
+impl GlobalPreferences {
     fn store() -> anyhow::Result<DesktopFsStorage> {
         let root = cell_project::DesktopProjectStoreProvider::default_user_state_root()
             .ok_or_else(|| anyhow::anyhow!("找不到编辑器用户数据目录"))?;

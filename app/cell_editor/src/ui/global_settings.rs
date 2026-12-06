@@ -89,9 +89,6 @@ impl Preference {
             Self::Accessibility if !cfg!(target_os = "macos") => {
                 Some("macOS 版支持向系统提供原生无障碍信息。")
             }
-            Self::UiOffscreen if cfg!(target_arch = "wasm32") => {
-                Some("桌面编辑器支持 UI 离屏渲染。")
-            }
             Self::ModelRayTracing if !cfg!(feature = "pathtrace") => {
                 Some("当前编辑器构建未启用光线追踪。")
             }
@@ -100,7 +97,7 @@ impl Preference {
     }
 
     fn requires_restart(self) -> bool {
-        matches!(self, Self::Accessibility | Self::UiOffscreen)
+        matches!(self, Self::Accessibility)
     }
 }
 
@@ -173,8 +170,8 @@ const SETTINGS: [Setting; 6] = [
         key: "ui-offscreen",
         category: Category::Render,
         title: "UI 离屏渲染",
-        description: "将支持的 UI 面板绘制到纹理，并复用未变化的画面。",
-        aliases: "offscreen render GPU UI离屏渲染 离线渲染 缓存 贴图 重启",
+        description: "将静态 UI 层和支持的面板离屏渲染到 GPU 纹理并在 3D 刷新时复用，立即生效。",
+        aliases: "offscreen render GPU UI离屏渲染 离线渲染 缓存 贴图 web",
         mode: None,
     },
     Setting {
@@ -301,7 +298,7 @@ pub(super) struct GlobalSettingsState {
     category: Category,
     modified_only: bool,
     query: String,
-    startup_restart_preferences: Option<(bool, bool)>,
+    startup_restart_preferences: Option<bool>,
     notice: String,
 }
 
@@ -310,11 +307,8 @@ impl GlobalSettingsState {
         self.startup_restart_preferences = Some(Self::restart_preferences(preferences));
     }
 
-    fn restart_preferences(preferences: &GlobalPreferences) -> (bool, bool) {
-        (
-            preferences.native_accessibility,
-            preferences.ui_offscreen_rendering,
-        )
+    fn restart_preferences(preferences: &GlobalPreferences) -> bool {
+        preferences.native_accessibility
     }
 
     fn restart_pending(&self) -> bool {
@@ -746,8 +740,15 @@ mod tests {
         state.preferences = startup;
         state.preferences.show_status_fps = true;
         state.preferences.ui_realtime_rendering = true;
+        state.preferences.ui_offscreen_rendering = false;
         assert!(!state.restart_pending());
         state.preferences.native_accessibility = true;
         assert!(state.restart_pending());
+    }
+
+    #[test]
+    fn ui_offscreen_setting_is_available_and_live_on_desktop_and_web() {
+        assert!(Preference::UiOffscreen.unavailable_reason().is_none());
+        assert!(!Preference::UiOffscreen.requires_restart());
     }
 }

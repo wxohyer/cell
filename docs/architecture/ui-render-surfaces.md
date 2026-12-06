@@ -2,7 +2,7 @@
 
 本设计已获批准，设计基线为 Inspector 分支的 `bf2a6c6ad`。阶段 0 已在二次函数课件建立直绘基线；阶段 1 的桌面工作台已为左右侧栏声明二维表面，使用 `CELL_UI_SURFACE_CACHE=1` 启用。真实窗口的帧间隔、纹理更新次数和输入验证见[分隔条验收记录](../development/ui-surface-splitter-baseline.md)。阶段 2 至 4 已接入课件容器、Scene 平面与圆弧、单活动射线和双视图。实现入口和实测范围见[空间 UI 验收记录](../development/ui-surface-spatial-validation.md)。
 
-桌面编辑器可在「系统设置 → 渲染」开启工作台离屏缓存，重启后应用。诊断环境变量 `CELL_UI_SURFACE_CACHE` 可覆盖单次启动的选择。容器的离屏表面声明仍属于 UI 文档。
+桌面与 Web 编辑器均可在「系统设置 → 渲染」开启「UI 离屏渲染」，立即控制整层保留合成与工作台离屏缓存。桌面诊断环境变量 `CELL_UI_SURFACE_CACHE` / `CELL_UI_RETAINED_LAYER` 可覆盖单次启动的选择。容器的离屏表面声明仍属于 UI 文档。
 
 ## 1. 使用方式
 

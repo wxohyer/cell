@@ -608,6 +608,11 @@ pub trait EuiApplication: 'static {
         UiDebugMode::Normal
     }
 
+    /// Controls whole-window retained UI layer compositing during continuous 3D redraws.
+    fn ui_retained_layer_enabled(&self) -> bool {
+        true
+    }
+
     /// Classifies a logical window point for native title-bar behavior.
     ///
     /// Overlay-title-bar applications should return `DragRegion` only for
@@ -1600,6 +1605,10 @@ impl<U: MultiWindowEuiApplication> EuiApplication for WebMultiWindowApplication<
 
     fn ui_debug_mode(&self) -> UiDebugMode {
         self.app.ui_debug_mode()
+    }
+
+    fn ui_retained_layer_enabled(&self) -> bool {
+        self.app.ui_retained_layer_enabled()
     }
 
     fn take_clipboard_text(&mut self) -> Option<String> {
@@ -2722,6 +2731,7 @@ struct HostState<'a, U: EuiApplication> {
     window: Arc<Window>,
     bootstrap: RenderBootstrap<'a>,
     renderer: UiMeshRenderer,
+    retained_layer_override: Option<bool>,
     surface_cache: render::ui::surface_cache::UiSurfaceCache,
     surface_settling: surface_settling::SurfaceSettling,
     app: U,
@@ -2916,11 +2926,14 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             Err(error) => return Err((error.into(), app)),
         };
         #[cfg(not(target_arch = "wasm32"))]
-        let mut renderer = renderer;
-        #[cfg(not(target_arch = "wasm32"))]
-        if std::env::var("CELL_UI_RETAINED_LAYER").ok().as_deref() == Some("0") {
-            renderer.set_retained_layer_enabled(false);
-        }
+        let retained_layer_override = match std::env::var("CELL_UI_RETAINED_LAYER").ok().as_deref()
+        {
+            Some("0") => Some(false),
+            Some("1") => Some(true),
+            _ => None,
+        };
+        #[cfg(target_arch = "wasm32")]
+        let retained_layer_override = None;
         let mut state = Self {
             input_trace: Default::default(),
             mesh_provenance: Default::default(),
@@ -2931,6 +2944,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             window,
             bootstrap,
             renderer,
+            retained_layer_override,
             surface_cache: Default::default(),
             surface_settling: Default::default(),
             app,
@@ -4115,6 +4129,10 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         #[cfg(not(target_arch = "wasm32"))]
         let output = Some(output);
         if let Some(output) = &output {
+            let retained_enabled = self
+                .retained_layer_override
+                .unwrap_or_else(|| self.app.ui_retained_layer_enabled());
+            self.renderer.set_retained_layer_enabled(retained_enabled);
             let physical_size = (self.physical_size.width, self.physical_size.height);
             if let Err(error) = self.renderer.prepare_retained_layer(
                 context,

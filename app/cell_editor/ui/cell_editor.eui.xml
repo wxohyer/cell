@@ -358,12 +358,6 @@
                             <Label slot-cross-align="center" id="global-settings-ui-offscreen-title" class="ce-global-row-title"/>
                           </HBox>
                           <Typography id="global-settings-ui-offscreen-description" class="ce-global-description" variant="paragraph" slot-cross-align="stretch"/>
-                          <Visibility id="global-settings-ui-offscreen-restart-note">
-                            <HBox padding="0" spacing="4">
-                              <Icon slot-cross-align="center" class="ce-global-note-icon" icon-ref="cell/widgets/clock"/>
-                              <Label slot-cross-align="center" class="ce-global-note" text="重启编辑器后生效"/>
-                            </HBox>
-                          </Visibility>
                         </VBox>
                         <HBox padding="0" spacing="7">
                           <Visibility id="global-settings-ui-offscreen-restore-visible" state="collapsed" slot-cross-align="center">

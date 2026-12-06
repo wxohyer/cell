@@ -2,6 +2,7 @@
 
 独立的 Cell Arena 营火实验。界面由 `eui` 声明式布局与基础控件构成，三维画面通过
 `eui_components::ImageViewport` 放进同一窗口。桌面和浏览器共用 `eui_winit` 宿主和 WGSL。
+通用烟火求解与体积渲染由 [Fire 引擎](../../fire/README.md) 提供。
 
 ## 运行
 

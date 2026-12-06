@@ -2,7 +2,7 @@
 
 `cell_fire` 提供场景对象、固定步模拟、稀疏体素流体求解、光照和体积合成。宿主提供 GPU 设备、队列、相机和渲染目标。工程可直接依赖此 crate。
 
-[火焰试炼](../fire_lab/README.md) 包含营火 Demo、内置预设的舞台和预览宿主。[火焰编辑器](../fire_editor/README.md) 负责层级、属性、预设交换和原生视口交互。
+[火焰试炼](../arena/fire_lab/README.md) 包含营火 Demo、内置预设的舞台和预览宿主。[火焰编辑器](../arena/fire_editor/README.md) 负责层级、属性、预设交换和原生视口交互。两者通过工作区的 `cell_fire` 依赖接入引擎。
 
 应用从 `cell_fire::library::fire_simulation::FireSimulation` 创建场景，使用对象 ID 配置发射器、力场和碰撞体。自定义表面使用 `EmitterShape::Mesh`，通过 `configure_emitter_preview_with_mesh` 提供局部三角形和碰撞开关。字形、模型解码和播放时序归调用方所有。
 

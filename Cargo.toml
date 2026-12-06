@@ -14,6 +14,7 @@ members = [
     "math",
     "graphics",
     "render",
+    "fire",
     "blueprint",
     "blueprint_codec",
     "blueprint_definition",
@@ -56,7 +57,6 @@ members = [
     "app/cell",
     "arena/sdf",
     "arena/gaussian_splatting",
-    "arena/fire",
     "arena/fire_lab",
     "arena/fire_editor",
     "arena/altas",
@@ -76,6 +76,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+cell_fire = { path = "fire" }
 cell_perf = { path = "perf" }
 cell_editor = { path = "app/cell_editor" }
 cell_audio = { path = "audio" }

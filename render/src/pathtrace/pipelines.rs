@@ -414,6 +414,7 @@ fn create_utility_pipelines(
     (util_layout, clear_pipeline, pack_pipeline)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn create_native_trace_pipeline(
     device: &wgpu::Device,
     spec: TraceTransportSpecialization,

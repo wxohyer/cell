@@ -12,10 +12,7 @@ use render::{
         frame_resources::{FrameResourceBudget, FrameResourceLimits},
         resource_budget::{DeviceBudgetLimits, FramePins},
     },
-    pathtrace::{
-        RendererManagedPlan, StaticRecipeProfileEvidence, TraceAbi, job::RenderJob,
-        tracer::TraceImage,
-    },
+    pathtrace::{TraceAbi, job::RenderJob, tracer::TraceImage},
 };
 use serde::Serialize;
 use std::{
@@ -27,6 +24,7 @@ use std::{
 const CPU_CAP: u64 = 512 * 1024 * 1024;
 const FRAME_CPU: u64 = 16 * 1024 * 1024;
 const FRAME_UPLOAD: u64 = 16 * 1024 * 1024;
+const CLI_RENDERER_HEAP_RESERVE_BYTES: u64 = 4 * 1024 * 1024;
 pub const RENDER_SCHEMA: &str = "cell.render_recipe_render_report";
 pub const RENDER_SCHEMA_VERSION: u32 = 1;
 #[derive(Debug)]
@@ -217,14 +215,14 @@ fn arc_owner_bytes<T>() -> Result<u64, String> {
 fn arc_factory_bytes<A, R>(_: impl FnOnce(A) -> R) -> Result<u64, String> {
     arc_owner_bytes::<R>()
 }
-fn caller_known_reserve(plan: &RendererManagedPlan) -> Result<u64, String> {
+fn caller_known_reserve() -> Result<u64, String> {
     let direct = std::mem::size_of::<RenderJob>()
         .checked_add(std::mem::size_of::<FramePins>())
         .and_then(|n| n.checked_add(std::mem::size_of::<FrameResourceBudget>()))
         .and_then(|n| n.checked_add(3 * std::mem::size_of::<wgpu::ErrorScopeGuard>()))
         .ok_or("Host public header overflow")?;
     [
-        plan.known_heap_reserve_bytes(),
+        CLI_RENDERER_HEAP_RESERVE_BYTES,
         FRAME_CPU,
         FRAME_UPLOAD,
         direct as u64,
@@ -235,39 +233,6 @@ fn caller_known_reserve(plan: &RendererManagedPlan) -> Result<u64, String> {
     .try_fold(0u64, |n, b| {
         n.checked_add(b).ok_or("caller reserve overflow".into())
     })
-}
-fn same_limits(a: DeviceBudgetLimits, b: DeviceBudgetLimits) -> bool {
-    (
-        a.max_physical_bytes,
-        a.max_resources,
-        a.max_consumers,
-        a.max_inflight_frames,
-        a.max_frame_pins,
-    ) == (
-        b.max_physical_bytes,
-        b.max_resources,
-        b.max_consumers,
-        b.max_inflight_frames,
-        b.max_frame_pins,
-    )
-}
-fn validate_qualified_plan(
-    prospective: &RendererManagedPlan,
-    qualified: &RendererManagedPlan,
-) -> Result<(), String> {
-    if prospective.known().abi() != qualified.known().abi()
-        || !same_limits(
-            prospective.known().device_limits(),
-            qualified.known().device_limits(),
-        )
-        || prospective.known_heap_reserve_bytes() != qualified.known_heap_reserve_bytes()
-        || prospective.known().readback_capacity() != qualified.known().readback_capacity()
-        || qualified.profile_evidence() != StaticRecipeProfileEvidence::QualifiedActiveJob
-        || qualified.known().fixed_no_wake_frame_limits() != Some(cli_frame_limits())
-    {
-        return Err("qualified renderer plan differs from prospective reservation".into());
-    }
-    Ok(())
 }
 #[derive(Clone)]
 struct CpuLedger {
@@ -757,9 +722,7 @@ pub async fn render_recipe(
         retained_denoise: None,
         managed_admission: None,
     };
-    let prospective = RendererManagedPlan::static_recipe(options.abi, cli_device_limits())
-        .map_err(|e| failure(e.to_string()))?;
-    let reserve = caller_known_reserve(&prospective).map_err(failure)?;
+    let reserve = caller_known_reserve().map_err(failure)?;
     let mut managed = inspect::ManagedCliAdmission::new(reserve).map_err(failure)?;
     let mut slot = None;
     let mut validation = None;
@@ -812,9 +775,7 @@ async fn render_recipe_inner(
         return Err("render entry requires --mode render".into());
     }
     let limits = cli_device_limits();
-    let prospective =
-        RendererManagedPlan::static_recipe(options.abi, limits).map_err(|e| e.to_string())?;
-    let reserved = caller_known_reserve(&prospective)?;
+    let reserved = caller_known_reserve()?;
     if reserved != managed.original_renderer_reserve {
         return Err("CLI initial renderer reserve identity mismatch".into());
     }
@@ -908,34 +869,26 @@ async fn render_recipe_inner(
     let domain = DeviceResources::new(instance, device, queue, limits);
     let input = inspection.input();
     let output = input.output();
-    *slot = Some(if input.render_plan().is_controlled() {
-        input
-            .render_plan()
-            .create_job(domain, inspection.options.abi, Some(cli_frame_limits()))?
-    } else {
-        let mut job = RenderJob::new_with_abi(
-            domain,
-            input.prepared().clone(),
-            input.camera(),
-            output.size[0],
-            output.size[1],
-            output.samples_per_pixel,
-            inspection.options.abi,
-        )?;
-        job.settings = input.settings();
-        job.tile_pixels = output.batch_pixels;
-        job.presentation_enabled = false;
-        job.qualify_static_recipe_profile_with_no_wake_frames(cli_frame_limits())?;
-        job
-    });
+    let mut job = RenderJob::new_with_abi(
+        domain,
+        input.prepared().clone(),
+        input.camera(),
+        output.size[0],
+        output.size[1],
+        output.samples_per_pixel,
+        inspection.options.abi,
+    )?;
+    job.settings = input.settings();
+    job.tile_pixels = output.batch_pixels;
+    job.presentation_enabled = false;
+    job.qualify_static_recipe_profile_with_no_wake_frames(cli_frame_limits())?;
+    *slot = Some(job);
     let job = slot.as_mut().ok_or("render job missing")?;
     if job.actual_abi() != inspection.options.abi {
         return Err("requested GPU ABI was not selected".into());
     }
-    let qualified = job.qualified_renderer_managed_plan()?;
-    validate_qualified_plan(&prospective, &qualified)?;
     #[cfg(all(test))]
-    test_hooks::record_qualified_plan(&qualified);
+    test_hooks::record_qualified_job(job);
     pump_inner(job, &mut ledger, &inspection, &cancel, &errors)?;
     job.validate_static_recipe_for_export()?;
     pop_scopes(validation, &errors).await?;
@@ -1295,31 +1248,8 @@ mod test_hooks {
     pub(super) fn record_image_admission() {
         IMAGE_ADMISSIONS.with(|count| count.set(count.get() + 1));
     }
-    pub(super) fn record_qualified_plan(plan: &super::RendererManagedPlan) {
-        use render::pathtrace::{RendererManagedMissingBound, StaticRecipeProfileEvidence};
-        assert_eq!(
-            plan.profile_evidence(),
-            StaticRecipeProfileEvidence::QualifiedActiveJob
-        );
-        assert_eq!(plan.missing().iter().count(), 11);
-        assert_eq!(
-            plan.known().fixed_no_wake_frame_limits(),
-            Some(super::cli_frame_limits())
-        );
-        assert!(
-            !plan
-                .missing()
-                .contains(RendererManagedMissingBound::FixedFrameAndSignalNoWakeNotProven)
-        );
-        assert!(
-            plan.missing()
-                .contains(RendererManagedMissingBound::SourceLoaderPhaseBeforeFactoryAdmission)
-        );
-        assert!(
-            plan.missing()
-                .contains(RendererManagedMissingBound::NativeDriverAndExternalActors)
-        );
-        let super::RendererManagedPlan::Incomplete(_) = plan;
+    pub(super) fn record_qualified_job(job: &mut RenderJob) {
+        job.validate_static_recipe_for_new_work().unwrap();
         QUALIFIED_PLANS.with(|count| count.set(count.get() + 1));
     }
     pub(super) fn drift_profile(job: &mut RenderJob) {

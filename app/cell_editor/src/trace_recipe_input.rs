@@ -20,10 +20,9 @@ use render::{
             plan_model_trace_recipe_input_with_admission, project_model_preview_stage_bounds,
         },
         model_stage::{estimate_model_preview_stage, stage_parameter_copy_upper_bytes},
-        prepare::{PreparedScene, estimate_preparation_preflight_bytes},
+        prepare::{PreparedScene, estimate_preparation_preflight_bytes, prepare_with_cancel},
         recipe_input::{camera_at, trace_settings_at},
         recipe_lighting::{author_lighting_copy_upper_bytes, estimate_recipe_lighting},
-        recipe_plan::RecipeRenderPlan,
         tracer::TraceSettings,
     },
     three_d::{SceneRenderSource, SourceModelOwner},
@@ -91,7 +90,6 @@ pub struct TraceRecipeInput {
     output: RecipeOutput,
     statistics: TraceRecipeStatistics,
     budget: TraceRecipeBudget,
-    plan: Arc<RecipeRenderPlan>,
     // A source or phase field can drop before later fields; retain the same
     // opaque scope through the entire wrapper's own synchronous destruction.
     _managed_scope: Option<ManagedCacheScope>,
@@ -105,43 +103,9 @@ impl TraceRecipeInput {
     }
     pub(crate) fn can_derive_runtime_config(
         &self,
-        source: &FrozenRecipeInput,
+        _source: &FrozenRecipeInput,
     ) -> TraceResult<bool> {
-        if !self.plan.is_controlled() {
-            return Ok(true);
-        }
-        // A changed variable composition must build cold. This avoids even a
-        // parameters Vec clone on the old fixed-profile eligibility probe.
-        if !matches!(
-            source.definition().settings.stage,
-            cell_3d::render_recipe::RecipeStage::None
-        ) || !matches!(
-            source.definition().settings.lighting,
-            cell_3d::render_recipe::RecipeLighting::Source
-                | cell_3d::render_recipe::RecipeLighting::None
-        ) {
-            return Ok(false);
-        }
-        let parameters = source.definition().settings.parameters();
-        let camera = camera_at(
-            &parameters,
-            self.base.source_origin,
-            self.base.prepared_origin,
-        )?;
-        let settings = trace_settings_at(
-            &parameters,
-            self.base.source_origin,
-            self.base.prepared_origin,
-        )?;
-        Ok(self.plan.matches_config(
-            camera,
-            settings,
-            (parameters.output.size[0], parameters.output.size[1]),
-            parameters.output.samples_per_pixel,
-        ) && parameters.output.batch_pixels == 4096)
-    }
-    pub fn render_plan(&self) -> &Arc<RecipeRenderPlan> {
-        &self.plan
+        Ok(true)
     }
     pub fn prepared(&self) -> &Arc<PreparedScene> {
         &self.base.prepared
@@ -261,7 +225,6 @@ impl TraceRecipeInput {
                 definition: self.source.definition_owner().clone(),
                 configured: self.base.configured.clone(),
                 prepared: self.base.prepared.clone(),
-                render_plan: Some(self.plan.clone()),
                 source_origin: self.base.source_origin,
                 prepared_origin: self.base.prepared_origin,
                 camera: self.camera,
@@ -348,10 +311,9 @@ fn wrapper_bytes() -> TraceResult<u64> {
             size_of::<TraceRecipeInput>()
                 + size_of::<PhaseBase>()
                 + size_of::<ConfiguredModelTraceInput>()
-                + size_of::<PreparedScene>()
-                + size_of::<RecipeRenderPlan>(),
+                + size_of::<PreparedScene>(),
         )?,
-        5 * 4 * bytes(size_of::<usize>())?,
+        4 * 4 * bytes(size_of::<usize>())?,
     )
 }
 fn admit_preparation_preflight(
@@ -596,7 +558,7 @@ fn build_input(
     let definition = source.definition();
     let stage = match &definition.settings.stage {
         RecipeStage::None => None,
-        RecipeStage::Parts { recipe } if interactive => Some(recipe),
+        RecipeStage::Parts { recipe } => Some(recipe),
         _ => return Err("Unsupported Trace Recipe Stage/lighting composition".into()),
     };
     // Bound variable parameters before validation or parameters() clones their Vecs.
@@ -697,12 +659,12 @@ fn build_input(
         let forecast = model.estimate_interactive_textures(256)?;
         admit(
             model_base,
-            bytes(forecast.additional_peak_bytes)?,
+            bytes(forecast.derived_bytes)?,
             budget,
             &mut stats,
             managed,
         )?;
-        model.derive_interactive_textures(256, forecast.additional_peak_bytes, cancelled)?
+        model.derive_interactive_textures(256, forecast.derived_bytes, cancelled)?
     } else {
         model
     };
@@ -769,22 +731,9 @@ fn build_input(
         cancelled,
         managed,
     )?;
-    let forecast = RecipeRenderPlan::estimate(configured.scene(), &parameters, origin, cancelled)?;
-    stats.preparation_peak_bytes = admit(
-        configured_base,
-        bytes(forecast.managed_peak_bytes)?,
-        budget,
-        &mut stats,
-        managed,
-    )?;
+    stats.preparation_peak_bytes = stats.preparation_preflight_peak_bytes;
     checkpoint(cancelled)?;
-    let render_plan = Arc::new(RecipeRenderPlan::new(
-        configured.scene(),
-        &parameters,
-        origin,
-        cancelled,
-    )?);
-    let prepared = render_plan.prepared().clone();
+    let prepared = Arc::new(prepare_with_cancel(configured.scene(), cancelled)?);
     stats.prepared_retained_bytes = bytes(prepared.retained_cpu_bytes()?)?;
     admit(
         configured_base,
@@ -817,7 +766,6 @@ fn build_input(
         output,
         statistics: stats,
         budget,
-        plan: render_plan,
         _managed_scope: managed_scope,
     })
 }
@@ -875,9 +823,14 @@ pub fn derive_trace_recipe_input(
         reused_phase_base: true,
         ..Default::default()
     };
-    stats.recipe_parameters_upper_bytes = bytes(author_lighting_copy_upper_bytes(
-        &source.definition().settings.lighting,
-    )?)?;
+    stats.recipe_parameters_upper_bytes = add(
+        bytes(author_lighting_copy_upper_bytes(
+            &source.definition().settings.lighting,
+        )?)?,
+        bytes(stage_parameter_copy_upper_bytes(
+            &source.definition().settings.stage,
+        )?)?,
+    )?;
     let base = add(
         add(
             add(source_bytes, original_extra)?,
@@ -911,25 +864,6 @@ pub fn derive_trace_recipe_input(
         previous.base.prepared_origin,
     )?;
     checkpoint(cancelled)?;
-    if previous.plan.is_controlled()
-        && (!previous.plan.matches_config(
-            camera,
-            settings,
-            (parameters.output.size[0], parameters.output.size[1]),
-            parameters.output.samples_per_pixel,
-        ) || parameters.output.batch_pixels != 4096)
-    {
-        return Err(
-            "Controlled Trace Recipe configuration changed; rebuild its qualified source plan"
-                .into(),
-        );
-    }
-    let render_plan = Arc::new(previous.plan.reconfigured(
-        camera,
-        settings,
-        (parameters.output.size[0], parameters.output.size[1]),
-        parameters.output.samples_per_pixel,
-    )?);
     Ok(TraceRecipeInput {
         source,
         base: previous.base.clone(),
@@ -938,7 +872,6 @@ pub fn derive_trace_recipe_input(
         output: parameters.output,
         statistics: stats,
         budget,
-        plan: render_plan,
         _managed_scope: managed_scope,
     })
 }
@@ -946,7 +879,3 @@ pub fn derive_trace_recipe_input(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "trace_recipe_input_tests.rs"]
 mod tests;
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "trace_recipe_controlled_tests.rs"]
-mod controlled_tests;

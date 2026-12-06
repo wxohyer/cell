@@ -526,31 +526,15 @@ fn managed_prepared_base_does_not_recharge_h_and_rejects_identity_or_cap_mismatc
     );
 }
 #[test]
-fn prospective_known_reserve_uses_one_limits_and_keeps_incomplete_gaps() {
-    use render::pathtrace::RendererManagedMissingBound as Missing;
-    for abi in [TraceAbi::Compact4, TraceAbi::Extended8] {
-        let limits = cli_device_limits();
-        let plan = RendererManagedPlan::static_recipe(abi, limits).unwrap();
-        assert_eq!(plan.known().abi(), abi);
-        assert!(same_limits(plan.known().device_limits(), limits));
-        assert_eq!(plan.known().readback_capacity(), 1);
-        assert_eq!(
-            plan.profile_evidence(),
-            StaticRecipeProfileEvidence::Prospective
-        );
-        let reserve = caller_known_reserve(&plan).unwrap();
-        assert!(reserve > plan.known_heap_reserve_bytes() + FRAME_CPU + FRAME_UPLOAD);
-        assert!(
-            plan.missing()
-                .contains(Missing::SourceLoaderPhaseBeforeFactoryAdmission)
-        );
-        assert!(
-            plan.missing()
-                .contains(Missing::NativeDriverAndExternalActors)
-        );
-        assert!(validate_qualified_plan(&plan, &plan).is_err());
-        let RendererManagedPlan::Incomplete(_) = plan;
-    }
+fn caller_known_reserve_covers_frame_and_job_headers() {
+    let limits = cli_device_limits();
+    assert_eq!(limits.max_inflight_frames, 1);
+    let frame = cli_frame_limits();
+    assert_eq!(frame.cpu_prepare_bytes, FRAME_CPU);
+    assert_eq!(frame.upload_bytes, FRAME_UPLOAD);
+    let reserve = caller_known_reserve().unwrap();
+    assert!(reserve > CLI_RENDERER_HEAP_RESERVE_BYTES + FRAME_CPU + FRAME_UPLOAD);
+    assert!(reserve < CPU_CAP);
 }
 
 #[test]
@@ -973,19 +957,29 @@ fn formal_saved_thin_source_and_quality_are_qualified_without_gpu_or_author_over
         .await;
         assert_eq!(writer.history_state(), history);
         assert_eq!(writer.revision(), revision);
-        // Author-valid RR=1 is deliberately below actual Thin M=2. The formal
-        // Command accepts and saves it; renderer eligibility rejects it unchanged.
+        // Unified megakernel supports Russian Roulette on Thin transmission (`RR = 1 < M = 2`),
+        // while still rejecting extraneous `--oidn-library` when saved `denoise = Off` before GPU start.
         save_thin_recipe_quality(&writer, options.recipe_asset, 1).await;
-        let bad_bytes = thin_saved_author_bytes(&writer, options.recipe_asset).await;
-        let bad_history = writer.history_state();
-        let bad_revision = writer.revision();
-        options.out = options.out.with_file_name("ThinBadRouletteCPU");
+        let rr_bytes = thin_saved_author_bytes(&writer, options.recipe_asset).await;
+        let rr_history = writer.history_state();
+        let rr_revision = writer.revision();
+        let rr_prepared = inspect::prepare_recipe(options.clone(), Default::default())
+            .await
+            .unwrap();
+        assert_eq!(rr_prepared.input.settings().roulette_start, 1);
+        validate_output(rr_prepared.input()).unwrap();
+        options.out = options.out.with_file_name("ThinExtraOidnSelectorCPU");
+        options.oidn_library = Some(std::path::PathBuf::from(
+            "/nonexistent/libOpenImageDenoise.dylib",
+        ));
         test_hooks::GPU_STARTS.with(|count| count.set(0));
         let error = render_recipe(options.clone(), Default::default())
             .await
             .unwrap_err();
         assert!(
-            error.to_string().contains("D/G/RR >= max bounces"),
+            error
+                .to_string()
+                .contains("denoise=off rejects --oidn-library"),
             "{error}"
         );
         test_hooks::GPU_STARTS.with(|count| assert_eq!(count.get(), 0));
@@ -993,15 +987,15 @@ fn formal_saved_thin_source_and_quality_are_qualified_without_gpu_or_author_over
         assert!(!options.out.exists());
         assert_eq!(
             thin_saved_author_bytes(&writer, options.recipe_asset).await,
-            bad_bytes
+            rr_bytes
         );
-        assert_eq!(writer.history_state(), bad_history);
-        assert_eq!(writer.revision(), bad_revision);
+        assert_eq!(writer.history_state(), rr_history);
+        assert_eq!(writer.revision(), rr_revision);
         assert_thin_readonly_reopen(
             &options.project,
             options.recipe_asset,
             material,
-            &bad_bytes,
+            &rr_bytes,
             &material_bytes,
         )
         .await;
@@ -1090,26 +1084,23 @@ fn formal_saved_thin_cli_gpu_two_abis_png_report_and_invalid_roulette() {
         )
         .await;
         save_thin_recipe_quality(&writer, options.recipe_asset, 1).await;
-        let bad_bytes = thin_saved_author_bytes(&writer, options.recipe_asset).await;
-        let bad_history = writer.history_state();
-        let bad_revision = writer.revision();
-        options.out = kept.join("thin-invalid-roulette");
-        test_hooks::GPU_STARTS.with(|count| count.set(0));
-        let failure = render_recipe(options.clone(), Default::default())
+        let rr_bytes = thin_saved_author_bytes(&writer, options.recipe_asset).await;
+        let rr_history = writer.history_state();
+        let rr_revision = writer.revision();
+        options.abi = TraceAbi::Compact4;
+        options.out = kept.join("thin-rr1-compact4");
+        let rr_result = render_recipe(options.clone(), Default::default())
             .await
-            .unwrap_err();
-        assert!(
-            failure.to_string().contains("D/G/RR >= max bounces"),
-            "{failure}"
-        );
-        test_hooks::GPU_STARTS.with(|count| assert_eq!(count.get(), 0));
-        assert!(!failure.gpu_unsettled());
-        assert!(!options.out.exists());
-        assert_eq!(writer.history_state(), bad_history);
-        assert_eq!(writer.revision(), bad_revision);
+            .unwrap();
+        let rr_report: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&rr_result.report_path).unwrap()).unwrap();
+        assert_eq!(rr_report["completed_spp"], 2);
+        assert_eq!(rr_report["invalid_samples"], 0);
+        assert_eq!(writer.history_state(), rr_history);
+        assert_eq!(writer.revision(), rr_revision);
         assert_eq!(
             thin_saved_author_bytes(&writer, options.recipe_asset).await,
-            bad_bytes
+            rr_bytes
         );
         assert_eq!(
             thin_saved_author_bytes(&writer, material).await,
@@ -1119,12 +1110,12 @@ fn formal_saved_thin_cli_gpu_two_abis_png_report_and_invalid_roulette() {
             &options.project,
             options.recipe_asset,
             material,
-            &bad_bytes,
+            &rr_bytes,
             &material_bytes,
         )
         .await;
         eprintln!(
-            "formal-thin invalid-RR: saved_rr=1 max_bounces=2 gpu_starts=0 output_absent=true saved_unchanged=true fixture={}",
+            "formal-thin rr=1: saved_rr=1 max_bounces=2 completed_spp=2 saved_unchanged=true fixture={}",
             options.project.display()
         );
     });

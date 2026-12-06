@@ -301,6 +301,12 @@ fn qualified_camera_and_exposure_do_not_request_another_host_input() {
         asset
     ));
     assert_eq!(doc.exposure, 1.5);
+    assert!(doc.handle_control_action(
+        &mut ui,
+        ModelControlAction::TraceChoice(TraceField::Display, 1),
+        &mut port,
+        asset
+    ));
     assert_eq!(port.requests.len(), request_count);
     assert_eq!(doc.trace.generation, generation);
     assert!(doc.trace.view.qualified);

@@ -7,7 +7,6 @@ use render::pathtrace::{
     model_stage::stage_parameter_copy_upper_bytes,
     prepare::PreparedScene,
     recipe_input::{camera_at, trace_settings_at},
-    recipe_plan::RecipeRenderPlan,
     tracer::{TraceImage, TraceSettings},
 };
 use std::{any::Any, sync::Arc};
@@ -24,7 +23,6 @@ pub struct TraceRecipeHostInput {
     pub definition: Arc<AuthorRecipeDefinition>,
     pub configured: Arc<ConfiguredModelTraceInput>,
     pub prepared: Arc<PreparedScene>,
-    pub render_plan: Option<Arc<RecipeRenderPlan>>,
     pub source_origin: [f64; 3],
     pub prepared_origin: [f64; 3],
     pub camera: TraceCamera,
@@ -46,11 +44,10 @@ impl TraceRecipePreviewData {
         keepalive: TraceRecipeKeepalive,
     ) -> Result<Self, String> {
         let definition = &input.definition;
-        let supports_stage = match definition.settings.stage {
-            RecipeStage::None => true,
-            RecipeStage::Parts { .. } => input.key.version.asset == input.key.model.asset,
-            _ => false,
-        };
+        let supports_stage = matches!(
+            definition.settings.stage,
+            RecipeStage::None | RecipeStage::Parts { .. }
+        );
         if !supports_stage
             || !matches!(
                 definition.settings.lighting,
@@ -124,24 +121,6 @@ impl TraceRecipePreviewData {
         {
             return Err("Trace 输入 B/P 坐标原点不匹配".into());
         }
-        if let Some(plan) = &input.render_plan {
-            if !Arc::ptr_eq(plan.prepared(), &input.prepared) {
-                return Err("Trace Recipe plan differs from its original prepared owner".into());
-            }
-            if !plan.matches_config(
-                input.camera,
-                input.settings,
-                (input.output.size[0], input.output.size[1]),
-                input.output.samples_per_pixel,
-            ) || (plan.is_controlled() && input.output.batch_pixels != 4096)
-            {
-                return Err(
-                    "Controlled Recipe view differs from the qualified runtime plan".into(),
-                );
-            }
-        } else if input.prepared.requires_controlled_recipe_plan() {
-            return Err("Controlled Recipe requires its opaque runtime plan".into());
-        }
         let parameters = definition.settings.parameters();
         if camera_at(&parameters, input.source_origin, input.prepared_origin)? != input.camera
             || trace_settings_at(&parameters, input.source_origin, input.prepared_origin)?
@@ -196,12 +175,6 @@ impl TraceRecipePreviewData {
     /// 自身持有输入的保守上界，排除借用调用方 O；不代表 RSS。
     pub fn retained_owned_cpu_upper_bytes(&self) -> u64 {
         self.input.retained_cpu_upper_bytes - self.input.additional_old_trace_cpu_bytes
-    }
-    pub fn controlled_plan(&self) -> Option<&Arc<RecipeRenderPlan>> {
-        self.input
-            .render_plan
-            .as_ref()
-            .filter(|plan| plan.is_controlled())
     }
     pub fn capability(&self) -> Result<(), String> {
         match self.input.output.denoise {

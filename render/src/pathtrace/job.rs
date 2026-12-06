@@ -442,7 +442,7 @@ impl RenderJob {
         self.static_profile.as_ref().is_some_and(|p| !p.active())
     }
 
-    fn submission_failed(&mut self) {
+    pub fn submission_failed(&mut self) {
         self.submission_invalid = true;
         self.cancelled = true;
         if let Some(p) = &self.static_profile {

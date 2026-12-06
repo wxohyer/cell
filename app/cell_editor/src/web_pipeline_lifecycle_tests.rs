@@ -756,17 +756,21 @@ async fn dispatch_original(
     source: &Inputs,
     held_inputs: u64,
 ) -> Result<Value, String> {
-    let mut job = source
-        .input
-        .render_plan()
-        .create_job(domain.clone(), TraceAbi::Compact4, None)
-        .map_err(|e| format!("original RenderJob create error: {e}"))?;
     let expected_size = source.input.output().size;
     let expected_spp = source.input.output().samples_per_pixel;
-    if [job.width, job.height] != expected_size || job.target_spp != expected_spp {
-        return Err("original RenderJob size/SPP changed".into());
-    }
+    let mut job = render::pathtrace::job::RenderJob::new_with_abi(
+        domain.clone(),
+        source.input.prepared().clone(),
+        source.input.camera(),
+        expected_size[0],
+        expected_size[1],
+        expected_spp,
+        TraceAbi::Compact4,
+    )
+    .map_err(|e| format!("original RenderJob create error: {e}"))?;
+    job.settings = source.input.settings();
     job.tile_pixels = source.input.output().batch_pixels;
+    job.presentation_enabled = false;
     let start = js_sys::Date::now();
     let mut readback_peak = 0u64;
     while !job.is_complete() {
@@ -1048,25 +1052,18 @@ async fn load_fifo_fixture() -> Result<FifoFixture, String> {
     inputs.extend(
         prepare_named_inputs(&coat, &[("Clearcoat", "ControlledRaw")], false, prior).await?,
     );
-    let indices = [10u64, 10, 8, 1, 2];
-    for (source, expected) in inputs.iter().zip(indices) {
-        let specialization = render::pathtrace::tracer::TraceTransportSpecialization::for_prepared(
+    for source in &inputs {
+        let specialization = render::pathtrace::TraceTransportSpecialization::for_prepared(
             source.input.prepared(),
+            TraceAbi::Compact4,
         );
-        let actual = if specialization.is_solid() {
-            8
-        } else if specialization.is_coated() {
-            2
-        } else if specialization.is_thin() {
-            1
-        } else {
-            0
-        } + if specialization.has_advanced_surface() {
-            10
-        } else {
-            0
+        let f = specialization.features;
+        let expected_match = match source.name {
+            "ThinTransmission" => f.has_transmission && !f.has_volume,
+            "Clearcoat" => f.has_clearcoat,
+            _ => f.bits() != 0,
         };
-        if actual != expected {
+        if !expected_match {
             return Err(format!(
                 "original source key mismatch {}: {specialization:?}",
                 source.name

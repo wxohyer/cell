@@ -453,15 +453,17 @@ impl ModelDocument {
         );
         let mut ready = port.model_trace_preview_data(asset);
         let mut parameters = current.clone();
-        if !phase_changed
-            && let Some(submitted) = &self.trace.parameters
-            && !ready
-                .as_ref()
-                .is_some_and(|data| data.controlled_plan().is_some())
-        {
-            // Camera edits do not supersede an in-flight scene input. Once it arrives,
-            // convert the current camera in that exact prepared coordinate frame.
+        if !phase_changed && let Some(submitted) = &self.trace.parameters {
+            // Camera and display-only edits do not supersede an in-flight or qualified scene
+            // input; convert the current camera and resolve profile directly on the GPU job.
             parameters.camera.clone_from(&submitted.camera);
+            if self.trace.view.qualified {
+                let mut display_probe = parameters.clone();
+                display_probe.output.display_profile = submitted.output.display_profile;
+                if &display_probe == submitted {
+                    parameters = display_probe;
+                }
+            }
         }
         if self.trace.parameters.as_ref() != Some(&parameters) {
             self.trace.generation = self
@@ -576,6 +578,9 @@ impl ModelDocument {
             return true;
         }
         self.trace.view.producer.set_model_exposure(self.exposure);
+        self.trace.view.producer.set_model_display_profile(Some(
+            RecipeDisplayProfile::ALL[self.controls.trace_choice(TraceField::Display)],
+        ));
         match self.trace.view.encode(frame, self.image, bounds, true) {
             Ok(resolved) => {
                 self.trace.showing_trace = (resolved || self.trace.showing_trace)

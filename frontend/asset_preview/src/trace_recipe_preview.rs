@@ -10,8 +10,6 @@ use render::pathtrace::{
 };
 use render::pathtrace::{TracePipelinePreparation, tracer::PathTracer};
 use std::sync::Arc;
-#[path = "trace_recipe_static_display.rs"]
-mod static_display;
 
 #[derive(Clone, Copy, Debug, Default)]
 /// Host 对新光追任务及单批编码授予的准入额度，不代表剩余全局预算。
@@ -63,8 +61,6 @@ struct Active {
     data: Arc<TraceRecipePreviewData>,
     publication: PublicationOwners,
     awaiting_batch_receipt: bool,
-    controlled_readback_generation: Option<u64>,
-    static_display: static_display::StaticDisplay,
     _pipeline_ready: TracePipelinePreparation,
 }
 
@@ -293,6 +289,7 @@ pub struct TraceRecipePreview {
     interest: TraceRecipeInterest,
     model_camera: Option<render::pathtrace::input::TraceCamera>,
     model_exposure: Option<f32>,
+    model_display_profile: Option<cell_3d::render_recipe::RecipeDisplayProfile>,
     active: Option<Active>,
     retiring: Option<Active>,
     paused: bool,
@@ -317,11 +314,7 @@ impl TraceRecipePreview {
     /// Configure the transient Model camera against the authorized producer input.
     /// Before a job exists, the same camera will be used to create it.
     pub(crate) fn set_model_camera(&mut self, camera: render::pathtrace::input::TraceCamera) {
-        let Some(data) = self
-            .interest
-            .data()
-            .filter(|data| data.controlled_plan().is_none())
-        else {
+        let Some(data) = self.interest.data() else {
             return;
         };
         self.model_camera = Some(camera);
@@ -339,6 +332,13 @@ impl TraceRecipePreview {
 
     pub(crate) fn set_model_exposure(&mut self, exposure: f32) {
         self.model_exposure = Some(exposure);
+    }
+
+    pub(crate) fn set_model_display_profile(
+        &mut self,
+        profile: Option<cell_3d::render_recipe::RecipeDisplayProfile>,
+    ) {
+        self.model_display_profile = profile;
     }
 
     pub fn set_data(&mut self, data: Option<Arc<TraceRecipePreviewData>>) -> Result<(), String> {
@@ -378,10 +378,8 @@ impl TraceRecipePreview {
                         if change == TraceRecipeChange::SamplingView {
                             active.retarget_sampling(data.camera(), data);
                         }
-                        if active.data.controlled_plan().is_none() {
-                            active.job.target_spp = data.output().samples_per_pixel;
-                            active.job.tile_pixels = data.output().batch_pixels;
-                        }
+                        active.job.target_spp = data.output().samples_per_pixel;
+                        active.job.tile_pixels = data.output().batch_pixels;
                         active.data = data.clone();
                     }
                 }
@@ -427,14 +425,10 @@ impl TraceRecipePreview {
             entry.owner.set_waker(wake.clone());
         }
         if let Some(active) = &mut self.active {
-            if active.data.controlled_plan().is_none() {
-                active.job.set_waker(wake.clone());
-            }
+            active.job.set_waker(wake.clone());
         }
         if let Some(retiring) = &mut self.retiring {
-            if retiring.data.controlled_plan().is_none() {
-                retiring.job.set_waker(wake);
-            }
+            retiring.job.set_waker(wake);
         }
     }
     /// 为 Host 共享账本枚举保留 owner；多个 owner 可能共享 configured/prepared 阶段，
@@ -558,26 +552,14 @@ impl TraceRecipePreview {
                     return Err(error);
                 }
             }
-            if active.data.controlled_plan().is_some() {
-                match static_display::retire(active) {
-                    Ok(value) => changed |= value,
-                    Err(error) => {
-                        self.error = Some(error.clone());
-                        self.pending_clear = true;
-                        self.retire_active();
-                        return Err(error);
-                    }
-                }
-            } else {
-                active.publication.retire(
-                    active.job.tracer.publication_pending(),
-                    active
-                        .job
-                        .tracer
-                        .presented_view()
-                        .map(|view| view.host_view_tag),
-                );
-            }
+            active.publication.retire(
+                active.job.tracer.publication_pending(),
+                active
+                    .job
+                    .tracer
+                    .presented_view()
+                    .map(|view| view.host_view_tag),
+            );
             // 部分 tile 不提交完整 SPP，Core 可能返回 changed=false；
             // 真实回执仍驱动 Host 一次，继续下一个有限批次。
             changed |= batch_ready_once(
@@ -602,15 +584,7 @@ impl TraceRecipePreview {
     pub fn status(&self) -> TraceRecipeStatus {
         let active = self.active.as_ref().filter(|active| !active.job.cancelled);
         let presented = active.and_then(|a| {
-            if a.data.controlled_plan().is_some() {
-                a.static_display.presented().then(|| PresentedView {
-                    size: (a.data.output().size[0], a.data.output().size[1]),
-                    epoch: a.job.tracer.epoch(),
-                    camera: a.job.camera,
-                    settings: a.job.settings,
-                    host_view_tag: a.publication.working.0,
-                })
-            } else if self.model_camera.is_some() {
+            if self.model_camera.is_some() {
                 a.current_presentation()
             } else {
                 a.job.tracer.presented_view()
@@ -702,9 +676,10 @@ impl TraceRecipePreview {
             || self.pipeline_preparing()
             || self.pipeline_ready()
             || self.unwanted_pipeline_work()
-            || self.active.as_ref().is_some_and(|a| {
-                a.job.pending() || a.job.tracer.publication_pending() || a.static_display.pending()
-            })
+            || self
+                .active
+                .as_ref()
+                .is_some_and(|a| a.job.pending() || a.job.tracer.publication_pending())
     }
     pub fn retained_job_count(&self) -> usize {
         usize::from(self.active.is_some())
@@ -760,42 +735,7 @@ impl TraceRecipePreview {
     pub fn needs_encode(&self) -> bool {
         self.error.is_none()
             && !self.cancelled
-            && (self.pipeline_ready()
-                || self.active.as_ref().is_some_and(|a| {
-                    a.job.needs_encode()
-                        || (a.data.controlled_plan().is_some()
-                            && a.job.image.is_some()
-                            && !a.static_display.presented())
-                }))
-    }
-    pub fn has_controlled_pending_work(&self) -> bool {
-        self.active.as_ref().is_some_and(|active| {
-            active.data.controlled_plan().is_some()
-                && (active.job.pending() || active.static_display.pending())
-        })
-    }
-    /// 只有静态 CPU 图显示需要在 UI 中适配；
-    /// 普通 Core presentation 已使用自身 letterbox resolve 到视口。
-    pub fn controlled_display_aspect_ratio(&self) -> Option<f32> {
-        let data = self.interest.data()?;
-        data.controlled_plan()?;
-        Some(data.output().size[0] as f32 / data.output().size[1] as f32)
-    }
-    /// Host 轮询已提交 domain 直到真实 map 被消费。
-    /// NoWake 不安装回调；退休工作保留票据直到排空。
-    pub fn controlled_readback_demand(&self) -> eui_winit::FrameDemand {
-        let generation = self
-            .active
-            .iter()
-            .chain(self.retiring.iter())
-            .filter(|active| active.job.pending())
-            .filter_map(|active| active.controlled_readback_generation)
-            .max();
-        eui_winit::FrameDemand {
-            gpu_readback_pending: generation.is_some(),
-            gpu_readback_generation: generation.unwrap_or(0),
-            ..Default::default()
-        }
+            && (self.pipeline_ready() || self.active.as_ref().is_some_and(|a| a.job.needs_encode()))
     }
     pub fn budget_deferred(&self) -> bool {
         self.waiting_admission
@@ -935,30 +875,18 @@ impl TraceRecipePreview {
                 work.waiting_admission = self.waiting_admission;
                 return Ok(work);
             }
-            let mut job = if let Some(plan) = data.controlled_plan() {
-                plan.create_job(
-                    frame.context.device_resources().clone(),
-                    render::pathtrace::TraceAbi::Compact4,
-                    Some(render::core::frame_resources::FrameResourceLimits {
-                        cpu_prepare_bytes: 32768,
-                        upload_bytes: 32768,
-                    }),
-                )?
-            } else {
-                let mut job = RenderJob::new(
-                    frame.context.device_resources().clone(),
-                    data.prepared().clone(),
-                    self.model_camera.unwrap_or_else(|| data.camera()),
-                    data.output().size[0],
-                    data.output().size[1],
-                    data.output().samples_per_pixel,
-                )?;
-                job.settings = data.settings();
-                job.tile_pixels = data.output().batch_pixels;
-                job.set_waker(self.wake.clone());
-                job.tracer.set_host_view_tag(self.interest.generation());
-                job
-            };
+            let mut job = RenderJob::new(
+                frame.context.device_resources().clone(),
+                data.prepared().clone(),
+                self.model_camera.unwrap_or_else(|| data.camera()),
+                data.output().size[0],
+                data.output().size[1],
+                data.output().samples_per_pixel,
+            )?;
+            job.settings = data.settings();
+            job.tile_pixels = data.output().batch_pixels;
+            job.set_waker(self.wake.clone());
+            job.tracer.set_host_view_tag(self.interest.generation());
             job.paused = self.paused;
             let pipeline_ready = self
                 .pipelines
@@ -972,8 +900,6 @@ impl TraceRecipePreview {
                 job,
                 publication: PublicationOwners::new(self.interest.generation(), data.clone()),
                 awaiting_batch_receipt: false,
-                static_display: Default::default(),
-                controlled_readback_generation: None,
                 _pipeline_ready: pipeline_ready.owner,
                 data,
             });
@@ -984,67 +910,20 @@ impl TraceRecipePreview {
             if batch_cap == 0 {
                 return Err("Trace GPU batch quantum must be positive".into());
             }
-            let encoded = if active.data.controlled_plan().is_some() {
-                let limits = render::core::frame_resources::FrameResourceLimits {
-                    cpu_prepare_bytes: 32768,
-                    upload_bytes: 32768,
-                };
-                if batch_cap < active.job.tile_pixels
-                    || frame.resources.stats().upload_pump_calls != 0
-                    || frame.resources.cpu_prepare_remaining() < limits.cpu_prepare_bytes
-                    || frame.resources.upload_remaining() < limits.upload_bytes
-                {
-                    work.waiting_admission = true;
-                    self.waiting_admission = true;
-                    return Ok(work);
-                }
-                let mut qualified = active.job.new_static_recipe_frame()?;
-                let result = active
-                    .job
-                    .encode_next(frame.encoder, frame.pins, &mut qualified);
-                let stats = qualified.stats();
-                frame
-                    .resources
-                    .report_cpu_prepared(stats.cpu_prepared_bytes)
-                    .map_err(|e| e.to_string())?;
-                frame
-                    .resources
-                    .reserve_dynamic_upload(stats.dynamic_upload_reserved_bytes)
-                    .map_err(|e| e.to_string())?;
-                let signals = qualified.take_readback_signals();
-                if !signals.is_empty() {
-                    active.controlled_readback_generation = Some(
-                        eui_winit::FrameDemand::allocate_readback_generation()
-                            .map_err(|e| e.to_string())?,
-                    );
-                }
-                result
-            } else {
-                let requested = active.job.tile_pixels;
-                active.job.tile_pixels = requested.min(batch_cap);
-                let result = active
-                    .job
-                    .encode_next(frame.encoder, frame.pins, frame.resources);
-                active.job.tile_pixels = requested;
-                result
-            };
+            let requested = active.job.tile_pixels;
+            active.job.tile_pixels = requested.min(batch_cap);
+            let encoded = active
+                .job
+                .encode_next(frame.encoder, frame.pins, frame.resources);
+            active.job.tile_pixels = requested;
             if let Some(batch) = encoded? {
                 self.last_encoded_batch = true;
                 active.awaiting_batch_receipt = true;
                 work.sampling_pixels = batch.sampling_tile().map(|tile| tile.count);
                 // 成功完成意味着已经提交；encoder 丢弃时，
                 // 捕获的批次随之丢弃并标记 Abandoned。
-                let host_notify = active
-                    .data
-                    .controlled_plan()
-                    .is_some()
-                    .then(|| self.wake.clone())
-                    .flatten();
                 frame.encoder.on_submitted_work_done(move || {
                     batch.into_completion()();
-                    if let Some(notify) = host_notify {
-                        notify();
-                    }
                 });
                 work.encoded_batch = true;
             }
@@ -1055,13 +934,9 @@ impl TraceRecipePreview {
         let exposure = self
             .model_exposure
             .unwrap_or(active.data.output().exposure_ev);
-        if active.data.controlled_plan().is_some() {
-            let display =
-                static_display::encode(active, frame, image, bounds, exposure, self.wake.clone())?;
-            work.resolved |= display.resolved;
-            work.waiting_admission |= display.waiting_admission;
-            return Ok(work);
-        }
+        let display_profile = self
+            .model_display_profile
+            .unwrap_or(active.data.output().display_profile);
         active
             .publication
             .encoded(active.job.tracer.publication_pending());
@@ -1115,7 +990,7 @@ impl TraceRecipePreview {
                 size: dimensions,
             },
             exposure,
-            active.data.output().display_profile,
+            display_profile,
         )?;
         work.resolved = true;
         Ok(work)

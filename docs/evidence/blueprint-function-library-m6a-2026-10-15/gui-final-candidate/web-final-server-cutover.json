@@ -1,8 +1,0 @@
-{
-  "old_pid": 4153,
-  "old_command": "/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python /Volumes/App/codex/cell/blueprint-function-library/m6/a1/start-offline.py --port 18127",
-  "signal": "SIGINT",
-  "new_static_root": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/web-dist-final",
-  "same_origin": "http://127.0.0.1:18127/",
-  "old_dist_preserved": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/web-dist"
-}

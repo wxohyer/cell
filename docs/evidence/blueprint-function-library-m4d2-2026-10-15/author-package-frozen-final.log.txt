@@ -1,7 +1,0 @@
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.20s
-     Running `/Volumes/App/codex/cell/blueprint-function-library/build/debug/cell-function-pack pack /Volumes/App/codex/cell/blueprint-function-library/m4d/d2/frozen-final/typed-author.cellfn --license license.txt=/Volumes/App/codex/cell/blueprint-function-library/m4c2c/fixture-license.txt --module code/typed.wasm=/Volumes/App/codex/cell/blueprint-function-library/m4d/d2/frozen-final/cell_function_typed_fixture.wasm`
-package sha256:b8cc6eeec859617060b094dd51e4dc2de36f04c8d733bd75797c85044858e91b
-library test.typed 1.0.0
-functions 2
-files 5
-module code/typed.wasm sha256:de00507f92bc471fb43f21ff60a5aed5ca37d9848b5abfde2f819abded81f03c

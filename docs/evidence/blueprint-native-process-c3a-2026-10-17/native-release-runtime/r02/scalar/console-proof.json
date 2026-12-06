@@ -1,7 +1,0 @@
-{
-  "run": "bprun:01a1477e-0dd9-7323-bbb3-d80642f4975a",
-  "text": "Native M6A：声明业务错误已捕获",
-  "evidence": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/clean-source-deny-runs/scalar/console-after-stop.jpeg",
-  "visible_run_suffix": "d80642f4975a",
-  "scope": "Root visually verified retained Console after original Stop; no raw Unicode byte readback claim"
-}

@@ -1,3 +1,0 @@
-The following is a diff from the previous accessibility tree for Window: "Cell Editor" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
-~		138 button 试跑当前图
-The focused UI element is 37 tab (settable, boolean) 输出, Value: on

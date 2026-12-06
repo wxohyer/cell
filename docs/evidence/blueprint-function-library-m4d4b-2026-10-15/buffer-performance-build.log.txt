@@ -1,2 +1,0 @@
-   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.31s

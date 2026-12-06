@@ -1,1 +1,0 @@
-{"run": "bprun:01a146fb-7a3f-7d32-a473-c0401ed6f8af", "classification": "Unavailable", "actual_text": "cell.wasm.helper_unavailable: helper missing/unreadable", "evidence": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/fault-runs/missing/console-after-stop.jpeg", "scope": "Root actual Console after original known Stop; no raw Bridge diagnostic-code claim"}

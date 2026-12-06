@@ -1,8 +1,0 @@
-   Compiling blueprint v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.70s
-     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/blueprint-d93b31f71d2e0ecc)
-
-running 1 test
-test invocation::tests::collection_tests::m4c_vm_numeric_constructor_reserves_normalization_scratch_before_first_clone ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 181 filtered out; finished in 0.00s

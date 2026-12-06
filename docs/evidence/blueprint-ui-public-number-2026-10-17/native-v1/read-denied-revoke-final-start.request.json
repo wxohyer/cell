@@ -1,9 +1,0 @@
-{
-  "instance": "3a28151b-8d07-4f3c-8139-48771f29e6c4",
-  "method": "run-public-number-revoke",
-  "body": {
-    "run": "bprun:01a1458e-d793-7fc1-83e7-47ec6d16977b",
-    "expected_grant_generation": 1,
-    "access": "read"
-  }
-}

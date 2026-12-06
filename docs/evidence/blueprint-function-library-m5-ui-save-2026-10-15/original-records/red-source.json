@@ -1,9 +1,0 @@
-{
-  "head": "054a5c511a0a64316e246d6e7a363bc82100b33a",
-  "state": "before controlled red run; production behavior unchanged",
-  "source_sha256": {
-    "app/cell_editor/src/project_controller/ui_author.rs": "ce89458da3a2c56ec6a60eb394bc7613ee26daed0d65850f164aa7ff9a37d957",
-    "app/cell_editor/src/project_controller/production_authoring.rs": "b074d94832c48fba0fe099229b1449ccf3495d5ee7291d658219518f1fce5bc5",
-    "app/cell_editor/src/project_controller/ui_publication_handoff_tests.rs": "c11b6b485c39184793baeec761a8f28630e27b3877876e6239c2fa643cede0dd"
-  }
-}

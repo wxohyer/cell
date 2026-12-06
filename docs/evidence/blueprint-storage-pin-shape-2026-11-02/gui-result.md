@@ -1,9 +1,0 @@
-# Pin7 真实 SDK GUI 验收
-
-- `apps-pin7/Cell Editor.app` 主程序 SHA256 `80a63c2d861eb264c29936304a28812703e8b824a1515e36a65e98ccad2c0b38`，helper `9bdc316b1cf9e9173159190a22de99974a32f9c0aa987452b2885616a1fc3be6`；实际外部 SDK 文件 `package/pin-shape-sdk.cellfn` SHA256 `80030fe346b194686f5597356d0c25aec1c167cd1b23994e226f35410e6c04a0`。GUI 新建当前格式 `qa/PinShape QA.cell`，没有打开旧格式历史项目。
-- GUI 文件菜单正式导入该包。第一次选择后目录仍为空，原始状态被后续状态覆盖，不能确定原因；项目只读 catalog 空且 pending=false 后，第二次明确选择列表行导入成功，`import-second.png` 显示 `导入外部函数包 · 会话编辑 2` 和包资产。保存项目后重开蓝图标签，节点库出现 `PinShape SDK`；从此分类 GUI 创建 `PinShape bounded task`。旧兼容 CLI 只观察，不作作者写入。
-- GUI建立 BeginPlay→SDK Task→Print String 两条执行线；初始 SDK Pin 为执行、继续、value、result，业务错误默认传播。GUI 选择并确认捕获业务错误后出现业务失败、错误代码、错误消息、错误字段，原两条执行线仍存在。`before-mode-query.json`、`capture-mode-query.json`、`undo-query.json`、`redo-query.json` 中全图 Pin reference 集合分别 13→17→13→17，原集合包含于捕获模式，Undo与起始集合相等、Redo与捕获集合相等；attachment 中两条线的四端点和顺序四态完全相同。
-- GUI增加 Format Text，连接 SDK result→Format Text→Print String，默认 SDK value=2；GUI授权精确包运行，`run-value.json` 显示 ConfirmedAuthor16/rev17、screen/console各 `Value: 2`，diagnostics/faulted/dropped均0。先前 `run.json` 的常量 `Hello Cell` 只证明执行线到达输出，不证明数值输出。
-- `saved-status.json` 确认 author/recovery/saved cursor16、revision17、fully_published=true。GUI停止并 Cmd-Q，PID12572 exit0；新 PID14217 冷开，`cold-status.json` 同cursor/rev，GUI可见 CaptureBusiness/value2/4节点4线。`saved-query.json` 与 `cold-query.json` 完整语义 snapshot 规范 JSON 均 188118 字节、SHA256 `3a96146ac6087129084a33635b20d53d47123dcb885e60262ebfe29062e5443f`，因此包含的节点顺序、模式、Pin身份、连接和导入声明一致。
-- 冷开后GUI再次授权并运行 `bprun:01a199aa-ca14-7392-a12c-e7c8a9f375cf`；`cold-run.json` ConfirmedAuthor16/rev17，screen/console各 `Value: 2`，diagnostics/faulted/dropped均0，GUI停止后PID14217 exit0。Run观察客户端为旧兼容runtime CLI，不称与GUI二进制同源。
-- 没有GUI冷开后再次切换模式验证退休ID不复用；该点另依自动测试，不能由本GUI证据代替。没有声称700节点长历史恢复或全S5完成；caffeinate PID89128按主任务要求保留。

@@ -1,1 +1,0 @@
-/opt/homebrew/Cellar/python@3.14/3.14.6/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python: can't open file '/Volumes/App/worktrees/09ff/Cell/scripts/check_workspace_dependencies.py': [Errno 2] No such file or directory

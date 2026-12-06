@@ -1,3 +1,0 @@
-Cell typed function QA fixture; authored locally for conformance testing. Not a third-party distributed library.
-
-QA packaging-only license revision; algorithm unchanged

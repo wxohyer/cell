@@ -1,7 +1,0 @@
-{
-  "original": "/Volumes/App/codex/cell/blueprint-function-library/m6/e3/acceptance-r04/loaded-module-script.txt",
-  "compressed": "loaded-module-script.txt.gz",
-  "raw_sha256": "b6c7a5168e091217c42d8772518fde1a366b1d1e42d67a5baa458cf0870e25f7",
-  "reason": "Preserve original script text including trailing empty lines; gzip is byte-reversible",
-  "raw_bytes": 269
-}

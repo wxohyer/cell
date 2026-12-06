@@ -1,6 +1,0 @@
-
-running 2 tests
-test project_controller::ui_author::clipboard_tests::ui_clipboard_rejected_paste_and_late_applied_do_not_steal_selection ... ok
-test project_controller::ui_author::clipboard_tests::ui_clipboard_cross_document_deleted_source_batch_history_and_saved_reopen ... ok
-
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 1173 filtered out; finished in 1.32s

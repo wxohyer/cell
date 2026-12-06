@@ -1,7 +1,0 @@
-   Compiling blueprint_definition v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_definition)
-   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
-   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 22.95s
-     Running `/Volumes/App/codex/cell/blueprint-function-library/build/debug/cell-function-pack seal /Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/release/cell_function_typed_fixture.wasm /Volumes/App/codex/cell/blueprint-function-library/m4d/d4b/frozen-release/cell_function_typed_fixture.wasm`
-module sha256:5ba35a945ace5290d7451b7ca5b52f42c50d26cab6257c4f33f357b5baacbc22
-functions 2

@@ -1,8 +1,0 @@
-2026-10-15 09:37:06.299 cell_editor_desktop[70277:987064] Warning: Window move completed without beginning
-
-thread '<unnamed>' (1005399) panicked at editor/blueprint/src/public_interface.rs:225:17:
-called `Result::unwrap()` on an `Err` value: InvalidSegment { name: "behavior.bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95", segment: "bpfield:2f2d610c-6cdc-5474-b8ef-eff5a3633e95" }
-note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
-
-thread 'main' (987064) panicked at project/src/open.rs:1621:14:
-project resource session poisoned: PoisonError { .. }

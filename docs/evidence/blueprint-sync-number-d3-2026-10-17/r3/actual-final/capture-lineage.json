@@ -1,8 +1,0 @@
-{
-  "updated_source_snapshots": [],
-  "all_prior_r3_actual_partial_bytes_retained": true,
-  "Native_initial_locked_BridgeRun": "completed/no value claim distinct from later visible Run",
-  "Web_FirstDeadlineAndOnlyControl": "both retained, no everyRun-success/flakyfree/timingcause claim",
-  "Web_author": "blur confirmed4 is oneedit; later explicitEsc andsame3 separately actual",
-  "Web_machine_fullquery_history_cursor": false
-}

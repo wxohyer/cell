@@ -1,2 +1,0 @@
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.16s
-     Running `/Volumes/App/codex/cell/blueprint-function-library/build/debug/examples/native_vector_probe /Volumes/App/codex/cell/blueprint-function-library/m4d/d2/frozen-final/probe-vectors.json`

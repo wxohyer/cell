@@ -1,7 +1,0 @@
-# r17 Native GUI 限定验收
-
-- 应用主程序 SHA256 `4b9f4221ccda39045cf85d910f2e67c556c03d7ce44d354151a633211c7fedc2`、helper `4f66a5ab7f62796003716e800a703e7b4845bdbba4bad89f3dea7c9a93aa7670`。独立项目由关闭的 r13 Saved39/rev29 私有项目复制，源前/副本/源后及验后账本均 1287 文件一致。原锁屏 PID89129 退出码未知，不推断崩溃；解锁后受控 PID92067 和冷开 PID92170 均 GUI Cmd-Q exit0。
-- Format Text 原 `SDK affine={0}`，GUI 改字并 Escape；第一次自然 `get_app_state` 即显示原值恢复、试跑当前图 enabled，无额外选择或输入。`escape-ax.txt`、`escape.png`；只读 `escape-status.json` cursor/saved39 rev29 fully published。r13 同场景曾 disabled 10 秒，证据另见上级 `r13-gui-result.md`。
-- 同图第一已连线 SDK 节点，left2/right10/weight0.25/gain4；GUI 授权精确 SDK 包，gain改5后立即试跑。`author-run.json` 的 ConfirmedAuthor cursor40、published revision29，screen/console 各 `SDK affine=20`，diagnostics/faulted/dropped均0，与 `(2+(10-2)*0.25)*5=20` 一致。随后 `author-run-status.json` 已 author/saved40、revision30、fully_published=true，故未独立观测 author>saved，不称该次为已证明的未保存运行。此前 r13 未保存运行16另有证据。
-- 保存完成后 GUI 停止/退出 PID92067。新 PID92170 冷开 `cold-status.json` cursor/saved40、revision30、fully_published=true；GUI显示已连节点 gain5。`saved-query.json`/`cold-query.json` 的完整 snapshot 规范 JSON 均 231993 字节，SHA256 `9124db36716d215c53b5973f6af33ec3971469887cd2313214159c27b7bdc760`。GUI重新授权并运行 `bprun:01a19958-7d25-7822-9d81-e9108e575a7c`，ConfirmedAuthor40/rev30，screen/console各20、diagnostics/faulted/dropped均0（`cold-run.json`）；停止并 exit0。运行只读观察使用兼容旧 runtime CLI，不称同源CLI。
-- 未测系统 IME composing、GUI ACK 与后继 Draft 重叠或 Web 实际 GUI；未作性能门结论。caffeinate PID89128 根据 Root 指示保留至 S2 阶段收口。

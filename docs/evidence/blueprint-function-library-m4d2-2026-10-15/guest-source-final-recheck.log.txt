@@ -1,7 +1,0 @@
-    Finished `release` profile [optimized] target(s) in 0.11s
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.12s
-     Running `/Volumes/App/codex/cell/blueprint-function-library/build/debug/cell-function-pack seal /Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/release/cell_function_typed_fixture.wasm /Volumes/App/codex/cell/blueprint-function-library/m4d/d2/final-source-recheck.wasm`
-module sha256:de00507f92bc471fb43f21ff60a5aed5ca37d9848b5abfde2f819abded81f03c
-functions 2
-de00507f92bc471fb43f21ff60a5aed5ca37d9848b5abfde2f819abded81f03c  /Volumes/App/codex/cell/blueprint-function-library/m4d/d2/final-source-recheck.wasm
-de00507f92bc471fb43f21ff60a5aed5ca37d9848b5abfde2f819abded81f03c  /Volumes/App/codex/cell/blueprint-function-library/m4d/d2/frozen-final/cell_function_typed_fixture.wasm

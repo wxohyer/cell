@@ -1,7 +1,0 @@
-{
-  "actual_pin_receipt": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/helper-platform-pin.json",
-  "sha256": "ac75c5d782191d114bd5b68db68b21911774ad55524bc621b6a7684b9a929e48",
-  "tests": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3b/main-r01/platform-no-run-binaries.json",
-  "purpose": "preserve platform deployment before same fa5 App deployment refreshes current helper-pin receipt",
-  "helper_was_original_signed_fa5": true
-}

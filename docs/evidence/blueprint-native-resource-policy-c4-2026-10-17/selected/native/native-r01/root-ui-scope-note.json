@@ -1,5 +1,0 @@
-{
-  "proof_sha256": "c9d21eeac2eb9e31472a959db5df98a58e68fbc5c673f64bea37a181d7e6e454",
-  "visual_scope": "Root inspected one C4 runtime frame with two separate Scene objects and the sameRun five actual Console samples. Inherited wording about poses changing is narrowed to this actual frame scope; temporal motion is not established by one screenshot.",
-  "numeric_scope": "Five values and actual complete Run attribution verified from the displayed Console."
-}

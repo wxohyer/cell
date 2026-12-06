@@ -1,1 +1,0 @@
-stale JSON serialization boundary review: ('app/cell_editor/src/application_runtime_host/function_tasks.rs', 'begin', 'serde_json::to_vec')

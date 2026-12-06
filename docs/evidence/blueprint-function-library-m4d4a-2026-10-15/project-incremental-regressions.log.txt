@@ -1,8 +1,0 @@
-    Blocking waiting for file lock on build directory
-   Compiling cell_project v0.1.0 (/Volumes/App/worktrees/09ff/Cell/project)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 37.60s
-     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_project-802ff63e7fce15c5)
-
-running 0 tests
-
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 274 filtered out; finished in 0.00s

@@ -1,9 +1,0 @@
-{
-  "source": "/Volumes/App/codex/cell/blueprint-function-library/build/wasm32-unknown-unknown/debug/deps/cell_editor-0baad3a881fcfc43.wasm",
-  "source_bytes": 1462693962,
-  "source_sha256": "3a05edc4aed62d5290c0985c733a17a2e598813c6320b32a09c5df6f21080eff",
-  "copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/app/chrome/app-m6a-tests-stripped.wasm",
-  "copy_bytes": 170821017,
-  "copy_sha256": "33f8b1c930d8d5c61f615eee40583958b9429abdc4a0cb5ad6bf351b8c39060d",
-  "note": "Only debug custom sections removed; code/imports/data/test records preserved. This is the App test binary, never a resealed guest."
-}

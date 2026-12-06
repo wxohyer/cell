@@ -1,9 +1,0 @@
-{
-  "source": "/Volumes/App/worktrees/09ff/Cell/app/cell_editor/fixtures/function-library-probe.cellfn",
-  "copy": "/Volumes/App/codex/cell/blueprint-function-library/m6/a1/M6CaptureProbe.cellfn",
-  "bytes": 124725,
-  "sha256": "ed1dd5069210abc1fe0332df02361d9e16b952f929e6d9bbb12daded1b6f1ab6",
-  "copy_sha256": "ed1dd5069210abc1fe0332df02361d9e16b952f929e6d9bbb12daded1b6f1ab6",
-  "canonical_package_digest": "sha256:dd83971ba6a1ac204b576df1caa3558e29fe8bbe7ab9193d588a8812fcb60fbd",
-  "scope": "Existing frozen real scalar guest, unchanged bytes. Input for later GUI acceptance; copying alone is not import, runtime or acceptance."
-}

@@ -1,9 +1,0 @@
-{
-  "binary": "/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_editor-7d86753c63f84e56",
-  "sha256": "0c91ee1aa3c1be406fc3e414a986566b70e74101e05ba7a49401977d2090f878",
-  "matches_v2": true,
-  "red_tests": 6,
-  "passed": 0,
-  "failed": 6,
-  "seconds": 20.04
-}

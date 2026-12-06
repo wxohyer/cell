@@ -1,6 +1,0 @@
-{
-  "url": "http://127.0.0.1:18085/worker.js",
-  "content_security_policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'",
-  "cache_control": "no-store",
-  "status": 200
-}

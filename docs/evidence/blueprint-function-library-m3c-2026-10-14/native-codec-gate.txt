@@ -1,4 +1,0 @@
-   Compiling cell_blueprint_function_wasm v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function_wasm)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.86s
-     Running `/Volumes/App/codex/cell/blueprint-function-library/build/debug/examples/native_buffer_vector_probe /Volumes/App/codex/cell/blueprint-function-library/m3/buffer/sdk/probe-vectors.json /Volumes/App/codex/cell/blueprint-function-library/m3/buffer/native/codec-report.json`
-25 actual Wasmtime guest cases passed

@@ -1,9 +1,0 @@
-{
-  "passed": true,
-  "input_bytes": 8388608,
-  "shared_entities": 1,
-  "retired_pinned_bytes": 8388608,
-  "resident_after_exit": 0,
-  "cross_owner_refused": true,
-  "retired_new_read_refused": true
-}

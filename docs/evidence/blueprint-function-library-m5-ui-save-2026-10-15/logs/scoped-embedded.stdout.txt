@@ -1,5 +1,0 @@
-
-running 1 test
-test project_controller::tests::scoped_save_tests::embedded_ui_blueprint_save_publishes_host_and_keeps_other_dirty ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1196 filtered out; finished in 0.67s

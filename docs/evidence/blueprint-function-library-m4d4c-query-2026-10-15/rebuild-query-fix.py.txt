@@ -1,7 +1,0 @@
-import os,subprocess,pathlib,json
-root=pathlib.Path('/Volumes/App/worktrees/09ff/Cell');q=pathlib.Path('/Volumes/App/codex/cell/blueprint-function-library/m4d/d4c');env=os.environ.copy();env.update(CARGO_HOME='/Volumes/App/codex/cell/blueprint-function-library/cargo-home',CARGO_TARGET_DIR='/Volumes/App/codex/cell/blueprint-function-library/build',TMPDIR='/Volumes/App/codex/cell/blueprint-function-library/m1a/tmp',NO_COLOR='true');env['PATH']='/Volumes/App/codex/Cell-raytrace-qa/rt5/browser-tools/wasm-cli/bin:'+env['PATH'];records=[]
-commands=[('native-package-query-fixed',['python3','scripts/package_macos_app.py','cell_editor','--offline','--update','--output',str(q/'native-app'),'--bundle-id','dev.cell.blueprint.typed.d4c','--theme','dark'],root),('web-build-query-fixed',['/Users/wcr/.cargo/bin/trunk','build','--offline','--locked','--dist',str(q/'web-dist')],root/'app/cell_editor')]
-for name,args,cwd in commands:
- with (q/(name+'.log')).open('w') as log:r=subprocess.run(args,cwd=cwd,env=env,stdout=log,stderr=subprocess.STDOUT)
- records.append({'name':name,'argv':args,'cwd':str(cwd),'exit':r.returncode});(q/'query-rebuild-commands.json').write_text(json.dumps(records,indent=2)+'\n');print(name,r.returncode,flush=True)
- if r.returncode:raise SystemExit(r.returncode)

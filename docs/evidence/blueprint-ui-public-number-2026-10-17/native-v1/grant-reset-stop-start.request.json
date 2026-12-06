@@ -1,7 +1,0 @@
-{
-  "instance": "3a28151b-8d07-4f3c-8139-48771f29e6c4",
-  "method": "run-stop",
-  "body": {
-    "run": "bprun:01a14590-40b7-77a2-84ea-7ce21b38ca27"
-  }
-}

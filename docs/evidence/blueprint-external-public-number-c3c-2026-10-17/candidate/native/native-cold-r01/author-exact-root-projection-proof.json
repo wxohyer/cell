@@ -1,7 +1,0 @@
-{
-  "attachment_projection": "official_16KiB_omission",
-  "attachment_bytes": 19203,
-  "definition": "bpdefinition:01a146cf-0e01-7eb3-a03a-9ef778a88794",
-  "slot": "bpslot:01a146cf-0e03-7d90-9d01-ff46fd42050f",
-  "scope": "complete untruncated query projection; aggregates may be officially omitted; frozen file hashes independently guarded"
-}

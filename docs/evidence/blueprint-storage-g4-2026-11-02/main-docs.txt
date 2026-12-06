@@ -1,2 +1,0 @@
-Documentation checks failed:
-- broken link: docs/evidence/blueprint-storage-g4-2026-11-02/budget-shape-review.md:5: r5/seeded-scale-100-23587-1793583887418.json

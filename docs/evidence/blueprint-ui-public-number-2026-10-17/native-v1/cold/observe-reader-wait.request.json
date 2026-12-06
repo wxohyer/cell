@@ -1,8 +1,0 @@
-{
-  "instance": "e7c407c5-99d8-49e2-9c81-80add052b80a",
-  "method": "wait",
-  "body": {
-    "operation": "2d9364ef-3433-4d30-a97f-bfa961554148",
-    "timeout_ms": 30000
-  }
-}

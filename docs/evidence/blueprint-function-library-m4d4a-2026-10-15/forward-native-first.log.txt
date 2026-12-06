@@ -1,8 +1,0 @@
-   Compiling ui_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/editor/ui)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.27s
-     Running tests/constructor_forwarded_authoring.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/constructor_forwarded_authoring-a0943046c60713a6)
-
-running 1 test
-test forwarded_library_constructor_uses_origin_owner_and_persists_actual_outer_address ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s

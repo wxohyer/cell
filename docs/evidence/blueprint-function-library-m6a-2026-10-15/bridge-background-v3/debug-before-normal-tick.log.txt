@@ -1,9 +1,0 @@
-   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/09ff/Cell/app/cell_editor)
-error[E0433]: cannot find `DebugCommand` in `blueprint`
-   --> app/cell_editor/src/ui/function_library_background_tests.rs:236:47
-    |
-236 |             .debug_control(&lease, blueprint::DebugCommand::StepInto, &mut live.host)
-    |                                               ^^^^^^^^^^^^ could not find `DebugCommand` in `blueprint`
-
-For more information about this error, try `rustc --explain E0433`.
-error: could not compile `cell_editor` (lib test) due to 1 previous error

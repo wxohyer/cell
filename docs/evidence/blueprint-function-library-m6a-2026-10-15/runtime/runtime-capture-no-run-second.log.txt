@@ -1,3 +1,0 @@
-   Compiling cell_runtime v0.1.0 (/Volumes/App/worktrees/09ff/Cell/runtime)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.14s
-  Executable unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_runtime-a06ba2d515eb306b)

@@ -1,1 +1,0 @@
-PASS: 5 Markdown link/location/fence checks; JSON parse; 11 original/copy log hashes; 16 selected source hashes (13/13 full pre-run capture matches); real archive/module physical hashes; EOF normalization; no line-suffixed links; evidence all-files and status-doc diff whitespace. No Cargo/source edits/commit. Full check_docs not run because it invokes Cargo metadata.

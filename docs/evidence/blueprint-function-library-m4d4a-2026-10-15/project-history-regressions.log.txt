@@ -1,9 +1,0 @@
-    Blocking waiting for file lock on build directory
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2m 43s
-     Running unittests src/lib.rs (/Volumes/App/codex/cell/blueprint-function-library/build/debug/deps/cell_project-802ff63e7fce15c5)
-
-running 2 tests
-test history::session_edit::session_history_body_tests::cold_history_body_preserves_validation_and_failed_delta_state ... ok
-test history::session_edit::session_history_body_tests::scoped_save_full_rewind_reopens_byte_redo_body_for_delta ... ok
-
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 272 filtered out; finished in 0.08s

@@ -1,4 +1,0 @@
-   Compiling cell_blueprint_function v0.1.0 (/Volumes/App/worktrees/09ff/Cell/blueprint_function)
-   Compiling cell_function_typed_fixture v0.1.0 (/Volumes/App/worktrees/09ff/Cell/examples/blueprint/typed_functions)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.72s
-     Running `/Volumes/App/codex/cell/blueprint-function-library/build/debug/cell-function-typed-vectors`

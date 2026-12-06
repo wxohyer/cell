@@ -1,7 +1,0 @@
-{
-  "run": "bprun:01a1477f-1116-7d70-a219-deaba4fe85cc",
-  "text": "Native typed：复合参数已生效",
-  "evidence": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/clean-source-deny-runs/typed/console-after-stop.jpeg",
-  "visible_run_suffix": "deaba4fe85cc",
-  "scope": "Root visually verified retained Console after original Stop; no raw Unicode byte readback claim"
-}

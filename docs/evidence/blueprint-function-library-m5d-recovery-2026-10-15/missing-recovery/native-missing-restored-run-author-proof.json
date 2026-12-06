@@ -1,8 +1,0 @@
-{
-  "before": "native-missing-restored.json",
-  "after": "native-missing-restored-after-run.json",
-  "full_result_equal": true,
-  "project_revision": 9,
-  "document_revision": 13,
-  "dirty": false
-}

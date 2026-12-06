@@ -1,6 +1,0 @@
-{
-  "run": "bprun:01a146f3-9d73-73c2-88cc-cda1aecff35c",
-  "text": "Cell Bytes：你好，世界！1234567890",
-  "evidence": "/Volumes/App/codex/cell/blueprint-function-library/m6/c3a/native-v1/driver-runs/buffer/buffer-console.jpeg",
-  "scope": "Root visually verified rendered Chinese and digits; screenshot is not Unicode byte readback"
-}

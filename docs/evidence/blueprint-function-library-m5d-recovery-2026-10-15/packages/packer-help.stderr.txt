@@ -1,1 +1,0 @@
-Malformed: usage: cell-function-pack seal INPUT.wasm OUTPUT.wasm | pack OUTPUT.cellfn --license license.txt=SOURCE --module code/name.wasm=SOURCE [--module ...] [--file docs/name.txt=SOURCE] | pack-dir OUTPUT_DIR <same options> | inspect PATH

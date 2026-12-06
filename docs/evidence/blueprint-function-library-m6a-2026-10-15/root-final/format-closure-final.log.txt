@@ -1,4 +1,0 @@
-Rust cfg/item scanner checks passed: 14 production/exclusion/offset cases and 3 malformed-source refusals.
-Header inventory checks passed: 8 envelope/DTO/production cases and 8 explicit-field cases.
-Registry negative checks passed: 12 missing identity, foreign family, unknown version, header/DTO coverage and serialization audit cases.
-Current Cell baseline verified: 74 format families, 78 envelope/codec header types; schema identity, current version and automation inventory agree.

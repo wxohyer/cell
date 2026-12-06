@@ -2915,6 +2915,12 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             Ok(uploads) => uploads,
             Err(error) => return Err((error.into(), app)),
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut renderer = renderer;
+        #[cfg(not(target_arch = "wasm32"))]
+        if std::env::var("CELL_UI_RETAINED_LAYER").ok().as_deref() == Some("0") {
+            renderer.set_retained_layer_enabled(false);
+        }
         let mut state = Self {
             input_trace: Default::default(),
             mesh_provenance: Default::default(),
@@ -3735,6 +3741,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         if result.is_err() {
             // No-op if a Web frame submitted its offscreen work before reporting surface loss.
             self.surface_cache.finish_frame(&mut self.renderer, false);
+            self.renderer.finish_retained_layer_frame(false);
         }
         result
     }
@@ -4108,6 +4115,19 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         #[cfg(not(target_arch = "wasm32"))]
         let output = Some(output);
         if let Some(output) = &output {
+            let physical_size = (self.physical_size.width, self.physical_size.height);
+            if let Err(error) = self.renderer.prepare_retained_layer(
+                context,
+                &mut encoder,
+                &mut pins,
+                physical_size,
+                self.clear_color,
+            ) {
+                log::debug!(
+                    target: "cell_ui_surface",
+                    "retained UI layer deferred to direct paint: {error}"
+                );
+            }
             let view = output
                 .texture
                 .create_view(&wgpu::TextureViewDescriptor::default());
@@ -4126,6 +4146,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.defer_gpu_submission(error);
             return Err(HostRenderError::Resources(error));
         }
+        self.renderer.finish_retained_layer_frame(true);
         self.surface_cache
             .mark_submitted(&mut self.renderer, context);
         for (index, outcome) in surface_receipts {

@@ -1,5 +1,9 @@
 use super::external_image::{ExternalImageEncoding, ExternalImageRegistry, ExternalImageTarget};
 use super::resources::UiResourceScope;
+use super::retained_layer::{
+    MAX_RETAINED_SEGMENTS, RetainedCompositeStep, RetainedSegmentPlan, RetainedUiKey,
+    RetainedUiLayer, RetainedUiStats,
+};
 use super::target_pool::UiTargetPool;
 use super::vector::{PreparedVector, VectorGpuStats, VectorRenderer};
 use crate::core::resource_budget::{
@@ -486,6 +490,8 @@ pub struct UiMeshRenderer {
     draw_images: Vec<DrawImage>,
     external_images: ExternalImageRegistry,
     surface_targets: UiTargetPool,
+    retained_layer: RetainedUiLayer,
+    mesh_content_revision: u64,
     vector_errors: Vec<String>,
     pipeline_main: wgpu::RenderPipeline,
     pipeline_external_srgb: wgpu::RenderPipeline,
@@ -847,6 +853,8 @@ impl UiMeshRenderer {
                 super::external_image::ExternalImageError::Resources(error) => error,
                 _ => ResourceBudgetError::WrongDomain,
             })?,
+            retained_layer: RetainedUiLayer::new(device, format),
+            mesh_content_revision: 0,
             draw_images: Vec::new(),
             vector_errors: Vec::new(),
             pipeline_main,
@@ -1040,6 +1048,7 @@ impl UiMeshRenderer {
                 DrawImage::Atlas => {}
             }
         }
+        self.retained_layer.pin_active_segments(pins)?;
         Ok(())
     }
 
@@ -1407,6 +1416,7 @@ impl UiMeshRenderer {
             }
             self.num_vertices = 0;
             self.num_indices = 0;
+            self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
             self.primitive_ranges.clear();
             self.draw_ranges.clear();
             self.paint_range_count = 0;
@@ -1452,6 +1462,7 @@ impl UiMeshRenderer {
             // those same bytes must restore their active counts even though no upload is needed.
             self.num_vertices = vertices.len() as u32;
             self.num_indices = indices.len() as u32;
+            self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
             self.primitive_ranges = compiled.primitive_ranges;
             self.paint_range_count = compiled.paint_range_count;
             self.mesh_upload_bytes = 0;
@@ -1523,6 +1534,7 @@ impl UiMeshRenderer {
         self.mesh_upload_bytes = vertex_upload_bytes.saturating_add(index_upload_bytes);
         self.num_vertices = vertices.len() as u32;
         self.num_indices = indices.len() as u32;
+        self.mesh_content_revision = self.mesh_content_revision.wrapping_add(1);
         self.resource_error = None;
         Ok(())
     }
@@ -2240,6 +2252,178 @@ impl UiMeshRenderer {
             .submit_tracked(encoder.finish(), pins);
     }
 
+    /// Toggle whole-window retained UI layer compositing (default: enabled).
+    pub fn set_retained_layer_enabled(&mut self, enabled: bool) {
+        self.retained_layer.set_enabled(enabled);
+    }
+
+    pub fn retained_layer_enabled(&self) -> bool {
+        self.retained_layer.enabled()
+    }
+
+    pub fn retained_layer_stats(&self) -> RetainedUiStats {
+        self.retained_layer.stats()
+    }
+
+    /// Prepare the whole-window retained UI layer for the upcoming swapchain pass.
+    ///
+    /// - Frame 0 after any UI change: draws directly (zero extra pass during resize/drag).
+    /// - Frame 1 with unchanged UI: bakes static UI segment(s) once into offscreen textures.
+    /// - Frames 2+ with unchanged UI (e.g. continuous 3D/pathtrace rendering): skips all UI
+    ///   rasterization and composites via 1 fullscreen triangle per static segment + live
+    ///   `ExternalImage` viewport quad(s).
+    pub fn prepare_retained_layer(
+        &mut self,
+        ctx: &RenderContext,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+        physical_size: (u32, u32),
+        clear_color: Color,
+    ) -> Result<bool, ResourceBudgetError> {
+        if !Arc::ptr_eq(ctx.device_resources(), &self.scope.domain) {
+            return Err(ResourceBudgetError::WrongDomain);
+        }
+        if !self.retained_layer.enabled()
+            || self.debug_mode != UiDebugMode::Normal
+            || self.num_indices == 0
+            || self.vertex_buffer.is_none()
+            || self.index_buffer.is_none()
+        {
+            self.retained_layer.clear_frame_activation();
+            return Ok(false);
+        }
+
+        let mut segment_plans: Vec<RetainedSegmentPlan> = Vec::new();
+        let mut steps: Vec<RetainedCompositeStep> = Vec::new();
+        let mut surface_target_ptrs: Vec<(ExternalImageId, usize)> = Vec::new();
+        let mut current_start: Option<usize> = None;
+        let mut current_indices: u64 = 0;
+
+        let flush_static = |start: &mut Option<usize>,
+                            end: usize,
+                            index_count: &mut u64,
+                            segment_plans: &mut Vec<RetainedSegmentPlan>,
+                            steps: &mut Vec<RetainedCompositeStep>| {
+            if let Some(s) = start.take() {
+                let segment_index = segment_plans.len();
+                let opaque_clear = steps.is_empty();
+                segment_plans.push(RetainedSegmentPlan {
+                    draw_indices: s..end,
+                    opaque_clear,
+                    index_count: *index_count,
+                });
+                steps.push(RetainedCompositeStep::BlitSegment {
+                    segment_index,
+                    opaque_replace: opaque_clear,
+                });
+                *index_count = 0;
+            }
+        };
+
+        for (draw_index, (range, image)) in
+            self.draw_ranges.iter().zip(&self.draw_images).enumerate()
+        {
+            let is_live_external = match image {
+                DrawImage::External(id) => {
+                    if let Some(surface_target) = self.surface_targets.get(*id) {
+                        surface_target_ptrs.push((*id, Arc::as_ptr(surface_target) as usize));
+                        false
+                    } else {
+                        true
+                    }
+                }
+                DrawImage::Atlas | DrawImage::Prepared(_) => false,
+            };
+            if is_live_external {
+                flush_static(
+                    &mut current_start,
+                    draw_index,
+                    &mut current_indices,
+                    &mut segment_plans,
+                    &mut steps,
+                );
+                steps.push(RetainedCompositeStep::LiveExternalDraw { draw_index });
+            } else {
+                if current_start.is_none() {
+                    current_start = Some(draw_index);
+                }
+                current_indices =
+                    current_indices.saturating_add(u64::from(range.end - range.start));
+            }
+        }
+        flush_static(
+            &mut current_start,
+            self.draw_ranges.len(),
+            &mut current_indices,
+            &mut segment_plans,
+            &mut steps,
+        );
+
+        if segment_plans.is_empty() || segment_plans.len() > MAX_RETAINED_SEGMENTS {
+            self.retained_layer.clear_frame_activation();
+            return Ok(false);
+        }
+
+        let key = RetainedUiKey::new(
+            self.mesh_content_revision,
+            physical_size,
+            self.logical_size,
+            self.translation,
+            clear_color,
+            self.target_format,
+            self.uploaded_font,
+            self.uploaded_images,
+            surface_target_ptrs,
+        );
+
+        let bake_plans = self.retained_layer.begin_prepare(
+            ctx.device(),
+            &self.scope,
+            pins,
+            key,
+            segment_plans,
+            steps,
+        )?;
+        if let Some(plans) = bake_plans {
+            let encoded_clear = self.surface_encoded_clear_color(clear_color);
+            for (seg_index, plan) in plans.iter().enumerate() {
+                let target_view = &self
+                    .retained_layer
+                    .segment_target(seg_index)
+                    .expect("allocated retained UI segment")
+                    .view;
+                let load_color = if plan.opaque_clear {
+                    encoded_clear
+                } else {
+                    Color::TRANSPARENT
+                };
+                let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                    label: Some("render.ui.retained_layer.bake"),
+                    color_attachments: &[Some(RenderPassColorAttachment {
+                        view: target_view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(load_color),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                self.draw_main_range(&mut pass, plan.draw_indices.clone());
+            }
+        }
+        Ok(self.retained_layer.is_active_for_frame())
+    }
+
+    /// Resolve whether the encoder carrying any newly baked retained UI layer entered the GPU queue.
+    pub fn finish_retained_layer_frame(&mut self, submitted: bool) {
+        self.retained_layer.finish_frame(submitted);
+    }
+
     /// Appends the UI pass after producer passes in the same command encoder.
     /// The caller owns submission and presentation.
     pub fn encode_to_view_with_grid(
@@ -2273,7 +2457,11 @@ impl UiMeshRenderer {
 
             match self.debug_mode {
                 UiDebugMode::Normal => {
-                    self.draw_main(&mut pass);
+                    if grid.is_none() && self.retained_layer.is_active_for_frame() {
+                        self.draw_retained_composite(&mut pass);
+                    } else {
+                        self.draw_main(&mut pass);
+                    }
                 }
                 UiDebugMode::Wireframe => {
                     self.draw_wireframe(&mut pass);
@@ -2345,7 +2533,11 @@ impl UiMeshRenderer {
     }
 
     fn draw_main<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
-        if self.num_indices == 0 {
+        self.draw_main_range(pass, 0..self.draw_ranges.len());
+    }
+
+    fn draw_main_range<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, range_slice: Range<usize>) {
+        if self.num_indices == 0 || range_slice.is_empty() {
             return;
         }
         if let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer) {
@@ -2355,7 +2547,10 @@ impl UiMeshRenderer {
             pass.set_bind_group(2, &self.image_bind_group, &[]);
             pass.set_vertex_buffer(0, vertex.slice(..));
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
-            for (range, image) in self.draw_ranges.iter().zip(&self.draw_images) {
+            for (range, image) in self.draw_ranges[range_slice.clone()]
+                .iter()
+                .zip(&self.draw_images[range_slice])
+            {
                 let binding = match image {
                     DrawImage::Atlas => &self.image_bind_group,
                     DrawImage::Prepared(image) => &image.bind_group,
@@ -2378,6 +2573,62 @@ impl UiMeshRenderer {
                 });
                 pass.set_bind_group(2, binding, &[]);
                 pass.draw_indexed(range.clone(), 0, 0..1);
+            }
+        }
+    }
+
+    fn draw_retained_composite<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>) {
+        let mut ui_buffers_bound = false;
+        for &step in self.retained_layer.steps() {
+            match step {
+                RetainedCompositeStep::BlitSegment {
+                    segment_index,
+                    opaque_replace,
+                } => {
+                    let Some(segment) = self.retained_layer.segment_target(segment_index) else {
+                        continue;
+                    };
+                    pass.set_pipeline(if opaque_replace {
+                        self.retained_layer.pipeline_replace()
+                    } else {
+                        self.retained_layer.pipeline_premultiplied()
+                    });
+                    pass.set_bind_group(0, &segment.bind_group, &[]);
+                    pass.draw(0..3, 0..1);
+                    ui_buffers_bound = false;
+                }
+                RetainedCompositeStep::LiveExternalDraw { draw_index } => {
+                    let Some(range) = self.draw_ranges.get(draw_index) else {
+                        continue;
+                    };
+                    let Some(DrawImage::External(id)) = self.draw_images.get(draw_index) else {
+                        continue;
+                    };
+                    let Some(binding) = self.resolve_image_bind_group(*id) else {
+                        continue;
+                    };
+                    let (Some(vertex), Some(index)) = (&self.vertex_buffer, &self.index_buffer)
+                    else {
+                        continue;
+                    };
+                    let encoded = self.resolve_image_target(*id).is_some_and(|target| {
+                        target.encoding() != ExternalImageEncoding::LinearPremultiplied
+                    });
+                    pass.set_pipeline(if encoded {
+                        &self.pipeline_external_srgb
+                    } else {
+                        &self.pipeline_main
+                    });
+                    if !ui_buffers_bound {
+                        pass.set_bind_group(0, &self.uniform_bind_group, &[]);
+                        pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+                        pass.set_vertex_buffer(0, vertex.slice(..));
+                        pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
+                        ui_buffers_bound = true;
+                    }
+                    pass.set_bind_group(2, binding, &[]);
+                    pass.draw_indexed(range.clone(), 0, 0..1);
+                }
             }
         }
     }

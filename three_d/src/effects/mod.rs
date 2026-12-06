@@ -1,5 +1,6 @@
-//! Bounded, deterministic teaching effects. Pure author data and analytical evaluation.
+//! 有界特效作者数据及解析层求值。
 mod evaluate;
+mod fire;
 mod json;
 pub use json::validate_json;
 mod validate;
@@ -8,6 +9,7 @@ mod volume_evaluate;
 mod volume_validate;
 use crate::asset::{AssetRef, LocalId};
 pub use evaluate::*;
+pub use fire::*;
 use serde::{Deserialize, Serialize};
 pub use volume::*;
 
@@ -32,6 +34,13 @@ pub struct EffectAsset {
     /// An omitted collection means no volume layers. Explicit null is invalid.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub volumes: Vec<ProceduralGasVolume>,
+    /// 由支持实时求解的预览宿主消费的烟火配置。
+    #[serde(
+        default,
+        deserialize_with = "crate::asset::present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub fire: Option<FireDefinition>,
     #[serde(
         default,
         deserialize_with = "crate::asset::present",

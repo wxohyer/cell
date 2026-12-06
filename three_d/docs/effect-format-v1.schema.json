@@ -792,6 +792,42 @@
       "required": [],
       "additionalProperties": false
     },
+    "fire": {
+      "type": "object",
+      "properties": {
+        "grid": {
+          "type": "object",
+          "properties": {
+            "voxel_size": { "type": "number", "minimum": 0.02, "maximum": 4 },
+            "max_voxels": { "type": "integer", "minimum": 4096, "maximum": 262144 }
+          },
+          "required": ["voxel_size", "max_voxels"],
+          "additionalProperties": false
+        },
+        "emitter": {
+          "type": "object",
+          "properties": {
+            "shape": { "enum": ["sphere", "disk"] },
+            "position": {
+              "type": "array",
+              "items": { "type": "number", "minimum": -100, "maximum": 100 },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "radius": { "type": "number", "minimum": 0.01, "maximum": 16 },
+            "flame": { "type": "number", "minimum": 0, "maximum": 1 },
+            "heat": { "type": "number", "minimum": 0, "maximum": 100 },
+            "smoke": { "type": "number", "minimum": 0, "maximum": 100 }
+          },
+          "required": ["shape", "position", "radius", "flame", "heat", "smoke"],
+          "additionalProperties": false
+        },
+        "buoyancy": { "type": "number", "minimum": 0, "maximum": 20 },
+        "flame_brightness": { "type": "number", "minimum": 0, "maximum": 20 }
+      },
+      "required": ["grid", "emitter", "buoyancy", "flame_brightness"],
+      "additionalProperties": false
+    },
     "effect": {
       "type": "object",
       "properties": {
@@ -865,6 +901,9 @@
         "metadata": {
           "$ref": "#/$defs/metadata"
         },
+        "fire": {
+          "$ref": "#/$defs/fire"
+        },
         "volumes": {
           "type": "array",
           "items": {
@@ -888,6 +927,14 @@
         "surfaces"
       ],
       "additionalProperties": false,
+      "if": { "required": ["fire"] },
+      "then": {
+        "properties": {
+          "emitters": { "maxItems": 0 },
+          "surfaces": { "maxItems": 0 },
+          "volumes": { "maxItems": 0 }
+        }
+      },
       "anyOf": [
         {
           "properties": {
@@ -912,6 +959,9 @@
               "minItems": 1
             }
           }
+        },
+        {
+          "required": ["fire"]
         }
       ]
     },

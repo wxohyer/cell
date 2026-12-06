@@ -350,28 +350,24 @@ fn material_document(texture: AssetRef) -> AssetDocument {
 }
 
 fn demand_texture_binding(version: ResourceVersion, usage: TextureUsage) -> TextureBinding {
-    let (id, color_space, channels) = match usage {
-        TextureUsage::BaseColor => ("base", ColorSpace::Srgb, TextureChannels::Rgba),
-        TextureUsage::MetallicRoughness => (
-            "mr",
-            ColorSpace::Linear,
-            TextureChannels::RoughnessGreenMetallicBlue,
-        ),
-        TextureUsage::Normal => (
-            "normal",
-            ColorSpace::Linear,
-            TextureChannels::NormalRgbPositiveY,
-        ),
-        TextureUsage::Occlusion => ("ao", ColorSpace::Linear, TextureChannels::Red),
-        TextureUsage::Emissive => ("emissive", ColorSpace::Srgb, TextureChannels::Rgb),
-        TextureUsage::SpecularWeight => (
-            "specular-weight",
-            ColorSpace::Linear,
-            TextureChannels::Alpha,
-        ),
-        TextureUsage::SpecularColor => ("specular-color", ColorSpace::Srgb, TextureChannels::Rgb),
+    let id = match usage {
+        TextureUsage::BaseColor => "base",
+        TextureUsage::MetallicRoughness => "mr",
+        TextureUsage::Normal => "normal",
+        TextureUsage::Occlusion => "ao",
+        TextureUsage::Emissive => "emissive",
+        TextureUsage::SpecularWeight => "specular-weight",
+        TextureUsage::SpecularColor => "specular-color",
+        TextureUsage::Transmission => "transmission",
+        TextureUsage::Clearcoat => "clearcoat",
+        TextureUsage::ClearcoatRoughness => "clearcoat-roughness",
+        TextureUsage::ClearcoatNormal => "clearcoat-normal",
+        TextureUsage::SheenColor => "sheen-color",
+        TextureUsage::SheenRoughness => "sheen-roughness",
+        TextureUsage::Anisotropy => "anisotropy",
         TextureUsage::MatCap => unreachable!("PBR demand fixture"),
     };
+    let (color_space, channels) = usage.expected_color_and_channels();
     TextureBinding {
         id: local(id),
         texture: AssetRef {

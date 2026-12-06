@@ -205,6 +205,21 @@ fn model_camera_reuses_uploaded_scene_and_exposure_only_resolves() {
     let before_move = output_pixels(&context, &images);
     assert_ne!(before_move, raw);
 
+    preview.set_model_display_profile(Some(
+        cell_3d::render_recipe::RecipeDisplayProfile::LinearClamp,
+    ));
+    let work = frame(
+        &context,
+        &mut images,
+        &mut preview,
+        true,
+        Default::default(),
+    );
+    assert!(work.resolved && !work.encoded_batch);
+    assert_eq!(preview.status().completed_spp, 2);
+    assert_eq!(preview.status().working_epoch, Some(original.epoch));
+    let before_move = output_pixels(&context, &images);
+
     // A paused orbit edit holds the last Trace image and starts no new sample.
     preview.set_paused(true);
 

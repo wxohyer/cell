@@ -700,6 +700,7 @@ pub fn bundle() -> Value {
         "observation_only":true
     });
     bundle["view_intent"] = view_intent();
+    bundle["model_preview"] = super::model_preview_protocol::bundle();
     bundle["function_packages"] = json!({"tools":super::import_protocol::inputs().into_iter().filter(|(name, ..)| !name.starts_with("resource.import3d.")).map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
     bundle["import3d"] = json!({"tools":super::import_protocol::inputs().into_iter().filter(|(name, ..)| name.starts_with("resource.import3d.")).map(|(name,description,schema)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>()});
     bundle["editor_ui"] = json!({"tools":super::editor_ui_protocol::inputs().into_iter().map(|(name,description,schema,_)|json!({"name":name,"description":description,"inputSchema":schema})).collect::<Vec<_>>(),"limits":super::editor_ui_protocol::limits()});

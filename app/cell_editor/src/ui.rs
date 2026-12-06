@@ -23,6 +23,9 @@ mod automation_breakpoints;
 mod automation_debug;
 #[path = "ui/automation_lifecycle.rs"]
 mod automation_lifecycle;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "ui/automation_model_preview.rs"]
+mod automation_model_preview;
 #[path = "ui/automation_runtime.rs"]
 mod automation_runtime;
 #[path = "ui/basic_edit.rs"]

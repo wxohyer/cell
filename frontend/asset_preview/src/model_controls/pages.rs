@@ -488,9 +488,13 @@ impl<'a> Page<'a> {
         }
         self.group("PBR 通道", true, |page| {
             for (index, map) in material.maps.iter().enumerate() {
-                let optional = matches!(
+                let optional = !matches!(
                     map.usage,
-                    TextureUsage::SpecularWeight | TextureUsage::SpecularColor
+                    TextureUsage::BaseColor
+                        | TextureUsage::MetallicRoughness
+                        | TextureUsage::Normal
+                        | TextureUsage::Occlusion
+                        | TextureUsage::Emissive
                 );
                 if !optional || map.binding.is_some() {
                     page.material_map(index, map);
@@ -667,6 +671,19 @@ impl<'a> Page<'a> {
             page.trace_select(TraceField::Scale);
             page.trace_select(TraceField::Batch);
         });
+        self.group("降噪与抗噪", true, |page| {
+            page.trace_select(TraceField::Denoise);
+            page.scalar(
+                "高光抗火萤",
+                Scalar::FilterGlossy,
+                (0., 1.),
+                0.05,
+                "2",
+                false,
+            );
+            page.trace_select(TraceField::ClampIndirect);
+            page.trace_select(TraceField::Sampling);
+        });
         self.group("显示设置", true, |page| {
             page.trace_select(TraceField::Display);
         });
@@ -708,18 +725,12 @@ impl<'a> Page<'a> {
         });
         self.group("高级参数", false, |page| {
             for f in [
-                TraceField::Sampling,
                 TraceField::Normal,
                 TraceField::Mask,
                 TraceField::Diagnostic,
-                TraceField::Denoise,
                 TraceField::Background,
             ] {
-                if f == TraceField::Denoise {
-                    page.note("OIDN 降噪 · 交互预览关闭");
-                } else {
-                    page.trace_select(f);
-                }
+                page.trace_select(f);
             }
         });
     }

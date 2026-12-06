@@ -60,7 +60,7 @@ pub struct MaterialDefinitionEdit {
     pub alpha: AlphaMode,
     pub double_sided: bool,
     /// Retained bindings in their original relative order, followed by new ones.
-    /// Omitted baseline bindings are removed. At most seven unique PBR usages.
+    /// Omitted baseline bindings are removed. At most 14 unique PBR usages.
     pub textures: Vec<MaterialTextureBindingEdit>,
 }
 impl MaterialDefinitionEdit {
@@ -90,7 +90,7 @@ impl MaterialDefinitionEdit {
         author_revision: u64,
         request_id: SemanticRequestId,
     ) -> Result<SemanticActionRequest, ProjectCommandError> {
-        if self.textures.len() > 7 {
+        if self.textures.len() > TextureUsage::MAX_PBR_BINDINGS {
             return Err(budget_error());
         }
         self.base.validate().map_err(super::super::asset_error)?;
@@ -175,7 +175,7 @@ impl MaterialDefinitionEdit {
         &self,
         baseline: &MaterialAsset,
     ) -> Result<(), ProjectCommandError> {
-        if self.textures.len() > 7 {
+        if self.textures.len() > TextureUsage::MAX_PBR_BINDINGS {
             return Err(budget_error());
         }
         if !matches!(baseline.model, MaterialModel::Pbr { .. }) {
@@ -216,7 +216,7 @@ impl MaterialDefinitionEdit {
             } else {
                 saw_new = true;
                 // Validation-only slots never leave this function or enter a Command.
-                (0..=7)
+                (0..=TextureUsage::MAX_PBR_BINDINGS)
                     .map(|suffix| {
                         LocalId::new(format!("validation-{ordinal}-{suffix}"))
                             .expect("bounded constant identity")
@@ -227,7 +227,7 @@ impl MaterialDefinitionEdit {
                             .iter()
                             .any(|item| item.existing_id.as_ref() == Some(id))
                     })
-                    .expect("seven bindings cannot occupy eight candidates")
+                    .expect("14 bindings cannot occupy 15 candidates")
             };
             candidate.textures.push(binding.binding(id));
         }
@@ -290,6 +290,13 @@ fn usage_index(usage: TextureUsage) -> u8 {
         TextureUsage::SpecularWeight => 5,
         TextureUsage::SpecularColor => 6,
         TextureUsage::MatCap => 7,
+        TextureUsage::Transmission => 8,
+        TextureUsage::Clearcoat => 9,
+        TextureUsage::ClearcoatRoughness => 10,
+        TextureUsage::ClearcoatNormal => 11,
+        TextureUsage::SheenColor => 12,
+        TextureUsage::SheenRoughness => 13,
+        TextureUsage::Anisotropy => 14,
     }
 }
 
@@ -423,7 +430,7 @@ pub(super) fn parse(
     let SemanticValue::List(bindings) = &values[&name("textures")] else {
         return Err(invalid("textures requires a complete list"));
     };
-    if bindings.len() > 7 {
+    if bindings.len() > TextureUsage::MAX_PBR_BINDINGS {
         return Err(budget_error());
     }
     let mut result = Vec::with_capacity(bindings.len());

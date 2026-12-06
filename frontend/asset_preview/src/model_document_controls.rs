@@ -74,6 +74,121 @@ impl ModelDocument {
         self.mode.key()
     }
 
+    pub fn available_viewport_modes(&self) -> Vec<&'static str> {
+        DisplayMode::ALL
+            .into_iter()
+            .filter(|mode| self.mode_available(*mode))
+            .map(DisplayMode::key)
+            .collect()
+    }
+
+    pub fn trace_preference_enabled(&self) -> bool {
+        #[cfg(feature = "pathtrace")]
+        {
+            self.trace.preference_enabled
+        }
+        #[cfg(not(feature = "pathtrace"))]
+        {
+            false
+        }
+    }
+
+    pub fn has_loaded_mesh(&self) -> bool {
+        matches!(self.data.as_deref(), Some(ModelPreviewData::Mesh { .. }))
+    }
+
+    pub fn lighting_values(&self) -> (f32, f32, f32) {
+        (
+            self.exposure,
+            self.environment_rotation.to_degrees(),
+            self.environment_intensity,
+        )
+    }
+
+    pub fn camera_summary(&self) -> [f32; 5] {
+        self.camera_values().map(|v| v as f32)
+    }
+
+    pub fn trace_status_snapshot(
+        &self,
+    ) -> (bool, bool, bool, (u32, u32), Option<[u32; 2]>, String) {
+        let mut progress = (0, self.controls.trace_samples());
+        let mut size = None;
+        let mut paused = false;
+        let mut cancelled = false;
+        let active = self.mode == DisplayMode::Trace;
+        let status = if active {
+            #[cfg(feature = "pathtrace")]
+            {
+                let feedback = self.trace_feedback();
+                progress = feedback.progress;
+                size = feedback.size;
+                paused = self.trace.view.paused;
+                cancelled = self.trace.view.cancelled;
+                feedback.status
+            }
+            #[cfg(not(feature = "pathtrace"))]
+            {
+                "当前构建未包含光追".into()
+            }
+        } else if self.mode_available(DisplayMode::Trace) {
+            "在视口选择“光追”开始采样".into()
+        } else if DisplayMode::Trace.available(self.data.as_deref()) {
+            "在系统设置中开启“模型预览光追”".into()
+        } else if !cfg!(feature = "pathtrace") {
+            "当前构建未包含光追".into()
+        } else if self.data.is_none() {
+            "等待模型加载".into()
+        } else {
+            "当前资源不支持网格光追".into()
+        };
+        (active, paused, cancelled, progress, size, status)
+    }
+
+    /// Switch viewport display mode (`wire` / `clay` / `material` / `trace`) using the exact
+    /// same path as clicking the viewport segmented control.
+    pub fn set_viewport_mode_by_key(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut impl PreviewProjectPort,
+        asset: AssetId,
+        key: &str,
+    ) -> Result<(), String> {
+        let Some(mode) = DisplayMode::ALL.into_iter().find(|mode| mode.key() == key) else {
+            return Err(format!("未知的模型视口模式: {key}"));
+        };
+        if !self.mode_available(mode) {
+            return Err(if mode == DisplayMode::Trace {
+                if !cfg!(feature = "pathtrace") {
+                    "当前构建未启用 pathtrace 特性".into()
+                } else if !self.trace_preference_enabled() {
+                    "请先开启“模型预览光追”偏好设置".into()
+                } else {
+                    "当前模型尚未加载完成或不支持网格光追".into()
+                }
+            } else {
+                format!("当前模型不支持切换到 {key} 模式")
+            });
+        }
+        #[cfg(feature = "pathtrace")]
+        self.trace.select_mode_explicitly();
+        if mode == DisplayMode::Trace {
+            #[cfg(feature = "pathtrace")]
+            if self.mode != DisplayMode::Trace {
+                self.trace.view.paused = false;
+                self.trace.view.cancelled = false;
+            }
+            self.controls.tab = ControlTab::Ray;
+            self.playback.pause();
+        }
+        self.set_display_mode(ui, mode);
+        #[cfg(feature = "pathtrace")]
+        self.sync_model_trace(ui, controller, asset);
+        #[cfg(not(feature = "pathtrace"))]
+        let _ = (controller, asset);
+        Ok(())
+    }
+
     pub(super) fn active_light_environment(
         &self,
     ) -> Option<&Arc<crate::model_lighting::ModelEnvironment>> {
@@ -220,32 +335,12 @@ impl ModelDocument {
                 details.intensity = self.environment_intensity;
             }
             ControlTab::Ray => {
-                details.trace_progress = (0, self.controls.trace_samples());
-                details.trace_status = if self.mode == DisplayMode::Trace {
-                    #[cfg(feature = "pathtrace")]
-                    {
-                        let feedback = self.trace_feedback();
-                        details.trace_progress = feedback.progress;
-                        details.trace_size = feedback.size;
-                        details.trace_paused = self.trace.view.paused;
-                        details.trace_cancelled = self.trace.view.cancelled;
-                        feedback.status
-                    }
-                    #[cfg(not(feature = "pathtrace"))]
-                    {
-                        "当前构建未包含光追".into()
-                    }
-                } else if self.mode_available(DisplayMode::Trace) {
-                    "在视口选择“光追”开始采样".into()
-                } else if DisplayMode::Trace.available(self.data.as_deref()) {
-                    "在系统设置中开启“模型预览光追”".into()
-                } else if !cfg!(feature = "pathtrace") {
-                    "当前构建未包含光追".into()
-                } else if self.data.is_none() {
-                    "等待模型加载".into()
-                } else {
-                    "当前资源不支持网格光追".into()
-                };
+                let (_, paused, cancelled, progress, size, status) = self.trace_status_snapshot();
+                details.trace_progress = progress;
+                details.trace_size = size;
+                details.trace_paused = paused;
+                details.trace_cancelled = cancelled;
+                details.trace_status = status;
             }
             ControlTab::Stage => {}
         }
@@ -456,7 +551,31 @@ impl ModelDocument {
             }
             #[cfg(not(feature = "pathtrace"))]
             A::TracePause | A::TraceCancel => return false,
-            A::TraceChoice(TraceField::Denoise, index) if index != 0 => return false,
+            A::TraceFilterGlossy(v) if !v.is_finite() => return false,
+            A::TraceChoice(TraceField::Denoise, _) => {
+                // 实时 GPU 降噪属于非破坏性显示后处理，切换不触发 Host 重建也不重置已累积 SPP。
+                self.controls.apply(&action);
+                #[cfg(feature = "pathtrace")]
+                if self.mode == DisplayMode::Trace {
+                    self.trace
+                        .view
+                        .producer
+                        .set_model_denoise(self.controls.trace_denoise_mode());
+                }
+                return true;
+            }
+            A::TraceFilterGlossy(_) | A::TraceChoice(TraceField::ClampIndirect, _) => {
+                // 抗火萤与间接光钳制直接作用于当前 GPU 光追任务，无需重新请求 Host 场景。
+                self.controls.apply(&action);
+                #[cfg(feature = "pathtrace")]
+                if self.mode == DisplayMode::Trace {
+                    self.trace.view.producer.set_model_anti_noise(
+                        self.controls.trace_filter_glossy,
+                        self.controls.trace_clamp_indirect(),
+                    );
+                }
+                return true;
+            }
             A::TraceChoice(..) | A::TraceBounces(_) => {
                 self.controls.apply(&action);
                 #[cfg(feature = "pathtrace")]
@@ -541,6 +660,13 @@ fn describe_maps(
         TextureUsage::Emissive,
         TextureUsage::SpecularWeight,
         TextureUsage::SpecularColor,
+        TextureUsage::Transmission,
+        TextureUsage::Clearcoat,
+        TextureUsage::ClearcoatRoughness,
+        TextureUsage::ClearcoatNormal,
+        TextureUsage::SheenColor,
+        TextureUsage::SheenRoughness,
+        TextureUsage::Anisotropy,
     ]
     .map(|usage| {
         let binding = material
@@ -568,6 +694,17 @@ fn describe_maps(
             TextureUsage::SpecularColor => {
                 specular.map(|p| p.specular_color.map(scalar_label).join(" / "))
             }
+            TextureUsage::Transmission => specular.map(|p| scalar_label(p.transmission.factor)),
+            TextureUsage::Clearcoat => specular.map(|p| scalar_label(p.clearcoat.weight)),
+            TextureUsage::ClearcoatRoughness => {
+                specular.map(|p| scalar_label(p.clearcoat.roughness))
+            }
+            TextureUsage::ClearcoatNormal => None,
+            TextureUsage::SheenColor => {
+                specular.map(|p| p.sheen.tint.map(scalar_label).join(" / "))
+            }
+            TextureUsage::SheenRoughness => specular.map(|p| scalar_label(p.sheen.roughness)),
+            TextureUsage::Anisotropy => specular.map(|p| scalar_label(p.anisotropy.strength)),
             TextureUsage::MatCap => None,
         };
         ControlMaterialMap {
@@ -623,6 +760,7 @@ fn texture_map_thumbnail(
             let color = match channels {
                 TextureChannels::Rgba => [r, g, b, a],
                 TextureChannels::Red => [r, r, r, 255],
+                TextureChannels::Green => [g, g, g, 255],
                 TextureChannels::Alpha => [a, a, a, 255],
                 _ => [r, g, b, 255],
             };

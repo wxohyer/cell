@@ -21,7 +21,7 @@ pub struct CpuMetadataFootprint {
 /// trees coexist during construction; retaining old results or concurrent calls
 /// needs an independent caller bound. Not a CPU allowance or ledger re-count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 pub(crate) struct StatsCpuMetadataLayout {
     pub returned_stats_inline_bytes: u64,
     pub returned_by_class_heap_upper_bytes: u64,
@@ -31,7 +31,7 @@ pub(crate) struct StatsCpuMetadataLayout {
     pub missing_result_lifetime_bound: bool,
 }
 // No wildcard: adding a ResourceClass requires reviewing this bound.
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 fn resource_class_ordinal(class: ResourceClass) -> usize {
     match class {
         ResourceClass::Geometry => 0,
@@ -50,7 +50,7 @@ fn resource_class_ordinal(class: ResourceClass) -> usize {
 impl DeviceBudget {
     /// Typed scratch for stats(), using the same limits the actual ledger
     /// enforces. This computes no stats and creates no temporary collection.
-    #[cfg(any(feature = "pathtrace", test))]
+    #[cfg(test)]
     pub(crate) fn static_stats_cpu_metadata(
         limits: DeviceBudgetLimits,
     ) -> Result<StatsCpuMetadataLayout> {

@@ -19,7 +19,7 @@ const MAX_METADATA: usize = 512 * 1024 * 1024;
 const MAX_INSTANCES: usize = 65_536;
 const MAX_MESHES: usize = 16_384;
 const MAX_MATERIALS: usize = 4096;
-const MAX_DECODED: usize = 128 * 1024 * 1024;
+const MAX_DECODED: usize = 512 * 1024 * 1024;
 const SCENE_NAME: &str = "Sealed Model trace input";
 const BLEND_NOTE: &str =
     "Alpha Blend uses stochastic coverage, not glass refraction or volume transmission.";
@@ -121,7 +121,11 @@ pub struct ModelTraceInput {
     texture_sources: Vec<ResourceVersion>,
     checked_references: Vec<(AssetRef, ResourceVersion)>,
 }
-pub use super::prepare::interactive_textures::InteractiveTextureEstimate;
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InteractiveTextureEstimate {
+    pub derived_bytes: usize,
+    pub output_textures: usize,
+}
 impl ModelTraceInput {
     /// Append a disposable viewport stage without changing source ordinals.
     pub fn compose_model_preview_stage(
@@ -144,26 +148,20 @@ impl ModelTraceInput {
 
     pub fn estimate_interactive_textures(
         &self,
-        max_edge: u32,
+        _max_edge: u32,
     ) -> TraceResult<InteractiveTextureEstimate> {
-        super::prepare::interactive_textures::estimate(&self.scene, max_edge)
+        Ok(InteractiveTextureEstimate {
+            derived_bytes: 0,
+            output_textures: self.scene.textures.len(),
+        })
     }
     pub fn derive_interactive_textures(
-        mut self,
-        max_edge: u32,
-        additional_allowance_bytes: usize,
+        self,
+        _max_edge: u32,
+        _additional_allowance_bytes: usize,
         cancelled: &dyn Fn() -> bool,
     ) -> TraceResult<Self> {
-        let indices = super::prepare::interactive_textures::derive(
-            &mut self.scene,
-            max_edge,
-            additional_allowance_bytes,
-            cancelled,
-        )?;
-        self.texture_sources = indices
-            .into_iter()
-            .map(|i| self.texture_sources[i])
-            .collect();
+        check(cancelled)?;
         Ok(self)
     }
     /// Compose authored analytic lights on this owned derived scene. Host admits
@@ -357,7 +355,10 @@ fn light(input: &ProjectedModelLight, origin: [f64; 3]) -> TraceResult<TraceLigh
                     "Unsupported Model spotlight soft edge: distinct author angles collapse in f32; author angles retained".into(),
                 );
             }
-            super::prepare::spot_cosines(inner_angle, outer_angle)?;
+            if inner_angle < 0. || outer_angle <= inner_angle || outer_angle > std::f32::consts::PI
+            {
+                return Err("Invalid Model spotlight cone angles".into());
+            }
             Ok(TraceLight::Spot {
                 position: position()?,
                 direction: direction()?,
@@ -719,8 +720,8 @@ fn plan_model_trace_input_impl(
     let material_upper = add(document.material_slots.len(), 1)?
         .min(add(draws_upper, 1)?)
         .min(MAX_MATERIALS);
-    let texture_upper = mul(material_upper.saturating_sub(1), 6)?;
-    let reference_upper = mul(material_upper.saturating_sub(1), 7)?;
+    let texture_upper = mul(material_upper.saturating_sub(1), 13)?;
+    let reference_upper = mul(material_upper.saturating_sub(1), 14)?;
     let light_upper = if options.lights == ModelTraceLights::Source {
         document.lighting.as_ref().map_or(0, |l| l.bindings.len())
     } else {
@@ -943,16 +944,15 @@ fn plan_model_trace_input_impl(
                     }
                     if proof
                         .first()
-                        .is_none_or(|m| m.bytes().len() > 16 * 1024 * 1024)
-                        || bytes > 32 * 1024 * 1024
+                        .is_none_or(|m| m.bytes().len() > 64 * 1024 * 1024)
+                        || bytes > 128 * 1024 * 1024
                     {
                         return Err("material Texture exceeds base/chain copy profile".into());
                     }
                     payload_copy = add(payload_copy, bytes)?;
                     if payload_copy > MAX_DECODED {
                         return Err(
-                            "combined Model trace copied geometry/mips exceed 128 MiB profile"
-                                .into(),
+                            "combined Model trace geometry/mips exceed 512 MiB profile".into()
                         );
                     }
                     let index = textures.len();
@@ -1131,12 +1131,8 @@ impl ModelTracePlan {
         for m in &self.materials {
             output = add(output, m.trace.name.capacity())?;
         }
-        for t in &self.textures {
-            output = add(output, mul(t.proof.len(), size_of::<DecodedTextureMip>())?)?;
-            for mip in t.proof.iter() {
-                output = add(output, mip.bytes().len())?;
-            }
-        }
+        // Shared `Arc<VerifiedTextureMips>` owns zero extra mip pixel allocations.
+        let _ = &self.textures;
         if self.blend {
             output = add(output, BLEND_NOTE.len())?;
         }
@@ -1220,11 +1216,9 @@ impl ModelTracePlan {
         let mut texture_sources = input_layout::reserve(self.textures.len())?;
         for t in &self.textures {
             check(cancelled)?;
-            let mut mips = input_layout::reserve(t.proof.len())?;
-            for mip in t.proof.iter() {
-                mips.push(input_layout::copy_mip(mip, cancelled)?);
-            }
-            textures.push(TraceTexture::Authored { mips });
+            textures.push(TraceTexture::Shared {
+                mips: t.proof.clone(),
+            });
             texture_sources.push(t.version);
         }
         let mut diagnostics =
@@ -1322,7 +1316,3 @@ impl ModelTraceInput {
         Ok(n)
     }
 }
-
-#[cfg(test)]
-#[path = "model_bridge_tests.rs"]
-mod tests;

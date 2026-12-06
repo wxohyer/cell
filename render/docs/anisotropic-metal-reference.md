@@ -75,7 +75,7 @@ PDF 归一化，也不能将拒绝样本重抽为有效样本而继续使用原 
 
 ## 独立 CPU 参考的覆盖
 
-入口为[参考测试](../tests/pathtrace_anisotropy_reference.rs)和
+入口为参考测试（`../tests/pathtrace_anisotropy_reference.rs`）和
 [独立 f64 数学实现](../tests/support/anisotropy_reference.rs)。实现不调用 GPU、shader
 解释器或生产采样函数。独立参考只读取系数作为待比较数据，不把该表当成各向异性真值。
 同一测试入口的方向表测试另行调用 CPU 生成器，再用独立积分作为 oracle。
@@ -160,7 +160,7 @@ E_total_old(wo) = 1 + E_aniso(wo) - E_iso(wo.z)
 
 ## 方向性能量表与首批 CPU 资格
 
-[CPU 生成器](../src/pathtrace/anisotropy_energy.rs)采用每材质 `129 mu × 33 phi` 的方向性 `E/B` 表，利用轴对称将 `phi` 折叠到
+CPU 生成器（`../src/pathtrace/anisotropy_energy.rs`）采用每材质 `129 mu × 33 phi` 的方向性 `E/B` 表，利用轴对称将 `phi` 折叠到
 第一象限。定义 `E` 为单位 Fresnel 单次散射方向反照率，`B` 为同一积分中乘上
 `(1 - wo·h)⁵` 的 Schlick 基函数，因此一般 Schlick 单次散射能量是
 `F0 E + (F90 - F0) B`。
@@ -279,8 +279,8 @@ Glossy/Anisotropic 节点采用与 Principled 不同的强度映射。
 两者依旧采用 Cycles 相关 Smith，Multi-GGX 的能量保留与 Cell 方向可分离补偿不同。
 面积灯均值差仅作模型差异诊断，不设逐像素等价门。
 
-固定脚本见 [render_cycles.py](../tests/fixtures/anisotropic-metal-v1/render_cycles.py)，
-完整Job回归见 [pathtrace_anisotropy_jobs.rs](../tests/pathtrace_anisotropy_jobs.rs)。
+固定脚本见 render_cycles.py（`../tests/fixtures/anisotropic-metal-v1/render_cycles.py`），
+完整Job回归见 pathtrace_anisotropy_jobs.rs（`../tests/pathtrace_anisotropy_jobs.rs`）。
 本阶段先用共同平面和偏置矩形光验证实际实例传递；它不替代原计划的完整球面画质矩阵。
 
 ## 冻结条件后的 Cycles 对照计划
@@ -288,7 +288,7 @@ Glossy/Anisotropic 节点采用与 Principled 不同的强度映射。
 以下是首阶段制定的完整画质计划，尚未全部执行。首阶段函数级GPU及恢复阶段的实际执行状态
 以阶段证据为准；计划本身不代表已完成。
 固定网格规格、相机、线性辐亮度、材质参数矩阵、采样和输出约束位于
-[机器可读对照配方](../tests/fixtures/anisotropic-metal-v1/comparison-plan.json)。
+机器可读对照配方（`../tests/fixtures/anisotropic-metal-v1/comparison-plan.json`）。
 执行时导出同一份显式切线网格供两引擎读取，记录实际closure/版本，不能以各自默认球体替代。
 
 1. 冻结 Blender 版本、build hash、Cycles 源码提交、渲染设备／后端和脚本哈希；保存 `.blend`

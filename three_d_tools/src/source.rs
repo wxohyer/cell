@@ -100,7 +100,14 @@ pub(crate) fn parse_root(
         .filter(|(_, name)| {
             matches!(
                 name.as_str(),
-                "KHR_materials_ior" | "KHR_materials_specular" | "KHR_materials_emissive_strength"
+                "KHR_materials_ior"
+                    | "KHR_materials_specular"
+                    | "KHR_materials_emissive_strength"
+                    | "KHR_materials_transmission"
+                    | "KHR_materials_volume"
+                    | "KHR_materials_clearcoat"
+                    | "KHR_materials_anisotropy"
+                    | "KHR_materials_sheen"
             )
         })
         .map(|(index, name)| {
@@ -207,6 +214,11 @@ pub(crate) fn supported_extension(name: &str) -> bool {
             | "KHR_materials_ior"
             | "KHR_materials_specular"
             | "KHR_materials_emissive_strength"
+            | "KHR_materials_transmission"
+            | "KHR_materials_volume"
+            | "KHR_materials_clearcoat"
+            | "KHR_materials_anisotropy"
+            | "KHR_materials_sheen"
     )
 }
 
@@ -263,10 +275,15 @@ fn validate_extensions(raw: &serde_json::Value) -> ImportResult<()> {
                             "KHR_materials_ior"
                                 | "KHR_materials_specular"
                                 | "KHR_materials_emissive_strength"
+                                | "KHR_materials_transmission"
+                                | "KHR_materials_volume"
+                                | "KHR_materials_clearcoat"
+                                | "KHR_materials_anisotropy"
+                                | "KHR_materials_sheen"
                         ) {
                             require(
                                 location == Location::Material,
-                                "IOR/specular/emissive strength extension must belong to a material",
+                                "PBR material extension must belong to a material",
                             )?;
                         }
                         // Known payloads contain textureInfo objects with their own
@@ -967,7 +984,7 @@ impl IdentityTable {
                 locators.insert(format!("binding/{index}/{usage}"));
             }
             for (usage, info, ..) in
-                crate::material::specular_infos(&parsed.raw["materials"][index])
+                crate::material::extension_texture_infos(&parsed.raw["materials"][index])
             {
                 if info.is_some() {
                     locators.insert(format!("binding/{index}/{usage}"));

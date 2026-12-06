@@ -192,18 +192,21 @@ fn complete_definition_schema_preflight_is_bounded_before_source_requests() {
                     panic!()
                 };
                 let first = textures[0].clone();
-                textures.extend(std::iter::repeat_n(first, 7));
+                textures.extend(std::iter::repeat_n(
+                    first,
+                    cell_3d::asset::TextureUsage::MAX_PBR_BINDINGS,
+                ));
             }
             5 => {
                 fields.insert(
                     name("extra"),
-                    SemanticValue::List(vec![SemanticValue::Null; 513]),
+                    SemanticValue::List(vec![SemanticValue::Null; 1025]),
                 );
             }
             6 => {
                 fields.insert(
                     name("extra"),
-                    SemanticValue::List(vec![SemanticValue::Number(1.); 129]),
+                    SemanticValue::List(vec![SemanticValue::Number(1.); 257]),
                 );
             }
             _ => unreachable!(),

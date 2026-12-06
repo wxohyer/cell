@@ -156,7 +156,7 @@ pub struct PoolCpuMetadataForecast {
 /// strong/weak allocations, drop tails, retirement, factory and eviction peaks
 /// are excluded, not proven absent by transient_upper_bytes == 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg(any(feature = "pathtrace", test))]
+#[cfg(test)]
 pub(crate) struct StaticRegisteredPoolCpuMetadata {
     pub max_registered_entries: usize,
     pub direct: CpuMetadataFootprint,
@@ -216,7 +216,7 @@ impl<T> SharedGpuResource<T> {
     }
 }
 impl<T> SharedGpuPool<T> {
-    #[cfg(any(feature = "pathtrace", test))]
+    #[cfg(test)]
     pub(crate) fn static_registered_cpu_metadata(
         max_registered_entries: usize,
         nested: ImmutableNestedCpuMetadata,

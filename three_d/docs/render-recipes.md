@@ -60,7 +60,7 @@ Arena 从不可变 base 场景组合派生结果，反复切换不累加构件�
 
 `RenderRecipeParameters`已包含相机rebase frame／完整光学、当前追踪／输出参数、Stage／Studio
 与临时材质覆盖；Source locator、HDR文件引用和独立envelope仍属于Host。
-[Native作业快照](../../arena/raytrace/docs/render-job-snapshots.md)复用此DTO；项目作者 DTO 与 scene_editor Adapter 已提供；App 注册、GUI 和实际消费仍需后续接入。shadow catcher及高级材质仍按后续阶段推进，不能因DTO存在而标记完成。
+正式项目作者 `RenderRecipeAsset`（`cell.render_recipe` v1）与 `scene_editor` Adapter、GUI 预览及 Native CLI（`cell_render_recipe` / `cell_editor_cli recipe`）均已复用此 DTO；原实验台 `arena/raytrace` 已移除。
 
 
 ## 完整请求参数

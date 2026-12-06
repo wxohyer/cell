@@ -197,22 +197,10 @@ pub(super) fn fields(
     let usage: TextureUsage = enumeration(&fields[&name("usage")])?;
     let color_space: ColorSpace = enumeration(&fields[&name("color_space")])?;
     let channels: TextureChannels = enumeration(&fields[&name("channels")])?;
-    let expected = match usage {
-        TextureUsage::BaseColor => (ColorSpace::Srgb, TextureChannels::Rgba),
-        TextureUsage::MetallicRoughness => (
-            ColorSpace::Linear,
-            TextureChannels::RoughnessGreenMetallicBlue,
-        ),
-        TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
-        TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
-        TextureUsage::SpecularWeight => (ColorSpace::Linear, TextureChannels::Alpha),
-        TextureUsage::SpecularColor | TextureUsage::Emissive => {
-            (ColorSpace::Srgb, TextureChannels::Rgb)
-        }
-        TextureUsage::MatCap => {
-            return Err(invalid("PBR texture action accepts only seven PBR usages"));
-        }
-    };
+    if usage == TextureUsage::MatCap {
+        return Err(invalid("PBR texture action does not accept MatCap usage"));
+    }
+    let expected = usage.expected_color_and_channels();
     if (color_space, channels) != expected {
         return Err(invalid("texture usage/color_space/channels mismatch"));
     }
@@ -317,10 +305,10 @@ pub(super) fn parse(
             {
                 return Err(invalid("Material already has this texture usage"));
             }
-            if material.textures.len() >= 7 {
+            if material.textures.len() >= TextureUsage::MAX_PBR_BINDINGS {
                 return Err(error(
                     ProjectErrorCode::BudgetExceeded,
-                    "PBR material supports at most seven texture usages",
+                    "PBR material exceeds maximum texture usage budget",
                 ));
             }
             Ok(Edit::Add(fields))

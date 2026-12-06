@@ -789,5 +789,5 @@ fn subsurface_preview_sphere_is_the_same_canonical_closed_shell() {
         ..Default::default()
     };
     let prepared = prepare::prepare(&source).unwrap();
-    assert!(prepared.input_profile().contains("subsurface"));
+    assert!(prepared.features().has_subsurface);
 }

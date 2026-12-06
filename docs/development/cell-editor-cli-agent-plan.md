@@ -53,7 +53,7 @@ A0 完成后依据真实改动面校准估时。
 
 优先复用现有 [receipt contract](../../app/cell_editor_cli/tests/receipt_contract.rs)、
 [batch contract](../../app/cell_editor_cli/tests/batch_contract.rs)、
-[engine 的真实 Session 回归](../../app/cell_editor/src/automation/engine.rs)、
+[engine 的真实 Session 回归](../../app/cell_editor/src/automation/engine/mod.rs)、
 [来源查询测试](../../project/src/source_query_tests.rs)与
 [runtime 测试](../../app/cell_editor/src/headless_runtime/tests.rs)。这些是已存在的代码与
 历史证据，本规划未重新执行；新增验证聚焦 Agent 展开、结果消费、真实进程故障与成本。

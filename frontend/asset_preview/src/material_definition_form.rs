@@ -163,14 +163,14 @@ pub(super) fn validate(edit: &MaterialDefinitionEdit) -> Result<(), ()> {
         double_sided: edit.double_sided,
         textures: vec![],
     };
-    if edit.textures.len() > 7 {
+    if edit.textures.len() > TextureUsage::MAX_PBR_BINDINGS {
         return Err(());
     }
     for (index, binding) in edit.textures.iter().enumerate() {
         material.textures.push(TextureBinding {
             id: binding.existing_id.clone().unwrap_or_else(|| {
                 // 这些临时校验身份不进入命令，须避免与合法来源分配的 LocalId 冲突。
-                (0..=7)
+                (0..=TextureUsage::MAX_PBR_BINDINGS)
                     .map(|suffix| {
                         LocalId::new(format!("draft-{index}-{suffix}"))
                             .expect("bounded temporary identity")
@@ -181,7 +181,7 @@ pub(super) fn validate(edit: &MaterialDefinitionEdit) -> Result<(), ()> {
                             .iter()
                             .any(|binding| binding.existing_id.as_ref() == Some(id))
                     })
-                    .expect("seven bindings cannot occupy eight candidates")
+                    .expect("14 bindings cannot occupy 15 candidates")
             }),
             texture: binding.texture,
             usage: binding.usage,
@@ -463,20 +463,8 @@ pub(super) fn options(
     }
 }
 fn fresh(reference: AssetRef, usage: TextureUsage) -> MaterialTextureBindingEdit {
-    let (color_space, channels) = match usage {
-        TextureUsage::BaseColor => (ColorSpace::Srgb, TextureChannels::Rgba),
-        TextureUsage::MetallicRoughness => (
-            ColorSpace::Linear,
-            TextureChannels::RoughnessGreenMetallicBlue,
-        ),
-        TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
-        TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
-        TextureUsage::SpecularWeight => (ColorSpace::Linear, TextureChannels::Alpha),
-        TextureUsage::SpecularColor | TextureUsage::Emissive => {
-            (ColorSpace::Srgb, TextureChannels::Rgb)
-        }
-        TextureUsage::MatCap => unreachable!(),
-    };
+    assert_ne!(usage, TextureUsage::MatCap);
+    let (color_space, channels) = usage.expected_color_and_channels();
     MaterialTextureBindingEdit {
         existing_id: None,
         texture: reference,

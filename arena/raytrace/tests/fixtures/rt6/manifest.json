@@ -1,9 +1,0 @@
-{
-  "gpu20_commit": "0cb9357949174e67c68be4935252d35fe7d8f72b",
-  "fixture_sha256": {
-    "gpu20-materials-compact4-v2.json": "1a2114177de2981096f7f656c3ee8e513b416dbb064b2e1ed1951f18f303be7b",
-    "gpu20-materials-extended8-v2.json": "afdb0bb8c55d834e1a0f9a283f905cc9ad1b5fece08c49523d2ef0ad5544a766",
-    "specularTexture-png16-original.glb": "4cfad64d82fb5e7335e3cbd30b38caf09d5aab611f77e81eb3c98590ff823903",
-    "specularColorTexture-png16-original.glb": "c340cd5c36ad145f649d2fad1dd61e50945f028d8ef799cd2be989d4eadc28e3"
-  }
-}

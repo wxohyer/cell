@@ -7,7 +7,7 @@
 [环境 manifest](environment-manifest.json) 记录同源 1K HDR/EXR 的官方 URL、大小、SHA-256、
 API MD5 与取得时间。素材为 [Studio Small 09](https://polyhaven.com/a/studio_small_09)，
 [官方许可](https://polyhaven.com/license) 为 CC0；原文件只留在本机 ignored Host cache。
-可用 [下载脚本](../../../../arena/raytrace/scripts/fetch-environments.py) 重建缓存；脚本和菜单均
+可用 下载脚本（`../../../../arena/raytrace/scripts/fetch-environments.py`） 重建缓存；脚本和菜单均
 核对摘要，不覆盖已有不匹配文件。
 
 EXR 先校验单层 RGB(A)、half/float 全分辨率通道、重合 data/display window、线性

@@ -594,20 +594,6 @@ impl RenderRecipeDocument {
         #[cfg(feature = "pathtrace")]
         {
             self.refresh_trace_buttons(ui);
-            let ratio = self
-                .trace
-                .enabled
-                .then(|| self.trace.producer.controlled_display_aspect_ratio())
-                .flatten();
-            ui.runtime_mut()
-                .scene_mut()
-                .with_widget_mut_preserving_structure(self.viewport, |w| {
-                    w.as_any_mut()
-                        .downcast_mut::<ImageViewport>()
-                        .unwrap()
-                        .set_image_aspect_ratio(ratio)
-                        .expect("validated fixed Recipe dimensions");
-                });
         }
         let changed = ui
             .runtime_mut()
@@ -1242,7 +1228,7 @@ impl RecipeTraceView {
         let owners = self.producer.retained_inputs();
         let mut max_readback = 0u64;
         for data in &owners {
-            let bytes = TraceImage::owned_readback_layout_bytes::<u64>(
+            let bytes = TraceImage::readback_layout_bytes_with_catcher(
                 data.output().size[0],
                 data.output().size[1],
                 data.settings().debug_mode,
@@ -1369,11 +1355,10 @@ impl RecipeTraceView {
                 && self.qualified
                 && !self.cancelled
                 && (self.producer.needs_encode()
-                    || self.producer.has_controlled_pending_work()
                     || (!self.paused && self.producer.waiting_for_admission())))
                 || self.producer.has_retiring_work(),
             budget_deferred: active && self.qualified && self.deferred,
-            ..self.producer.controlled_readback_demand()
+            ..Default::default()
         }
     }
     pub(crate) fn status_text(&self) -> String {

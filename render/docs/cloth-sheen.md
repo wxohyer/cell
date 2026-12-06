@@ -81,7 +81,7 @@ Sheen 与 clearcoat／transmission 同时启用，也不支持与活动 Aniso �
   marker、关闭恢复、无玻璃／清漆误判及 digest profile。
 - `render/src/three_d/scene.rs`：432 字节、marker、加权色和休眠作者保留。
 - `render/tests/pathtrace_sheen_jobs.rs`：实际 RenderJob 线性图与独立方向反照率，
-  两 ABI、无去噪；[Cycles 同参输入](../tests/fixtures/cloth-sheen-v1/README.md)单独运行。
+  两 ABI、无去噪；Cycles 同参输入（`../tests/fixtures/cloth-sheen-v1/README.md`）单独运行。
 - 作者、Command、导入、Inspector 验证见[作者合同](../../editor/scene/docs/material-sheen-authoring.md)。
 
 GPU probe 需独占设备时段，并将 `CELL_SHEEN_OUTPUT` 指向 `/Volumes/App/codex` 下尚不存在的目录。

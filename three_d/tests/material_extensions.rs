@@ -984,3 +984,45 @@ fn subsurface_strict_wire_roundtrip_dormant_and_native_import() {
     extensions(&mut m).subsurface.weight = 0.5;
     assert!(extensions(&mut m).requires_rendering_extensions());
 }
+
+#[test]
+fn fourteen_pbr_maps_roundtrip_and_reject_channel_or_excess_binding_mismatches() {
+    let mut m = seven_maps();
+    for (n, usage) in [
+        (7, TextureUsage::Transmission),
+        (8, TextureUsage::Clearcoat),
+        (9, TextureUsage::ClearcoatRoughness),
+        (10, TextureUsage::ClearcoatNormal),
+        (11, TextureUsage::SheenColor),
+        (12, TextureUsage::SheenRoughness),
+        (13, TextureUsage::Anisotropy),
+    ] {
+        let (color_space, channels) = usage.expected_color_and_channels();
+        let mut binding = m.textures[0].clone();
+        binding.id = LocalId::new(format!("stable-slot-{n}")).unwrap();
+        binding.texture = AssetRef {
+            asset: SequenceIdGenerator::new(4_704_000 + n).generate(),
+            revision: None,
+        };
+        binding.usage = usage;
+        binding.color_space = color_space;
+        binding.channels = channels;
+        m.textures.push(binding);
+    }
+    assert_eq!(m.textures.len(), TextureUsage::MAX_PBR_BINDINGS);
+    m.validate().unwrap();
+    assert!(m.requires_pbr_extensions());
+    let doc = AssetDocument::new(AssetData::Material(m.clone()));
+    assert_eq!(doc.references().len(), 14);
+    assert_eq!(AssetDocument::decode(&doc.encode().unwrap()).unwrap(), doc);
+
+    let mut wrong_channel = m.clone();
+    wrong_channel.textures[9].channels = TextureChannels::Red;
+    assert!(wrong_channel.validate().is_err());
+
+    let mut duplicate = m;
+    let mut extra = duplicate.textures[0].clone();
+    extra.id = LocalId::new("stable-slot-14").unwrap();
+    duplicate.textures.push(extra);
+    assert!(duplicate.validate().is_err());
+}

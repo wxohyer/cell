@@ -111,6 +111,12 @@ pub fn map_trace_settings(t: &RecipeTrace) -> TraceSettings {
             RecipeBackground::Black => 3,
             RecipeBackground::Transparent => 4,
         },
+        filter_glossy: match t.normal_filter {
+            cell_3d::render_recipe::RecipeNormalFilter::Renormalize => 0.5,
+            cell_3d::render_recipe::RecipeNormalFilter::UnitMeanVmfGgx => 0.5,
+        },
+        clamp_direct: 0.0,
+        clamp_indirect: 10.0,
     }
 }
 

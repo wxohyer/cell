@@ -6,7 +6,7 @@ use cell_3d::{
 use eui::ExternalImageId;
 use math::Color32;
 
-pub(crate) const MATERIAL_MAP_COUNT: usize = 7;
+pub(crate) const MATERIAL_MAP_COUNT: usize = 14;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ControlTab {
@@ -87,6 +87,7 @@ pub enum ModelControlAction {
     ImportHdr,
     TraceChoice(TraceField, usize),
     TraceBounces(u8),
+    TraceFilterGlossy(f32),
     TracePause,
     TraceCancel,
     Handled,
@@ -104,6 +105,7 @@ pub enum TraceField {
     Diagnostic,
     Denoise,
     Background,
+    ClampIndirect,
 }
 
 impl TraceField {
@@ -121,12 +123,16 @@ impl TraceField {
                 ],
             ),
             Self::Display => ("输出曲线", &["高光压缩", "线性检查"]),
-            Self::Sampling => ("采样方式", &["独立随机", "低差异 · Sobol"]),
+            Self::Sampling => ("采样方式", &["独立随机 · PCG", "蓝噪低差异 · Sobol"]),
             Self::Normal => ("法线高光滤波", &["原有滤波", "高光抗锯齿 · 实验"]),
             Self::Mask => ("Mask 滤波", &["原有 mip", "基底超采样 · 实验"]),
             Self::Diagnostic => ("显示模式", &["完整渲染", "世界法线", "深度"]),
-            Self::Denoise => ("OIDN 降噪", &["关闭", "启用", "启用并预滤辅助图"]),
+            Self::Denoise => ("实时降噪", &["关闭", "轻度", "标准", "强力"]),
             Self::Background => ("背景", &["黑色", "环境", "白色", "18% 灰", "透明"]),
+            Self::ClampIndirect => (
+                "间接火萤钳制",
+                &["关闭", "5.0 · 强抑制", "10.0 · 标准", "20.0 · 宽松"],
+            ),
         }
     }
 }
@@ -139,8 +145,9 @@ pub struct ModelControlState {
     pub stage: usize,
     pub stage_color: Color32,
     pub material_slot: usize,
-    pub(super) trace_choices: [usize; 10],
+    pub(super) trace_choices: [usize; 11],
     pub trace_bounces: u8,
+    pub trace_filter_glossy: f32,
 }
 
 impl Default for ModelControlState {
@@ -152,23 +159,44 @@ impl Default for ModelControlState {
             stage: 0,
             stage_color: Color32::from_rgb(80, 88, 84),
             material_slot: 0,
-            trace_choices: [1, 2, 0, 0, 0, 0, 0, 0, 0, 1],
+            // Samples=64, Scale=65%, Batch=262k, Display=Narkowicz, Sampling=Sobol+BlueNoise,
+            // Normal=0, Mask=0, Diagnostic=Beauty, Denoise=Standard, Background=Env, ClampIndirect=10.0
+            trace_choices: [1, 2, 2, 0, 1, 0, 0, 0, 2, 1, 2],
             trace_bounces: 6,
+            trace_filter_glossy: 0.5,
         }
     }
 }
 impl ModelControlState {
-    pub(crate) fn trace_choice(&self, field: TraceField) -> usize {
+    pub fn trace_choice(&self, field: TraceField) -> usize {
         self.trace_choices[field as usize]
     }
 
-    pub(crate) fn trace_samples(&self) -> u32 {
+    pub fn trace_samples(&self) -> u32 {
         [16, 64, 256, 1024][self.trace_choice(TraceField::Samples)]
     }
 
-    #[cfg(feature = "pathtrace")]
-    pub(crate) fn trace_scale(&self) -> f32 {
+    pub fn trace_scale(&self) -> f32 {
         [0.25, 0.5, 0.65, 1.][self.trace_choice(TraceField::Scale)]
+    }
+
+    pub fn trace_batch_pixels(&self) -> u32 {
+        [4_096, 65_536, 262_144, 1_048_576][self.trace_choice(TraceField::Batch)]
+    }
+
+    #[cfg(feature = "pathtrace")]
+    pub fn trace_denoise_mode(&self) -> render::pathtrace::GpuDenoiseMode {
+        use render::pathtrace::GpuDenoiseMode;
+        [
+            GpuDenoiseMode::Off,
+            GpuDenoiseMode::Light,
+            GpuDenoiseMode::Standard,
+            GpuDenoiseMode::Strong,
+        ][self.trace_choice(TraceField::Denoise)]
+    }
+
+    pub fn trace_clamp_indirect(&self) -> f32 {
+        [0.0, 5.0, 10.0, 20.0][self.trace_choice(TraceField::ClampIndirect)]
     }
 
     pub fn apply(&mut self, action: &ModelControlAction) {
@@ -184,6 +212,9 @@ impl ModelControlState {
                 self.trace_choices[field as usize] = index
             }
             ModelControlAction::TraceBounces(n) => self.trace_bounces = n.clamp(1, 32),
+            ModelControlAction::TraceFilterGlossy(v) if v.is_finite() => {
+                self.trace_filter_glossy = v.clamp(0.0, 1.0)
+            }
             _ => {}
         }
     }
@@ -241,6 +272,13 @@ impl ControlMaterialMap {
             TextureUsage::MatCap => "MatCap",
             TextureUsage::SpecularWeight => "镜面反射权重",
             TextureUsage::SpecularColor => "镜面反射颜色",
+            TextureUsage::Transmission => "透射率",
+            TextureUsage::Clearcoat => "清漆强度",
+            TextureUsage::ClearcoatRoughness => "清漆粗糙度",
+            TextureUsage::ClearcoatNormal => "清漆法线",
+            TextureUsage::SheenColor => "光泽颜色",
+            TextureUsage::SheenRoughness => "光泽粗糙度",
+            TextureUsage::Anisotropy => "各向异性",
         }
     }
 }
@@ -261,6 +299,7 @@ impl ControlTextureBinding {
             TextureChannels::Rgba => "RGBA",
             TextureChannels::Rgb => "RGB",
             TextureChannels::Red => "R",
+            TextureChannels::Green => "G",
             TextureChannels::Alpha => "A",
             TextureChannels::RoughnessGreenMetallicBlue => "G 粗糙度 · B 金属度",
             TextureChannels::NormalRgbPositiveY => "RGB · +Y",

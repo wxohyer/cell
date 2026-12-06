@@ -156,7 +156,7 @@ pub(super) fn schema() -> ProjectDomainSchema {
         &["resource3d.document"],
         "Set a complete PBR definition atomically, preserving retained binding identities and order",
         vec![cell_project::domain_parameter(definition::ARGUMENT, Some(SemanticValueKind::Object), true,
-            "Complete base, extensions, alpha, double_sided and at most seven texture binding candidates; null id allocates a fresh Project identity")],
+            "Complete base, extensions, alpha, double_sided and at most 14 texture binding candidates; null id allocates a fresh Project identity")],
     ));
     ProjectDomainSchema {
         schema_version: SEMANTIC_SCHEMA_VERSION,
@@ -173,7 +173,7 @@ fn request_budget(request: &SemanticActionRequest) -> Result<(), ProjectCommandE
     }
     let (max_nodes, max_depth, max_numbers) = if request.operation.as_str() == definition::OPERATION
     {
-        (512, 7, 128)
+        (1024, 7, 256)
     } else {
         (128, 4, 32)
     };

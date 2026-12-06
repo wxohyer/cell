@@ -207,19 +207,12 @@ fn binding(
     uv_set: u8,
     transform: TextureTransform,
 ) -> TextureBinding {
-    let (color_space, channels) = match usage {
-        TextureUsage::BaseColor => (ColorSpace::Srgb, TextureChannels::Rgba),
-        TextureUsage::MetallicRoughness => (
-            ColorSpace::Linear,
-            TextureChannels::RoughnessGreenMetallicBlue,
-        ),
-        TextureUsage::Normal => (ColorSpace::Linear, TextureChannels::NormalRgbPositiveY),
-        TextureUsage::Occlusion => (ColorSpace::Linear, TextureChannels::Red),
-        TextureUsage::Emissive => (ColorSpace::Srgb, TextureChannels::Rgb),
-        TextureUsage::SpecularWeight => (ColorSpace::Linear, TextureChannels::Alpha),
-        TextureUsage::SpecularColor => (ColorSpace::Srgb, TextureChannels::Rgb),
-        TextureUsage::MatCap => unreachable!("MatCap uses a separate fixture"),
-    };
+    assert_ne!(
+        usage,
+        TextureUsage::MatCap,
+        "MatCap uses a separate fixture"
+    );
+    let (color_space, channels) = usage.expected_color_and_channels();
     TextureBinding {
         id: local(&format!("map-{usage:?}")),
         texture: reference(texture),
@@ -560,9 +553,7 @@ fn texel(usage: TextureUsage, x: usize, y: usize) -> [u8; 4] {
         TextureUsage::MetallicRoughness => [0, 32 + 62 * y, 32 + 62 * x, 255],
         TextureUsage::Normal => [72 + 40 * x, 72 + 40 * y, 224, 255],
         TextureUsage::Occlusion => [16 + 32 * x + 44 * y, 0, 0, 255],
-        TextureUsage::MatCap | TextureUsage::SpecularWeight | TextureUsage::SpecularColor => {
-            unreachable!("neutral rendering profile fixture")
-        }
+        _ => unreachable!("neutral rendering profile fixture"),
     }
 }
 
@@ -848,9 +839,7 @@ async fn map_color_spaces_and_normal_xy_scale_match_untextured_materials() {
                     }
                 }
                 TextureUsage::Normal | TextureUsage::MatCap => {}
-                TextureUsage::SpecularWeight | TextureUsage::SpecularColor => {
-                    unreachable!("neutral rendering profile fixture")
-                }
+                _ => unreachable!("neutral rendering profile fixture"),
             }
         }
         if usage == TextureUsage::Occlusion {

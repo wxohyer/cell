@@ -421,27 +421,9 @@ impl ModelDocument {
             let UiActionValue::Text(key) = &action.value else {
                 return false;
             };
-            let Some(mode) = DisplayMode::ALL.into_iter().find(|mode| mode.key() == key) else {
-                return false;
-            };
-            if !self.mode_available(mode) {
-                return false;
-            }
-            #[cfg(feature = "pathtrace")]
-            self.trace.select_mode_explicitly();
-            if mode == DisplayMode::Trace {
-                #[cfg(feature = "pathtrace")]
-                if self.mode != DisplayMode::Trace {
-                    self.trace.view.paused = false;
-                    self.trace.view.cancelled = false;
-                }
-                self.controls.tab = ControlTab::Ray;
-                self.playback.pause();
-            }
-            self.set_display_mode(ui, mode);
-            #[cfg(feature = "pathtrace")]
-            self.sync_model_trace(ui, _controller, _asset);
-            return true;
+            return self
+                .set_viewport_mode_by_key(ui, _controller, _asset, key)
+                .is_ok();
         }
         if let Some(nav) = ImageViewportAction::from_ui(action, self.viewport) {
             let size = ui

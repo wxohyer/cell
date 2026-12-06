@@ -691,11 +691,11 @@ fn model_trace_paused_actual_engine_cpu_probe() {
         .map(|instance| instance.world)
         .collect::<Vec<_>>();
     eprintln!(
-        "Engine first pose qualified: owned={} total={} triangles={} diagnostics={:?}",
+        "Engine first pose qualified: owned={} total={} prepared_bytes={} features={:?}",
         first.retained_owned_cpu_upper_bytes(),
         first.retained_cpu_upper_bytes(),
-        first.prepared().triangle_count(),
-        first.prepared().diagnostics()
+        first.prepared().retained_cpu_bytes().unwrap_or(0),
+        first.prepared().features()
     );
     let expected_textures = first.configured().texture_sources().to_vec();
     let expected_materials = first.configured().material_sources().to_vec();
@@ -1196,7 +1196,6 @@ fn distinct_trace_dto_with_same_key(
                 definition: source.definition().clone(),
                 configured: source.configured().clone(),
                 prepared: source.prepared().clone(),
-                render_plan: source.controlled_plan().cloned(),
                 source_origin: source.source_origin(),
                 prepared_origin: source.prepared_origin(),
                 camera: source.camera(),

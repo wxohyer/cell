@@ -31,8 +31,8 @@ fn managed_owner_reserve_is_retained_once_across_cold_and_derived_phases() {
             plain.statistics().managed_peak_bytes + reserve
         );
         assert_eq!(
-            cold.prepared().render_input_digest(),
-            plain.prepared().render_input_digest()
+            cold.prepared().content_digest(),
+            plain.prepared().content_digest()
         );
         let exact = cold.statistics().managed_peak_bytes;
         assert!(

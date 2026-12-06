@@ -1026,22 +1026,6 @@
       "constant_source": "input/src/config.rs"
     },
     {
-      "schema_id": "cell.render_job_snapshot",
-      "schema_version": 1,
-      "owner": "arena/raytrace/src/snapshot.rs",
-      "type": "RenderJobSnapshot",
-      "version_field": "schema_version",
-      "identity_field": "schema_id",
-      "identity_mode": "wire_field",
-      "identity_constant": "SNAPSHOT_SCHEMA_ID",
-      "version_constant": "SNAPSHOT_SCHEMA_VERSION",
-      "constant_source": "arena/raytrace/src/snapshot.rs",
-      "codec_sources": [
-        "arena/raytrace/src/snapshot.rs",
-        "arena/raytrace/src/cpu_json.rs"
-      ]
-    },
-    {
       "schema_id": "cell.render_recipe",
       "schema_version": 1,
       "owner": "three_d/src/render_recipe/asset.rs",
@@ -3389,11 +3373,6 @@
       "policy": "fixed_role_decode_and_validate"
     },
     {
-      "owner": "arena/raytrace/src/snapshot.rs",
-      "format": "cell.render_job_snapshot",
-      "policy": "strict_budgeted_unique_keys_decode_and_validate; provenance_and_actual_prepared_input_profile_verified_before_replay; exact_renderer_shader_identity_old_profile_rejected; derived_artifact_only_no_project_authority"
-    },
-    {
       "owner": "three_d/src/render_recipe/asset.rs",
       "format": "cell.render_recipe",
       "policy": "decode_then_validate"
@@ -4684,44 +4663,6 @@
       "count": 1,
       "review": "nested_dto_or_third_party",
       "families": []
-    },
-    {
-      "owner": "arena/raytrace/src/cpu_json.rs",
-      "function": "parse",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "nested_dto_or_third_party; admission_precedes_parser; snapshot_uses_strict_deserializer_callback",
-      "families": []
-    },
-    {
-      "owner": "arena/raytrace/src/snapshot.rs",
-      "function": "decode",
-      "serde_call": "serde_json::from_slice",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.render_job_snapshot"
-      ]
-    },
-    {
-      "owner": "arena/raytrace/src/snapshot.rs",
-      "function": "encode",
-      "serde_call": "serde_json::to_vec_pretty",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.render_job_snapshot"
-      ]
-    },
-    {
-      "owner": "arena/raytrace/src/snapshot.rs",
-      "function": "to_value",
-      "serde_call": "serde_json::to_value",
-      "count": 1,
-      "review": "owned_envelope_codec_or_nested_payload",
-      "families": [
-        "cell.render_job_snapshot"
-      ]
     },
     {
       "owner": "db/src/project_layout.rs",

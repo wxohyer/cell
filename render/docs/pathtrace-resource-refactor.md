@@ -19,7 +19,7 @@
 迟到的映射回调对已经关闭的接收端执行 `send(...).unwrap()`，再次 panic 并导致进程中止。
 超时的 GPU 执行或后端原因尚未归因；不能将后续清理修复称为根因性能修复。
 
-[光源测试 harness](../src/pathtrace/prepare/light_gpu_tests.rs)现保留原 30 秒 poll 上限，
+光源测试 harness（`../src/pathtrace/prepare/light_gpu_tests.rs`）现保留原 30 秒 poll 上限，
 等待本次提交并返回有阶段标识的原始错误；测试失败同时记录场景、Adapter、参数与种子。
 成功 poll 后检查映射回执，不再执行无界 `recv`。接收端已关闭时，迟到回调安全结束。
 两条不需要 GPU 的回归覆盖超时后迟到回调、成功映射、映射失败与缺失回执。
@@ -143,7 +143,7 @@ scratch，512/1024 输出分别约 1.33/5.33 MiB。这是布局推导，不是 R
 
 ## P04：分页累积与有界分块快照
 
-[累积页表](../src/pathtrace/tracer/accumulation.rs)使用固定 64 槽内联存储，每页取
+累积页表（`../src/pathtrace/tracer/accumulation.rs`）使用固定 64 槽内联存储，每页取
 96 MiB、实际 storage binding、最大 buffer 和单维 dispatch 上限的最小值。默认
 128 MiB binding 下，1080p 分为两页。所有页保持 Pixel96；相机、采样 key 和随机序列
 使用全局像素编号，只有 storage 下标转换为页内编号。Compact4 的 binding 数量不变。
@@ -153,7 +153,7 @@ resize 先成功准入所需的新页，再替换页表；失败保留原尺寸�
 GPU 校验也将所有页归约到同一份 32 字节摘要；单页通过不能授予整轮发布资格。
 采样参数和租约先全部准入，再编码该 tile 的各页，避免预算失败留下半个 tile 的写入。
 
-[分块快照](../src/pathtrace/tracer/snapshot.rs)只分配一个不超过 8 MiB 的 staging。
+分块快照（`../src/pathtrace/tracer/snapshot.rs`）只分配一个不超过 8 MiB 的 staging。
 每块由 Host 正常批次提交，真实 map 退休并 unmap 后再复用；页尾短块仅解码实际复制的
 像素数。快照期间冻结 owner、epoch、mutation、尺寸、配置和所需 SPP，拒绝采样与 resize。
 初始未采样配置也可冻结，保留 opaque Job 取消后产生零 SPP 图像的旧行为。
@@ -187,7 +187,7 @@ receiver 与诊断。预览 CPU 回归覆盖续块不重复计账。这里只记
 
 ## P05：定向验收与 Host 接入检查
 
-[分页快照集成测试](../tests/pathtrace_paged_snapshot.rs)包含两项显式 ignored 的 GPU 用例，
+分页快照集成测试（`../tests/pathtrace_paged_snapshot.rs`）包含两项显式 ignored 的 GPU 用例，
 专用 CI 通过 `--ignored --test-threads=1` 执行，未增加自动重试：
 
 | 用例 | 条件与断言 | 用例总 deadline |

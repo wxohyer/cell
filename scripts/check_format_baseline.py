@@ -2641,8 +2641,6 @@ def negative_checks():
            ('runtime UI future version',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.ui_runtime').update(schema_version=3)),
            ('wrong version field',lambda d:d['formats'][0].update(version_field='bogus_version')),
            ('fake constant',lambda d:d['formats'][0].update(version_constant='NOT_ACTUAL')),
-           ('registered Arena header',lambda d:next(v for v in d['formats'] if v['schema_id']=='cell.render_job_snapshot').update(type='MissingSnapshotEnvelope')),
-           ('registered Arena serialization',lambda d:d.update(serialization_boundary_audit=[v for v in d['serialization_boundary_audit'] if v['owner']!='arena/raytrace/src/snapshot.rs'])),
            ('unregistered versioned header',lambda d:d.update(formats=[v for v in d['formats'] if v['schema_id']!='cell.blueprint_breakpoints'])),
            ('unreviewed internal versioned DTO',lambda d:d.update(non_envelope_version_types=[v for v in d['non_envelope_version_types'] if not (v['owner']==P3_CODEC_OWNER and v['type']=='ObjectRef')])),
            ('unreviewed PinShape DTO',lambda d:d.update(non_envelope_version_types=[v for v in d['non_envelope_version_types'] if not (v['owner']==_PIN_SHAPE_SOURCE and v['type']=='PinShapeDelta')])),

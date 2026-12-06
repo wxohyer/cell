@@ -110,6 +110,10 @@ GUI 发现只返回 GUI，独立 `session list` 只返回 headless；headless at
 | `view` | `editor.view_intent` | 明确 asset 的激活、Layout/Logic 导航、UI 布局预览、fit、实际倍率 |
 | `observe` | `preview.observe` | 可选 `expected_generation`；运行态敏感内容脱敏 |
 | `perform` | `preview.perform` | 固定 `asset, expected_generation, target, action`；Focus / Activate / SetValue / UTF-8 selection / scroll |
+| `model-preview-observe` | `model.preview.observe` | 可选 `asset`；只读观察当前模型浏览器视口模式、光追状态/进度与实时降噪/抗噪参数 |
+| `model-preview-control` | `model.preview.control` | 固定 `asset, action`；纯视图控制模型视口、光追开关、À-Trous 实时降噪与抗噪/灯光/展台/相机参数 |
+| `cancel-prepared` | `command.cancel` | `prepared`；释放尚未消费的普通作者候选计划，不撤销已提交命令 |
+| `project-settings` | `project.settings` | `query: { project, expected_revision }`；正式只读 SettingsView |
 | `run-diagnostics-revoke` | `run.diagnostics.revoke` | `run, expected_grant_generation`，撤销确切当前运行的诊断能力；需要写 grant，不改作者历史 |
 
 旧格式迁移工具 `domain.migration.prepare` / `domain.migration.apply` 已移除，不在 capabilities
@@ -831,3 +835,37 @@ LibraryCall 的正式对象作者配置沿 `blueprint.property_set`，属性名 
 上下文不接受 Runtime handle、WidgetId、自报Owner或名字；未配置节点可保存，编译明确失败。
 Inspector Bridge 继续操作真实 retained 控件，同一当前 UI Logic 表面的 LibraryCall 也使用
 owning UI asset/Definition/graph 和原 PR/doc revision；切到 Layout 会退休旧观察及输入。
+
+## 模型浏览器与光追预览自动化
+
+`model.preview.observe` 与 `model.preview.control`（CLI 对应 `model-preview-observe` / `model-preview-control`）
+面向当前已打开的模型浏览器（`EditorKind::Model`），全部属于纯视图临时状态操作：
+
+- **授权与边界**：经 `start_view` 后台通过 `read_asset_metadata` 按确切 `ProjectRevision` 校验 `asset.view`，
+  回到 GUI 安全点复核后执行；不写入任何 Project 作者文档、不推进 `ProjectRevision`、不进入 Undo 历史，也不要求作者写租约。
+- **单一执行路径**：视口模式切换（`wire` / `clay` / `material` / `trace`）与模型控制页签动作均与 GUI 共用
+  `ModelDocument::set_viewport_mode_by_key`、`ModelDocument::handle_control_action` 和 `CellEditor::sync_model_controls`，
+  控制完成后自动同步侧边栏 UI 并返回最新观察快照（`author_content_modified: false`）。
+- **实时 GPU 降噪与抗噪覆盖**：
+  - `set_viewport_mode`（`wire` / `clay` / `material` / `trace`）、`set_ray_tracing_preference`（`enabled`）
+  - `set_trace_denoise`（`off` / `light` / `standard` / `strong`，实时 GPU À-Trous 引导降噪，不重置已累积 SPP）
+  - `set_trace_filter_glossy`（`0.0..=1.0`）、`set_trace_clamp_indirect`（`off` / `strong` / `standard` / `relaxed`）
+  - `set_trace_sampling`（`pcg` / `sobol`）、`set_trace_samples`（`16 | 64 | 256 | 1024`）、`set_trace_bounces`（`1..=32`）
+  - `set_trace_scale` / `set_trace_batch` / `set_trace_display` / `set_trace_diagnostic` / `set_trace_background`、`trace_pause_toggle` / `trace_cancel`
+  - `set_control_tab`、`set_exposure` / `set_environment_rotation` / `set_environment_intensity` / `set_light_preset` / `set_stage_preset` / `set_camera_preset` / `reset_camera`
+- 完整 JSON Schema 同源发布在 `capabilities.schemas.model_preview` 与 MCP `tools/list`。
+
+## 模块分层与工具分发结构
+
+`app/cell_editor/src/automation/` 保持全部公开路径与协议 v1 兼容，内部核心引擎按职责分层组织：
+
+- `engine/mod.rs`：`Automation` 协调器、`HostContext`、`pump` 与 `dispatch` 入口。
+- `engine/policy.rs`：请求分类、`HostAdmission` 准入闸门、checked context 规则与命令校验。
+- `engine/source_lease.rs`：`SourceLease`、worker 端只读源复核与共享 `run_checked_source_query`。
+- `engine/prepared.rs`：`PreparedPlan`、`Prepared` 审阅编码与单次应用生命周期。
+- `engine/receipts.rs`：操作回执、tombstone、确定性摘要及共享槽位/容量/pending 准入原语。
+- `engine/worker.rs`：`Finished` / `Completion` 与 panic-safe `spawn_completion` 后台派发器。
+- `engine/capabilities.rs`：Host 能力投影、域视图过滤与归档交付权限复核。
+- `engine/project_runner.rs`：后台 `ProjectSession` 查询、准备、保存与历史执行器。
+- `engine/*_engine.rs` 与 `engine/tests/`：各领域子引擎（import/function/resource/lifecycle/runtime/breakpoint/editor_ui/publication/session/result）及单元测试。
+- `mcp::tool_request`：MCP stdio 与 `cell_editor_bridge` CLI 共用的工具名到类型化 `Request` 分发入口，避免两套路由漂移。

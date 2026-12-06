@@ -30,6 +30,7 @@ enum Scalar {
     Intensity,
     Camera(CameraField),
     Bounces,
+    FilterGlossy,
 }
 
 impl Scalar {
@@ -40,6 +41,7 @@ impl Scalar {
             Self::Intensity => d.intensity,
             Self::Camera(field) => d.camera[field as usize],
             Self::Bounces => state.trace_bounces.into(),
+            Self::FilterGlossy => state.trace_filter_glossy,
         }
     }
     fn action(self, value: f32) -> ModelControlAction {
@@ -49,6 +51,7 @@ impl Scalar {
             Self::Intensity => ModelControlAction::Intensity(value),
             Self::Camera(field) => ModelControlAction::Camera(field, value),
             Self::Bounces => ModelControlAction::TraceBounces(value.round().clamp(1., 32.) as u8),
+            Self::FilterGlossy => ModelControlAction::TraceFilterGlossy(value.clamp(0.0, 1.0)),
         }
     }
 }
@@ -634,6 +637,48 @@ mod tests {
                 .unwrap()
                 .selected()),
             Some(Some(0))
+        );
+
+        let find_bound = |pred: fn(Binding) -> bool| {
+            panel
+                .bindings
+                .iter()
+                .find_map(|(id, b)| pred(*b).then_some(*id))
+                .unwrap()
+        };
+        let denoise = find_bound(|b| matches!(b, Binding::Choice(TraceField::Denoise)));
+        let clamp = find_bound(|b| matches!(b, Binding::Choice(TraceField::ClampIndirect)));
+        let sampling = find_bound(|b| matches!(b, Binding::Choice(TraceField::Sampling)));
+        let glossy = find_bound(|b| matches!(b, Binding::Scalar(Scalar::FilterGlossy)));
+        assert_eq!(
+            scene.with_widget(denoise, |w| w
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .unwrap()
+                .selected()),
+            Some(Some(2))
+        );
+        assert_eq!(
+            scene.with_widget(clamp, |w| w
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .unwrap()
+                .selected()),
+            Some(Some(2))
+        );
+        assert_eq!(
+            scene.with_widget(sampling, |w| w
+                .as_any()
+                .downcast_ref::<eui::Select>()
+                .unwrap()
+                .selected()),
+            Some(Some(1))
+        );
+        assert!(
+            scene
+                .with_widget(glossy, |w| w.as_any().is::<Slider>()
+                    || w.as_any().is::<InputNumber>())
+                .unwrap()
         );
     }
 

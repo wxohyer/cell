@@ -354,8 +354,9 @@ fn optional_extension_loss_is_explicit_and_required_extension_fails() {
     raw["extensionsUsed"]
         .as_array_mut()
         .unwrap()
-        .push(json!("KHR_materials_clearcoat"));
-    raw["materials"][0]["extensions"] = json!({"KHR_materials_clearcoat":{"clearcoatFactor":1}});
+        .push(json!("KHR_materials_iridescence"));
+    raw["materials"][0]["extensions"] =
+        json!({"KHR_materials_iridescence":{"iridescenceFactor":1}});
     let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
     let draft = result.unwrap();
     assert!(draft.outcomes.iter().any(|outcome| {
@@ -363,60 +364,158 @@ fn optional_extension_loss_is_explicit_and_required_extension_fails() {
             && outcome
                 .losses
                 .iter()
-                .any(|loss| loss.feature == "KHR_materials_clearcoat")
+                .any(|loss| loss.feature == "KHR_materials_iridescence")
     }));
-    let ResourceDraftData::Material(coat_material) = &imported_material(&draft).document.data
-    else {
-        panic!()
-    };
-    assert!(
-        matches!(coat_material.model, MaterialModel::Pbr { extensions, .. } if extensions.clearcoat == PbrClearcoat::NEUTRAL)
-    );
-    raw["extensionsRequired"] = json!(["KHR_materials_clearcoat"]);
+    raw["extensionsRequired"] = json!(["KHR_materials_iridescence"]);
     let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
     assert!(matches!(result, Err(ImportError::Unsupported(_))));
     assert!(sink.blobs.is_empty());
 }
 
 #[test]
-fn gltf_transmission_and_volume_do_not_become_cell_thin_sheet() {
-    for (extension, payload) in [
-        (
-            "KHR_materials_transmission",
-            json!({"transmissionFactor":1.}),
-        ),
-        (
-            "KHR_materials_volume",
-            json!({"thicknessFactor":1., "attenuationColor":[0.5,0.7,1.]}),
-        ),
+fn gltf_transmission_volume_clearcoat_and_anisotropy_map_to_cell_pbr_extensions() {
+    use cell_3d::asset::{PbrAnisotropy, PbrTransmissionProfile, PbrVolume};
+    use cell_3d::provenance::ImportFidelity;
+
+    // 1. Thin-walled transmission (no volume thickness) -> ThinSheet, Exact.
+    let (mut raw, mut resolver) = fixture();
+    raw["extensionsUsed"].as_array_mut().unwrap().extend([
+        json!("KHR_materials_transmission"),
+        json!("KHR_materials_clearcoat"),
+        json!("KHR_materials_anisotropy"),
+    ]);
+    raw["extensionsRequired"] = json!([
+        "KHR_materials_transmission",
+        "KHR_materials_clearcoat",
+        "KHR_materials_anisotropy"
+    ]);
+    raw["materials"][0]["extensions"] = json!({
+        "KHR_materials_transmission": {
+            "transmissionFactor": 0.85,
+            "transmissionTexture": { "index": 0 }
+        },
+        "KHR_materials_clearcoat": {
+            "clearcoatFactor": 0.9,
+            "clearcoatRoughnessFactor": 0.15,
+            "clearcoatTexture": { "index": 0 },
+            "clearcoatRoughnessTexture": { "index": 0 },
+            "clearcoatNormalTexture": { "index": 0 }
+        },
+        "KHR_materials_anisotropy": {
+            "anisotropyStrength": 0.75,
+            "anisotropyRotation": 4.0,
+            "anisotropyTexture": { "index": 0 }
+        }
+    });
+    let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+    let draft = result.unwrap();
+    let asset = imported_material(&draft);
+    let ResourceDraftData::Material(material) = &asset.document.data else {
+        panic!()
+    };
+    let MaterialModel::Pbr { extensions, .. } = material.model else {
+        panic!()
+    };
+    assert_eq!(
+        extensions.transmission,
+        PbrTransmission {
+            profile: PbrTransmissionProfile::ThinSheet,
+            factor: 0.85,
+        }
+    );
+    assert_eq!(
+        extensions.clearcoat,
+        PbrClearcoat {
+            weight: 0.9,
+            roughness: 0.15,
+            ior: 1.5,
+            tint: [1., 1., 1.],
+        }
+    );
+    assert_eq!(extensions.anisotropy.strength, 0.75);
+    assert!(
+        (extensions.anisotropy.rotation - (4.0 - std::f64::consts::TAU)).abs() < 1e-12,
+        "wrapped rotation: {}",
+        extensions.anisotropy.rotation
+    );
+    assert!(
+        PbrAnisotropy {
+            strength: extensions.anisotropy.strength,
+            rotation: extensions.anisotropy.rotation,
+        }
+        .validate()
+        .is_ok()
+    );
+    for expected_usage in [
+        TextureUsage::Transmission,
+        TextureUsage::Clearcoat,
+        TextureUsage::ClearcoatRoughness,
+        TextureUsage::ClearcoatNormal,
+        TextureUsage::Anisotropy,
     ] {
-        let (mut raw, mut resolver) = fixture();
-        raw["extensionsUsed"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!(extension));
-        raw["materials"][0]["extensions"] = json!({extension:payload});
-        let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
-        let draft = result.unwrap();
-        assert!(draft.files.iter().any(|file| file.path == "model.gltf"
-            && file.digest == BlobId::for_bytes(&serde_json::to_vec(&raw).unwrap())));
-        let ResourceDraftData::Material(material) = &imported_material(&draft).document.data else {
-            panic!()
-        };
-        assert!(
-            matches!(material.model, MaterialModel::Pbr { extensions, .. } if extensions.transmission == PbrTransmission::NEUTRAL)
+        let b = material
+            .textures
+            .iter()
+            .find(|t| t.usage == expected_usage)
+            .unwrap();
+        assert_eq!(
+            (b.color_space, b.channels),
+            expected_usage.expected_color_and_channels()
         );
-        assert!(
-            draft
-                .outcomes
-                .iter()
-                .any(|o| o.losses.iter().any(|loss| loss.feature == extension))
-        );
-        raw["extensionsRequired"] = json!([extension]);
-        let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
-        assert!(matches!(result, Err(ImportError::Unsupported(_))));
-        assert!(sink.blobs.is_empty());
     }
+    assert!(draft.outcomes.iter().any(|o| {
+        o.target
+            .as_ref()
+            .is_some_and(|t| t.key == asset.key && t.local_id.is_none())
+            && o.fidelity == ImportFidelity::Exact
+    }));
+
+    // 2. Positive volume thickness + transmission -> Solid profile + Beer-Lambert volume;
+    //    thicknessTexture reports explicit Approximate loss without rejecting required volume.
+    let (mut raw, mut resolver) = fixture();
+    raw["extensionsUsed"].as_array_mut().unwrap().extend([
+        json!("KHR_materials_transmission"),
+        json!("KHR_materials_volume"),
+    ]);
+    raw["extensionsRequired"] = json!(["KHR_materials_transmission", "KHR_materials_volume"]);
+    raw["materials"][0]["extensions"] = json!({
+        "KHR_materials_transmission": { "transmissionFactor": 1.0 },
+        "KHR_materials_volume": {
+            "thicknessFactor": 0.5,
+            "thicknessTexture": { "index": 0 },
+            "attenuationDistance": 2.5,
+            "attenuationColor": [0.25, 0.5, 0.75]
+        }
+    });
+    let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
+    let draft = result.unwrap();
+    let ResourceDraftData::Material(material) = &imported_material(&draft).document.data else {
+        panic!()
+    };
+    let MaterialModel::Pbr { extensions, .. } = material.model else {
+        panic!()
+    };
+    assert_eq!(
+        extensions.transmission,
+        PbrTransmission {
+            profile: PbrTransmissionProfile::Solid,
+            factor: 1.0,
+        }
+    );
+    assert_eq!(
+        extensions.volume,
+        PbrVolume {
+            attenuation_color: [0.25, 0.5, 0.75],
+            attenuation_distance: 2.5,
+        }
+    );
+    assert!(
+        draft
+            .outcomes
+            .iter()
+            .any(|o| o.fidelity == ImportFidelity::Approximate
+                && o.losses.iter().any(|l| l.feature == "KHR_materials_volume"))
+    );
 }
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
@@ -796,14 +895,14 @@ fn delegated_required_extensions_do_not_hide_other_validation_or_unknown_require
     raw["extensionsUsed"]
         .as_array_mut()
         .unwrap()
-        .push(json!("KHR_materials_clearcoat"));
+        .push(json!("KHR_materials_iridescence"));
     raw["extensionsRequired"]
         .as_array_mut()
         .unwrap()
-        .push(json!("KHR_materials_clearcoat"));
+        .push(json!("KHR_materials_iridescence"));
     let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
     assert!(
-        matches!(result,Err(ImportError::Unsupported(message)) if message.contains("KHR_materials_clearcoat"))
+        matches!(result,Err(ImportError::Unsupported(message)) if message.contains("KHR_materials_iridescence"))
     );
     assert!(sink.blobs.is_empty());
 }
@@ -982,14 +1081,19 @@ fn generic_pbr_extension_scalars_preserve_f64_shadow_values_without_f32_clamping
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn optional_scalar_sheen_maps_with_model_loss_and_required_or_textured_stays_explicit() {
+fn required_and_textured_sheen_import_exact_factors_and_texture_bindings() {
     let (mut raw, mut resolver) = fixture();
     raw["extensionsUsed"]
         .as_array_mut()
         .unwrap()
         .push(json!("KHR_materials_sheen"));
+    raw["extensionsRequired"] = json!(["KHR_materials_sheen"]);
     raw["materials"][0]["extensions"] = json!({"KHR_materials_sheen":{
-        "sheenColorFactor":[0.2,0.4,0.8],"sheenRoughnessFactor":0.123456789012345}});
+        "sheenColorFactor":[0.2,0.4,0.8],
+        "sheenRoughnessFactor":0.123456789012345,
+        "sheenColorTexture":{"index":0},
+        "sheenRoughnessTexture":{"index":0}
+    }});
     let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
     let draft = result.unwrap();
     let ResourceDraftData::Material(m) = &imported_material(&draft).document.data else {
@@ -997,26 +1101,19 @@ fn optional_scalar_sheen_maps_with_model_loss_and_required_or_textured_stays_exp
     };
     assert!(matches!(m.model,MaterialModel::Pbr {extensions,..}
         if extensions.sheen==PbrSheen {weight:1.,roughness:0.123456789012345,tint:[0.2,0.4,0.8]}));
-    assert!(draft.outcomes.iter().any(|o| {
-        o.fidelity == cell_3d::provenance::ImportFidelity::Approximate
-            && o.losses
-                .iter()
-                .any(|l| l.feature == "KHR_materials_sheen" && l.description.contains("LTC"))
-    }));
-    raw["extensionsRequired"] = json!(["KHR_materials_sheen"]);
-    let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
-    assert!(matches!(result, Err(ImportError::Unsupported(_))));
-    assert!(sink.blobs.is_empty());
-    raw.as_object_mut().unwrap().remove("extensionsRequired");
-    raw["materials"][0]["extensions"]["KHR_materials_sheen"]["sheenColorTexture"] =
-        json!({"index":0});
-    let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
-    let draft = result.unwrap();
-    let ResourceDraftData::Material(m) = &imported_material(&draft).document.data else {
-        panic!()
-    };
     assert!(
-        matches!(m.model,MaterialModel::Pbr {extensions,..} if extensions.sheen==PbrSheen::NEUTRAL)
+        m.textures
+            .iter()
+            .any(|t| t.usage == TextureUsage::SheenColor
+                && t.color_space == ColorSpace::Srgb
+                && t.channels == TextureChannels::Rgb)
+    );
+    assert!(
+        m.textures
+            .iter()
+            .any(|t| t.usage == TextureUsage::SheenRoughness
+                && t.color_space == ColorSpace::Linear
+                && t.channels == TextureChannels::Alpha)
     );
 }
 
@@ -1208,19 +1305,19 @@ fn emissive_strength_required_delegate_does_not_hide_location_or_other_validatio
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[cfg_attr(not(target_arch = "wasm32"), test)]
-fn emissive_strength_never_swallows_transmission_or_volume_losses_or_required_failure() {
+fn emissive_strength_never_swallows_unsupported_extension_losses_or_required_failure() {
     let (mut raw, mut resolver) = emissive_strength_fixture(json!({"emissiveStrength":10.}), true);
     raw["extensionsUsed"].as_array_mut().unwrap().extend([
-        json!("KHR_materials_transmission"),
-        json!("KHR_materials_volume"),
+        json!("KHR_materials_iridescence"),
+        json!("KHR_materials_dispersion"),
     ]);
-    raw["materials"][0]["extensions"]["KHR_materials_transmission"] =
-        json!({"transmissionFactor":1.});
-    raw["materials"][0]["extensions"]["KHR_materials_volume"] = json!({});
+    raw["materials"][0]["extensions"]["KHR_materials_iridescence"] =
+        json!({"iridescenceFactor":1.});
+    raw["materials"][0]["extensions"]["KHR_materials_dispersion"] = json!({"dispersion":0.1});
     let (result, _) = import(&raw, &mut resolver, ImportLimits::default());
     let draft = result.unwrap();
     assert_eq!(imported_emission(&draft), [1., 2., 3.]);
-    for extension in ["KHR_materials_transmission", "KHR_materials_volume"] {
+    for extension in ["KHR_materials_iridescence", "KHR_materials_dispersion"] {
         assert!(
             draft
                 .outcomes
@@ -1236,10 +1333,10 @@ fn emissive_strength_never_swallows_transmission_or_volume_losses_or_required_fa
     raw["extensionsRequired"]
         .as_array_mut()
         .unwrap()
-        .push(json!("KHR_materials_transmission"));
+        .push(json!("KHR_materials_iridescence"));
     let (result, sink) = import(&raw, &mut resolver, ImportLimits::default());
     assert!(
-        matches!(result, Err(ImportError::Unsupported(message)) if message.contains("KHR_materials_transmission"))
+        matches!(result, Err(ImportError::Unsupported(message)) if message.contains("KHR_materials_iridescence"))
     );
     assert!(sink.blobs.is_empty());
 }

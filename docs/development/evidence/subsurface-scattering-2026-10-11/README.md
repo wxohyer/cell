@@ -87,9 +87,9 @@ GPU测试入口：`pathtrace_subsurface_shader::subsurface_probe_actual_gpu_capt
 `pathtrace_subsurface_jobs::subsurface_white_furnace_absorption_and_weight_jobs_two_abis`、
 `static_scene_gpu::subsurface::subsurface_raster_material_changes_angular_diffuse_and_restores_neutral`，
 均需显式 `--ignored`，并提供各自 `CELL_SUBSURFACE_*_OUTPUT` fresh目录。
-Cycles执行 [cycles_reference.py](../../../../render/tests/fixtures/subsurface-v1/cycles_reference.py)，
+Cycles执行 cycles_reference.py（`../../../../render/tests/fixtures/subsurface-v1/cycles_reference.py`），
 使用 `Blender --background --threads 2 --python-exit-code 2 --python ... -- FRESH_DIR`。
-固定捕获比較入口为 [compare_captures.py](../../../../render/tests/fixtures/subsurface-v1/compare_captures.py)：
+固定捕获比較入口为 compare_captures.py（`../../../../render/tests/fixtures/subsurface-v1/compare_captures.py`）：
 `--cell-jobs JOBS_DIR --cycles CYCLES_DIR --output FRESH_REPORT.json`；拒绝覆盖既有比较报告。
 
 ## 玻璃基线同步后的复核

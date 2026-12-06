@@ -17,12 +17,11 @@ Apply 校验完整定义，经 `effect.replace_document` 进入原 EffectAdapter
 未编辑曲线、资源引用、路径、遮罩和锚点完整保留，无变化不新增事务。
 Cancel 只丢弃未提交草稿。交互期间暂停普通自动发布，结束后沿既有静默期恢复，恢复日志照常同步。
 
-`EffectAuthorVersion` / `EffectViewLease` 绑定项目、资产、已发布版本、作者修订、
-会话代际、原编辑游标、正文 hash 和视图租约。确认不替换成最新基线。
-默认会话模式先接受修改，随后显式保存或既有自动保存策略发布；持久模式沿正式 prepare/apply。
+`EffectAuthorVersion` / `EffectViewLease` 绑定项目、资产、项目修订、作者修订、
+正文 hash 和视图租约。Host 同时冻结原文档会话的视图基线，确认时从该基线准备和提交同一命令。
+文档会话先接受修改，随后按正式项目保存策略发布。
 
-Unknown 保留原 Session、Command 和可用的 opaque outcome ticket，禁止再次应用。
-“核实写入结果”只核实、不重放；不支持 ticket 的 provider 明确保留未知状态。
+Unknown 保留原文档会话和绑定该命令的结果票据。「核实写入结果」使用原票据查询，保留尚未确定的状态。
 切视图后，Host 仍须消费原请求的确定回执；保存、Undo/Redo 和权限变化后重新读取。
 
 ## 预览边界

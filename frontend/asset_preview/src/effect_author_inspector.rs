@@ -48,58 +48,6 @@ pub struct EffectApplyRequest {
     pub definition: EffectAsset,
 }
 impl EffectApplyRequest {
-    pub async fn prepare(
-        &self,
-        port: &dyn cell_project::ProjectSessionPort,
-        request_id: SemanticRequestId,
-        label: String,
-        context: cell_storage::OperationContext,
-    ) -> Result<Option<cell_project::ProjectPreparedCommand>, ProjectSessionPortError> {
-        let author = port
-            .read_author_document(
-                cell_project::ProjectAuthorDocumentRequest {
-                    project: self.version.project,
-                    asset: self.version.asset,
-                    expected_project_revision: self.version.project_revision,
-                    max_bytes: cell_3d::asset::MAX_DESCRIPTOR_BYTES as u64,
-                },
-                context,
-            )
-            .await?;
-        if port.manifest().project_id != self.version.project
-            || author.project != self.version.project
-            || author.asset != self.version.asset
-            || author.project_revision != self.version.project_revision
-            || author.document.revision != self.version.author_revision
-            || author.document.domain != "cell.effect"
-            || db::BlobId::for_bytes(&author.document.bytes) != self.original_hash
-        {
-            return Err(ProjectSessionPortError::new(
-                ProjectSessionErrorCode::RevisionConflict,
-                "Effect author",
-                "Effect 的原始作者基线已改变",
-            ));
-        }
-        let result = port
-            .prepare_command(
-                cell_project::ProjectCommand::ApplySemanticAction {
-                    asset: self.version.asset,
-                    request: self.semantic_request(request_id)?,
-                },
-                label,
-                self.version.project_revision,
-            )
-            .await;
-        match result {
-            Err(error)
-                if error.code() == ProjectSessionErrorCode::InvalidRequest
-                    && error.provider_message() == "Effect definition unchanged" =>
-            {
-                Ok(None)
-            }
-            other => other.map(Some),
-        }
-    }
     pub fn semantic_request(
         &self,
         request_id: SemanticRequestId,

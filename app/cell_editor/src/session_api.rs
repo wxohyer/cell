@@ -52,7 +52,6 @@ pub async fn prepare_native_document_glb_import(
     .await
 }
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "scene-demo"))]
 pub struct DocumentResourceCommandError {
     pub error: ProjectSessionPortError,
     pub ticket: Option<Box<cell_project::ProjectDocumentCommandTicket>>,
@@ -60,7 +59,6 @@ pub struct DocumentResourceCommandError {
 
 /// Execute the original command once. If the call loses the receipt, look up
 /// that same ticket and preserve it for the caller when the outcome is unknown.
-#[cfg(any(not(target_arch = "wasm32"), feature = "scene-demo"))]
 pub async fn execute_document_resource_command(
     session: &dyn cell_project::ProjectDocumentSessionPort,
     revision: cell_project::ProjectRevision,

@@ -9,7 +9,8 @@ use cell_project::{
 use cell_semantics::{SemanticActionRequest, SemanticRequestId, SemanticValue};
 use db::{AssetId, ProjectId};
 use eui::{
-    DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiSelectionKey, WidgetId, WidgetRef,
+    DeclarativeUi, UiAction, UiActionKind, UiActionValue, UiSelectionKey, Widget, WidgetId,
+    WidgetRef,
 };
 use std::collections::BTreeMap;
 
@@ -177,6 +178,8 @@ const FIELDS: [(Field, &str, f64, Option<f64>, f64); 26] = [
     (Field::HotGreen, "高温颜色 · G", 0., Some(16.), 0.01),
     (Field::HotBlue, "高温颜色 · B", 0., Some(16.), 0.01),
 ];
+const FIRE_FIELDS: [(&str, f64, f64, f64); 2] =
+    [("浮力", 0., 20., 0.05), ("火焰亮度", 0., 20., 0.05)];
 /// 特效草稿开始时冻结的作者版本、租约、hash 与完整定义。
 struct Baseline {
     version: EffectAuthorVersion,
@@ -187,6 +190,9 @@ struct Baseline {
 /// 特效参数表单，管理本地 Draft 和一次 Apply，作者写入与回执由 Host 负责。
 pub struct EffectAuthorInspector {
     status: WidgetId,
+    fire_section: WidgetId,
+    volume_section: WidgetId,
+    fire_numbers: [WidgetId; 2],
     layer: WidgetId,
     phase: WidgetId,
     quality: WidgetId,
@@ -216,23 +222,55 @@ impl EffectAuthorInspector {
         let mut root = eui::VBox::new();
         root.set_padding(math::Vec2::splat(12.));
         root.set_spacing(7.);
-        root.push(eui::Label::new("体积 Effect 参数"));
         let status = root.push(eui::Label::new("正在读取作者状态…"));
-        root.push(eui::Label::new("体积层"));
-        let layer = root.push(eui::Select::new(vec![]));
-        root.push(eui::Label::new("采样质量"));
-        let quality = root.push(eui::Select::from_options(
+        let mut fire = eui::VBox::new();
+        fire.set_spacing(7.);
+        fire.push(eui::Label::new("实时烟火参数"));
+        let fire_numbers = FIRE_FIELDS.map(|(label, min, max, step)| {
+            let mut label = eui::Label::new(label);
+            let mut input = eui::InputNumber::new();
+            input.set_bounds(Some(min), Some(max));
+            input.set_step(step);
+            input.set_format("#.##");
+            input.set_drag_to_adjust(true);
+            input.set_field_label(label.field_label());
+            let id = input.id();
+            let mut row = eui::HBox::new();
+            row.set_spacing(8.);
+            let mut caption = eui::SizeBox::new();
+            caption.set_width(Some(94.));
+            caption.set_child(Box::new(label));
+            row.push(caption);
+            row.push(input);
+            fire.push(row);
+            id
+        });
+        stretch_rows(&mut fire);
+        let mut fire_section = eui::Visibility::new(eui::WidgetVisibility::Collapsed);
+        fire_section.set_child(Box::new(fire));
+        let fire_section = root.push(fire_section);
+        let mut fields = eui::VBox::new();
+        fields.set_spacing(7.);
+        fields.push(eui::Label::new("体积 Effect 参数"));
+        fields.push(eui::Label::new("体积层"));
+        let layer = fields.push(eui::Select::new(vec![]));
+        fields.push(eui::Label::new("采样质量"));
+        let quality = fields.push(eui::Select::from_options(
             [32, 48, 72, 96, 128]
                 .map(|v| eui::SelectOption::new(v.to_string(), format!("{v} 步")))
                 .to_vec(),
         ));
-        root.push(eui::Label::new("气体颜色关键帧（周期位置）"));
-        let phase = root.push(eui::Select::new(vec![]));
+        fields.push(eui::Label::new("气体颜色关键帧（周期位置）"));
+        let phase = fields.push(eui::Select::new(vec![]));
         let mut advanced = eui::VBox::new();
         advanced.set_spacing(6.);
         let mut numbers = Vec::new();
         for (index, (_, label, min, max, step)) in FIELDS.iter().enumerate() {
-            let parent = if index < 7 { &mut root } else { &mut advanced };
+            let parent = if index < 7 {
+                &mut fields
+            } else {
+                &mut advanced
+            };
             parent.push(eui::Label::new(*label));
             let mut number = eui::InputNumber::new();
             number.set_bounds(Some(*min), *max);
@@ -246,10 +284,14 @@ impl EffectAuthorInspector {
         collapse
             .add_item(eui::CollapseItem::new("advanced", "高级参数", advanced))
             .expect("unique section");
-        root.push(collapse);
-        root.push(eui::Label::new("调整为草稿，应用后保存项目。"));
-        let apply = root.push(eui::Button::new("应用参数"));
-        let cancel = root.push(eui::Button::new("取消草稿"));
+        fields.push(collapse);
+        fields.push(eui::Label::new("调整为草稿，应用后保存项目。"));
+        let apply = fields.push(eui::Button::new("应用参数"));
+        let cancel = fields.push(eui::Button::new("取消草稿"));
+        stretch_rows(&mut fields);
+        let mut volume_section = eui::Visibility::new(eui::WidgetVisibility::Visible);
+        volume_section.set_child(Box::new(fields));
+        let volume_section = root.push(volume_section);
         let retry = root.push(eui::Button::new("重读作者参数"));
         let verify = root.push(eui::Button::new("核实写入结果"));
         stretch_rows(&mut root);
@@ -259,6 +301,9 @@ impl EffectAuthorInspector {
             Box::new(scroll),
             Self {
                 status,
+                fire_section,
+                volume_section,
+                fire_numbers,
                 layer,
                 phase,
                 quality,
@@ -319,7 +364,7 @@ impl EffectAuthorInspector {
     }
     fn retire_inputs(&mut self, ui: &mut DeclarativeUi) {
         self.editing = None;
-        for id in self.numbers {
+        for id in self.numbers.into_iter().chain(self.fire_numbers) {
             ui.runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(id, |w| {
@@ -422,6 +467,13 @@ impl EffectAuthorInspector {
             }
             EffectSubmissionResult::Rejected(error) => {
                 self.submitted = false;
+                if self
+                    .draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.fire.is_some())
+                {
+                    self.cancel_draft(ui);
+                }
                 self.message = Some(error);
             }
             EffectSubmissionResult::Unknown(error) => {
@@ -437,7 +489,9 @@ impl EffectAuthorInspector {
         ui: &mut DeclarativeUi,
         action: &UiAction,
     ) -> Option<EffectAuthorDecision> {
-        if !self.numbers.contains(&action.source)
+        let fire_field = self.fire_numbers.iter().position(|id| *id == action.source);
+        if fire_field.is_none()
+            && !self.numbers.contains(&action.source)
             && ![
                 self.layer,
                 self.phase,
@@ -466,6 +520,9 @@ impl EffectAuthorInspector {
         }
         if !self.writable || self.pending || self.submitted || self.unknown {
             return Some(EffectAuthorDecision::Updated);
+        }
+        if let Some(index) = fire_field {
+            return self.fire_action(ui, action, index);
         }
         if self.numbers.contains(&action.source) && action.kind == UiActionKind::EditStarted {
             let baseline = self.baseline.as_ref()?;
@@ -592,6 +649,65 @@ impl EffectAuthorInspector {
         self.refresh(ui);
         Some(EffectAuthorDecision::Updated)
     }
+
+    fn fire_action(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        action: &UiAction,
+        index: usize,
+    ) -> Option<EffectAuthorDecision> {
+        let baseline = self.baseline.as_ref()?;
+        let key = (action.source, baseline.version, baseline.lease);
+        if action.kind == UiActionKind::EditStarted {
+            self.editing = Some(key);
+        } else if self.editing == Some(key)
+            && matches!(
+                action.kind,
+                UiActionKind::ValueChanged
+                    | UiActionKind::Incremented
+                    | UiActionKind::Decremented
+                    | UiActionKind::EditConfirmed
+            )
+            && let UiActionValue::Number(value) = action.value
+        {
+            let (_, min, max, _) = FIRE_FIELDS[index];
+            if !(min..=max).contains(&value) {
+                return Some(EffectAuthorDecision::Updated);
+            }
+            let definition = self.draft.as_mut()?;
+            let fire = definition.fire.as_mut()?;
+            let field = if index == 0 {
+                &mut fire.buoyancy
+            } else {
+                &mut fire.flame_brightness
+            };
+            let value = value as f32;
+            if *field != value {
+                *field = value;
+                self.dirty = definition != &baseline.definition;
+                self.preview_generation = self.preview_generation.wrapping_add(1);
+                self.message = None;
+            }
+            if action.kind == UiActionKind::EditConfirmed {
+                self.editing = None;
+                if self.dirty {
+                    // 松手冻结原租约和最终草稿，只有这一条命令进入项目历史。
+                    let request = EffectApplyRequest {
+                        version: baseline.version,
+                        lease: baseline.lease,
+                        original_hash: baseline.hash,
+                        definition: definition.clone(),
+                    };
+                    self.submitted = true;
+                    self.message = Some("正在确认烟火参数…".into());
+                    self.refresh(ui);
+                    return Some(EffectAuthorDecision::Apply(Box::new(request)));
+                }
+            }
+        }
+        self.refresh(ui);
+        Some(EffectAuthorDecision::Updated)
+    }
     /// 临时表单在 Apply/Cancel/退休前持有冻结作者基线。
     /// 发布调度可以观察此提示，但它不成为作者状态。
     pub fn has_unconfirmed_draft(&self) -> bool {
@@ -614,7 +730,85 @@ impl EffectAuthorInspector {
     fn refresh(&self, ui: &mut DeclarativeUi) {
         let scene = ui.runtime_mut().scene_mut();
         let enabled = self.writable && !self.pending && !self.submitted && !self.unknown;
+        let fire = self.draft.as_ref().and_then(|d| d.fire.as_ref());
+        for (id, visible) in [
+            (self.fire_section, fire.is_some()),
+            (self.volume_section, fire.is_none()),
+        ] {
+            let visibility = if visible {
+                eui::WidgetVisibility::Visible
+            } else {
+                eui::WidgetVisibility::Collapsed
+            };
+            if scene.with_widget(id, |w| w.visibility()) != Some(visibility) {
+                scene.with_widget_mut_preserving_structure(id, |w| {
+                    w.as_any_mut()
+                        .downcast_mut::<eui::Visibility>()
+                        .unwrap()
+                        .set_visibility(visibility);
+                });
+            }
+        }
+        if let Some(fire) = fire {
+            for (id, value) in self
+                .fire_numbers
+                .into_iter()
+                .zip([f64::from(fire.buoyancy), f64::from(fire.flame_brightness)])
+            {
+                scene.with_widget_mut_preserving_structure(id, |w| {
+                    let input = w.as_any_mut().downcast_mut::<eui::InputNumber>().unwrap();
+                    if !input.has_unconfirmed_edit() {
+                        input.set_value(value);
+                    }
+                    input.set_enabled(enabled);
+                });
+            }
+        }
         let volume = self.volume();
+        if fire.is_none() {
+            self.refresh_volume_fields(scene, volume, enabled);
+        }
+        scene.with_widget_mut_preserving_structure(self.retry, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::Button>()
+                .unwrap()
+                .set_enabled(!self.pending && !self.unknown)
+        });
+        scene.with_widget_mut_preserving_structure(self.verify, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::Button>()
+                .unwrap()
+                .set_enabled(!self.pending && self.unknown)
+        });
+        let message = self
+            .message
+            .as_deref()
+            .or(self.source_error.as_deref())
+            .unwrap_or(if self.baseline.is_none() {
+                "正在读取作者状态…"
+            } else if self.dirty {
+                "草稿尚未应用"
+            } else if fire.is_some() {
+                "横向拖动实时预览，松手确认"
+            } else if volume.is_none() {
+                "此 Effect 没有体积层；可编辑随机种子"
+            } else {
+                "当前作者参数；颜色为线性 RGB"
+            });
+        scene.with_widget_mut_preserving_structure(self.status, |w| {
+            w.as_any_mut()
+                .downcast_mut::<eui::Label>()
+                .unwrap()
+                .set_text(message)
+        });
+    }
+
+    fn refresh_volume_fields(
+        &self,
+        scene: &mut eui::UiScene,
+        volume: Option<&ProceduralGasVolume>,
+        enabled: bool,
+    ) {
         let layer_options = self
             .draft
             .as_ref()
@@ -702,37 +896,6 @@ impl EffectAuthorInspector {
                 .downcast_mut::<eui::Button>()
                 .unwrap()
                 .set_enabled(enabled && self.dirty)
-        });
-        scene.with_widget_mut_preserving_structure(self.retry, |w| {
-            w.as_any_mut()
-                .downcast_mut::<eui::Button>()
-                .unwrap()
-                .set_enabled(!self.pending && !self.unknown)
-        });
-        scene.with_widget_mut_preserving_structure(self.verify, |w| {
-            w.as_any_mut()
-                .downcast_mut::<eui::Button>()
-                .unwrap()
-                .set_enabled(!self.pending && self.unknown)
-        });
-        let message = self
-            .message
-            .as_deref()
-            .or(self.source_error.as_deref())
-            .unwrap_or(if self.baseline.is_none() {
-                "正在读取作者状态…"
-            } else if self.dirty {
-                "草稿尚未应用"
-            } else if volume.is_none() {
-                "此 Effect 没有体积层；可编辑随机种子"
-            } else {
-                "当前作者参数；颜色为线性 RGB"
-            });
-        scene.with_widget_mut_preserving_structure(self.status, |w| {
-            w.as_any_mut()
-                .downcast_mut::<eui::Label>()
-                .unwrap()
-                .set_text(message)
         });
     }
 }

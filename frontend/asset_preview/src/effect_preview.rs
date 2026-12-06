@@ -1,4 +1,5 @@
 //! 窗口持有的不可变特效资源与采样帧组合。
+use crate::fire_effect_preview::{FireEffectPreview, MAX_SIZE};
 use cell_3d::{asset::*, effects::*, projection::WorldBounds, runtime::TimeSample};
 use cell_graphics::paint_image::ExternalImageId;
 use effect_render_shared::{build_render_resources, program_bounds, resolve};
@@ -26,6 +27,7 @@ pub struct EffectPreview {
     deferred: bool,
     candidate_key: Option<(crate::effect_author_inspector::EffectAuthorVersion, u64)>,
     sampled: Option<(TimeSample, usize)>,
+    pub(super) fire: Option<FireEffectPreview>,
     #[cfg(test)]
     sample_evaluations: u64,
 }
@@ -55,6 +57,7 @@ impl Default for EffectPreview {
             deferred: false,
             candidate_key: None,
             sampled: None,
+            fire: None,
             #[cfg(test)]
             sample_evaluations: 0,
         }
@@ -71,6 +74,7 @@ impl EffectPreview {
         self.guide_frame = Default::default();
         self.guide_resources = Default::default();
         self.gpu = None;
+        self.fire = None;
     }
     pub fn volume_count(&self) -> usize {
         self.frame.volumes.len()
@@ -79,7 +83,7 @@ impl EffectPreview {
         self.frame.surfaces.len()
     }
     pub fn is_ready(&self) -> bool {
-        self.program.is_some()
+        self.program.is_some() || self.fire.is_some()
     }
     pub fn is_once(&self) -> bool {
         self.program
@@ -161,6 +165,19 @@ impl EffectPreview {
         if self.candidate_key == Some(key) {
             return Ok(());
         }
+        if candidate.fire.is_some() {
+            if self.fire.is_none()
+                || self.candidate_key.is_some_and(|(old, _)| {
+                    old.project != version.project || old.asset != version.asset
+                })
+            {
+                self.clear_resources();
+            }
+            // 烟火只消费已授权的当前定义。拖动时直接更新数值，复用 GPU 场。
+            self.bounds = self.update_fire(candidate)?;
+            self.candidate_key = Some(key);
+            return Ok(());
+        }
         let source = self.source.as_ref().ok_or("正在准备 Effect 预览资源")?;
         if source.project != version.project
             || source.root.asset != version.asset
@@ -186,6 +203,19 @@ impl EffectPreview {
         self.candidate_key = Some(key);
         Ok(())
     }
+    fn update_fire(&mut self, asset: &EffectAsset) -> Result<Option<WorldBounds>, String> {
+        let Some(settings) = &asset.fire else {
+            self.fire = None;
+            return Ok(None);
+        };
+        if let Some(preview) = &mut self.fire {
+            preview.update(settings, asset.seed)?;
+        } else {
+            self.fire = Some(FireEffectPreview::new(settings, asset.seed)?);
+            self.fit_requested = true;
+        }
+        Ok(Some(FireEffectPreview::bounds(settings)))
+    }
     pub fn sample(&mut self, time: TimeSample) -> Result<usize, String> {
         if let Some((sample, count)) = self.sampled
             && sample == time
@@ -210,6 +240,9 @@ impl EffectPreview {
             gpu.effects.cancel_pending_uploads();
         }
         self.deferred = false;
+        if let Some(fire) = &mut self.fire {
+            fire.suspend();
+        }
     }
     pub fn gpu_frame_demand(&self) -> eui_winit::FrameDemand {
         eui_winit::FrameDemand {
@@ -232,6 +265,9 @@ impl EffectPreview {
         bounds: Rect,
     ) -> Result<(), String> {
         self.deferred = false;
+        if let Some(fire) = &mut self.fire {
+            fire.mark_encoded(false);
+        }
         let size = bounds.size();
         if size.x <= 0. || size.y <= 0. {
             return Ok(());
@@ -285,7 +321,13 @@ impl EffectPreview {
         }
         let gpu = self.gpu.as_mut().unwrap();
         let raw = size * frame.scale_factor;
-        let down = (2048. / raw.x.max(raw.y).max(1.)).min(1.);
+        let down = if self.fire.is_some() {
+            (MAX_SIZE[0] / raw.x.max(1.))
+                .min(MAX_SIZE[1] / raw.y.max(1.))
+                .min(1.)
+        } else {
+            (2048. / raw.x.max(raw.y).max(1.)).min(1.)
+        };
         let width = (raw.x * down).ceil().clamp(1., 2048.) as u32;
         let height = (raw.y * down).ceil().clamp(1., 2048.) as u32;
         let camera = self
@@ -354,7 +396,10 @@ impl EffectPreview {
             clear,
         };
         let mut overlay_error = None;
-        let result = if prepared.has_volumes() {
+        if let Some(fire) = &mut self.fire {
+            fire.prepare(frame.context)?;
+        }
+        let result = if prepared.has_volumes() || self.fire.is_some() {
             gpu.scene.encode_with_linear_depth_overlay(
                 &mut gpu.view,
                 frame.encoder,
@@ -366,6 +411,13 @@ impl EffectPreview {
                         .encode_with_depth(&prepared, encoder, hdr, depth)
                     {
                         overlay_error = Some(error.to_string());
+                    }
+                    if overlay_error.is_none()
+                        && let Some(fire) = &mut self.fire
+                        && let Err(error) =
+                            fire.encode(encoder, camera, [width, height], hdr, depth)
+                    {
+                        overlay_error = Some(error);
                     }
                 },
             )
@@ -382,6 +434,11 @@ impl EffectPreview {
         .and_then(|()| overlay_error.map_or(Ok(()), Err));
         gpu.scene.pin_frame(frame.pins).map_err(|e| e.to_string())?;
         gpu.view.pin_frame(frame.pins).map_err(|e| e.to_string())?;
+        if result.is_ok()
+            && let Some(fire) = &mut self.fire
+        {
+            fire.mark_encoded(true);
+        }
         result
     }
 }

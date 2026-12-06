@@ -84,6 +84,7 @@ flowchart LR
     p2 -->|"normal"| p58
     p3 -->|"normal"| p12
     p3 -->|"normal"| p13
+    p3 -->|"normal"| p23
     p3 -->|"normal"| p28
     p3 -->|"normal"| p30
     p3 -->|"dev"| p32
@@ -494,6 +495,7 @@ flowchart LR
 
 ## Reviewed edge reasons
 
+- `asset_preview -> cell_fire`: 将正式授权 Effect 的数值投影为可丢弃的临时模拟场。
 - `asset_preview -> cell_semantics`: Material Inspector emits typed semantic requests with complete frozen author identity; ProjectSession remains the only writer.
 - `blueprint_compiler -> blueprint`: Pure author-to-program conversion uses the single VM program contract without Project, Widget or live host reads.
 - `blueprint_editor -> blueprint_compiler`: Editor delegates compilation and node semantics to the unique pure compiler; no parallel compiler implementation.

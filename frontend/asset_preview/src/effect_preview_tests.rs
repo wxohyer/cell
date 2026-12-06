@@ -1,5 +1,32 @@
 //! 特效预览 CPU 准备与包围盒测试；GPU 使用独立显式验收夹具。
 use super::*;
+
+#[test]
+fn fire_author_preview_does_not_require_a_raw_resource_snapshot() {
+    let snapshot = fixture();
+    let version = crate::effect_author_inspector::EffectAuthorVersion {
+        project: snapshot.project,
+        project_revision: snapshot.project_revision,
+        asset: snapshot.root.asset,
+        author_revision: 1,
+    };
+    let AssetData::Effect(mut effect) = AssetDocument::decode(include_bytes!(
+        "../../../three_d/src/effects/fixtures/campfire.celleffect"
+    ))
+    .unwrap()
+    .data
+    else {
+        panic!("营火样本属于 Effect");
+    };
+    let mut preview = EffectPreview::default();
+    preview.set_author_candidate(version, 1, &effect).unwrap();
+    assert!(preview.is_ready());
+    assert!(preview.source.is_none());
+    effect.fire.as_mut().unwrap().buoyancy = 7.5;
+    preview.set_author_candidate(version, 2, &effect).unwrap();
+    assert!(preview.fire.is_some());
+    assert!(preview.source.is_none());
+}
 use cell_3d::projection::ResourceVersion;
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use serde_json::json;

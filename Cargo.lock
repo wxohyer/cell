@@ -302,6 +302,7 @@ dependencies = [
  "bcdec_rs",
  "cell_3d",
  "cell_3d_tools",
+ "cell_fire",
  "cell_graphics",
  "cell_id",
  "cell_permission",

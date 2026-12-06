@@ -1894,6 +1894,33 @@ impl EditorDocuments {
         })
     }
 
+    pub fn live_fire_playing(&self) -> bool {
+        self.records.values().any(|record| {
+            matches!(&record.surface, Surface::Preview(document)
+                if matches!(document.as_ref(), PreviewDocument::Effect(view) if view.live_fire_playing()))
+        })
+    }
+
+    pub fn gpu_frame_presented(&mut self, foreground: bool) {
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let PreviewDocument::Effect(view) = document.as_mut()
+            {
+                view.gpu_frame_presented(foreground);
+            }
+        }
+    }
+
+    pub fn suspend_fire_presentation(&mut self) {
+        for record in self.records.values_mut() {
+            if let Surface::Preview(document) = &mut record.surface
+                && let PreviewDocument::Effect(view) = document.as_mut()
+            {
+                view.suspend_fire_presentation();
+            }
+        }
+    }
+
     pub fn tick_preview_animations(&mut self, ui: &mut DeclarativeUi, dt: f32) -> bool {
         let mut model_playback_changed = false;
         for record in self.records.values_mut() {

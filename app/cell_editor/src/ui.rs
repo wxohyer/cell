@@ -3938,9 +3938,15 @@ impl EuiApplication for CellEditor {
 
     fn gpu_requirements() -> render::core::device_profile::GpuRequirements {
         #[cfg(feature = "pathtrace")]
-        return render::pathtrace::gpu_requirements(false);
+        let mut requirements = render::pathtrace::gpu_requirements(false);
         #[cfg(not(feature = "pathtrace"))]
-        Default::default()
+        let mut requirements = render::core::device_profile::GpuRequirements::default();
+        requirements.preferred_compute_storage_buffers =
+            requirements.preferred_compute_storage_buffers.max(8);
+        requirements
+    }
+    fn optional_gpu_features() -> wgpu::Features {
+        render::fire_preview::OPTIONAL_FEATURES
     }
     fn set_host_waker(&mut self, wake: eui_winit::HostWaker) {
         self.model_controls.set_waker(wake.clone());
@@ -4219,6 +4225,14 @@ impl EuiApplication for CellEditor {
             demand.budget_deferred |= thumbnail.budget_deferred;
         }
         demand
+    }
+
+    fn frame_policy(&self) -> eui_winit::FramePolicy {
+        if self.editor_area_visible() && self.editor_documents.live_fire_playing() {
+            eui_winit::FramePolicy::Max
+        } else {
+            eui_winit::FramePolicy::Dirty
+        }
     }
 
     fn needs_continuous_redraw(&self) -> bool {
@@ -5775,6 +5789,7 @@ impl EuiApplication for CellEditor {
     }
 
     fn gpu_surface_unavailable(&mut self) {
+        self.editor_documents.suspend_fire_presentation();
         self.asset_thumbnail_host.suspend_background_work();
         #[cfg(feature = "pathtrace")]
         self.editor_documents.withdraw_recipe_trace_surface_work();
@@ -5805,6 +5820,10 @@ impl EuiApplication for CellEditor {
             .is_some_and(|live| live.host.accept_gpu_surface(image, generation, ready))
     }
     fn gpu_frame_presented(&mut self) {
+        if self.editor_area_visible() {
+            self.editor_documents
+                .gpu_frame_presented(self.declarative.runtime().scene().is_window_focused());
+        }
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             let current = live.scene_presentation.world_ui_presentation();
             live.host.world_input().publish(current);

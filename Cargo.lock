@@ -302,6 +302,7 @@ dependencies = [
  "bcdec_rs",
  "cell_3d",
  "cell_3d_tools",
+ "cell_fire",
  "cell_graphics",
  "cell_id",
  "cell_permission",
@@ -909,6 +910,35 @@ dependencies = [
  "input",
  "math",
  "uuid",
+]
+
+[[package]]
+name = "cell_fire"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "half",
+ "web-time",
+ "wgpu",
+]
+
+[[package]]
+name = "cell_fire_lab"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "cell_fire",
+ "eui",
+ "eui_components",
+ "eui_winit",
+ "gltf",
+ "math",
+ "render",
+ "wasm-bindgen",
+ "web-time",
+ "wgpu",
 ]
 
 [[package]]
@@ -2157,6 +2187,30 @@ name = "find-msvc-tools"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e0f1c7c3a72c66fd80abe965175f7523475c0489a87d3ff9d6e8c87d87a9d2d"
+
+[[package]]
+name = "fire_editor"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cell_fire",
+ "cell_fire_lab",
+ "cell_icons",
+ "eui",
+ "eui_components",
+ "eui_winit",
+ "gltf",
+ "image",
+ "js-sys",
+ "math",
+ "rfd",
+ "serde",
+ "serde_json",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "wgpu",
+ "zip",
+]
 
 [[package]]
 name = "flate2"
@@ -4376,6 +4430,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "cell_3d",
+ "cell_fire",
  "cell_graphics",
  "cell_id",
  "criterion",

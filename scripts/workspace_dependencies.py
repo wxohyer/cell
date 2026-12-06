@@ -21,6 +21,8 @@ def validate(packages, policy):
     for package in packages:
         name = package["name"]
         formal = location(package).parts[0] not in COMPOSITION
+        # 位于 arena 的共享引擎同样采用显式依赖约束。
+        governed = formal or name in policy["normal"]
         if formal and name not in policy["normal"]:
             errors.append(f"unclassified formal crate: {name}")
         for dep in package["dependencies"]:
@@ -29,7 +31,7 @@ def validate(packages, policy):
                 continue
             destination = target["name"]
             kind = dep["kind"] or "normal"
-            if not formal:
+            if not governed:
                 continue
             label = f"{name} -> {destination} ({kind}, target={dep.get('target')}, optional={dep['optional']})"
             if location(target).parts[0] in COMPOSITION:

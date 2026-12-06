@@ -1,0 +1,465 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ApplicationLayerHost>
+<Content>
+<Workbench id="workbench" class="fire-workbench" primary-side="left"
+           title-bar-visible="true" activity-bar-visible="false" layout-controls-visible="false"
+           primary-visible="true" secondary-visible="true" panel-visible="false"
+           status-bar-visible="true" primary-size="196" secondary-size="286">
+  <TitleBar>
+    <LeadingSlot><HBox class="tools">
+      <Tooltip title="显示／隐藏预设"><Button id="toggle-left" class="sidebar-toggle" icon-ref="cell/navigation/sidebar-left" semantics-label="显示／隐藏预设"/></Tooltip>
+      <Label class="panel-title" slot-cross-align="center" text="火焰编辑器"/>
+      <HBox class="tools toolbar" slot-cross-align="center">
+        <Tooltip title="撤销"><Button id="tool-undo" class="toolbar-icon" icon-ref="fire-editor/toolbar/undo-2" semantics-label="撤销"/></Tooltip>
+        <Tooltip title="重做"><Button id="tool-redo" class="toolbar-icon" icon-ref="fire-editor/toolbar/redo-2" semantics-label="重做"/></Tooltip>
+        <Tooltip title="移动工具"><Button id="tool-move" class="toolbar-icon" icon-ref="fire-editor/toolbar/move" semantics-label="移动工具"/></Tooltip>
+        <Tooltip title="旋转工具"><Button id="tool-rotate" class="toolbar-icon" icon-ref="fire-editor/toolbar/rotate-3d" semantics-label="旋转工具"/></Tooltip>
+        <Tooltip title="显示／隐藏辅助线"><Button id="tool-guides" class="toolbar-icon" icon-ref="fire-editor/toolbar/eye" semantics-label="显示／隐藏辅助线"/></Tooltip>
+        <Tooltip title="显示／隐藏活跃砖块"><Button id="tool-bricks" class="toolbar-icon" icon-ref="fire-editor/toolbar/boxes" semantics-label="显示／隐藏活跃砖块"/></Tooltip>
+        <Divider class="toolbar-divider" orientation="vertical" slot-cross-align="center"/>
+        <Tooltip title="播放／暂停"><Button id="play" class="toolbar-icon" icon-ref="cell/actions/pause" semantics-label="暂停" on-click="play"/></Tooltip>
+        <Tooltip title="单步"><Button id="step" class="toolbar-icon" icon-ref="cell/actions/step-over" semantics-label="单步" on-click="step"/></Tooltip>
+        <Tooltip title="重启"><Button id="restart" class="toolbar-icon" icon-ref="cell/actions/reset" semantics-label="重启" on-click="reset"/></Tooltip>
+        <Button id="emitter" class="toolbar-text" text="熄火" on-click="emitter"/>
+        <Tooltip title="重置视角"><Button class="toolbar-icon" icon-ref="cell/navigation/fit-view" semantics-label="重置视角" on-click="camera"/></Tooltip>
+      </HBox>
+    </HBox></LeadingSlot>
+    <!-- 显式保留空的中间槽，避免工作台绘制默认搜索框。 -->
+    <CenterSlot><HBox class="tools"/></CenterSlot>
+    <TrailingSlot><HBox class="tools">
+      <Button id="preset-import" class="toolbar-text" text="导入"/>
+      <Button id="preset-save" class="toolbar-text" text="保存预设"/>
+      <Tooltip id="preview-lights-tooltip" title="灯光已关闭，点击开启"><Button id="preview-lights" class="toolbar-icon" icon-ref="fire-editor/toolbar/lightbulb-off" semantics-label="灯光关闭"/></Tooltip>
+      <Select id="view" class="picker" value="beauty">
+      <Option value="beauty" label="最终画面"/>
+      <Option value="flame" label="火焰寿命"/>
+      <Option value="smoke" label="烟雾密度"/>
+      <Option value="heat" label="热量"/>
+      <Option value="bricks" label="活跃砖块"/>
+    </Select>
+      <Tooltip title="显示／隐藏层级和属性"><Button id="toggle-right" class="sidebar-toggle" icon-ref="cell/navigation/sidebar-right" semantics-label="显示／隐藏层级和属性"/></Tooltip>
+    </HBox></TrailingSlot>
+  </TitleBar>
+  <BottomBar>
+    <LeftSlot><Label id="status" class="status" bind="status"/></LeftSlot>
+    <RightSlot><Label id="timing" class="timing" bind="timing"/></RightSlot>
+  </BottomBar>
+  <PrimarySideBar>
+    <DockPanel class="side" padding="0" render-surface="cached">
+      <Top size="28" min-size="28"><Frame class="sidebar-list-header">
+        <HBox padding="0" spacing="0">
+          <Label class="panel-title" text="预设" slot-grow="1" slot-cross-align="center"/>
+          <Tooltip title="新建模拟" slot-cross-align="center"><Button id="new-simulation" class="sidebar-toggle sidebar-add" icon-ref="cell/actions/add" semantics-label="新建模拟"/></Tooltip>
+        </HBox>
+      </Frame></Top>
+      <Center><DockPanel class="presets" padding="0">
+        <Center><ScrollView class="side-scroll" padding="0" horizontal-scroll="false">
+          <ListView id="presets" class="preset-list"/>
+        </ScrollView></Center>
+        <Bottom size="38" min-size="38"><Button id="reload-preset" class="button" text="重新载入预设"/></Bottom>
+      </DockPanel></Center>
+    </DockPanel>
+  </PrimarySideBar>
+
+  <EditorArea>
+    <DockPanel class="center" padding="0">
+      <Center><ImageViewport id="viewport" alt="火焰 3D 视口，拖动环绕，滚轮缩放"/></Center>
+    </DockPanel>
+  </EditorArea>
+
+  <SecondarySideBar>
+    <DockPanel class="side" padding="0" render-surface="cached"><Center>
+    <Splitter id="hierarchy-properties" orientation="vertical" semantics-label="层级与属性分隔条">
+      <SplitterPanel default-size="34%" min="155" max="65%">
+        <DockPanel class="side" padding="0">
+          <Top size="28" min-size="28"><Frame class="sidebar-list-header">
+            <HBox padding="0" spacing="0">
+              <Label class="panel-title" text="层级" slot-grow="1" slot-cross-align="center"/>
+              <Button id="hierarchy-add" class="sidebar-toggle sidebar-add" icon-ref="cell/actions/add" semantics-label="添加对象" slot-cross-align="center"/>
+            </HBox>
+          </Frame></Top>
+          <Center><ScrollView class="side-scroll" padding="0" horizontal-scroll="false">
+            <TreeView id="hierarchy" class="tree"/>
+          </ScrollView></Center>
+        </DockPanel>
+      </SplitterPanel>
+      <SplitterPanel min="180">
+        <DockPanel class="side" padding="0">
+          <Top size="28" min-size="28"><Frame class="panel-header"><Label class="panel-title" text="属性"/></Frame></Top>
+          <Center><DockPanel class="inspector-body" padding="0">
+            <Left size="40" min-size="40"><ActivityBar id="inspector-rail" class="fire-inspector-rail" selected-key="simulation">
+                  <ActivityItem key="simulation" label="模拟" icon-path="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z M3.3 7l8.7 5 8.7-5 M12 22V12" icon-stroke-width="2"/>
+                  <ActivityItem key="flame" label="火焰" icon-path="M12 3q1 4 4 6.5t3 5.5a1 1 0 0 1-14 0 5 5 0 0 1 1-3 1 1 0 0 0 5 0c0-2-1.5-3-1.5-5q0-2 2.5-4" icon-stroke-width="2"/>
+                  <ActivityItem key="smoke" label="烟雾" icon-path="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242 M16 17H7 M17 21H9" icon-stroke-width="2"/>
+                  <ActivityItem key="fuel" label="燃料" icon-path="M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 4 0v-6.998a2 2 0 0 0-.59-1.42L18 5 M14 21V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v16 M2 21h13 M3 9h11" icon-stroke-width="2"/>
+                  <ActivityItem key="lighting" label="照明" icon-path="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5 M9 18h6 M10 22h4" icon-stroke-width="2"/>
+                  <ActivityItem key="rendering" label="渲染" icon-path="M13.997 4a2 2 0 0 1 1.76 1.05l.486.9A2 2 0 0 0 18.003 7H20a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h1.997a2 2 0 0 0 1.759-1.048l.489-.904A2 2 0 0 1 10.004 4z M9 13a3 3 0 1 0 6 0a3 3 0 1 0 -6 0" icon-stroke-width="2"/>
+                  <ActivityItem key="quality" label="质量" icon-path="M10 5H3 M12 19H3 M14 3v4 M16 17v4 M21 12h-9 M21 19h-5 M21 5h-7 M8 10v4 M8 12H3" icon-stroke-width="2"/>
+                  <ActivityItem key="emitter" label="发射器" visible="false" icon-path="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z M20 2v4 M22 4h-4 M2 20a2 2 0 1 0 4 0a2 2 0 1 0 -4 0" icon-stroke-width="2"/>
+                  <ActivityItem key="force" label="力场" visible="false" icon-path="M12.8 19.6A2 2 0 1 0 14 16H2 M17.5 8a2.5 2.5 0 1 1 2 4H2 M9.8 4.4A2 2 0 1 1 11 8H2" icon-stroke-width="2"/>
+                  <ActivityItem key="collider" label="碰撞体" visible="false" icon-ref="fire-editor/hierarchy/box"/>
+            </ActivityBar></Left>
+            <Center><TabView id="inspector-tabs" class="inspector-tabs" tab-bar="hidden" selected-key="simulation">
+                <Tab key="collider" title="碰撞体">
+                  <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
+                    <Label class="fire-inspector-kind" text="碰撞体"/>
+                    <Label id="collider-title" class="fire-inspector-object" text="碰撞体"/>
+                    <SizeBox class="fire-inspector-section-end" slot-cross-align="stretch"/>
+                    <Frame class="fire-inspector-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                    <SizeBox class="fire-inspector-section-start" slot-cross-align="stretch"/>
+                    <Label class="fire-inspector-heading" text="变换"/>
+                    <InspectorRow stacked="true" slot-cross-align="stretch">
+                      <Tooltip title="碰撞体在场景中的位置，单位为米。" placement="left"><Label class="inspector-label" text="位置"/></Tooltip>
+                      <AxisTripleField class="fire-axis-fields" labels="inside">
+                        <X><InputNumber drag-to-adjust="true" id="collider-position-x" class="inspector-number fire-axis-number" min="-100000" max="100000" step="0.01" format="0.00"/></X>
+                        <Y><InputNumber drag-to-adjust="true" id="collider-position-y" class="inspector-number fire-axis-number" min="-100000" max="100000" step="0.01" format="0.00"/></Y>
+                        <Z><InputNumber drag-to-adjust="true" id="collider-position-z" class="inspector-number fire-axis-number" min="-100000" max="100000" step="0.01" format="0.00"/></Z>
+                      </AxisTripleField>
+                    </InspectorRow>
+                    <InspectorRow stacked="true" slot-cross-align="stretch">
+                      <Tooltip title="碰撞体绕各轴的旋转角度，单位为度。" placement="left"><Label class="inspector-label" text="旋转"/></Tooltip>
+                      <AxisTripleField class="fire-axis-fields" labels="inside">
+                        <X><InputNumber drag-to-adjust="true" id="collider-rotation-x" class="inspector-number fire-axis-number" min="-360" max="360" step="1" format="0.00"/></X>
+                        <Y><InputNumber drag-to-adjust="true" id="collider-rotation-y" class="inspector-number fire-axis-number" min="-360" max="360" step="1" format="0.00"/></Y>
+                        <Z><InputNumber drag-to-adjust="true" id="collider-rotation-z" class="inspector-number fire-axis-number" min="-360" max="360" step="1" format="0.00"/></Z>
+                      </AxisTripleField>
+                    </InspectorRow>
+                    <SizeBox class="fire-inspector-section-end" slot-cross-align="stretch"/>
+                    <Frame class="fire-inspector-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                    <SizeBox class="fire-inspector-section-start" slot-cross-align="stretch"/>
+                    <Label class="fire-inspector-heading" text="形状"/>
+                    <InspectorRow slot-cross-align="stretch">
+                      <Tooltip title="烟火绕流所用的碰撞形状。" placement="left"><Label class="inspector-label" text="形状"/></Tooltip>
+                      <Select id="collider-shape" class="inspector-choice"><Option value="box" label="盒体"/><Option value="sphere" label="球体"/></Select>
+                    </InspectorRow>
+                    <Visibility id="collider-box-fields" slot-cross-align="stretch">
+                      <InspectorRow stacked="true">
+                        <Tooltip title="盒体沿各轴的边长，单位为米。" placement="left"><Label class="inspector-label" text="尺寸"/></Tooltip>
+                        <AxisTripleField class="fire-axis-fields" labels="inside">
+                          <X><InputNumber drag-to-adjust="true" id="collider-size-x" class="inspector-number fire-axis-number" min="0.01" max="64" step="0.01" format="0.00"/></X>
+                          <Y><InputNumber drag-to-adjust="true" id="collider-size-y" class="inspector-number fire-axis-number" min="0.01" max="64" step="0.01" format="0.00"/></Y>
+                          <Z><InputNumber drag-to-adjust="true" id="collider-size-z" class="inspector-number fire-axis-number" min="0.01" max="64" step="0.01" format="0.00"/></Z>
+                        </AxisTripleField>
+                      </InspectorRow>
+                    </Visibility>
+                    <Visibility id="collider-sphere-fields" slot-cross-align="stretch">
+                      <InspectorRow>
+                        <Tooltip title="球形碰撞体的半径，单位为米。" placement="left"><Label class="inspector-label" text="半径"/></Tooltip>
+                        <InputNumber drag-to-adjust="true" id="collider-radius" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00" suffix=" m"/>
+                      </InspectorRow>
+                    </Visibility>
+                  </VBox></ScrollView>
+                </Tab>
+                <Tab key="simulation" title="模拟">
+                  <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
+                    <Label class="fire-inspector-heading" text="模拟"/>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="热量推动气体向上运动的强度。" placement="left"><Label class="inspector-label" text="浮力"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-motion-buoyancy" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="速度衰减的快慢。" placement="left"><Label class="inspector-label" text="阻尼"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-motion-damping" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="加强流动中的小尺度旋涡。" placement="left"><Label class="inspector-label" text="涡量"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-motion-vorticity" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="把 Y = 0 以下视作固体地面。" placement="left"><Label class="inspector-label" text="地面"/></Tooltip><Switch id="fire-field-grid-ground" size="small"/></InspectorRow>
+                  </VBox></ScrollView>
+                </Tab>
+                <Tab key="flame" title="火焰">
+                  <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
+                    <Label class="fire-inspector-heading" text="火焰"/>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="新火焰在缺少补充时的寿命，单位为秒。" placement="left"><Label class="inspector-label" text="持续时间"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-flame-lifespan" class="inspector-number" min="0.01" max="5" step="0.01" format="0.00" suffix=" s"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="年轻火焰每秒产生的峰值热量，影响浮力和燃料点火。" placement="left"><Label class="inspector-label" text="热量生成"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-flame-heat_rate" class="inspector-number" min="0" max="20" step="0.01" format="0.00" suffix=" /s"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="年轻火焰每秒产生的峰值烟量。" placement="left"><Label class="inspector-label" text="烟量生成"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-flame-smoke_rate" class="inspector-number" min="0" max="20" step="0.01" format="0.00" suffix=" /s"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="燃烧加热导致气体局部膨胀的速率。" placement="left"><Label class="inspector-label" text="膨胀"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-flame-expansion_rate" class="inspector-number" min="0" max="20" step="0.01" format="0.00" suffix=" /s"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="模拟热量每秒衰减的速率，零表示不冷却。" placement="left"><Label class="inspector-label" text="热量衰减"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-flame-cooling" class="inspector-number" min="0" max="20" step="0.01" format="0.00" suffix=" /s"/></InspectorRow>
+                  </VBox></ScrollView>
+                </Tab>
+                <Tab key="smoke" title="烟雾">
+                  <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
+                    <Label class="fire-inspector-heading" text="烟雾"/>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="模拟烟雾消散的速度。" placement="left"><Label class="inspector-label" text="消散"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-smoke-dissipation" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="烟雾向下沉降的强度。" placement="left"><Label class="inspector-label" text="重量"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-motion-smoke_weight" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                  </VBox></ScrollView>
+                </Tab>
+                <Tab key="fuel" title="燃料">
+                  <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
+                    <Label class="fire-inspector-heading" text="燃料"/>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="允许发射燃料，并在温度足够时点燃。" placement="left"><Label class="inspector-label" text="启用"/></Tooltip><Switch id="fire-field-fuel-enabled" size="small"/></InspectorRow>
+                    <Visibility id="fuel-row-ignition_heat" slot-cross-align="stretch"><InspectorRow><Tooltip title="燃料点火所需的模拟热量。" placement="left"><Label class="inspector-label" text="点火热量"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-fuel-ignition_heat" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow></Visibility>
+                    <Visibility id="fuel-row-burn_rate" slot-cross-align="stretch"><InspectorRow><Tooltip title="点燃后消耗燃料的速度。" placement="left"><Label class="inspector-label" text="燃烧速度"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-fuel-burn_rate" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow></Visibility>
+                  </VBox></ScrollView>
+                </Tab>
+                <Tab key="lighting" title="照明">
+                  <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
+                    <Label class="fire-inspector-heading" text="照明"/>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="让火焰照亮附近的表面。" placement="left"><Label class="inspector-label" text="照亮场景"/></Tooltip><Switch id="fire-field-lighting-illuminate_scene" size="small"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="火焰照亮周围场景的强度。" placement="left"><Label class="inspector-label" text="强度"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-lighting-intensity" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                  </VBox></ScrollView>
+                </Tab>
+                <Tab key="rendering" title="渲染">
+                  <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
+                    <Label class="fire-inspector-heading" text="火焰"/>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="给火焰发光着色。" placement="left"><Label class="inspector-label" text="颜色"/></Tooltip><ColorPicker id="fire-field-flame-color" size="small" show-text="true" allow-clear="false" disabled-alpha="true" placement="bottom-right"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="火焰发光的亮度。" placement="left"><Label class="inspector-label" text="亮度"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-flame-brightness" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="火焰对背景光的吸收强度。" placement="left"><Label class="inspector-label" text="不透明度"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-flame-opacity" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="火焰的最高黑体色温，单位为开尔文。" placement="left"><Label class="inspector-label" text="色温"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-flame-temperature" class="inspector-number" min="800" max="10000" step="25" format="#" suffix=" K"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="高温烟雾发光的强度。" placement="left"><Label class="inspector-label" text="烟雾发光"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-flame-soot_glow" class="inspector-number" min="0" max="5" step="0.01" format="0.00"/></InspectorRow>
+                    <SizeBox class="fire-inspector-section-end" slot-cross-align="stretch"/>
+                    <Frame class="fire-inspector-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                    <SizeBox class="fire-inspector-section-start" slot-cross-align="stretch"/>
+                    <Label class="fire-inspector-heading" text="烟雾"/>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="烟雾的颜色。" placement="left"><Label class="inspector-label" text="颜色"/></Tooltip><ColorPicker id="fire-field-smoke-color" size="small" show-text="true" allow-clear="false" disabled-alpha="true" placement="bottom-right"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="烟雾遮挡光线的程度。" placement="left"><Label class="inspector-label" text="密度"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-smoke-density" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="正值偏向前向散射，负值偏向后向散射。" placement="left"><Label class="inspector-label" text="散射"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-smoke-scattering" class="inspector-number" min="-0.9" max="0.9" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="烟雾在自身内部投下阴影的深浅。" placement="left"><Label class="inspector-label" text="阴影密度"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-smoke-shadow_density" class="inspector-number" min="0" max="20" step="0.01" format="0.00"/></InspectorRow>
+                  </VBox></ScrollView>
+                </Tab>
+                <Tab key="quality" title="质量">
+                  <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
+                    <Label class="fire-inspector-heading" text="模拟质量"/>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="单个体素的边长。越小越精细，计算开销越大。" placement="left"><Label class="inspector-label" text="体素大小"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-voxel-size" class="inspector-number" min="0.002" max="4" step="0.0001" format="0.0000" suffix=" m"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="模拟允许占用的最大体素数。" placement="left"><Label class="inspector-label" text="最大体素"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-grid-max_voxels" class="inspector-number" min="4096" max="268435456" step="512" format="#"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="低于此阈值的烟、火或燃料不再维持对应体素活跃。" placement="left"><Label class="inspector-label" text="阈值"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-grid-cutoff" class="inspector-number" min="0" max="1" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="启用二阶输运修正，以减少烟火细节在输运时的损失。" placement="left"><Label class="inspector-label" text="精细细节"/></Tooltip><Switch id="fire-field-fine-detail" size="small"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="每个稀疏砖块沿单轴包含的体素数。" placement="left"><Label class="inspector-label" text="砖块尺寸"/></Tooltip><Select id="fire-field-brick-size" class="inspector-choice"><Option value="0" label="8"/><Option value="1" label="16"/><Option value="2" label="32"/></Select></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="计算速度和压力的网格分辨率。降低分辨率可节省计算。" placement="left"><Label class="inspector-label" text="速度网格"/></Tooltip><Select id="fire-field-velocity-grid" class="inspector-choice"><Option value="0" label="全分辨率"/><Option value="1" label="半分辨率"/><Option value="2" label="四分之一分辨率"/></Select></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="计算烟雾输运的网格分辨率。降低分辨率会使细节变柔和。" placement="left"><Label class="inspector-label" text="烟雾网格"/></Tooltip><Select id="fire-field-smoke-grid" class="inspector-choice"><Option value="0" label="全分辨率"/><Option value="1" label="半分辨率"/><Option value="2" label="四分之一分辨率"/></Select></InspectorRow>
+                    <SizeBox class="fire-inspector-section-end" slot-cross-align="stretch"/>
+                    <Frame class="fire-inspector-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                    <SizeBox class="fire-inspector-section-start" slot-cross-align="stretch"/>
+                    <Label class="fire-inspector-heading" text="渲染质量"/>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="体素间的采样插值方式。三线性更快，三次 B 样条更平滑。" placement="left"><Label class="inspector-label" text="滤波"/></Tooltip><Select id="fire-field-rendering-filter" class="inspector-choice"><Option value="0" label="三线性"/><Option value="1" label="二次 B 样条"/><Option value="2" label="三次 B 样条"/></Select></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="每条光线的采样步数上限。步数越多越精细，开销也越大。" placement="left"><Label class="inspector-label" text="射线步数"/></Tooltip><InputNumber drag-to-adjust="true" id="fire-field-rendering-ray_steps" class="inspector-number" min="8" max="1024" step="1" format="#"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="计算烟雾光照和阴影的分辨率。" placement="left"><Label class="inspector-label" text="照明分辨率"/></Tooltip><Select id="fire-field-rendering-lighting_divisor" class="inspector-choice"><Option value="0" label="全分辨率"/><Option value="1" label="半分辨率"/><Option value="2" label="四分之一分辨率"/></Select></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="降低烟火绘制分辨率可加快预览，画面会更柔和。" placement="left"><Label class="inspector-label" text="渲染分辨率"/></Tooltip><Select id="fire-field-rendering-half_resolution" class="inspector-choice"><Option value="0" label="全分辨率"/><Option value="1" label="半分辨率"/></Select></InspectorRow>
+                  </VBox></ScrollView>
+                </Tab>
+                <Tab key="emitter" title="发射器">
+                  <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
+                    <Label class="fire-inspector-kind" text="发射器"/>
+                    <Label id="emitter-title" class="fire-inspector-object" text="营火发射器"/>
+                    <SizeBox class="fire-inspector-section-end" slot-cross-align="stretch"/>
+                    <Frame class="fire-inspector-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                    <SizeBox class="fire-inspector-section-start" slot-cross-align="stretch"/>
+                    <Label class="fire-inspector-heading" text="变换"/>
+                    <InspectorRow stacked="true" slot-cross-align="stretch">
+                      <Tooltip title="发射器在场景中的位置，单位为米。" placement="left"><Label class="inspector-label" text="位置"/></Tooltip>
+                      <AxisTripleField class="fire-axis-fields" labels="inside">
+                        <X><InputNumber drag-to-adjust="true" id="emitter-position-x" class="inspector-number fire-axis-number" min="-12" max="12" step="0.01" format="0.00"/></X>
+                        <Y><InputNumber drag-to-adjust="true" id="emitter-position-y" class="inspector-number fire-axis-number" min="0" max="12" step="0.01" format="0.00"/></Y>
+                        <Z><InputNumber drag-to-adjust="true" id="emitter-position-z" class="inspector-number fire-axis-number" min="-12" max="12" step="0.01" format="0.00"/></Z>
+                      </AxisTripleField>
+                    </InspectorRow>
+                    <InspectorRow stacked="true" slot-cross-align="stretch">
+                      <Tooltip title="发射器绕各轴的旋转角度，单位为度。" placement="left"><Label class="inspector-label" text="旋转"/></Tooltip>
+                      <AxisTripleField class="fire-axis-fields" labels="inside">
+                        <X><InputNumber drag-to-adjust="true" id="emitter-rotation-x" class="inspector-number fire-axis-number" min="-360" max="360" step="1" format="0.00"/></X>
+                        <Y><InputNumber drag-to-adjust="true" id="emitter-rotation-y" class="inspector-number fire-axis-number" min="-360" max="360" step="1" format="0.00"/></Y>
+                        <Z><InputNumber drag-to-adjust="true" id="emitter-rotation-z" class="inspector-number fire-axis-number" min="-360" max="360" step="1" format="0.00"/></Z>
+                      </AxisTripleField>
+                    </InspectorRow>
+                    <SizeBox class="fire-inspector-section-end" slot-cross-align="stretch"/>
+                    <Frame class="fire-inspector-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                    <SizeBox class="fire-inspector-section-start" slot-cross-align="stretch"/>
+                    <Label class="fire-inspector-heading" text="发射"/>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="持续模式连续发射，爆发模式每次触发发射一次。" placement="left"><Label class="inspector-label" text="发射模式"/></Tooltip><Select id="emitter-mode" class="inspector-choice"><Option value="0" label="持续"/><Option value="1" label="爆发"/></Select></InspectorRow>
+                    <Visibility id="emitter-active-row" slot-cross-align="stretch"><VBox padding="0" spacing="0">
+                        <InspectorRow slot-cross-align="stretch"><Tooltip title="开始或停止这个发射器的持续发射。" placement="left"><Label class="inspector-label" text="正在发射"/></Tooltip><Switch id="emitter-active" size="small"/></InspectorRow>
+                    </VBox></Visibility>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="新注入的火焰强度，零表示不注入。" placement="left"><Label class="inspector-label" text="火焰"/></Tooltip><InputNumber drag-to-adjust="true" id="emitter-flame" class="inspector-number" min="0" max="1" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="持续模式下为每秒注入的热量，爆发模式下为单次注入量。" placement="left"><Label class="inspector-label" text="热量"/></Tooltip><InputNumber drag-to-adjust="true" id="emitter-heat" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="持续模式下为每秒注入的烟量，爆发模式下为单次注入量。" placement="left"><Label class="inspector-label" text="烟雾"/></Tooltip><InputNumber drag-to-adjust="true" id="emitter-smoke" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="持续模式下为每秒注入的燃料量，爆发模式下为单次注入量。" placement="left"><Label class="inspector-label" text="燃料"/></Tooltip><InputNumber drag-to-adjust="true" id="emitter-fuel" class="inspector-number" min="0" max="100" step="0.01" format="0.00"/></InspectorRow>
+                    <Visibility id="emitter-burst-rows" slot-cross-align="stretch"><VBox padding="0" spacing="0">
+                        <SizeBox class="fire-inspector-section-end" slot-cross-align="stretch"/>
+                        <Frame class="fire-inspector-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                        <SizeBox class="fire-inspector-section-start" slot-cross-align="stretch"/>
+                        <Label class="fire-inspector-heading" text="爆发"/>
+                        <InspectorRow slot-cross-align="stretch"><Tooltip title="爆发范围的半径，单位为米。" placement="left"><Label class="inspector-label" text="半径"/></Tooltip><InputNumber drag-to-adjust="true" id="emitter-burst-radius" class="inspector-number" min="0.01" max="16" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Tooltip title="爆发向外推动的速度，单位为米每秒。" placement="left"><Label class="inspector-label" text="向外速度"/></Tooltip><InputNumber drag-to-adjust="true" id="emitter-burst-speed" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Tooltip title="爆发内部不均匀斑块的尺寸。" placement="left"><Label class="inspector-label" text="变化尺度"/></Tooltip><InputNumber drag-to-adjust="true" id="emitter-burst-period" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00"/></InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Tooltip title="控制爆发分布的不均匀程度，零为均匀。" placement="left"><Label class="inspector-label" text="变化强度"/></Tooltip><InputNumber drag-to-adjust="true" id="emitter-burst-variation" class="inspector-number" min="0" max="1" step="0.01" format="0.00"/></InspectorRow>
+                        <Button id="emitter-trigger" class="button hot" text="触发爆发"/>
+                    </VBox></Visibility>
+                    <Visibility id="emitter-continuous-rows" slot-cross-align="stretch"><VBox padding="0" spacing="0">
+                        <SizeBox class="fire-inspector-section-end" slot-cross-align="stretch"/>
+                        <Frame class="fire-inspector-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                        <SizeBox class="fire-inspector-section-start" slot-cross-align="stretch"/>
+                        <Label class="fire-inspector-heading" text="形状"/>
+                        <InspectorRow slot-cross-align="stretch"><Tooltip title="持续发射的几何区域。" placement="left"><Label class="inspector-label" text="形状"/></Tooltip><Select id="emitter-shape" class="inspector-choice"><Option value="0" label="球体"/><Option value="1" label="盒体"/><Option value="2" label="圆盘"/><Option value="3" label="圆环"/><Option value="4" label="字母"/></Select></InspectorRow>
+                        <Visibility id="emitter-radius-row" slot-cross-align="stretch"><VBox padding="0" spacing="0">
+                        <InspectorRow slot-cross-align="stretch"><Tooltip title="发射区域的半径，单位为米。" placement="left"><Label class="inspector-label" text="半径"/></Tooltip><InputNumber drag-to-adjust="true" id="emitter-radius" class="inspector-number" min="0.01" max="16" step="0.01" format="0.00"/></InspectorRow>
+                    </VBox></Visibility>
+                        <Visibility id="emitter-size-rows" slot-cross-align="stretch"><VBox padding="0" spacing="0">
+                        <InspectorRow stacked="true" slot-cross-align="stretch">
+                          <Tooltip title="发射盒沿各轴的尺寸，单位为米。" placement="left"><Label class="inspector-label" text="尺寸"/></Tooltip>
+                          <AxisTripleField class="fire-axis-fields" labels="inside">
+                            <X><InputNumber drag-to-adjust="true" id="emitter-size-x" class="inspector-number fire-axis-number" min="0.01" max="16" step="0.01" format="0.00"/></X>
+                            <Y><InputNumber drag-to-adjust="true" id="emitter-size-y" class="inspector-number fire-axis-number" min="0.01" max="16" step="0.01" format="0.00"/></Y>
+                            <Z><InputNumber drag-to-adjust="true" id="emitter-size-z" class="inspector-number fire-axis-number" min="0.01" max="16" step="0.01" format="0.00"/></Z>
+                          </AxisTripleField>
+                        </InspectorRow>
+                    </VBox></Visibility>
+                        <SizeBox class="fire-inspector-section-end" slot-cross-align="stretch"/>
+                        <Frame class="fire-inspector-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                        <SizeBox class="fire-inspector-section-start" slot-cross-align="stretch"/>
+                        <Label class="fire-inspector-heading" text="初速度"/>
+                        <InspectorRow slot-cross-align="stretch"><Tooltip title="为新发射的烟火施加指定方向的初速度。" placement="left"><Label class="inspector-label" text="初速度"/></Tooltip><Switch id="emitter-velocity" size="small"/></InspectorRow>
+                        <InspectorRow stacked="true" slot-cross-align="stretch">
+                          <Tooltip title="发射物在发射器局部坐标中的推出方向。" placement="left"><Label class="inspector-label" text="方向"/></Tooltip>
+                          <AxisTripleField class="fire-axis-fields" labels="inside">
+                            <X><InputNumber drag-to-adjust="true" id="emitter-direction-x" class="inspector-number fire-axis-number" min="-1" max="1" step="0.01" format="0.00"/></X>
+                            <Y><InputNumber drag-to-adjust="true" id="emitter-direction-y" class="inspector-number fire-axis-number" min="-1" max="1" step="0.01" format="0.00"/></Y>
+                            <Z><InputNumber drag-to-adjust="true" id="emitter-direction-z" class="inspector-number fire-axis-number" min="-1" max="1" step="0.01" format="0.00"/></Z>
+                          </AxisTripleField>
+                        </InspectorRow>
+                        <InspectorRow slot-cross-align="stretch"><Tooltip title="发射时的推出速度，单位为米每秒。" placement="left"><Label class="inspector-label" text="速度"/></Tooltip><InputNumber drag-to-adjust="true" id="emitter-speed" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
+                        <SizeBox class="fire-inspector-section-end" slot-cross-align="stretch"/>
+                        <Frame class="fire-inspector-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                        <SizeBox class="fire-inspector-section-start" slot-cross-align="stretch"/>
+                        <Label class="fire-inspector-heading" text="影响的力场"/>
+                        <VBox padding="12 4" spacing="0" slot-cross-align="stretch">
+                          <Tooltip title="列出对当前发射器生效的力场。" placement="left">
+                            <Label id="emitter-force-label" class="inspector-label"/>
+                          </Tooltip>
+                        </VBox>
+                        <Visibility id="emitter-force-scope-row" slot-cross-align="stretch"><Button id="emitter-force-scope" class="button" text="添加现有力场"/></Visibility>
+                    </VBox></Visibility>
+                  </VBox></ScrollView>
+                </Tab>
+                <Tab key="force" title="力场">
+                  <ScrollView class="inspector-scroll" padding="0" horizontal-scroll="false"><VBox padding="0" spacing="0">
+                    <Label class="fire-inspector-kind" text="力场"/>
+                    <Label id="force-title" class="fire-inspector-object" text="力场"/>
+                    <SizeBox class="fire-inspector-section-end" slot-cross-align="stretch"/>
+                    <Frame class="fire-inspector-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                    <SizeBox class="fire-inspector-section-start" slot-cross-align="stretch"/>
+                    <Label class="fire-inspector-heading" text="力场参数"/>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="控制此力场是否对模拟起作用。" placement="left"><Label class="inspector-label" text="启用"/></Tooltip><Switch id="inspector-wind-active" size="small"/></InspectorRow>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="选择风、湍流、涡旋或径向力。" placement="left"><Label class="inspector-label" text="力场类型"/></Tooltip><Select id="force-kind" class="inspector-choice"><Option value="0" label="风"/><Option value="1" label="湍流"/><Option value="2" label="涡旋"/><Option value="3" label="径向力"/></Select></InspectorRow>
+                    <Visibility id="force-group-wind" slot-cross-align="stretch"><VBox padding="0" spacing="0">
+                      <InspectorRow stacked="true" slot-cross-align="stretch">
+                        <Tooltip title="风吹动烟火的方向。" placement="left"><Label class="inspector-label" text="方向"/></Tooltip>
+                        <AxisTripleField class="fire-axis-fields" labels="inside">
+                          <X><InputNumber drag-to-adjust="true" id="force-direction-x" class="inspector-number fire-axis-number" min="-1" max="1" step="0.01" format="0.00"/></X>
+                          <Y><InputNumber drag-to-adjust="true" id="force-direction-y" class="inspector-number fire-axis-number" min="-1" max="1" step="0.01" format="0.00"/></Y>
+                          <Z><InputNumber drag-to-adjust="true" id="force-direction-z" class="inspector-number fire-axis-number" min="-1" max="1" step="0.01" format="0.00"/></Z>
+                        </AxisTripleField>
+                      </InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Tooltip title="风推动烟火的强度。" placement="left"><Label class="inspector-label" text="强度"/></Tooltip><InputNumber drag-to-adjust="true" id="inspector-wind" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
+                    </VBox></Visibility>
+                    <Visibility id="force-group-turbulence" slot-cross-align="stretch"><VBox padding="0" spacing="0">
+                      <InspectorRow slot-cross-align="stretch"><Tooltip title="湍流搅动气体的强度。" placement="left"><Label class="inspector-label" text="强度"/></Tooltip><InputNumber drag-to-adjust="true" id="force-turbulence-strength" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Tooltip title="涡流的空间频率，值越大涡旋越细。" placement="left"><Label class="inspector-label" text="尺度"/></Tooltip><InputNumber drag-to-adjust="true" id="force-scale" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00"/></InspectorRow>
+                    </VBox></Visibility>
+                    <Visibility id="force-group-vortex" slot-cross-align="stretch"><VBox padding="0" spacing="0">
+                      <InspectorRow stacked="true" slot-cross-align="stretch">
+                        <Tooltip title="涡旋的中心位置，单位为米。" placement="left"><Label class="inspector-label" text="中心"/></Tooltip>
+                        <AxisTripleField class="fire-axis-fields" labels="inside">
+                          <X><InputNumber drag-to-adjust="true" id="force-center-x" class="inspector-number fire-axis-number" min="-32" max="32" step="0.01" format="0.00"/></X>
+                          <Y><InputNumber drag-to-adjust="true" id="force-center-y" class="inspector-number fire-axis-number" min="-32" max="32" step="0.01" format="0.00"/></Y>
+                          <Z><InputNumber drag-to-adjust="true" id="force-center-z" class="inspector-number fire-axis-number" min="-32" max="32" step="0.01" format="0.00"/></Z>
+                        </AxisTripleField>
+                      </InspectorRow>
+                      <InspectorRow stacked="true" slot-cross-align="stretch">
+                        <Tooltip title="涡旋围绕的轴向。" placement="left"><Label class="inspector-label" text="轴向"/></Tooltip>
+                        <AxisTripleField class="fire-axis-fields" labels="inside">
+                          <X><InputNumber drag-to-adjust="true" id="force-axis-x" class="inspector-number fire-axis-number" min="-1" max="1" step="0.01" format="0.00"/></X>
+                          <Y><InputNumber drag-to-adjust="true" id="force-axis-y" class="inspector-number fire-axis-number" min="-1" max="1" step="0.01" format="0.00"/></Y>
+                          <Z><InputNumber drag-to-adjust="true" id="force-axis-z" class="inspector-number fire-axis-number" min="-1" max="1" step="0.01" format="0.00"/></Z>
+                        </AxisTripleField>
+                      </InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Tooltip title="涡旋转动的强度，负值反向转动。" placement="left"><Label class="inspector-label" text="强度"/></Tooltip><InputNumber drag-to-adjust="true" id="force-vortex-strength" class="inspector-number" min="-50" max="50" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Tooltip title="涡旋从轴心向外延伸的范围。" placement="left"><Label class="inspector-label" text="半径"/></Tooltip><InputNumber drag-to-adjust="true" id="force-vortex-radius" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Tooltip title="沿涡旋轴向施加的推力。" placement="left"><Label class="inspector-label" text="升力"/></Tooltip><InputNumber drag-to-adjust="true" id="force-lift" class="inspector-number" min="-50" max="50" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Tooltip title="把气体拉向涡旋轴的强度。" placement="left"><Label class="inspector-label" text="向内吸力"/></Tooltip><InputNumber drag-to-adjust="true" id="force-inward" class="inspector-number" min="0" max="50" step="0.01" format="0.00"/></InspectorRow>
+                    </VBox></Visibility>
+                    <Visibility id="force-group-radial" slot-cross-align="stretch"><VBox padding="0" spacing="0">
+                      <InspectorRow stacked="true" slot-cross-align="stretch">
+                        <Tooltip title="径向力从该位置向外推或向内拉。" placement="left"><Label class="inspector-label" text="中心"/></Tooltip>
+                        <AxisTripleField class="fire-axis-fields" labels="inside">
+                          <X><InputNumber drag-to-adjust="true" id="force-radial-center-x" class="inspector-number fire-axis-number" min="-32" max="32" step="0.01" format="0.00"/></X>
+                          <Y><InputNumber drag-to-adjust="true" id="force-radial-center-y" class="inspector-number fire-axis-number" min="-32" max="32" step="0.01" format="0.00"/></Y>
+                          <Z><InputNumber drag-to-adjust="true" id="force-radial-center-z" class="inspector-number fire-axis-number" min="-32" max="32" step="0.01" format="0.00"/></Z>
+                        </AxisTripleField>
+                      </InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Tooltip title="向外推的强度，负值会向中心吸引。" placement="left"><Label class="inspector-label" text="强度"/></Tooltip><InputNumber drag-to-adjust="true" id="force-radial-strength" class="inspector-number" min="-50" max="50" step="0.01" format="0.00"/></InspectorRow>
+                      <InspectorRow slot-cross-align="stretch"><Tooltip title="径向力从中心向外延伸的范围。" placement="left"><Label class="inspector-label" text="半径"/></Tooltip><InputNumber drag-to-adjust="true" id="force-radial-radius" class="inspector-number" min="0.01" max="32" step="0.01" format="0.00"/></InspectorRow>
+                    </VBox></Visibility>
+                    <SizeBox class="fire-inspector-section-end" slot-cross-align="stretch"/>
+                    <Frame class="fire-inspector-divider" slot-height="1px" slot-cross-align="stretch"><SizeBox padding="0"/></Frame>
+                    <SizeBox class="fire-inspector-section-start" slot-cross-align="stretch"/>
+                    <Label class="fire-inspector-heading" text="作用范围"/>
+                    <InspectorRow slot-cross-align="stretch"><Tooltip title="让力场作用于整个模拟，或仅在勾选的发射器区域内生效。" placement="left"><Label class="inspector-label" text="应用到"/></Tooltip><Select id="force-scope" class="inspector-choice"><Option value="0" label="全场"/><Option value="1" label="选定发射器"/></Select></InspectorRow>
+                    <Visibility id="force-emitter-target-row" slot-cross-align="stretch"><InspectorRow><Tooltip title="勾选后让该力场作用于这个发射器的区域。" placement="left"><Label id="force-target-title" class="inspector-label" text="发射器"/></Tooltip><Switch id="force-emitter-target" size="small"/></InspectorRow></Visibility>
+                  </VBox></ScrollView>
+                </Tab>
+            </TabView></Center>
+          </DockPanel></Center>
+        </DockPanel>
+      </SplitterPanel>
+    </Splitter>
+    </Center></DockPanel>
+  </SecondarySideBar>
+
+  <PanelRegion><VBox/></PanelRegion>
+</Workbench>
+</Content>
+<GlobalOverlays>
+  <ContextMenu id="hierarchy-add-menu" global-overlay="true">
+    <MenuItem key="emitter" label="发射器"/>
+    <MenuItem key="wind" label="风"/>
+    <MenuItem key="turbulence" label="湍流"/>
+    <MenuItem key="vortex" label="涡旋"/>
+    <MenuItem key="radial" label="径向力"/>
+    <MenuItem key="box" label="盒形碰撞体"/>
+    <MenuItem key="sphere" label="球形碰撞体"/>
+  </ContextMenu>
+  <ContextMenu id="hierarchy-object-menu" global-overlay="true">
+    <MenuItem key="rename" label="重命名"/>
+    <MenuItem key="duplicate" label="复制"/>
+    <MenuItem key="delete" label="删除" danger="true"/>
+  </ContextMenu>
+  <Modal id="hierarchy-rename" open="false" dismiss-on-background="true" dismiss-on-escape="true">
+    <SizeBox width="320" padding="0"><VBox padding="16" spacing="10">
+      <Label text="重命名对象"/>
+      <TextInput id="hierarchy-name" semantics-label="对象名称"/>
+      <HBox class="tools">
+        <Button id="hierarchy-cancel" class="button" text="取消"/>
+        <Button id="hierarchy-confirm" class="button hot" text="确认"/>
+      </HBox>
+    </VBox></SizeBox>
+  </Modal>
+  <ContextMenu id="personal-preset-menu" global-overlay="true">
+    <MenuItem key="rename" label="重命名"/>
+    <MenuItem key="duplicate" label="复制"/>
+    <MenuItem key="export" label="导出"/>
+    <MenuItem key="delete" label="删除" danger="true"/>
+  </ContextMenu>
+  <Modal id="personal-preset-delete" open="false" dismiss-on-background="true" dismiss-on-escape="true">
+    <SizeBox width="340"><VBox padding="16" spacing="10">
+      <Label id="personal-delete-label"/>
+      <HBox class="tools">
+        <Button id="personal-delete-cancel" class="button" text="取消"/>
+        <Button id="personal-delete-confirm" class="button hot" text="删除"/>
+      </HBox>
+    </VBox></SizeBox>
+  </Modal>
+  <Modal id="preset-save-dialog" open="false" dismiss-on-background="true" dismiss-on-escape="true">
+    <SizeBox width="340"><VBox padding="16" spacing="10">
+      <Label id="preset-save-title" text="保存到个人预设"/>
+      <TextInput id="preset-save-name" semantics-label="预设名称"/>
+      <HBox class="tools">
+        <Button id="preset-save-cancel" class="button" text="取消"/>
+        <Button id="preset-save-confirm" class="button hot" text="保存预设"/>
+      </HBox>
+    </VBox></SizeBox>
+  </Modal>
+  <Modal id="preset-import-dialog" open="false" dismiss-on-background="true" dismiss-on-escape="true">
+    <SizeBox width="380"><VBox padding="16" spacing="10">
+      <Label text="打开已验证的预设"/>
+      <Label id="preset-import-review"/>
+      <Label text="当前场景将保存在个人预设中。"/>
+      <HBox class="tools">
+        <Button id="preset-import-cancel" class="button" text="取消"/>
+        <Button id="preset-import-confirm" class="button hot" text="打开预设"/>
+      </HBox>
+    </VBox></SizeBox>
+  </Modal>
+</GlobalOverlays>
+</ApplicationLayerHost>

@@ -148,6 +148,79 @@ fn effect_form_updates_are_disposable_and_apply_keeps_exact_original_identity() 
     );
     assert_eq!(author, original);
 }
+
+#[test]
+fn fire_scrub_confirms_one_command_and_cancel_restores_the_author() {
+    let (mut ui, mut view, mut author, lease, _) = fixture();
+    author.document.bytes = Arc::new(
+        include_bytes!("../../../three_d/src/effects/fixtures/campfire.celleffect").to_vec(),
+    )
+    .into();
+    let original = author.clone();
+    sync(&mut ui, &mut view, &author, lease, true);
+    let buoyancy = view.fire_numbers[0];
+    let action =
+        |kind, value| UiAction::new(buoyancy, kind).with_value(UiActionValue::Number(value));
+    let original_value = view
+        .preview_candidate()
+        .unwrap()
+        .2
+        .fire
+        .as_ref()
+        .unwrap()
+        .buoyancy;
+    view.action(&mut ui, &action(UiActionKind::EditStarted, 0.));
+    view.action(&mut ui, &action(UiActionKind::ValueChanged, 5.));
+    assert_eq!(
+        view.preview_candidate()
+            .unwrap()
+            .2
+            .fire
+            .as_ref()
+            .unwrap()
+            .buoyancy,
+        5.
+    );
+    view.action(&mut ui, &action(UiActionKind::EditCancelled, 0.));
+    assert_eq!(
+        view.preview_candidate()
+            .unwrap()
+            .2
+            .fire
+            .as_ref()
+            .unwrap()
+            .buoyancy,
+        original_value
+    );
+    assert!(!view.has_unconfirmed_draft());
+    view.action(&mut ui, &action(UiActionKind::EditStarted, 0.));
+    for value in [2., 4., 6.] {
+        assert!(matches!(
+            view.action(&mut ui, &action(UiActionKind::ValueChanged, value)),
+            Some(EffectAuthorDecision::Updated)
+        ));
+    }
+    assert!(view.has_unconfirmed_draft());
+    let Some(EffectAuthorDecision::Apply(request)) =
+        view.action(&mut ui, &action(UiActionKind::EditConfirmed, 6.))
+    else {
+        panic!("松手应只交出一次正式命令");
+    };
+    assert_eq!(
+        request
+            .semantic_request(SystemIdGenerator.generate())
+            .unwrap()
+            .operation
+            .as_str(),
+        "effect.replace_document"
+    );
+    assert_eq!(request.definition.fire.as_ref().unwrap().buoyancy, 6.);
+    assert!(matches!(
+        view.action(&mut ui, &action(UiActionKind::EditConfirmed, 6.)),
+        Some(EffectAuthorDecision::Updated)
+    ));
+    assert_eq!(author, original);
+}
 #[test]
 fn effect_cancel_permission_and_author_change_retire_old_drafts() {
     let (mut ui, mut view, mut author, lease, _) = fixture();

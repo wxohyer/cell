@@ -1,0 +1,595 @@
+//! 稀疏体积的渲染页表、占用标志和入射光缓存。
+
+use std::collections::HashMap;
+
+use anyhow::{Context, Result, ensure};
+use bytemuck::{Pod, Zeroable};
+
+use super::{
+    kernel_layouts::{LIGHTING_KERNELS, render_pipeline},
+    pool_layout::GridDivisor,
+};
+
+pub(crate) const LIGHTING_COMMON: &str = concat!(
+    include_str!("shaders/fire-emission.wgsl"),
+    "\n",
+    include_str!("shaders/pool.wgsl"),
+    "\n",
+    include_str!("shaders/volume-bricks.wgsl"),
+    "\n",
+    include_str!("shaders/bricks.wgsl"),
+    "\n",
+    include_str!("shaders/volume-common.wgsl"),
+);
+
+const BOX_COLUMNS: u32 = 512;
+const PAGE_COLUMNS: u32 = 4096;
+const DISPATCH_ROW: u32 = 65535;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BrickBox {
+    pub min: [i32; 3],
+    pub max: [i32; 3],
+}
+
+impl BrickBox {
+    pub(super) fn union(self, other: Self) -> Self {
+        Self {
+            min: std::array::from_fn(|axis| self.min[axis].min(other.min[axis])),
+            max: std::array::from_fn(|axis| self.max[axis].max(other.max[axis])),
+        }
+    }
+
+    pub(super) fn padded_in(self, margin: i32, parent: Self) -> Option<Self> {
+        let min =
+            std::array::from_fn(|axis| self.min[axis].saturating_sub(margin).max(parent.min[axis]));
+        let max =
+            std::array::from_fn(|axis| self.max[axis].saturating_add(margin).min(parent.max[axis]));
+        (0..3)
+            .all(|axis| min[axis] <= max[axis])
+            .then_some(Self { min, max })
+    }
+}
+
+/// 由模拟提供的稀疏纹理和目录。页表版本在盒子或目录位置变化时递增。
+pub struct RenderSource<'a> {
+    pub field: &'a wgpu::Texture,
+    pub smoke: &'a wgpu::Texture,
+    pub field_scratch: &'a wgpu::Texture,
+    pub smoke_scratch: &'a wgpu::Texture,
+    pub brick_cells: u32,
+    pub step: u64,
+    pub directory_version: u64,
+    pub boxes: &'a [BrickBox],
+    pub tiles: &'a [[i32; 4]],
+    pub brick_pages: &'a wgpu::Buffer,
+    pub active: &'a wgpu::Buffer,
+    pub zeroed: &'a wgpu::Buffer,
+    pub dispatch: &'a wgpu::Buffer,
+    /// 顺序为细标量、粗烟雾、活跃砖块和新清零砖块。
+    pub dispatch_offsets: [u64; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub struct OpticalParameters {
+    pub grid: [f32; 4],
+    pub optical: [f32; 4],
+    pub light: [f32; 4],
+    pub smoke: [f32; 4],
+    pub fire: [f32; 4],
+}
+
+struct Directory {
+    version: u64,
+    source_pages: wgpu::Buffer,
+    pages: wgpu::Texture,
+    boxes: wgpu::Texture,
+    tiles: wgpu::Buffer,
+}
+
+struct Pools {
+    occupancy: wgpu::Texture,
+    incident: wgpu::Texture,
+}
+
+struct Groups {
+    field: wgpu::Texture,
+    smoke: wgpu::Texture,
+    field_scratch: wgpu::Texture,
+    smoke_scratch: wgpu::Texture,
+    pages: wgpu::Buffer,
+    active: wgpu::Buffer,
+    zeroed: wgpu::Buffer,
+    groups: HashMap<&'static str, wgpu::BindGroup>,
+}
+
+pub struct VolumeLighting {
+    device: wgpu::Device,
+    pub(crate) parameters: wgpu::Buffer,
+    pub(crate) sampler: wgpu::Sampler,
+    pub(crate) spectrum: wgpu::Texture,
+    pipelines: HashMap<&'static str, wgpu::ComputePipeline>,
+    directory: Option<Directory>,
+    pools: Option<Pools>,
+    groups: Vec<Groups>,
+    last_step: Option<u64>,
+    last_lit: Option<u64>,
+    last_params: Option<OpticalParameters>,
+}
+
+fn texture(
+    device: &wgpu::Device,
+    label: &str,
+    [width, height, depth]: [u32; 3],
+    dimension: wgpu::TextureDimension,
+    format: wgpu::TextureFormat,
+    usage: wgpu::TextureUsages,
+) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: depth,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension,
+        format,
+        usage,
+        view_formats: &[],
+    })
+}
+
+fn upload_rows(queue: &wgpu::Queue, texture: &wgpu::Texture, row_bytes: u32, data: &[u8]) {
+    let mut extent = texture.size();
+    extent.height = (data.len() / row_bytes as usize) as u32;
+    queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        data,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(row_bytes),
+            rows_per_image: None,
+        },
+        extent,
+    );
+}
+
+impl VolumeLighting {
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<Self> {
+        let source = [LIGHTING_COMMON, include_str!("shaders/lighting.wgsl")].join("\n");
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("稀疏体积光照"),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipelines = LIGHTING_KERNELS
+            .iter()
+            .map(|&(name, bindings)| Ok((name, render_pipeline(device, &module, name, bindings)?)))
+            .collect::<Result<_>>()?;
+        let parameters = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("体积光学参数"),
+            size: size_of::<OpticalParameters>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let spectrum = super::blackbody_lut::create_blackbody_texture(device, queue);
+        Ok(Self {
+            device: device.clone(),
+            parameters,
+            sampler,
+            spectrum,
+            pipelines,
+            directory: None,
+            pools: None,
+            groups: Vec::new(),
+            last_step: None,
+            last_lit: None,
+            last_params: None,
+        })
+    }
+
+    fn update_directory(&mut self, queue: &wgpu::Queue, source: &RenderSource<'_>) -> Result<bool> {
+        if self.directory.as_ref().is_some_and(|directory| {
+            directory.version == source.directory_version
+                && &directory.source_pages == source.brick_pages
+        }) {
+            return Ok(false);
+        }
+        let limit = self.device.limits().max_texture_dimension_2d;
+        ensure!(limit >= PAGE_COLUMNS, "设备的二维纹理无法容纳稀疏渲染页表");
+        let max_entries = u64::from(limit) * u64::from(PAGE_COLUMNS);
+        let rows = u32::try_from(source.boxes.len())?
+            .div_ceil(BOX_COLUMNS / 2)
+            .max(1);
+        ensure!(rows <= limit, "渲染包围盒数超出纹理上限");
+        let mut box_data = vec![[0.0_f32; 4]; (BOX_COLUMNS * rows) as usize];
+        let mut entries = 0_u64;
+        for (index, bounds) in source.boxes.iter().enumerate() {
+            let edges: [i64; 3] = std::array::from_fn(|axis| {
+                i64::from(bounds.max[axis]) - i64::from(bounds.min[axis]) + 1
+            });
+            ensure!(edges.iter().all(|&edge| edge > 0), "稀疏渲染包围盒无效");
+            let [x, y, z] = bounds.min;
+            box_data[index * 2] = [x as f32, y as f32, z as f32, entries as f32];
+            let [x, y, z] = edges;
+            box_data[index * 2 + 1] = [x as f32, y as f32, z as f32, 0.0];
+            let size = (x as u64)
+                .checked_mul(y as u64)
+                .and_then(|value| value.checked_mul(z as u64))
+                .context("包围盒页数溢出")?;
+            entries = entries.checked_add(size).context("总页数溢出")?;
+            ensure!(
+                entries <= max_entries.min(1 << 24),
+                "渲染页表超出设备或浮点索引范围"
+            );
+        }
+        let page_rows = (entries as u32).div_ceil(PAGE_COLUMNS).max(1);
+        let tile_data = bytemuck::cast_slice(source.tiles);
+        let tile_size = (tile_data.len() as u64).max(16);
+        let limits = self.device.limits();
+        ensure!(
+            tile_size
+                <= limits
+                    .max_buffer_size
+                    .min(limits.max_storage_buffer_binding_size),
+            "渲染瓦片缓冲超出设备限制"
+        );
+        // 烟羽移动会频繁改变页表内容，只在容量不足时重建 GPU 资源和绑定。
+        if self.directory.as_ref().is_none_or(|directory| {
+            directory.pages.height() < page_rows
+                || directory.boxes.height() < rows
+                || directory.tiles.size() != tile_size
+        }) {
+            let box_usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST;
+            let pages = texture(
+                &self.device,
+                "渲染页表",
+                [PAGE_COLUMNS, page_rows.next_power_of_two().min(limit), 1],
+                wgpu::TextureDimension::D2,
+                wgpu::TextureFormat::R32Float,
+                box_usage | wgpu::TextureUsages::STORAGE_BINDING,
+            );
+            let boxes = texture(
+                &self.device,
+                "渲染包围盒",
+                [BOX_COLUMNS, rows.next_power_of_two().min(limit), 1],
+                wgpu::TextureDimension::D2,
+                wgpu::TextureFormat::Rgba32Float,
+                box_usage,
+            );
+            let tiles = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("渲染瓦片目录"),
+                size: tile_size,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.directory = Some(Directory {
+                version: source.directory_version,
+                source_pages: source.brick_pages.clone(),
+                pages,
+                boxes,
+                tiles,
+            });
+            self.groups.clear();
+        }
+        let directory = self.directory.as_mut().context("渲染页表尚未初始化")?;
+        upload_rows(
+            queue,
+            &directory.boxes,
+            BOX_COLUMNS * 16,
+            bytemuck::cast_slice(&box_data),
+        );
+        let vacant = vec![-1.0_f32; (PAGE_COLUMNS * page_rows) as usize];
+        upload_rows(
+            queue,
+            &directory.pages,
+            PAGE_COLUMNS * 4,
+            bytemuck::cast_slice(&vacant),
+        );
+        if !tile_data.is_empty() {
+            queue.write_buffer(&directory.tiles, 0, tile_data);
+        }
+        directory.version = source.directory_version;
+        directory.source_pages = source.brick_pages.clone();
+        Ok(true)
+    }
+
+    fn update_pools(&mut self, source: &RenderSource<'_>, divisor: GridDivisor) -> Result<bool> {
+        let cells = source.brick_cells;
+        ensure!(matches!(cells, 8 | 16 | 32), "体积光照砖块边长无效");
+        let dimensions = [
+            source.field.width(),
+            source.field.height(),
+            source.field.depth_or_array_layers(),
+        ];
+        ensure!(
+            dimensions
+                .into_iter()
+                .all(|axis| axis.is_multiple_of(cells + 1)),
+            "标量纹理与砖块布局不一致"
+        );
+        let slots = dimensions.map(|axis| axis / (cells + 1));
+        let occupancy_extent = slots.map(|axis| axis * (cells / 8));
+        let incident_extent = slots.map(|axis| axis * (cells / divisor as u32 + 1));
+        let extent = |texture: &wgpu::Texture| {
+            [
+                texture.width(),
+                texture.height(),
+                texture.depth_or_array_layers(),
+            ]
+        };
+        if self.pools.as_ref().is_some_and(|pools| {
+            extent(&pools.occupancy) == occupancy_extent
+                && extent(&pools.incident) == incident_extent
+        }) {
+            return Ok(false);
+        }
+        let usage = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING;
+        self.pools = Some(Pools {
+            occupancy: texture(
+                &self.device,
+                "砖块占用标志",
+                occupancy_extent,
+                wgpu::TextureDimension::D3,
+                wgpu::TextureFormat::Rg16Float,
+                usage,
+            ),
+            incident: texture(
+                &self.device,
+                "体积入射光",
+                incident_extent,
+                wgpu::TextureDimension::D3,
+                wgpu::TextureFormat::Rgba16Float,
+                usage,
+            ),
+        });
+        self.groups.clear();
+        Ok(true)
+    }
+
+    fn prepare_groups(&self, source: &RenderSource<'_>) -> Result<Groups> {
+        let directory = self.directory.as_ref().context("渲染页表尚未初始化")?;
+        let pools = self.pools.as_ref().context("光照池尚未初始化")?;
+        let coarse_smoke = source.field != source.smoke;
+        let smooth_field = if coarse_smoke {
+            source.field
+        } else {
+            source.field_scratch
+        };
+        let smooth_smoke = if coarse_smoke {
+            source.smoke_scratch
+        } else {
+            smooth_field
+        };
+        let [
+            raw_field,
+            raw_smoke,
+            field,
+            smoke,
+            incident,
+            occupancy,
+            pages,
+            boxes,
+            spectrum,
+        ] = [
+            source.field,
+            source.smoke,
+            smooth_field,
+            smooth_smoke,
+            &pools.incident,
+            &pools.occupancy,
+            &directory.pages,
+            &directory.boxes,
+            &self.spectrum,
+        ]
+        .map(|texture| texture.create_view(&Default::default()));
+        let groups = LIGHTING_KERNELS
+            .iter()
+            .filter(|&&(name, _)| {
+                name != if coarse_smoke {
+                    "smoothSmoke"
+                } else {
+                    "smoothCoarseSmoke"
+                }
+            })
+            .map(|&(name, bindings)| {
+                let smoothing = name.starts_with("smooth");
+                let entries = bindings
+                    .iter()
+                    .map(|&binding| {
+                        use wgpu::BindingResource::{Sampler, TextureView};
+                        let resource = match binding {
+                            0 => self.parameters.as_entire_binding(),
+                            1 => TextureView(if smoothing { &raw_field } else { &field }),
+                            2 => Sampler(&self.sampler),
+                            3 => TextureView(&incident),
+                            4 => TextureView(&occupancy),
+                            5 | 9 => TextureView(&pages),
+                            6 => source.zeroed.as_entire_binding(),
+                            7 => TextureView(&field),
+                            8 => TextureView(if smoothing { &raw_smoke } else { &smoke }),
+                            10 => TextureView(&boxes),
+                            11 => TextureView(&spectrum),
+                            12 => source.brick_pages.as_entire_binding(),
+                            13 => directory.tiles.as_entire_binding(),
+                            14 => source.active.as_entire_binding(),
+                            17 => TextureView(&smoke),
+                            _ => anyhow::bail!("未知体积光照绑定 {binding}"),
+                        };
+                        Ok(wgpu::BindGroupEntry { binding, resource })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some(name),
+                    layout: &self.pipelines[name].get_bind_group_layout(0),
+                    entries: &entries,
+                });
+                Ok((name, group))
+            })
+            .collect::<Result<_>>()?;
+        Ok(Groups {
+            field: source.field.clone(),
+            smoke: source.smoke.clone(),
+            field_scratch: source.field_scratch.clone(),
+            smoke_scratch: source.smoke_scratch.clone(),
+            pages: source.brick_pages.clone(),
+            active: source.active.clone(),
+            zeroed: source.zeroed.clone(),
+            groups,
+        })
+    }
+
+    /// 必须提交编码器。调用方丢弃编码器时应调用 invalidate，使页表和光照在下一帧重建。
+    pub fn encode(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        source: &RenderSource<'_>,
+        params: OpticalParameters,
+        divisor: GridDivisor,
+        timestamp_writes: Option<wgpu::ComputePassTimestampWrites<'_>>,
+    ) -> Result<bool> {
+        for offset in source.dispatch_offsets {
+            ensure!(
+                offset.is_multiple_of(4)
+                    && offset
+                        .checked_add(12)
+                        .is_some_and(|end| end <= source.dispatch.size()),
+                "体积光照间接派发参数越界"
+            );
+        }
+        let changed = self.update_directory(queue, source)?;
+        let resized = self.update_pools(source, divisor)?;
+        if source.boxes.is_empty() {
+            return Ok(false);
+        }
+        let stepped = self.last_step != Some(source.step);
+        let relight = changed
+            || resized
+            || self.last_params != Some(params)
+            || self
+                .last_lit
+                .is_none_or(|last| source.step < last || source.step - last >= 2);
+        if !stepped && !relight {
+            return Ok(false);
+        }
+        queue.write_buffer(&self.parameters, 0, bytemuck::bytes_of(&params));
+        let group_index = self.groups.iter().position(|group| {
+            &group.field == source.field
+                && &group.smoke == source.smoke
+                && &group.field_scratch == source.field_scratch
+                && &group.smoke_scratch == source.smoke_scratch
+                && &group.pages == source.brick_pages
+                && &group.active == source.active
+                && &group.zeroed == source.zeroed
+        });
+        let group_index = match group_index {
+            Some(index) => index,
+            None => {
+                if self.groups.len() == 4 {
+                    self.groups.clear();
+                }
+                self.groups.push(self.prepare_groups(source)?);
+                self.groups.len() - 1
+            }
+        };
+        let groups = &self.groups[group_index].groups;
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("体积光照与占用"),
+            timestamp_writes,
+        });
+        let set_pipeline = |pass: &mut wgpu::ComputePass<'_>, name| {
+            pass.set_pipeline(&self.pipelines[name]);
+            pass.set_bind_group(0, &groups[name], &[]);
+        };
+        if stepped || changed {
+            set_pipeline(&mut pass, "exportPages");
+            let groups = (source.brick_pages.size() / 4).div_ceil(64);
+            let groups = u32::try_from(groups)?;
+            pass.dispatch_workgroups(groups.min(DISPATCH_ROW), groups.div_ceil(DISPATCH_ROW), 1);
+        }
+        if stepped || changed || resized {
+            let coarse = source.field != source.smoke;
+            set_pipeline(
+                &mut pass,
+                if coarse {
+                    "smoothCoarseSmoke"
+                } else {
+                    "smoothSmoke"
+                },
+            );
+            pass.dispatch_workgroups_indirect(
+                source.dispatch,
+                source.dispatch_offsets[usize::from(coarse)],
+            );
+            set_pipeline(&mut pass, "buildOccupancy");
+            pass.dispatch_workgroups_indirect(source.dispatch, source.dispatch_offsets[2]);
+        }
+        if relight {
+            set_pipeline(&mut pass, "buildLighting");
+            pass.dispatch_workgroups_indirect(source.dispatch, source.dispatch_offsets[2]);
+            self.last_lit = Some(source.step);
+            self.last_params = Some(params);
+        } else {
+            set_pipeline(&mut pass, "lightFresh");
+            pass.dispatch_workgroups_indirect(source.dispatch, source.dispatch_offsets[3]);
+        }
+        self.last_step = Some(source.step);
+        Ok(true)
+    }
+
+    pub fn invalidate(&mut self) {
+        self.last_step = None;
+        self.last_lit = None;
+        self.last_params = None;
+    }
+
+    pub fn render_textures(
+        &self,
+    ) -> Option<(
+        &wgpu::Texture,
+        &wgpu::Texture,
+        &wgpu::Texture,
+        &wgpu::Texture,
+    )> {
+        let directory = self.directory.as_ref()?;
+        let pools = self.pools.as_ref()?;
+        Some((
+            &directory.pages,
+            &directory.boxes,
+            &pools.occupancy,
+            &pools.incident,
+        ))
+    }
+
+    pub fn memory_bytes(&self) -> u64 {
+        let bytes = |texture: &wgpu::Texture, channels| {
+            u64::from(texture.width())
+                * u64::from(texture.height())
+                * u64::from(texture.depth_or_array_layers())
+                * channels
+        };
+        self.directory.as_ref().map_or(0, |d| {
+            bytes(&d.pages, 4) + bytes(&d.boxes, 16) + d.tiles.size()
+        }) + self
+            .pools
+            .as_ref()
+            .map_or(0, |p| bytes(&p.occupancy, 4) + bytes(&p.incident, 8))
+    }
+
+    pub(crate) fn tiles(&self) -> Option<&wgpu::Buffer> {
+        self.directory.as_ref().map(|directory| &directory.tiles)
+    }
+}

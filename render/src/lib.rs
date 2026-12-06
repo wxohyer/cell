@@ -6,6 +6,7 @@ mod anisotropy;
 pub mod core;
 pub mod display;
 pub mod effects;
+pub mod fire_preview;
 pub mod frame_scheduler;
 pub mod gaussian;
 pub mod graph;

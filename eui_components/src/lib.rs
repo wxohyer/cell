@@ -47,7 +47,7 @@ pub use floating_tool_panel::{
 };
 pub use image_viewport::{
     ImageViewport, ImageViewportAction, ImageViewportGestureAction, ImageViewportSecondaryPolicy,
-    ViewportIntent,
+    ViewportGuide, ViewportIntent,
 };
 pub use inspector_alignment::{AlignmentAxis, AlignmentChoice, AlignmentStripWidget};
 pub use log_view::{LogEntry, LogKind, LogView, LogViewStyle, LogViewStylePatch};

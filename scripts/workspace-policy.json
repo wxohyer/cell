@@ -1,5 +1,6 @@
 {
   "normal": {
+    "cell_fire": [],
     "cell_id": [],
     "cell_icons": [
       "cell_graphics"
@@ -86,6 +87,7 @@
     ],
     "render": [
       "cell_3d",
+      "cell_fire",
       "cell_core",
       "eui",
       "input",
@@ -192,6 +194,7 @@
     ],
     "asset_preview": [
       "cell_3d",
+      "cell_fire",
       "cell_3d_tools",
       "cell_graphics",
       "cell_id",
@@ -489,6 +492,12 @@
     }
   ],
   "edge_reasons": {
+    "cell_fire_lab -> cell_fire": "演示宿主调用通用场景、求解和体积渲染接口。",
+    "cell_fire_lab -> render": "试炼与正式 Effect 视口共享稀疏烟火 GPU 预览。",
+    "render -> cell_fire": "通用烟火预览管理 GPU 场和体积合成，调用独立引擎求解。",
+    "asset_preview -> cell_fire": "将正式授权 Effect 的数值投影为可丢弃的临时模拟场。",
+    "fire_editor -> cell_fire": "属性和场景编辑使用引擎的对象类型。",
+    "fire_editor -> cell_fire_lab": "编辑器复用试炼的原生预览宿主、舞台和播放控制。",
     "cell_3d -> cell_ui": "A Scene UI surface refers to the canonical stable UI node identity, which is device-independent and shared by author copies and publication.",
     "cell_editor -> cell_audio": "Application composition binds authorized frozen audio bytes to device output, audition and runtime Owner lifecycle; author and project crates do not own devices.",
     "scene_editor_frontend -> cell_semantics": "Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.",

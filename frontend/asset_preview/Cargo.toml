@@ -10,6 +10,7 @@ pathtrace-denoise-oidn = ["pathtrace", "render/pathtrace-denoise-oidn"]
 gpu-acceptance = ["dep:pollster"]
 
 [dependencies]
+cell_fire = { workspace = true }
 cell_semantics = { workspace = true }
 cell_3d = { workspace = true }
 cell_3d_tools = { workspace = true }

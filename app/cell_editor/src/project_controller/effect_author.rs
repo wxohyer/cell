@@ -1,5 +1,4 @@
-//! Authorized Effect author projection and confirmed requests on the existing session.
-//! This state owns no working copy, author revision, history or persistence.
+//! 将授权的 Effect 文档投影给属性面板，确认后交给原文档会话。
 use super::*;
 use asset_preview::effect_author_inspector::{
     EffectApplyRequest, EffectAuthorFrame, EffectAuthorVersion, EffectSubmissionResult,
@@ -13,7 +12,7 @@ pub(super) struct EffectReadKey {
     asset: AssetId,
     revision: cell_project::ProjectRevision,
     session_generation: u64,
-    pub(super) cursor: Option<cell_project::ProjectEditCursor>,
+    baseline: cell_project::ProjectDocumentBaseline,
     pub(super) lease: EffectViewLease,
 }
 #[derive(Default)]
@@ -35,8 +34,7 @@ pub(super) struct UnknownEffectWrite {
     session: ProjectSessionHandle,
     version: EffectAuthorVersion,
     lease: EffectViewLease,
-    command: cell_project::ProjectCommandId,
-    ticket: Option<cell_project::ProjectPreparedOutcomeTicket>,
+    ticket: cell_project::ProjectDocumentCommandTicket,
 }
 impl ProjectController {
     pub fn retry_effect_author_from_document(
@@ -63,6 +61,13 @@ impl ProjectController {
                 "未打开项目",
             )
         })?;
+        let document = session.document_session().ok_or_else(|| {
+            effect_error(
+                ProjectSessionErrorCode::Unsupported,
+                "请在文档工程中编辑特效",
+            )
+        })?;
+        let baseline = document.current_open_document(asset)?.baseline;
         let snapshot = session.current_explorer_snapshot()?;
         let revision = cell_project::ProjectRevision::new(snapshot.generation);
         session.authorize_asset_views(snapshot.project_id, &[asset], revision)?;
@@ -71,7 +76,7 @@ impl ProjectController {
             asset,
             revision,
             session_generation: self.session_binding_generation,
-            cursor: session.author_cursor()?,
+            baseline,
             lease: self.effect_author.lease.ok_or_else(|| {
                 effect_error(ProjectSessionErrorCode::InvalidTarget, "特效视图租约未绑定")
             })?,
@@ -287,35 +292,28 @@ impl ProjectController {
         let Some(owner) = self.effect_author.unknown.clone() else {
             return outcome("没有未知特效写入结果");
         };
-        let Some(ticket) = owner.ticket.clone() else {
-            return scene_controller_error(
-                ProjectSessionErrorCode::Unsupported,
-                format!(
-                    "原provider未提供opaque outcome ticket，继续保留命令{}与原会话；不重放",
-                    owner.command
-                ),
-            );
-        };
         self.dispatch_task(
             move || async move {
-                let result = owner.session.prepared_command_outcome(&ticket).await;
+                let document = owner.session.document_session().expect("原特效文档会话");
+                let mut result = document.query_command_result(owner.ticket.clone()).await;
+                if matches!(
+                    result,
+                    Ok(cell_project::ProjectDocumentCommandOutcome::AwaitingRecovery)
+                ) && document.flush_document_recovery().await.is_ok()
+                {
+                    result = document.query_command_result(owner.ticket.clone()).await;
+                }
                 ProjectTaskEvent::EffectOutcomeVerified { owner, result }
             },
-            "正在原会话核实特效命令结果（不重放）…".into(),
+            "正在核实原特效文档命令…".into(),
         )
     }
     pub(super) fn finish_effect_outcome(
         &mut self,
         owner: Arc<UnknownEffectWrite>,
-        result: Result<cell_project::ProjectPreparedCommandOutcome, ProjectSessionPortError>,
+        result: Result<cell_project::ProjectDocumentCommandOutcome, ProjectSessionPortError>,
     ) -> ProjectControllerOutcome {
-        self.finish_effect_outcome_inner(owner, result)
-    }
-    fn finish_effect_outcome_inner(
-        &mut self,
-        owner: Arc<UnknownEffectWrite>,
-        result: Result<cell_project::ProjectPreparedCommandOutcome, ProjectSessionPortError>,
-    ) -> ProjectControllerOutcome {
+        use cell_project::ProjectDocumentCommandOutcome;
         if !self
             .effect_author
             .unknown
@@ -324,52 +322,30 @@ impl ProjectController {
         {
             return scene_controller_error(
                 ProjectSessionErrorCode::RecoveryRequired,
-                "特效未知结果owner已退休，未释放其它命令",
+                "原特效命令已退休",
             );
         }
-        let feedback = match result {
+        let result = match result {
             Err(error) => return scene_port_outcome(error),
-            Ok(cell_project::ProjectPreparedCommandOutcome::Unknown { reason }) => {
+            Ok(ProjectDocumentCommandOutcome::Synced { result }) => EffectWriteResult::Attempted {
+                ticket: owner.ticket.clone(),
+                result: Ok(result),
+            },
+            Ok(ProjectDocumentCommandOutcome::NotCommitted) => EffectWriteResult::KnownFailure(
+                effect_error(ProjectSessionErrorCode::InvalidRequest, "原特效修改未提交"),
+            ),
+            Ok(state) => {
                 return scene_controller_error(
                     ProjectSessionErrorCode::RecoveryRequired,
                     format!(
-                        "命令{}尚无确定结果：{reason:?}；保留原会话与ticket，不重放",
-                        owner.command
+                        "特效命令 {} 暂无确定结果 · {state:?}",
+                        owner.ticket.command_id
                     ),
                 );
             }
-            Ok(cell_project::ProjectPreparedCommandOutcome::Applied { .. }) => {
-                EffectSubmissionResult::Applied
-            }
-            Ok(cell_project::ProjectPreparedCommandOutcome::NotApplied { code, .. }) => {
-                EffectSubmissionResult::Rejected(format!(
-                    "原Core确定命令未应用：{code:?}；可明确修改草稿后再发新的命令"
-                ))
-            }
         };
-        let applied = matches!(&feedback, EffectSubmissionResult::Applied);
         self.effect_author.unknown = None;
-        self.effect_author.receipt = Some((owner.version, owner.lease, feedback));
-        let current = self
-            .session
-            .as_ref()
-            .is_some_and(|session| std::ptr::addr_eq(session.as_ref(), owner.session.as_ref()));
-        if current {
-            if applied {
-                self.invalidate_effect_author_projection();
-            }
-            self.refresh();
-        }
-        ProjectControllerOutcome {
-            status: if applied {
-                "已核实原特效命令Applied；按真实Project状态刷新，没有伪造Diff或重放"
-            } else {
-                "已核实原特效命令确定未应用；原会话与作者状态保留，未重放"
-            }
-            .into(),
-            model_changed: current,
-            ..Default::default()
-        }
+        self.finish_effect_author_apply(owner.version, owner.lease, owner.session.clone(), result)
     }
     pub fn has_unknown_effect_write(&self) -> bool {
         self.effect_author.unknown.is_some()
@@ -508,63 +484,17 @@ impl ProjectController {
             return outcome("正在结束预览读取，然后应用已确认的体积特效参数…");
         }
         let session = self.session.clone().expect("validated session");
-        #[cfg(feature = "memory-authoring-test")]
-        if self.scene.authoring_mode == ProjectAuthoringMode::Session {
-            let Some(cursor) = self.effect_author.key.as_ref().and_then(|key| key.cursor) else {
-                return scene_controller_error(
-                    ProjectSessionErrorCode::RevisionConflict,
-                    "特效作者投影缺少确认时的会话游标，请重新读取",
-                );
-            };
-            return self.dispatch_task(
-                move || async move {
-                    let command = cell_id::SystemIdGenerator.generate();
-                    let context = OperationContext::default();
-                    let prepared = crate::run_input::read_with_backoff(&context, || {
-                        prepare_effect_session_request(session.as_ref(), &request, cursor, command)
-                    })
-                    .await;
-                    let result = match prepared {
-                        Err(error) => EffectWriteResult::KnownFailure(error),
-                        Ok(None) => EffectWriteResult::NoChange,
-                        Ok(Some(prepared)) => EffectWriteResult::SessionAttempted {
-                            command,
-                            result: session.apply_prepared_session_edit(prepared).await,
-                        },
-                    };
-                    ProjectTaskEvent::EffectAuthorApplied {
-                        version,
-                        lease: request.lease,
-                        session,
-                        result,
-                    }
-                },
-                "正在确认体积特效会话修改…".into(),
+        let Some(baseline) = self.effect_author.key.as_ref().map(|key| key.baseline) else {
+            return scene_controller_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "特效文档编辑视图已改变",
             );
-        }
+        };
         self.dispatch_task(
             move || async move {
-                let result = match request
-                    .prepare(
-                        session.as_ref(),
-                        cell_id::SystemIdGenerator.generate(),
-                        "编辑体积特效完整定义".into(),
-                        OperationContext::default(),
-                    )
-                    .await
-                {
-                    Err(error) => EffectWriteResult::KnownFailure(error),
-                    Ok(None) => EffectWriteResult::NoChange,
-                    Ok(Some(prepared)) => {
-                        let command = prepared.preview().command_id;
-                        let ticket = prepared.outcome_ticket().ok();
-                        EffectWriteResult::Attempted {
-                            command,
-                            ticket,
-                            result: session.apply_prepared(prepared).await,
-                        }
-                    }
-                };
+                let command_id = cell_id::SystemIdGenerator.generate();
+                let result =
+                    prepare_and_apply_effect(&session, baseline, command_id, &request).await;
                 ProjectTaskEvent::EffectAuthorApplied {
                     version,
                     lease: request.lease,
@@ -572,7 +502,7 @@ impl ProjectController {
                     result,
                 }
             },
-            "正在应用体积特效完整定义…".into(),
+            "正在确认特效文档修改…".into(),
         )
     }
     pub(super) fn finish_effect_author_apply(
@@ -586,76 +516,18 @@ impl ProjectController {
             .session
             .as_ref()
             .is_some_and(|current| std::ptr::addr_eq(current.as_ref(), session.as_ref()));
-        let mut published = false;
-        let (feedback, outcome) = match result {
-            #[cfg(feature = "memory-authoring-test")]
-            EffectWriteResult::SessionAttempted { command, result } => match result {
-                Err(error) => {
-                    self.effect_author.unknown = Some(Arc::new(UnknownEffectWrite {
-                        session,
-                        version,
-                        lease,
-                        command,
-                        ticket: None,
-                    }));
-                    (
-                        EffectSubmissionResult::Unknown(error.to_string()),
-                        scene_port_outcome(error),
-                    )
-                }
-                Ok(result)
-                    if result.status
-                        != cell_project::ProjectSessionEditStatus::AcceptedInSession
-                        && result.diagnostics.iter().any(|diagnostic| {
-                            matches!(
-                                diagnostic.code,
-                                ProjectErrorCode::RecoveryRequired
-                                    | ProjectErrorCode::FaultedSession
-                            )
-                        }) =>
-                {
-                    self.effect_author.unknown = Some(Arc::new(UnknownEffectWrite {
-                        session,
-                        version,
-                        lease,
-                        command,
-                        ticket: None,
-                    }));
-                    let message =
-                        "特效会话确认需要恢复核实，保留原命令与会话，不盲目重试".to_owned();
-                    (
-                        EffectSubmissionResult::Unknown(message.clone()),
-                        scene_controller_error(ProjectSessionErrorCode::RecoveryRequired, message),
-                    )
-                }
-                Ok(result) => {
-                    published =
-                        result.status == cell_project::ProjectSessionEditStatus::AcceptedInSession;
-                    let outcome = self.apply_session_history(
-                        (version.project, session),
-                        "确认体积特效修改".into(),
-                        Ok(result),
-                        None,
-                        None,
-                        Default::default(),
-                    );
-                    let feedback = if published {
-                        EffectSubmissionResult::Applied
-                    } else {
-                        EffectSubmissionResult::Rejected(outcome.status.clone())
-                    };
-                    (feedback, outcome)
-                }
-            },
+        let (feedback, outcome, accepted) = match result {
             EffectWriteResult::KnownFailure(error) => (
                 EffectSubmissionResult::Rejected(error.to_string()),
                 scene_port_outcome(error),
+                false,
             ),
-            EffectWriteResult::NoChange => {
-                (EffectSubmissionResult::NoChange, outcome("特效定义无变化"))
-            }
+            EffectWriteResult::NoChange => (
+                EffectSubmissionResult::NoChange,
+                outcome("特效定义无变化"),
+                false,
+            ),
             EffectWriteResult::Attempted {
-                command,
                 ticket,
                 result: Err(error),
             } => {
@@ -663,68 +535,63 @@ impl ProjectController {
                     session,
                     version,
                     lease,
-                    command,
                     ticket,
                 }));
                 (
                     EffectSubmissionResult::Unknown(error.to_string()),
                     scene_port_outcome(error),
+                    false,
                 )
             }
             EffectWriteResult::Attempted {
-                command,
                 ticket,
                 result: Ok(result),
             } => {
-                if result.status != ProjectCommandStatus::Applied
-                    && (result.diagnostics.iter().any(|d| {
+                let accepted = matches!(
+                    result.status,
+                    ProjectCommandStatus::Applied | ProjectCommandStatus::AcceptedInSession
+                );
+                if !accepted
+                    && result.diagnostics.iter().any(|diagnostic| {
                         matches!(
-                            d.code,
-                            cell_project::ProjectErrorCode::RecoveryRequired
-                                | cell_project::ProjectErrorCode::FaultedSession
+                            diagnostic.code,
+                            ProjectErrorCode::RecoveryRequired | ProjectErrorCode::FaultedSession
                         )
-                    }) || session.current_explorer_snapshot().is_err())
+                    })
                 {
                     self.effect_author.unknown = Some(Arc::new(UnknownEffectWrite {
                         session,
                         version,
                         lease,
-                        command,
                         ticket,
                     }));
-                    let message = "特效发布结果需核对，不能据非Applied认定未发布".to_owned();
+                    let message = "特效文档修改需要核实原命令结果";
                     (
-                        EffectSubmissionResult::Unknown(message.clone()),
+                        EffectSubmissionResult::Unknown(message.into()),
                         scene_controller_error(ProjectSessionErrorCode::RecoveryRequired, message),
+                        false,
                     )
                 } else {
-                    published = result.status == ProjectCommandStatus::Applied;
-                    let outcome = if self.session.as_ref().is_some_and(|current| {
-                        std::ptr::addr_eq(current.as_ref(), session.as_ref())
-                    }) {
+                    let outcome = if current_session {
                         self.apply_task_event(ProjectTaskEvent::CommandCompleted {
                             result,
-                            label: "编辑体积特效完整定义".into(),
+                            label: "编辑特效参数".into(),
                             effects: Default::default(),
                         })
                     } else {
-                        outcome(if published {
-                            "原项目特效已确认，原会话回执已消费"
-                        } else {
-                            "原项目特效修改未被接受"
-                        })
+                        outcome("已消费原特效文档命令的回执")
                     };
-                    let feedback = if published {
+                    let feedback = if accepted {
                         EffectSubmissionResult::Applied
                     } else {
                         EffectSubmissionResult::Rejected(outcome.status.clone())
                     };
-                    (feedback, outcome)
+                    (feedback, outcome, accepted)
                 }
             }
         };
         self.effect_author.receipt = Some((version, lease, feedback));
-        if published && current_session {
+        if accepted && current_session {
             self.invalidate_effect_author_projection();
         }
         outcome
@@ -747,87 +614,63 @@ pub(super) struct EffectAuthorProjection {
 pub(super) enum EffectWriteResult {
     KnownFailure(ProjectSessionPortError),
     NoChange,
-    #[cfg(feature = "memory-authoring-test")]
-    SessionAttempted {
-        command: cell_project::ProjectCommandId,
-        result: Result<cell_project::ProjectSessionEditResult, ProjectSessionPortError>,
-    },
     Attempted {
-        command: cell_project::ProjectCommandId,
-        ticket: Option<cell_project::ProjectPreparedOutcomeTicket>,
+        ticket: cell_project::ProjectDocumentCommandTicket,
         result: Result<cell_project::ProjectCommandResult, ProjectSessionPortError>,
     },
 }
-#[cfg(feature = "memory-authoring-test")]
-pub(super) async fn prepare_effect_session_request(
-    session: &dyn ProjectSessionPort,
+
+async fn prepare_and_apply_effect(
+    session: &ProjectSessionHandle,
+    baseline: cell_project::ProjectDocumentBaseline,
+    command_id: cell_project::ProjectCommandId,
     request: &EffectApplyRequest,
-    cursor: cell_project::ProjectEditCursor,
-    command: cell_project::ProjectCommandId,
-) -> Result<Option<cell_project::ProjectPreparedSessionEdit>, ProjectSessionPortError> {
-    let version = request.version;
-    let changed = || {
-        effect_error(
-            ProjectSessionErrorCode::RevisionConflict,
-            "特效确认时的项目、作者版本或会话游标已变化",
-        )
-    };
-    let check = || async {
-        if session.manifest().project_id != version.project
-            || session.author_cursor()? != Some(cursor)
-        {
-            return Err(changed());
-        }
-        let author = session
-            .read_author_document(
-                cell_project::ProjectAuthorDocumentRequest {
-                    project: version.project,
-                    asset: version.asset,
-                    expected_project_revision: version.project_revision,
-                    max_bytes: cell_3d::asset::MAX_DESCRIPTOR_BYTES as u64,
-                },
-                OperationContext::default(),
+) -> EffectWriteResult {
+    let prepared = async {
+        let document = session.document_session().ok_or_else(|| {
+            effect_error(
+                ProjectSessionErrorCode::Unsupported,
+                "请在文档工程中编辑特效",
             )
-            .await?;
-        if author.project != version.project
-            || author.asset != version.asset
-            || author.project_revision != version.project_revision
-            || author.document.revision != version.author_revision
-            || author.document.domain != "cell.effect"
-            || db::BlobId::for_bytes(&author.document.bytes) != request.original_hash
-            || session.author_cursor()? != Some(cursor)
+        })?;
+        let version = request.version;
+        if baseline.project() != version.project
+            || baseline.asset() != version.asset
+            || baseline.project_revision() != version.project_revision
+            || baseline.document_revision() != version.author_revision
         {
-            return Err(changed());
+            return Err(effect_error(
+                ProjectSessionErrorCode::RevisionConflict,
+                "特效文档作者基线已改变",
+            ));
         }
-        Ok(())
-    };
-    check().await?;
-    let prepared = session
-        .prepare_session_edit(
-            command,
-            ProjectCommand::ApplySemanticAction {
-                asset: version.asset,
-                request: request.semantic_request(cell_semantics::SemanticRequestId::from_raw(
-                    command.into_raw(),
-                ))?,
-            },
-            "编辑体积特效完整定义".into(),
-            version.project_revision,
-            cursor,
-        )
-        .await;
-    check().await?;
+        let command = ProjectCommand::ApplySemanticAction {
+            asset: version.asset,
+            request: request.semantic_request(cell_semantics::SemanticRequestId::from_raw(
+                command_id.into_raw(),
+            ))?,
+        };
+        let ticket = document.document_command_result_ticket(baseline, command_id, &command)?;
+        let plan = document
+            .prepare_document_command(baseline, command_id, command)
+            .await?;
+        Ok((document, ticket, plan))
+    }
+    .await;
     match prepared {
         Err(error)
             if error.code() == ProjectSessionErrorCode::InvalidRequest
                 && error.provider_message() == "Effect definition unchanged" =>
         {
-            Ok(None)
+            EffectWriteResult::NoChange
         }
-        other => other.map(Some),
+        Err(error) => EffectWriteResult::KnownFailure(error),
+        Ok((document, ticket, plan)) => EffectWriteResult::Attempted {
+            ticket,
+            result: document
+                .apply_prepared_document_command(plan)
+                .await
+                .map(|receipt| receipt.result),
+        },
     }
 }
-
-#[cfg(all(test, not(target_arch = "wasm32")))]
-#[path = "effect_author_tests.rs"]
-mod tests;

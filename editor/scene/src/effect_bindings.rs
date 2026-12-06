@@ -160,6 +160,11 @@ pub(crate) fn validate(
             return Err(invalid("Effect descriptor kind mismatch"));
         };
         effect.validate_committed().map_err(invalid)?;
+        if effect.fire.is_some() {
+            return Err(invalid(
+                "实时烟火 Effect 仅支持资源预览，暂不能绑定到 Scene 或 Prefab",
+            ));
+        }
         if fx.anchors.len() != effect.anchors.len()
             || effect
                 .anchors

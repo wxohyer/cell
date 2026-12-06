@@ -8,7 +8,7 @@ use eui::{
     Renderer, SemanticsActionKind, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventKind,
     UiEventPhase, UiFocusEventKind, UiKey, Widget, WidgetId, WidgetInvalidation, WidgetSemantics,
 };
-use math::{Rect, Vec2};
+use math::{Color32, Rect, Vec2};
 
 const PRIMARY: &str = "image-viewport.primary-drag";
 const SECONDARY: &str = "image-viewport.secondary-drag";
@@ -250,6 +250,14 @@ impl ActivationSelection {
 /// A press captures immediately. Motion starts at 4 logical pixels and continues outside bounds
 /// until the matching release, pointer cancellation, or focus loss. Escape cancels; Enter/Space
 /// activate the center. No interaction changes layout or rebuilds the image mesh.
+/// 由宿主投影到视口局部坐标的叠加线。与图像共享绘制裁剪区域。
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewportGuide {
+    pub points: Vec<Vec2>,
+    pub color: Color32,
+    pub width: f32,
+}
+
 pub struct ImageViewport {
     image: ExternalImage,
     press: Option<Press>,
@@ -257,6 +265,7 @@ pub struct ImageViewport {
     secondary_policy: ImageViewportSecondaryPolicy,
     image_aspect_ratio: Option<f32>,
     image_fit_dirty: bool,
+    guides: Vec<ViewportGuide>,
 }
 
 impl ImageViewport {
@@ -268,8 +277,22 @@ impl ImageViewport {
             secondary_policy: ImageViewportSecondaryPolicy::Pan,
             image_aspect_ratio: None,
             image_fit_dirty: false,
+            guides: Vec::new(),
         }
     }
+    pub fn guides(&self) -> &[ViewportGuide] {
+        &self.guides
+    }
+
+    pub fn set_guides(&mut self, guides: Vec<ViewportGuide>) -> bool {
+        if self.guides == guides {
+            return false;
+        }
+        self.guides = guides;
+        self.image_fit_dirty = true;
+        true
+    }
+
     pub fn image_id(&self) -> ExternalImageId {
         self.image.image_id()
     }
@@ -441,6 +464,18 @@ impl Widget for ImageViewport {
             );
         } else {
             self.image.render(renderer);
+        }
+        if !self.guides.is_empty() {
+            let origin = self.bounds().min;
+            renderer.push_clip(self.bounds());
+            for guide in &self.guides {
+                let points: Vec<_> = guide.points.iter().map(|point| origin + *point).collect();
+                renderer.draw_polyline_aa(
+                    &points,
+                    eui::renderer::StrokeStyle::new(guide.color, guide.width),
+                );
+            }
+            renderer.pop_clip();
         }
     }
     fn is_dirty(&self) -> bool {

@@ -46,6 +46,155 @@ async fn author(s: &DesktopProjectSession, asset: AssetId) -> ProjectAuthorDocum
     .await
     .unwrap()
 }
+#[test]
+fn fire_effect_document_project_round_trip() {
+    pollster::block_on(async {
+        let temp = tempfile::tempdir().unwrap();
+        let provider = DesktopProjectStoreProvider::with_user_state_root(temp.path().join("state"));
+        provider
+            .register_domain_adapters(vec![Arc::new(EffectAdapter::new())])
+            .unwrap();
+        let asset = cell_id::SystemIdGenerator.generate();
+        let adapter = EffectAdapter::new();
+        let definition = adapter
+            .decode(include_bytes!(
+                "../../../three_d/src/effects/fixtures/campfire.celleffect"
+            ))
+            .unwrap();
+        let before = definition.encode().unwrap();
+        let lifecycle = ProjectLifecycleCommands::trusted_local(&provider);
+        let create = |path| {
+            lifecycle.create_document_project(
+                ProjectCreateRequest {
+                    name: "Live Fire".into(),
+                    locator: Some(ProjectLocator::DesktopPath(path)),
+                },
+                ProjectDocumentInitialState {
+                    main: None,
+                    assets: vec![AssetImport {
+                        id: asset,
+                        kind: effect_asset_kind(),
+                        path: AssetPath::new("Campfire.celleffect").unwrap(),
+                        display_name: "营火".into(),
+                        tags: Default::default(),
+                        message: "Import live Fire fixture".into(),
+                        bytes: before.clone(),
+                    }],
+                },
+            )
+        };
+        if let Some(root) = std::env::var_os("CELL_FIRE_EFFECT_PROJECT_FIXTURE") {
+            let path = std::path::PathBuf::from(root).join("Fire Preview.cell");
+            // QA 项目由生产创建入口写入，保留导入时的营火参数。
+            let initial = create(path.clone()).await.unwrap();
+            drop(initial);
+            let reopened = provider
+                .open_document_project(
+                    ProjectLocator::DesktopPath(path.clone()),
+                    ProjectAccessMode::ReadOnly,
+                )
+                .await
+                .unwrap();
+            let working = reopened.open_saved_document(asset).await.unwrap().working;
+            assert_eq!(working.encode(), before);
+            drop(reopened);
+            eprintln!("Fire QA: {}", path.display());
+        }
+        let path = temp.path().join("LiveFire.cell");
+        let session = create(path.clone()).await.unwrap();
+        let opened = session.open_document(asset).await.unwrap();
+        let initial_history = session.document_history(opened.baseline).unwrap();
+        let mut document = definition;
+        let AssetData::Effect(effect) = &mut document.data else {
+            panic!("营火样本必须是 Effect 资源");
+        };
+        effect.fire.as_mut().unwrap().buoyancy = 7.5;
+        let updated = document.encode().unwrap();
+        let accepted = session
+            .execute_document_command(
+                opened.baseline,
+                ProjectCommand::ApplySemanticAction {
+                    asset,
+                    request: SemanticActionRequest {
+                        request_id: cell_id::SystemIdGenerator.generate(),
+                        target: effect_root_ref(asset),
+                        operation: "effect.replace_document".parse().unwrap(),
+                        arguments: BTreeMap::from([(
+                            "effect.document".parse().unwrap(),
+                            SemanticValue::Text(String::from_utf8(updated.clone()).unwrap()),
+                        )]),
+                        expected_revision: Some(opened.baseline.document_revision()),
+                        dry_run: false,
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            accepted.result.status,
+            ProjectCommandStatus::AcceptedInSession
+        );
+        assert_eq!(
+            session
+                .document_history(accepted.baseline)
+                .unwrap()
+                .undo_len,
+            initial_history.undo_len + 1
+        );
+        let authored_bytes = || {
+            session
+                .current_open_document(asset)
+                .unwrap()
+                .working
+                .encode()
+        };
+        let observe = async |result| {
+            session.flush_document_recovery().await.unwrap();
+            session
+                .acknowledge_observed_command_result(result)
+                .await
+                .unwrap();
+        };
+        assert_eq!(authored_bytes(), updated);
+        observe(accepted.result).await;
+        let undone = session
+            .execute_document_command(accepted.baseline, ProjectCommand::Undo)
+            .await
+            .unwrap();
+        assert_eq!(authored_bytes(), before);
+        observe(undone.result).await;
+        let redone = session
+            .execute_document_command(undone.baseline, ProjectCommand::Redo)
+            .await
+            .unwrap();
+        assert_eq!(authored_bytes(), updated);
+        observe(redone.result).await;
+        let saved = session
+            .save_document_project(redone.baseline, cell_id::SystemIdGenerator.generate())
+            .await
+            .unwrap();
+        assert_eq!(saved.result.status, ProjectCommandStatus::Applied);
+        observe(saved.result).await;
+        drop(session);
+        let reopened = provider
+            .open_document_project(
+                ProjectLocator::DesktopPath(path),
+                ProjectAccessMode::ReadOnly,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            reopened
+                .open_saved_document(asset)
+                .await
+                .unwrap()
+                .working
+                .encode(),
+            updated
+        );
+    });
+}
+
 fn fx_json() -> Vec<u8> {
     serde_json::to_vec(&json!({"schema_id":"cell.effect","schema_version":1,"data":{"kind":"effect","value":{
 "name":"Intake","profile":"teaching_v1","tick_rate":120,"duration_ticks":120,"play_mode":"periodic","seed":1,

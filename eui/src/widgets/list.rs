@@ -12,6 +12,7 @@ use super::{
     },
 };
 use crate::{
+    ImageHandle,
     motion::{InteractionMotion, MotionTheme},
     renderer::{Renderer, StrokeStyle},
     style::Theme,
@@ -27,7 +28,9 @@ pub struct ListItem {
     pub key: String,
     pub label: String,
     pub secondary: Option<String>,
+    pub thumbnail: Option<ImageHandle>,
     pub enabled: bool,
+    pub menu: bool,
 }
 
 impl ListItem {
@@ -39,7 +42,9 @@ impl ListItem {
             key: id.to_string(),
             label: label.into(),
             secondary: None,
+            thumbnail: None,
             enabled: true,
+            menu: false,
         }
     }
 
@@ -52,6 +57,12 @@ impl ListItem {
     /// 为列表项附加第二行说明。
     pub fn with_secondary(mut self, secondary: impl Into<String>) -> Self {
         self.secondary = Some(secondary.into());
+        self
+    }
+
+    /// 在条目文字前绘制已登记到场景图集的缩略图。
+    pub fn with_thumbnail(mut self, thumbnail: ImageHandle) -> Self {
+        self.thumbnail = Some(thumbnail);
         self
     }
 
@@ -71,6 +82,7 @@ pub struct ListViewEvent {
     pub hover_changed: bool,
     pub activated: Option<ListItemId>,
     pub highlighted: Option<ListItemId>,
+    pub menu_requested: Option<ListItemId>,
 }
 
 /// 垂直排列的列表控件，支持选择、高亮与禁用项。
@@ -87,6 +99,7 @@ pub struct ListView {
     selected: Option<usize>,
     pressed: bool,
     pressed_item: Option<ListItemId>,
+    pressed_menu: bool,
     enabled: bool,
     focused: bool,
     focused_item: Option<ListItemId>,
@@ -128,6 +141,7 @@ impl ListView {
             selected: None,
             pressed: false,
             pressed_item: None,
+            pressed_menu: false,
             enabled: true,
             focused: false,
             focused_item: None,
@@ -161,6 +175,19 @@ impl ListView {
         self.layout_dirty = true;
         self.dirty = true;
         id
+    }
+
+    /// 返回指定菜单按钮的布局范围。
+    pub fn item_menu_bounds(&self, index: usize) -> Option<Rect> {
+        if !self.items.get(index)?.menu {
+            return None;
+        }
+        let row = *self.item_bounds.get(index)?;
+        let center = Vec2::new(row.max.x - 16., (row.min.y + row.max.y) * 0.5);
+        Some(Rect::from_min_max(
+            center - Vec2::splat(12.),
+            center + Vec2::splat(12.),
+        ))
     }
 
     /// 清空列表、条目几何、选择与悬停状态，并请求布局。
@@ -296,7 +323,12 @@ impl ListView {
                         .position(|rect| rect_contains(*rect, pointer.position))
                 })
                 .flatten();
+            let over_menu = self
+                .hovered
+                .and_then(|index| self.item_menu_bounds(index))
+                .is_some_and(|bounds| rect_contains(bounds, pointer.position));
             if pointer.pressed && !self.pressed {
+                self.pressed_menu = over_menu;
                 self.pressed = true;
                 self.pressed_item = self
                     .hovered
@@ -311,7 +343,9 @@ impl ListView {
                 if let Some(index) = self.hovered.filter(|&i| {
                     self.items[i].enabled && self.pressed_item == Some(self.items[i].id)
                 }) {
-                    if self.selected != Some(index) {
+                    if self.pressed_menu && over_menu {
+                        event.menu_requested = Some(self.items[index].id);
+                    } else if !self.pressed_menu && !over_menu && self.selected != Some(index) {
                         self.selected = Some(index);
                         event.selected = Some(self.items[index].id);
                         event.selection_changed = true;
@@ -404,11 +438,24 @@ impl ListView {
             } else {
                 0.0
             };
-            let total =
-                text_width + secondary_width + secondary_gap + self.style.text_padding.x * 2.0;
+            let total = text_width
+                + secondary_width
+                + secondary_gap
+                + self.style.text_padding.x * 2.0
+                + self.thumbnail_offset(item);
             max_width = max_width.max(total);
         }
         max_width + self.style.padding.x * 2.0
+    }
+
+    fn thumbnail_size(&self) -> Vec2 {
+        let height = (self.style.row_height - 8.0).clamp(0.0, 38.0);
+        Vec2::new(height * (52.0 / 38.0), height)
+    }
+
+    fn thumbnail_offset(&self, item: &ListItem) -> f32 {
+        item.thumbnail
+            .map_or(0.0, |_| self.thumbnail_size().x + 9.0)
     }
 
     fn preferred_height(&self) -> f32 {
@@ -432,7 +479,7 @@ impl ListView {
             self.style.text_padding.x,
             (self.style.row_height - self.style.font_size) * 0.5 + self.style.text_padding.y,
         );
-        for _ in &self.items {
+        for item in &self.items {
             let item_rect = Rect::from_min_max(
                 Vec2::new(self.bounds.min.x + self.style.padding.x, cursor_y),
                 Vec2::new(
@@ -442,10 +489,9 @@ impl ListView {
             );
             self.item_bounds.push(item_rect);
             self.text_origins.push(Vec2::new(
-                item_rect.min.x + text_offset.x,
+                item_rect.min.x + text_offset.x + self.thumbnail_offset(item),
                 item_rect.min.y + text_offset.y,
             ));
-            let item = &self.items[self.item_bounds.len() - 1];
             self.secondary_origins
                 .push(item.secondary.as_deref().map(|text| {
                     let text_width = estimate_text_size(text, self.style.secondary_font_size).x;
@@ -561,10 +607,14 @@ impl Widget for ListView {
                         description: item.secondary.clone(),
                         selected: Some(self.selected == Some(index)),
                         actions: if self.enabled && item.enabled {
-                            vec![
+                            let mut actions = vec![
                                 crate::SemanticsActionKind::Focus,
                                 crate::SemanticsActionKind::Activate,
-                            ]
+                            ];
+                            if item.menu {
+                                actions.push(crate::SemanticsActionKind::ShowContextMenu);
+                            }
+                            actions
                         } else {
                             Vec::new()
                         },
@@ -588,6 +638,12 @@ impl Widget for ListView {
             .items
             .iter()
             .position(|item| item.id == target && item.enabled)?;
+        if *action == crate::SemanticsAction::ShowContextMenu && self.items[index].menu {
+            return Some(self.event_update(ListViewEvent {
+                menu_requested: Some(target),
+                ..Default::default()
+            }));
+        }
         if !matches!(
             action,
             crate::SemanticsAction::Focus | crate::SemanticsAction::Activate
@@ -728,15 +784,56 @@ impl Widget for ListView {
                         None,
                     );
                 }
+                if let Some(info) = item
+                    .thumbnail
+                    .and_then(|handle| renderer.image_info(handle))
+                {
+                    let size = self.thumbnail_size();
+                    let origin = Vec2::new(
+                        rect.min.x + self.style.text_padding.x,
+                        rect.min.y + (rect.size().y - size.y) * 0.5,
+                    );
+                    renderer.draw_image_quad(
+                        Rect::from_min_max(origin, origin + size),
+                        info.uv_min,
+                        info.uv_max,
+                        Color32::from_rgb(255, 255, 255),
+                    );
+                }
+                if let Some(menu) = self.item_menu_bounds(index) {
+                    for offset in [-5., 0., 5.] {
+                        let center = (menu.min + menu.max) * 0.5 + Vec2::new(offset, 0.);
+                        renderer.draw_rounded_rect_aa(
+                            Rect::from_min_max(
+                                center - Vec2::splat(1.5),
+                                center + Vec2::splat(1.5),
+                            ),
+                            CornerRadii::same(1.5),
+                            Some(self.style.secondary_text_color),
+                            None,
+                        );
+                    }
+                }
                 let origin = self.text_origins.get(index).copied().unwrap_or(rect.min);
                 let text_color = if self.enabled && item.enabled {
                     self.style.text_color
                 } else {
                     self.style.disabled_text_color
                 };
+                let menu = self.item_menu_bounds(index);
+                if let Some(menu) = menu {
+                    renderer.push_clip(Rect::from_min_max(
+                        rect.min,
+                        Vec2::new(menu.min.x, rect.max.y),
+                    ));
+                }
                 renderer.draw_text(origin, &item.label, text_color, self.style.font_size, None);
-                if let (Some(text), Some(origin)) =
-                    (item.secondary.as_deref(), self.secondary_origins[index])
+                if menu.is_some() {
+                    renderer.pop_clip();
+                }
+                if !item.menu
+                    && let (Some(text), Some(origin)) =
+                        (item.secondary.as_deref(), self.secondary_origins[index])
                 {
                     renderer.draw_text(
                         origin,
@@ -825,6 +922,11 @@ impl ListView {
     fn event_update(&self, event: ListViewEvent) -> WidgetUpdate {
         let mut output = WidgetUpdate::default();
         for (kind, id, emit) in [
+            (
+                UiActionKind::ContextRequested,
+                event.menu_requested,
+                event.menu_requested.is_some(),
+            ),
             (
                 UiActionKind::Highlighted,
                 event.hovered,

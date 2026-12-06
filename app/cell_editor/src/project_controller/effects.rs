@@ -1,9 +1,10 @@
 //! Device-independent Effect import and binding intents. Project remains the author authority.
 use super::*;
 use cell_3d::document::{EffectComponent, SceneComponentId, SceneComponentKind};
+use cell_id::IdGeneratorExt;
 use cell_project::{
-    CandidateAssetKey, ImportAssetTarget, ImportBudget, ImportCandidateGraph, ImportRun,
-    ProjectRevision,
+    CandidateAssetKey, ImportAssetIdentity, ImportAssetTarget, ImportDocumentContext,
+    ProjectDomainAdapter, ProjectRevision,
 };
 use std::collections::BTreeMap;
 
@@ -151,65 +152,145 @@ impl ProjectController {
                 return scene_controller_error(ProjectSessionErrorCode::InvalidRequest, error);
             }
         };
-        #[cfg(feature = "memory-authoring-test")]
-        let author_cursor = if self.scene.authoring_mode == ProjectAuthoringMode::Session {
-            match session.edit_cursor() {
-                Ok(cursor) => Some(cursor),
-                Err(error) => return scene_port_outcome(error),
-            }
-        } else {
-            None
-        };
+        if session.document_session().is_none() {
+            return scene_controller_error(
+                ProjectSessionErrorCode::Unsupported,
+                "请在文档工程中导入特效",
+            );
+        }
         let context = OperationContext::default();
         self.scene_import_cancel = Some(context.cancellation.clone());
-        let label = format!("导入特效 {name}");
-        let pending = format!("{label}…");
-        let generation = self.session_binding_generation;
-        let result=self.dispatch_task(move||async move {
-            let run=match session.begin_import(ImportBudget{chunk_bytes:1,total_bytes:1,chunks:1},revision,context.clone()).await {Ok(run)=>run,Err(error)=>return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(error))};
-            let prepare=async {
-                let seal=session.seal_import(&run,context.clone()).await?;
-                let prepared=session.prepare_import_graph(seal,ImportCandidateGraph{assets:vec![candidate], ..Default::default()},destination,label.clone(),revision,context.clone()).await?;
-                context.check(0).map_err(|e|ProjectSessionPortError::new(ProjectSessionErrorCode::Cancelled,OP,e.to_string()))?;
-                Ok::<_,ProjectSessionPortError>(prepared)
-            }.await;
-            let prepared=match prepare {Ok(prepared)=>prepared,Err(error)=>return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(cancel_failed_import(session.as_ref(),&run,error).await))};
-            let command_id=prepared.preview().command_id;
-            #[cfg(feature = "memory-authoring-test")]
-            if let Some(cursor) = author_cursor {
-                return match session.accept_prepared_session_edit(prepared, cursor).await {
-                    Ok(accepted) => {
-                        if accepted.status != cell_project::ProjectSessionEditStatus::AcceptedInSession
-                            && let Err(error) = session.cancel_import(&run, OperationContext::default()).await {
-                                return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(error.code(), OP, format!("特效未被会话接受，暂存清理失败：{error}"))));
-                        }
-                        ProjectTaskEvent::SessionHistoryCompleted {
-                            project,
-                            session,
-                            label,
-                            result: Ok(accepted),
-                            blueprint: None,
-                            scene_selection: None,
-                            effects: CommandCompletionEffects::default(),
-                        }
-                    }
-                    Err(error) => ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(error.code(), OP, format!("{error}；命令 {command_id} 的会话导入结果尚未确认，请刷新项目检查，未自动重试")))),
-                };
+        self.import_document_effect(
+            session,
+            revision,
+            destination,
+            candidate,
+            format!("导入特效 {name}"),
+            context,
+        )
+    }
+
+    fn import_document_effect(
+        &mut self,
+        session: ProjectSessionHandle,
+        revision: ProjectRevision,
+        destination: ProjectEntryRef,
+        candidate: cell_project::ImportCandidateAsset,
+        label: String,
+        context: OperationContext,
+    ) -> ProjectControllerOutcome {
+        let path = match destination {
+            ProjectEntryRef::Folder { path } => {
+                db::AssetPath::new(format!("{}/{}", path.as_str(), candidate.path.as_str()))
             }
-            match session.apply_prepared(prepared).await {
-                Ok(applied)=>{
-                    // A definite acceptance also owns its staging, even before Saved.
-                    if !matches!(applied.status,ProjectCommandStatus::Applied|ProjectCommandStatus::AcceptedInSession)
-                        && let Err(error)=session.cancel_import(&run,OperationContext::default()).await {
-                            return ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(error.code(),OP,format!("特效未导入，暂存清理失败：{error}"))));
-                        }
-                    ProjectTaskEvent::PackageImportCompleted{project,session,generation,label,result:Ok(applied)}
+            _ => Ok(candidate.path),
+        };
+        let path = match path {
+            Ok(path) => path,
+            Err(error) => {
+                self.scene_import_cancel = None;
+                return scene_controller_error(
+                    ProjectSessionErrorCode::InvalidRequest,
+                    error.to_string(),
+                );
+            }
+        };
+        let mut ids = cell_id::SystemIdGenerator;
+        let command_id = ids.generate();
+        let asset = ids.generate();
+        let asset_revision = ids.generate();
+        let project = session.manifest().project_id;
+        let bindings = candidate
+            .bindings
+            .into_iter()
+            .map(|(slot, target)| match target {
+                ImportAssetTarget::Existing(identity) => Ok((slot, identity)),
+                _ => Err("单个特效只能引用项目中已有的资源".to_owned()),
+            })
+            .collect::<Result<BTreeMap<_, _>, _>>();
+        let document = bindings.and_then(|bindings| {
+            // 只规范化描述符。资源身份、访问权限和已保存版本由项目命令校验。
+            scene_editor::EffectAdapter::new()
+                .prepare_import_document(
+                    &candidate.document,
+                    &ImportDocumentContext {
+                        destination_project: Some(project),
+                        identity: ImportAssetIdentity {
+                            asset,
+                            revision: Some(asset_revision),
+                        },
+                        kind: &candidate.kind,
+                        blobs: &[],
+                        bindings: &bindings,
+                    },
+                )
+                .map_err(|error| error.to_string())
+        });
+        let bytes = match document {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.scene_import_cancel = None;
+                return scene_controller_error(ProjectSessionErrorCode::InvalidRequest, error);
+            }
+        };
+        let command = ProjectCommand::ImportDocumentResources {
+            resources: vec![cell_project::ProjectDocumentResourceImport {
+                asset: db::AssetImport {
+                    id: asset,
+                    kind: candidate.kind,
+                    path,
+                    display_name: candidate.display_name,
+                    tags: candidate.tags,
+                    message: label.clone(),
+                    bytes,
                 },
-                // A transport/provider error may follow publication. Retain the run for recovery,
-                // report the command identity, and never retry or claim the import was cancelled.
-                Err(error)=>ProjectTaskEvent::Failed(ProjectTaskFailure::Session(ProjectSessionPortError::new(error.code(),OP,format!("{error}；命令 {command_id} 的导入结果尚未确认，请刷新项目检查，未自动重试")))),
-            }
-        },pending);
+                revision: asset_revision,
+                blobs: Vec::new(),
+            }],
+        };
+        let generation = self.session_binding_generation;
+        let pending = format!("{label}…");
+        let result = self.dispatch_task(
+            move || async move {
+                let result = async {
+                    context.check(0).map_err(|error| {
+                        ProjectSessionPortError::new(
+                            ProjectSessionErrorCode::Cancelled,
+                            OP,
+                            error.to_string(),
+                        )
+                    })?;
+                    // 描述符已由 Effect 域校验，文档会话负责准入、资源发布和原命令回执。
+                    let document = session.document_session().expect("文档工程会话");
+                    crate::session_api::execute_document_resource_command(
+                        document, revision, command_id, command,
+                    )
+                    .await
+                    .map(|(result, _)| result)
+                    .map_err(|failure| match failure.ticket {
+                        Some(ticket) => ProjectSessionPortError::new(
+                            failure.error.code(),
+                            OP,
+                            format!(
+                                "{}；请按原票据核实导入结果：{}",
+                                failure.error,
+                                serde_json::to_string(&ticket).expect("原命令票据")
+                            ),
+                        ),
+                        None => failure.error,
+                    })
+                }
+                .await;
+                ProjectTaskEvent::PackageImportCompleted {
+                    project,
+                    session,
+                    generation,
+                    label,
+                    result,
+                }
+            },
+            pending,
+        );
         if result.error_code.is_some() {
             self.scene_import_cancel = None;
         }
@@ -390,19 +471,5 @@ impl scene_editor_frontend::effect_binding_dialog::EffectBindingHost for Project
             effect,
         );
         outcome.error_code.map_or(Ok(()), |_| Err(outcome.status))
-    }
-}
-async fn cancel_failed_import(
-    port: &dyn ProjectSessionPort,
-    run: &ImportRun,
-    error: ProjectSessionPortError,
-) -> ProjectSessionPortError {
-    match port.cancel_import(run, OperationContext::default()).await {
-        Ok(()) => error,
-        Err(cleanup) => ProjectSessionPortError::new(
-            error.code(),
-            OP,
-            format!("{error}；暂存清理失败：{cleanup}"),
-        ),
     }
 }

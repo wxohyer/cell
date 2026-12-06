@@ -52,6 +52,7 @@ fn asset() -> EffectAsset {
         }],
         emitters: vec![],
         surfaces: vec![],
+        fire: None,
         metadata: None,
         volumes: vec![ProceduralGasVolume {
             id: id("gas"),

@@ -67,15 +67,21 @@ impl EffectAsset {
             return Err(AssetError::Unsupported);
         }
         require((1..=7200).contains(&self.duration_ticks), "effect duration")?;
+        let has_analytical_layers =
+            !(self.emitters.is_empty() && self.surfaces.is_empty() && self.volumes.is_empty());
         if self.resources.len() > 32
             || !(1..=8).contains(&self.anchors.len())
             || self.paths.len() > 8
             || self.emitters.len() > 8
             || self.surfaces.len() > 4
             || self.volumes.len() > MAX_VOLUMES
-            || self.emitters.len() + self.surfaces.len() + self.volumes.len() == 0
+            || !has_analytical_layers && self.fire.is_none()
         {
             return Err(AssetError::Budget);
+        }
+        if let Some(fire) = &self.fire {
+            require(!has_analytical_layers, "实时烟火 Effect 不能包含解析层")?;
+            fire.validate()?;
         }
         ids(self.resources.iter().map(|v| &v.id))?;
         ids(self.anchors.iter().map(|v| &v.id))?;

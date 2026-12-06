@@ -1,0 +1,11 @@
+[package]
+name = "cell_fire"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = { workspace = true }
+bytemuck = { workspace = true }
+half = { workspace = true }
+web-time = { workspace = true }
+wgpu = { workspace = true }

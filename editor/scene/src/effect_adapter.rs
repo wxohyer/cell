@@ -1,9 +1,9 @@
 //! Effect author operations use the same Project candidate, permission and history boundary.
-use cell_3d::asset::{AssetData, AssetDocument};
+use cell_3d::asset::{AssetData, AssetDocument, MAX_DESCRIPTOR_BYTES};
 use cell_project::*;
 use cell_semantics::*;
 use db::{AssetId, AssetKind};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]
 pub struct EffectAdapter;
@@ -24,6 +24,86 @@ fn n(s: &str) -> SemanticName {
 fn invalid(e: impl std::fmt::Display) -> ProjectCommandError {
     ProjectCommandError::new(ProjectErrorCode::InvalidRequest, e.to_string())
 }
+
+const EFFECT_BODY_ROLE: u8 = 1;
+const EFFECT_BODY_KEY: [u8; 16] = [0; 16];
+const DEFAULT_EFFECT: &[u8] =
+    include_bytes!("../../../three_d/src/effects/fixtures/campfire.celleffect");
+
+// 规范 JSON 是一个有界作者组，撤销与重开仍使用原 Project 快照。
+fn body_group(bytes: &[u8]) -> ProjectDocumentPageGroup {
+    ProjectDocumentPageGroup {
+        role: EFFECT_BODY_ROLE,
+        first: EFFECT_BODY_KEY,
+        last: EFFECT_BODY_KEY,
+        chunks: bytes
+            .chunks(PROJECT_DOCUMENT_PAGE_MAX_BYTES)
+            .map(<[u8]>::to_vec)
+            .collect::<Vec<_>>()
+            .into(),
+    }
+}
+
+struct EffectWorking {
+    owner: AssetId,
+    bytes: Vec<u8>,
+    references: Vec<ProjectDomainAssetReference>,
+}
+
+impl ProjectDomainWorkingState for EffectWorking {
+    fn schema(&self) -> &str {
+        "cell.effect"
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn encoded_size_upper_bound(&self) -> usize {
+        self.bytes.len()
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        self.bytes.clone()
+    }
+
+    fn prepare_action(
+        &self,
+        _asset: AssetId,
+        _revision: u64,
+        _request: &SemanticActionRequest,
+    ) -> Result<Option<ProjectDomainDeltaResult>, ProjectCommandError> {
+        Ok(None)
+    }
+
+    fn transition(
+        &self,
+        _delta: &serde_json::Value,
+        _reverse: bool,
+    ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+        Err(ProjectCommandError::new(
+            ProjectErrorCode::Unsupported,
+            "Effect 历史使用项目文档会话的作者页",
+        ))
+    }
+
+    fn referenced_assets(&self) -> &[ProjectDomainAssetReference] {
+        &self.references
+    }
+}
+
+fn effect_references(document: &AssetDocument) -> Vec<ProjectDomainAssetReference> {
+    document
+        .references()
+        .into_iter()
+        .map(|(reference, kind)| ProjectDomainAssetReference {
+            asset: reference.asset,
+            pinned_revision: reference.revision,
+            expected_kind: Some(kind),
+        })
+        .collect()
+}
+
 impl EffectAdapter {
     fn current_snapshot_base(
         &self,
@@ -79,6 +159,85 @@ impl EffectAdapter {
     }
 }
 impl ProjectDomainAdapter for EffectAdapter {
+    fn supports_document_project_creation(&self) -> bool {
+        true
+    }
+
+    fn initial_document_size_upper_bound(&self) -> Option<usize> {
+        Some(4096)
+    }
+
+    fn encode_document_pages(
+        &self,
+        _asset: AssetId,
+        kind: &AssetKind,
+        bytes: &[u8],
+    ) -> Result<ProjectDocumentPages, ProjectCommandError> {
+        if !self.supports(kind) {
+            return Err(invalid("Effect 作者资源类型无效"));
+        }
+        let bytes = self.decode(bytes)?.encode().map_err(invalid)?;
+        Ok(ProjectDocumentPages {
+            groups: vec![body_group(&bytes)],
+        })
+    }
+
+    fn open_document_pages(
+        &self,
+        asset: AssetId,
+        kind: &AssetKind,
+        pages: &ProjectDocumentPages,
+    ) -> Result<Arc<dyn ProjectDomainWorkingState>, ProjectCommandError> {
+        let [body] = pages.groups.as_slice() else {
+            return Err(invalid("Effect 需要一个作者组"));
+        };
+        let len = body.chunks.iter().map(Vec::len).sum::<usize>();
+        if !self.supports(kind)
+            || (body.role, body.first, body.last)
+                != (EFFECT_BODY_ROLE, EFFECT_BODY_KEY, EFFECT_BODY_KEY)
+            || !(1..=MAX_DESCRIPTOR_BYTES).contains(&len)
+        {
+            return Err(invalid("Effect 作者组无效"));
+        }
+        let document = self.decode(&body.chunks.concat())?;
+        Ok(Arc::new(EffectWorking {
+            owner: asset,
+            bytes: document.encode().map_err(invalid)?,
+            references: effect_references(&document),
+        }))
+    }
+
+    fn prepare_document_page_edit(
+        &self,
+        asset: AssetId,
+        revision: u64,
+        source: &Arc<dyn ProjectDomainWorkingState>,
+        _pages: &ProjectDocumentPages,
+        request: &SemanticActionRequest,
+    ) -> Result<ProjectDocumentPageEdit, ProjectCommandError> {
+        let source = source
+            .as_any()
+            .and_then(|state| state.downcast_ref::<EffectWorking>())
+            .filter(|state| state.owner == asset)
+            .ok_or_else(|| invalid("Effect 作者文档身份不一致"))?;
+        let replaced = self.apply_action(asset, &source.bytes, revision, request)?;
+        let references = effect_references(&self.decode(&replaced.bytes)?);
+        let replacement = Some((0, body_group(&replaced.bytes)));
+        Ok(ProjectDocumentPageEdit {
+            candidate: Arc::new(EffectWorking {
+                owner: asset,
+                bytes: replaced.bytes,
+                references,
+            }),
+            result: ProjectDomainDeltaResult {
+                delta: serde_json::Value::Null,
+                diff: replaced.diff,
+                reverse_diff: replaced.reverse_diff,
+            },
+            replacement,
+        })
+    }
+
     fn query_snapshot_with_project(
         &self,
         _project: db::ProjectId,
@@ -170,9 +329,12 @@ impl ProjectDomainAdapter for EffectAdapter {
         Ok(ProjectDomainRelationCheck::Complete)
     }
     fn create_document(&self, _: AssetId) -> Result<Vec<u8>, ProjectCommandError> {
-        Err(invalid(
-            "Effect creation requires a complete candidate graph import",
-        ))
+        let mut document = self.decode(DEFAULT_EFFECT)?;
+        let AssetData::Effect(effect) = &mut document.data else {
+            unreachable!("EffectAdapter guarantees Effect data");
+        };
+        effect.name = "新建特效".into();
+        document.encode().map_err(invalid)
     }
     fn validate_document(&self, bytes: &[u8]) -> Result<(), ProjectCommandError> {
         self.decode(bytes).map(|_| ())
@@ -210,16 +372,7 @@ impl ProjectDomainAdapter for EffectAdapter {
         &self,
         bytes: &[u8],
     ) -> Result<Vec<ProjectDomainAssetReference>, ProjectCommandError> {
-        Ok(self
-            .decode(bytes)?
-            .references()
-            .into_iter()
-            .map(|(r, kind)| ProjectDomainAssetReference {
-                asset: r.asset,
-                pinned_revision: r.revision,
-                expected_kind: Some(kind),
-            })
-            .collect())
+        Ok(effect_references(&self.decode(bytes)?))
     }
 
     fn duplicate_document_with_identities(
@@ -332,6 +485,7 @@ pub fn effect_import_candidate(
 mod author_tests {
     use super::*;
     use cell_id::IdGeneratorExt;
+
     #[test]
     fn effect_unchanged_definition_is_no_op_and_changed_definition_has_complete_reverse_diff() {
         let mut ids = cell_id::SystemIdGenerator;

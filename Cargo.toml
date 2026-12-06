@@ -14,6 +14,7 @@ members = [
     "math",
     "graphics",
     "render",
+    "fire",
     "blueprint",
     "blueprint_codec",
     "blueprint_definition",
@@ -56,6 +57,8 @@ members = [
     "app/cell",
     "arena/sdf",
     "arena/gaussian_splatting",
+    "arena/fire_lab",
+    "arena/fire_editor",
     "arena/altas",
     "arena/console",
     "arena/cell_eui_console",
@@ -73,6 +76,7 @@ members = [
 resolver = "3"
 
 [workspace.dependencies]
+cell_fire = { path = "fire" }
 cell_perf = { path = "perf" }
 cell_editor = { path = "app/cell_editor" }
 cell_audio = { path = "audio" }
@@ -129,6 +133,7 @@ accesskit = "0.25.0"
 accesskit_macos = "0.27.0"
 ahash = "0.8.12"
 bytemuck = { version = "1.25.2", features = ["derive"] }
+half = "=2.7.1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "wasmbind"] }
 criterion = { version = "0.7.0", features = ["html_reports"] }
 crc32fast = "1.5.1"
@@ -234,6 +239,13 @@ opt-level = 3
 opt-level = 1
 
 [profile.web-dev.package.eui]
+opt-level = 2
+
+# 桌面开发构建也需在前台维持火焰固定步的 CPU 预算。
+[profile.dev.package.cell_fire]
+opt-level = 2
+
+[profile.dev.package.cell_fire_lab]
 opt-level = 2
 
 [profile.test.package.eui]

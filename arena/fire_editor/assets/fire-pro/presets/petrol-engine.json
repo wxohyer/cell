@@ -1,0 +1,562 @@
+{
+  "format": "fire-pro",
+  "version": 11,
+  "id": "petrol-engine",
+  "name": "内燃机四冲程",
+  "scene": {
+    "recipe": "petrol-engine",
+    "sky": true
+  },
+  "camera": {
+    "position": [
+      -3.02,
+      2.83,
+      6.13
+    ],
+    "target": [
+      0.12,
+      2.16,
+      0
+    ]
+  },
+  "simulation": {
+    "brickSize": 16,
+    "voxelSize": 0.05,
+    "velocityDivisor": 2,
+    "smokeDivisor": 2,
+    "seed": 1,
+    "grid": {
+      "maxVoxels": 524288,
+      "cutoff": 0.02,
+      "ground": true
+    },
+    "flame": {
+      "lifespan": 0.92,
+      "heatRate": 4.8,
+      "smokeRate": 0.22,
+      "expansionRate": 3.1,
+      "cooling": 1.8,
+      "color": "#ffc46b",
+      "brightness": 10.3,
+      "opacity": 1.7,
+      "temperature": 2360,
+      "sootGlow": 0.58
+    },
+    "smoke": {
+      "dissipation": 0.82,
+      "color": "#73777d",
+      "density": 5.8,
+      "scattering": 0.28,
+      "shadowDensity": 2.4
+    },
+    "motion": {
+      "buoyancy": 1.4,
+      "smokeWeight": 0.12,
+      "damping": 0.72,
+      "vorticity": 3.6
+    },
+    "fuel": {
+      "enabled": true,
+      "ignitionHeat": 0.42,
+      "burnRate": 7.5
+    },
+    "lighting": {
+      "illuminateScene": true,
+      "intensity": 0.95
+    },
+    "rendering": {
+      "lightingDivisor": 4,
+      "filter": "quadratic",
+      "raySteps": 96,
+      "halfResolution": true
+    }
+  },
+  "emitters": [
+    {
+      "id": "petrol-intake-pipe",
+      "name": "进气圆盘",
+      "mode": "continuous",
+      "shape": "disk",
+      "radius": 0.34,
+      "size": [
+        0.68,
+        0.68,
+        0.68
+      ],
+      "position": [
+        -2.43,
+        2.74,
+        -0.1
+      ],
+      "rotation": [
+        0,
+        0,
+        -1.5707963267948966
+      ],
+      "options": {
+        "active": true,
+        "emission": {
+          "flame": 0,
+          "heatRate": 0.025,
+          "smokeRate": 5.8,
+          "fuelRate": 6.0
+        },
+        "velocity": {
+          "direction": [
+            0,
+            1,
+            0
+          ],
+          "speed": 1.45
+        }
+      },
+      "burst": {
+        "radius": 0.09,
+        "charge": {
+          "flame": 0,
+          "heat": 0.1,
+          "smoke": 0.1,
+          "fuel": 0.4
+        },
+        "outwardSpeed": 0.8,
+        "variation": {
+          "period": 0.3,
+          "strength": 0.2
+        }
+      },
+      "cycleRole": "intake_disk"
+    },
+    {
+      "id": "petrol-spark-ignition",
+      "name": "火花塞点火",
+      "mode": "burst",
+      "shape": "sphere",
+      "radius": 0.14,
+      "size": [
+        0.28,
+        0.28,
+        0.28
+      ],
+      "position": [
+        0,
+        3.32,
+        -0.02
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "options": {
+        "active": true,
+        "emission": {
+          "flame": 0,
+          "heatRate": 0,
+          "smokeRate": 0,
+          "fuelRate": 0
+        },
+        "velocity": null
+      },
+      "burst": {
+        "radius": 0.14,
+        "charge": {
+          "flame": 0.08,
+          "heat": 4.0,
+          "smoke": 0,
+          "fuel": 0.15
+        },
+        "outwardSpeed": 2.8,
+        "variation": {
+          "period": 0.15,
+          "strength": 0.6
+        }
+      },
+      "cycleRole": "ignition"
+    },
+    {
+      "id": "petrol-power-burn",
+      "name": "气缸燃烧",
+      "mode": "continuous",
+      "shape": "sphere",
+      "radius": 0.17,
+      "size": [
+        0.34,
+        0.34,
+        0.34
+      ],
+      "position": [
+        0,
+        3.2,
+        -0.11
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "options": {
+        "active": true,
+        "emission": {
+          "flame": 0.95,
+          "heatRate": 9.5,
+          "smokeRate": 0.08,
+          "fuelRate": 1.8
+        },
+        "velocity": {
+          "direction": [
+            0,
+            -1,
+            0
+          ],
+          "speed": 3.0
+        }
+      },
+      "burst": {
+        "radius": 0.16,
+        "charge": {
+          "flame": 0.9,
+          "heat": 5.0,
+          "smoke": 0.08,
+          "fuel": 0.35
+        },
+        "outwardSpeed": 1.8,
+        "variation": {
+          "period": 0.2,
+          "strength": 0.5
+        }
+      },
+      "cycleRole": "piston_flame"
+    },
+    {
+      "id": "petrol-power-chamber-fill",
+      "name": "燃烧室火焰",
+      "mode": "continuous",
+      "shape": "box",
+      "radius": 0.1,
+      "size": [
+        0.53,
+        0.095,
+        0.29
+      ],
+      "position": [
+        0,
+        3.29,
+        -0.12
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "options": {
+        "active": true,
+        "emission": {
+          "flame": 0.95,
+          "heatRate": 8.5,
+          "smokeRate": 0.06,
+          "fuelRate": 1.2
+        },
+        "velocity": null
+      },
+      "burst": {
+        "radius": 0.1,
+        "charge": {
+          "flame": 0.7,
+          "heat": 3.5,
+          "smoke": 0.08,
+          "fuel": 0.25
+        },
+        "outwardSpeed": 1.2,
+        "variation": {
+          "period": 0.2,
+          "strength": 0.5
+        }
+      },
+      "cycleRole": "power"
+    },
+    {
+      "id": "petrol-exhaust-gallery",
+      "name": "排气室流动",
+      "mode": "continuous",
+      "shape": "sphere",
+      "radius": 0.09,
+      "size": [
+        0.18,
+        0.18,
+        0.18
+      ],
+      "position": [
+        0.44,
+        3.35,
+        -0.05
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "options": {
+        "active": true,
+        "emission": {
+          "flame": 0.02,
+          "heatRate": 0.55,
+          "smokeRate": 2.8,
+          "fuelRate": 0
+        },
+        "velocity": {
+          "direction": [
+            0.96,
+            -0.28,
+            0
+          ],
+          "speed": 3.5
+        }
+      },
+      "burst": {
+        "radius": 0.09,
+        "charge": {
+          "flame": 0.06,
+          "heat": 0.4,
+          "smoke": 0.5,
+          "fuel": 0
+        },
+        "outwardSpeed": 1.0,
+        "variation": {
+          "period": 0.25,
+          "strength": 0.35
+        }
+      },
+      "cycleRole": "exhaust"
+    },
+    {
+      "id": "petrol-exhaust-valve",
+      "name": "排气门流动",
+      "mode": "continuous",
+      "shape": "sphere",
+      "radius": 0.09,
+      "size": [
+        0.18,
+        0.18,
+        0.18
+      ],
+      "position": [
+        0.68,
+        3.04,
+        -0.05
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "options": {
+        "active": true,
+        "emission": {
+          "flame": 0,
+          "heatRate": 0.45,
+          "smokeRate": 4.2,
+          "fuelRate": 0
+        },
+        "velocity": {
+          "direction": [
+            0.48,
+            -0.88,
+            0
+          ],
+          "speed": 4.0
+        }
+      },
+      "burst": {
+        "radius": 0.09,
+        "charge": {
+          "flame": 0.03,
+          "heat": 0.4,
+          "smoke": 0.7,
+          "fuel": 0
+        },
+        "outwardSpeed": 1.0,
+        "variation": {
+          "period": 0.25,
+          "strength": 0.35
+        }
+      },
+      "cycleRole": "exhaust"
+    },
+    {
+      "id": "petrol-exhaust-runner",
+      "name": "排气管流动",
+      "mode": "continuous",
+      "shape": "sphere",
+      "radius": 0.1,
+      "size": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "position": [
+        0.98,
+        2.78,
+        -0.05
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "options": {
+        "active": true,
+        "emission": {
+          "flame": 0,
+          "heatRate": 0.4,
+          "smokeRate": 5.6,
+          "fuelRate": 0
+        },
+        "velocity": {
+          "direction": [
+            1,
+            0.076,
+            0
+          ],
+          "speed": 4.85
+        }
+      },
+      "burst": {
+        "radius": 0.1,
+        "charge": {
+          "flame": 0.02,
+          "heat": 0.5,
+          "smoke": 0.9,
+          "fuel": 0
+        },
+        "outwardSpeed": 1.2,
+        "variation": {
+          "period": 0.25,
+          "strength": 0.35
+        }
+      },
+      "cycleRole": "exhaust"
+    },
+    {
+      "id": "petrol-exhaust-plume",
+      "name": "排气射流",
+      "mode": "continuous",
+      "shape": "sphere",
+      "radius": 0.105,
+      "size": [
+        0.21,
+        0.21,
+        0.21
+      ],
+      "position": [
+        1.25,
+        2.78,
+        -0.075
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "options": {
+        "active": true,
+        "emission": {
+          "flame": 0,
+          "heatRate": 0.26,
+          "smokeRate": 11.8,
+          "fuelRate": 0
+        },
+        "velocity": {
+          "direction": [
+            1,
+            0.076,
+            0
+          ],
+          "speed": 7.8
+        }
+      },
+      "burst": {
+        "radius": 0.13,
+        "charge": {
+          "flame": 0.02,
+          "heat": 0.8,
+          "smoke": 1.5,
+          "fuel": 0
+        },
+        "outwardSpeed": 1.8,
+        "variation": {
+          "period": 0.25,
+          "strength": 0.45
+        }
+      },
+      "cycleRole": "exhaust_jet"
+    },
+    {
+      "id": "petrol-exhaust-puff",
+      "name": "排气首脉冲",
+      "mode": "continuous",
+      "shape": "sphere",
+      "radius": 0.1,
+      "size": [
+        0.2,
+        0.2,
+        0.2
+      ],
+      "position": [
+        1.25,
+        2.78,
+        -0.075
+      ],
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "options": {
+        "active": true,
+        "emission": {
+          "flame": 0,
+          "heatRate": 0.48,
+          "smokeRate": 15.0,
+          "fuelRate": 0
+        },
+        "velocity": {
+          "direction": [
+            1,
+            0.076,
+            0
+          ],
+          "speed": 9.5
+        }
+      },
+      "burst": {
+        "radius": 0.14,
+        "charge": {
+          "flame": 0,
+          "heat": 0.35,
+          "smoke": 3.8,
+          "fuel": 0
+        },
+        "outwardSpeed": 2.3,
+        "variation": {
+          "period": 0.18,
+          "strength": 0.6
+        }
+      },
+      "cycleRole": "exhaust_jet_pulse"
+    }
+  ],
+  "forces": [
+    {
+      "id": "petrol-chamber-turbulence",
+      "name": "燃烧室湍流",
+      "options": {
+        "type": "turbulence",
+        "active": true,
+        "strength": 1.65,
+        "scale": 6.8
+      },
+      "targets": null
+    }
+  ],
+  "colliders": []
+}

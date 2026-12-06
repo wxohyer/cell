@@ -615,7 +615,7 @@ enum ProjectTaskEvent {
     },
     EffectOutcomeVerified {
         owner: Arc<effect_author::UnknownEffectWrite>,
-        result: Result<cell_project::ProjectPreparedCommandOutcome, ProjectSessionPortError>,
+        result: Result<cell_project::ProjectDocumentCommandOutcome, ProjectSessionPortError>,
     },
     EffectAuthorRead {
         key: effect_author::EffectReadKey,
@@ -6137,7 +6137,11 @@ impl Default for ProjectController {
 fn owns_document_view(kind: EditorKind) -> bool {
     matches!(
         kind,
-        EditorKind::Ui | EditorKind::Blueprint | EditorKind::Scene | EditorKind::Prefab
+        EditorKind::Ui
+            | EditorKind::Blueprint
+            | EditorKind::Scene
+            | EditorKind::Prefab
+            | EditorKind::Effect
     )
 }
 

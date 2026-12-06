@@ -43,6 +43,15 @@ pub async fn initialize_with_requirements<'a>(
     window: Arc<Window>,
     requirements: super::device_profile::GpuRequirements,
 ) -> Result<RenderBootstrap<'a>, BootstrapError> {
+    initialize_with_optional_features(window, requirements, wgpu::Features::empty()).await
+}
+
+/// 可选功能只在当前适配器支持时启用。
+pub async fn initialize_with_optional_features<'a>(
+    window: Arc<Window>,
+    requirements: super::device_profile::GpuRequirements,
+    optional_features: wgpu::Features,
+) -> Result<RenderBootstrap<'a>, BootstrapError> {
     #[cfg(not(target_arch = "wasm32"))]
     let instance_descriptor = InstanceDescriptor::new_without_display_handle();
     #[cfg(target_arch = "wasm32")]
@@ -80,7 +89,7 @@ pub async fn initialize_with_requirements<'a>(
 
     let adapter_info = adapter.get_info();
     let adapter_features = adapter.features();
-    let mut required_features = wgpu::Features::empty();
+    let mut required_features = optional_features & adapter_features;
     if adapter_features.contains(wgpu::Features::POLYGON_MODE_LINE) {
         required_features |= wgpu::Features::POLYGON_MODE_LINE;
     }

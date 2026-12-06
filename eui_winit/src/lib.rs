@@ -393,6 +393,7 @@ pub struct UiGpuFrame<'a> {
 pub struct UiSurfaceGpuFrame<'a> {
     pub frame: UiGpuFrame<'a>,
     surfaces: &'a render::ui::surface_cache::UiSurfaceCache,
+    surface_targets: &'a render::ui::target_pool::UiTargetPool,
 }
 
 impl UiSurfaceGpuFrame<'_> {
@@ -408,7 +409,7 @@ impl UiSurfaceGpuFrame<'_> {
     > {
         let target = self
             .surfaces
-            .frame_output(self.frame.images, image, generation);
+            .frame_output(self.surface_targets, image, generation);
         if let Some(target) = target {
             target.pin_frame(self.frame.pins)?;
         }
@@ -3937,7 +3938,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
                         && self
                             .surface_cache
                             .frame_output(
-                                self.renderer.external_images(),
+                                self.renderer.surface_targets(),
                                 plan.image,
                                 plan.generation,
                             )
@@ -3964,19 +3965,22 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.window.request_redraw();
             return Err(HostRenderError::SurfaceRepaint);
         }
+        let (external_images, surface_targets) =
+            self.renderer.external_images_and_surface_targets();
         self.app
             .encode_gpu_frame_after_ui_surfaces(&mut UiSurfaceGpuFrame {
                 frame: UiGpuFrame {
                     context,
                     encoder: &mut encoder,
                     pins: &mut pins,
-                    images: self.renderer.external_images_mut(),
+                    images: external_images,
                     resources: &mut resource_budget,
                     logical_size: self.logical_size,
                     physical_size: (self.physical_size.width, self.physical_size.height),
                     scale_factor: self.window.scale_factor() as f32,
                 },
                 surfaces: &self.surface_cache,
+                surface_targets,
             });
         if let render::core::frame_resources::RendererPreparationOutcome::Deferred(error) =
             resource_budget.renderer_preparation_outcome()

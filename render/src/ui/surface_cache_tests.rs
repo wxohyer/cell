@@ -268,8 +268,9 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
                 mesh: &updated_mesh,
                 ..left
             };
-            let old_left = renderer.external_images().get(left.id).unwrap().clone();
-            let old_right = renderer.external_images().get(right.id).unwrap().clone();
+            assert_eq!(renderer.external_images().stats().images, 0);
+            let old_left = renderer.surface_targets().get(left.id).unwrap().clone();
+            let old_right = renderer.surface_targets().get(right.id).unwrap().clone();
             let mut constrained = FrameResourceBudget::new(FrameResourceLimits {
                 upload_bytes: 0,
                 ..Default::default()
@@ -315,11 +316,11 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
                 UiSurfaceOutcome::Reused
             );
             assert!(!Arc::ptr_eq(
-                renderer.external_images().get(left.id).unwrap(),
+                renderer.surface_targets().get(left.id).unwrap(),
                 &old_left
             ));
             assert!(Arc::ptr_eq(
-                renderer.external_images().get(right.id).unwrap(),
+                renderer.surface_targets().get(right.id).unwrap(),
                 &old_right
             ));
             drop((idle_encoder, idle_pins));
@@ -327,7 +328,7 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
             assert!(cache.is_ready(&renderer, &left));
             assert!(!cache.is_ready(&renderer, &update));
             assert!(Arc::ptr_eq(
-                renderer.external_images().get(left.id).unwrap(),
+                renderer.surface_targets().get(left.id).unwrap(),
                 &old_left
             ));
             assert_eq!(cache.stats().abandoned_passes, 1);
@@ -354,7 +355,8 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
             assert_ne!(updated, actual);
             assert_eq!(cache.stats().submitted_passes, 3);
             cache.retain_surfaces(&mut renderer, |id| id == right.id);
-            assert!(renderer.external_images().get(left.id).is_none());
+            assert!(renderer.surface_targets().get(left.id).is_none());
+            assert_eq!(renderer.external_images().stats().images, 0);
 
             // A fresh dependency graph must never encode its parent against a
             // missing child, a mismatched generation, or a recursive reference.
@@ -425,7 +427,7 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
             assert!(cache.output(&renderer, root.id, root.generation).is_none());
             assert!(
                 cache
-                    .frame_output(renderer.external_images(), root.id, root.generation)
+                    .frame_output(renderer.surface_targets(), root.id, root.generation)
                     .is_some()
             );
             let actual_nested = read_pixels(&ctx, &renderer, nested_encoder, nested_pins);

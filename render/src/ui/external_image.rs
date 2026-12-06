@@ -92,9 +92,9 @@ pub enum ExternalImageError {
     DuplicateIdentity,
 }
 
-/// A single-layer, single-mip, single-sample renderable and filterable 2D texture.
+/// A single-layer, single-sample renderable and filterable 2D texture (optionally mipmapped).
 ///
-/// Construction is restricted to a registry, preserving its device provenance. Producers may
+/// Construction is restricted to a registry/pool, preserving its device provenance. Producers may
 /// render or upload through these handles; they must not destroy a target while it remains in use.
 /// Holding this Arc keeps the target alive after its image ID is replaced or unregistered.
 #[derive(Debug)]
@@ -102,7 +102,9 @@ pub struct ExternalImageTarget {
     device: Arc<wgpu::Device>,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
+    render_view: wgpu::TextureView,
     size: (u32, u32),
+    mip_level_count: u32,
     format: wgpu::TextureFormat,
     encoding: ExternalImageEncoding,
     estimated_bytes: u64,
@@ -152,6 +154,26 @@ impl ExternalImageTarget {
 
     pub fn view(&self) -> &wgpu::TextureView {
         &self.view
+    }
+
+    /// Single-level mip-0 view suitable for `RenderPassColorAttachment` even on mipmapped targets.
+    pub fn render_view(&self) -> &wgpu::TextureView {
+        &self.render_view
+    }
+
+    /// Single-level view of mip `level` for mipmap generation passes.
+    pub fn mip_view(&self, level: u32) -> wgpu::TextureView {
+        debug_assert!(level < self.mip_level_count);
+        self.texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("render.ui.target.mip-view"),
+            base_mip_level: level,
+            mip_level_count: Some(1),
+            ..Default::default()
+        })
+    }
+
+    pub fn mip_level_count(&self) -> u32 {
+        self.mip_level_count
     }
 
     pub fn size(&self) -> (u32, u32) {
@@ -293,7 +315,15 @@ impl ExternalImageRegistry {
         format: wgpu::TextureFormat,
         encoding: ExternalImageEncoding,
     ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
-        self.create_target_inner(Some(id), width, height, format, encoding)
+        self.create_target_inner(
+            Some(id),
+            width,
+            height,
+            format,
+            encoding,
+            1,
+            "render.ui.external-image.target",
+        )
     }
     /// Allocate a detached candidate, charged to the physical device budget.
     /// Registered-image limits apply at register/register_pair publication;
@@ -319,8 +349,37 @@ impl ExternalImageRegistry {
         format: wgpu::TextureFormat,
         encoding: ExternalImageEncoding,
     ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
-        self.create_target_inner(None, width, height, format, encoding)
+        self.create_target_inner(
+            None,
+            width,
+            height,
+            format,
+            encoding,
+            1,
+            "render.ui.external-image.target",
+        )
     }
+
+    pub(crate) fn create_target_candidate_with_options(
+        &mut self,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        encoding: ExternalImageEncoding,
+        mip_level_count: u32,
+        label: &'static str,
+    ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
+        self.create_target_inner(
+            None,
+            width,
+            height,
+            format,
+            encoding,
+            mip_level_count,
+            label,
+        )
+    }
+
     fn create_target_inner(
         &mut self,
         id: Option<ExternalImageId>,
@@ -328,6 +387,8 @@ impl ExternalImageRegistry {
         height: u32,
         format: wgpu::TextureFormat,
         encoding: ExternalImageEncoding,
+        mip_level_count: u32,
+        label: &'static str,
     ) -> Result<Arc<ExternalImageTarget>, ExternalImageError> {
         if encoding != ExternalImageEncoding::LinearPremultiplied
             && !matches!(
@@ -337,7 +398,15 @@ impl ExternalImageRegistry {
         {
             return Err(ExternalImageError::UnsupportedFormat(format));
         }
-        let estimated_bytes = checked_size(width, height, format, self.limits.max_dimension)?;
+        let max_mips = width.max(height).max(1).ilog2() + 1;
+        let mip_level_count = mip_level_count.clamp(1, max_mips);
+        let estimated_bytes = checked_size_with_mips(
+            width,
+            height,
+            mip_level_count,
+            format,
+            self.limits.max_dimension,
+        )?;
         let stats = id
             .map(|id| self.preflight(id, estimated_bytes))
             .transpose()?;
@@ -347,13 +416,13 @@ impl ExternalImageRegistry {
             .map(|scope| scope.allocate(ResourceClass::ViewTarget, estimated_bytes))
             .transpose()?;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("render.ui.external-image.target"),
+            label: Some(label),
             size: wgpu::Extent3d {
                 width,
                 height,
                 depth_or_array_layers: 1,
             },
-            mip_level_count: 1,
+            mip_level_count,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
@@ -364,11 +433,19 @@ impl ExternalImageRegistry {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let render_view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some(label),
+            base_mip_level: 0,
+            mip_level_count: Some(1),
+            ..Default::default()
+        });
         let target = Arc::new(ExternalImageTarget {
             device: Arc::clone(&self.device),
             texture,
             view,
+            render_view,
             size: (width, height),
+            mip_level_count,
             format,
             encoding,
             estimated_bytes,
@@ -399,9 +476,10 @@ impl ExternalImageRegistry {
         if !Arc::ptr_eq(&target.device, &self.device) {
             return Err(ExternalImageError::WrongDevice);
         }
-        let bytes = checked_size(
+        let bytes = checked_size_with_mips(
             target.size.0,
             target.size.1,
+            target.mip_level_count,
             target.format,
             self.limits.max_dimension,
         )?;
@@ -551,6 +629,16 @@ fn checked_size(
     format: wgpu::TextureFormat,
     max_dimension: u32,
 ) -> Result<u64, ExternalImageError> {
+    checked_size_with_mips(width, height, 1, format, max_dimension)
+}
+
+fn checked_size_with_mips(
+    width: u32,
+    height: u32,
+    mip_level_count: u32,
+    format: wgpu::TextureFormat,
+    max_dimension: u32,
+) -> Result<u64, ExternalImageError> {
     if width == 0 || height == 0 || width > max_dimension || height > max_dimension {
         return Err(ExternalImageError::InvalidSize {
             width,
@@ -568,10 +656,19 @@ fn checked_size(
         wgpu::TextureFormat::Rgba16Float => 8,
         _ => return Err(ExternalImageError::UnsupportedFormat(format)),
     };
-    u64::from(width)
-        .checked_mul(u64::from(height))
-        .and_then(|pixels| pixels.checked_mul(bytes_per_pixel))
-        .ok_or(ExternalImageError::SizeOverflow)
+    let mut total = 0u64;
+    for level in 0..mip_level_count.max(1) {
+        let w = (width >> level).max(1);
+        let h = (height >> level).max(1);
+        let level_bytes = u64::from(w)
+            .checked_mul(u64::from(h))
+            .and_then(|pixels| pixels.checked_mul(bytes_per_pixel))
+            .ok_or(ExternalImageError::SizeOverflow)?;
+        total = total
+            .checked_add(level_bytes)
+            .ok_or(ExternalImageError::SizeOverflow)?;
+    }
+    Ok(total)
 }
 
 fn checked_budget(

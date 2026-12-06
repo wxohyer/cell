@@ -715,6 +715,7 @@ use eui::widgets::ScrollView;
 struct SurfaceIconProbe {
     icon: Icon,
     renders: std::rc::Rc<std::cell::Cell<u32>>,
+    collections: std::rc::Rc<std::cell::Cell<u32>>,
     request: bool,
 }
 
@@ -723,6 +724,7 @@ impl SurfaceIconProbe {
         Self {
             icon: Icon::from_ref(key),
             renders: std::rc::Rc::default(),
+            collections: std::rc::Rc::default(),
             request: true,
         }
     }
@@ -751,6 +753,7 @@ impl Widget for SurfaceIconProbe {
     }
 
     fn collect_icon_requests(&self, collector: &mut IconRequestCollector) {
+        self.collections.set(self.collections.get() + 1);
         if self.request {
             self.icon.collect_icon_requests(collector);
         }
@@ -774,7 +777,7 @@ impl Widget for SurfaceIconProbe {
 }
 
 #[test]
-fn surface_icon_lookup_changes_repaint_only_the_observing_boundary() {
+fn surface_resource_revision_preserves_unchanged_surface_generation_and_skips_idle_icon_walks() {
     const SECOND: IconRef = IconRef::from_static("fixture/second");
     let mut p = pack(r#"<rect width="16" height="16"/>"#);
     let mut second = pack(r#"<circle cx="8" cy="8" r="7"/>"#).icons.remove(0);
@@ -787,7 +790,7 @@ fn surface_icon_lookup_changes_repaint_only_the_observing_boundary() {
 
     let first = SurfaceIconProbe::new(KEY);
     let second = SurfaceIconProbe::new(SECOND);
-    let counts = [first.renders.clone(), second.renders.clone()];
+    let collections = [first.collections.clone(), second.collections.clone()];
     let mut root = HBox::new();
     let first = root.push(first);
     let second = root.push(second);
@@ -807,16 +810,28 @@ fn surface_icon_lookup_changes_repaint_only_the_observing_boundary() {
 
     scene.update(SIZE, UiInput::default());
     let prepared = scene.surface_plans().to_vec();
+    // Unchanged surface keeps its GPU generation (no GPU re-render needed)
+    // without needing per-surface icon-read spying.
     assert!(prepared[0].sampled);
     assert_eq!(prepared[0].generation, old[0].generation);
     assert!(!prepared[1].sampled);
     assert!(prepared[1].generation > old[1].generation);
     assert_eq!(image_vertices(&prepared[1].mesh), 4);
-    assert_eq!([counts[0].get(), counts[1].get()], [1, 2]);
     assert!(scene.set_surface_ready(prepared[1].image, prepared[1].generation, true));
 
+    // Settle one frame so both cached surfaces are sampled.
+    scene.update(SIZE, UiInput::default());
+    let settled_collections = [collections[0].get(), collections[1].get()];
+    // Idle frames with no UI/resource changes skip whole-tree icon collection completely.
+    let idle = scene.update(SIZE, UiInput::default());
+    assert!(!idle.mesh_changed);
+    assert_eq!(
+        [collections[0].get(), collections[1].get()],
+        settled_collections
+    );
+
     // The raster remains cached by the atlas. What changed is availability in
-    // the prepared frame, with no resource revision or widget paint flag.
+    // the prepared frame, propagated through the scene's generic resource revision.
     scene.with_widget_mut_preserving_structure(second, |widget| {
         widget
             .as_any_mut()
@@ -831,5 +846,4 @@ fn surface_icon_lookup_changes_repaint_only_the_observing_boundary() {
     assert!(!retired[1].sampled);
     assert!(retired[1].generation > prepared[1].generation);
     assert_eq!(image_vertices(&retired[1].mesh), 0);
-    assert_eq!([counts[0].get(), counts[1].get()], [1, 3]);
 }

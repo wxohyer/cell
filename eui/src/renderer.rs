@@ -15,7 +15,6 @@ use crate::WidgetId;
 use crate::font::{
     FontAtlas, FontFamilyList, FontId, FontRequest, FontRole, TextLayout, TextLayoutOptions,
 };
-use crate::icon_resources::IconPaintReads;
 use crate::image::{ImageHandle, ImageInfo, NineSlice, UiTextureAtlas};
 
 mod sampling;
@@ -225,7 +224,7 @@ pub struct Renderer<'a> {
         f32,
         usize,
     )>,
-    surface_icon_reads: Option<IconPaintReads>,
+    paint_resource_revision: u64,
     inside_surface: bool,
     surface_depth: usize,
     surface_replacements: Option<SurfaceReplacements>,
@@ -348,7 +347,7 @@ impl<'a> Renderer<'a> {
             root_export: None,
             surface_overlays: None,
             imported_surfaces: None,
-            surface_icon_reads: None,
+            paint_resource_revision: 0,
             inside_surface: false,
             surface_depth: 0,
             surface_replacements: None,
@@ -374,6 +373,10 @@ impl<'a> Renderer<'a> {
         }
     }
 
+    pub(crate) fn set_paint_resource_revision(&mut self, revision: u64) {
+        self.paint_resource_revision = revision;
+    }
+
     pub(crate) fn set_surface_overlay_paint(&mut self, paint: &'a SurfaceOverlayPaint<'a>) {
         self.surface_overlays = Some(paint);
     }
@@ -394,20 +397,12 @@ impl<'a> Renderer<'a> {
     }
     /// 读取当前预备图标的缓存资格戳。
     pub fn icon_paint_stamp(&self) -> Option<crate::IconPaintStamp> {
-        if let Some(reads) = self.surface_icon_reads.as_ref() {
-            reads.mark_opaque();
-        }
         self.icons.map(|i| i.stamp)
     }
 
     /// 只读查询预备图标；缺失或超预算图标采用几何后备图形。
     pub fn draw_icon(&mut self, icon: &crate::IconRef, rect: Rect, tint: Color32) {
-        let binding = self
-            .icons
-            .and_then(|icons| match self.surface_icon_reads.as_mut() {
-                Some(reads) => reads.observe(icons, icon, rect),
-                None => icons.lookup(icon, rect),
-            });
+        let binding = self.icons.and_then(|icons| icons.lookup(icon, rect));
         if let Some((handle, mode)) = binding
             && let Some(info) = self.image_info(handle)
         {
@@ -529,6 +524,7 @@ impl<'a> Renderer<'a> {
             .images
             .expect("surface capture is available in a scene with an image atlas")
             .texture_version();
+        let resource_revision = self.paint_resource_revision;
         let surfaces = &mut *self.surfaces.as_mut().expect("surface capture").0;
         if !surfaces.can_capture(registration, bounds, viewport, dpr) {
             widget.render(self);
@@ -537,8 +533,14 @@ impl<'a> Renderer<'a> {
         let can_sample = self.builder.can_add_prepared_image();
         if registration.embedded_geometry_current
             && can_sample
-            && let Some((image, rect)) =
-                surfaces.reuse_ready(registration, placement, None, font, images, self.icons)
+            && let Some((image, rect)) = surfaces.reuse_ready(
+                registration,
+                placement,
+                None,
+                font,
+                images,
+                resource_revision,
+            )
         {
             self.draw_surface_quad(image, rect);
             return;
@@ -556,7 +558,7 @@ impl<'a> Renderer<'a> {
                 Some(&geometry),
                 font,
                 images,
-                self.icons,
+                resource_revision,
             )
         {
             self.draw_surface_quad(image, rect);
@@ -567,9 +569,6 @@ impl<'a> Renderer<'a> {
         // remaining image capacity while collecting this subtree.
         log::debug!(target: "cell_ui_surface", "capture owner={owner:?} dirty_widget={first_dirty_widget:?}");
         let start = self.begin_capture();
-        let parent_reads = self
-            .surface_icon_reads
-            .replace(IconPaintReads::new(self.icons));
         let parent_replacements = self.surface_replacements.replace(SurfaceReplacements {
             origin: start,
             samples: Vec::new(),
@@ -597,8 +596,6 @@ impl<'a> Renderer<'a> {
         } else {
             None
         };
-        let icon_reads = self.surface_icon_reads.take().expect("surface paint reads");
-        self.surface_icon_reads = parent_reads;
         let font = self.font.texture_version();
         let surfaces = &mut *self.surfaces.as_mut().expect("surface capture").0;
         let contains_surfaces = surfaces.plans().len() != prior_plans;
@@ -619,7 +616,7 @@ impl<'a> Renderer<'a> {
                 mesh,
                 font,
                 images,
-                icon_reads,
+                resource_revision,
                 contains_surfaces,
             )
         } else {
@@ -630,12 +627,6 @@ impl<'a> Renderer<'a> {
             && self.draw_surface_quad(image, rect)
         {
             return;
-        }
-        if let Some(reads) = self.surface_icon_reads.as_ref()
-            && !direct.is_empty()
-        {
-            // The parent may retain our direct fallback while our own tile is cold.
-            reads.mark_opaque();
         }
         self.builder.append_mesh(&direct);
         let to = self.begin_capture();
@@ -763,9 +754,7 @@ impl<'a> Renderer<'a> {
         capture.icons = self.icons;
         capture.portal_owners.clone_from(&self.portal_owners);
         capture.forced_portal_root = self.forced_portal_root;
-        capture.surface_icon_reads = self.surface_icon_reads.take();
         paint(&mut capture);
-        self.surface_icon_reads = capture.surface_icon_reads.take();
         capture.into_mesh()
     }
 
@@ -907,9 +896,6 @@ impl<'a> Renderer<'a> {
             font,
             self.images.map(UiTextureAtlas::texture_version),
         )?;
-        if let Some(reads) = self.surface_icon_reads.as_ref() {
-            reads.mark_opaque();
-        }
         sampling::into_build_coordinates(&mut mesh, font);
         self.builder.append_mesh(&mesh);
         Ok(())
@@ -976,9 +962,6 @@ impl<'a> Renderer<'a> {
             glyph.clip_max = clip.max;
         }
         rebase_mesh(&mut translated, font, images)?;
-        if let Some(reads) = self.surface_icon_reads.as_ref() {
-            reads.mark_opaque();
-        }
         sampling::into_build_coordinates(&mut translated, font);
         self.builder.append_mesh(&translated);
         Ok(())

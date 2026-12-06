@@ -852,3 +852,71 @@ fn exported_hit_revision_survives_paint_and_changes_on_relayout() {
         scene.surface_output(boundary).unwrap().hit_revision
     );
 }
+
+#[test]
+fn prepared_raster_image_is_captured_in_offscreen_surface_and_invalidates_on_change() {
+    struct RasterProbe {
+        id: WidgetId,
+        bounds: Rect,
+        pixels: Arc<[u8]>,
+        dirty: bool,
+    }
+
+    impl Widget for RasterProbe {
+        fn id(&self) -> WidgetId {
+            self.id
+        }
+        fn preferred_size(&self) -> Vec2 {
+            Vec2::new(64.0, 64.0)
+        }
+        fn layout(&mut self, origin: Vec2, size: Vec2) {
+            self.bounds = Rect::from_min_max(origin, origin + size);
+        }
+        fn bounds(&self) -> Rect {
+            self.bounds
+        }
+        fn render(&self, renderer: &mut Renderer) {
+            renderer.draw_raster(&self.pixels, 2, 2, self.bounds, Color32::white());
+        }
+        fn is_dirty(&self) -> bool {
+            self.dirty
+        }
+        fn mark_clean(&mut self) {
+            self.dirty = false;
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+    }
+
+    let first_pixels: Arc<[u8]> = Arc::from([255u8; 16]);
+    let probe = RasterProbe {
+        id: WidgetId::new_v4(),
+        bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+        pixels: first_pixels,
+        dirty: true,
+    };
+    let owner = probe.id();
+    let mut scene = UiScene::new(probe);
+    scene.set_surface_export(owner, true);
+    let size = Vec2::new(64.0, 64.0);
+    scene.render(size);
+    assert!(scene.surface_fallbacks().is_empty());
+    let first = plan(&scene, owner);
+    assert_eq!(first.mesh.paint_images.len(), 1);
+    assert!(first.dependencies.is_empty());
+
+    // Replacing raster payload bumps surface generation.
+    let second_pixels: Arc<[u8]> = Arc::from([128u8; 16]);
+    scene.with_widget_mut(owner, |widget| {
+        let probe = widget.as_any_mut().downcast_mut::<RasterProbe>().unwrap();
+        probe.pixels = second_pixels;
+        probe.dirty = true;
+    });
+    scene.render(size);
+    let second = plan(&scene, owner);
+    assert!(second.generation > first.generation);
+}

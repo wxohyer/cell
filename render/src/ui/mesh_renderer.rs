@@ -1,5 +1,6 @@
 use super::external_image::{ExternalImageEncoding, ExternalImageRegistry, ExternalImageTarget};
 use super::resources::UiResourceScope;
+use super::target_pool::UiTargetPool;
 use super::vector::{PreparedVector, VectorGpuStats, VectorRenderer};
 use crate::core::resource_budget::{
     ConsumerBudgetLimits, ConsumerKind, ConsumerLease, FramePins, ResourceBudgetError,
@@ -484,6 +485,7 @@ pub struct UiMeshRenderer {
     vectors: Option<VectorRenderer>,
     draw_images: Vec<DrawImage>,
     external_images: ExternalImageRegistry,
+    surface_targets: UiTargetPool,
     vector_errors: Vec<String>,
     pipeline_main: wgpu::RenderPipeline,
     pipeline_external_srgb: wgpu::RenderPipeline,
@@ -834,6 +836,17 @@ impl UiMeshRenderer {
                 super::external_image::ExternalImageError::Resources(error) => error,
                 _ => ResourceBudgetError::WrongDomain,
             })?,
+            surface_targets: UiTargetPool::with_consumer(
+                ctx.device_resources().clone(),
+                scope.consumer.clone(),
+                &image_layout,
+                &image_sampler,
+                Default::default(),
+            )
+            .map_err(|error| match error {
+                super::external_image::ExternalImageError::Resources(error) => error,
+                _ => ResourceBudgetError::WrongDomain,
+            })?,
             draw_images: Vec::new(),
             vector_errors: Vec::new(),
             pipeline_main,
@@ -1023,7 +1036,7 @@ impl UiMeshRenderer {
         for image in &self.draw_images {
             match image {
                 DrawImage::Prepared(image) => image.pin_frame(pins)?,
-                DrawImage::External(id) => self.external_images.pin_image(*id, pins)?,
+                DrawImage::External(id) => self.pin_image_target(*id, pins)?,
                 DrawImage::Atlas => {}
             }
         }
@@ -1733,13 +1746,53 @@ impl UiMeshRenderer {
         }
     }
 
-    /// GPU-owned images sampled in the original CPU paint order.
+    /// GPU-owned images from external producers (3D viewports, pathtracer, thumbnails).
     pub fn external_images(&self) -> &ExternalImageRegistry {
         &self.external_images
     }
 
     pub fn external_images_mut(&mut self) -> &mut ExternalImageRegistry {
         &mut self.external_images
+    }
+
+    /// Dedicated GPU target pool for UI-owned offscreen surfaces and spatial UI targets.
+    pub fn surface_targets(&self) -> &UiTargetPool {
+        &self.surface_targets
+    }
+
+    pub fn surface_targets_mut(&mut self) -> &mut UiTargetPool {
+        &mut self.surface_targets
+    }
+
+    /// Disjoint mutable borrow of external producer images alongside read-only UI surface targets.
+    pub fn external_images_and_surface_targets(
+        &mut self,
+    ) -> (&mut ExternalImageRegistry, &UiTargetPool) {
+        (&mut self.external_images, &self.surface_targets)
+    }
+
+    fn resolve_image_target(&self, id: ExternalImageId) -> Option<&Arc<ExternalImageTarget>> {
+        self.surface_targets
+            .get(id)
+            .or_else(|| self.external_images.get(id))
+    }
+
+    fn resolve_image_bind_group(&self, id: ExternalImageId) -> Option<&wgpu::BindGroup> {
+        self.surface_targets
+            .bind_group(id)
+            .or_else(|| self.external_images.bind_group(id))
+    }
+
+    fn pin_image_target(
+        &self,
+        id: ExternalImageId,
+        pins: &mut FramePins,
+    ) -> Result<(), ResourceBudgetError> {
+        if self.surface_targets.get(id).is_some() {
+            self.surface_targets.pin_target(id, pins)
+        } else {
+            self.external_images.pin_image(id, pins)
+        }
     }
 
     pub(super) fn surface_format(&self) -> TextureFormat {
@@ -1752,10 +1805,198 @@ impl UiMeshRenderer {
         (self.uploaded_font, self.uploaded_images)
     }
 
+    fn prepare_draw_images_for_mesh(
+        &mut self,
+        ctx: &RenderContext,
+        vertices: &[GpuVertex],
+        indices: &[u32],
+        paint_images: &[PaintImage],
+        scale: f32,
+    ) -> Result<(Vec<Range<u32>>, Vec<DrawImage>), ResourceBudgetError> {
+        let mut draw_ranges: Vec<Range<u32>> = Vec::new();
+        let mut draw_images: Vec<DrawImage> = Vec::new();
+        if paint_images.is_empty() {
+            if !indices.is_empty() {
+                draw_ranges.push(0..indices.len() as u32);
+                draw_images.push(DrawImage::Atlas);
+            }
+            return Ok((draw_ranges, draw_images));
+        }
+        if self.vectors.is_none()
+            && paint_images
+                .iter()
+                .any(|image| !matches!(image, PaintImage::External(_)))
+        {
+            match VectorRenderer::with_consumer(
+                ctx,
+                &self.image_layout,
+                &self.image_sampler,
+                self.scope.consumer.clone(),
+            ) {
+                Ok(renderer) => self.vectors = Some(renderer),
+                Err(super::vector::VectorGpuError::Resources(reason)) => return Err(reason),
+                Err(error) => {
+                    if self.vector_errors.len() < 16 {
+                        self.vector_errors.push(error.to_string());
+                    }
+                    return Ok((draw_ranges, draw_images));
+                }
+            }
+        }
+        let mut prepared: HashMap<(u8, usize, u32, u32), Option<Arc<PreparedVector>>> =
+            HashMap::new();
+        let mut raster_batch: Option<FramePins> = None;
+        let flush_rasters = |pins: FramePins| {
+            let encoder = ctx
+                .device()
+                .create_command_encoder(&CommandEncoderDescriptor {
+                    label: Some("render.ui.surface.raster-batch"),
+                });
+            ctx.device_resources()
+                .submit_tracked(encoder.finish(), pins)
+                .map(|_| ())
+        };
+        for (triangle, face) in indices.as_chunks::<3>().0.iter().enumerate() {
+            let vertex = &vertices[face[0] as usize];
+            let mut image = DrawImage::Atlas;
+            if prepared_image_mode(vertex.mode) {
+                let image_index = vertex.data[0] as usize;
+                if let Some(PaintImage::External(id)) = paint_images.get(image_index) {
+                    image = DrawImage::External(*id);
+                } else {
+                    let a = &vertices[face[0] as usize];
+                    let b = &vertices[face[1] as usize];
+                    let c = &vertices[face[2] as usize];
+                    let uv1 = Vec2::new(b.uv[0] - a.uv[0], b.uv[1] - a.uv[1]);
+                    let uv2 = Vec2::new(c.uv[0] - a.uv[0], c.uv[1] - a.uv[1]);
+                    let p1 =
+                        Vec2::new(b.position[0] - a.position[0], b.position[1] - a.position[1]);
+                    let p2 =
+                        Vec2::new(c.position[0] - a.position[0], c.position[1] - a.position[1]);
+                    let det = uv1.x * uv2.y - uv1.y * uv2.x;
+                    if !det.is_finite() || det.abs() < 1e-6 {
+                        continue;
+                    }
+                    let width = (((p1 * uv2.y - p2 * uv1.y) / det).length() * scale - 0.001)
+                        .ceil()
+                        .max(1.0) as u32;
+                    let height = (((p2 * uv1.x - p1 * uv2.x) / det).length() * scale - 0.001)
+                        .ceil()
+                        .max(1.0) as u32;
+                    let key = match paint_images.get(image_index) {
+                        Some(PaintImage::Vector(source)) => {
+                            (1, Arc::as_ptr(source) as usize, width, height)
+                        }
+                        Some(PaintImage::Raster {
+                            pixels,
+                            width,
+                            height,
+                        }) => (
+                            2,
+                            Arc::as_ptr(pixels) as *const u8 as usize,
+                            *width,
+                            *height,
+                        ),
+                        None | Some(PaintImage::External(_)) => (0, image_index, width, height),
+                    };
+                    let mut resource_err = None;
+                    let prepared_image = prepared
+                        .entry(key)
+                        .or_insert_with(|| {
+                            let result = match paint_images.get(image_index) {
+                                Some(PaintImage::Vector(geometry)) => raster_batch
+                                    .take()
+                                    .map(flush_rasters)
+                                    .transpose()
+                                    .map_err(super::vector::VectorGpuError::Resources)
+                                    .and_then(|_| {
+                                        self.vectors.as_mut().unwrap().prepare(
+                                            ctx,
+                                            geometry.clone(),
+                                            width,
+                                            height,
+                                        )
+                                    }),
+                                Some(PaintImage::Raster {
+                                    pixels,
+                                    width,
+                                    height,
+                                }) => {
+                                    if let Some(prepared) = self
+                                        .vectors
+                                        .as_mut()
+                                        .unwrap()
+                                        .cached_raster(pixels, *width, *height)
+                                    {
+                                        return Some(prepared);
+                                    }
+                                    let admission = if raster_batch.is_none() {
+                                        ctx.device_resources()
+                                            .allocation_transaction()
+                                            .new_upload_frame()
+                                            .map(|pins| raster_batch = Some(pins))
+                                    } else {
+                                        Ok(())
+                                    };
+                                    admission
+                                        .map_err(super::vector::VectorGpuError::Resources)
+                                        .and_then(|_| {
+                                            self.vectors.as_mut().unwrap().upload_raster_batched(
+                                                ctx,
+                                                pixels.clone(),
+                                                *width,
+                                                *height,
+                                                raster_batch.as_mut().unwrap(),
+                                            )
+                                        })
+                                }
+                                None | Some(PaintImage::External(_)) => return None,
+                            };
+                            match result {
+                                Ok(image) => Some(image),
+                                Err(super::vector::VectorGpuError::Resources(reason)) => {
+                                    resource_err = Some(reason);
+                                    None
+                                }
+                                Err(error) => {
+                                    if self.vector_errors.len() < 16 {
+                                        self.vector_errors.push(error.to_string());
+                                    }
+                                    None
+                                }
+                            }
+                        })
+                        .clone();
+                    if let Some(reason) = resource_err {
+                        return Err(reason);
+                    }
+                    let Some(prepared_image) = prepared_image else {
+                        continue;
+                    };
+                    image = DrawImage::Prepared(prepared_image);
+                }
+            }
+            let start = (triangle * 3) as u32;
+            let same = draw_images
+                .last()
+                .is_some_and(|old| old.same_binding(&image));
+            if same && draw_ranges.last().is_some_and(|r| r.end == start) {
+                draw_ranges.last_mut().unwrap().end += 3;
+            } else {
+                draw_ranges.push(start..start + 3);
+                draw_images.push(image);
+            }
+        }
+        if let Some(pins) = raster_batch.take() {
+            flush_rasters(pins)?;
+        }
+        Ok((draw_ranges, draw_images))
+    }
+
     /// Share the window's prepared atlas and pipeline, with an immutable viewport
     /// and independent geometry for every encoded surface.
     pub(super) fn encode_surface_mesh(
-        &self,
+        &mut self,
         ctx: &RenderContext,
         encoder: &mut wgpu::CommandEncoder,
         pins: &mut FramePins,
@@ -1770,19 +2011,32 @@ impl UiMeshRenderer {
         let target_lease = target
             .allocation()
             .ok_or(ResourceBudgetError::WrongDomain)?;
-        for image in paint_images {
-            let PaintImage::External(id) = image else {
-                unreachable!("surface cache validates the surface dependencies");
-            };
-            self.external_images.pin_image(*id, pins)?;
+        let (phys_w, phys_h) = target.size();
+        let scale = (phys_w as f32 / logical_size.x.max(1.0))
+            .max(phys_h as f32 / logical_size.y.max(1.0))
+            .max(1.0);
+        let (draw_ranges, draw_images) = self.prepare_draw_images_for_mesh(
+            ctx,
+            &mesh.vertices,
+            &mesh.indices,
+            paint_images,
+            scale,
+        )?;
+        for image in &draw_images {
+            match image {
+                DrawImage::Atlas => {}
+                DrawImage::Prepared(prepared) => prepared.pin_frame(pins)?,
+                DrawImage::External(id) => self.pin_image_target(*id, pins)?,
+            }
         }
         let buffers = if mesh.indices.is_empty() {
             pins.retain_resource(target_lease)?;
             None
         } else {
+            let output_needs_srgb = !target.format().is_srgb();
             let viewport = ScreenUniform {
                 size: [logical_size.x, logical_size.y],
-                output_encoding: [u8::from(self.output_needs_srgb_encoding) as f32, 0.0],
+                output_encoding: [u8::from(output_needs_srgb) as f32, 0.0],
                 translation: [0.0; 2],
                 _padding: [0.0; 2],
             };
@@ -1835,7 +2089,7 @@ impl UiMeshRenderer {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("render.ui.surface"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target.view(),
+                view: target.render_view(),
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -1852,46 +2106,27 @@ impl UiMeshRenderer {
             pass.set_bind_group(2, &self.image_bind_group, &[]);
             pass.set_vertex_buffer(0, vertices.slice(..));
             pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
-            if paint_images.is_empty() {
-                pass.draw_indexed(0..mesh.indices.len() as u32, 0, 0..1);
-            } else {
-                let image_for = |face: &[u32; 3]| {
-                    let vertex = &mesh.vertices[face[0] as usize];
-                    if prepared_image_mode(vertex.mode)
-                        && let Some(PaintImage::External(id)) =
-                            paint_images.get(vertex.data[0] as usize)
-                    {
-                        return Some(*id);
-                    }
-                    None
-                };
-                let triangles = mesh.indices.as_chunks::<3>().0;
-                let mut start = 0;
-                while start < triangles.len() {
-                    let id = image_for(&triangles[start]);
-                    let mut end = start + 1;
-                    while end < triangles.len() && image_for(&triangles[end]) == id {
-                        end += 1;
-                    }
-                    let (binding, encoded) = id.map_or((&self.image_bind_group, false), |id| {
-                        let binding = self
-                            .external_images
-                            .bind_group(id)
-                            .expect("validated surface dependency");
-                        let encoded = self.external_images.get(id).is_some_and(|target| {
-                            target.encoding() != ExternalImageEncoding::LinearPremultiplied
+            for (range, image) in draw_ranges.iter().zip(&draw_images) {
+                let (bind_group, encoded) = match image {
+                    DrawImage::Atlas => (&self.image_bind_group, false),
+                    DrawImage::Prepared(prepared) => (&prepared.bind_group, false),
+                    DrawImage::External(id) => {
+                        let Some(bind_group) = self.resolve_image_bind_group(*id) else {
+                            continue;
+                        };
+                        let encoded = self.resolve_image_target(*id).is_some_and(|t| {
+                            t.encoding() != ExternalImageEncoding::LinearPremultiplied
                         });
-                        (binding, encoded)
-                    });
-                    pass.set_pipeline(if encoded {
-                        &self.pipeline_external_srgb
-                    } else {
-                        &self.pipeline_main
-                    });
-                    pass.set_bind_group(2, binding, &[]);
-                    pass.draw_indexed((start * 3) as u32..(end * 3) as u32, 0, 0..1);
-                    start = end;
-                }
+                        (bind_group, encoded)
+                    }
+                };
+                pass.set_pipeline(if encoded {
+                    &self.pipeline_external_srgb
+                } else {
+                    &self.pipeline_main
+                });
+                pass.set_bind_group(2, bind_group, &[]);
+                pass.draw_indexed(range.clone(), 0, 0..1);
             }
         }
         Ok(())
@@ -1899,7 +2134,7 @@ impl UiMeshRenderer {
 
     fn image_available(&self, image: &DrawImage) -> bool {
         match image {
-            DrawImage::External(id) => self.external_images.get(*id).is_some(),
+            DrawImage::External(id) => self.resolve_image_target(*id).is_some(),
             _ => true,
         }
     }
@@ -2125,7 +2360,7 @@ impl UiMeshRenderer {
                     DrawImage::Atlas => &self.image_bind_group,
                     DrawImage::Prepared(image) => &image.bind_group,
                     DrawImage::External(id) => {
-                        let Some(binding) = self.external_images.bind_group(*id) else {
+                        let Some(binding) = self.resolve_image_bind_group(*id) else {
                             continue;
                         };
                         binding
@@ -2134,7 +2369,7 @@ impl UiMeshRenderer {
                 // The ID can be registered/replaced after mesh upload. Representation
                 // belongs to the live target, never to stale vertex data or a global flag.
                 let encoded = matches!(image, DrawImage::External(id)
-                    if self.external_images.get(*id).is_some_and(|target|
+                    if self.resolve_image_target(*id).is_some_and(|target|
                         target.encoding() != ExternalImageEncoding::LinearPremultiplied));
                 pass.set_pipeline(if encoded {
                     &self.pipeline_external_srgb

@@ -17,10 +17,9 @@ use math::Vec2;
 use wgpu::TextureFormat;
 
 use super::{
-    external_image::{
-        ExternalImageEncoding, ExternalImageError, ExternalImageTarget, RegisteredImage,
-    },
+    external_image::{ExternalImageError, ExternalImageTarget, RegisteredImage},
     mesh_renderer::{GpuVertex, ScreenUniform, UiDebugMode, UiMeshRenderer, compile_ui_mesh},
+    target_pool::{UiTargetDesc, UiTargetPool},
 };
 use crate::core::{
     context::RenderContext,
@@ -269,25 +268,25 @@ impl UiSurfaceCache {
         if self.staged.contains_key(&image) {
             return None;
         }
-        self.frame_output(renderer.external_images(), image, generation)
+        self.frame_output(renderer.surface_targets(), image, generation)
     }
 
     /// An exact output for a later pass in this frame, including its staged producer.
     pub fn frame_output(
         &self,
-        images: &super::external_image::ExternalImageRegistry,
+        targets: &UiTargetPool,
         image: ExternalImageId,
         generation: u64,
     ) -> Option<&Arc<ExternalImageTarget>> {
         let surface = self.current_surface(image)?;
         (surface.key.generation == generation
-            && images
+            && targets
                 .get(image)
                 .is_some_and(|target| Arc::ptr_eq(target, &surface.target))
             && surface.key.dependencies.iter().all(|&(id, revision)| {
                 self.current_surface(id).is_some_and(|child| {
                     child.revision == revision
-                        && images
+                        && targets
                             .get(id)
                             .is_some_and(|target| Arc::ptr_eq(target, &child.target))
                 })
@@ -311,13 +310,19 @@ impl UiSurfaceCache {
         let mut depth = 1;
         let mut revisions = Vec::with_capacity(request.dependencies.len());
         let mut ancestors = BTreeSet::new();
-        if request.mesh.paint_images.len() != request.dependencies.len() {
+        let external_images: Vec<ExternalImageId> = request
+            .mesh
+            .paint_images
+            .iter()
+            .filter_map(|image| match image {
+                PaintImage::External(id) => Some(*id),
+                PaintImage::Vector(_) | PaintImage::Raster { .. } => None,
+            })
+            .collect();
+        if external_images.len() != request.dependencies.len() {
             return Err(UiSurfaceError::UnsupportedPaint);
         }
-        for (image, dependency) in request.mesh.paint_images.iter().zip(request.dependencies) {
-            let PaintImage::External(image) = image else {
-                return Err(UiSurfaceError::UnsupportedPaint);
-            };
+        for (image, dependency) in external_images.iter().zip(request.dependencies) {
             if *image == request.id {
                 return Err(UiSurfaceError::DependencyDepth);
             }
@@ -327,7 +332,7 @@ impl UiSurfaceCache {
             let child = self
                 .current_surface(*image)
                 .filter(|_| {
-                    self.frame_output(renderer.external_images(), *image, dependency.generation)
+                    self.frame_output(renderer.surface_targets(), *image, dependency.generation)
                         .is_some()
                 })
                 .ok_or(UiSurfaceError::DependencyUnavailable(*image))?;
@@ -361,7 +366,7 @@ impl UiSurfaceCache {
             if retain(*id) {
                 true
             } else {
-                renderer.external_images_mut().unregister(*id);
+                renderer.surface_targets_mut().unregister(*id);
                 false
             }
         });
@@ -377,7 +382,7 @@ impl UiSurfaceCache {
                             == SurfaceKey::from_request(renderer, request, dependencies.revisions)
                     })
                     && renderer
-                        .external_images()
+                        .surface_targets()
                         .get(request.id)
                         .is_some_and(|registered| Arc::ptr_eq(registered, &ready.target))
             })
@@ -490,17 +495,11 @@ impl UiSurfaceCache {
         resources.report_cpu_prepared(mesh_bytes)?;
         let compiled = compile_ui_mesh(request.mesh);
 
-        let encoding = if key.format.is_srgb() {
-            ExternalImageEncoding::LinearPremultiplied
-        } else {
-            ExternalImageEncoding::SrgbEncodedPremultiplied
-        };
         let [width, height] = request.physical_size;
-        let target = renderer
-            .external_images_mut()
-            .create_target_candidate_with_encoding(width, height, key.format, encoding)?;
+        let desc = UiTargetDesc::window_layer(width, height, key.format);
+        let target = renderer.surface_targets_mut().create_candidate(desc)?;
         let previous = renderer
-            .external_images_mut()
+            .surface_targets_mut()
             .stage_registration(request.id, target.clone())?;
         let encoded = renderer.encode_surface_mesh(
             ctx,
@@ -513,7 +512,7 @@ impl UiSurfaceCache {
         );
         if let Err(error) = encoded {
             renderer
-                .external_images_mut()
+                .surface_targets_mut()
                 .restore_registration(request.id, previous);
             return Err(error.into());
         }
@@ -567,7 +566,7 @@ impl UiSurfaceCache {
             } else {
                 self.stats.abandoned_passes = self.stats.abandoned_passes.saturating_add(1);
                 renderer
-                    .external_images_mut()
+                    .surface_targets_mut()
                     .restore_registration(id, surface.previous);
             }
         }

@@ -76,7 +76,10 @@ pub struct UiScene {
     images: SharedImageAtlas,
     icons: Option<crate::SharedIconResources>,
     prepared_icons: crate::icon_resources::PreparedIconFrame,
+    prepared_icons_viewport: Option<Vec2>,
+    prepared_icons_once: bool,
     cached_icon_stamp: crate::IconPaintStamp,
+    paint_resource_revision: u64,
     icon_pending: bool,
     icon_dpr: f32,
     observed_image_limits_revision: u64,
@@ -309,7 +312,10 @@ impl UiScene {
             images,
             icons: None,
             prepared_icons: Default::default(),
+            prepared_icons_viewport: None,
+            prepared_icons_once: false,
             cached_icon_stamp: Default::default(),
+            paint_resource_revision: 0,
             icon_pending: false,
             icon_dpr,
             observed_image_limits_revision: 0,
@@ -770,6 +776,8 @@ impl UiScene {
     /// 安装共享图标资源上下文，标记场景脏并退役基础网格检查点，下次绘制前重新准备图标。
     pub fn set_icon_resources(&mut self, icons: crate::SharedIconResources) {
         self.icons = Some(icons);
+        self.prepared_icons_once = false;
+        self.paint_resource_revision = self.paint_resource_revision.wrapping_add(1);
         self.dirty = true;
         self.cached_base_checkpoint = None;
     }

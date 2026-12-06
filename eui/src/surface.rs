@@ -10,7 +10,6 @@ use cell_graphics::{
 };
 use math::{Rect, Vec2};
 
-use crate::icon_resources::{IconPaintReads, PreparedIconFrame};
 use crate::{SharedUiMesh, TextureVersion, WidgetId, renderer};
 
 /// Rendering policy for a mounted container. A new scene draws directly unless
@@ -172,7 +171,7 @@ struct Surface {
     sample_in_window: bool,
     placement: Option<SurfacePlacement>,
     geometry: Vec<SurfaceGeometry>,
-    icon_reads: IconPaintReads,
+    resource_revision: u64,
     contains_surfaces: bool,
     embedded_paint: Option<Weak<UiMesh>>,
     paint_revision: u64,
@@ -190,7 +189,7 @@ impl Surface {
             sample_in_window: false,
             placement: None,
             geometry: Vec::new(),
-            icon_reads: IconPaintReads::default(),
+            resource_revision: 0,
             contains_surfaces: false,
             embedded_paint: None,
             paint_revision: 0,
@@ -596,6 +595,7 @@ impl UiSurfaces {
         overlays: Option<&UiMesh>,
         font: TextureVersion,
         images: TextureVersion,
+        resource_revision: u64,
     ) {
         let Some(mut registration) = self.local_registration(owner).filter(|r| r.exported) else {
             return;
@@ -633,7 +633,7 @@ impl UiSurfaces {
                 candidate.unwrap_or_else(|| mesh.clone()),
                 font,
                 images,
-                IconPaintReads::default(),
+                resource_revision,
                 true,
             );
         }
@@ -707,16 +707,13 @@ impl UiSurfaces {
         &self,
         font: TextureVersion,
         images: TextureVersion,
+        resource_revision: u64,
     ) -> bool {
-        self.visible
-            .iter()
-            .any(|plan| renderer::validate_mesh(&plan.mesh, font, Some(images)).is_err())
-    }
-
-    pub(crate) fn needs_icon_repaint(&self, icons: &PreparedIconFrame) -> bool {
         self.visible.iter().any(|plan| {
-            self.surface(plan.owner, plan.image)
-                .is_some_and(|surface| !surface.icon_reads.matches(Some(icons)))
+            renderer::validate_mesh(&plan.mesh, font, Some(images)).is_err()
+                || self
+                    .surface(plan.owner, plan.image)
+                    .is_some_and(|surface| surface.resource_revision != resource_revision)
         })
     }
 
@@ -759,7 +756,7 @@ impl UiSurfaces {
         geometry: Option<&[SurfaceGeometry]>,
         font: TextureVersion,
         images: TextureVersion,
-        icons: Option<&PreparedIconFrame>,
+        resource_revision: u64,
     ) -> Option<(ExternalImageId, Rect)> {
         let owner = registration.owner;
         let previous = self.previous.get(&registration.image)?;
@@ -779,8 +776,8 @@ impl UiSurfaces {
             Some("child placement")
         } else if renderer::validate_mesh(&previous.mesh, font, Some(images)).is_err() {
             Some("atlas coordinates")
-        } else if !surface.icon_reads.matches(icons) {
-            Some("icon binding")
+        } else if surface.resource_revision != resource_revision {
+            Some("resource revision")
         } else {
             None
         };
@@ -815,7 +812,7 @@ impl UiSurfaces {
         mut mesh: UiMesh,
         font: TextureVersion,
         images: TextureVersion,
-        icon_reads: IconPaintReads,
+        resource_revision: u64,
         contains_surfaces: bool,
     ) -> Option<(ExternalImageId, Rect, bool)> {
         use UiSurfaceFallbackReason::*;
@@ -831,29 +828,22 @@ impl UiSurfaces {
             self.fallback(owner, CaptureBudget);
             return None;
         }
-        let dependencies = mesh
-            .paint_images
-            .iter()
-            .map(|source| match source {
-                PaintImage::External(image) => self
-                    .visible
-                    .iter()
-                    .find(|plan| plan.image == *image)
-                    .map(|plan| UiSurfaceDependency {
+        let mut dependencies = Vec::new();
+        for source in &mesh.paint_images {
+            match source {
+                PaintImage::External(image) => {
+                    let Some(plan) = self.visible.iter().find(|plan| plan.image == *image) else {
+                        self.fallback(owner, ExternalImage);
+                        return None;
+                    };
+                    dependencies.push(UiSurfaceDependency {
                         image: *image,
                         generation: plan.generation,
-                    })
-                    .ok_or(ExternalImage),
-                _ => Err(PreparedImage),
-            })
-            .collect::<Result<Vec<_>, _>>();
-        let dependencies = match dependencies {
-            Ok(dependencies) => dependencies,
-            Err(reason) => {
-                self.fallback(owner, reason);
-                return None;
+                    });
+                }
+                PaintImage::Vector(_) | PaintImage::Raster { .. } => {}
             }
-        };
+        }
 
         let capture = capture_rect(&mesh, placement.bounds, placement.viewport, placement.dpr);
         let (rect, logical_size, physical_size) = match capture {
@@ -875,7 +865,7 @@ impl UiSurfaces {
             .is_some_and(|prior| prior.dpr == placement.dpr);
         surface.placement = Some(placement);
         surface.geometry = geometry;
-        surface.icon_reads = icon_reads;
+        surface.resource_revision = resource_revision;
         surface.contains_surfaces = contains_surfaces;
         surface.sample_in_window = registration.cached;
         let previous_mesh = previous
@@ -972,6 +962,31 @@ fn paint_matches(
         && previous.indices == current.indices
         && previous.glyphs == current.glyphs
         && previous.draw_ranges == current.draw_ranges
+        && paint_images_match(&previous.paint_images, &current.paint_images)
+}
+
+fn paint_images_match(previous: &[PaintImage], current: &[PaintImage]) -> bool {
+    previous.len() == current.len()
+        && previous
+            .iter()
+            .zip(current)
+            .all(|(left, right)| match (left, right) {
+                (PaintImage::External(a), PaintImage::External(b)) => a == b,
+                (PaintImage::Vector(a), PaintImage::Vector(b)) => Arc::ptr_eq(a, b),
+                (
+                    PaintImage::Raster {
+                        pixels: a,
+                        width: aw,
+                        height: ah,
+                    },
+                    PaintImage::Raster {
+                        pixels: b,
+                        width: bw,
+                        height: bh,
+                    },
+                ) => aw == bw && ah == bh && Arc::ptr_eq(a, b),
+                _ => false,
+            })
 }
 
 fn finite_point(point: Vec2) -> bool {

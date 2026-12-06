@@ -478,19 +478,34 @@ impl UiScene {
         if self.surfaces.needs_resource_repaint(
             self.font.borrow().texture_version(),
             self.images.borrow().texture_version(),
+            self.paint_resource_revision,
         ) {
             self.mark_surface_composition_dirty(true);
         }
     }
 
     pub(super) fn prepare_icons_after_layout(&mut self) {
-        self.observed_image_limits_revision = self.images.borrow().limits_revision();
+        let current_limits_revision = self.images.borrow().limits_revision();
+        let limits_changed = self.observed_image_limits_revision != current_limits_revision;
+        self.observed_image_limits_revision = current_limits_revision;
         let Some(icons) = self.icons.clone() else {
             return;
         };
         let Some(size) = self.last_size else {
             return;
         };
+        let source_stamp_changed = icons.borrow().stamp(self.icon_dpr) != self.prepared_icons.stamp;
+        let viewport_changed = self.prepared_icons_viewport != Some(size);
+        // 静态帧（布局、内容、图标源和视口均未变化且无待续光栅）直接跳过全树图标收集。
+        if !self.dirty
+            && !self.icon_pending
+            && !limits_changed
+            && !source_stamp_changed
+            && !viewport_changed
+            && self.prepared_icons_once
+        {
+            return;
+        }
         let requests = crate::IconRequestCollector::collect(
             self.root.as_ref(),
             Rect::from_min_max(Vec2::ZERO, size),
@@ -499,11 +514,17 @@ impl UiScene {
         let (prepared, pending) = icons
             .borrow_mut()
             .prepare(&requests, &mut self.images.borrow_mut());
-        self.dirty |= prepared.stamp != self.prepared_icons.stamp;
-        if self.surfaces.needs_icon_repaint(&prepared) {
-            self.mark_surface_composition_dirty(true);
+        let icons_changed = prepared != self.prepared_icons;
+        self.dirty |= icons_changed;
+        if icons_changed {
+            self.paint_resource_revision = self.paint_resource_revision.wrapping_add(1);
+            if self.surfaces.has_boundaries() {
+                self.mark_surface_composition_dirty(true);
+            }
         }
         self.prepared_icons = prepared;
+        self.prepared_icons_viewport = Some(size);
+        self.prepared_icons_once = true;
         self.icon_pending = pending;
     }
 
@@ -609,17 +630,15 @@ impl UiScene {
         }
         self.last_mesh_reused = false;
         if base_dirty {
-            let icon_sources_changed = !self
-                .cached_icon_stamp
-                .same_sources(self.prepared_icons.stamp);
+            let resource_bindings_changed = self.cached_icon_stamp != self.prepared_icons.stamp;
             let portals_changed = portal_owners != self.cached_portal_owners;
             if portals_changed {
                 self.surface_hit_revision = self.surface_hit_revision.wrapping_add(1);
             }
-            if icon_sources_changed || portals_changed {
+            if resource_bindings_changed || portals_changed {
                 if self.surfaces.has_boundaries() {
                     log::debug!(target: "cell_ui_surface",
-                        "shared paint invalidation icon_sources_changed={icon_sources_changed} portals_changed={portals_changed}");
+                        "shared paint invalidation resource_bindings_changed={resource_bindings_changed} portals_changed={portals_changed}");
                 }
                 self.surfaces.block_all_reuse();
             }
@@ -657,6 +676,7 @@ impl UiScene {
             };
             let mut renderer = Renderer::new(&mut font, Some(&*images));
             renderer.set_icons(&self.prepared_icons);
+            renderer.set_paint_resource_revision(self.paint_resource_revision);
             renderer.set_portal_owners(portal_owners.iter().copied());
             let viewport_clipped = self.last_size.is_some();
             if let Some(size) = self.last_size {
@@ -688,6 +708,7 @@ impl UiScene {
         if !self.overlays.entries().is_empty() {
             let mut renderer = Renderer::new(&mut font, Some(&*images));
             renderer.set_icons(&self.prepared_icons);
+            renderer.set_paint_resource_revision(self.paint_resource_revision);
             renderer.set_portal_owners(portal_owners.iter().copied());
             let viewport_clipped = self.last_size.is_some();
             if let Some(size) = self.last_size {
@@ -732,6 +753,7 @@ impl UiScene {
                 exported_overlays.as_ref(),
                 composition.font,
                 composition.images,
+                self.paint_resource_revision,
             );
         }
         self.surfaces
@@ -783,9 +805,7 @@ impl UiScene {
             return;
         }
         if self.cached_portal_owners != *portal_owners
-            || !self
-                .cached_icon_stamp
-                .same_sources(self.prepared_icons.stamp)
+            || self.cached_icon_stamp != self.prepared_icons.stamp
         {
             self.surfaces.block_all_reuse();
         }

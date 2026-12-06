@@ -36,9 +36,9 @@
 | 正式渲染 | 已有 `DisplayRequest`、`ResolvedRenderPlan`、DeviceResources、分帧上传和 ExternalImage | 接入现有合同，不把早期完整 Render Graph 提案当作已实现 API |
 | 本地素材 | 78 GLB、21 glTF、68 HDR、0 EXR；按当前规则仅 21 GLB 通过元数据预检 | “发现资源”与“可以渲染”分开；场景支持需要导入、材质及预算共同升级 |
 
-事实入口：[Arena README](../../arena/raytrace/README.md)、[几何准备](../../render/src/pathtrace/prepare.rs)、
-[追踪 shader](../../render/src/pathtrace/shaders/trace.wgsl)、[设备初始化](../../render/src/core/bootstrap.rs)、
-[headless](../../arena/raytrace/src/bin/headless.rs)、[材质格式](../../three_d/src/asset/material.rs)、
+事实入口：Arena README（`../../arena/raytrace/README.md`）、[几何准备](../../render/src/pathtrace/prepare.rs)、
+追踪 shader（`../../render/src/pathtrace/shaders/trace.wgsl`）、[设备初始化](../../render/src/core/bootstrap.rs)、
+headless（`../../arena/raytrace/src/bin/headless.rs`）、[材质格式](../../three_d/src/asset/material.rs)、
 [资源 Adapter](../../editor/scene/src/resource_adapter.rs)、[显示策略](../../render/docs/view-policies.md)。
 
 DropMesh shader 参考来自用户指定的本机研究归档，采集于 2026-09-23。设计提案轮核对了完整展开
@@ -348,7 +348,7 @@ Bevy Solari 作为补充学习对象。已核实 #25996 的 Alpha Mask、实例�
   灯组 76412 行、展示方案 78910 行、应用灯组行为 88575 行。
 - 本机素材目录：`/Volumes/App/Github/3d-demo-data`，本轮读取基线 `9149f69`；仅引用本机来源，
   产品分发按每份素材的来源与许可处理。
-- 算法参考继续采用[既有源码分析](../../arena/raytrace/source-analysis.md)中的 three-gpu-pathtracer／Cycles，
+- 算法参考继续采用既有源码分析（`../../arena/raytrace/source-analysis.md`）中的 three-gpu-pathtracer／Cycles，
   以及 [OpenPBR](https://academysoftwarefoundation.github.io/OpenPBR/) 和 [OIDN RT 合同](https://www.openimagedenoise.org/documentation.html#rt)。
   DropMesh 的整体开源许可未确认，用于行为和算法结构研究；直接复用实现时追溯到明确许可的来源。
 

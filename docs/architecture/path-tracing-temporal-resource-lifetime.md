@@ -78,7 +78,7 @@ bench 阶段又执行了一次。**这是 CPU allocator 回归的实际执行证
 
 | 当前机制 | 实际含义与源码位置 |
 | --- | --- |
-| 同 epoch 累积 | [trace.wgsl](../../render/src/pathtrace/shaders/trace.wgsl) 的 Pixel 保存 beauty、samples/epoch、receiver、albedo、normal；不保存 instance/triangle history 索引。epoch 不同会重置工作像素。 |
+| 同 epoch 累积 | trace.wgsl（`../../render/src/pathtrace/shaders/trace.wgsl`） 的 Pixel 保存 beauty、samples/epoch、receiver、albedo、normal；不保存 instance/triangle history 索引。epoch 不同会重置工作像素。 |
 | 冻结场景 | [PreparedScene](../../render/src/pathtrace/prepare.rs) 与 [PathTracer](../../render/src/pathtrace/tracer.rs) 的 `Arc<PreparedScene>`、scene buffers 保留当前作业的几何及打包表示。 |
 | 完整图像发布 | tracer 的工作累积与 presentation front/back 分离；完整 sweep 的复制完成后交换。旧 front 可继续显示，并携带自己的 camera/settings/epoch/tag。它不等于可供新射线查找几何的 temporal history。 |
 | GPU 在途计费 | [FramePins／ResourceLease](../../render/src/core/resource_budget.rs) 保有 CPU 账本引用；它们本身不持 wgpu 对象，也不验证 scene/job epoch。`ManagedBuffer` 将真实 buffer 与 lease 配对，已编码的 GPU 引用由 wgpu 保留。 |
@@ -94,7 +94,7 @@ bench 阶段又执行了一次。**这是 CPU allocator 回归的实际执行证
 
 - 当前 Blend alpha 随机键采用输入 instance ordinal 与过滤前 raw triangle ordinal，避免 BLAS/TLAS
   存储重排改变同一候选的判断；相关实现及回归见
-  [来源身份测试](../../render/src/pathtrace/prepare/source_identity_tests.rs)。
+  来源身份测试（`../../render/src/pathtrace/prepare/source_identity_tests.rs`）。
 - `Hit.instance/triangle`、BVH leaf range、emitter 表中的索引仍是当前 PreparedScene 的数组地址。
   上述 source ordinal 不是持久作者 primitive ID，不能跨来源拓扑变化直接当同一对象。
 - 未来 history 必须把来源／场景 generation 与物理分配 generation 一起限定。GPU 数字索引、
@@ -176,9 +176,9 @@ FramePins 提供后一部分的提交责任，未来 history 所有者还需保�
   未提交／拒绝提交析构、外域拒绝、invalidate 后仍存活 lease 计费。
 - [device_resource_domain.rs](../../render/tests/device_resource_domain.rs)：真实 buffer 与队列完成后退账，
   包含 Native/Web 测试入口；存在入口不等于本轮跨平台运行。
-- [pathtrace_job.rs](../../render/tests/pathtrace_job.rs)：无 surface pump、pause/resize、旧 readback、
+- pathtrace_job.rs（`../../render/tests/pathtrace_job.rs`）：无 surface pump、pause/resize、旧 readback、
   已发布旧视图 metadata、降噪上传拒绝、模拟 invalidate、abandoned batch。
-- [bvh_gpu_tests.rs](../../render/src/pathtrace/prepare/bvh_gpu_tests.rs) 与来源身份测试：
+- bvh_gpu_tests.rs（`../../render/src/pathtrace/prepare/bvh_gpu_tests.rs`） 与来源身份测试：
   同一静态来源的 BLAS/TLAS payload 置换后身份／命中／shadow一致；不是跨拓扑的持久身份或 temporal history 回归。
 
 本地测试尚未覆盖保存 geometry index 并在下一帧重用的 history，因为该生产能力尚未接入。

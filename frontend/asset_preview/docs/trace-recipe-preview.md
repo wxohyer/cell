@@ -17,7 +17,7 @@
 `new_from_host` 核实完整小参数、B/P、相机映射、尺寸和结构；
 不重读/重哈希几何来认证 Host，configured/prepared 一致性由授权工厂保证。
 `retained_owned_cpu_upper_bytes` 扣除借用的旧输入 O，保守上界不等于 RSS或授权凭据。
-当前普通输入只消费 Stage None、Source/None lighting、Denoise Off；OIDN 明确报错。
+当前普通输入支持 Stage `None` / `Parts`、Source/None/Lights 照明与 Denoise Off 实时预览；OIDN 降噪由 Native CLI 导出链路执行。
 环境强度/旋转只应用一次，相机复用 Core 的 `(recipe_origin - B) - P`。
 
 ## Host 调用顺序
@@ -45,23 +45,17 @@ Ready owner 在建 job 时命中原缓存；原 input、generation 和 device do
 设备预算终止失效时释放生产者 active/retiring owner，真实 GPU 生命周期仍归 FramePins/device domain。
 恢复需 Host 提供有效 domain，先清输入再安装当前授权来源；这不宣称能立即释放物理显存或恢复真实设备丢失。
 
-## 采样、显示与受控计划
+## 采样、显示与零延迟调节
 
 完整身份、基线、租约、Model/环境及 prepared/configured Arc 决定可复用输入。
-相机、seed、深度、环境采样和配方尺寸重置采样；曝光/profile/SPP/batch 可复用准备阶段，
-曝光/profile 保留采样 epoch。相同 key 却不同完整定义（含 origin 有符号零）拒绝并清理。
+相机、seed、深度、环境采样和配方尺寸重置采样；曝光/profile/SPP/batch 复用准备阶段，
+曝光 EV 与显示曲线（`RecipeDisplayProfile`）仅执行零延迟 GPU Resolve，保留采样 epoch 与已完成样本。
+相同 key 却不同完整定义（含 origin 有符号零）拒绝并清理。
 
-配方尺寸决定采样图，视口/DPR 只决定 ≤2048/device 上限的等比例 resolve 目标。
+配方尺寸决定采样图，视口/DPR 只决定 ≤2048/device 上限的等比例 letterbox Resolve 目标。
 working、pending 和 front 各保留真实源 DTO；旧 front 可在热切相机时继续显示，
-状态必须分别说明来源与 SPP，不能用当前 desired/工作样本数给旧图改标签。
+状态分别说明来源与 SPP，不用当前 desired/工作样本数给旧图改标签。
 只有最终样本及已准入 CPU 图完成才算 Complete。稳定空闲不制造回读票据或永久重绘。
-
-Host 可交接与 PreparedScene Arc 精确匹配的共享 `RecipeRenderPlan`，
-当前受控路径只接受 renderer 固定 normal-view R1 profile。
-受限 job 不开启 Core presentation，而在 Host 帧上传已完成 CPU 图到独立 sRGB 目标；
-先做转换/上传准入，真实提交完成后注册，放弃则失败退休。
-固定输出尺寸仅居中适配，不为每个视口新增图像；新采样计划需重新取得资格。
-NoWake map 以进程唯一 Host polling ticket 排空，绘制挂起也不能停止退休，恢复时保留一次重绘。
 
 ## 验证入口
 

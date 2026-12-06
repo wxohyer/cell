@@ -161,10 +161,17 @@ roughness 在 [0.1,1] 的纯金属；强度为 0 沿既有路径。字段保存�
 | Occlusion | Linear | R |
 | SpecularWeight | Linear | A |
 | SpecularColor | sRGB | RGB |
+| Transmission | Linear | R |
+| Thickness | Linear | G |
+| Clearcoat | Linear | R |
+| ClearcoatRoughness | Linear | G |
+| ClearcoatNormal | Linear | RGB，切线空间 +Y |
+| Anisotropy | Linear | RGB（RG=方向，B=强度） |
+| SheenColor | sRGB | RGB |
+| SheenRoughness | Linear | A |
 
-PBR 最多七种唯一用途绑定；Unlit/MatCap 的允许用途不变。引用枚举、复制、Diff 和资源
-依赖仍覆盖所有七项；ResourceDemand 只决定临时像素需求，不裁剪作者引用。未来 glTF
-接入只能为实际出现的新贴图分配 locator/身份，不得为中性或缺失扩展消耗旧身份序列。
+PBR 支持以上全部 14 种唯一用途绑定（含 `TextureChannels::Green` 通道）；Unlit/MatCap 的允许用途不变。引用枚举、复制、Diff 和资源
+依赖覆盖所有已注册用途；`ResourceDemand` 只决定临时像素需求，不裁剪作者引用。glTF 导入按实际出现的扩展贴图分配 locator/身份，不为中性或缺失扩展消耗旧身份序列。
 
 sampler、UV set、UV transform 属于绑定，不属于像素身份。同一像素数据允许不同用途绑定，
 具体色彩空间不能根据 PNG 扩展名猜测。绑定的 offset、scale、rotation 为有限值，

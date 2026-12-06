@@ -6,7 +6,7 @@
 
 ## 三项实际 GPU 校准
 
-[生产 Job 测试](../../../../render/tests/pathtrace_radiometry.rs)调用实际准备、积分、读回与CPU
+生产 Job 测试（`../../../../render/tests/pathtrace_radiometry.rs`）调用实际准备、积分、读回与CPU
 显示转换；不读取外部参考图，不调用另一份生产 shader。运行日志见[辐射校准](radiometry.txt)。
 
 1. 正交正面自发光面：0、1/1024、1/512、1/32、1/8、.5、1、2、16，RGB按1/.5/.25组成。

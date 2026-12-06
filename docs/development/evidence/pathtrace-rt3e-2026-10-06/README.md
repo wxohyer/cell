@@ -39,7 +39,7 @@
 
 通过用户已打开的Chrome页面操作并下载实际PNG。共用GLB来自当前Material Shader Ball导出；
 保留全部原始几何与材质，仅在单独QA文件加命名相机和三个标准glTF发光矩形。
-[配方记录](common-fixture.json)与[生成程序](../../../../arena/raytrace/scripts/dropmesh-comparison-fixture.py)
+[配方记录](common-fixture.json)与生成程序（`../../../../arena/raytrace/scripts/dropmesh-comparison-fixture.py`）
 说明来源摘要、camera node7、45°、aspect1、position[0,1.35,6.5]。
 两边67,838tri、512²、实际260SPP、max depth5、gain1，额外解析灯和展示构件关闭。
 Cell用全黑1×1 HDR；DropMesh保持解析灯模式的环境关闭状态，三个额外灯均隐藏。

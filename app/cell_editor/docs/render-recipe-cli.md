@@ -163,23 +163,8 @@ static profile/Fixed Source接线与实际小调用方GPU证据分别记录，�
 
 ## Trace prepare 前的已知 renderer 预留
 
-render 的 prospective RendererManagedPlan 与实际设备用同一个限额builder和请求ABI。
-已知 renderer metadata heap、原 frame work allowance 和 Host 的已知直接layout共存量通过
-reserved_managed_owner_bytes 进入 CPU factory，在Trace复制/准备前 checked准入，独立于
-旧Trace费用。inspection旧入口保持reserve0，作者参数不因Host reserve变化。
-
-factory返回的managedpeak已含该H；render后续ledger直接使用此base，不再次叠加32MiB/
-headers/profile Arc。GpuErrors owner与其callback Arc用真实Layout extend/padding计算，
-不能用猜测控制头当完整未知Host开销。Job资格化后复验同ABI/原限额/已知金额，但plan始终
-Incomplete；只移除实际资格覆盖的 missing。报告schema不新增，预算说明保持
-已知subset准入与未知loader/lifetime边界；非实际RSS，不授完整CPUpermit。
-
-CLI 使用 `qualify_static_recipe_profile_with_no_wake_frames` 和该 Job 的
-`new_static_recipe_frame` 工厂。私有资格绑定原限额、owner 和不复用的帧序号；容量精确为1，
-take 后封闭，每帧最多产生一个 signal。普通、其它 Job 和已封闭的 frame 在分配前拒绝。
-受限 signal 的 Native/Web `on_complete` 在创建 callback Box 前拒绝订阅。
-实际严格路径把 Missing 数量从普通资格的12减为11；prospective仍为13。外部 signal/Weak、
-历史 callback、在途退役帧、驱动与 Host/loader 等生命周期缺口继续保留。
+CLI 在 Trace 准备前以固定的已知 renderer heap/frame 控制预留（`CLI_RENDERER_HEAP_RESERVE_BYTES` + `FRAME_CPU` + `FRAME_UPLOAD` + Host 公开头布局）通过 `reserved_managed_owner_bytes` 进入 CPU factory，在复制/准备前 checked 准入，独立于旧 Trace 费用。inspection 旧入口保持 reserve 0，作者参数不因 Host reserve 变化。
+factory 返回的 `managed_peak_bytes` 已含该预留；render 后续 ledger 直接使用此 base。Job 通过 `qualify_static_recipe_profile_with_no_wake_frames` 绑定原限额、owner 与单槽固定读取帧（`new_static_recipe_frame`），在每次 pump、导出与发布前核对 profile 与 owner 一致性。原静态 `RendererManagedPlan` / `RecipeRenderPlan` 分叉壳已随统一光追内核重写一并移除。
 
 作者读取的256KiB `OperationContext` 仅应用于 Recipe 文档。模型与环境冻结使用独立
 上下文并复用同一取消token，按既有8MiB描述、64MiB载荷预算执行；后续来源、缓存、

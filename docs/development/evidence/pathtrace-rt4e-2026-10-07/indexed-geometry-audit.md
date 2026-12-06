@@ -61,7 +61,7 @@ BLAS与vertex pool按TraceMesh/正式primitive共享，不按instance复制。�
 | `source_identity_tests.rs`、`bvh_gpu_tests.rs`、`light_gpu_tests.rs` | 288/160 B断言、源ordinal读取、实际buffer上传和重排helper随新wire更新，保持命中/Alpha/PDF门禁。 |
 | vertex-color、shader validation、Job/Mask/normal/radiometry/sampling测试 | 逻辑Triangle可保留，但不能与storage wire混淆；现有通过不等于新布局通过。 |
 
-来源：[当前prepare](../../../../render/src/pathtrace/prepare.rs)、[tracer](../../../../render/src/pathtrace/tracer.rs)、[shader](../../../../render/src/pathtrace/shaders/trace.wgsl)、[Core设计](../../../../render/docs/path-tracing.md)。
+来源：[当前prepare](../../../../render/src/pathtrace/prepare.rs)、[tracer](../../../../render/src/pathtrace/tracer.rs)、shader（`../../../../render/src/pathtrace/shaders/trace.wgsl`）、[Core设计](../../../../render/docs/path-tracing.md)。
 
 ## 字节与峰值：模型，不是新运行结果
 

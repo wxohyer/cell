@@ -44,7 +44,7 @@ BSDF表预留。后续材质 texels 和环境 CDF scratch 仍由完整 prepare �
 
 ## 验证与未接入
 
-专项 [CPU／浏览器及显式 GPU 测试](../tests/pathtrace_environment_texture.rs) 对照独立f64
+专项 CPU／浏览器及显式 GPU 测试（`../tests/pathtrace_environment_texture.rs`） 对照独立f64
 半浮点数值、全部非负有限 half、所有有限 alpha、负零、负 RGB、预算、取消和真实 Texture
 解码后进入现有 prepare 的输入摘要。ignored native GPU 用相同 seed／参数对照原始 f32
 环境的 Raw／guides／samples；是表示桥的配对等价验证，不是独立光照正确性 oracle。
@@ -82,7 +82,7 @@ max_source_bytes；预滤波阶段再加原固定packed preparation峰值（含�
 新[feature-off CPU／窄Metal回归](../tests/environment_texture.rs)覆盖共享解码、角色拒绝、
 准入／取消、同原f32 PreparedEnvironment摘要，以及实际生产sky管线的相同像素和
 更新factor/rotation零环境上传。只验证环境背景消费，不宣称PBR IBL或App／Recipe R3已闭环。
-Trace原[专项测试](../tests/pathtrace_environment_texture.rs)继续核对API/header与全部half数值。
+Trace原专项测试（`../tests/pathtrace_environment_texture.rs`）继续核对API/header与全部half数值。
 
 粗糙 PBR 清漆的额外能量/联合归一化表由 prepare 根据实际材质资格单独计入预算；
 环境导入阶段的基础表预留不代替最终场景准备的完整预算校验。

@@ -2,7 +2,7 @@
 
 基线 `89b037cb`。本阶段为 Native 工作台和 CLI 增加同一份冻结参数的作业快照，
 包含实际来源、转换工具、Prepared 输入与 shader 摘要，严格验证 baseline-1/v1。
-协议见 [作业快照](../../../../arena/raytrace/docs/render-job-snapshots.md)。
+协议见 作业快照（`../../../../arena/raytrace/docs/render-job-snapshots.md`）。
 
 ## 编译与回归
 

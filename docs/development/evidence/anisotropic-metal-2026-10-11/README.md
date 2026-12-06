@@ -64,7 +64,7 @@ Probe调用真实生产prepare/eval/sample函数，但Surface由测试直接提�
 
 ## 后续验收
 
-[固定对照配方](../../../../render/tests/fixtures/anisotropic-metal-v1/comparison-plan.json)
+固定对照配方（`../../../../render/tests/fixtures/anisotropic-metal-v1/comparison-plan.json`）
 规定共同网格、显式切线、相机、线性灯光、材质矩阵与seed。
 下一阶段应先验证正式Job、两ABI及零强度旧结果，再完成光栅方向变化、Native实际输入、
 保存重开与Cycles对照。Cycles相关Smith、轴裁剪和能量补偿与本模型不同，须记录实际closure，
@@ -73,7 +73,7 @@ Probe调用真实生产prepare/eval/sample函数，但Surface由测试直接提�
 ## Phase 2：实际 Job 与光栅像素
 
 恢复阶段继续在同一 `codex/anisotropic-metal` 工作树执行，保留首阶段证据。
-实际面积光与实例合同由 [pathtrace_anisotropy_jobs.rs](../../../../render/tests/pathtrace_anisotropy_jobs.rs)
+实际面积光与实例合同由 pathtrace_anisotropy_jobs.rs（`../../../../render/tests/pathtrace_anisotropy_jobs.rs`）
 执行，光栅由 [raster_anisotropy.rs](../../../../render/tests/support/raster_anisotropy.rs) 执行。
 机器结果见 [phase2-jobs-raster-summary.json](phase2-jobs-raster-summary.json)。
 
@@ -118,9 +118,9 @@ Cycles脚本已固定同网格／切向量／轴映射，实际执行与结果�
 所有54份raw的SHA-256、有限／非负／alpha1、重算均值、18份blend与EXR存在性已复核。
 原始输出在本机 `phase2/cycles-02`，机器比较与完整文件摘要见
 [cycles-comparison.json](cycles-comparison.json)。固定执行／复核／作图源码在
-[对照fixture](../../../../render/tests/fixtures/anisotropic-metal-v1/render_cycles.py)、
-[数值复核](../../../../render/tests/fixtures/anisotropic-metal-v1/analyze_cycles.py)及
-[作图脚本](../../../../render/tests/fixtures/anisotropic-metal-v1/plot_comparison.py)。
+对照fixture（`../../../../render/tests/fixtures/anisotropic-metal-v1/render_cycles.py`）、
+数值复核（`../../../../render/tests/fixtures/anisotropic-metal-v1/analyze_cycles.py`）及
+作图脚本（`../../../../render/tests/fixtures/anisotropic-metal-v1/plot_comparison.py`）。
 
 首次54渲染发现未连接的Tangent输入default未导出有效切线，Cycles走了各向同性路径，
 0°/90°近乎相同。该轮 `phase2/cycles-01` 保留为失败证据；使用显式CombineXYZ连接Tangent后，

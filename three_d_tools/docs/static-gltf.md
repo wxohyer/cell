@@ -51,23 +51,22 @@ root/JSON、外部输入、解码累计量、工作集准入、输出字节/块�
 skin、morph、动画及无法表示的 shear 返回不支持。具体接受/拒绝与精度门限由转换器
 及回归 fixture 共同维护；这不代表模型已经在视口绘制。
 
-## IOR / Specular 作者映射
+## 高级 PBR 扩展作者映射
 
-当前 generic extensions 路径支持 `KHR_materials_ior` 与 `KHR_materials_specular` 的完整作者映射。
-数值从有界原始 JSON 读取 f64，保留 IOR、specularFactor、specularColorFactor；默认值分别为
-1.5、1、[1,1,1]。缺字段取 schema 默认，显式 null、错型、未知未表示字段及非法范围拒绝。
-IOR 可为 0 或 >=1，specular color 可大于 1；定义参照 Khronos 的
-[IOR schema](https://raw.githubusercontent.com/KhronosGroup/glTF/main/extensions/2.0/Khronos/KHR_materials_ior/schema/material.KHR_materials_ior.schema.json)与
-[Specular schema](https://raw.githubusercontent.com/KhronosGroup/glTF/main/extensions/2.0/Khronos/KHR_materials_specular/schema/material.KHR_materials_specular.schema.json)。
+当前 generic extensions 路径支持 `KHR_materials_ior`、`KHR_materials_specular`、`KHR_materials_transmission`、`KHR_materials_volume`、`KHR_materials_clearcoat`、`KHR_materials_anisotropy` 与 `KHR_materials_sheen` 的完整作者参数与贴图绑定映射。
+数值从有界原始 JSON 读取 f64，保留各扩展因子与默认值；缺字段取 schema 默认，显式 null、错型、未知未表示字段及非法范围拒绝。
 与 Unlit 或旧 specular-glossiness 同材质并存时拒绝，不隐式选择其中一种语义。
 
 | glTF 输入 | Cell 作者值 |
 | --- | --- |
 | `ior` | `PbrExtensions.ior` |
-| `specularFactor` | `PbrExtensions.specular_weight` |
-| `specularColorFactor` | `PbrExtensions.specular_color`，linear RGB |
-| `specularTexture` | SpecularWeight / Linear / Alpha |
-| `specularColorTexture` | SpecularColor / sRGB / RGB |
+| `specularFactor` / `specularColorFactor` | `PbrExtensions.specular_weight` / `specular_color`（linear RGB） |
+| `specularTexture` / `specularColorTexture` | `SpecularWeight` (Linear/A) / `SpecularColor` (sRGB/RGB) |
+| `transmissionFactor` / `transmissionTexture` | `PbrExtensions.transmission` / `Transmission` (Linear/R) |
+| `thicknessFactor` / `thicknessTexture` / `attenuationColor` / `attenuationDistance` | `PbrExtensions.volume` / `Thickness` (Linear/G) |
+| `clearcoatFactor` / `clearcoatRoughnessFactor` / `clearcoat*Texture` | `PbrExtensions.clearcoat` / `Clearcoat` (Linear/R) / `ClearcoatRoughness` (Linear/G) / `ClearcoatNormal` (Linear/RGB) |
+| `anisotropyStrength` / `anisotropyRotation` / `anisotropyTexture` | `PbrExtensions.anisotropy` / `Anisotropy` (Linear/RGB) |
+| `sheenColorFactor` / `sheenRoughnessFactor` / `sheen*Texture` | `PbrExtensions.sheen` / `SheenColor` (sRGB/RGB) / `SheenRoughness` (Linear/A) |
 
 两种新贴图使用原 Texture 候选、Blob 与精确来源映射路径。材质绑定沿既有 glTF 策略保存
 浮动 AssetRef；ImportRecord 的 SourceMap/report 保存初始精确 revision。index、实际 UV、KHR_texture_transform

@@ -127,7 +127,7 @@ anisotropy、sheen、subsurface 九个成员。字段可以保存，不自动代
 关键代码入口：[作者schema](../../three_d/src/asset/material.rs)、
 [导入扩展](../../three_d_tools/src/material_extensions.rs)、
 [Trace材质准入](../../render/src/pathtrace/material_input.rs)、
-[Thin几何/材质准入](../../render/src/pathtrace/prepare/thin_capability.rs)、
+Thin几何/材质准入（`../../render/src/pathtrace/prepare/thin_capability.rs`）、
 [Raster材质打包](../../render/src/three_d/scene.rs)、
 [Raster清漆/Sheen等着色](../../render/src/three_d/static_preview.wgsl)。
 

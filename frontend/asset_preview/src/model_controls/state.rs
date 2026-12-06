@@ -152,7 +152,7 @@ impl Default for ModelControlState {
             stage: 0,
             stage_color: Color32::from_rgb(80, 88, 84),
             material_slot: 0,
-            trace_choices: [1, 2, 0, 0, 0, 0, 0, 0, 0, 1],
+            trace_choices: [1, 2, 2, 0, 0, 0, 0, 0, 0, 1],
             trace_bounces: 6,
         }
     }

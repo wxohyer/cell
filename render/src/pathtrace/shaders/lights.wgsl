@@ -91,7 +91,7 @@ fn pdf_environment(dir: vec3<f32>) -> f32 {
     let h = params.env_cdf_info.y;
     let x = min(u32(uv.x * f32(w)), w - 1u);
     let y = min(u32(uv.y * f32(h)), h - 1u);
-    let lum = luminance_rgb(textureLoad(env_tex, vec2<u32>(x, y), 0).rgb) * params.env_and_clamp.x;
+    let lum = luminance_rgb(textureLoad(env_tex, vec2<u32>(x, y), 0).rgb);
     return lum / max(total_integral, 1e-8);
 }
 

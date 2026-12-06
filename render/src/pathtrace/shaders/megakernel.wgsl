@@ -48,7 +48,13 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
     if pixel_linear >= width * height {
         return;
     }
-    let pixel = vec2<u32>(pixel_linear % width, pixel_linear / width);
+    // 8-row band bijection: every 64 consecutive threads form an exact 8x8 2D tile for BVH/texture coherence.
+    let band_pixels = width * 8u;
+    let band_idx = pixel_linear / band_pixels;
+    let y0 = band_idx * 8u;
+    let band_h = min(8u, height - y0);
+    let in_band = pixel_linear - y0 * width;
+    let pixel = vec2<u32>(in_band / band_h, y0 + (in_band % band_h));
     let ipixel = vec2<i32>(i32(pixel.x), i32(pixel.y));
 
     let prev_samples = textureLoad(sample_count_target, ipixel).r;

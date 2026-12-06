@@ -1938,7 +1938,7 @@ impl PathTracer {
                 mode_bits,
                 u32::from(write_guides && settings.debug_mode == 0),
             ],
-            env_and_clamp: [env_gain, cos_rot, sin_rot, 0.0],
+            env_and_clamp: [env_gain, cos_rot, sin_rot, 20.0],
             env_cdf_info: [
                 self.scene.env_cdf.env_width,
                 self.scene.env_cdf.env_height,

@@ -77,6 +77,19 @@ fn import_error(error: scene_editor::GltfImportError) -> BridgeError {
     }
 }
 impl Automation {
+    pub(super) fn ensure_import_staging_capacity(&self, budget: u64) -> Result<(), BridgeError> {
+        if self.prepared.len() >= MAX_PREPARED
+            || self.imports.len() >= IMPORT_COUNT
+            || self.imports.values().map(|l| l.budget).sum::<u64>() + budget > IMPORT_BYTES
+        {
+            return Err(BridgeError::new(
+                "budget_exceeded",
+                "import staging capacity is full",
+            ));
+        }
+        Ok(())
+    }
+
     #[cfg(test)]
     pub(super) fn start_import(
         &mut self,
@@ -107,29 +120,9 @@ impl Automation {
     ) -> Reply {
         super::super::import_protocol::validate_source(&path, &destination, &label)?;
         ctx.admission.check(OperationClass::AuthorWrite)?;
-        if self.receipts.contains_key(&id) || self.tombstones.contains_key(&id) {
-            return Err(BridgeError::new(
-                "already_submitted",
-                "query original import preparation instead of replaying",
-            )
-            .with_operation(id));
-        }
-        if self.in_flight || ctx.busy || !self.lifecycle_pending.is_empty() {
-            return Err(BridgeError::new("busy", "a project operation is active"));
-        }
-        if self.receipts.len() + self.tombstones.len() >= MAX_TOMBSTONES
-            || self.receipts.len() >= MAX_OPERATIONS
-            || self.receipts.values().map(|v| v.bytes).sum::<usize>() + MAX_RESULT_BYTES
-                > MAX_RECEIPT_BYTES
-            || self.prepared.len() >= MAX_PREPARED
-            || self.imports.len() >= IMPORT_COUNT
-            || self.imports.values().map(|l| l.budget).sum::<u64>() + STANDARD_BYTES > IMPORT_BYTES
-        {
-            return Err(BridgeError::new(
-                "budget_exceeded",
-                "import staging or operation capacity is full",
-            ));
-        }
+        self.ensure_operation_slot(&id)?;
+        self.ensure_idle_for_operation(ctx)?;
+        self.ensure_import_staging_capacity(STANDARD_BYTES)?;
         if !(ctx.authorize)("resource.import3d.prepare", &[]) {
             return denied();
         }
@@ -163,80 +156,66 @@ impl Automation {
                 status: ImportStatus::Preparing,
             },
         );
-        self.receipts.insert(
-            id.clone(),
-            Receipt {
-                bytes: 0,
-                generation: ctx.session_generation,
-                state: OperationState::Pending,
-                changed: Instant::now(),
-            },
-        );
+        let generation = ctx.session_generation;
+        self.insert_pending_receipt(id.clone(), generation);
         self.in_flight = true;
         self.mutating = true;
-        let (tx, wake, worker_id, generation) = (
-            self.tx.clone(),
-            self.wake.clone(),
+        self.spawn_completion(
             id.clone(),
-            ctx.session_generation,
-        );
-        std::thread::spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if !std::fs::symlink_metadata(&path).is_ok_and(|meta| meta.file_type().is_file()) {
-                    return Err(BridgeError::new(
-                        "invalid_input",
-                        "source must be a regular native file, not a symlink",
-                    )
-                    .into());
-                }
-                let source =
-                    crate::gltf_source::GltfSource::read_native(std::path::Path::new(&path))
-                        .map_err(|_| {
-                            BridgeError::new(
-                                "invalid_input",
-                                "native glTF source is unavailable or exceeds its byte budget",
-                            )
-                        })?;
-                let mut dependencies = source.dependencies;
-                let _ = label; // Label belongs to wire correlation; converter creates the authoritative prepared label.
-                pollster::block_on(scene_editor::prepare_gltf_source_auto_into_retained(
-                    session.as_ref(),
-                    project,
-                    revision,
-                    &source.bytes,
-                    &source.name,
-                    &mut dependencies,
-                    &mut cell_id::SystemIdGenerator,
-                    cell_storage::OperationContext::default(),
-                    destination,
-                    scene_editor::GltfImportProfile::Standard,
-                ))
-                .map_err(|failure| ImportPreparationFailure {
-                    error: import_error(failure.error),
-                    cleanup: failure
-                        .cleanup
-                        .map(|cleanup| ImportCleanup::Gltf(Arc::new(cleanup))),
-                })
-            }))
-            .unwrap_or_else(|_| {
-                Err(BridgeError::new(
+            project,
+            generation,
+            "resource.import3d.prepare".into(),
+            move || {
+                let result = (|| {
+                    if !std::fs::symlink_metadata(&path)
+                        .is_ok_and(|meta| meta.file_type().is_file())
+                    {
+                        return Err(BridgeError::new(
+                            "invalid_input",
+                            "source must be a regular native file, not a symlink",
+                        )
+                        .into());
+                    }
+                    let source =
+                        crate::gltf_source::GltfSource::read_native(std::path::Path::new(&path))
+                            .map_err(|_| {
+                                BridgeError::new(
+                                    "invalid_input",
+                                    "native glTF source is unavailable or exceeds its byte budget",
+                                )
+                            })?;
+                    let mut dependencies = source.dependencies;
+                    let _ = label; // Label belongs to wire correlation; converter creates the authoritative prepared label.
+                    pollster::block_on(scene_editor::prepare_gltf_source_auto_into_retained(
+                        session.as_ref(),
+                        project,
+                        revision,
+                        &source.bytes,
+                        &source.name,
+                        &mut dependencies,
+                        &mut cell_id::SystemIdGenerator,
+                        cell_storage::OperationContext::default(),
+                        destination,
+                        scene_editor::GltfImportProfile::Standard,
+                    ))
+                    .map_err(|failure| ImportPreparationFailure {
+                        error: import_error(failure.error),
+                        cleanup: failure
+                            .cleanup
+                            .map(|cleanup| ImportCleanup::Gltf(Arc::new(cleanup))),
+                    })
+                })();
+                Finished::ImportPrepared(Box::new(result))
+            },
+            || {
+                Finished::ImportPrepared(Box::new(Err(BridgeError::new(
                     "unknown",
                     "import worker panicked; retain staging reservation and inspect recovery",
                 )
-                .into())
-            });
-            let _ = tx.send(Completion {
-                id: worker_id,
-                project,
-                generation,
-                operation: "resource.import3d.prepare".into(),
-                result: Finished::ImportPrepared(Box::new(result)),
-            });
-            wake();
-        });
-        Ok(
-            json!({"operation":id,"receipt":OperationState::Pending,"session_generation":ctx.session_generation}),
-        )
+                .into())))
+            },
+        );
+        Self::pending_reply(&id, generation)
     }
     pub(super) fn complete_import(
         &mut self,
@@ -948,7 +927,7 @@ mod tests {
     #[test]
     fn close_queues_exact_prepared_cleanup_but_unknown_and_failed_cleanup_refuse_retirement() {
         let (_temp, session, mut app, path) = fixture();
-        let handle = prepare(&mut app, &session, path.clone());
+        let _handle = prepare(&mut app, &session, path.clone());
         app.set_accepting_requests(false);
         assert!(!app.close_is_drained());
         drain(&mut app, &session);

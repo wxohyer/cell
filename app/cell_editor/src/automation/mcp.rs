@@ -313,6 +313,72 @@ fn call(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
         None => error,
     })
 }
+/// Convert one declared MCP/CLI tool name and JSON arguments object into a typed `Request`.
+/// Shared by both MCP stdio (`call_inner`) and `cell_editor_bridge` CLI so routing never drifts.
+pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
+    if !args.is_object() {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "tool arguments must be an object",
+        ));
+    }
+    if name.starts_with("resource.package.")
+        || name.starts_with("resource.import3d.")
+        || name.starts_with("resource.function_package.")
+        || name.starts_with("function_package.")
+    {
+        return super::import_protocol::tool_request(name, args);
+    }
+    if name.starts_with("project.debug.breakpoints.") {
+        return super::breakpoint_protocol::tool_request(name, args);
+    }
+    if matches!(
+        name,
+        "project.create"
+            | "project.create_with_profile"
+            | "project.recover_creation"
+            | "project.open"
+    ) {
+        return super::lifecycle_protocol::tool_request(name, args);
+    }
+    if name.starts_with("editor.ui.") {
+        return super::editor_ui_protocol::tool_request(name, args);
+    }
+    if name.starts_with("run.") {
+        return super::debug_protocol::tool_request(name, args);
+    }
+    let method = match name {
+        "editor.state" => "state",
+        "editor.capabilities" => "capabilities",
+        "capabilities.discover" => "discover",
+        "project.catalog" => "catalog",
+        "document.query" => "query",
+        "command.prepare" => "prepare",
+        "command.apply" => "apply",
+        "command.cancel" => "cancel_prepared",
+        "operation.get" => "operation",
+        "operation.ack" => "operation_ack",
+        "project.settings" => "project_settings",
+        "project.entrypoint" => "entrypoint",
+        "project.save_all" => "save_all",
+        "document.save" => "save_document",
+        "history.undo" | "history.redo" => "history",
+        "editor.view_intent" => "view",
+        "preview.observe" => "preview_observe",
+        "preview.perform" => "preview_perform",
+        _ => return Err(BridgeError::unsupported("unknown MCP tool")),
+    };
+    let mut object = args.as_object().unwrap().clone();
+    object.insert("method".into(), json!(method));
+    if name.starts_with("history.") {
+        object.insert("redo".into(), json!(name == "history.redo"));
+    }
+    if name == "preview.observe" {
+        object.entry("expected_generation").or_insert(Value::Null);
+    }
+    super::protocol::checked_request_value(Value::Object(object))
+}
+
 fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
     if !args.is_object() {
         return Err(BridgeError::new(
@@ -343,69 +409,7 @@ fn call_inner(name: &str, args: Value, selected: &mut Option<String>) -> Reply {
             args["timeout_ms"].as_u64().unwrap_or(30000),
         );
     }
-    if name.starts_with("resource.package.")
-        || name.starts_with("resource.import3d.")
-        || name.starts_with("resource.function_package.")
-        || name.starts_with("function_package.")
-    {
-        return request(&instance, super::import_protocol::tool_request(name, args)?);
-    }
-    if name.starts_with("project.debug.breakpoints.") {
-        return request(
-            &instance,
-            super::breakpoint_protocol::tool_request(name, args)?,
-        );
-    }
-    if matches!(
-        name,
-        "project.create"
-            | "project.create_with_profile"
-            | "project.recover_creation"
-            | "project.open"
-    ) {
-        return request(
-            &instance,
-            super::lifecycle_protocol::tool_request(name, args)?,
-        );
-    }
-    if name.starts_with("editor.ui.") {
-        return request(
-            &instance,
-            super::editor_ui_protocol::tool_request(name, args)?,
-        );
-    }
-    if name.starts_with("run.") {
-        return request(&instance, super::debug_protocol::tool_request(name, args)?);
-    }
-    let method = match name {
-        "editor.state" => "state",
-        "editor.capabilities" => "capabilities",
-        "capabilities.discover" => "discover",
-        "project.catalog" => "catalog",
-        "document.query" => "query",
-        "command.prepare" => "prepare",
-        "command.apply" => "apply",
-        "operation.get" => "operation",
-        "operation.ack" => "operation_ack",
-        "project.settings" => "project_settings",
-        "project.entrypoint" => "entrypoint",
-        "project.save_all" => "save_all",
-        "document.save" => "save_document",
-        "history.undo" | "history.redo" => "history",
-        "editor.view_intent" => "view",
-        "preview.observe" => "preview_observe",
-        "preview.perform" => "preview_perform",
-        _ => return Err(BridgeError::unsupported("unknown MCP tool")),
-    };
-    let mut object = args.as_object().unwrap().clone();
-    object.insert("method".into(), json!(method));
-    if name.starts_with("history.") {
-        object.insert("redo".into(), json!(name == "history.redo"));
-    }
-    if name == "preview.observe" {
-        object.entry("expected_generation").or_insert(Value::Null);
-    }
-    let typed = super::protocol::checked_request_value(Value::Object(object))?;
+    let typed = tool_request(name, args)?;
     request(&instance, typed)
 }
 fn bounded_line(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, BridgeError> {

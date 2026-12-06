@@ -20,29 +20,9 @@ impl Automation {
         if !(ctx.authorize)(PREPARE, &[]) {
             return denied();
         }
-        if self.in_flight || ctx.busy || !self.lifecycle_pending.is_empty() {
-            return Err(BridgeError::new("busy", "a project operation is active"));
-        }
-        if self.receipts.contains_key(&id) || self.tombstones.contains_key(&id) {
-            return Err(
-                BridgeError::new("already_submitted", "query original package operation")
-                    .with_operation(id),
-            );
-        }
-        if self.receipts.len() >= MAX_OPERATIONS
-            || self.receipts.len() + self.tombstones.len() >= MAX_TOMBSTONES
-            || self.receipts.values().map(|r| r.bytes).sum::<usize>() + MAX_RESULT_BYTES
-                > MAX_RECEIPT_BYTES
-            || self.prepared.len() >= MAX_PREPARED
-            || self.imports.len() >= 2
-            || self.imports.values().map(|lease| lease.budget).sum::<u64>() + RESERVATION
-                > 512 * 1024 * 1024
-        {
-            return Err(BridgeError::new(
-                "budget_exceeded",
-                "resource import staging or receipt budget is full",
-            ));
-        }
+        self.ensure_idle_for_operation(ctx)?;
+        self.ensure_operation_slot(&id)?;
+        self.ensure_import_staging_capacity(RESERVATION)?;
         source.check(ctx)?;
         if source.published_revision != expected {
             return Err(BridgeError::new(
@@ -72,57 +52,44 @@ impl Automation {
                 status: ImportStatus::Preparing,
             },
         );
-        self.receipts.insert(
-            id.clone(),
-            Receipt {
-                bytes: 0,
-                generation: source.generation,
-                state: OperationState::Pending,
-                changed: Instant::now(),
-            },
-        );
+        let generation = source.generation;
+        let project = source.project;
+        self.insert_pending_receipt(id.clone(), generation);
         self.in_flight = true;
         self.mutating = true;
-        let (tx, wake, operation_id, generation) = (
-            self.tx.clone(),
-            self.wake.clone(),
+        let panic_source = source.clone();
+        self.spawn_completion(
             id.clone(),
-            source.generation,
-        );
-        std::thread::spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let bytes = super::function_package_source::read_resource_package(&path)?;
-                pollster::block_on(crate::resource_exchange_service::prepare_import_retained(
-                    source.session.as_ref(),
-                    &bytes,
-                    destination,
-                    expected,
-                    cell_storage::OperationContext::default(),
-                ))
-                .map_err(|failure| ImportPreparationFailure {
-                    error: BridgeError::from(failure.error),
-                    cleanup: failure.run.map(ImportCleanup::ResourcePackage),
-                })
-            }))
-            .unwrap_or_else(|_| {
-                Err(BridgeError::new(
+            project,
+            generation,
+            PREPARE.into(),
+            move || {
+                let result = (|| {
+                    let bytes = super::function_package_source::read_resource_package(&path)?;
+                    pollster::block_on(crate::resource_exchange_service::prepare_import_retained(
+                        source.session.as_ref(),
+                        &bytes,
+                        destination,
+                        expected,
+                        cell_storage::OperationContext::default(),
+                    ))
+                    .map_err(|failure| ImportPreparationFailure {
+                        error: BridgeError::from(failure.error),
+                        cleanup: failure.run.map(ImportCleanup::ResourcePackage),
+                    })
+                })();
+                Finished::ResourcePackagePrepared { source, result }
+            },
+            move || Finished::ResourcePackagePrepared {
+                source: panic_source,
+                result: Err(BridgeError::new(
                     "unknown",
                     "package preparation panicked; retain original staging reservation",
                 )
-                .into())
-            });
-            let _ = tx.send(Completion {
-                id: operation_id,
-                project: source.project,
-                generation,
-                operation: PREPARE.into(),
-                result: Finished::ResourcePackagePrepared { source, result },
-            });
-            wake();
-        });
-        Ok(
-            json!({"operation":id,"receipt":OperationState::Pending,"session_generation":generation}),
-        )
+                .into()),
+            },
+        );
+        Self::pending_reply(&id, generation)
     }
     pub(super) fn complete_resource_package_import(
         &mut self,

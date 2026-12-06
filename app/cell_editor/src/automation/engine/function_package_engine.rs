@@ -32,26 +32,8 @@ impl Automation {
                 "function package operation is outside the explicit Host grant",
             ));
         }
-        if self.receipts.contains_key(id) || self.tombstones.contains_key(id) {
-            return Err(BridgeError::new(
-                "already_submitted",
-                "query original function operation; never replay",
-            )
-            .with_operation(id.into()));
-        }
-        if self.in_flight || ctx.busy || !self.lifecycle_pending.is_empty() {
-            return Err(BridgeError::new("busy", "a project operation is active"));
-        }
-        if self.receipts.len() + self.tombstones.len() >= MAX_TOMBSTONES
-            || self.receipts.len() >= MAX_OPERATIONS
-            || self.receipts.values().map(|r| r.bytes).sum::<usize>() + MAX_RESULT_BYTES
-                > MAX_RECEIPT_BYTES
-        {
-            return Err(BridgeError::new(
-                "budget_exceeded",
-                "function operation receipt capacity is full",
-            ));
-        }
+        self.ensure_operation_slot(id)?;
+        self.ensure_idle_for_operation(ctx)?;
         let session = ctx
             .session
             .clone()
@@ -72,15 +54,7 @@ impl Automation {
         Ok(source)
     }
     fn begin_function_receipt(&mut self, id: &str, generation: u64, mutating: bool) {
-        self.receipts.insert(
-            id.into(),
-            Receipt {
-                bytes: 0,
-                generation,
-                state: OperationState::Pending,
-                changed: Instant::now(),
-            },
-        );
+        self.insert_pending_receipt(id.into(), generation);
         self.in_flight = true;
         self.mutating = mutating;
     }
@@ -138,16 +112,7 @@ impl Automation {
                 "function package destination belongs to another project",
             ));
         }
-        if self.prepared.len() >= MAX_PREPARED
-            || self.imports.len() >= 2
-            || self.imports.values().map(|lease| lease.budget).sum::<u64>() + ARCHIVE_BYTES
-                > 512 * 1024 * 1024
-        {
-            return Err(BridgeError::new(
-                "budget_exceeded",
-                "function import staging capacity is full",
-            ));
-        }
+        self.ensure_import_staging_capacity(ARCHIVE_BYTES)?;
         self.imports.insert(
             id.clone(),
             ImportLease {
@@ -164,44 +129,43 @@ impl Automation {
             },
         );
         self.begin_function_receipt(&id, source.generation, true);
-        let (tx, wake, operation_id) = (self.tx.clone(), self.wake.clone(), id.clone());
         let generation = source.generation;
-        std::thread::spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let bytes = super::function_package_source::read_native(&path)?;
-                pollster::block_on(blueprint_editor::prepare_function_package_import_retained(
-                    source.session.as_ref(),
-                    &bytes,
-                    destination,
-                    resource_path,
-                    display_name,
-                    revision,
-                    OperationContext::default(),
-                ))
-                .map_err(|failure| ImportPreparationFailure {
-                    error: BridgeError::from(failure.error),
-                    cleanup: failure.run.map(ImportCleanup::FunctionPackage),
-                })
-            }))
-            .unwrap_or_else(|_| {
-                Err(BridgeError::new(
+        let project = source.project;
+        let panic_source = source.clone();
+        self.spawn_completion(
+            id.clone(),
+            project,
+            generation,
+            PREPARE.into(),
+            move || {
+                let result = (|| {
+                    let bytes = super::function_package_source::read_native(&path)?;
+                    pollster::block_on(blueprint_editor::prepare_function_package_import_retained(
+                        source.session.as_ref(),
+                        &bytes,
+                        destination,
+                        resource_path,
+                        display_name,
+                        revision,
+                        OperationContext::default(),
+                    ))
+                    .map_err(|failure| ImportPreparationFailure {
+                        error: BridgeError::from(failure.error),
+                        cleanup: failure.run.map(ImportCleanup::FunctionPackage),
+                    })
+                })();
+                Finished::FunctionImportPrepared { source, result }
+            },
+            move || Finished::FunctionImportPrepared {
+                source: panic_source,
+                result: Err(BridgeError::new(
                     "unknown",
                     "function import worker panicked; staging reservation retained",
                 )
-                .into())
-            });
-            let _ = tx.send(Completion {
-                id: operation_id,
-                project: source.project,
-                generation: source.generation,
-                operation: PREPARE.into(),
-                result: Finished::FunctionImportPrepared { source, result },
-            });
-            wake();
-        });
-        Ok(
-            json!({"operation":id,"receipt":OperationState::Pending,"session_generation":generation}),
-        )
+                .into()),
+            },
+        );
+        Self::pending_reply(&id, generation)
     }
     pub(super) fn complete_function_import(
         &mut self,
@@ -331,35 +295,32 @@ impl Automation {
             ));
         }
         self.begin_function_receipt(&id, source.generation, false);
-        let (tx, wake, operation_id) = (self.tx.clone(), self.wake.clone(), id.clone());
         let generation = source.generation;
-        std::thread::spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                pollster::block_on(verify_function_package_execution(
+        let project = source.project;
+        let panic_source = source.clone();
+        self.spawn_completion(
+            id.clone(),
+            project,
+            generation,
+            operation.into(),
+            move || {
+                let result = pollster::block_on(verify_function_package_execution(
                     source.session.clone(),
                     intent,
                     OperationContext::default(),
                 ))
-                .map_err(BridgeError::from)
-            }))
-            .unwrap_or_else(|_| {
-                Err(BridgeError::new(
+                .map_err(BridgeError::from);
+                Finished::FunctionExecution { source, result }
+            },
+            move || Finished::FunctionExecution {
+                source: panic_source,
+                result: Err(BridgeError::new(
                     "operation_failed",
                     "function execution verification failed before granting permission",
-                ))
-            });
-            let _ = tx.send(Completion {
-                id: operation_id,
-                project: source.project,
-                generation: source.generation,
-                operation: operation.into(),
-                result: Finished::FunctionExecution { source, result },
-            });
-            wake();
-        });
-        Ok(
-            json!({"operation":id,"receipt":OperationState::Pending,"session_generation":generation}),
-        )
+                )),
+            },
+        );
+        Self::pending_reply(&id, generation)
     }
     pub(super) fn start_function_catalog(
         &mut self,
@@ -371,47 +332,45 @@ impl Automation {
         let operation = "function_package.catalog";
         let source = self.function_request_source(operation, &id, ctx, Some(project), revision)?;
         self.begin_function_receipt(&id, source.generation, false);
-        let (tx, wake, operation_id) = (self.tx.clone(), self.wake.clone(), id.clone());
         let generation = source.generation;
-        std::thread::spawn(move || {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let packages = pollster::block_on(
-                    crate::function_library_catalog::read_project_function_catalog(
-                        source.session.as_ref(),
-                        project,
-                        revision,
-                        OperationContext::default(),
-                    ),
-                )
-                .map_err(BridgeError::from)?;
-                // Contracts appear once per package. Duplicating LibrarySpec for each entry
-                // would multiply bounded author descriptors into an unbounded response.
-                let packages: Vec<_> = packages.into_iter().map(|package| json!({
-                    "name":package.name,"source":package.source,"descriptor":package.descriptor,
-                })).collect();
-                let value =
-                    json!({"project":project,"project_revision":revision,"packages":packages});
-                encode_bounded(&value, MAX_RESULT_BYTES - 4096)?;
-                Ok(value)
-            }))
-            .unwrap_or_else(|_| {
-                Err(BridgeError::new(
+        let panic_source = source.clone();
+        self.spawn_completion(
+            id.clone(),
+            project,
+            generation,
+            operation.into(),
+            move || {
+                let result = (|| {
+                    let packages = pollster::block_on(
+                        crate::function_library_catalog::read_project_function_catalog(
+                            source.session.as_ref(),
+                            project,
+                            revision,
+                            OperationContext::default(),
+                        ),
+                    )
+                    .map_err(BridgeError::from)?;
+                    // Contracts appear once per package. Duplicating LibrarySpec for each entry
+                    // would multiply bounded author descriptors into an unbounded response.
+                    let packages: Vec<_> = packages.into_iter().map(|package| json!({
+                        "name":package.name,"source":package.source,"descriptor":package.descriptor,
+                    })).collect();
+                    let value =
+                        json!({"project":project,"project_revision":revision,"packages":packages});
+                    encode_bounded(&value, MAX_RESULT_BYTES - 4096)?;
+                    Ok(value)
+                })();
+                Finished::FunctionCatalog { source, result }
+            },
+            move || Finished::FunctionCatalog {
+                source: panic_source,
+                result: Err(BridgeError::new(
                     "operation_failed",
                     "function catalog read failed",
-                ))
-            });
-            let _ = tx.send(Completion {
-                id: operation_id,
-                project,
-                generation: source.generation,
-                operation: operation.into(),
-                result: Finished::FunctionCatalog { source, result },
-            });
-            wake();
-        });
-        Ok(
-            json!({"operation":id,"receipt":OperationState::Pending,"session_generation":generation}),
-        )
+                )),
+            },
+        );
+        Self::pending_reply(&id, generation)
     }
 }
 
@@ -440,9 +399,10 @@ mod tests {
         let path = temp.path().join("Probe.cellfn");
         std::fs::write(
             &path,
-            include_bytes!(
-                "../../../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
-            ),
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../blueprint_function_wasm/fixtures/function-library-probe.cellfn"
+            )),
         )
         .unwrap();
         let path = path.canonicalize().unwrap().to_str().unwrap().to_owned();
@@ -589,7 +549,7 @@ mod tests {
             Box::pin(async move {
                 if self
                     .failed_cancels
-                    .fetch_update(
+                    .try_update(
                         std::sync::atomic::Ordering::AcqRel,
                         std::sync::atomic::Ordering::Acquire,
                         |left| left.checked_sub(1),

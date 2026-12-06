@@ -41,29 +41,8 @@ impl Automation {
         ) {
             ctx.admission.check(OperationClass::AuthorFreeze)?;
         }
-        if self.receipts.contains_key(&request_id) || self.tombstones.contains_key(&request_id) {
-            return Err(BridgeError::new(
-                "already_submitted",
-                "query the original operation; do not replay",
-            )
-            .with_operation(request_id));
-        }
-        if self.in_flight || ctx.busy || !self.lifecycle_pending.is_empty() {
-            return Err(BridgeError::new(
-                "busy",
-                "Host has an active project operation",
-            ));
-        }
-        if self.receipts.len() + self.tombstones.len() >= MAX_TOMBSTONES
-            || self.receipts.len() >= MAX_OPERATIONS
-            || self.receipts.values().map(|r| r.bytes).sum::<usize>() + MAX_RESULT_BYTES
-                > MAX_RECEIPT_BYTES
-        {
-            return Err(BridgeError::new(
-                "budget_exceeded",
-                "operation registry is full",
-            ));
-        }
+        self.ensure_operation_slot(&request_id)?;
+        self.ensure_idle_for_operation(ctx)?;
         let operation = intent.operation();
         if !(ctx.authorize)(operation, &[]) {
             return denied();
@@ -140,15 +119,7 @@ impl Automation {
                 operation_context.clone(),
             ),
         );
-        self.receipts.insert(
-            request_id.clone(),
-            Receipt {
-                bytes: 0,
-                generation,
-                state: OperationState::Pending,
-                changed: Instant::now(),
-            },
-        );
+        self.insert_pending_receipt(request_id.clone(), generation);
         if let RuntimeIntent::Debug { control } = &intent {
             self.private_debug_receipts.insert(
                 request_id.clone(),
@@ -161,102 +132,123 @@ impl Automation {
         }
         self.in_flight = true;
         self.mutating = false; // Runtime effects never hold author writer/History busy.
-        let (tx, wake, id, operation) = (
-            self.tx.clone(),
-            self.wake.clone(),
+        let panic_source = source.clone();
+        let panic_intent = intent.clone();
+        let panic_access = access.clone();
+        self.spawn_completion(
             request_id.clone(),
+            project,
+            generation,
             operation.to_owned(),
-        );
-        std::thread::spawn(move || {
-            let check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let source_deadline = Instant::now() + Duration::from_secs(30);
-                if freezes_author {
-                    source.check_state_on_worker(&operation_context, source_deadline)?;
-                }
-                pollster::block_on(async {
-                    operation_context
-                        .check(0)
-                        .map_err(|error| BridgeError::new("cancelled", error.to_string()))?;
-                    if let Some(access) = &access {
-                        let assets = access
-                            .assets
-                            .iter()
-                            .copied()
-                            .collect::<std::collections::BTreeSet<_>>()
-                            .into_iter().collect::<Vec<_>>();
-                        if session.document_session().is_some() {
-                            crate::run_input::read_with_backoff(&operation_context, || {
-                                std::future::ready(session.authorize_asset_views(project, &assets, revision))
-                            }).await.map_err(BridgeError::from)?;
-                        } else if !assets.is_empty() {
-                        let entries = crate::run_input::read_with_backoff(&operation_context, || {
-                            session.read_asset_metadata_batch(project, assets.clone(), revision)
-                        }).await.map_err(BridgeError::from)?;
-                        let returned = entries.iter().map(|entry| entry.asset)
-                            .collect::<std::collections::BTreeSet<_>>();
-                        if entries.len() != assets.len() || returned.len() != entries.len()
-                            || returned.iter().copied().ne(assets.iter().copied()) {
-                            return Err(BridgeError::new("runtime_rejected", "runtime authorization batch returned an incomplete or different asset set"));
-                        }
-                        }
-                        operation_context.check(0).map_err(|error| {
-                            BridgeError::new("cancelled", error.to_string())
-                        })?;
-                    } else if let RuntimeIntent::HeadlessGraphTrial {selection}=&intent {
-                        crate::run_input::read_with_backoff(&operation_context,||session.read_asset_metadata(project,selection.asset,revision)).await.map_err(BridgeError::from)?;
-                    } else if let RuntimeIntent::TestUi { asset, .. } = &intent {
-                        crate::run_input::read_with_backoff(&operation_context, || {
-                            session.read_asset_metadata(project, *asset, revision)
-                        })
-                        .await
-                        .map_err(BridgeError::from)?;
-                    } else {
-                        // No live run. Query main policy and assignment via the formal authorized port.
-                        let query = cell_project::ProjectEntrypointQuery {
-                            project,
-                            expected_revision: revision,
-                            role: "main".into(),
-                        };
-                        crate::run_input::read_with_backoff(&operation_context, || {
-                            session.query_entrypoint(query.clone())
-                        })
-                        .await
-                        .map_err(BridgeError::from)?;
+            move || {
+                let check = (|| {
+                    let source_deadline = Instant::now() + Duration::from_secs(30);
+                    if freezes_author {
+                        source.check_state_on_worker(&operation_context, source_deadline)?;
                     }
-                    operation_context
-                        .check(0)
-                        .map_err(|error| BridgeError::new("cancelled", error.to_string()))?;
+                    pollster::block_on(async {
+                        operation_context
+                            .check(0)
+                            .map_err(|error| BridgeError::new("cancelled", error.to_string()))?;
+                        if let Some(access) = &access {
+                            let assets = access
+                                .assets
+                                .iter()
+                                .copied()
+                                .collect::<std::collections::BTreeSet<_>>()
+                                .into_iter()
+                                .collect::<Vec<_>>();
+                            if session.document_session().is_some() {
+                                crate::run_input::read_with_backoff(&operation_context, || {
+                                    std::future::ready(
+                                        session.authorize_asset_views(project, &assets, revision),
+                                    )
+                                })
+                                .await
+                                .map_err(BridgeError::from)?;
+                            } else if !assets.is_empty() {
+                                let entries =
+                                    crate::run_input::read_with_backoff(&operation_context, || {
+                                        session.read_asset_metadata_batch(
+                                            project,
+                                            assets.clone(),
+                                            revision,
+                                        )
+                                    })
+                                    .await
+                                    .map_err(BridgeError::from)?;
+                                let returned = entries
+                                    .iter()
+                                    .map(|entry| entry.asset)
+                                    .collect::<std::collections::BTreeSet<_>>();
+                                if entries.len() != assets.len()
+                                    || returned.len() != entries.len()
+                                    || returned.iter().copied().ne(assets.iter().copied())
+                                {
+                                    return Err(BridgeError::new(
+                                        "runtime_rejected",
+                                        "runtime authorization batch returned an incomplete or different asset set",
+                                    ));
+                                }
+                            }
+                            operation_context
+                                .check(0)
+                                .map_err(|error| BridgeError::new("cancelled", error.to_string()))?;
+                        } else if let RuntimeIntent::HeadlessGraphTrial { selection } = &intent {
+                            crate::run_input::read_with_backoff(&operation_context, || {
+                                session.read_asset_metadata(project, selection.asset, revision)
+                            })
+                            .await
+                            .map_err(BridgeError::from)?;
+                        } else if let RuntimeIntent::TestUi { asset, .. } = &intent {
+                            crate::run_input::read_with_backoff(&operation_context, || {
+                                session.read_asset_metadata(project, *asset, revision)
+                            })
+                            .await
+                            .map_err(BridgeError::from)?;
+                        } else {
+                            // No live run. Query main policy and assignment via the formal authorized port.
+                            let query = cell_project::ProjectEntrypointQuery {
+                                project,
+                                expected_revision: revision,
+                                role: "main".into(),
+                            };
+                            crate::run_input::read_with_backoff(&operation_context, || {
+                                session.query_entrypoint(query.clone())
+                            })
+                            .await
+                            .map_err(BridgeError::from)?;
+                        }
+                        operation_context
+                            .check(0)
+                            .map_err(|error| BridgeError::new("cancelled", error.to_string()))?;
+                        Ok(())
+                    })?;
+                    if freezes_author {
+                        source.check_state_on_worker(&operation_context, source_deadline)?;
+                    }
                     Ok(())
-                })?;
-                if freezes_author {
-                    source.check_state_on_worker(&operation_context, source_deadline)?;
-                }
-                Ok(())
-            }))
-            .unwrap_or_else(|_| {
-                Err(BridgeError::new(
-                    "internal",
-                    "runtime authorization provider panicked",
-                ))
-            });
-            let _ = tx.send(Completion {
-                id,
-                project,
-                generation,
-                operation,
-                result: Finished::Runtime {
+                })();
+                Finished::Runtime {
                     source,
                     intent,
                     access,
                     expected_revision: revision,
                     check,
-                },
-            });
-            wake();
-        });
-        Ok(
-            json!({"operation":request_id,"receipt":OperationState::Pending,"session_generation":generation}),
-        )
+                }
+            },
+            move || Finished::Runtime {
+                source: panic_source,
+                intent: panic_intent,
+                access: panic_access,
+                expected_revision: revision,
+                check: Err(BridgeError::new(
+                    "internal",
+                    "runtime authorization provider panicked",
+                )),
+            },
+        );
+        Self::pending_reply(&request_id, generation)
     }
 }
 

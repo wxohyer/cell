@@ -16,29 +16,8 @@ impl Automation {
                 "project lifecycle expected_session_generation has retired",
             ));
         }
-        if self.receipts.contains_key(&id) || self.tombstones.contains_key(&id) {
-            return Err(BridgeError::new(
-                "already_submitted",
-                "query the original operation; never replay lifecycle create",
-            )
-            .with_operation(id));
-        }
-        if self.in_flight || ctx.busy || !self.lifecycle_pending.is_empty() {
-            return Err(BridgeError::new(
-                "busy",
-                "a Host or project operation is active",
-            ));
-        }
-        if self.receipts.len() + self.tombstones.len() >= MAX_TOMBSTONES
-            || self.receipts.len() >= MAX_OPERATIONS
-            || self.receipts.values().map(|r| r.bytes).sum::<usize>() + MAX_RESULT_BYTES
-                > MAX_RECEIPT_BYTES
-        {
-            return Err(BridgeError::new(
-                "budget_exceeded",
-                "operation registry is full",
-            ));
-        }
+        self.ensure_operation_slot(&id)?;
+        self.ensure_idle_for_operation(ctx)?;
         let operation = intent.operation().to_owned();
         if !(ctx.authorize)(&operation, &[]) {
             return denied();
@@ -57,15 +36,7 @@ impl Automation {
                 "original import cleanup must drain before a Provider transition",
             ));
         }
-        self.receipts.insert(
-            id.clone(),
-            Receipt {
-                bytes: 0,
-                generation: ctx.session_generation,
-                state: OperationState::Pending,
-                changed: Instant::now(),
-            },
-        );
+        self.insert_pending_receipt(id.clone(), ctx.session_generation);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             host(ViewIntent::Project {
                 operation: id.clone(),

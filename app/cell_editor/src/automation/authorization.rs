@@ -31,6 +31,20 @@ pub(crate) fn authorize_host_operation(
         writes_granted && project_writable,
     )
 }
+
+#[cfg(all(unix, not(target_arch = "wasm32")))]
+fn all_asset_view_within_project(
+    requirements: &[cell_project::AuthorizationRequirement],
+    project_scope: Option<&cell_permission::ScopePath>,
+) -> bool {
+    project_scope.is_some_and(|scope| {
+        requirements.iter().all(|requirement| {
+            scope.is_ancestor_of(&requirement.scope)
+                && requirement.capability.as_str() == "asset.view"
+        })
+    })
+}
+
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub(crate) fn authorize_delegation(
     operation: &str,
@@ -38,45 +52,28 @@ pub(crate) fn authorize_delegation(
     project_scope: Option<&cell_permission::ScopePath>,
     writable: bool,
 ) -> bool {
+    // Scoped read/observation operations requiring only `asset.view` within the project scope.
     if matches!(
         operation,
-        "resource.package.export" | "publication.validate_saved" | "publication.publish_saved"
+        "resource.package.export"
+            | "publication.validate_saved"
+            | "publication.publish_saved"
+            | "editor.ui.observe"
+            | "editor.ui.select_node"
+            | "run.observe"
+            | "run.ui.observe"
+            | "run.interfaces"
+            | "run.poll"
     ) {
-        return project_scope.is_some_and(|scope| {
-            requirements.iter().all(|requirement| {
-                scope.is_ancestor_of(&requirement.scope)
-                    && requirement.capability.as_str() == "asset.view"
-            })
-        });
+        return all_asset_view_within_project(requirements, project_scope);
     }
-    if matches!(operation, "editor.ui.observe" | "editor.ui.select_node") {
-        return project_scope.is_some_and(|scope| {
-            requirements.iter().all(|requirement| {
-                scope.is_ancestor_of(&requirement.scope)
-                    && requirement.capability.as_str() == "asset.view"
-            })
-        });
-    }
+
     if operation == "editor.ui.perform" {
-        return writable
-            && project_scope.is_some_and(|scope| {
-                requirements.iter().all(|requirement| {
-                    scope.is_ancestor_of(&requirement.scope)
-                        && requirement.capability.as_str() == "asset.view"
-                })
-            });
+        return writable && all_asset_view_within_project(requirements, project_scope);
     }
-    if matches!(
-        operation,
-        "run.observe" | "run.ui.observe" | "run.interfaces" | "run.poll"
-    ) {
-        return project_scope.is_some_and(|scope| {
-            requirements.iter().all(|requirement| {
-                scope.is_ancestor_of(&requirement.scope)
-                    && requirement.capability.as_str() == "asset.view"
-            })
-        });
-    }
+
+    // Read-only queries and view-only interactions (further authorized at exact ProjectRevision
+    // by Session query / read_asset_metadata ports).
     if matches!(
         operation,
         "session.result"
@@ -94,13 +91,11 @@ pub(crate) fn authorize_delegation(
             | "editor.view_intent"
             | "preview.observe"
             | "preview.perform"
-            | "run.observe"
-            | "run.ui.observe"
-            | "run.interfaces"
-            | "run.poll"
     ) {
         return requirements.is_empty();
     }
+
+    // Authoring, lifecycle, import, and runtime control operations requiring a writable grant.
     if !writable
         || !matches!(
             operation,
@@ -160,6 +155,7 @@ pub(crate) fn authorize_delegation(
     {
         return false;
     }
+
     let Some(project_scope) = project_scope else {
         return false;
     };

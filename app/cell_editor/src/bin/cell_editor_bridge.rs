@@ -2,7 +2,9 @@
 use cell_editor::automation::{self, BridgeError, Request};
 use serde_json::{Value, json};
 use std::io::Read;
+
 static JSON_PRINTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn print_json(value: &Value) {
     JSON_PRINTED.store(true, std::sync::atomic::Ordering::Relaxed);
     println!(
@@ -10,6 +12,7 @@ fn print_json(value: &Value) {
         json!({"schema_id":"cell.automation_cli_reply","schema_version":1,"value":value})
     );
 }
+
 fn main() {
     let mcp = std::env::args().any(|arg| arg == "mcp");
     if let Err(error) = run() {
@@ -20,6 +23,72 @@ fn main() {
         std::process::exit(1);
     }
 }
+
+/// Map CLI kebab-case subcommands to their canonical MCP tool name.
+fn cli_tool_name(command: &str) -> Result<String, BridgeError> {
+    if let Some(name) = match command {
+        "editor-ui-observe" => Some("editor.ui.observe"),
+        "editor-ui-perform" => Some("editor.ui.perform"),
+        "editor-ui-select-node" => Some("editor.ui.select_node"),
+        "function-package-prepare" => Some("resource.function_package.prepare"),
+        "function-package-cancel" => Some("resource.function_package.cancel"),
+        "function-package-catalog" => Some("function_package.catalog"),
+        "function-package-grant" => Some("function_package.execution.grant"),
+        "function-package-revoke" => Some("function_package.execution.revoke"),
+        "import3d-prepare" => Some("resource.import3d.prepare"),
+        "import3d-cancel" => Some("resource.import3d.cancel"),
+        "resource-package-prepare" => Some("resource.package.prepare"),
+        "resource-package-cancel" => Some("resource.package.cancel"),
+        "resource-package-export" => Some("resource.package.export"),
+        "project-create" => Some("project.create"),
+        "project-create-with-profile" => Some("project.create_with_profile"),
+        "project-recover-creation" => Some("project.recover_creation"),
+        "project-open" => Some("project.open"),
+        "project-settings" => Some("project.settings"),
+        "discover" => Some("capabilities.discover"),
+        "catalog" => Some("project.catalog"),
+        "query" => Some("document.query"),
+        "prepare" => Some("command.prepare"),
+        "apply" => Some("command.apply"),
+        "cancel-prepared" => Some("command.cancel"),
+        "operation" => Some("operation.get"),
+        "ack" => Some("operation.ack"),
+        "entrypoint" => Some("project.entrypoint"),
+        "saveall" => Some("project.save_all"),
+        "save" => Some("document.save"),
+        "undo" => Some("history.undo"),
+        "redo" => Some("history.redo"),
+        "view" => Some("editor.view_intent"),
+        "observe" => Some("preview.observe"),
+        "perform" => Some("preview.perform"),
+        _ => None,
+    } {
+        return Ok(name.to_owned());
+    }
+    if command.starts_with("run-") {
+        if let Some((name, ..)) = automation::schema::runtime_inputs()
+            .into_iter()
+            .find(|(name, ..)| name.replace(['.', '_'], "-") == command)
+        {
+            return Ok(name.to_owned());
+        }
+        return Err(BridgeError::unsupported("unknown runtime command"));
+    }
+    if command.starts_with("editor-ui-") {
+        return Err(BridgeError::unsupported("unknown editor UI command"));
+    }
+    if command.starts_with("function-package-") {
+        return Err(BridgeError::new(
+            "invalid_request",
+            "unknown function-package command",
+        ));
+    }
+    Err(BridgeError::new(
+        "invalid_request",
+        "unknown command; run --help",
+    ))
+}
+
 fn run() -> Result<(), BridgeError> {
     let mut args = std::env::args().skip(1);
     let mut selected = None;
@@ -32,7 +101,7 @@ fn run() -> Result<(), BridgeError> {
     }
     if command == "help" || command == "--help" {
         println!(
-            "cell_editor_bridge [--instance ID] instances|attach|state|editor-ui-observe|editor-ui-perform|editor-ui-select-node|discover|catalog|query|prepare|apply|operation|ack|entrypoint|wait|saveall|save|undo|redo|view|observe|perform|import3d-prepare|import3d-cancel|function-package-prepare|function-package-cancel|function-package-catalog|function-package-grant|function-package-revoke|project-create|project-open|run-start|run-test-ui|run-cancel-start|run-pause|run-resume|run-stop|run-diagnostics-revoke|run-ui-value-revoke|run-scene-animator-revoke|run-public-number-revoke|run-observe|run-ui-observe|run-ui-perform|run-interfaces|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nAuthor writes require expected_context from the same query (or a full checked Request); legacy bare writes are rejected. Writes return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
+            "cell_editor_bridge [--instance ID] instances|attach|state|capabilities|editor-ui-observe|editor-ui-perform|editor-ui-select-node|discover|catalog|query|prepare|apply|cancel-prepared|operation|ack|project-settings|entrypoint|wait|saveall|save|undo|redo|view|observe|perform|import3d-prepare|import3d-cancel|resource-package-prepare|resource-package-cancel|resource-package-export|function-package-prepare|function-package-cancel|function-package-catalog|function-package-grant|function-package-revoke|project-create|project-create-with-profile|project-recover-creation|project-open|run-start|run-test-ui|run-cancel-start|run-pause|run-resume|run-stop|run-diagnostics-revoke|run-ui-value-revoke|run-scene-animator-revoke|run-public-number-revoke|run-observe|run-ui-observe|run-ui-perform|run-interfaces|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nAuthor writes require expected_context from the same query (or a full checked Request); legacy bare writes are rejected. Writes return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
         );
         return Ok(());
     }
@@ -61,7 +130,7 @@ fn run() -> Result<(), BridgeError> {
             if bytes.len() > automation::protocol::MAX_MESSAGE_BYTES {
                 return Err(BridgeError::new("budget_exceeded", "CLI input too large"));
             }
-            let mut value: Value = if command.starts_with("editor-ui-") {
+            let value: Value = if command.starts_with("editor-ui-") {
                 automation::editor_ui_protocol::strict_json_value(&bytes)?
             } else {
                 automation::editor_ui_protocol::transport_json_value(&bytes)?
@@ -78,107 +147,17 @@ fn run() -> Result<(), BridgeError> {
                 print_json(&result);
                 return exit_if_failed(&result);
             }
-            if command != "request" {
-                if command.starts_with("editor-ui-") {
-                    let name = match command.as_str() {
-                        "editor-ui-observe" => "editor.ui.observe",
-                        "editor-ui-perform" => "editor.ui.perform",
-                        "editor-ui-select-node" => "editor.ui.select_node",
-                        _ => return Err(BridgeError::unsupported("unknown editor UI command")),
-                    };
-                    value = serde_json::to_value(automation::editor_ui_protocol::tool_request(
-                        name, value,
-                    )?)
-                    .map_err(|_| {
-                        BridgeError::new("invalid_request", "invalid editor UI request")
-                    })?;
-                } else if command.starts_with("function-package-") {
-                    let name = match command.as_str() {
-                        "function-package-prepare" => "resource.function_package.prepare",
-                        "function-package-cancel" => "resource.function_package.cancel",
-                        "function-package-catalog" => "function_package.catalog",
-                        "function-package-grant" => "function_package.execution.grant",
-                        "function-package-revoke" => "function_package.execution.revoke",
-                        _ => {
-                            return Err(BridgeError::new(
-                                "invalid_request",
-                                "unknown function-package command",
-                            ));
-                        }
-                    };
-                    value = serde_json::to_value(automation::import_protocol::tool_request(
-                        name, value,
-                    )?)
-                    .map_err(|_| {
-                        BridgeError::new("invalid_request", "function package serialization failed")
-                    })?;
-                } else if matches!(command.as_str(), "import3d-prepare" | "import3d-cancel") {
-                    value = serde_json::to_value(automation::import_protocol::tool_request(
-                        &format!("resource.{}", command.replace('-', ".")),
-                        value,
-                    )?)
-                    .map_err(|_| {
-                        BridgeError::new("invalid_request", "import serialization failed")
-                    })?;
-                } else if matches!(command.as_str(), "project-create" | "project-open") {
-                    value = serde_json::to_value(automation::lifecycle_protocol::tool_request(
-                        &command.replace('-', "."),
-                        value,
-                    )?)
-                    .map_err(|_| {
-                        BridgeError::new("invalid_request", "lifecycle serialization failed")
-                    })?;
-                } else if command.starts_with("run-") {
-                    let name = automation::runtime_schema::inputs()
-                        .into_iter()
-                        .find(|(name, ..)| name.replace(['.', '_'], "-") == command)
-                        .map(|(name, ..)| name)
-                        .ok_or_else(|| BridgeError::unsupported("unknown runtime command"))?;
-                    value = serde_json::to_value(automation::runtime_protocol::tool_request(
-                        name, value,
-                    )?)
-                    .map_err(|e| BridgeError::new("invalid_request", e.to_string()))?;
-                } else {
-                    let method = match command.as_str() {
-                        "discover" => "discover",
-                        "catalog" => "catalog",
-                        "query" => "query",
-                        "prepare" => "prepare",
-                        "apply" => "apply",
-                        "operation" => "operation",
-                        "ack" => "operation_ack",
-                        "entrypoint" => "entrypoint",
-                        "saveall" => "save_all",
-                        "save" => "save_document",
-                        "undo" | "redo" => "history",
-                        "view" => "view",
-                        "observe" => "preview_observe",
-                        "perform" => "preview_perform",
-                        _ => {
-                            return Err(BridgeError::new(
-                                "invalid_request",
-                                "unknown command; run --help",
-                            ));
-                        }
-                    };
-                    let object = value.as_object_mut().ok_or_else(|| {
-                        BridgeError::new("invalid_request", "JSON object required")
-                    })?;
-                    object.insert("method".into(), json!(method));
-                    if command == "undo" || command == "redo" {
-                        object.insert("redo".into(), json!(command == "redo"));
-                    }
-                    if command == "observe" {
-                        object.entry("expected_generation").or_insert(Value::Null);
-                    }
-                }
+            if command == "request" {
+                automation::protocol::checked_request_value(value).map_err(|_| {
+                    BridgeError::new(
+                        "invalid_request",
+                        "request does not match the declared protocol schema",
+                    )
+                })?
+            } else {
+                let tool_name = cli_tool_name(&command)?;
+                automation::mcp::tool_request(&tool_name, value)?
             }
-            automation::protocol::checked_request_value(value).map_err(|_| {
-                BridgeError::new(
-                    "invalid_request",
-                    "request does not match the declared protocol schema",
-                )
-            })?
         }
     };
     match automation::request(&instance, request) {
@@ -192,6 +171,7 @@ fn run() -> Result<(), BridgeError> {
         }
     }
 }
+
 fn exit_if_failed(value: &Value) -> Result<(), BridgeError> {
     if matches!(
         value["receipt"]["state"].as_str(),

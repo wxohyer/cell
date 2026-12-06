@@ -168,21 +168,24 @@ impl Default for ModelControlState {
     }
 }
 impl ModelControlState {
-    pub(crate) fn trace_choice(&self, field: TraceField) -> usize {
+    pub fn trace_choice(&self, field: TraceField) -> usize {
         self.trace_choices[field as usize]
     }
 
-    pub(crate) fn trace_samples(&self) -> u32 {
+    pub fn trace_samples(&self) -> u32 {
         [16, 64, 256, 1024][self.trace_choice(TraceField::Samples)]
     }
 
-    #[cfg(feature = "pathtrace")]
-    pub(crate) fn trace_scale(&self) -> f32 {
+    pub fn trace_scale(&self) -> f32 {
         [0.25, 0.5, 0.65, 1.][self.trace_choice(TraceField::Scale)]
     }
 
+    pub fn trace_batch_pixels(&self) -> u32 {
+        [4_096, 65_536, 262_144, 1_048_576][self.trace_choice(TraceField::Batch)]
+    }
+
     #[cfg(feature = "pathtrace")]
-    pub(crate) fn trace_denoise_mode(&self) -> render::pathtrace::GpuDenoiseMode {
+    pub fn trace_denoise_mode(&self) -> render::pathtrace::GpuDenoiseMode {
         use render::pathtrace::GpuDenoiseMode;
         [
             GpuDenoiseMode::Off,
@@ -192,7 +195,7 @@ impl ModelControlState {
         ][self.trace_choice(TraceField::Denoise)]
     }
 
-    pub(crate) fn trace_clamp_indirect(&self) -> f32 {
+    pub fn trace_clamp_indirect(&self) -> f32 {
         [0.0, 5.0, 10.0, 20.0][self.trace_choice(TraceField::ClampIndirect)]
     }
 

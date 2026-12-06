@@ -263,6 +263,13 @@ pub enum Request {
         target: uuid::Uuid,
         action: PreviewAction,
     },
+    ModelPreviewObserve {
+        asset: Option<db::AssetId>,
+    },
+    ModelPreviewControl {
+        asset: db::AssetId,
+        action: super::ModelPreviewAction,
+    },
 }
 fn strict_folders_source_query<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -569,6 +576,13 @@ pub enum ViewIntent {
         expected_generation: String,
         target: uuid::Uuid,
         action: PreviewAction,
+    },
+    ModelPreviewObserve {
+        asset: Option<db::AssetId>,
+    },
+    ModelPreviewControl {
+        asset: db::AssetId,
+        action: super::ModelPreviewAction,
     },
 }
 /// Runtime input only: never modifies author properties or installs business bindings.
@@ -899,6 +913,9 @@ pub fn capabilities() -> Value {
             features.push(serde_json::json!(name));
         }
         for (name, ..) in super::schema::debug_inputs() {
+            features.push(serde_json::json!(name));
+        }
+        for (name, ..) in super::model_preview_protocol::inputs() {
             features.push(serde_json::json!(name));
         }
     }

@@ -304,7 +304,7 @@ V2 已批准从 C1 建立独立 `app/cell_editor_cli` package/binary，初期复
 | [Session ports](../../project/src/session_port.rs)、[Command](../../project/src/command.rs) | 查询、Command、Adapter、外改端口以及明确错误码 | 复用正式端口，不按 CLI 再造资源规则或直接改 Content |
 | [Project lifecycle](../../project/src/lifecycle.rs)、[Provider](../../project/src/store.rs) | Create/Import 的受信任 Host 命令入口；Provider 打开和发现项目 | 共享生命周期编排；保留 CreatedNeedsOpen/Unknown 等确定性差异 |
 | [Controller](../../app/cell_editor/src/project_controller.rs) 的 `register_session_adapters` | 10 个 Adapter 和 main entrypoint policy 的现有产品装配 | 提取这一处注册表；Controller 还混合 Browser、选择、预览及文档状态，不整体搬进 headless |
-| [Automation engine](../../app/cell_editor/src/automation/engine.rs) | 原 Session 来源检查、prepare/apply、操作回执、tombstone、迟到结果消费 | 引擎持有 Unix Server、线程和 GUI Host 上下文；须拆分传输与共享用例 |
+| [Automation engine](../../app/cell_editor/src/automation/engine/mod.rs) | 原 Session 来源检查、prepare/apply、操作回执、tombstone、迟到结果消费 | 引擎持有 Unix Server、线程和 GUI Host 上下文；须拆分传输与共享用例 |
 | [Automation protocol](../../app/cell_editor/src/automation/protocol.rs)、[schema](../../app/cell_editor/src/automation/schema.rs) | 统一请求与 schema，操作有容量和输入输出预算 | prepare/save/history 只公开 published revision；需要补查询时 author cursor 前置条件 |
 | [run_input](../../app/cell_editor/src/run_input.rs)、[ApplicationRun](../../app/cell_editor/src/application_run.rs) | 授权冻结依赖闭包、ConfirmedAuthor/SavedPublished、共享 RunSession 驱动 | `run_compile` 的 trial context 和具体 UI/Scene Host 仍有 frontend 依赖，完整 headless runtime 需要独立阶段 |
 | [配方 CLI](../../app/cell_editor/src/recipe_render_cli.rs)、[出图 Job](../../app/cell_editor/src/recipe_render_job_cli.rs) | 只读 Session、已保存配方检查、无窗口 GPU 渲染与受控输出 | 复用现有 Job；无窗口出图仍可能需要 GPU，不等于 CPU-only |

@@ -196,22 +196,16 @@ impl CellEditor {
         }
     }
 
-    pub(super) fn handle_model_controls_action(&mut self, action: &UiAction) -> bool {
-        if !self.model_controls.show_model_header {
-            return false;
-        }
-        let Some(intent) = self.model_controls.panel.action(action) else {
-            return false;
-        };
+    pub(super) fn apply_model_control_intent(
+        &mut self,
+        asset: db::AssetId,
+        intent: ModelControlAction,
+    ) -> bool {
         let Some(model) = self.editor_documents.active_model_mut() else {
             return false;
         };
-        let Some((asset, super::EditorKind::Model)) = self.project_controller.active_document()
-        else {
-            return false;
-        };
         let loader = &mut self.model_controls.environment;
-        match intent {
+        let handled = match intent {
             ModelControlAction::ImportHdr => {
                 #[cfg(not(target_arch = "wasm32"))]
                 let source = {
@@ -227,6 +221,7 @@ impl CellEditor {
                 #[cfg(target_arch = "wasm32")]
                 let source = EnvironmentSource::BrowserFile;
                 loader.request(model.image(), source);
+                true
             }
             ModelControlAction::Light(i @ 3..=5) => {
                 loader.cancel();
@@ -244,6 +239,7 @@ impl CellEditor {
                 } else {
                     loader.request(model.image(), EnvironmentSource::Procedural(i));
                 }
+                true
             }
             _ => {
                 if matches!(intent, ModelControlAction::Light(_)) {
@@ -254,10 +250,25 @@ impl CellEditor {
                     intent,
                     &mut self.project_controller,
                     asset,
-                );
+                )
             }
-        }
+        };
         self.sync_model_controls();
+        handled
+    }
+
+    pub(super) fn handle_model_controls_action(&mut self, action: &UiAction) -> bool {
+        if !self.model_controls.show_model_header {
+            return false;
+        }
+        let Some(intent) = self.model_controls.panel.action(action) else {
+            return false;
+        };
+        let Some((asset, super::EditorKind::Model)) = self.project_controller.active_document()
+        else {
+            return false;
+        };
+        self.apply_model_control_intent(asset, intent);
         true
     }
 

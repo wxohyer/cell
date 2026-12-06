@@ -221,6 +221,11 @@ pub fn tools() -> Value {
         entry["inputSchema"] = input;
         tools.as_array_mut().unwrap().push(entry);
     }
+    for (name, description, input, readonly) in super::model_preview_protocol::inputs() {
+        let mut entry = tool(name, description, json!({}), &[], readonly);
+        entry["inputSchema"] = input;
+        tools.as_array_mut().unwrap().push(entry);
+    }
     tools
         .as_array_mut()
         .unwrap()
@@ -346,6 +351,9 @@ pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
     }
     if name.starts_with("run.") {
         return super::debug_protocol::tool_request(name, args);
+    }
+    if name.starts_with("model.preview.") {
+        return super::model_preview_protocol::tool_request(name, args);
     }
     let method = match name {
         "editor.state" => "state",

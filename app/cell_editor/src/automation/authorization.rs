@@ -91,6 +91,8 @@ pub(crate) fn authorize_delegation(
             | "editor.view_intent"
             | "preview.observe"
             | "preview.perform"
+            | "model.preview.observe"
+            | "model.preview.control"
     ) {
         return requirements.is_empty();
     }

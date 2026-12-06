@@ -591,8 +591,10 @@ impl Automation {
                             "project changed during view authorization",
                         ));
                     }
-                    if matches!(intent, ViewIntent::PreviewObserve { .. })
-                        && observation_asset(&ctx.state) != Some(asset)
+                    if matches!(
+                        intent,
+                        ViewIntent::PreviewObserve { .. } | ViewIntent::ModelPreviewObserve { .. }
+                    ) && observation_asset(&ctx.state) != Some(asset)
                     {
                         return Err(BridgeError::new(
                             "instance_changed",
@@ -1102,6 +1104,8 @@ impl Automation {
                         | ViewIntent::PreviewObserve { .. }
                         | ViewIntent::Breakpoints { .. }
                         | ViewIntent::PreviewPerform { .. }
+                        | ViewIntent::ModelPreviewObserve { .. }
+                        | ViewIntent::ModelPreviewControl { .. }
                         | ViewIntent::Runtime { .. }
                         | ViewIntent::RuntimePoll { .. }
                         | ViewIntent::Project { .. }
@@ -1139,6 +1143,21 @@ impl Automation {
                         action,
                     },
                     "preview.perform",
+                    request_id,
+                    ctx,
+                )
+            }
+            Request::ModelPreviewObserve { asset } => self.start_view(
+                ViewIntent::ModelPreviewObserve { asset },
+                "model.preview.observe",
+                request_id,
+                ctx,
+            ),
+            Request::ModelPreviewControl { asset, action } => {
+                action.validate()?;
+                self.start_view(
+                    ViewIntent::ModelPreviewControl { asset, action },
+                    "model.preview.control",
                     request_id,
                     ctx,
                 )
@@ -1322,9 +1341,13 @@ impl Automation {
             | ViewIntent::SetMode { asset, .. }
             | ViewIntent::Fit { asset }
             | ViewIntent::SetZoom { asset, .. }
-            | ViewIntent::PreviewPerform { asset, .. } => *asset,
-            ViewIntent::PreviewObserve { .. } => observation_asset(&ctx.state)
-                .ok_or_else(|| BridgeError::new("not_found", "no active document to observe"))?,
+            | ViewIntent::PreviewPerform { asset, .. }
+            | ViewIntent::ModelPreviewControl { asset, .. } => *asset,
+            ViewIntent::ModelPreviewObserve { asset: Some(asset) } => *asset,
+            ViewIntent::PreviewObserve { .. } | ViewIntent::ModelPreviewObserve { asset: None } => {
+                observation_asset(&ctx.state)
+                    .ok_or_else(|| BridgeError::new("not_found", "no active document to observe"))?
+            }
         };
         let project = session.manifest().project_id;
         let revision = cell_project::ProjectRevision::new(

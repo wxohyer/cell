@@ -1,0 +1,551 @@
+//! Typed view-only observation and control protocol for the Model Browser and Path Tracing preview.
+//! None of these actions author Project documents, mutate Revision, or enter Undo history.
+use super::protocol::{BridgeError, Request};
+use super::schema::{object, typed_id};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelViewportMode {
+    Wire,
+    Clay,
+    Material,
+    Trace,
+}
+
+impl ModelViewportMode {
+    pub fn as_key(self) -> &'static str {
+        match self {
+            Self::Wire => "wire",
+            Self::Clay => "clay",
+            Self::Material => "material",
+            Self::Trace => "trace",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelControlTab {
+    Ray,
+    Light,
+    Material,
+    Stage,
+    Camera,
+    Animation,
+}
+
+impl ModelControlTab {
+    pub fn from_control_tab(tab: asset_preview::model_controls::ControlTab) -> Self {
+        use asset_preview::model_controls::ControlTab;
+        match tab {
+            ControlTab::Ray => Self::Ray,
+            ControlTab::Light => Self::Light,
+            ControlTab::Material => Self::Material,
+            ControlTab::Stage => Self::Stage,
+            ControlTab::Camera => Self::Camera,
+            ControlTab::Animation => Self::Animation,
+        }
+    }
+
+    pub fn into_control_tab(self) -> asset_preview::model_controls::ControlTab {
+        use asset_preview::model_controls::ControlTab;
+        match self {
+            Self::Ray => ControlTab::Ray,
+            Self::Light => ControlTab::Light,
+            Self::Material => ControlTab::Material,
+            Self::Stage => ControlTab::Stage,
+            Self::Camera => ControlTab::Camera,
+            Self::Animation => ControlTab::Animation,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelTraceDenoiseMode {
+    Off,
+    Light,
+    Standard,
+    Strong,
+}
+
+impl ModelTraceDenoiseMode {
+    pub fn from_choice(index: usize) -> Self {
+        match index {
+            0 => Self::Off,
+            1 => Self::Light,
+            3 => Self::Strong,
+            _ => Self::Standard,
+        }
+    }
+
+    pub fn choice_index(self) -> usize {
+        match self {
+            Self::Off => 0,
+            Self::Light => 1,
+            Self::Standard => 2,
+            Self::Strong => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelTraceClampIndirect {
+    Off,
+    Strong,
+    Standard,
+    Relaxed,
+}
+
+impl ModelTraceClampIndirect {
+    pub fn from_choice(index: usize) -> Self {
+        match index {
+            0 => Self::Off,
+            1 => Self::Strong,
+            3 => Self::Relaxed,
+            _ => Self::Standard,
+        }
+    }
+
+    pub fn choice_index(self) -> usize {
+        match self {
+            Self::Off => 0,
+            Self::Strong => 1,
+            Self::Standard => 2,
+            Self::Relaxed => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelTraceSampling {
+    Pcg,
+    Sobol,
+}
+
+impl ModelTraceSampling {
+    pub fn from_choice(index: usize) -> Self {
+        if index == 0 { Self::Pcg } else { Self::Sobol }
+    }
+
+    pub fn choice_index(self) -> usize {
+        match self {
+            Self::Pcg => 0,
+            Self::Sobol => 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelTraceScale {
+    Quarter,
+    Half,
+    Balanced,
+    Full,
+}
+
+impl ModelTraceScale {
+    pub fn choice_index(self) -> usize {
+        match self {
+            Self::Quarter => 0,
+            Self::Half => 1,
+            Self::Balanced => 2,
+            Self::Full => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelTraceBatch {
+    Preview,
+    Interactive,
+    Balanced,
+    Throughput,
+}
+
+impl ModelTraceBatch {
+    pub fn choice_index(self) -> usize {
+        match self {
+            Self::Preview => 0,
+            Self::Interactive => 1,
+            Self::Balanced => 2,
+            Self::Throughput => 3,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelTraceDisplay {
+    HighlightCompress,
+    LinearInspect,
+}
+
+impl ModelTraceDisplay {
+    pub fn from_choice(index: usize) -> Self {
+        if index == 1 {
+            Self::LinearInspect
+        } else {
+            Self::HighlightCompress
+        }
+    }
+
+    pub fn choice_index(self) -> usize {
+        match self {
+            Self::HighlightCompress => 0,
+            Self::LinearInspect => 1,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelTraceDiagnostic {
+    Beauty,
+    Normal,
+    Depth,
+}
+
+impl ModelTraceDiagnostic {
+    pub fn from_choice(index: usize) -> Self {
+        match index {
+            1 => Self::Normal,
+            2 => Self::Depth,
+            _ => Self::Beauty,
+        }
+    }
+
+    pub fn choice_index(self) -> usize {
+        match self {
+            Self::Beauty => 0,
+            Self::Normal => 1,
+            Self::Depth => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelTraceBackground {
+    Black,
+    Environment,
+    White,
+    MidGray,
+    Transparent,
+}
+
+impl ModelTraceBackground {
+    pub fn from_choice(index: usize) -> Self {
+        match index {
+            0 => Self::Black,
+            2 => Self::White,
+            3 => Self::MidGray,
+            4 => Self::Transparent,
+            _ => Self::Environment,
+        }
+    }
+
+    pub fn choice_index(self) -> usize {
+        match self {
+            Self::Black => 0,
+            Self::Environment => 1,
+            Self::White => 2,
+            Self::MidGray => 3,
+            Self::Transparent => 4,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelCameraPreset {
+    Front,
+    ThreeQuarter,
+    Right,
+}
+
+impl ModelCameraPreset {
+    pub fn index(self) -> usize {
+        match self {
+            Self::Front => 0,
+            Self::ThreeQuarter => 1,
+            Self::Right => 2,
+        }
+    }
+}
+
+/// View-only control action for the open Model Browser & Path Tracing viewport.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ModelPreviewAction {
+    SetViewportMode { mode: ModelViewportMode },
+    SetRayTracingPreference { enabled: bool },
+    SetControlTab { tab: ModelControlTab },
+    SetTraceDenoise { mode: ModelTraceDenoiseMode },
+    SetTraceFilterGlossy { value: f32 },
+    SetTraceClampIndirect { mode: ModelTraceClampIndirect },
+    SetTraceSampling { mode: ModelTraceSampling },
+    SetTraceSamples { samples: u32 },
+    SetTraceBounces { bounces: u8 },
+    SetTraceScale { preset: ModelTraceScale },
+    SetTraceBatch { preset: ModelTraceBatch },
+    SetTraceDisplay { mode: ModelTraceDisplay },
+    SetTraceDiagnostic { mode: ModelTraceDiagnostic },
+    SetTraceBackground { mode: ModelTraceBackground },
+    TracePauseToggle,
+    TraceCancel,
+    SetExposure { value: f32 },
+    SetEnvironmentRotation { degrees: f32 },
+    SetEnvironmentIntensity { value: f32 },
+    SetLightPreset { index: usize },
+    SetStagePreset { index: usize },
+    SetCameraPreset { preset: ModelCameraPreset },
+    ResetCamera,
+}
+
+impl ModelPreviewAction {
+    pub fn validate(&self) -> Result<(), BridgeError> {
+        match *self {
+            Self::SetTraceFilterGlossy { value } => {
+                if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+                    return Err(BridgeError::new(
+                        "invalid_request",
+                        "filter_glossy must be a finite number in 0.0..=1.0",
+                    ));
+                }
+            }
+            Self::SetTraceSamples { samples } => {
+                if !matches!(samples, 16 | 64 | 256 | 1024) {
+                    return Err(BridgeError::new(
+                        "invalid_request",
+                        "samples must be one of 16, 64, 256, or 1024",
+                    ));
+                }
+            }
+            Self::SetTraceBounces { bounces } => {
+                if !(1..=32).contains(&bounces) {
+                    return Err(BridgeError::new(
+                        "invalid_request",
+                        "bounces must be in 1..=32",
+                    ));
+                }
+            }
+            Self::SetExposure { value } => {
+                if !value.is_finite() || !(-4.0..=4.0).contains(&value) {
+                    return Err(BridgeError::new(
+                        "invalid_request",
+                        "exposure must be a finite number in -4.0..=4.0",
+                    ));
+                }
+            }
+            Self::SetEnvironmentRotation { degrees } => {
+                if !degrees.is_finite() || !(-180.0..=180.0).contains(&degrees) {
+                    return Err(BridgeError::new(
+                        "invalid_request",
+                        "environment rotation must be a finite angle in -180.0..=180.0",
+                    ));
+                }
+            }
+            Self::SetEnvironmentIntensity { value } => {
+                if !value.is_finite() || !(0.0..=4.0).contains(&value) {
+                    return Err(BridgeError::new(
+                        "invalid_request",
+                        "environment intensity must be a finite number in 0.0..=4.0",
+                    ));
+                }
+            }
+            Self::SetLightPreset { index } => {
+                if index > 5 {
+                    return Err(BridgeError::new(
+                        "invalid_request",
+                        "light preset index must be in 0..=5",
+                    ));
+                }
+            }
+            Self::SetStagePreset { index } => {
+                if index > 2 {
+                    return Err(BridgeError::new(
+                        "invalid_request",
+                        "stage preset index must be in 0..=2",
+                    ));
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn samples_choice_index(samples: u32) -> Option<usize> {
+        match samples {
+            16 => Some(0),
+            64 => Some(1),
+            256 => Some(2),
+            1024 => Some(3),
+            _ => None,
+        }
+    }
+}
+
+pub fn action_schema() -> Value {
+    json!({
+        "oneOf": [
+            object(json!({"action":{"const":"set_viewport_mode"},"mode":{"enum":["wire","clay","material","trace"]}}), &["action","mode"]),
+            object(json!({"action":{"const":"set_ray_tracing_preference"},"enabled":{"type":"boolean"}}), &["action","enabled"]),
+            object(json!({"action":{"const":"set_control_tab"},"tab":{"enum":["ray","light","material","stage","camera","animation"]}}), &["action","tab"]),
+            object(json!({"action":{"const":"set_trace_denoise"},"mode":{"enum":["off","light","standard","strong"]}}), &["action","mode"]),
+            object(json!({"action":{"const":"set_trace_filter_glossy"},"value":{"type":"number","minimum":0.0,"maximum":1.0}}), &["action","value"]),
+            object(json!({"action":{"const":"set_trace_clamp_indirect"},"mode":{"enum":["off","strong","standard","relaxed"]}}), &["action","mode"]),
+            object(json!({"action":{"const":"set_trace_sampling"},"mode":{"enum":["pcg","sobol"]}}), &["action","mode"]),
+            object(json!({"action":{"const":"set_trace_samples"},"samples":{"enum":[16,64,256,1024]}}), &["action","samples"]),
+            object(json!({"action":{"const":"set_trace_bounces"},"bounces":{"type":"integer","minimum":1,"maximum":32}}), &["action","bounces"]),
+            object(json!({"action":{"const":"set_trace_scale"},"preset":{"enum":["quarter","half","balanced","full"]}}), &["action","preset"]),
+            object(json!({"action":{"const":"set_trace_batch"},"preset":{"enum":["preview","interactive","balanced","throughput"]}}), &["action","preset"]),
+            object(json!({"action":{"const":"set_trace_display"},"mode":{"enum":["highlight_compress","linear_inspect"]}}), &["action","mode"]),
+            object(json!({"action":{"const":"set_trace_diagnostic"},"mode":{"enum":["beauty","normal","depth"]}}), &["action","mode"]),
+            object(json!({"action":{"const":"set_trace_background"},"mode":{"enum":["black","environment","white","mid_gray","transparent"]}}), &["action","mode"]),
+            object(json!({"action":{"const":"trace_pause_toggle"}}), &["action"]),
+            object(json!({"action":{"const":"trace_cancel"}}), &["action"]),
+            object(json!({"action":{"const":"set_exposure"},"value":{"type":"number","minimum":-4.0,"maximum":4.0}}), &["action","value"]),
+            object(json!({"action":{"const":"set_environment_rotation"},"degrees":{"type":"number","minimum":-180.0,"maximum":180.0}}), &["action","degrees"]),
+            object(json!({"action":{"const":"set_environment_intensity"},"value":{"type":"number","minimum":0.0,"maximum":4.0}}), &["action","value"]),
+            object(json!({"action":{"const":"set_light_preset"},"index":{"type":"integer","minimum":0,"maximum":5}}), &["action","index"]),
+            object(json!({"action":{"const":"set_stage_preset"},"index":{"type":"integer","minimum":0,"maximum":2}}), &["action","index"]),
+            object(json!({"action":{"const":"set_camera_preset"},"preset":{"enum":["front","three_quarter","right"]}}), &["action","preset"]),
+            object(json!({"action":{"const":"reset_camera"}}), &["action"])
+        ]
+    })
+}
+
+pub fn inputs() -> Vec<(&'static str, &'static str, Value, bool)> {
+    let asset = typed_id::<db::AssetId>();
+    vec![
+        (
+            "model.preview.observe",
+            "Observe the active Model Browser viewport mode, Path Tracing status/progress, real-time GPU À-Trous denoiser and anti-noise parameters (denoise, filter_glossy, clamp_indirect, sampling), lighting, stage, and camera. View-only; never reads unapproved assets or mutates project data.",
+            object(
+                json!({"asset":{"oneOf":[asset.clone(),{"type":"null"}]}}),
+                &[],
+            ),
+            true,
+        ),
+        (
+            "model.preview.control",
+            "Control transient Model Browser viewport and Path Tracing preview settings (viewport mode, ray tracing preference, GPU denoiser mode, filter_glossy, clamp_indirect, sampling, samples, bounces, scale, batch, display, diagnostic, background, pause/cancel, lighting, stage, camera) on the active open Model document. View-only; never modifies Project author data or Undo history.",
+            object(
+                json!({"asset":asset,"action":action_schema()}),
+                &["asset", "action"],
+            ),
+            false,
+        ),
+    ]
+}
+
+pub fn bundle() -> Value {
+    json!({
+        "tools": ["model.preview.observe", "model.preview.control"],
+        "view_only": true,
+        "author_content_modified": false,
+        "authorization": "asset.view at exact current ProjectRevision; no author write lease required",
+        "action": action_schema(),
+    })
+}
+
+pub fn tool_request(name: &str, args: Value) -> Result<Request, BridgeError> {
+    let mut object = args
+        .as_object()
+        .ok_or_else(|| BridgeError::new("invalid_request", "tool arguments must be an object"))?
+        .clone();
+    match name {
+        "model.preview.observe" => {
+            object.insert("method".into(), json!("model_preview_observe"));
+            object.entry("asset").or_insert(Value::Null);
+            serde_json::from_value(Value::Object(object))
+                .map_err(|error| BridgeError::new("invalid_request", error.to_string()))
+        }
+        "model.preview.control" => {
+            object.insert("method".into(), json!("model_preview_control"));
+            let request: Request = serde_json::from_value(Value::Object(object))
+                .map_err(|error| BridgeError::new("invalid_request", error.to_string()))?;
+            if let Request::ModelPreviewControl { action, .. } = &request {
+                action.validate()?;
+            }
+            Ok(request)
+        }
+        _ => Err(BridgeError::unsupported("unknown model preview tool")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_id::{IdGeneratorExt, SystemIdGenerator};
+
+    #[test]
+    fn model_preview_tool_requests_validate_bounds_and_reject_unknown_fields() {
+        let asset: db::AssetId = SystemIdGenerator.generate();
+
+        let observe = tool_request("model.preview.observe", json!({})).unwrap();
+        assert!(matches!(
+            observe,
+            Request::ModelPreviewObserve { asset: None }
+        ));
+
+        let denoise = tool_request(
+            "model.preview.control",
+            json!({"asset": asset, "action": {"action": "set_trace_denoise", "mode": "strong"}}),
+        )
+        .unwrap();
+        assert!(matches!(
+            denoise,
+            Request::ModelPreviewControl {
+                action: ModelPreviewAction::SetTraceDenoise {
+                    mode: ModelTraceDenoiseMode::Strong
+                },
+                ..
+            }
+        ));
+
+        assert_eq!(
+            tool_request(
+                "model.preview.control",
+                json!({"asset": asset, "action": {"action": "set_trace_filter_glossy", "value": 1.5}}),
+            )
+            .unwrap_err()
+            .code,
+            "invalid_request"
+        );
+        assert_eq!(
+            tool_request(
+                "model.preview.control",
+                json!({"asset": asset, "action": {"action": "set_trace_samples", "samples": 128}}),
+            )
+            .unwrap_err()
+            .code,
+            "invalid_request"
+        );
+        assert_eq!(
+            tool_request(
+                "model.preview.control",
+                json!({"asset": asset, "action": {"action": "set_trace_bounces", "bounces": 0}}),
+            )
+            .unwrap_err()
+            .code,
+            "invalid_request"
+        );
+        assert_eq!(
+            tool_request(
+                "model.preview.control",
+                json!({"asset": asset, "action": {"action": "set_trace_denoise", "mode": "off", "extra": 1}}),
+            )
+            .unwrap_err()
+            .code,
+            "invalid_request"
+        );
+    }
+}

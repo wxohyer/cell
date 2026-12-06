@@ -5,6 +5,7 @@ use super::*;
 fn is_automation_observation(intent: &crate::automation::ViewIntent) -> bool {
     match intent {
         crate::automation::ViewIntent::PreviewObserve { .. }
+        | crate::automation::ViewIntent::ModelPreviewObserve { .. }
         | crate::automation::ViewIntent::Breakpoints {
             control: crate::automation::BreakpointIntent::List { .. },
         }
@@ -356,7 +357,7 @@ impl CellEditor {
     }
 
     #[cfg(all(unix, not(target_arch = "wasm32")))]
-    fn automation_view_intent(
+    pub(super) fn automation_view_intent(
         &mut self,
         intent: crate::automation::ViewIntent,
     ) -> crate::automation::Reply {
@@ -432,7 +433,11 @@ impl CellEditor {
         } else {
             !overlays.entries().is_empty()
         };
-        if !matches!(intent, ViewIntent::PreviewObserve { .. }) && overlay_blocked {
+        if !matches!(
+            intent,
+            ViewIntent::PreviewObserve { .. } | ViewIntent::ModelPreviewObserve { .. }
+        ) && overlay_blocked
+        {
             return Err(BridgeError::new(
                 "view_blocked",
                 "工作台浮层正在接收输入，请关闭后再操作预览",
@@ -606,6 +611,12 @@ impl CellEditor {
                 expected_generation,
             } => {
                 return self.preview_observation(expected_generation.as_deref());
+            }
+            ViewIntent::ModelPreviewObserve { asset } => {
+                return self.model_preview_observe(asset);
+            }
+            ViewIntent::ModelPreviewControl { asset, action } => {
+                return self.model_preview_control(asset, action);
             }
         }
         self.sync_editor_titlebar();

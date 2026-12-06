@@ -54,7 +54,7 @@ Undo/Redo、Save/冷开；旧 root/撤权/切换选择/迟到结果不污染新�
 
 **文件/入口。** [local.rs](../../app/cell_editor_cli/src/local.rs) 的 `LocalTransport` 及
 `Request::Query/Discover/ProjectSettings/Catalog` 的 Author/Saved 分派，
-[automation/engine.rs](../../app/cell_editor/src/automation/engine.rs) 的 `query_domain/query_projected_domain`，
+[automation/engine.rs](../../app/cell_editor/src/automation/engine/mod.rs) 的 `query_domain/query_projected_domain`，
 [session_port.rs](../../project/src/session_port.rs) 的共享查询入口。
 
 **已有/差距。** 已通过正式 Provider/Session 选择来源；协议分页或 projection 不证明底层局部读取。

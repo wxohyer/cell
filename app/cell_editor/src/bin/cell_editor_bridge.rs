@@ -61,6 +61,8 @@ fn cli_tool_name(command: &str) -> Result<String, BridgeError> {
         "view" => Some("editor.view_intent"),
         "observe" => Some("preview.observe"),
         "perform" => Some("preview.perform"),
+        "model-preview-observe" => Some("model.preview.observe"),
+        "model-preview-control" => Some("model.preview.control"),
         _ => None,
     } {
         return Ok(name.to_owned());
@@ -101,7 +103,7 @@ fn run() -> Result<(), BridgeError> {
     }
     if command == "help" || command == "--help" {
         println!(
-            "cell_editor_bridge [--instance ID] instances|attach|state|capabilities|editor-ui-observe|editor-ui-perform|editor-ui-select-node|discover|catalog|query|prepare|apply|cancel-prepared|operation|ack|project-settings|entrypoint|wait|saveall|save|undo|redo|view|observe|perform|import3d-prepare|import3d-cancel|resource-package-prepare|resource-package-cancel|resource-package-export|function-package-prepare|function-package-cancel|function-package-catalog|function-package-grant|function-package-revoke|project-create|project-create-with-profile|project-recover-creation|project-open|run-start|run-test-ui|run-cancel-start|run-pause|run-resume|run-stop|run-diagnostics-revoke|run-ui-value-revoke|run-scene-animator-revoke|run-public-number-revoke|run-observe|run-ui-observe|run-ui-perform|run-interfaces|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nAuthor writes require expected_context from the same query (or a full checked Request); legacy bare writes are rejected. Writes return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
+            "cell_editor_bridge [--instance ID] instances|attach|state|capabilities|editor-ui-observe|editor-ui-perform|editor-ui-select-node|discover|catalog|query|prepare|apply|cancel-prepared|operation|ack|project-settings|entrypoint|wait|saveall|save|undo|redo|view|observe|perform|model-preview-observe|model-preview-control|import3d-prepare|import3d-cancel|resource-package-prepare|resource-package-cancel|resource-package-export|function-package-prepare|function-package-cancel|function-package-catalog|function-package-grant|function-package-revoke|project-create|project-create-with-profile|project-recover-creation|project-open|run-start|run-test-ui|run-cancel-start|run-pause|run-resume|run-stop|run-diagnostics-revoke|run-ui-value-revoke|run-scene-animator-revoke|run-public-number-revoke|run-observe|run-ui-observe|run-ui-perform|run-interfaces|request|mcp\nCommands with parameters read one JSON object from stdin; request reads the full typed protocol Request.\nAuthor writes require expected_context from the same query (or a full checked Request); legacy bare writes are rejected. Writes return an operation ID. Query operation/wait before continuing; never replay Unknown.\nMCP mode uses protocol-only stdout. This bridge always connects to the running editor."
         );
         return Ok(());
     }

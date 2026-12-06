@@ -10,7 +10,7 @@
 | 消费者 | 实际调用链 | 需要保留的来源边界 |
 | --- | --- | --- |
 | CLI 本地 Query | [LocalTransport](../../app/cell_editor_cli/src/local.rs) → Session `query_domain` / `query_saved_domain` → [domain_query](../../project/src/domain_query.rs) | Author 与 Saved 分派明确；Saved 查询使用 Published state，并按当前权限验证，不能换成当前作者 Catalog |
-| Agent 投影 Query | [automation engine](../../app/cell_editor/src/automation/engine.rs) → 原共享 Port → domain query / [projected](../../project/src/domain_query/projected.rs) | 投影字段与公开分页限制响应；完整来源、权限、关系与完整权威 Diff 不能被分页截断 |
+| Agent 投影 Query | [automation engine](../../app/cell_editor/src/automation/engine/mod.rs) → 原共享 Port → domain query / [projected](../../project/src/domain_query/projected.rs) | 投影字段与公开分页限制响应；完整来源、权限、关系与完整权威 Diff 不能被分页截断 |
 | Run 冻结输入 | [publish input](../../publish/src/input.rs) 的 `resolve_main/resolve_asset` → `read_author_document` / `read_saved_publication_blob` / `read_resource_blob` | SavedPublished 冻结已发布 metadata；ConfirmedAuthor 浮动作者与历史 pinned revision 分开；完整依赖闭包与精确 blob 身份继续保留 |
 | 资源交换导出 | [resource_package](../../project/src/resource_package.rs) → 原 source reader / [source evidence](../../project/src/resource_package_source.rs) | SavedOnly 使用当前 metadata/catalog 加 exact Saved bodies；这与 Run 的 Published metadata 合同有区别，不能因同为 Saved 而共用一个错误 selector |
 

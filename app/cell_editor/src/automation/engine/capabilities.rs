@@ -74,6 +74,11 @@ pub(super) fn host_capabilities(ctx: &HostContext<'_>) -> Value {
                     .into_iter()
                     .map(|(name, ..)| (name.to_owned(), (ctx.authorize)(name, &[])))
             )
+            .chain(
+                crate::automation::model_preview_protocol::inputs()
+                    .into_iter()
+                    .map(|(name, ..)| (name.to_owned(), (ctx.authorize)(name, &[])))
+            )
             .collect::<std::collections::BTreeMap<_, _>>()
     );
     let write_granted = (ctx.authorize)("command.apply", &[]);

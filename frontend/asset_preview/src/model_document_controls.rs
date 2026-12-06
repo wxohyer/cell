@@ -74,6 +74,121 @@ impl ModelDocument {
         self.mode.key()
     }
 
+    pub fn available_viewport_modes(&self) -> Vec<&'static str> {
+        DisplayMode::ALL
+            .into_iter()
+            .filter(|mode| self.mode_available(*mode))
+            .map(DisplayMode::key)
+            .collect()
+    }
+
+    pub fn trace_preference_enabled(&self) -> bool {
+        #[cfg(feature = "pathtrace")]
+        {
+            self.trace.preference_enabled
+        }
+        #[cfg(not(feature = "pathtrace"))]
+        {
+            false
+        }
+    }
+
+    pub fn has_loaded_mesh(&self) -> bool {
+        matches!(self.data.as_deref(), Some(ModelPreviewData::Mesh { .. }))
+    }
+
+    pub fn lighting_values(&self) -> (f32, f32, f32) {
+        (
+            self.exposure,
+            self.environment_rotation.to_degrees(),
+            self.environment_intensity,
+        )
+    }
+
+    pub fn camera_summary(&self) -> [f32; 5] {
+        self.camera_values().map(|v| v as f32)
+    }
+
+    pub fn trace_status_snapshot(
+        &self,
+    ) -> (bool, bool, bool, (u32, u32), Option<[u32; 2]>, String) {
+        let mut progress = (0, self.controls.trace_samples());
+        let mut size = None;
+        let mut paused = false;
+        let mut cancelled = false;
+        let active = self.mode == DisplayMode::Trace;
+        let status = if active {
+            #[cfg(feature = "pathtrace")]
+            {
+                let feedback = self.trace_feedback();
+                progress = feedback.progress;
+                size = feedback.size;
+                paused = self.trace.view.paused;
+                cancelled = self.trace.view.cancelled;
+                feedback.status
+            }
+            #[cfg(not(feature = "pathtrace"))]
+            {
+                "当前构建未包含光追".into()
+            }
+        } else if self.mode_available(DisplayMode::Trace) {
+            "在视口选择“光追”开始采样".into()
+        } else if DisplayMode::Trace.available(self.data.as_deref()) {
+            "在系统设置中开启“模型预览光追”".into()
+        } else if !cfg!(feature = "pathtrace") {
+            "当前构建未包含光追".into()
+        } else if self.data.is_none() {
+            "等待模型加载".into()
+        } else {
+            "当前资源不支持网格光追".into()
+        };
+        (active, paused, cancelled, progress, size, status)
+    }
+
+    /// Switch viewport display mode (`wire` / `clay` / `material` / `trace`) using the exact
+    /// same path as clicking the viewport segmented control.
+    pub fn set_viewport_mode_by_key(
+        &mut self,
+        ui: &mut DeclarativeUi,
+        controller: &mut impl PreviewProjectPort,
+        asset: AssetId,
+        key: &str,
+    ) -> Result<(), String> {
+        let Some(mode) = DisplayMode::ALL.into_iter().find(|mode| mode.key() == key) else {
+            return Err(format!("未知的模型视口模式: {key}"));
+        };
+        if !self.mode_available(mode) {
+            return Err(if mode == DisplayMode::Trace {
+                if !cfg!(feature = "pathtrace") {
+                    "当前构建未启用 pathtrace 特性".into()
+                } else if !self.trace_preference_enabled() {
+                    "请先开启“模型预览光追”偏好设置".into()
+                } else {
+                    "当前模型尚未加载完成或不支持网格光追".into()
+                }
+            } else {
+                format!("当前模型不支持切换到 {key} 模式")
+            });
+        }
+        #[cfg(feature = "pathtrace")]
+        self.trace.select_mode_explicitly();
+        if mode == DisplayMode::Trace {
+            #[cfg(feature = "pathtrace")]
+            if self.mode != DisplayMode::Trace {
+                self.trace.view.paused = false;
+                self.trace.view.cancelled = false;
+            }
+            self.controls.tab = ControlTab::Ray;
+            self.playback.pause();
+        }
+        self.set_display_mode(ui, mode);
+        #[cfg(feature = "pathtrace")]
+        self.sync_model_trace(ui, controller, asset);
+        #[cfg(not(feature = "pathtrace"))]
+        let _ = (controller, asset);
+        Ok(())
+    }
+
     pub(super) fn active_light_environment(
         &self,
     ) -> Option<&Arc<crate::model_lighting::ModelEnvironment>> {
@@ -220,32 +335,12 @@ impl ModelDocument {
                 details.intensity = self.environment_intensity;
             }
             ControlTab::Ray => {
-                details.trace_progress = (0, self.controls.trace_samples());
-                details.trace_status = if self.mode == DisplayMode::Trace {
-                    #[cfg(feature = "pathtrace")]
-                    {
-                        let feedback = self.trace_feedback();
-                        details.trace_progress = feedback.progress;
-                        details.trace_size = feedback.size;
-                        details.trace_paused = self.trace.view.paused;
-                        details.trace_cancelled = self.trace.view.cancelled;
-                        feedback.status
-                    }
-                    #[cfg(not(feature = "pathtrace"))]
-                    {
-                        "当前构建未包含光追".into()
-                    }
-                } else if self.mode_available(DisplayMode::Trace) {
-                    "在视口选择“光追”开始采样".into()
-                } else if DisplayMode::Trace.available(self.data.as_deref()) {
-                    "在系统设置中开启“模型预览光追”".into()
-                } else if !cfg!(feature = "pathtrace") {
-                    "当前构建未包含光追".into()
-                } else if self.data.is_none() {
-                    "等待模型加载".into()
-                } else {
-                    "当前资源不支持网格光追".into()
-                };
+                let (_, paused, cancelled, progress, size, status) = self.trace_status_snapshot();
+                details.trace_progress = progress;
+                details.trace_size = size;
+                details.trace_paused = paused;
+                details.trace_cancelled = cancelled;
+                details.trace_status = status;
             }
             ControlTab::Stage => {}
         }

@@ -58,7 +58,7 @@
 
 ### 现有执行规则可以复用
 
-[engine.rs](../../app/cell_editor/src/automation/engine.rs) 已保留启动身份、会话代际、原 Session
+[engine.rs](../../app/cell_editor/src/automation/engine/mod.rs) 已保留启动身份、会话代际、原 Session
 对象身份、published revision 和 author cursor。prepare 生成完整 Diff 与不可编辑的计划句柄；
 apply 复核原来源和完整影响范围，一次消费计划。
 

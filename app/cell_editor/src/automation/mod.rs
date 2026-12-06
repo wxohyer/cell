@@ -17,7 +17,9 @@ pub mod import_protocol;
 pub use debug_protocol::{DebugIntent, DebugLease, DebugSource, DebugTaskRef};
 pub mod lifecycle_protocol;
 pub mod mcp;
+pub mod model_preview_protocol;
 pub use lifecycle_protocol::ProjectIntent;
+pub use model_preview_protocol::ModelPreviewAction;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod native;
 pub mod protocol;

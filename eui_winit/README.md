@@ -67,7 +67,8 @@ Lost／Outdated 的 surface 恢复继续强制同尺寸配置。viewport uniform
 
 Surface 帧在调用应用 GPU producer 前检查真实 tracked submission 槽。UI preparation 已占满槽时，
 Host 保留延期需求并等待既有提交退休，不先创建会被丢弃的 producer 编码批次。Web 沿现有合并的
-queue completion 唤醒，Native 沿既有非阻塞 poll；此延期不增加 continuous redraw。后续唯一共享
+queue completion 唤醒。Native 单窗口和多窗口都暂停该窗口的周期重绘，靠非阻塞轮询回收在途提交后恢复。
+可恢复的提交延期记为调试日志。后续唯一共享
 upload pump 仍保留呈现槽，最终 `submit_tracked` 继续执行正式准入。该前置检查是 Host 线程上的
 预算观察，不是跨线程独占 reservation；生产者不能自行 pump／submit 来消耗最后一个呈现槽。
 producer、共享上传 pump 与完整资源 pin 完成后，Host 再检查一次最终提交准入，Web 随后才取得 surface

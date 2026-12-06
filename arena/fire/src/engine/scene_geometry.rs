@@ -70,6 +70,18 @@ impl Bounds {
 }
 
 type Coverage = BTreeMap<[i32; 3], f32>;
+pub(super) type TileObjectBins = [Vec<(u32, Option<BrickBox>)>; 3];
+
+pub(super) struct UploadedTileLists {
+    pub directory_version: u64,
+    pub bins: TileObjectBins,
+}
+
+impl UploadedTileLists {
+    pub fn matches(&self, directory_version: u64, bins: &TileObjectBins) -> bool {
+        self.directory_version == directory_version && &self.bins == bins
+    }
+}
 
 struct MeshEntry {
     samples: Weak<[SurfaceSample]>,

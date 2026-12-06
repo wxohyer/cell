@@ -228,6 +228,7 @@ fn pressureUnknown(p: vec3i) -> bool {
 fn projectComponent(p: vec3i,
   offset: vec3i,
   axis: u32,
+  centerUnknown: bool,
   centerPressure: f32,
   value: f32) -> f32 {
   let neighbor = p + offset;
@@ -235,7 +236,7 @@ fn projectComponent(p: vec3i,
     return 0;
   }
   // Faces with no pressure unknown on either side belong to the ambient ring.
-  if !pressureUnknown(p) && !pressureUnknown(neighbor) {
+  if !centerUnknown && !pressureUnknown(neighbor) {
     return 0;
   }
   return value - (cellPressure(neighbor) - centerPressure) / u.grid[axis];
@@ -254,9 +255,11 @@ fn project(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_id) lo
   }
   let centerPressure = cellPressure(p);
   let v = cellVelocity(p);
+  // 三个速度分量共享同一中心格的压力拓扑查询。
+  let centerUnknown = pressureUnknown(p);
   // Each face's solid test also enforces zero flux: no second geometry traversal.
-  let projected = vec3f(projectComponent(p, vec3i(1, 0, 0), 0u, centerPressure, v.x),
-    projectComponent(p, vec3i(0, 1, 0), 1u, centerPressure, v.y),
-    projectComponent(p, vec3i(0, 0, 1), 2u, centerPressure, v.z));
+  let projected = vec3f(projectComponent(p, vec3i(1, 0, 0), 0u, centerUnknown, centerPressure, v.x),
+    projectComponent(p, vec3i(0, 1, 0), 1u, centerUnknown, centerPressure, v.y),
+    projectComponent(p, vec3i(0, 0, 1), 2u, centerUnknown, centerPressure, v.z));
   storeVector(p, vec4f(projected, 0));
 }

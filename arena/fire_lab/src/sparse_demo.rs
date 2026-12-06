@@ -95,7 +95,7 @@ pub struct SparseDemo {
     volume_shader: Option<&'static str>,
     hdr: Option<HdrOutput>,
     wireframe: Option<crate::wireframe::Wireframe>,
-    campfire_stage: Stage,
+    campfire_stage: Option<Stage>,
     native_stage: Option<NativeStage>,
     recipe_stage: Option<Stage>,
     uniform: wgpu::Buffer,
@@ -120,16 +120,6 @@ impl SparseDemo {
             mapped_at_creation: false,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let campfire_stage = Stage::new(
-            &device,
-            &uniform,
-            concat!(
-                include_str!("field.wgsl"),
-                include_str!("preview.wgsl"),
-                include_str!("opaque_stage.wgsl"),
-            ),
-            "opaque_stage",
-        );
         let timing = GpuTiming::new(&device, queue, &["不透明场景"]);
         #[cfg(not(target_arch = "wasm32"))]
         if crate::gpu_timing::requested() && timing.is_none() {
@@ -143,7 +133,7 @@ impl SparseDemo {
             volume_shader: None,
             hdr: None,
             wireframe: None,
-            campfire_stage,
+            campfire_stage: None,
             native_stage: None,
             recipe_stage: None,
             uniform,
@@ -184,13 +174,8 @@ impl SparseDemo {
             self.wireframe = None;
         }
         // 重新载入营火预设也可能切换网格，必须在体积编码前更新求解器。
-        if self
-            .solver
-            .as_ref()
-            .is_some_and(|solver| solver.grid() != scene.grid())
-        {
-            self.solver = Some(self.create_solver(scene.grid(), scene.options().grid.max_voxels)?);
-            self.volume.reset();
+        if self.solver.is_some() {
+            self.ensure_solver(scene)?;
         }
         scene.set_debug(debug);
         if self.encoded_unconfirmed {
@@ -341,7 +326,18 @@ impl SparseDemo {
                 stage.draw(&mut pass);
             } else {
                 let stage = if recipe.uses_campfire_stage() {
-                    &self.campfire_stage
+                    self.campfire_stage.get_or_insert_with(|| {
+                        Stage::new(
+                            &self.device,
+                            &self.uniform,
+                            concat!(
+                                include_str!("field.wgsl"),
+                                include_str!("preview.wgsl"),
+                                include_str!("opaque_stage.wgsl"),
+                            ),
+                            "opaque_stage",
+                        )
+                    })
                 } else {
                     self.recipe_stage.get_or_insert_with(|| {
                         Stage::new(
@@ -393,7 +389,10 @@ impl SparseDemo {
             ambient,
             material_params: appearance.volume_material,
         };
-        if let Some(solver) = &self.solver {
+        // 切换场景的复位随呈现回执提交，当前帧只绘制新舞台。
+        if uniform.control[0] == 0
+            && let Some(solver) = &self.solver
+        {
             scene.encode_volume(&self.queue, encoder, solver, &mut self.volume, &view)?;
         }
         if let Some(hdr) = &self.hdr {
@@ -418,6 +417,18 @@ impl SparseDemo {
         let slots = u64::from((max_voxels / cells_per_brick).clamp(1, BRICK_SLOTS))
             .min(layout.max_voxels() / u64::from(cells_per_brick)) as u32;
         SparseFluid::new(&self.device, &self.queue, grid, slots, 128)
+    }
+
+    fn ensure_solver(&mut self, scene: &FireSimulation) -> Result<()> {
+        if self
+            .solver
+            .as_ref()
+            .is_none_or(|solver| solver.grid() != scene.grid())
+        {
+            self.solver = Some(self.create_solver(scene.grid(), scene.options().grid.max_voxels)?);
+            self.volume.reset();
+        }
+        Ok(())
     }
 
     /// 候选求解器初始化成功后一起切换网格和 GPU 体积，避免混用新旧砖块布局。
@@ -452,9 +463,7 @@ impl SparseDemo {
             self.volume.submitted();
         }
         self.encoded_unconfirmed = false;
-        if self.solver.is_none() {
-            self.solver = Some(self.create_solver(scene.grid(), scene.options().grid.max_voxels)?);
-        }
+        self.ensure_solver(scene)?;
         let solver = self.solver.as_mut().context("稀疏求解器未初始化")?;
         let error = scene
             .update_lighting(&self.queue, solver, &mut self.volume)

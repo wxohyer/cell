@@ -2,7 +2,7 @@
 
 use std::collections::VecDeque;
 
-use cell_fire_lab::library::{
+use cell_fire::library::{
     fire_simulation::{ObjectPose, PreviewConfiguration},
     handles::EmitterPreview,
 };
@@ -15,7 +15,9 @@ use eui_components::{
 use eui_winit::EuiApplication;
 use math::{Color32, Rect, Vec2};
 
-use crate::{FireEditor, ObjectId, ObjectKey, ObjectKind, Selection};
+use crate::{
+    FireEditor, ObjectId, ObjectKey, ObjectKind, Selection, emitter_wireframe::WireframeGeometry,
+};
 
 const HISTORY_LIMIT: usize = 32;
 const AXIS_COLOR: [Color32; 3] = [
@@ -83,7 +85,6 @@ struct GuideProjection {
     selected: Option<ObjectKey>,
     mode: Option<Mode>,
     draft: Option<ObjectPose>,
-    emitters: Vec<EmitterPreview>,
 }
 
 pub(crate) struct ViewportTools {
@@ -96,6 +97,9 @@ pub(crate) struct ViewportTools {
     after: VecDeque<Snapshot>,
     projected_buttons: Option<[(bool, bool); 6]>,
     projected_guides: Option<GuideProjection>,
+    projected_wireframe: Vec<WireframeGeometry>,
+    wireframe_scratch: Vec<WireframeGeometry>,
+    wireframe_points: Vec<[f32; 3]>,
 }
 
 impl ViewportTools {
@@ -118,12 +122,16 @@ impl ViewportTools {
             after: VecDeque::new(),
             projected_buttons: None,
             projected_guides: None,
+            projected_wireframe: Vec::new(),
+            wireframe_scratch: Vec::new(),
+            wireframe_points: Vec::new(),
         }
     }
 
     pub(crate) fn reset_history(&mut self) {
         self.drag = None;
         self.projected_guides = None;
+        self.projected_wireframe.clear();
         self.before.clear();
         self.after.clear();
     }
@@ -377,7 +385,7 @@ impl FireEditor {
                 ImageViewportAction::from_ui(action, self.viewport)
         {
             let picked = self
-                .object_markers()
+                .object_markers(&ObjectKind::ALL, None)
                 .map(|(object, center)| (object, (point - center).length_squared()))
                 .filter(|(_, distance)| *distance <= 81.0)
                 .min_by(|(_, first), (_, second)| first.total_cmp(second))
@@ -431,13 +439,20 @@ impl FireEditor {
         }
     }
 
-    fn object_markers(&self) -> impl Iterator<Item = (ObjectKey, Vec2)> + '_ {
+    fn object_markers<'a>(
+        &'a self,
+        kinds: &'a [ObjectKind],
+        excluded: Option<ObjectKey>,
+    ) -> impl Iterator<Item = (ObjectKey, Vec2)> + 'a {
         let size = self.image_size();
-        ObjectKind::ALL.into_iter().flat_map(move |kind| {
+        kinds.iter().copied().flat_map(move |kind| {
             self.hierarchy_objects(kind)
                 .iter()
                 .filter_map(move |(id, _)| {
                     let object = ObjectKey { kind, id: *id };
+                    if Some(object) == excluded {
+                        return None;
+                    }
                     let pose = self.displayed_pose(object)?;
                     let (point, _) = self.lab.preview_project(pose.position, size?)?;
                     Some((object, point))
@@ -558,7 +573,7 @@ impl FireEditor {
         }
     }
 
-    fn guide_projection(&self) -> Option<GuideProjection> {
+    fn guide_projection(&self, emitters: &mut Vec<WireframeGeometry>) -> Option<GuideProjection> {
         if !self.tools.guides {
             return None;
         }
@@ -575,21 +590,11 @@ impl FireEditor {
             })?;
         let selected = self.current_object();
         let draft = self.tools.drag.as_ref().map(|drag| drag.draft);
-        let emitters = self
-            .emitters
-            .iter()
-            .filter_map(|&(id, _)| {
-                let object = selected?;
-                let visible = match object.kind {
-                    ObjectKind::Emitter => object.id == id,
-                    ObjectKind::Force => self
-                        .lab
-                        .preview_scene()
-                        .force_targets(object.id)
-                        .is_none_or(|targets| targets.contains(&id)),
-                    _ => false,
+        if let Some(object) = selected {
+            let mut append = |id| {
+                let Some(mut emitter) = self.displayed_emitter(id) else {
+                    return;
                 };
-                let mut emitter = visible.then(|| self.displayed_emitter(id)).flatten()?;
                 if let Some(drag) = &self.tools.drag
                     && drag.object.kind == ObjectKind::Emitter
                     && drag.object.id == id
@@ -600,9 +605,20 @@ impl FireEditor {
                         emitter.rotation = rotation;
                     }
                 }
-                Some(emitter)
-            })
-            .collect();
+                emitters.push(WireframeGeometry::from_emitter(emitter));
+            };
+            match object.kind {
+                ObjectKind::Emitter => append(object.id),
+                ObjectKind::Force => {
+                    if let Some(targets) = self.lab.preview_scene().force_targets(object.id) {
+                        targets.iter().copied().for_each(append);
+                    } else {
+                        self.emitters.iter().map(|&(id, _)| id).for_each(append);
+                    }
+                }
+                ObjectKind::Collider => {}
+            }
+        }
         Some(GuideProjection {
             revision: self.lab.preview_revision(),
             camera: self.lab.preview_camera(),
@@ -611,7 +627,6 @@ impl FireEditor {
             selected,
             mode: self.tools.mode,
             draft,
-            emitters,
         })
     }
 
@@ -683,37 +698,36 @@ impl FireEditor {
             }
             changed = true;
         }
-        let projection = self.guide_projection();
-        if projection.is_some() && self.tools.projected_guides == projection {
+        // 持续采样动画位姿，用上次分配的缓冲收集发射器。
+        let mut emitters = std::mem::take(&mut self.tools.wireframe_scratch);
+        emitters.clear();
+        let projection = self.guide_projection(&mut emitters);
+        let wireframe_changed = self.tools.projected_wireframe != emitters;
+        if self.tools.projected_guides == projection && !wireframe_changed {
+            self.tools.wireframe_scratch = emitters;
             return changed;
         }
-        let selected = self.current_object();
-        let mut guides = Vec::new();
-        fn emitters(projection: &Option<GuideProjection>) -> &[EmitterPreview] {
-            projection
-                .as_ref()
-                .map_or(&[][..], |state| &state.emitters[..])
-        }
-        if emitters(&self.tools.projected_guides) != emitters(&projection) {
+        if wireframe_changed {
             let mut vertices = Vec::new();
-            for &emitter in emitters(&projection) {
-                crate::emitter_wireframe::append_vertices(emitter, &mut vertices);
+            for &emitter in &emitters {
+                emitter.append_vertices(&mut vertices, &mut self.tools.wireframe_points);
             }
             self.lab.set_emitter_wireframe(vertices);
+            std::mem::swap(&mut self.tools.projected_wireframe, &mut emitters);
             changed = true;
         }
+        self.tools.wireframe_scratch = emitters;
+        let selected = projection.as_ref().and_then(|state| state.selected);
         self.tools.projected_guides = projection;
+        let mut guides = Vec::new();
         if self.tools.guides {
             guides.extend(
-                self.object_markers()
-                    .filter(|(object, _)| {
-                        object.kind != ObjectKind::Emitter && Some(*object) != selected
-                    })
+                self.object_markers(&[ObjectKind::Force, ObjectKind::Collider], selected)
                     .map(|(_, center)| marker(center, 3.0, Color32::from_rgb(192, 158, 136))),
             );
         }
         if self.tools.guides
-            && let Some(object) = self.current_object()
+            && let Some(object) = selected
             && let Some(pose) = self
                 .tools
                 .drag
@@ -804,6 +818,13 @@ mod tests {
         assert!(editor.project_viewport_tools());
         assert!(count(&editor) >= 80);
         assert!(!editor.project_viewport_tools());
+        let mut preview = editor.lab.preview_emitter();
+        preview.options.emission.heat += 0.25;
+        assert!(editor.lab.configure_preview_emitter(preview));
+        assert!(!editor.project_viewport_tools());
+        preview.rotation[0] = 15.0;
+        assert!(editor.lab.configure_preview_emitter(preview));
+        assert!(editor.project_viewport_tools());
         let toggle = UiAction::new(editor.tools.buttons[4], UiActionKind::Activated);
         assert!(editor.route_viewport_tool(&toggle));
         assert!(editor.project_viewport_tools());

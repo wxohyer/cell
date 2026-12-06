@@ -76,7 +76,7 @@ impl ForcePage {
     pub(crate) fn numeric_preview(
         &self,
         lab: &FireLab,
-        force: cell_fire_lab::library::handles::ObjectId,
+        force: cell_fire::library::handles::ObjectId,
         id: WidgetId,
         value: f64,
     ) -> Option<cell_fire_lab::NumericPreview> {

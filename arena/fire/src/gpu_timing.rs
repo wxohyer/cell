@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 
-pub(crate) fn requested() -> bool {
+pub fn requested() -> bool {
     #[cfg(not(target_arch = "wasm32"))]
     return std::env::var_os("CELL_FIRE_LAB_PROFILE").is_some();
     #[cfg(target_arch = "wasm32")]
@@ -10,12 +10,12 @@ pub(crate) fn requested() -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn report(message: &str) {
+pub fn report(message: &str) {
     enqueue("CELL_FIRE_LAB_PROFILE", message.to_owned());
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn frames(message: impl FnOnce() -> String) {
+pub fn frames(message: impl FnOnce() -> String) {
     if std::env::var_os("CELL_FIRE_LAB_METRICS").is_some() {
         enqueue("CELL_FIRE_LAB_METRICS", message());
     }
@@ -63,7 +63,7 @@ fn enqueue(target: &'static str, line: String) {
     }
 }
 
-pub(crate) struct GpuTiming {
+pub struct GpuTiming {
     queries: wgpu::QuerySet,
     resolve: wgpu::Buffer,
     readback: wgpu::Buffer,
@@ -76,14 +76,17 @@ pub(crate) struct GpuTiming {
 }
 
 impl GpuTiming {
-    pub(crate) const FEATURES: wgpu::Features = wgpu::Features::TIMESTAMP_QUERY;
+    pub const FEATURES: wgpu::Features = wgpu::Features::TIMESTAMP_QUERY;
 
-    pub(crate) fn new(
+    pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         labels: &'static [&'static str],
     ) -> Option<Self> {
-        if !requested() || !device.features().contains(Self::FEATURES) {
+        if !requested()
+            || !device.features().contains(Self::FEATURES)
+            || !(1..32).contains(&labels.len())
+        {
             return None;
         }
         let count = labels.len() as u32 * 2;
@@ -119,7 +122,7 @@ impl GpuTiming {
         })
     }
 
-    pub(crate) fn begin(&mut self) {
+    pub fn begin(&mut self) {
         self.frame += 1;
         self.collect();
         self.sample = self.frame.is_multiple_of(60) && self.pending.is_none();
@@ -127,13 +130,13 @@ impl GpuTiming {
     }
 
     fn indices(&self, index: u32) -> Option<(u32, u32)> {
-        self.sample.then(|| {
+        (self.sample && (index as usize) < self.labels.len()).then(|| {
             self.written.set(self.written.get() | (1 << index));
             (index * 2, index * 2 + 1)
         })
     }
 
-    pub(crate) fn compute(&self, index: u32) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
+    pub fn compute(&self, index: u32) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
         let (start, end) = self.indices(index)?;
         Some(wgpu::ComputePassTimestampWrites {
             query_set: &self.queries,
@@ -142,7 +145,7 @@ impl GpuTiming {
         })
     }
 
-    pub(crate) fn render(&self, index: u32) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+    pub fn render(&self, index: u32) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
         let (start, end) = self.indices(index)?;
         Some(wgpu::RenderPassTimestampWrites {
             query_set: &self.queries,
@@ -151,7 +154,7 @@ impl GpuTiming {
         })
     }
 
-    pub(crate) fn finish(&mut self, encoder: &mut wgpu::CommandEncoder) {
+    pub fn finish(&mut self, encoder: &mut wgpu::CommandEncoder) {
         self.sample &= self.written.get() == (1 << self.labels.len()) - 1;
         if self.sample {
             let end = self.labels.len() as u32 * 2;
@@ -166,7 +169,7 @@ impl GpuTiming {
         }
     }
 
-    pub(crate) fn submitted(&mut self) {
+    pub fn submitted(&mut self) {
         if self.sample {
             let (sender, receiver) = std::sync::mpsc::channel();
             self.readback

@@ -1,26 +1,11 @@
 [package]
-name = "cell_fire_lab"
+name = "cell_fire"
 version = "0.1.0"
 edition = "2024"
-
-[lib]
-crate-type = ["cdylib", "rlib"]
-
-[[bin]]
-name = "fire-lab"
-path = "src/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }
 bytemuck = { workspace = true }
-gltf = { workspace = true, features = ["import", "utils", "names", "KHR_texture_transform", "KHR_materials_emissive_strength"] }
 half = { workspace = true }
-eui = { path = "../../eui" }
-eui_components = { workspace = true }
-eui_winit = { workspace = true }
-math = { path = "../../math" }
 web-time = { workspace = true }
 wgpu = { workspace = true }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = { workspace = true }

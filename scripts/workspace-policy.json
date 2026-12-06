@@ -1,5 +1,6 @@
 {
   "normal": {
+    "cell_fire": [],
     "cell_id": [],
     "cell_icons": [
       "cell_graphics"
@@ -489,6 +490,9 @@
     }
   ],
   "edge_reasons": {
+    "cell_fire_lab -> cell_fire": "演示宿主调用通用场景、求解和体积渲染接口。",
+    "fire_editor -> cell_fire": "属性和场景编辑使用引擎的对象类型。",
+    "fire_editor -> cell_fire_lab": "编辑器复用试炼的原生预览宿主、舞台和播放控制。",
     "cell_3d -> cell_ui": "A Scene UI surface refers to the canonical stable UI node identity, which is device-independent and shared by author copies and publication.",
     "cell_editor -> cell_audio": "Application composition binds authorized frozen audio bytes to device output, audition and runtime Owner lifecycle; author and project crates do not own devices.",
     "scene_editor_frontend -> cell_semantics": "Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.",

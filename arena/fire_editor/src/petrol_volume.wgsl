@@ -8,18 +8,7 @@ fn volumeMaterial(f: vec4f, base: vec3f, position: vec3f, params: vec4f) -> Volu
   let mixture = intake * smoothstep(0.008, 0.15, f.w)
       * (1.0 - smoothstep(0.1, 0.45, f.z));
   var albedo = mix(base, vec3f(0.12, 0.56, 1.0), mixture);
-  // 保留求解积累的全部拖尾，在管口到气门之间统一淡入；右侧排气独立显示。
-  field.x *= (1.0 - intake * (1.0 - params.y)) * (1.0 + 0.65 * mixture);
-  // 拖尾在管口内外平滑接续，模型深度仍负责遮挡。
-  let approach = smoothstep(-2.47, -1.21, position.x);
-  let width = mix(0.42, 0.15, approach);
-  let radial = length(vec2f(position.y - 2.78, position.z + 0.10));
-  let trail = 1.0 - smoothstep(width * 0.54, width, radial);
-  let outside = 1.0 - smoothstep(-1.30, -1.08, position.x);
-  field.x *= 1.0 - outside * (1.0 - trail);
-  // 关阀后先让管口和管内的蓝色尾流消散，缸中部分仍受上腔及活塞约束。
-  let runner = 1.0 - smoothstep(-0.48, -0.34, position.x);
-  field.x *= 1.0 - runner * (1.0 - params.z);
+  // 进气混合气只着色，烟雾密度由共享体素场提供。
   let chamber_side = smoothstep(-0.53, -0.34, position.x)
       * (1.0 - smoothstep(0.35, 0.47, position.x));
   field.x *= 1.0 - max(params.w, 0.0) * chamber_side * (1.0 - contained);

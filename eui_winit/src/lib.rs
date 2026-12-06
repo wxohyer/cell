@@ -884,7 +884,7 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                             }
                             Err(HostRenderError::SurfaceRepaint) => {}
                             Err(HostRenderError::Resources(error)) => {
-                                log::error!("GPU frame submission rejected: {error}");
+                                state.log_native_gpu_submission_error(error);
                             }
                             Err(HostRenderError::Surface(error)) => match surface_error_action(&error) {
                                 SurfaceErrorAction::Reconfigure => {
@@ -977,14 +977,9 @@ pub fn run_app<U: EuiApplication>(spec: WindowSpec) -> anyhow::Result<()> {
                     };
                 }
             });
-            scheduler.request_redraw_if_due(&window);
-            let pending = state.poll_gpu_completions(scheduler.is_active());
+            let frame_flow = state.poll_and_schedule_native_frame(&mut scheduler);
             let redraw = state.service_native_cursor_redraw(scheduler.is_active());
-            target.set_control_flow(application_work.preserve_queued_turn(merge_control_flow(redraw, completion_control_flow(
-                scheduler.control_flow(),
-                pending,
-                Instant::now(),
-            ))));
+            target.set_control_flow(application_work.preserve_queued_turn(merge_control_flow(redraw, frame_flow)));
         }
         #[cfg(target_os = "macos")]
         Event::LoopExiting => retire_native_menu(
@@ -1129,8 +1124,8 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
                                     host.scheduler.set_continuous_redraw(false);
                                 }
                                 Err(HostRenderError::SurfaceRepaint) => {}
-                            Err(HostRenderError::Resources(error)) => {
-                                    log::error!("GPU frame submission rejected: {error}");
+                                Err(HostRenderError::Resources(error)) => {
+                                    host.state.log_native_gpu_submission_error(error);
                                 }
                                 Err(HostRenderError::Surface(error)) => match surface_error_action(&error) {
                                     SurfaceErrorAction::Reconfigure => {
@@ -1317,11 +1312,9 @@ pub fn run_multi_window_app<U: MultiWindowEuiApplication>(spec: WindowSpec) -> a
             });
             let mut control_flow = ControlFlow::Wait;
             for host in windows.values_mut() {
-                host.scheduler.request_redraw_if_due(&host.state.window);
-                let pending = host.state.poll_gpu_completions(host.scheduler.is_active());
                 control_flow = merge_control_flow(
                     control_flow,
-                    completion_control_flow(host.scheduler.control_flow(), pending, Instant::now()),
+                    host.state.poll_and_schedule_native_frame(&mut host.scheduler),
                 );
                 control_flow = merge_control_flow(control_flow, host.state.service_native_cursor_redraw(host.scheduler.is_active()));
             }
@@ -1465,6 +1458,21 @@ fn completion_control_flow(flow: ControlFlow, pending: bool, now: Instant) -> Co
     } else {
         flow
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn native_frame_control_flow(
+    scheduler: &FrameScheduler,
+    submission_deferred: bool,
+    pending: bool,
+    now: Instant,
+) -> ControlFlow {
+    let drawing = if submission_deferred {
+        ControlFlow::Wait
+    } else {
+        scheduler.control_flow()
+    };
+    completion_control_flow(drawing, pending, now)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -2785,15 +2793,16 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
         } else {
             None
         };
-        let bootstrap =
-            match initialize_with_optional_features(
-                Arc::clone(&window),
-                U::gpu_requirements(),
-                U::optional_gpu_features(),
-            ).await {
-                Ok(bootstrap) => bootstrap,
-                Err(error) => return Err((error.into(), app)),
-            };
+        let bootstrap = match initialize_with_optional_features(
+            Arc::clone(&window),
+            U::gpu_requirements(),
+            U::optional_gpu_features(),
+        )
+        .await
+        {
+            Ok(bootstrap) => bootstrap,
+            Err(error) => return Err((error.into(), app)),
+        };
         if bootstrap
             .context
             .device_resources()
@@ -3521,6 +3530,33 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             || self.submitted_readback_pending()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_and_schedule_native_frame(&mut self, scheduler: &mut FrameScheduler) -> ControlFlow {
+        let pending = self.poll_gpu_completions(scheduler.is_active());
+        // 等待在途提交回收时，让完成轮询唤醒窗口，避免 Max 模式空转重绘。
+        if !self.gpu_submission_deferred {
+            scheduler.request_redraw_if_due(&self.window);
+        }
+        native_frame_control_flow(
+            scheduler,
+            self.gpu_submission_deferred,
+            pending,
+            Instant::now(),
+        )
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn log_native_gpu_submission_error(
+        &self,
+        error: render::core::resource_budget::ResourceBudgetError,
+    ) {
+        if self.gpu_submission_deferred {
+            log::debug!("GPU frame submission deferred: {error}");
+        } else {
+            log::error!("GPU frame submission rejected: {error}");
+        }
+    }
+
     fn submitted_readback_pending(&self) -> bool {
         if !self
             .bootstrap
@@ -3690,15 +3726,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             self.surface_cache.record_submission_deferred();
         }
         #[cfg(target_arch = "wasm32")]
-        if self.gpu_submission_deferred {
-            // Real queue completion only. Ordinary pending work does not request new frames.
-            let window = Arc::downgrade(&self.window);
-            domain.queue().on_submitted_work_done(move || {
-                if let Some(window) = window.upgrade() {
-                    window.request_redraw();
-                }
-            });
-        }
+        self.arm_resource_completion_wake();
     }
 
     fn render(&mut self) -> Result<HostFrameStats, HostRenderError> {
@@ -3759,17 +3787,7 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             .viewport_preparation
             .prepare(&self.bootstrap.context, &mut self.renderer)
         {
-            self.gpu_submission_deferred = matches!(
-                error,
-                render::core::resource_budget::ResourceBudgetError::LimitExceeded(_)
-                    | render::core::resource_budget::ResourceBudgetError::Busy
-            ) && self
-                .bootstrap
-                .context
-                .device_resources()
-                .has_pending_frames();
-            #[cfg(target_arch = "wasm32")]
-            self.arm_resource_completion_wake();
+            self.defer_gpu_submission(error);
             return Err(HostRenderError::Resources(error));
         }
         {
@@ -3779,14 +3797,8 @@ impl<'a, U: EuiApplication> HostState<'a, U> {
             // Host later discards that encoder. Defer before invoking any producer;
             // new_frame() only creates pins and does not admit a submission slot.
             if let Err(error) = host_surface_frame_admission(context.device_resources().budget()) {
-                self.gpu_submission_deferred = matches!(
-                    error,
-                    render::core::resource_budget::ResourceBudgetError::LimitExceeded(_)
-                        | render::core::resource_budget::ResourceBudgetError::Busy
-                ) && context.device_resources().has_pending_frames();
+                self.defer_gpu_submission(error);
                 log::debug!(target: "cell_host_trace", "window={:?} producer frame deferred before encode: {error}", self.window.id());
-                #[cfg(target_arch = "wasm32")]
-                self.arm_resource_completion_wake();
                 return Err(HostRenderError::Resources(error));
             }
         }
@@ -5104,6 +5116,22 @@ mod tests {
             completion_control_flow(ControlFlow::Poll, true, now),
             ControlFlow::Poll
         );
+    }
+
+    #[test]
+    fn max_policy_waits_during_submission_backpressure_and_recovers_after_retirement() {
+        let mut scheduler = FrameScheduler::default();
+        scheduler.set_frame_policy(FramePolicy::Max);
+        let now = Instant::now();
+        assert_eq!(
+            native_frame_control_flow(&scheduler, true, true, now),
+            ControlFlow::WaitUntil(now + std::time::Duration::from_millis(16))
+        );
+        assert_eq!(
+            native_frame_control_flow(&scheduler, false, true, now),
+            ControlFlow::Poll
+        );
+        assert_eq!(scheduler.frame_policy(), FramePolicy::Max);
     }
 
     #[test]

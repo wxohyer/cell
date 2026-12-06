@@ -5,7 +5,8 @@ edition = "2024"
 
 [dependencies]
 anyhow = { workspace = true }
-cell_fire_lab = { path = "../fire" }
+cell_fire = { path = "../fire" }
+cell_fire_lab = { path = "../fire_lab" }
 cell_icons = { workspace = true, features = ["builtin"] }
 eui = { path = "../../eui", features = ["color-picker"] }
 eui_components = { workspace = true }

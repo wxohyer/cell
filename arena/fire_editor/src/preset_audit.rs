@@ -10,13 +10,62 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use eui::ExternalImageId;
-use eui_winit::{HostFrameStats, UiGpuFrame};
+use eui_winit::UiGpuFrame;
 
 use crate::preset_catalog::{PRESETS, find};
 
 const CAPTURE_AFTER: Duration = Duration::from_millis(1700);
 const MEASURE_AFTER: Duration = Duration::from_secs(3);
 const MEASURE_FOR: Duration = Duration::from_secs(6);
+const MAX_STEP_GAP: Duration = Duration::from_millis(250);
+
+struct Measurement {
+    start: Instant,
+    first_step: u64,
+    last_present: Instant,
+    last_step_at: Instant,
+    last_step: u64,
+    longest_gap: Duration,
+    step_regressed: bool,
+}
+
+impl Measurement {
+    fn new(now: Instant, tick: u64) -> Self {
+        Self {
+            start: now,
+            first_step: tick,
+            last_present: now,
+            last_step_at: now,
+            last_step: tick,
+            longest_gap: Duration::ZERO,
+            step_regressed: false,
+        }
+    }
+
+    fn presented(&mut self, now: Instant, tick: u64) -> Duration {
+        let interval = now - self.last_present;
+        self.last_present = now;
+        self.longest_gap = self.longest_gap.max(now - self.last_step_at);
+        self.step_regressed |= tick < self.last_step;
+        if tick != self.last_step {
+            self.last_step = tick;
+            self.last_step_at = now;
+        }
+        interval
+    }
+
+    fn status(&self) -> &'static str {
+        if self.step_regressed {
+            "采样期间模拟步数回退"
+        } else if self.last_step == self.first_step {
+            "模拟步数未增加"
+        } else if self.longest_gap > MAX_STEP_GAP {
+            "模拟步数长时间未增加"
+        } else {
+            "成功"
+        }
+    }
+}
 
 pub(crate) struct PresetAudit {
     directory: PathBuf,
@@ -25,7 +74,7 @@ pub(crate) struct PresetAudit {
     presets: Vec<&'static str>,
     current: Option<&'static str>,
     started: Option<Instant>,
-    measured: Option<(Instant, u64)>,
+    measured: Option<Measurement>,
     intervals: Vec<f64>,
     capture: Option<Capture>,
     captured: bool,
@@ -70,7 +119,7 @@ impl PresetAudit {
         };
         writeln!(
             audit.log,
-            "预设\t采样秒数\t呈现帧率\t模拟步频\tP95 毫秒\t截图\t状态"
+            "预设\t采样秒数\t呈现帧率\t模拟步频\tP95 毫秒\t截图\t状态\t起始步\t结束步\t最长步间隔毫秒"
         )?;
         Ok(Some(audit))
     }
@@ -147,13 +196,7 @@ impl PresetAudit {
         });
     }
 
-    pub(crate) fn observe(
-        &mut self,
-        focused: bool,
-        tick: u64,
-        stats: HostFrameStats,
-        error: Option<&str>,
-    ) {
+    pub(crate) fn observe(&mut self, focused: bool, tick: u64, playing: bool, error: Option<&str>) {
         let Some(key) = self.current else {
             return;
         };
@@ -176,14 +219,20 @@ impl PresetAudit {
         if !focused {
             return;
         }
+        if !playing {
+            self.fail("验收期间播放暂停");
+            return;
+        }
         let now = Instant::now();
         let start = *self.started.get_or_insert(now);
         if now - start < MEASURE_AFTER || !self.captured {
             return;
         }
-        if let Some((from, first_step)) = self.measured {
-            self.intervals.push(stats.frame_interval_ms);
-            let span = now - from;
+        if let Some(sample) = &mut self.measured {
+            // 宿主可能在呈现之间处理额外的输入批次。用呈现回执间隔计算 P95。
+            self.intervals
+                .push(sample.presented(now, tick).as_secs_f64() * 1_000.0);
+            let span = now - sample.start;
             if span < MEASURE_FOR {
                 return;
             }
@@ -191,17 +240,20 @@ impl PresetAudit {
             let seconds = span.as_secs_f64();
             let frames = self.intervals.len();
             let p95 = self.intervals[(frames * 95).div_ceil(100) - 1];
+            let status = sample.status();
             if let Err(error) = writeln!(
                 self.log,
-                "{key}\t{seconds:.3}\t{:.3}\t{:.3}\t{p95:.3}\t{key}.png\t成功",
+                "{key}\t{seconds:.3}\t{:.3}\t{:.3}\t{p95:.3}\t{key}.png\t{status}\t{}\t{tick}\t{:.3}",
                 frames as f64 / seconds,
-                tick.saturating_sub(first_step) as f64 / seconds,
+                tick.saturating_sub(sample.first_step) as f64 / seconds,
+                sample.first_step,
+                sample.longest_gap.as_secs_f64() * 1_000.0,
             ) {
                 eprintln!("写入预设验收记录失败：{error}");
             }
             self.current = None;
         } else {
-            self.measured = Some((now, tick));
+            self.measured = Some(Measurement::new(now, tick));
         }
     }
 
@@ -210,6 +262,26 @@ impl PresetAudit {
             let error = error.replace(['\t', '\n'], " ");
             let _ = writeln!(self.log, "{key}\t\t\t\t\t\t{error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn steady_presentation_does_not_hide_stalled_simulation() {
+        let start = Instant::now();
+        let frame = Duration::from_millis(16);
+        let mut sample = Measurement::new(start, 180);
+        for index in 1..=20 {
+            assert_eq!(sample.presented(start + frame * index, 180), frame);
+        }
+        assert_eq!(sample.status(), "模拟步数未增加");
+        sample.presented(start + frame * 21, 181);
+        assert_eq!(sample.status(), "模拟步数长时间未增加");
+        sample.presented(start + frame * 22, 1);
+        assert_eq!(sample.status(), "采样期间模拟步数回退");
     }
 }
 

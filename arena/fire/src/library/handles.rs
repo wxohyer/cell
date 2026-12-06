@@ -177,7 +177,7 @@ pub enum EmitterShape {
     Box,
     Disk,
     Torus,
-    Letters,
+    Mesh,
 }
 
 /// 临时预览的发射状态。持续和爆发各自保留发射量。
@@ -213,6 +213,13 @@ impl Default for EmitterPreviewState {
     }
 }
 
+/// 可独立保存的发射网格，三角形使用发射器的局部坐标。
+#[derive(Clone, Debug)]
+pub struct EmitterMesh {
+    pub triangles: Vec<[f64; 3]>,
+    pub collides: bool,
+}
+
 #[derive(Clone)]
 pub struct Emitter {
     id: ObjectId,
@@ -220,8 +227,8 @@ pub struct Emitter {
     transform: RigidTransform,
     mesh: Option<MeshEmitter>,
     preview: Option<EmitterPreviewState>,
-    letter_triangles: Option<Vec<[f64; 3]>>,
-    letter_collider: Option<Collider>,
+    preview_geometry: Option<EmitterMesh>,
+    preview_collider: Option<Collider>,
 }
 
 impl Emitter {
@@ -239,8 +246,8 @@ impl Emitter {
             options: options.validate()?,
             transform,
             mesh: None,
-            letter_triangles: None,
-            letter_collider: None,
+            preview_geometry: None,
+            preview_collider: None,
             preview: Some(EmitterPreviewState {
                 rotation: transform.angles_xyz(),
                 ..EmitterPreviewState::default()
@@ -295,7 +302,7 @@ impl Emitter {
         if let Some(preview) = &mut self.preview {
             preview.rotation = transform.angles_xyz();
         }
-        if let Some(collider) = &mut self.letter_collider {
+        if let Some(collider) = &mut self.preview_collider {
             collider.set_transform(transform);
         }
         if let Some(mesh) = &mut self.mesh {
@@ -335,6 +342,7 @@ impl Emitter {
         preview: EmitterPreview,
         cell_size: f32,
         seed: u32,
+        geometry: Option<EmitterMesh>,
     ) -> Result<()> {
         let previous = self
             .preview
@@ -343,14 +351,16 @@ impl Emitter {
         let burst = preview.burst.validate()?;
         options::vector(preview.size, "盒体发射尺寸", 0.01, 16.0)?;
         let transform = RigidTransform::euler_xyz(preview.position, preview.rotation)?;
-        let geometry_changed = previous.shape != preview.shape
+        let geometry_changed = geometry.is_some()
+            || previous.shape != preview.shape
             || match preview.shape {
                 EmitterShape::Sphere => false,
-                EmitterShape::Box | EmitterShape::Letters => previous.size != preview.size,
+                EmitterShape::Box | EmitterShape::Mesh => previous.size != preview.size,
                 EmitterShape::Disk | EmitterShape::Torus => options.radius != self.options.radius,
             };
         if geometry_changed {
-            let authored = self.scaled_letter_triangles(preview.shape, preview.size);
+            let source = geometry.as_ref().or(self.preview_geometry.as_ref());
+            let authored = Self::scaled_preview_triangles(source, preview.shape, preview.size);
             let mesh = Self::preview_mesh(
                 preview.shape,
                 preview.size,
@@ -362,13 +372,17 @@ impl Emitter {
             )?;
             let collider = authored
                 .as_deref()
+                .filter(|_| source.is_some_and(|mesh| mesh.collides))
                 .map(|triangles| Collider::mesh(triangles, None, transform))
                 .transpose()?;
             self.mesh = mesh;
-            self.letter_collider = collider;
+            self.preview_collider = collider;
             self.transform = transform;
         } else {
             self.set_transform(transform);
+        }
+        if let Some(geometry) = geometry {
+            self.preview_geometry = Some(geometry);
         }
         self.options = options;
         self.preview = Some(EmitterPreviewState {
@@ -381,43 +395,24 @@ impl Emitter {
         Ok(())
     }
 
-    pub(super) fn set_letter_mesh(
-        &mut self,
-        triangles: Vec<[f64; 3]>,
-        cell_size: f32,
-        seed: u32,
-    ) -> Result<()> {
-        let preview = self
-            .preview
-            .filter(|preview| preview.shape == EmitterShape::Letters)
-            .ok_or_else(|| anyhow::anyhow!("发射器必须使用文字形状"))?;
-        let scaled = Self::scale_triangles(&triangles, preview.size);
-        let mesh = Self::preview_mesh(
-            preview.shape,
-            preview.size,
-            self.options.radius,
-            self.transform,
-            cell_size,
-            seed,
-            Some(&scaled),
-        )?;
-        let collider = Collider::mesh(&scaled, None, self.transform)?;
-        self.mesh = mesh;
-        self.letter_triangles = Some(triangles);
-        self.letter_collider = Some(collider);
-        Ok(())
+    pub(super) fn has_preview_mesh(&self) -> bool {
+        self.preview_geometry.is_some()
     }
 
-    pub(super) fn letter_collider_mut(&mut self) -> Option<&mut Collider> {
+    pub(super) fn preview_collider_mut(&mut self) -> Option<&mut Collider> {
         if self.uses_burst() {
             return None;
         }
-        self.letter_collider.as_mut()
+        self.preview_collider.as_mut()
     }
 
-    fn scaled_letter_triangles(&self, shape: EmitterShape, size: Vec3) -> Option<Vec<[f64; 3]>> {
-        let triangles = self.letter_triangles.as_deref()?;
-        (shape == EmitterShape::Letters).then(|| Self::scale_triangles(triangles, size))
+    fn scaled_preview_triangles(
+        geometry: Option<&EmitterMesh>,
+        shape: EmitterShape,
+        size: Vec3,
+    ) -> Option<Vec<[f64; 3]>> {
+        let mesh = geometry?;
+        (shape == EmitterShape::Mesh).then(|| Self::scale_triangles(&mesh.triangles, size))
     }
 
     fn scale_triangles(triangles: &[[f64; 3]], size: Vec3) -> Vec<[f64; 3]> {
@@ -443,6 +438,7 @@ impl Emitter {
         let triangles = if let Some(authored) = authored_triangles {
             authored
         } else {
+            anyhow::ensure!(shape != EmitterShape::Mesh, "缺少发射网格几何");
             generated = super::emitter_geometry::triangles(shape, size, radius);
             &generated
         };
@@ -470,8 +466,12 @@ impl Emitter {
             self.transform,
             cell_size,
             seed,
-            self.scaled_letter_triangles(preview.shape, preview.size)
-                .as_deref(),
+            Self::scaled_preview_triangles(
+                self.preview_geometry.as_ref(),
+                preview.shape,
+                preview.size,
+            )
+            .as_deref(),
         )
     }
 
@@ -665,7 +665,7 @@ impl Collider {
         }
     }
 
-    pub(crate) fn configure_analytic_shape(&mut self, shape: AnalyticCollider) -> Result<bool> {
+    pub fn configure_analytic_shape(&mut self, shape: AnalyticCollider) -> Result<bool> {
         let current = self
             .analytic_shape()
             .context("网格碰撞体不能切换解析形状")?;

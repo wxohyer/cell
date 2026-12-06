@@ -10,40 +10,8 @@ pub(super) fn triangles(shape: EmitterShape, size: [f32; 3], radius: f32) -> Vec
         EmitterShape::Box => box_triangles(size.map(|side| f64::from(side) * 0.5)),
         EmitterShape::Disk => disk_triangles(f64::from(radius)),
         EmitterShape::Torus => torus_triangles(f64::from(radius)),
-        EmitterShape::Letters => letter_triangles(size.map(f64::from)),
+        EmitterShape::Mesh => unreachable!("网格发射需要调用方提供三角形"),
     }
-}
-
-// FIRE 使用独立的无字体字形笔划，舞台使用相同的世界空间边界。
-const LETTERS: [[&str; 5]; 4] = [
-    ["111", "100", "110", "100", "100"],
-    ["111", "010", "010", "010", "111"],
-    ["110", "101", "110", "101", "101"],
-    ["111", "100", "110", "100", "111"],
-];
-
-fn letter_triangles(size: Point) -> Vec<Point> {
-    LETTERS
-        .iter()
-        .flatten()
-        .enumerate()
-        .flat_map(|(line, pixels)| {
-            pixels
-                .bytes()
-                .enumerate()
-                .filter(|(_, pixel)| *pixel == b'1')
-                .flat_map(move |(column, _)| {
-                    let x = (4 * (line / 5) + column) as f64;
-                    let y = (4 - line % 5) as f64;
-                    let center = [(x - 7.0) * 0.255, (y + 0.51) * 0.255, 0.0];
-                    box_triangles([0.128, 0.128, 0.13])
-                        .into_iter()
-                        .map(move |point| {
-                            std::array::from_fn(|axis| (point[axis] + center[axis]) * size[axis])
-                        })
-                })
-        })
-        .collect()
 }
 
 fn box_triangles(half: Point) -> Vec<Point> {

@@ -11,7 +11,7 @@ use crate::engine::{
 };
 
 /// 网页的固定点光源槽位数，按相机位置的照度排名。
-pub(crate) const FIXED_LIGHTS: usize = 4;
+pub const FIXED_LIGHTS: usize = 4;
 
 #[derive(Clone, Copy, Debug)]
 pub struct LightAnchor {

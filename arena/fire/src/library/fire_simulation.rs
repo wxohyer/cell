@@ -6,7 +6,7 @@ use anyhow::{Context, Result, ensure};
 
 use super::{
     handles::{
-        Collider, ColliderFrame, Emitter, EmitterPreview, Explosion, Force, ObjectId,
+        Collider, ColliderFrame, Emitter, EmitterMesh, EmitterPreview, Explosion, Force, ObjectId,
         RigidTransform, Source, SourceShape,
     },
     options::{
@@ -17,6 +17,14 @@ use super::{
     scene_volume_renderer::{SceneVolumeRenderer, VolumeView},
 };
 use crate::engine::volume_lighting::RenderSource;
+
+/// 仅供视口求解和渲染读取的数字草稿。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NumericPreview {
+    Simulation(SimulationOptions),
+    Emitter(ObjectId, EmitterOptions),
+    Force(ObjectId, ForceOptions),
+}
 
 pub const FIXED_DT: f64 = 1.0 / 60.0;
 
@@ -86,15 +94,22 @@ pub struct FireSimulation {
     debug_bricks: bool,
 }
 
-/// 临时试炼的对象和配置快照。GPU 场、模拟时钟和对象标识分配器不参与历史。
+/// 场景配置快照。恢复时保留当前对象标识分配进度，GPU 场和模拟时钟由宿主管理。
 #[derive(Clone)]
 pub struct PreviewConfiguration {
-    pub(crate) grid: SimulationGrid,
+    next_id: ObjectId,
+    grid: SimulationGrid,
     options: SimulationOptions,
     emitters: BTreeMap<ObjectId, Emitter>,
     explosions: BTreeMap<ObjectId, Explosion>,
     forces: BTreeMap<ObjectId, Force>,
     colliders: BTreeMap<ObjectId, Collider>,
+}
+
+impl PreviewConfiguration {
+    pub fn grid(&self) -> SimulationGrid {
+        self.grid
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -158,23 +173,52 @@ impl FireSimulation {
     pub fn options(&self) -> SimulationOptions {
         self.options
     }
-    // 仅在求解与绘制期间覆盖配置，退出时用同一次交换复原。
-    pub(crate) fn swap_numeric_preview(&mut self, draft: &mut crate::NumericPreview) {
+    /// 检查临时参数能否应用于当前对象及其已分配的网格。
+    pub fn validate_numeric_preview(&self, draft: NumericPreview) -> Option<NumericPreview> {
+        use NumericPreview::*;
         match draft {
-            crate::NumericPreview::Simulation(options) => {
-                std::mem::swap(&mut self.options, options)
+            Simulation(options) if options.grid.max_voxels == self.options().grid.max_voxels => {
+                options.validate().ok().map(Simulation)
             }
-            crate::NumericPreview::Emitter(id, options) => {
+            Emitter(id, options)
+                if self
+                    .emitter(id)
+                    .is_some_and(|emitter| emitter.options().radius == options.radius) =>
+            {
+                options.validate().ok().map(|options| Emitter(id, options))
+            }
+            Force(id, options)
+                if self.force(id).is_some_and(|force| {
+                    std::mem::discriminant(&force.options().field)
+                        == std::mem::discriminant(&options.field)
+                }) =>
+            {
+                options.validate().ok().map(|options| Force(id, options))
+            }
+            _ => None,
+        }
+    }
+
+    // 仅在求解与绘制期间覆盖配置，退出时用同一次交换复原。
+    pub fn swap_numeric_preview(&mut self, draft: &mut NumericPreview) -> bool {
+        let Some(validated) = self.validate_numeric_preview(*draft) else {
+            return false;
+        };
+        *draft = validated;
+        match draft {
+            NumericPreview::Simulation(options) => std::mem::swap(&mut self.options, options),
+            NumericPreview::Emitter(id, options) => {
                 if let Some(emitter) = self.emitters.get_mut(id) {
                     emitter.swap_numeric_options(options);
                 }
             }
-            crate::NumericPreview::Force(id, options) => {
+            NumericPreview::Force(id, options) => {
                 if let Some(force) = self.forces.get_mut(id) {
                     force.swap_options(options);
                 }
             }
         }
+        true
     }
 
     pub fn grid(&self) -> SimulationGrid {
@@ -182,7 +226,7 @@ impl FireSimulation {
     }
 
     /// 仅在宿主已准备好对应的新求解器后替换网格，保留场景对象和参数。
-    pub(crate) fn replace_grid(&mut self, grid: SimulationGrid) -> Result<()> {
+    pub fn replace_grid(&mut self, grid: SimulationGrid) -> Result<()> {
         let grid = grid.validate()?;
         if grid.voxel_size != self.grid.voxel_size || grid.seed != self.grid.seed {
             // 几何采样的偏移和密度取决于体素尺寸，准备齐全后才替换预览样本。
@@ -204,8 +248,9 @@ impl FireSimulation {
         Ok(())
     }
 
-    pub(crate) fn preview_configuration(&self) -> PreviewConfiguration {
+    pub fn preview_configuration(&self) -> PreviewConfiguration {
         PreviewConfiguration {
+            next_id: self.next_id,
             grid: self.grid,
             options: self.options,
             emitters: self.emitters.clone(),
@@ -215,7 +260,12 @@ impl FireSimulation {
         }
     }
 
-    pub(crate) fn restore_preview_configuration(&mut self, snapshot: &PreviewConfiguration) {
+    pub fn restore_preview_configuration(&mut self, snapshot: &PreviewConfiguration) -> Result<()> {
+        ensure!(
+            self.grid == snapshot.grid,
+            "恢复配置前须先准备相同的模拟网格"
+        );
+        self.next_id = self.next_id.max(snapshot.next_id);
         self.options = snapshot.options;
         self.emitters.clone_from(&snapshot.emitters);
         self.explosions.clone_from(&snapshot.explosions);
@@ -223,9 +273,10 @@ impl FireSimulation {
         self.colliders.clone_from(&snapshot.colliders);
         self.pending.clear();
         self.bursts.clear();
+        Ok(())
     }
 
-    pub(crate) fn object_pose(&self, id: ObjectId) -> Option<ObjectPose> {
+    pub fn object_pose(&self, id: ObjectId) -> Option<ObjectPose> {
         use super::options::ForceField::*;
         if let Some(emitter) = self.emitter_preview(id) {
             return Some(ObjectPose {
@@ -255,13 +306,16 @@ impl FireSimulation {
         })
     }
 
-    pub(crate) fn rotate_object_pose(
+    pub fn rotate_object_pose(
         &self,
         id: ObjectId,
         mut pose: ObjectPose,
         axis: usize,
         degrees: f32,
     ) -> Option<ObjectPose> {
+        if axis >= 3 || !degrees.is_finite() {
+            return None;
+        }
         let rotation = pose.rotation?;
         if self.force(id).is_some() {
             let mut direction = angles_axis(rotation);
@@ -280,7 +334,7 @@ impl FireSimulation {
         Some(pose)
     }
 
-    pub(crate) fn set_object_pose(&mut self, id: ObjectId, pose: ObjectPose) -> Result<()> {
+    pub fn set_object_pose(&mut self, id: ObjectId, pose: ObjectPose) -> Result<()> {
         use super::options::ForceField::*;
         if let Some(mut emitter) = self.emitter_preview(id) {
             emitter.position = pose.position;
@@ -368,8 +422,22 @@ impl FireSimulation {
         id: ObjectId,
         preview: EmitterPreview,
     ) -> Result<()> {
+        self.configure_emitter_preview_with_mesh(id, preview, None)
+    }
+
+    /// 原子更新预览和可选发射网格。切换到其他形状后仍保留此网格。
+    pub fn configure_emitter_preview_with_mesh(
+        &mut self,
+        id: ObjectId,
+        preview: EmitterPreview,
+        mesh: Option<EmitterMesh>,
+    ) -> Result<()> {
+        ensure!(
+            mesh.is_none() || preview.shape == super::handles::EmitterShape::Mesh,
+            "替换发射网格需要使用网格形状"
+        );
         let emitter = self.emitters.get_mut(&id).context("发射器不存在")?;
-        emitter.configure_preview(preview, self.grid.voxel_size, self.grid.seed)?;
+        emitter.configure_preview(preview, self.grid.voxel_size, self.grid.seed, mesh)?;
         if preview.burst_mode {
             for targets in self
                 .forces
@@ -382,16 +450,10 @@ impl FireSimulation {
         Ok(())
     }
 
-    /// 使用舞台字形作为发射表面和碰撞体，保留原有的发射器标识。
-    pub fn set_emitter_letter_mesh(
-        &mut self,
-        id: ObjectId,
-        triangles: Vec<[f64; 3]>,
-    ) -> Result<()> {
+    pub fn has_emitter_preview_mesh(&self, id: ObjectId) -> bool {
         self.emitters
-            .get_mut(&id)
-            .context("发射器不存在")?
-            .set_letter_mesh(triangles, self.grid.voxel_size, self.grid.seed)
+            .get(&id)
+            .is_some_and(Emitter::has_preview_mesh)
     }
 
     pub fn trigger_emitter_burst(&mut self, owner: ObjectId) -> Result<()> {
@@ -446,16 +508,34 @@ impl FireSimulation {
         options: ForceOptions,
         targets: Option<Vec<ObjectId>>,
     ) -> Result<ObjectId> {
-        ensure!(
-            targets
-                .iter()
-                .flatten()
-                .all(|id| self.emitters.contains_key(id)),
-            "力场包含未知的发射器目标"
-        );
+        self.validate_force_targets(targets.as_deref())?;
         let id = self.next_id()?;
         self.forces.insert(id, Force::new(options, targets)?);
         Ok(id)
+    }
+
+    fn validate_force_targets(&self, targets: Option<&[ObjectId]>) -> Result<()> {
+        ensure!(
+            targets
+                .unwrap_or_default()
+                .iter()
+                .all(|id| self.emitters.contains_key(id)),
+            "力场包含未知的发射器目标"
+        );
+        Ok(())
+    }
+
+    /// 同时验证力场参数和发射器关联，再替换现有力场。
+    pub fn configure_force(
+        &mut self,
+        id: ObjectId,
+        options: ForceOptions,
+        targets: Option<Vec<ObjectId>>,
+    ) -> Result<()> {
+        self.validate_force_targets(targets.as_deref())?;
+        let force = self.forces.get_mut(&id).context("未知的力场")?;
+        *force = Force::new(options, targets)?;
+        Ok(())
     }
 
     pub fn force(&self, id: ObjectId) -> Option<&Force> {
@@ -582,7 +662,7 @@ impl FireSimulation {
             .chain(
                 self.emitters
                     .values_mut()
-                    .filter_map(Emitter::letter_collider_mut),
+                    .filter_map(Emitter::preview_collider_mut),
             )
             .map(|collider| collider.frame(self.grid.voxel_size))
             .collect::<Result<_>>()?;
@@ -813,7 +893,7 @@ mod tests {
     }
 
     #[test]
-    fn authored_letter_mesh_tracks_the_preview_and_grid() {
+    fn authored_mesh_tracks_the_preview_and_grid() {
         use crate::library::{emitter_geometry, handles::EmitterShape};
 
         let mut simulation =
@@ -825,10 +905,23 @@ mod tests {
             )
             .unwrap();
         let mut preview = simulation.emitter_preview(id).unwrap();
-        preview.shape = EmitterShape::Letters;
-        simulation.configure_emitter_preview(id, preview).unwrap();
-        let mesh = emitter_geometry::triangles(EmitterShape::Box, [1.0; 3], 1.0);
-        simulation.set_emitter_letter_mesh(id, mesh).unwrap();
+        preview.shape = EmitterShape::Mesh;
+        assert!(simulation.configure_emitter_preview(id, preview).is_err());
+        assert_eq!(
+            simulation.emitter_preview(id).unwrap().shape,
+            EmitterShape::Sphere
+        );
+        let triangles = emitter_geometry::triangles(EmitterShape::Box, [1.0; 3], 1.0);
+        simulation
+            .configure_emitter_preview_with_mesh(
+                id,
+                preview,
+                Some(EmitterMesh {
+                    triangles,
+                    collides: true,
+                }),
+            )
+            .unwrap();
 
         let check_mesh = |simulation: &mut FireSimulation, expected_area: f32| {
             let frame = simulation.collect_frame().unwrap();
@@ -845,7 +938,7 @@ mod tests {
                 },
             ] = frame.colliders.as_slice()
             else {
-                panic!("文字发射器应提供同一网格的碰撞体")
+                panic!("发射器应提供同一网格的碰撞体")
             };
             assert!(occupancy_words.iter().any(|&word| word != 0));
             (*origin, *shape)
@@ -859,7 +952,7 @@ mod tests {
         preview.shape = EmitterShape::Sphere;
         simulation.configure_emitter_preview(id, preview).unwrap();
         assert!(simulation.collect_frame().unwrap().colliders.is_empty());
-        preview.shape = EmitterShape::Letters;
+        preview.shape = EmitterShape::Mesh;
         preview.size = [2.0; 3];
         simulation.configure_emitter_preview(id, preview).unwrap();
         let (_, scaled_shape) = check_mesh(&mut simulation, 24.0);
@@ -902,6 +995,33 @@ mod tests {
         ));
         assert!(simulation.remove(copy));
         assert!(simulation.collect_frame().unwrap().colliders.is_empty());
+    }
+
+    #[test]
+    fn restoring_a_snapshot_preserves_ids_and_rejects_a_different_grid() {
+        let grid = SimulationGrid::default();
+        let options = SimulationOptions::default();
+        let mut source = FireSimulation::new(grid, options).unwrap();
+        let emitter = EmitterOptions::preset(options::EmitterKind::Fire);
+        let id = source
+            .add_emitter(emitter, RigidTransform::default())
+            .unwrap();
+        let snapshot = source.preview_configuration();
+        let mut target = FireSimulation::new(grid, options).unwrap();
+        target.restore_preview_configuration(&snapshot).unwrap();
+        let next = target
+            .add_emitter(emitter, RigidTransform::default())
+            .unwrap();
+        assert!(next > id);
+
+        target
+            .replace_grid(SimulationGrid {
+                voxel_size: 0.123,
+                ..grid
+            })
+            .unwrap();
+        assert!(target.restore_preview_configuration(&snapshot).is_err());
+        assert!(target.emitter(next).is_some());
     }
 
     #[test]

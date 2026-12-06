@@ -20,8 +20,6 @@ const STROKE_STEPS: u64 = CYCLE_STEPS / 4;
 const IGNITION: u64 = 2 * STROKE_STEPS;
 const POWER_END: u64 = 339;
 const INTAKE_MOUTH: f32 = 0.60;
-const INTAKE_REVEAL_END: f32 = 0.68;
-const INTAKE_TRAIL_FADE: u64 = 50;
 const EXHAUST_PULSE_STEPS: u64 = 14;
 const EXHAUST_CLOSE_TAPER: u64 = 12;
 const EXHAUST_TAIL_STEPS: u64 = 42;
@@ -372,36 +370,6 @@ impl IntakeAnimation {
 }
 
 impl PetrolRuntime {
-    fn intake_visibility(&self, scene: &FireSimulation, tick: u64) -> f32 {
-        let Some(intake) = self.intake else {
-            return 1.0;
-        };
-        let progress = intake.progress(tick);
-        if progress >= INTAKE_REVEAL_END {
-            return 1.0;
-        }
-        let has_disk = self.emitters.iter().any(|&(id, role)| {
-            role == PetrolRole::IntakeDisk
-                && scene.emitter_preview(id).is_some_and(|emitter| {
-                    emitter.options.active
-                        && !emitter.burst_mode
-                        && emitter.shape == EmitterShape::Disk
-                })
-        });
-        if !has_disk {
-            return 1.0;
-        }
-        // 口外先累积整条拖尾，越过管口后按固定步一起淡入。
-        smooth_unit((progress - INTAKE_MOUTH) / (INTAKE_REVEAL_END - INTAKE_MOUTH))
-    }
-
-    fn intake_tail(&self, tick: u64) -> f32 {
-        self.intake.map_or(1.0, |intake| {
-            let age = (tick % CYCLE_STEPS).saturating_sub(intake.end + 1);
-            1.0 - smooth_unit(age as f32 / INTAKE_TRAIL_FADE as f32)
-        })
-    }
-
     fn exhaust_nozzle_clearance(&self, tick: u64) -> f32 {
         let Some((start, end)) = self.exhaust_window else {
             return 1.0;
@@ -703,8 +671,8 @@ impl PreviewScript for PetrolRuntime {
             // 仅传递随时间变化的材质参数，剖切尺寸在演示着色器中定义。
             volume_material: [
                 crown,
-                self.intake_visibility(scene, tick),
-                self.intake_tail(tick),
+                0.0,
+                0.0,
                 // 正值是缸内混合气浓度，负值是排气关阀后喷口的清空进度。
                 if chamber[3] == 2.0 {
                     chamber[1]
@@ -838,11 +806,6 @@ mod tests {
         let mut seated = authored;
         intake.apply(&mut seated, end + 1);
         assert_eq!(seated, authored);
-        assert_eq!(runtime.intake_visibility(&preset.scene, mouth), 0.0);
-        let after_crossing = runtime.intake_visibility(&preset.scene, mouth + 3);
-        assert!(after_crossing > 0.0 && after_crossing < 1.0);
-        assert_eq!(runtime.intake_visibility(&preset.scene, end), 1.0);
-        assert_eq!(runtime.intake_visibility(&preset.scene, CYCLE_STEPS), 0.0);
     }
 
     #[test]
@@ -912,11 +875,6 @@ mod tests {
             preset.petrol_emitters,
         )
         .unwrap();
-        let end = runtime.intake.unwrap().end;
-        let closed = end + 1;
-        assert_eq!(runtime.intake_tail(closed), 1.0);
-        assert!((runtime.intake_tail(closed + INTAKE_TRAIL_FADE / 2) - 0.5).abs() < 1e-6);
-        assert_eq!(runtime.intake_tail(closed + INTAKE_TRAIL_FADE), 0.0);
         let early = runtime.appearance(&preset.scene, STROKE_STEPS).overlay;
         let late = runtime.appearance(&preset.scene, IGNITION - 1).overlay;
         assert_eq!(early[3], 2.0);

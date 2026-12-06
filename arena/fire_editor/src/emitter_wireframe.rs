@@ -5,7 +5,7 @@ use std::{
     sync::OnceLock,
 };
 
-use cell_fire_lab::library::handles::{EmitterPreview, EmitterShape, RigidTransform};
+use cell_fire::library::handles::{EmitterPreview, EmitterShape, RigidTransform};
 
 struct Mesh {
     vertices: Vec<[f32; 3]>,
@@ -61,7 +61,7 @@ fn geometry(shape: EmitterShape) -> &'static Mesh {
                 [-r * z, y, r * x]
             })
         }),
-        EmitterShape::Box | EmitterShape::Letters => BOX.get_or_init(|| Mesh {
+        EmitterShape::Box | EmitterShape::Mesh => BOX.get_or_init(|| Mesh {
             vertices: (0..8)
                 .map(|i| [0, 1, 2].map(|axis| if i & (1 << axis) == 0 { -0.5 } else { 0.5 }))
                 .collect(),
@@ -106,30 +106,47 @@ fn geometry(shape: EmitterShape) -> &'static Mesh {
     }
 }
 
-pub(crate) fn append_vertices(emitter: EmitterPreview, vertices: &mut Vec<[f32; 3]>) {
-    let shape = if emitter.burst_mode {
-        EmitterShape::Sphere
-    } else {
-        emitter.shape
-    };
-    let scale = match shape {
-        EmitterShape::Box | EmitterShape::Letters => emitter.size,
-        _ if emitter.burst_mode => [emitter.burst.radius; 3],
-        _ => [emitter.options.radius; 3],
-    };
-    let mesh = geometry(shape);
-    let Ok(transform) = RigidTransform::euler_xyz(emitter.position, emitter.rotation) else {
-        return;
-    };
-    let points: Vec<_> = mesh
-        .vertices
-        .iter()
-        .map(|point| {
-            let point = std::array::from_fn(|axis| point[axis] * scale[axis]);
+/// 只保留会改变线框几何的字段，发射量与速度等变化无需重传顶点。
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct WireframeGeometry {
+    shape: EmitterShape,
+    scale: [f32; 3],
+    position: [f32; 3],
+    rotation: [f32; 3],
+}
+
+impl WireframeGeometry {
+    pub(crate) fn from_emitter(emitter: EmitterPreview) -> Self {
+        let shape = if emitter.burst_mode {
+            EmitterShape::Sphere
+        } else {
+            emitter.shape
+        };
+        let scale = match shape {
+            EmitterShape::Box | EmitterShape::Mesh => emitter.size,
+            _ if emitter.burst_mode => [emitter.burst.radius; 3],
+            _ => [emitter.options.radius; 3],
+        };
+        Self {
+            shape,
+            scale,
+            position: emitter.position,
+            rotation: emitter.rotation,
+        }
+    }
+
+    pub(crate) fn append_vertices(self, vertices: &mut Vec<[f32; 3]>, points: &mut Vec<[f32; 3]>) {
+        let mesh = geometry(self.shape);
+        let Ok(transform) = RigidTransform::euler_xyz(self.position, self.rotation) else {
+            return;
+        };
+        points.clear();
+        points.extend(mesh.vertices.iter().map(|point| {
+            let point = std::array::from_fn(|axis| point[axis] * self.scale[axis]);
             transform.transform_point(point)
-        })
-        .collect();
-    vertices.extend(mesh.edges.iter().flat_map(|&[a, b]| [points[a], points[b]]));
+        }));
+        vertices.extend(mesh.edges.iter().flat_map(|&[a, b]| [points[a], points[b]]));
+    }
 }
 
 #[cfg(test)]
@@ -141,7 +158,7 @@ mod tests {
         assert_eq!(geometry(EmitterShape::Disk).edges.len(), 80);
         assert_eq!(geometry(EmitterShape::Box).edges.len(), 18);
         assert!(std::ptr::eq(
-            geometry(EmitterShape::Letters),
+            geometry(EmitterShape::Mesh),
             geometry(EmitterShape::Box)
         ));
         for shape in [EmitterShape::Sphere, EmitterShape::Torus] {

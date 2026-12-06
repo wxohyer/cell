@@ -3,7 +3,7 @@
 use std::io::{Cursor, Read};
 
 use anyhow::{Context, Result, bail, ensure};
-use cell_fire_lab::library::{
+use cell_fire::library::{
     handles::AnalyticCollider,
     options::{ForceField, ReconstructionFilter},
 };
@@ -89,7 +89,7 @@ fn color(rgb: [f32; 3]) -> String {
 }
 
 pub(crate) fn snapshot(editor: &FireEditor, id: &str, name: &str) -> Result<Value> {
-    use cell_fire_lab::library::handles::EmitterShape;
+    use cell_fire::library::handles::EmitterShape;
     let scene = editor.lab.preview_scene();
     let grid = scene.grid();
     let o = scene.options();
@@ -102,7 +102,7 @@ pub(crate) fn snapshot(editor: &FireEditor, id: &str, name: &str) -> Result<Valu
             EmitterShape::Box => "box",
             EmitterShape::Disk => "disk",
             EmitterShape::Torus => "torus",
-            EmitterShape::Letters => "letters",
+            EmitterShape::Mesh => "letters",
         };
         let velocity = e.options.velocity.map(|v| json!({"direction": v.direction, "speed": v.speed}));
         let b = e.burst;

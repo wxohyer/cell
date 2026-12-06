@@ -3,12 +3,13 @@
 use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, Result, bail, ensure};
-use cell_fire_lab::{
+use cell_fire::{
     engine::pool_layout::{BrickSize, GridDivisor},
     library::{
         fire_simulation::FireSimulation,
         handles::{
-            AnalyticCollider, Collider, EmitterPreview, EmitterShape, ObjectId, RigidTransform,
+            AnalyticCollider, Collider, EmitterMesh, EmitterPreview, EmitterShape, ObjectId,
+            RigidTransform,
         },
         options::{
             Emission, EmitterOptions, ExplosionOptions, ForceField, ForceOptions,
@@ -461,15 +462,19 @@ fn resolve(document: Document, builtin: Option<&str>) -> Result<LoadedPreset> {
             preview.options,
             RigidTransform::translation(preview.position)?,
         )?;
+        let mesh = if preview.shape != EmitterShape::Mesh {
+            None
+        } else if document.scene.recipe == "flaming-letters" {
+            Some(EmitterMesh {
+                triangles: crate::preset_catalog::STAGE_ASSETS.letter_triangles()?,
+                collides: true,
+            })
+        } else {
+            Some(cell_fire_lab::letter_mesh::default_emitter_mesh())
+        };
         scene
-            .configure_emitter_preview(native_id, preview)
+            .configure_emitter_preview_with_mesh(native_id, preview, mesh)
             .with_context(|| format!("加载发射器 {}", emitter.name))?;
-        if document.scene.recipe == "flaming-letters" && preview.shape == EmitterShape::Letters {
-            scene.set_emitter_letter_mesh(
-                native_id,
-                crate::preset_catalog::STAGE_ASSETS.letter_triangles()?,
-            )?;
-        }
         if let Some(role) = emitter.cycle_role.as_deref() {
             ensure!(
                 document.scene.recipe == crate::preset_catalog::PETROL,
@@ -578,7 +583,7 @@ impl Emitter {
                 Shape::Box => EmitterShape::Box,
                 Shape::Disk => EmitterShape::Disk,
                 Shape::Torus => EmitterShape::Torus,
-                Shape::Letters => EmitterShape::Letters,
+                Shape::Letters => EmitterShape::Mesh,
             },
             size: self.size,
             burst_mode: matches!(self.mode, EmitterMode::Burst),
@@ -680,7 +685,7 @@ mod tests {
 
     #[test]
     fn fireplace_registers_the_two_posts_and_mantel_as_solids() {
-        use cell_fire_lab::library::handles::ColliderFrame;
+        use cell_fire::library::handles::ColliderFrame;
         let mut loaded = load("fireplace").unwrap();
         // 壁炉的源发射器和力场先注册；配方的炉体依次注册在二者之后。
         let last_source = loaded.forces[0].0;

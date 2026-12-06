@@ -20,7 +20,7 @@ const SHAPES: [EmitterShape; 5] = [
     EmitterShape::Box,
     EmitterShape::Disk,
     EmitterShape::Torus,
-    EmitterShape::Letters,
+    EmitterShape::Mesh,
 ];
 const DEFAULT_VELOCITY: VelocityOptions = VelocityOptions {
     direction: [0.0, 1.0, 0.0],
@@ -226,11 +226,11 @@ impl EmitterPage {
             (self.continuous_rows, !preview.burst_mode),
             (
                 self.radius_row,
-                !matches!(preview.shape, EmitterShape::Box | EmitterShape::Letters),
+                !matches!(preview.shape, EmitterShape::Box | EmitterShape::Mesh),
             ),
             (
                 self.size_rows,
-                matches!(preview.shape, EmitterShape::Box | EmitterShape::Letters),
+                matches!(preview.shape, EmitterShape::Box | EmitterShape::Mesh),
             ),
         ] {
             scene.with_widget_mut_preserving_structure(id, |widget| {

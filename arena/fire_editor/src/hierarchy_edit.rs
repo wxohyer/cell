@@ -1,7 +1,7 @@
 //! 将 EUI 层级操作转成当前试炼会话的对象编辑。
 
 use anyhow::{Context, Result, ensure};
-use cell_fire_lab::library::{
+use cell_fire::library::{
     handles::{AnalyticCollider, ObjectId},
     options::ForceField,
 };

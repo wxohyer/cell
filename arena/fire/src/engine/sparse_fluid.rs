@@ -14,7 +14,7 @@ use super::{
     kernel_layouts::{FLUID_KERNELS, fluid_binding_layout},
     pool_layout::{GridDivisor, PoolLayout, PoolLimits},
     pressure_solver::{PressureBricks, PressureSolver},
-    scene_geometry::{Bounds, MeshRasterizer, tile_lists},
+    scene_geometry::{Bounds, MeshRasterizer, UploadedTileLists, tile_lists},
     shader_sources::{FLUID_SOURCE, fluid_first_order_source},
     tile_directory::{BRICKS_PER_TILE, HASH_ROW, RECORD_WORDS, TILE_BRICK_COUNT, TileDirectory},
     volume_lighting::{BrickBox, RenderSource},
@@ -174,6 +174,7 @@ pub struct SparseFluid {
     directory: TileDirectory,
     rasterizer: MeshRasterizer,
     packed_mesh: Option<PackedMesh>,
+    uploaded_tile_lists: Option<UploadedTileLists>,
     version: u64,
     clusters: Vec<BrickBox>,
     cluster_tiles: Vec<[i32; 4]>,
@@ -228,7 +229,7 @@ fn buffer(device: &wgpu::Device, name: &str, size: u64, usage: wgpu::BufferUsage
 }
 
 impl SparseFluid {
-    pub(crate) fn grid(&self) -> SimulationGrid {
+    pub fn grid(&self) -> SimulationGrid {
         self.grid
     }
 
@@ -428,6 +429,7 @@ impl SparseFluid {
             directory: TileDirectory::new(true),
             rasterizer: MeshRasterizer::default(),
             packed_mesh: None,
+            uploaded_tile_lists: None,
             version: 0,
             clusters: Vec::new(),
             cluster_tiles: Vec::new(),
@@ -583,6 +585,7 @@ impl SparseFluid {
     }
 
     fn update_tiles(&mut self, frame: &SimulationFrame) -> Result<()> {
+        self.limited = self.pool_exhausted;
         self.poll_activity();
         self.directory.retire(self.steps);
         self.directory.set_ground(frame.options.grid.ground);
@@ -599,8 +602,29 @@ impl SparseFluid {
             let tiles = bounds
                 .grow(tile_width + 2.0 * brick_width)
                 .lattice(tile_width);
-            self.directory
-                .need(tiles.min, tiles.max, self.steps, self.tiles as usize)?;
+            let capacity = self.tiles as usize;
+            if !self
+                .directory
+                .try_need(tiles.min, tiles.max, self.steps, capacity)?
+            {
+                self.limited = true;
+                // 先缩掉传播外圈。预算仍不足时，只保留能容纳的发射中心。
+                let region = bounds.lattice(tile_width);
+                if !self
+                    .directory
+                    .try_need(region.min, region.max, self.steps, capacity)?
+                {
+                    let mut center = Bounds::centered(source.position, [0.0; 3])
+                        .lattice(tile_width)
+                        .min;
+                    if frame.options.grid.ground {
+                        center[1] = center[1].max(0);
+                    }
+                    let _ = self
+                        .directory
+                        .try_need(center, center, self.steps, capacity)?;
+                }
+            }
             source_boxes.push(bounds.lattice(brick_width));
         }
         let changed = self.directory.changed();
@@ -715,13 +739,8 @@ impl SparseFluid {
         if !status {
             return;
         }
-        let data = self
-            .activity_read
-            .slice(..)
-            .get_mapped_range()
-            .map(|range| bytemuck::cast_slice::<u8, u32>(&range).to_vec());
-        self.activity_read.unmap();
-        if let Ok(data) = data {
+        if let Ok(data) = self.activity_read.slice(..).get_mapped_range() {
+            let data = bytemuck::cast_slice::<u8, u32>(&data);
             self.active_voxels =
                 u64::from(data[0]) * u64::from((self.grid.brick_size as u32).pow(3));
             self.pool_exhausted = data[2] > 0;
@@ -750,23 +769,23 @@ impl SparseFluid {
                         }),
                     },
                 ));
-                if self
-                    .directory
-                    .need(
+                if !matches!(
+                    self.directory.try_need(
                         [x - 1, y - 1, z - 1],
                         [x + 1, y + 1, z + 1],
                         self.steps,
                         self.tiles as usize,
-                    )
-                    .is_err()
-                {
+                    ),
+                    Ok(true)
+                ) {
                     self.limited = true;
                     let _ = self
                         .directory
-                        .need(tile, tile, self.steps, self.tiles as usize);
+                        .try_need(tile, tile, self.steps, self.tiles as usize);
                 }
             }
         }
+        self.activity_read.unmap();
     }
 
     fn scene_upload<T: bytemuck::Pod>(&mut self, binding: u32, values: &[T]) -> Result<bool> {
@@ -800,7 +819,6 @@ impl SparseFluid {
     }
 
     fn pack_scene(&mut self, frame: &SimulationFrame) -> Result<u32> {
-        let bricks = (self.tiles * TILE_BRICK_COUNT) as usize;
         let brick_cells = self.grid.brick_size as i32;
         let velocity_cells = brick_cells / self.grid.velocity_divisor as i32;
         let cell = self.grid.voxel_size;
@@ -889,6 +907,7 @@ impl SparseFluid {
             colliders.push(data);
         }
         let mut forces = vec![[0.0; 4]; frame.forces.len() * 5];
+        let mut has_mesh_targets = false;
         let mut coverage_by_brick = BTreeMap::<usize, BTreeMap<u32, Vec<u32>>>::new();
         for (index, force) in frame.forces.iter().enumerate() {
             let (axis, strength, center, kind, scale, lift, inward) = match force.options.field {
@@ -933,6 +952,7 @@ impl SparseFluid {
                     }
                     SourceShape::Mesh { .. } => {
                         mesh = true;
+                        has_mesh_targets = true;
                         for &cell in self
                             .rasterizer
                             .coverage(target, cell * self.grid.velocity_divisor as u32 as f32)?
@@ -979,20 +999,39 @@ impl SparseFluid {
                 force_bins.push((u32::try_from(index)?, None));
             }
         }
-        let mut force_coverage = vec![u32::MAX; bricks];
-        for (id, entries) in coverage_by_brick {
-            force_coverage[id] = u32::try_from(force_coverage.len())?;
-            force_coverage.push(u32::try_from(entries.len())?);
-            for (index, coverage) in entries {
-                force_coverage.push(index);
-                force_coverage.extend(coverage);
+        // 纯解析力场不会读取网格覆盖表，跳过整片砖块目录容量的清填和比较。
+        if has_mesh_targets {
+            let bricks = (self.tiles * TILE_BRICK_COUNT) as usize;
+            let mut force_coverage = vec![u32::MAX; bricks];
+            for (id, entries) in coverage_by_brick {
+                force_coverage[id] = u32::try_from(force_coverage.len())?;
+                force_coverage.push(u32::try_from(entries.len())?);
+                for (index, coverage) in entries {
+                    force_coverage.push(index);
+                    force_coverage.extend(coverage);
+                }
             }
+            self.scene_upload(31, &force_coverage)?;
         }
-        let lists = tile_lists(
-            self.directory.coordinates(),
-            self.tiles as usize,
-            [&emitter_bins, &force_bins, &collider_bins],
-        )?;
+        let bins = [emitter_bins, force_bins, collider_bins];
+        let directory_version = self.directory.version();
+        // 发射强度等场景参数独立上传，索引与瓦片范围相同可以复用分箱。
+        if !self
+            .uploaded_tile_lists
+            .as_ref()
+            .is_some_and(|cached| cached.matches(directory_version, &bins))
+        {
+            let lists = tile_lists(
+                self.directory.coordinates(),
+                self.tiles as usize,
+                bins.each_ref().map(Vec::as_slice),
+            )?;
+            self.scene_upload(70, &lists)?;
+            self.uploaded_tile_lists = Some(UploadedTileLists {
+                directory_version,
+                bins,
+            });
+        }
         let colliders_changed =
             self.scene_upload(10, &colliders)? | self.scene_upload(25, &occupancy)?;
         if colliders_changed {
@@ -1001,8 +1040,6 @@ impl SparseFluid {
         }
         self.scene_upload(9, &emitters)?;
         self.scene_upload(30, &forces)?;
-        self.scene_upload(31, &force_coverage)?;
-        self.scene_upload(70, &lists)?;
         Ok(mesh_records)
     }
 
@@ -1792,6 +1829,7 @@ impl SimulationBackend for SparseFluid {
     fn reset(&mut self) -> Result<()> {
         self.directory = TileDirectory::new(true);
         self.packed_mesh = None;
+        self.uploaded_tile_lists = None;
         self.boxes.clear();
         self.tables.clear();
         self.clusters.clear();

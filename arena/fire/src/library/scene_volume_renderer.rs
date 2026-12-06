@@ -96,7 +96,7 @@ impl SceneVolumeRenderer {
         Self::with_material(device, queue, target_format, None)
     }
 
-    pub(crate) fn with_material(
+    pub fn with_material(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         target_format: wgpu::TextureFormat,
@@ -278,7 +278,7 @@ impl SceneVolumeRenderer {
         self.debug_bricks = enabled;
     }
 
-    pub(crate) fn submitted(&mut self) {
+    pub fn submitted(&mut self) {
         if let Some(timing) = &mut self.timing {
             timing.submitted();
         }

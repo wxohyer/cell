@@ -57,6 +57,7 @@ members = [
     "arena/sdf",
     "arena/gaussian_splatting",
     "arena/fire",
+    "arena/fire_lab",
     "arena/fire_editor",
     "arena/altas",
     "arena/console",
@@ -240,6 +241,9 @@ opt-level = 1
 opt-level = 2
 
 # 桌面开发构建也需在前台维持火焰固定步的 CPU 预算。
+[profile.dev.package.cell_fire]
+opt-level = 2
+
 [profile.dev.package.cell_fire_lab]
 opt-level = 2
 

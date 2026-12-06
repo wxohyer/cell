@@ -693,7 +693,12 @@ impl EuiApplication for FireEditor {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(audit) = &mut self.audit {
             let (tick, error) = self.lab.preview_timing_state();
-            audit.observe(self.audit_focused, tick, stats, error);
+            audit.observe(
+                self.audit_focused,
+                tick,
+                self.lab.preview_is_playing(),
+                error,
+            );
         }
     }
 
@@ -716,7 +721,14 @@ mod tests {
     fn petrol_cycle_roles_survive_previews_and_preset_exchange() {
         let mut editor = FireEditor::init();
         editor.open_preset(preset_catalog::PETROL).unwrap();
-        let document = preset_exchange::snapshot(&editor, "petrol-qa", "四冲程验收").unwrap();
+        let mut document = preset_exchange::snapshot(&editor, "petrol-qa", "四冲程验收").unwrap();
+        let intake = document["emitters"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|emitter| emitter["cycleRole"] == "intake_disk")
+            .unwrap();
+
         let loaded = preset_data::imported(&document).unwrap();
         assert_eq!(loaded.petrol_emitters.len(), 9);
         assert_eq!(
@@ -984,7 +996,7 @@ mod tests {
 
     #[test]
     fn force_type_replaces_parameters_and_reload_restores_wind() {
-        use cell_fire_lab::library::options::ForceField;
+        use cell_fire::library::options::ForceField;
         let mut editor = FireEditor::init();
         let kind = editor.inspector.force.kind_id();
         for index in 1..=3 {

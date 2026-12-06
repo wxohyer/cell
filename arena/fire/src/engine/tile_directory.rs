@@ -17,7 +17,7 @@ type Coord = [i32; 3];
 struct Tile {
     coord: Coord,
     needed: u64,
-    closing: bool,
+    closing_at: Option<u64>,
 }
 
 pub struct TileTables {
@@ -36,6 +36,7 @@ pub struct TileDirectory {
     ground: bool,
     changed: bool,
     version: u64,
+    step: u64,
 }
 
 impl TileDirectory {
@@ -69,7 +70,7 @@ impl TileDirectory {
         if ground {
             for tile in self.slots.iter_mut().flatten() {
                 if tile.coord[1] < 0 {
-                    tile.closing = true;
+                    tile.closing_at.get_or_insert(self.step);
                 }
             }
         }
@@ -88,12 +89,24 @@ impl TileDirectory {
 
     /// 超出预算时不改变已有目录，也不分配部分包围盒。
     pub fn need(&mut self, min: Coord, max: Coord, step: u64, capacity: usize) -> Result<()> {
+        ensure!(self.try_need(min, max, step, capacity)?, "瓦片目录已满");
+        Ok(())
+    }
+
+    /// 返回是否容纳了完整范围。预算不足时保留已有目录。
+    pub(super) fn try_need(
+        &mut self,
+        min: Coord,
+        max: Coord,
+        step: u64,
+        capacity: usize,
+    ) -> Result<bool> {
         let mut min = min;
         if self.ground {
             min[1] = min[1].max(0);
         }
         if (0..3).any(|i| min[i] > max[i]) {
-            return Ok(());
+            return Ok(true);
         }
         ensure!(
             min.iter()
@@ -104,27 +117,28 @@ impl TileDirectory {
         let count = (0..3).try_fold(1_u64, |total, i| {
             total.checked_mul((i64::from(max[i]) - i64::from(min[i]) + 1) as u64)
         });
-        ensure!(
-            count.is_some_and(|count| count <= capacity as u64),
-            "请求的瓦片包围盒超出容量"
-        );
+        let Some(count) = count.filter(|&count| count <= capacity as u64) else {
+            return Ok(false);
+        };
         let coordinates = (min[2]..=max[2]).flat_map(|z| {
             (min[1]..=max[1]).flat_map(move |y| (min[0]..=max[0]).map(move |x| [x, y, z]))
         });
-        let extra = coordinates
-            .clone()
-            .filter(|coord| !self.entries.contains_key(coord))
-            .count();
-        ensure!(
-            self.entries.len().saturating_add(extra) <= capacity,
-            "瓦片目录已满"
-        );
+        let remaining = capacity.saturating_sub(self.entries.len());
+        // 空槽足够放下整盒时，跳过用于保证原子性的预扫描。
+        if count > remaining as u64
+            && coordinates
+                .clone()
+                .filter(|coord| !self.entries.contains_key(coord))
+                .nth(remaining)
+                .is_some()
+        {
+            return Ok(false);
+        }
         for coord in coordinates {
             if let Some(&slot) = self.entries.get(&coord) {
                 let tile = self.slots[slot].as_mut().expect("目录中的瓦片必须有槽位");
                 tile.needed = step;
-                if tile.closing {
-                    tile.closing = false;
+                if tile.closing_at.take().is_some() {
                     self.changed = true;
                 }
                 continue;
@@ -132,7 +146,7 @@ impl TileDirectory {
             let tile = Tile {
                 coord,
                 needed: step,
-                closing: false,
+                closing_at: None,
             };
             let slot = if let Some(slot) = self.free.pop_first() {
                 self.slots[slot] = Some(tile);
@@ -145,23 +159,25 @@ impl TileDirectory {
             self.created.insert(slot);
             self.changed = true;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// GPU 已处理上一轮关闭标记后，回收对应的瓦片槽位。
     pub fn retire(&mut self, step: u64) {
+        self.step = step;
         for (slot, entry) in self.slots.iter_mut().enumerate() {
             let Some(tile) = entry.as_mut() else {
                 continue;
             };
-            if tile.closing {
+            // 调用方提交成功后才推进步号，失败重试时保留尚未提交的关闭标记。
+            if tile.closing_at.is_some_and(|closing_at| closing_at < step) {
                 self.entries.remove(&tile.coord);
                 self.free.insert(slot);
                 self.created.remove(&slot);
                 *entry = None;
                 self.changed = true;
-            } else if step.saturating_sub(tile.needed) > LINGER_STEPS {
-                tile.closing = true;
+            } else if tile.closing_at.is_none() && step.saturating_sub(tile.needed) > LINGER_STEPS {
+                tile.closing_at = Some(step);
                 self.changed = true;
             }
         }
@@ -191,7 +207,7 @@ impl TileDirectory {
                 continue;
             };
             let [x, y, z] = tile.coord;
-            record[..4].copy_from_slice(&[x, y, z, if tile.closing { 2 } else { 1 }]);
+            record[..4].copy_from_slice(&[x, y, z, if tile.closing_at.is_some() { 2 } else { 1 }]);
             let mut entry = tile_hash(tile.coord) as usize & (hash_len - 1);
             while hash[entry][3] >= 0 {
                 entry = (entry + 1) & (hash_len - 1);
@@ -308,4 +324,55 @@ fn union((a, b): (Coord, Coord), (c, d): (Coord, Coord)) -> (Coord, Coord) {
         std::array::from_fn(|i| a[i].min(c[i])),
         std::array::from_fn(|i| b[i].max(d[i])),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capacity_rejection_keeps_tile_slots_and_allows_smaller_retries() {
+        let mut directory = TileDirectory::new(false);
+        let origin = [0, 0, 0];
+        let resident = [0, 1, 0];
+        assert!(directory.try_need(resident, resident, 0, 2).unwrap());
+        let resident_slot = directory.slot(resident);
+        directory.tables(2).unwrap();
+
+        // 包围盒本身过大与剩余容量不足都可恢复，目录不应留下部分槽位。
+        assert!(directory.need(origin, [2, 0, 0], 1, 2).is_err());
+        assert!(!directory.try_need(origin, [1, 0, 0], 1, 2).unwrap());
+        assert_eq!(directory.slot(resident), resident_slot);
+        assert_eq!(directory.slot(origin), None);
+        assert!(!directory.changed());
+
+        assert!(directory.try_need(origin, origin, 1, 2).unwrap());
+        // 目录已满时，完全命中的范围仍能成功续期。
+        assert!(directory.try_need(origin, resident, 2, 2).unwrap());
+        directory.tables(2).unwrap();
+        directory.retire(LINGER_STEPS + 2);
+        assert_eq!(directory.slot(resident), resident_slot);
+        assert!(!directory.changed());
+    }
+
+    #[test]
+    fn failed_step_cannot_recycle_a_tile_before_gpu_closes_it() {
+        let mut directory = TileDirectory::new(false);
+        let tile = [0, 0, 0];
+        let next = [1, 0, 0];
+        assert!(directory.try_need(tile, tile, 0, 1).unwrap());
+        let closing_step = LINGER_STEPS + 1;
+        directory.retire(closing_step);
+        assert_eq!(directory.tables(1).unwrap().records[3], 2);
+
+        // 失败后重试仍使用原来的步号，不能将关闭中的槽位交给其他坐标。
+        directory.retire(closing_step);
+        assert_eq!(directory.slot(tile), Some(0));
+        assert!(!directory.try_need(next, next, closing_step, 1).unwrap());
+
+        directory.retire(closing_step + 1);
+        assert_eq!(directory.slot(tile), None);
+        assert!(directory.try_need(next, next, closing_step + 1, 1).unwrap());
+        assert_eq!(directory.slot(next), Some(0));
+    }
 }

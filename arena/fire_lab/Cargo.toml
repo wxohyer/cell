@@ -19,6 +19,7 @@ eui = { path = "../../eui" }
 eui_components = { workspace = true }
 eui_winit = { workspace = true }
 math = { path = "../../math" }
+render = { path = "../../render" }
 web-time = { workspace = true }
 wgpu = { workspace = true }
 

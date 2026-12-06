@@ -6,26 +6,21 @@ use anyhow::{Context, Result};
 
 use crate::{
     Turn,
-    engine::{
-        pool_layout::{PoolLayout, PoolLimits},
-        sparse_fluid::SparseFluid,
-    },
     gpu::{TARGET_FORMAT, Uniform},
     gpu_timing::GpuTiming,
     hdr_output::{HDR_FORMAT, HdrOutput},
     library::{
         fire_simulation::FireSimulation,
         options::{DebugField, SimulationGrid},
-        scene_volume_renderer::{SceneVolumeRenderer, VolumeView},
     },
     native_stage::{Assets, NativeStage},
     recipe::RecipeRuntime,
 };
 use math::core::{Mat4, Point3, Vec3};
+use render::fire_preview::{FirePreview, FirePreviewLimits, VolumeView};
 
-pub const OPTIONAL_FEATURES: wgpu::Features =
-    wgpu::Features::SHADER_F16.union(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
-pub(super) const BRICK_SLOTS: u32 = 512;
+pub use render::fire_preview::OPTIONAL_FEATURES;
+pub(super) const BRICK_SLOTS: u32 = FirePreviewLimits::DEFAULT.initial_brick_slots;
 
 struct Depth {
     extent: [u32; 2],
@@ -90,8 +85,7 @@ impl Stage {
 pub struct SparseDemo {
     pub device: Arc<wgpu::Device>,
     queue: wgpu::Queue,
-    solver: Option<SparseFluid>,
-    volume: SceneVolumeRenderer,
+    preview: FirePreview,
     volume_shader: Option<&'static str>,
     hdr: Option<HdrOutput>,
     wireframe: Option<crate::wireframe::Wireframe>,
@@ -107,13 +101,12 @@ pub struct SparseDemo {
 
 impl SparseDemo {
     pub fn supported(device: &wgpu::Device) -> bool {
-        device.features().contains(OPTIONAL_FEATURES)
-            && device.limits().max_storage_buffers_per_shader_stage >= 8
-            && device.limits().max_storage_textures_per_shader_stage >= 4
+        FirePreview::supported(device)
     }
 
     pub fn new(device: Arc<wgpu::Device>, queue: &wgpu::Queue) -> Result<Self> {
-        let volume = SceneVolumeRenderer::new(&device, queue, TARGET_FORMAT)?;
+        let preview =
+            FirePreview::new(&device, queue, TARGET_FORMAT, FirePreviewLimits::default())?;
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("营地视口参数"),
             size: size_of::<Uniform>() as u64,
@@ -128,8 +121,7 @@ impl SparseDemo {
         Ok(Self {
             device,
             queue: queue.clone(),
-            solver: None,
-            volume,
+            preview,
             volume_shader: None,
             hdr: None,
             wireframe: None,
@@ -163,25 +155,16 @@ impl SparseDemo {
             } else {
                 TARGET_FORMAT
             };
-            self.volume = SceneVolumeRenderer::with_material(
-                &self.device,
-                &self.queue,
-                format,
-                volume_shader,
-            )?;
+            self.preview.set_volume_material(format, volume_shader)?;
             self.volume_shader = volume_shader;
             self.hdr = hdr;
             self.wireframe = None;
         }
         // 重新载入营火预设也可能切换网格，必须在体积编码前更新求解器。
-        if self.solver.is_some() {
-            self.ensure_solver(scene)?;
+        if self.preview.is_prepared() {
+            self.preview.prepare(scene)?;
         }
         scene.set_debug(debug);
-        if self.encoded_unconfirmed {
-            // 宿主放弃上一命令编码器时，光照缓存必须重新编码。
-            self.volume.invalidate();
-        }
         self.encoded_unconfirmed = true;
         if let Some(timing) = &mut self.timing {
             timing.begin();
@@ -224,7 +207,7 @@ impl SparseDemo {
         let appearance = recipe.appearance(scene);
         let beauty = debug == DebugField::Beauty;
         let mut point_lights = if scene.options().lighting.illuminate_scene {
-            self.volume.lights().point_lights([x, y, z], false)
+            self.preview.point_lights([x, y, z], false)
         } else {
             Vec::new()
         };
@@ -390,10 +373,8 @@ impl SparseDemo {
             material_params: appearance.volume_material,
         };
         // 切换场景的复位随呈现回执提交，当前帧只绘制新舞台。
-        if uniform.control[0] == 0
-            && let Some(solver) = &self.solver
-        {
-            scene.encode_volume(&self.queue, encoder, solver, &mut self.volume, &view)?;
+        if uniform.control[0] == 0 && self.preview.is_prepared() {
+            self.preview.encode(scene, encoder, &view)?;
         }
         if let Some(hdr) = &self.hdr {
             hdr.display(encoder, target);
@@ -404,47 +385,13 @@ impl SparseDemo {
         Ok(())
     }
 
-    fn create_solver(&self, grid: SimulationGrid, max_voxels: u32) -> Result<SparseFluid> {
-        let grid = grid.validate()?;
-        let layout = PoolLayout::new(
-            grid.brick_size,
-            grid.velocity_divisor,
-            PoolLimits::from(&self.device.limits()),
-        )
-        .context("设备无法容纳稀疏砖块池")?;
-        let cells_per_brick = (grid.brick_size as u32).pow(3);
-        // 默认营火仍预分配 512 砖块，较大的砖块按相同的体素预算缩减槽数。
-        let slots = u64::from((max_voxels / cells_per_brick).clamp(1, BRICK_SLOTS))
-            .min(layout.max_voxels() / u64::from(cells_per_brick)) as u32;
-        SparseFluid::new(&self.device, &self.queue, grid, slots, 128)
-    }
-
-    fn ensure_solver(&mut self, scene: &FireSimulation) -> Result<()> {
-        if self
-            .solver
-            .as_ref()
-            .is_none_or(|solver| solver.grid() != scene.grid())
-        {
-            self.solver = Some(self.create_solver(scene.grid(), scene.options().grid.max_voxels)?);
-            self.volume.reset();
-        }
-        Ok(())
-    }
-
     /// 候选求解器初始化成功后一起切换网格和 GPU 体积，避免混用新旧砖块布局。
     pub(super) fn reconfigure_grid(
         &mut self,
         scene: &mut FireSimulation,
         grid: SimulationGrid,
     ) -> Result<()> {
-        if grid == scene.grid() {
-            return Ok(());
-        }
-        let solver = self.create_solver(grid, scene.options().grid.max_voxels)?;
-        scene.replace_grid(grid)?;
-        self.volume.reset();
-        self.solver = Some(solver);
-        Ok(())
+        self.preview.reconfigure_grid(scene, grid)
     }
 
     /// 在主窗口提交之后更新下一帧仿真，保持视口编码回调只追加 GPU 命令。
@@ -459,14 +406,12 @@ impl SparseDemo {
         {
             timing.submitted();
         }
-        if self.encoded_unconfirmed {
-            self.volume.submitted();
-        }
+        self.preview.submitted();
         self.encoded_unconfirmed = false;
-        self.ensure_solver(scene)?;
-        let solver = self.solver.as_mut().context("稀疏求解器未初始化")?;
-        let error = scene
-            .update_lighting(&self.queue, solver, &mut self.volume)
+        self.preview.prepare(scene)?;
+        let error = self
+            .preview
+            .update_lighting(scene)
             .err()
             .map(|error| error.to_string());
         if self.last_error != error {
@@ -478,10 +423,12 @@ impl SparseDemo {
         if let Some(turn) = turn {
             match turn {
                 Turn::Reset => {
-                    scene.reset(solver, &mut self.volume)?;
+                    self.preview.reset(scene)?;
                     recipe.reset();
                 }
-                Turn::Step => recipe.step(scene, solver)?,
+                Turn::Step => self
+                    .preview
+                    .step_with(scene, |scene, solver| recipe.step(scene, solver))?,
             }
         }
         Ok(())

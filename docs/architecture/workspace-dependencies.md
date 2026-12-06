@@ -245,6 +245,7 @@ flowchart LR
     p24 -->|"normal"| p49
     p24 -->|"normal"| p52
     p24 -->|"normal"| p58
+    p24 -->|"normal"| p60
     p25 -->|"normal"| p15
     p26 -->|"normal"| p15
     p27 -->|"normal"| p15
@@ -387,6 +388,7 @@ flowchart LR
     p59 -->|"normal"| p52
     p59 -->|"normal"| p58
     p60 -->|"normal"| p12
+    p60 -->|"normal"| p23
     p60 -->|"normal"| p28
     p60 -->|"dev"| p30
     p60 -->|"dev"| p44
@@ -511,6 +513,7 @@ flowchart LR
 - `cell_editor_cli -> cell_storage`: Optional Native pathtrace composition uses only the original typed CancellationToken to cancel and await the same recipe inspect/render future. It does not read or write Project/Storage, instantiate another Provider, implement a renderer, drop a live job on timeout, or grant permissions. The dependency is enabled by CLI pathtrace; oidn forwards that feature and the existing Editor OIDN adapter.
 - `cell_editor_cli -> db`: CLI Host uses the shared typed ProjectId in result/source verification and the existing project/asset types in Host contract fixtures; it does not open repositories, load Content, or implement resource publication.
 - `cell_fire_lab -> cell_fire`: 演示宿主调用通用场景、求解和体积渲染接口。
+- `cell_fire_lab -> render`: 试炼与正式 Effect 视口共享稀疏烟火 GPU 预览。
 - `cell_player -> cell_blueprint_function`: Shared runtime uses the unique exact builtin registration and SDK contract catalog, with local grants provided by the composition root.
 - `cell_player -> cell_blueprint_function_wasm`: Optional functions profile chooses target-specific bounded executors without author Project or Editor dependencies.
 - `cell_player -> cell_resources`: Runtime hosts consume exact resource metadata and immutable prepared snapshots without Project author proofs or source decoders.
@@ -528,6 +531,7 @@ flowchart LR
 - `eui_components -> input (dev)`: ViewNavigation keyboard regressions consume canonical Space press/release through UiInputCollector and UiRuntime; this test-only edge disables input ECS defaults and adds no production input, platform host or domain dependency.
 - `fire_editor -> cell_fire`: 属性和场景编辑使用引擎的对象类型。
 - `fire_editor -> cell_fire_lab`: 编辑器复用试炼的原生预览宿主、舞台和播放控制。
+- `render -> cell_fire`: 通用烟火预览管理 GPU 场和体积合成，调用独立引擎求解。
 - `scene_editor_frontend -> cell_player`: Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.
 - `scene_editor_frontend -> cell_semantics`: Inspector consumes the Scene domain capability projection; dependency and mutual-exclusion rules remain in the domain.
 - `scene_view -> cell_player`: Editor previews delegate to the unique neutral runtime Scene/effect implementation; the player never depends on the frontend or author adapter.

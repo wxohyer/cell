@@ -338,9 +338,8 @@ impl<S: AsyncStorage, G: IdGenerator + Clone> ProjectResourceSession<S, G> {
                 )
             })?;
             snapshot.authorize_history_change_set(&command.principal, &step, undo)?;
-            if let [
-                crate::ProjectResourceOperation::ApplyDomainDelta { asset, schema, .. },
-            ] = step.operations()
+            if let [crate::ProjectResourceOperation::ApplyDomainDelta { asset, schema, .. }] =
+                step.operations()
             {
                 let body = snapshot
                     .prepare_history_body(&command.principal, *asset, schema)

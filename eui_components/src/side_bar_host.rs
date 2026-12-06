@@ -1,7 +1,8 @@
 use eui::{
-    CursorIcon, EventContext, IconRequestCollector, PointerButton, PointerEventKind, Renderer, StrokeStyle,
-    TabBarVisibility, TabPage, TabStyle, TabView, UiActionKind, UiActionValue, UiEvent,
-    UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInvalidation, WidgetRef, WidgetVisibility,
+    CursorIcon, EventContext, IconRequestCollector, PointerButton, PointerEventKind, Renderer,
+    StrokeStyle, TabBarVisibility, TabPage, TabStyle, TabView, UiActionKind, UiActionValue,
+    UiEvent, UiEventKind, UiEventPhase, Widget, WidgetId, WidgetInvalidation, WidgetRef,
+    WidgetVisibility,
 };
 use math::{Color32, CornerRadii, Rect, Vec2};
 use uuid::Uuid;

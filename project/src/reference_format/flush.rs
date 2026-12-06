@@ -2,9 +2,7 @@
 //! Save. Ordinary flush permits later memory edits; cold checkpoint seals before
 //! any new acceptance and installs only its verified representation metadata.
 use super::*;
-use crate::{
-    ProjectChangeSet, ProjectDomainAdapter, ProjectEditCursor, ProjectResourceState,
-};
+use crate::{ProjectChangeSet, ProjectDomainAdapter, ProjectEditCursor, ProjectResourceState};
 use cell_id::{IdGeneratorExt, SystemIdGenerator};
 use cell_storage::AsyncStorage;
 use db::{BlobId, OperationHistory};

@@ -1,7 +1,7 @@
 //! The retained UI-surface form holds a local draft until Apply.
 use cell_3d::{
     asset::{AssetRef, LocalId},
-    ui_surface::{UiSurface, UiSurfaceInstance, UiSurfaceShape},
+    ui_surface::{UiMaterialSlot, UiSurface, UiSurfaceInstance, UiSurfaceShape},
 };
 use db::AssetId;
 use eui::{
@@ -223,6 +223,18 @@ impl SurfaceControls {
                 angle_radians,
                 segments,
             } => ("arc", angle_radians.to_degrees(), segments),
+            UiSurfaceShape::ModelMaterial {
+                slot: UiMaterialSlot::BaseColor,
+                ..
+            } => ("model_base_color", 90., 24),
+            UiSurfaceShape::ModelMaterial {
+                slot: UiMaterialSlot::Emissive,
+                ..
+            } => ("model_emissive", 90., 24),
+            UiSurfaceShape::ModelMaterial {
+                slot: UiMaterialSlot::BaseColorAndEmissive,
+                ..
+            } => ("model_base_and_emissive", 90., 24),
         };
         let instance = match &surface.instance {
             UiSurfaceInstance::Independent => String::new(),
@@ -312,21 +324,49 @@ impl SurfaceControls {
             None if revision.is_empty() => None,
             None => return Err("固定版本需要 UI 资源".into()),
         };
-        let shape = if selected(self.shape) == "arc" {
-            let angle_radians = match self.current.as_ref().map(|surface| surface.shape) {
-                Some(UiSurfaceShape::Arc { angle_radians, .. })
-                    if angle == display_degrees(angle_radians.to_degrees()) =>
-                {
-                    angle_radians
+        let shape = match selected(self.shape).as_str() {
+            "arc" => {
+                let angle_radians = match self.current.as_ref().map(|surface| surface.shape) {
+                    Some(UiSurfaceShape::Arc { angle_radians, .. })
+                        if angle == display_degrees(angle_radians.to_degrees()) =>
+                    {
+                        angle_radians
+                    }
+                    _ => parse::<f64>(&angle, "圆弧角度")?.to_radians(),
+                };
+                UiSurfaceShape::Arc {
+                    angle_radians,
+                    segments: parse(&segments, "分段数")?,
                 }
-                _ => parse::<f64>(&angle, "圆弧角度")?.to_radians(),
-            };
-            UiSurfaceShape::Arc {
-                angle_radians,
-                segments: parse(&segments, "分段数")?,
             }
-        } else {
-            UiSurfaceShape::Plane
+            "model_base_color" => UiSurfaceShape::ModelMaterial {
+                slot: UiMaterialSlot::BaseColor,
+                primitive_index: match self.current.as_ref().map(|surface| surface.shape) {
+                    Some(UiSurfaceShape::ModelMaterial {
+                        primitive_index, ..
+                    }) => primitive_index,
+                    _ => None,
+                },
+            },
+            "model_emissive" => UiSurfaceShape::ModelMaterial {
+                slot: UiMaterialSlot::Emissive,
+                primitive_index: match self.current.as_ref().map(|surface| surface.shape) {
+                    Some(UiSurfaceShape::ModelMaterial {
+                        primitive_index, ..
+                    }) => primitive_index,
+                    _ => None,
+                },
+            },
+            "model_base_and_emissive" => UiSurfaceShape::ModelMaterial {
+                slot: UiMaterialSlot::BaseColorAndEmissive,
+                primitive_index: match self.current.as_ref().map(|surface| surface.shape) {
+                    Some(UiSurfaceShape::ModelMaterial {
+                        primitive_index, ..
+                    }) => primitive_index,
+                    _ => None,
+                },
+            },
+            _ => UiSurfaceShape::Plane,
         };
         let instance = if instance.is_empty() {
             UiSurfaceInstance::Independent

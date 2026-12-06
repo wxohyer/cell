@@ -832,20 +832,46 @@ impl SceneExecutionView {
             clear: [0.018, 0.021, 0.028, 1.],
         };
         let mut panels = Vec::new();
+        let mut model_ui_overrides = Vec::new();
         let mut input_panels = Vec::new();
         for panel in &projection.ui_surfaces {
             if let Some((owner, out, texture)) = textures.get(&panel.component) {
-                panels.push((panel, texture.clone()));
-                input_panels.push(super::world_ui::WorldUiPanel {
-                    owner: *owner,
-                    placement: panel.clone(),
-                    geometry: panel.surface.geometry().map_err(|e| e.to_string())?,
-                    logical: out.rect,
-                    generation: out.generation,
-                    hit_revision: out.hit_revision,
-                });
+                if let Some((slot, primitive_index)) = panel.surface.model_material_binding() {
+                    model_ui_overrides.push(render::three_d::DynamicUiMaterialOverride {
+                        entity: panel.entity,
+                        primitive_index,
+                        slot,
+                        texture: texture.clone(),
+                    });
+                    input_panels.push(super::world_ui::WorldUiPanel {
+                        owner: *owner,
+                        placement: panel.clone(),
+                        geometry: super::world_ui::WorldUiPanelGeometry::ModelMesh {
+                            entity: panel.entity,
+                            primitive_index,
+                        },
+                        logical: out.rect,
+                        generation: out.generation,
+                        hit_revision: out.hit_revision,
+                    });
+                } else {
+                    panels.push((panel, texture.clone()));
+                    input_panels.push(super::world_ui::WorldUiPanel {
+                        owner: *owner,
+                        placement: panel.clone(),
+                        geometry: super::world_ui::WorldUiPanelGeometry::Surface(
+                            panel.surface.geometry().map_err(|e| e.to_string())?,
+                        ),
+                        logical: out.rect,
+                        generation: out.generation,
+                        hit_revision: out.hit_revision,
+                    });
+                }
             }
         }
+        gpu.renderer
+            .set_dynamic_ui_materials(&model_ui_overrides, frame.pins)
+            .map_err(|e| e.to_string())?;
         let world_draw = if !panels.is_empty() {
             gpu.world_renderer
                 .get_or_insert_with(|| {

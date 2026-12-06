@@ -76,10 +76,14 @@ impl WorldInput {
                 .panels
                 .iter()
                 .find(|p| p.owner == last.owner && p.placement.component == last.component)?;
-            let Some(uv) = panel
-                .geometry
-                .captured_uv(panel.placement.world, ray, last.u)
-            else {
+            let Some(uv) = (match &panel.geometry {
+                crate::scene::world_ui::WorldUiPanelGeometry::Surface(geometry) => {
+                    geometry.captured_uv(panel.placement.world, ray, last.u)
+                }
+                crate::scene::world_ui::WorldUiPanelGeometry::ModelMesh { .. } => {
+                    frame.hit_model_panel(&mut self.picker, panel, ray)
+                }
+            }) else {
                 return Some(last);
             };
             let hit = WorldPointerHit {

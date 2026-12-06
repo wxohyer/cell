@@ -44,6 +44,28 @@ impl Default for UiSurfaceLimits {
     }
 }
 
+/// Target texture representation requested for a UI offscreen surface.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UiSurfaceTargetSpec {
+    /// Matches the main window swapchain format with a single mip level.
+    #[default]
+    WindowLayer,
+    /// Independent spatial/3D UI render target (linear-decoded sRGB + optional full mipmap chain).
+    Spatial {
+        format: TextureFormat,
+        generate_mipmaps: bool,
+    },
+}
+
+impl UiSurfaceTargetSpec {
+    pub fn spatial_default() -> Self {
+        Self::Spatial {
+            format: TextureFormat::Rgba8UnormSrgb,
+            generate_mipmaps: true,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct UiSurfaceRequest<'a> {
     pub id: ExternalImageId,
@@ -53,6 +75,7 @@ pub struct UiSurfaceRequest<'a> {
     pub dependencies: &'a [UiSurfaceDependency],
     pub logical_size: Vec2,
     pub physical_size: [u32; 2],
+    pub target: UiSurfaceTargetSpec,
 }
 
 impl<'a> From<&'a UiSurfacePlan> for UiSurfaceRequest<'a> {
@@ -64,6 +87,11 @@ impl<'a> From<&'a UiSurfacePlan> for UiSurfaceRequest<'a> {
             dependencies: &plan.dependencies,
             logical_size: plan.logical_size,
             physical_size: plan.physical_size,
+            target: if plan.exported {
+                UiSurfaceTargetSpec::spatial_default()
+            } else {
+                UiSurfaceTargetSpec::WindowLayer
+            },
         }
     }
 }
@@ -135,6 +163,7 @@ struct SurfaceKey {
     logical_size: Vec2,
     physical_size: [u32; 2],
     format: TextureFormat,
+    mip_level_count: u32,
     font: Option<(u128, u64)>,
     image: Option<(u128, u64)>,
     dependencies: Vec<(ExternalImageId, u64)>,
@@ -152,11 +181,30 @@ impl SurfaceKey {
         let identity = |version: Option<TextureVersion>| {
             version.map(|version| (version.identity.as_u128(), version.content_epoch))
         };
+        let (format, mip_level_count) = match request.target {
+            UiSurfaceTargetSpec::WindowLayer => (renderer.surface_format(), 1),
+            UiSurfaceTargetSpec::Spatial {
+                format,
+                generate_mipmaps,
+            } => {
+                let mips = if generate_mipmaps {
+                    request.physical_size[0]
+                        .max(request.physical_size[1])
+                        .max(1)
+                        .ilog2()
+                        + 1
+                } else {
+                    1
+                };
+                (format, mips)
+            }
+        };
         Self {
             generation: request.generation,
             logical_size: request.logical_size,
             physical_size: request.physical_size,
-            format: renderer.surface_format(),
+            format,
+            mip_level_count,
             font: request.mesh.font_mapping.and(identity(font)),
             image: request.mesh.image_mapping.and(identity(image)),
             dependencies,
@@ -496,7 +544,15 @@ impl UiSurfaceCache {
         let compiled = compile_ui_mesh(request.mesh);
 
         let [width, height] = request.physical_size;
-        let desc = UiTargetDesc::window_layer(width, height, key.format);
+        let desc = match request.target {
+            UiSurfaceTargetSpec::WindowLayer => {
+                UiTargetDesc::window_layer(width, height, key.format)
+            }
+            UiSurfaceTargetSpec::Spatial {
+                format,
+                generate_mipmaps,
+            } => UiTargetDesc::spatial_surface(width, height, format, generate_mipmaps),
+        };
         let target = renderer.surface_targets_mut().create_candidate(desc)?;
         let previous = renderer
             .surface_targets_mut()

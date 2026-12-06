@@ -2,7 +2,7 @@
 use blueprint::OwnerHandle;
 use cell_3d::{
     picking::*,
-    projection::{ProjectedComponentId, ProjectedUiSurface, SceneProjection},
+    projection::{ProjectedComponentId, ProjectedEntityId, ProjectedUiSurface, SceneProjection},
     ui_surface::UiSurfaceGeometry,
 };
 use cell_resources::{scene::SceneRuntimeSnapshot, scene_picking::SnapshotPickGeometry};
@@ -12,10 +12,18 @@ use std::sync::Arc;
 
 pub type WorldUiOutputs = BTreeMap<ProjectedComponentId, (OwnerHandle, eui::UiSurfaceOutput)>;
 
+pub enum WorldUiPanelGeometry {
+    Surface(UiSurfaceGeometry),
+    ModelMesh {
+        entity: ProjectedEntityId,
+        primitive_index: Option<u32>,
+    },
+}
+
 pub struct WorldUiPanel {
     pub owner: OwnerHandle,
     pub placement: ProjectedUiSurface,
-    pub geometry: UiSurfaceGeometry,
+    pub geometry: WorldUiPanelGeometry,
     pub logical: Rect,
     pub generation: u64,
     pub hit_revision: u64,
@@ -62,21 +70,31 @@ impl WorldUiPresentation {
         })
         .ok()
     }
-    /// A device-independent ray uses the same visible triangles as window pointers.
+    /// A device-independent ray uses the same visible triangles as window pointers,
+    /// supporting both standalone spatial panels (Plane/Arc) and arbitrary UV-mapped 3D models.
     pub fn hit_ray(
         &self,
         picker: &mut PickService,
         ray: PickRay,
     ) -> Option<(&WorldUiPanel, [f64; 2])> {
-        let (panel, hit) = self
+        let standalone = self
             .panels
             .iter()
-            .filter_map(|p| p.placement.hit(&p.geometry, ray).map(|hit| (p, hit)))
-            .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance))?;
-        if !panel.placement.surface.interactive {
+            .filter_map(|p| match &p.geometry {
+                WorldUiPanelGeometry::Surface(geometry) => {
+                    p.placement.hit(geometry, ray).map(|hit| (p, hit))
+                }
+                WorldUiPanelGeometry::ModelMesh { .. } => None,
+            })
+            .min_by(|a, b| a.1.distance.total_cmp(&b.1.distance));
+        let has_model_panels = self
+            .panels
+            .iter()
+            .any(|p| matches!(p.geometry, WorldUiPanelGeometry::ModelMesh { .. }));
+        if standalone.is_none() && !has_model_panels {
             return None;
         }
-        let opaque = picker
+        let mesh_hits = picker
             .pick_ray_with(&self.projection, ray, 1, &Sources(&self.sources), |draw| {
                 let material = draw.material.and_then(|reference| {
                     self.sources.iter().find_map(|source| {
@@ -95,17 +113,101 @@ impl WorldUiPresentation {
                 })
             })
             .ok()?;
-        if opaque
-            .nearest()
-            .is_some_and(|blocker| blocker.distance + 1e-7 < hit.distance)
-        {
+
+        if let Some(nearest_mesh) = mesh_hits.nearest() {
+            let mesh_is_closer = standalone
+                .as_ref()
+                .is_none_or(|(_, hit)| nearest_mesh.distance + 1e-7 < hit.distance);
+            if mesh_is_closer {
+                let panel = self.find_model_panel_for_hit(nearest_mesh)?;
+                if !panel.placement.surface.interactive {
+                    return None;
+                }
+                let uv = nearest_mesh.uv?;
+                return Some((panel, [uv[0].clamp(0.0, 1.0), uv[1].clamp(0.0, 1.0)]));
+            }
+        }
+
+        let (panel, hit) = standalone?;
+        if !panel.placement.surface.interactive {
             return None;
         }
         Some((panel, hit.uv))
     }
+
+    /// Re-sample UV on a captured model-bound UI panel while dragging.
+    pub fn hit_model_panel(
+        &self,
+        picker: &mut PickService,
+        panel: &WorldUiPanel,
+        ray: PickRay,
+    ) -> Option<[f64; 2]> {
+        let WorldUiPanelGeometry::ModelMesh {
+            entity,
+            primitive_index,
+        } = panel.geometry
+        else {
+            return None;
+        };
+        let target_draw = self.entity_primitive_draw_id(entity, primitive_index);
+        let hits = picker
+            .pick_ray_with(&self.projection, ray, 1, &Sources(&self.sources), |draw| {
+                if draw.entity != entity {
+                    return None;
+                }
+                if let Some(ref target) = target_draw
+                    && &draw.id != target
+                {
+                    return None;
+                }
+                Some(PickBackfaceMode::CullBackFaces)
+            })
+            .ok()?;
+        let uv = hits.nearest()?.uv?;
+        Some([uv[0].clamp(0.0, 1.0), uv[1].clamp(0.0, 1.0)])
+    }
+
+    fn find_model_panel_for_hit(&self, hit: &PickHit) -> Option<&WorldUiPanel> {
+        self.panels.iter().find(|p| {
+            let WorldUiPanelGeometry::ModelMesh {
+                entity,
+                primitive_index,
+            } = p.geometry
+            else {
+                return false;
+            };
+            if entity != hit.entity {
+                return false;
+            }
+            match primitive_index {
+                None => true,
+                Some(index) => {
+                    self.entity_primitive_draw_id(entity, Some(index)).as_ref() == Some(&hit.draw)
+                }
+            }
+        })
+    }
+
+    fn entity_primitive_draw_id(
+        &self,
+        entity: ProjectedEntityId,
+        primitive_index: Option<u32>,
+    ) -> Option<cell_3d::projection::DrawIdentity> {
+        let target = primitive_index?;
+        self.projection
+            .draws
+            .iter()
+            .filter(|d| d.entity == entity)
+            .nth(target as usize)
+            .map(|d| d.id.clone())
+    }
+
     /// Include cylinder strip boundaries so a curved control's screen bounds
     /// contain the same faceted silhouette that was actually displayed.
     pub fn window_bounds(&self, panel: &WorldUiPanel, rect: Rect) -> Option<Rect> {
+        let WorldUiPanelGeometry::Surface(geometry) = &panel.geometry else {
+            return None;
+        };
         let left = rect.min.x.max(panel.logical.min.x);
         let right = rect.max.x.min(panel.logical.max.x);
         let top = rect.min.y.max(panel.logical.min.y);
@@ -116,8 +218,7 @@ impl WorldUiPresentation {
         let mut min = Vec2::splat(f32::INFINITY);
         let mut max = Vec2::splat(f32::NEG_INFINITY);
         for x in [left, right].into_iter().chain(
-            panel
-                .geometry
+            geometry
                 .uvs
                 .chunks_exact(2)
                 .map(|column| panel.logical.min.x + column[0][0] * panel.logical.width())
@@ -141,11 +242,14 @@ impl WorldUiPresentation {
         (max.x > min.x && max.y > min.y).then(|| Rect::from_min_max(min, max))
     }
     pub fn window_point(&self, panel: &WorldUiPanel, logical: Vec2) -> Option<Vec2> {
+        let WorldUiPanelGeometry::Surface(geometry) = &panel.geometry else {
+            return None;
+        };
         let uv = [
             f64::from((logical.x - panel.logical.min.x) / panel.logical.width()),
             f64::from((logical.y - panel.logical.min.y) / panel.logical.height()),
         ];
-        let world = panel.geometry.world_at_uv(panel.placement.world, uv)?;
+        let world = geometry.world_at_uv(panel.placement.world, uv)?;
         if panel.placement.section_plane.is_some_and(|s| {
             world.iter().zip(s.plane).map(|(a, b)| a * b).sum::<f64>() + s.plane[3] < 0.
         }) {

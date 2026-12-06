@@ -163,6 +163,7 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
             dependencies: &[],
             logical_size: left_size,
             physical_size: [46, 43],
+            target: UiSurfaceTargetSpec::WindowLayer,
         };
         let right = UiSurfaceRequest {
             id: ExternalImageId::new(),
@@ -171,6 +172,7 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
             dependencies: &[],
             logical_size: right_size,
             physical_size: [54, 50],
+            target: UiSurfaceTargetSpec::WindowLayer,
         };
         let requests = [left, right];
         let positions = [Vec2::new(2.5, 3.5), Vec2::new(31.5, 1.5)];
@@ -187,6 +189,7 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
             dependencies: &root_dependencies,
             logical_size: LOGICAL_SIZE,
             physical_size: [WIDTH, HEIGHT],
+            target: UiSurfaceTargetSpec::WindowLayer,
         };
         let root_composite = {
             let mut font = font.borrow_mut();
@@ -444,6 +447,46 @@ fn independent_surface_passes_match_direct_paint_and_abandon_safely() {
                 max_nested_difference <= Some(1),
                 "{format:?}: {max_nested_difference:?}"
             );
+
+            // Spatial target uses independent Rgba8UnormSrgb format + full mipmap chain
+            // regardless of the window swapchain format.
+            let spatial_id = ExternalImageId::new();
+            let spatial_req = UiSurfaceRequest {
+                id: spatial_id,
+                generation: 1,
+                mesh: &left_mesh,
+                dependencies: &[],
+                logical_size: left_size,
+                physical_size: [64, 64],
+                target: UiSurfaceTargetSpec::spatial_default(),
+            };
+            let mut spatial_enc = encoder();
+            let mut spatial_pins = pins();
+            assert_eq!(
+                cache
+                    .prepare_surface(
+                        &ctx,
+                        &mut renderer,
+                        &mut spatial_enc,
+                        &mut spatial_pins,
+                        &mut FrameResourceBudget::default(),
+                        spatial_req,
+                    )
+                    .unwrap(),
+                UiSurfaceOutcome::Encoded
+            );
+            let spatial_target = cache
+                .frame_output(renderer.surface_targets(), spatial_id, 1)
+                .unwrap()
+                .clone();
+            assert_eq!(spatial_target.format(), TextureFormat::Rgba8UnormSrgb);
+            assert_eq!(spatial_target.mip_level_count(), 7);
+            ctx.device_resources()
+                .submit_tracked(spatial_enc.finish(), spatial_pins)
+                .unwrap();
+            cache.mark_submitted(&mut renderer, &ctx);
+            wait(&ctx);
+
             assert!(validation.pop().await.is_none());
         }
     });

@@ -112,7 +112,9 @@ fn shared_planar_displays_route_per_event_rays_capture_and_text_input() {
                 } else {
                     owner
                 },
-                geometry: placement.surface.geometry().unwrap(),
+                geometry: crate::scene::world_ui::WorldUiPanelGeometry::Surface(
+                    placement.surface.geometry().unwrap(),
+                ),
                 placement: placement.clone(),
                 logical: output.rect,
                 generation: output.generation,

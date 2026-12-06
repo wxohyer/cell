@@ -525,6 +525,7 @@ struct BatchKey {
     cast_shadow: bool,
     geometry: GeometrySourceKey,
     material: super::scene::MaterialSourceKey,
+    dynamic_material: Option<usize>,
     pipeline: usize,
     skin: usize,
     highlight: Option<SceneHighlight>,
@@ -536,6 +537,14 @@ struct Batch {
 }
 
 impl StaticSceneRenderer {
+    fn material_bind_group_for_batch(&self, key: &BatchKey) -> &wgpu::BindGroup {
+        key.dynamic_material
+            .and_then(|idx| self.dynamic_ui_materials.get(idx))
+            .map_or(&self.materials[&key.material].gpu.bind_group, |m| {
+                &m.bind_group
+            })
+    }
+
     /// Explicitly opt a view into the built-in HDR studio. Validation precedes mutation; images
     /// are generated/uploaded once per device and shared by all its views. None restores the
     /// original ambient term and does not affect the separate editor grid/sky settings.
@@ -1008,7 +1017,7 @@ impl StaticSceneRenderer {
         let mut palettes = BTreeMap::<usize, &super::scene::SkinPalette>::new();
         let mut palette_ids = BTreeMap::<usize, usize>::new();
         palettes.insert(0, &self.identity_skin);
-        for (draw, material_key, skin) in &self.draws {
+        for (draw_index, (draw, material_key, skin)) in self.draws.iter().enumerate() {
             let material = &self.materials[material_key];
             let world = draw
                 .scene_id
@@ -1069,6 +1078,7 @@ impl StaticSceneRenderer {
                     && !is_transmission,
                 geometry: draw.geometry.clone(),
                 material: *material_key,
+                dynamic_material: self.dynamic_ui_draw_map.get(&draw_index).copied(),
                 pipeline,
                 skin: skin_id,
                 highlight: draw
@@ -1772,11 +1782,7 @@ impl StaticSceneRenderer {
                         let geometry = &self.geometries[&batch.key.geometry];
                         pass.set_pipeline(&pipelines[&(12, batch.key.pipeline)].0);
                         pass.set_bind_group(0, &shadow.camera_binding, &[]);
-                        pass.set_bind_group(
-                            1,
-                            &self.materials[&batch.key.material].gpu.bind_group,
-                            &[],
-                        );
+                        pass.set_bind_group(1, self.material_bind_group_for_batch(&batch.key), &[]);
                         pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
                         pass.set_vertex_buffer(0, geometry.vertices.slice(..));
                         pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));
@@ -1890,7 +1896,7 @@ impl StaticSceneRenderer {
                                 pass.set_bind_group(0, &view.bind_group, &[]);
                                 pass.set_bind_group(
                                     1,
-                                    &self.materials[&batch.key.material].gpu.bind_group,
+                                    self.material_bind_group_for_batch(&batch.key),
                                     &[],
                                 );
                                 pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
@@ -2002,7 +2008,7 @@ impl StaticSceneRenderer {
                             pass.set_bind_group(0, &view.bind_group, &[]);
                             pass.set_bind_group(
                                 1,
-                                &self.materials[&batch.key.material].gpu.bind_group,
+                                self.material_bind_group_for_batch(&batch.key),
                                 &[],
                             );
                             pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
@@ -2061,11 +2067,7 @@ impl StaticSceneRenderer {
                         let geometry = &self.geometries[&batch.key.geometry];
                         pass.set_pipeline(&pipelines[&(family, batch.key.pipeline)].0);
                         pass.set_bind_group(0, &view.bind_group, &[]);
-                        pass.set_bind_group(
-                            1,
-                            &self.materials[&batch.key.material].gpu.bind_group,
-                            &[],
-                        );
+                        pass.set_bind_group(1, self.material_bind_group_for_batch(&batch.key), &[]);
                         pass.set_bind_group(2, &palettes[&batch.key.skin].bind_group, &[]);
                         pass.set_vertex_buffer(0, geometry.vertices.slice(..));
                         pass.set_vertex_buffer(2, geometry.skin_vertices.slice(..));

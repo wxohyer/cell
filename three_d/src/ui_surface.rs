@@ -41,6 +41,16 @@ pub enum UiSurfaceInstance {
     Shared { key: LocalId },
 }
 
+/// Target PBR material channel when mapping an offscreen UI surface onto a 3D model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiMaterialSlot {
+    BaseColor,
+    #[default]
+    Emissive,
+    BaseColorAndEmissive,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum UiSurfaceShape {
@@ -48,6 +58,14 @@ pub enum UiSurfaceShape {
     Plane,
     /// Symmetric cylindrical arc, in radians, sampled into exactly this many strips.
     Arc { angle_radians: f64, segments: u16 },
+    /// Map the offscreen UI texture onto this entity's 3D model material slot via mesh UVs.
+    ModelMaterial {
+        #[serde(default)]
+        slot: UiMaterialSlot,
+        /// Optional primitive index within the entity's model (`None` applies to all primitives).
+        #[serde(default)]
+        primitive_index: Option<u32>,
+    },
 }
 
 impl Default for UiSurface {
@@ -66,6 +84,22 @@ impl Default for UiSurface {
 }
 
 impl UiSurface {
+    /// Returns true when this UI surface is mapped onto a 3D model's material slot rather than
+    /// generating a standalone plane/arc quad.
+    pub fn is_model_material(&self) -> bool {
+        matches!(self.shape, UiSurfaceShape::ModelMaterial { .. })
+    }
+
+    pub fn model_material_binding(&self) -> Option<(UiMaterialSlot, Option<u32>)> {
+        match self.shape {
+            UiSurfaceShape::ModelMaterial {
+                slot,
+                primitive_index,
+            } => Some((slot, primitive_index)),
+            UiSurfaceShape::Plane | UiSurfaceShape::Arc { .. } => None,
+        }
+    }
+
     pub fn remap_copied_node(&mut self, destination: db::AssetId) {
         if let Some(node) = &mut self.node {
             *node = cell_ui::copied_node_id(destination.into_raw(), *node);
@@ -98,10 +132,14 @@ impl UiSurface {
 
     pub fn geometry(&self) -> Result<UiSurfaceGeometry, SceneDocumentError> {
         self.validate()?;
+        if self.is_model_material() {
+            return Err(SceneDocumentError::InvalidUiSurface);
+        }
         let world_height = self.world_height();
         let intervals = match self.shape {
             UiSurfaceShape::Plane => 1,
             UiSurfaceShape::Arc { segments, .. } => u32::from(segments),
+            UiSurfaceShape::ModelMaterial { .. } => unreachable!(),
         };
         let mut positions = Vec::with_capacity(2 * (intervals as usize + 1));
         let mut uvs = Vec::with_capacity(positions.capacity());
@@ -130,6 +168,12 @@ impl UiSurface {
     }
 
     pub(crate) fn local_bounds(&self) -> Bounds {
+        if self.is_model_material() {
+            return Bounds {
+                min: [0., 0., 0.],
+                max: [0., 0., 0.],
+            };
+        }
         let [x, z] = self.column(1.).map(|v| f64::from(v as f32));
         let height = f64::from((self.world_height() * 0.5) as f32);
         Bounds {
@@ -152,6 +196,7 @@ impl UiSurface {
                 let half_sine = (theta * 0.5).sin();
                 [radius * theta.sin(), 2. * radius * half_sine * half_sine]
             }
+            UiSurfaceShape::ModelMaterial { .. } => [0., 0.],
         }
     }
 }
@@ -278,6 +323,7 @@ impl UiSurfaceGeometry {
                 let u = 0.5 + (theta + turn * std::f64::consts::TAU) / angle_radians;
                 (t, u)
             }
+            UiSurfaceShape::ModelMaterial { .. } => return None,
         };
         let v = 0.5 - (y + t * dy) / self.world_height;
         (t >= 0. && u.is_finite() && v.is_finite()).then_some([u, v])

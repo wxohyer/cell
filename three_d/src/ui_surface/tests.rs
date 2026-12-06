@@ -160,3 +160,29 @@ fn arc_capture_unwraps_and_valid_small_panels_still_hit() {
     };
     assert_uv(small.hit(Affine3d::IDENTITY, ray).unwrap().uv, [0.5, 0.5]);
 }
+
+#[test]
+fn model_material_surface_roundtrips_and_validates_without_standalone_geometry() {
+    for slot in [
+        UiMaterialSlot::BaseColor,
+        UiMaterialSlot::Emissive,
+        UiMaterialSlot::BaseColorAndEmissive,
+    ] {
+        let surface = UiSurface {
+            shape: UiSurfaceShape::ModelMaterial {
+                slot,
+                primitive_index: Some(1),
+            },
+            logical_size: [1024, 512],
+            pixels_per_logical_unit: 2,
+            ..UiSurface::default()
+        };
+        assert!(surface.is_model_material());
+        assert_eq!(surface.model_material_binding(), Some((slot, Some(1))));
+        surface.validate().unwrap();
+        assert!(surface.geometry().is_err());
+        let json = serde_json::to_string(&surface).unwrap();
+        let parsed: UiSurface = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, surface);
+    }
+}

@@ -264,6 +264,22 @@ impl MaterialSourceKey {
     }
 }
 
+/// Transient per-frame binding that maps a live offscreen UI texture onto an entity's 3D
+/// model material slot (`BaseColor`, `Emissive`, or both) without mutating persisted assets.
+#[derive(Clone)]
+pub struct DynamicUiMaterialOverride {
+    pub entity: cell_3d::projection::ProjectedEntityId,
+    pub primitive_index: Option<u32>,
+    pub slot: cell_3d::ui_surface::UiMaterialSlot,
+    pub texture: Arc<crate::ui::external_image::ExternalImageTarget>,
+}
+
+pub(super) struct DynamicUiMaterialGpu {
+    _uniform: wgpu::Buffer,
+    pub bind_group: wgpu::BindGroup,
+    _texture: Arc<crate::ui::external_image::ExternalImageTarget>,
+}
+
 /// Internal draw data shared by Scene and standalone Model projections. Only
 /// real Scene draws carry an editor identity; previews never manufacture one.
 #[derive(Clone)]
@@ -271,6 +287,7 @@ pub(super) struct RenderDraw {
     pub cast_shadows: bool,
     pub receive_shadows: bool,
     pub scene_id: Option<DrawIdentity>,
+    pub entity: Option<cell_3d::projection::ProjectedEntityId>,
     pub node: LocalId,
     pub geometry: GeometrySourceKey,
     pub world: math::core::Affine3d,
@@ -282,6 +299,7 @@ impl From<&StaticDraw> for RenderDraw {
     fn from(draw: &StaticDraw) -> Self {
         Self {
             scene_id: Some(draw.id.clone()),
+            entity: Some(draw.entity),
             cast_shadows: draw.cast_shadows,
             receive_shadows: draw.receive_shadows,
             node: draw.id.node.clone(),
@@ -300,6 +318,7 @@ impl From<&ProjectedModelPrimitive> for RenderDraw {
     fn from(draw: &ProjectedModelPrimitive) -> Self {
         Self {
             scene_id: None,
+            entity: None,
             cast_shadows: true,
             receive_shadows: true,
             node: draw.node.clone(),
@@ -350,6 +369,10 @@ pub struct StaticSceneRenderer {
     pub(super) materials: BTreeMap<MaterialSourceKey, Arc<Material>>,
     textures: BTreeMap<ResourceVersion, Arc<SharedGpuResource<Texture>>>,
     pub(super) draws: Vec<(RenderDraw, MaterialSourceKey, Arc<SkinPalette>)>,
+    pub(super) dynamic_ui_materials: Vec<DynamicUiMaterialGpu>,
+    pub(super) dynamic_ui_draw_map: BTreeMap<usize, usize>,
+    dynamic_ui_sampler: wgpu::Sampler,
+    dynamic_fallback_sampler: wgpu::Sampler,
     pub(super) lines: Vec<super::lines::RenderLine>,
     stats: StaticSceneStats,
     diagnostics: Vec<PreviewDiagnostic>,
@@ -513,6 +536,27 @@ impl StaticSceneRenderer {
         } else {
             crate::core::upload_scheduler::UploadPriority::Visible
         };
+        let dynamic_ui_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render.three_d.dynamic_ui.sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        let dynamic_fallback_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("render.three_d.dynamic_ui.fallback_sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         Ok(Some(Self {
             preparation_cache: Default::default(),
             resources,
@@ -545,6 +589,10 @@ impl StaticSceneRenderer {
             materials: BTreeMap::new(),
             textures: BTreeMap::new(),
             draws: Vec::new(),
+            dynamic_ui_materials: Vec::new(),
+            dynamic_ui_draw_map: BTreeMap::new(),
+            dynamic_ui_sampler,
+            dynamic_fallback_sampler,
             lines: Vec::new(),
             stats: StaticSceneStats::default(),
             diagnostics: Vec::new(),
@@ -558,6 +606,195 @@ impl StaticSceneRenderer {
     }
     pub fn consumer(&self) -> &ConsumerLease {
         &self.consumer
+    }
+
+    /// Clear transient per-frame dynamic UI material overrides.
+    pub fn clear_dynamic_ui_materials(&mut self) {
+        self.dynamic_ui_materials.clear();
+        self.dynamic_ui_draw_map.clear();
+    }
+
+    /// Bind live offscreen UI textures directly onto committed 3D model material slots for this
+    /// frame without mutating any persisted material asset or scene document.
+    pub fn set_dynamic_ui_materials(
+        &mut self,
+        overrides: &[DynamicUiMaterialOverride],
+        pins: &mut FramePins,
+    ) -> Result<(), StaticRenderError> {
+        self.dynamic_ui_materials.clear();
+        self.dynamic_ui_draw_map.clear();
+        if overrides.is_empty() {
+            return Ok(());
+        }
+        let mut entity_primitive_counts: BTreeMap<cell_3d::projection::ProjectedEntityId, u32> =
+            BTreeMap::new();
+        for (draw_index, (draw, material_key, _)) in self.draws.iter().enumerate() {
+            let Some(entity) = draw.entity else {
+                continue;
+            };
+            let prim_ordinal = {
+                let entry = entity_primitive_counts.entry(entity).or_insert(0);
+                let current = *entry;
+                *entry = entry.saturating_add(1);
+                current
+            };
+            let Some(matched) = overrides.iter().find(|ov| {
+                ov.entity == entity
+                    && ov
+                        .primitive_index
+                        .is_none_or(|target| target == prim_ordinal)
+            }) else {
+                continue;
+            };
+            matched.texture.pin_frame(pins)?;
+
+            let committed = self.material_states.get(material_key);
+            let mut uniform = committed.map_or(
+                MaterialUniform {
+                    color: [1.; 4],
+                    params: [1., 0., 0., 0.],
+                    factors: [1.; 4],
+                    emission: [0., 0., 0., 1.],
+                    map_flags: [0; 4],
+                    coordinates: [TextureCoordinates::default(); 7],
+                    extension_factors: [0.04, 1., 0., 1.5],
+                    specular_f0: [0.04, 0.04, 0.04, 0.],
+                    specular_map_flags: [0; 4],
+                    coat_factors: [0., 0., 0.04, 1.],
+                    coat_tint: [1., 1., 1., 0.],
+                    transmission: [0., 0., 1., 0.],
+                    volume: [1., 1., 1., 0.],
+                    volume_log: [0.; 4],
+                },
+                |state| state.cpu.uniform,
+            );
+            let override_base = matches!(
+                matched.slot,
+                cell_3d::ui_surface::UiMaterialSlot::BaseColor
+                    | cell_3d::ui_surface::UiMaterialSlot::BaseColorAndEmissive
+            );
+            let override_emissive = matches!(
+                matched.slot,
+                cell_3d::ui_surface::UiMaterialSlot::Emissive
+                    | cell_3d::ui_surface::UiMaterialSlot::BaseColorAndEmissive
+            );
+            if override_emissive {
+                uniform.map_flags[3] = 1;
+                if uniform.emission[0] == 0.0
+                    && uniform.emission[1] == 0.0
+                    && uniform.emission[2] == 0.0
+                {
+                    uniform.emission[0] = 1.0;
+                    uniform.emission[1] = 1.0;
+                    uniform.emission[2] = 1.0;
+                }
+                if uniform.emission[3] <= 0.0 {
+                    uniform.emission[3] = 1.0;
+                }
+            }
+
+            let resolve_tex = |version: Option<ResourceVersion>| -> &Texture {
+                version
+                    .and_then(|v| self.textures.get(&v))
+                    .map_or(&self.builtins.white, |t| t.as_ref())
+            };
+            let base_tex = resolve_tex(committed.and_then(|s| s.cpu.texture));
+            let maps: [&Texture; 6] =
+                std::array::from_fn(|i| resolve_tex(committed.and_then(|s| s.cpu.maps[i])));
+
+            let (base_view, base_sampler) = if override_base {
+                (matched.texture.view(), &self.dynamic_ui_sampler)
+            } else {
+                (&base_tex.view, &self.dynamic_fallback_sampler)
+            };
+            let (emissive_view, emissive_sampler) = if override_emissive {
+                (matched.texture.view(), &self.dynamic_ui_sampler)
+            } else {
+                (&maps[3].view, &self.dynamic_fallback_sampler)
+            };
+
+            let uniform_buffer =
+                self.device
+                    .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("render.three_d.dynamic_ui.material"),
+                        contents: bytemuck::bytes_of(&uniform),
+                        usage: wgpu::BufferUsages::UNIFORM,
+                    });
+            let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("render.three_d.dynamic_ui.bind_group"),
+                layout: &self.material_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: uniform_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::TextureView(base_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::Sampler(base_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: wgpu::BindingResource::TextureView(&maps[0].linear_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: wgpu::BindingResource::Sampler(&self.dynamic_fallback_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: wgpu::BindingResource::TextureView(&maps[1].linear_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: wgpu::BindingResource::Sampler(&self.dynamic_fallback_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: wgpu::BindingResource::TextureView(&maps[2].linear_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 8,
+                        resource: wgpu::BindingResource::Sampler(&self.dynamic_fallback_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 9,
+                        resource: wgpu::BindingResource::TextureView(emissive_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 10,
+                        resource: wgpu::BindingResource::Sampler(emissive_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 11,
+                        resource: wgpu::BindingResource::TextureView(&maps[4].linear_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 12,
+                        resource: wgpu::BindingResource::Sampler(&self.dynamic_fallback_sampler),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 13,
+                        resource: wgpu::BindingResource::TextureView(&maps[5].view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 14,
+                        resource: wgpu::BindingResource::Sampler(&self.dynamic_fallback_sampler),
+                    },
+                ],
+            });
+            let dynamic_index = self.dynamic_ui_materials.len();
+            self.dynamic_ui_materials.push(DynamicUiMaterialGpu {
+                _uniform: uniform_buffer,
+                bind_group,
+                _texture: matched.texture.clone(),
+            });
+            self.dynamic_ui_draw_map.insert(draw_index, dynamic_index);
+        }
+        Ok(())
     }
     pub fn shared_pool_stats(&self) -> (SharedGpuPoolStats, SharedGpuPoolStats) {
         (self.geometry_pool.stats(), self.texture_pool.stats())
@@ -1630,6 +1867,8 @@ impl StaticSceneRenderer {
             self.materials = materials;
             self.textures = textures;
             self.draws = draws;
+            self.dynamic_ui_materials.clear();
+            self.dynamic_ui_draw_map.clear();
             self.skin_palettes = palette_cache;
             self.lights = lights.to_vec();
             self.lines = lines;

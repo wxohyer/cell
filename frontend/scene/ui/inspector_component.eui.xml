@@ -141,6 +141,9 @@
               <Select id="scene-ui-surface-shape" class="inspector-choice">
                 <Option value="plane" label="平面"/>
                 <Option value="arc" label="圆弧"/>
+                <Option value="model_emissive" label="模型自发光贴图"/>
+                <Option value="model_base_color" label="模型基础色贴图"/>
+                <Option value="model_base_and_emissive" label="模型基础色+自发光"/>
               </Select>
             </InspectorRow>
             <InspectorRow slot-cross-align="stretch">

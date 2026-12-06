@@ -46,9 +46,9 @@ pub use policy::{
 pub use preview_display::{PreviewBackground, PreviewDisplay};
 pub use preview_lighting::{PreparedPreviewLights, PreviewLight, PreviewLightPayload};
 pub use scene::{
-    MaterialBindingUpdate, MaterialReplacement, PreparedMaterialOwner, PreparedMaterialSlot,
-    PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats, StreamedPumpReport,
-    StreamedResourceError, StreamedResourceStatus,
+    DynamicUiMaterialOverride, MaterialBindingUpdate, MaterialReplacement, PreparedMaterialOwner,
+    PreparedMaterialSlot, PreviewDiagnostic, StaticSceneRenderer, StaticSceneStats,
+    StreamedPumpReport, StreamedResourceError, StreamedResourceStatus,
 };
 pub use shader_source::{static_preview_shader_source, tonemap_shader_source};
 pub use shadow::{DirectionalShadowSettings, DirectionalShadowStatus};

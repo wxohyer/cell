@@ -4,7 +4,7 @@ use super::retained_layer::{
     MAX_RETAINED_SEGMENTS, RetainedCompositeStep, RetainedSegmentPlan, RetainedUiKey,
     RetainedUiLayer, RetainedUiStats,
 };
-use super::target_pool::UiTargetPool;
+use super::target_pool::{MipmapGenerator, UiTargetPool};
 use super::vector::{PreparedVector, VectorGpuStats, VectorRenderer};
 use crate::core::resource_budget::{
     ConsumerBudgetLimits, ConsumerKind, ConsumerLease, FramePins, ResourceBudgetError,
@@ -485,6 +485,67 @@ impl OverlayResources {
     }
 }
 
+fn create_ui_pipelines(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    pipeline_layout: &wgpu::PipelineLayout,
+    format: TextureFormat,
+) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+    let pipeline_main = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("render.ui.pipeline"),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            buffers: &[Some(GpuVertex::desc())],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    let pipeline_external_srgb = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("render.ui.pipeline.external-srgb"),
+        layout: Some(pipeline_layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_main"),
+            buffers: &[Some(GpuVertex::desc())],
+            compilation_options: Default::default(),
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some("fs_external_srgb"),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+            compilation_options: Default::default(),
+        }),
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        multiview_mask: None,
+        cache: None,
+    });
+
+    (pipeline_main, pipeline_external_srgb)
+}
+
 pub struct UiMeshRenderer {
     vectors: Option<VectorRenderer>,
     draw_images: Vec<DrawImage>,
@@ -493,8 +554,12 @@ pub struct UiMeshRenderer {
     retained_layer: RetainedUiLayer,
     mesh_content_revision: u64,
     vector_errors: Vec<String>,
+    ui_shader: wgpu::ShaderModule,
+    ui_pipeline_layout: wgpu::PipelineLayout,
     pipeline_main: wgpu::RenderPipeline,
     pipeline_external_srgb: wgpu::RenderPipeline,
+    extra_surface_pipelines: HashMap<TextureFormat, (wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    mipmap_generator: MipmapGenerator,
     debug_wireframe: Option<WireframeResources>,
     debug_overlay: Option<OverlayResources>,
     target_format: TextureFormat,
@@ -658,58 +723,8 @@ impl UiMeshRenderer {
             immediate_size: 0,
         });
 
-        let pipeline_main = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("render.ui.pipeline"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                buffers: &[Some(GpuVertex::desc())],
-                compilation_options: Default::default(),
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-                compilation_options: Default::default(),
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
-
-        let pipeline_external_srgb =
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("render.ui.pipeline.external-srgb"),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_main"),
-                    buffers: &[Some(GpuVertex::desc())],
-                    compilation_options: Default::default(),
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some("fs_external_srgb"),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                    compilation_options: Default::default(),
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: None,
-            });
+        let (pipeline_main, pipeline_external_srgb) =
+            create_ui_pipelines(device, &shader, &pipeline_layout, format);
 
         let wireframe_supported = ctx
             .caps()
@@ -857,8 +872,12 @@ impl UiMeshRenderer {
             mesh_content_revision: 0,
             draw_images: Vec::new(),
             vector_errors: Vec::new(),
+            ui_shader: shader,
+            ui_pipeline_layout: pipeline_layout,
             pipeline_main,
             pipeline_external_srgb,
+            extra_surface_pipelines: HashMap::new(),
+            mipmap_generator: MipmapGenerator::new(device),
             debug_wireframe: None,
             debug_overlay: None,
             target_format: format,
@@ -2098,48 +2117,73 @@ impl UiMeshRenderer {
             });
             Some((binding, vertices, indices))
         };
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("render.ui.surface"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: target.render_view(),
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        if let Some((binding, vertices, indices)) = &buffers {
-            pass.set_pipeline(&self.pipeline_main);
-            pass.set_bind_group(0, binding, &[]);
-            pass.set_bind_group(1, &self.glyph_bind_group, &[]);
-            pass.set_bind_group(2, &self.image_bind_group, &[]);
-            pass.set_vertex_buffer(0, vertices.slice(..));
-            pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
-            for (range, image) in draw_ranges.iter().zip(&draw_images) {
-                let (bind_group, encoded) = match image {
-                    DrawImage::Atlas => (&self.image_bind_group, false),
-                    DrawImage::Prepared(prepared) => (&prepared.bind_group, false),
-                    DrawImage::External(id) => {
-                        let Some(bind_group) = self.resolve_image_bind_group(*id) else {
-                            continue;
-                        };
-                        let encoded = self.resolve_image_target(*id).is_some_and(|t| {
-                            t.encoding() != ExternalImageEncoding::LinearPremultiplied
-                        });
-                        (bind_group, encoded)
-                    }
-                };
-                pass.set_pipeline(if encoded {
-                    &self.pipeline_external_srgb
-                } else {
-                    &self.pipeline_main
-                });
-                pass.set_bind_group(2, bind_group, &[]);
-                pass.draw_indexed(range.clone(), 0, 0..1);
+        let target_format = target.format();
+        if target_format != self.target_format
+            && !self.extra_surface_pipelines.contains_key(&target_format)
+        {
+            let pipelines = create_ui_pipelines(
+                ctx.device(),
+                &self.ui_shader,
+                &self.ui_pipeline_layout,
+                target_format,
+            );
+            self.extra_surface_pipelines
+                .insert(target_format, pipelines);
+        }
+        let (pipeline_main, pipeline_external_srgb) = if target_format == self.target_format {
+            (&self.pipeline_main, &self.pipeline_external_srgb)
+        } else {
+            let (main, ext) = &self.extra_surface_pipelines[&target_format];
+            (main, ext)
+        };
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("render.ui.surface"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target.render_view(),
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            if let Some((binding, vertices, indices)) = &buffers {
+                pass.set_pipeline(pipeline_main);
+                pass.set_bind_group(0, binding, &[]);
+                pass.set_bind_group(1, &self.glyph_bind_group, &[]);
+                pass.set_bind_group(2, &self.image_bind_group, &[]);
+                pass.set_vertex_buffer(0, vertices.slice(..));
+                pass.set_index_buffer(indices.slice(..), IndexFormat::Uint32);
+                for (range, image) in draw_ranges.iter().zip(&draw_images) {
+                    let (bind_group, encoded) = match image {
+                        DrawImage::Atlas => (&self.image_bind_group, false),
+                        DrawImage::Prepared(prepared) => (&prepared.bind_group, false),
+                        DrawImage::External(id) => {
+                            let Some(bind_group) = self.resolve_image_bind_group(*id) else {
+                                continue;
+                            };
+                            let encoded = self.resolve_image_target(*id).is_some_and(|t| {
+                                t.encoding() != ExternalImageEncoding::LinearPremultiplied
+                            });
+                            (bind_group, encoded)
+                        }
+                    };
+                    pass.set_pipeline(if encoded {
+                        pipeline_external_srgb
+                    } else {
+                        pipeline_main
+                    });
+                    pass.set_bind_group(2, bind_group, &[]);
+                    pass.draw_indexed(range.clone(), 0, 0..1);
+                }
             }
+        }
+        if target.mip_level_count() > 1 {
+            self.mipmap_generator
+                .encode_mipmaps(ctx.device(), encoder, target);
         }
         Ok(())
     }

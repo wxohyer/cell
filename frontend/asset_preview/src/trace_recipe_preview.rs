@@ -68,6 +68,7 @@ impl Active {
     fn retarget_sampling(
         &mut self,
         camera: render::pathtrace::input::TraceCamera,
+        settings: render::pathtrace::tracer::TraceSettings,
         data: &Arc<TraceRecipePreviewData>,
     ) {
         let tag = self
@@ -80,7 +81,7 @@ impl Active {
         self.job.tracer.set_host_view_tag(tag);
         self.job.set_view(
             camera,
-            data.settings(),
+            settings,
             (data.output().size[0], data.output().size[1]),
         );
     }
@@ -290,6 +291,8 @@ pub struct TraceRecipePreview {
     model_camera: Option<render::pathtrace::input::TraceCamera>,
     model_exposure: Option<f32>,
     model_display_profile: Option<cell_3d::render_recipe::RecipeDisplayProfile>,
+    model_denoise: render::pathtrace::GpuDenoiseMode,
+    model_anti_noise: Option<(f32, f32)>,
     active: Option<Active>,
     retiring: Option<Active>,
     paused: bool,
@@ -311,22 +314,35 @@ impl Drop for TraceRecipePreview {
     }
 }
 impl TraceRecipePreview {
+    fn effective_settings(
+        &self,
+        data: &TraceRecipePreviewData,
+    ) -> render::pathtrace::tracer::TraceSettings {
+        let mut settings = data.settings();
+        if let Some((filter_glossy, clamp_indirect)) = self.model_anti_noise {
+            settings.filter_glossy = filter_glossy.clamp(0.0, 1.0);
+            settings.clamp_indirect = clamp_indirect.max(0.0);
+        }
+        settings
+    }
+
     /// Configure the transient Model camera against the authorized producer input.
     /// Before a job exists, the same camera will be used to create it.
     pub(crate) fn set_model_camera(&mut self, camera: render::pathtrace::input::TraceCamera) {
-        let Some(data) = self.interest.data() else {
+        let Some(data) = self.interest.data().cloned() else {
             return;
         };
         self.model_camera = Some(camera);
+        let settings = self.effective_settings(&data);
         if let Some(active) = &mut self.active
             && !active.job.cancelled
-            && active.data.same_phase(data)
+            && active.data.same_phase(&data)
             && active.job.camera != camera
         {
             // Keep the completed front. An already encoded sweep for an obsolete
             // camera must not replace that front while the GPU receipts drain.
             active.job.tracer.discard_pending_publication();
-            active.retarget_sampling(camera, data);
+            active.retarget_sampling(camera, settings, &data);
         }
     }
 
@@ -339,6 +355,34 @@ impl TraceRecipePreview {
         profile: Option<cell_3d::render_recipe::RecipeDisplayProfile>,
     ) {
         self.model_display_profile = profile;
+    }
+
+    pub(crate) fn set_model_denoise(&mut self, mode: render::pathtrace::GpuDenoiseMode) {
+        self.model_denoise = mode;
+    }
+
+    pub(crate) fn set_model_anti_noise(&mut self, filter_glossy: f32, clamp_indirect: f32) {
+        let next = (filter_glossy.clamp(0.0, 1.0), clamp_indirect.max(0.0));
+        if self.model_anti_noise == Some(next) {
+            return;
+        }
+        self.model_anti_noise = Some(next);
+        let Some(data) = self.interest.data().cloned() else {
+            return;
+        };
+        let settings = self.effective_settings(&data);
+        let camera = self.model_camera.unwrap_or_else(|| data.camera());
+        if let Some(active) = &mut self.active
+            && !active.job.cancelled
+            && active.data.same_phase(&data)
+            && active.job.settings != settings
+        {
+            active.job.tracer.discard_pending_publication();
+            active.retarget_sampling(camera, settings, &data);
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+        }
     }
 
     pub fn set_data(&mut self, data: Option<Arc<TraceRecipePreviewData>>) -> Result<(), String> {
@@ -373,14 +417,17 @@ impl TraceRecipePreview {
                 self.retire_active();
             }
             TraceRecipeChange::SamplingView | TraceRecipeChange::DisplayOnly => {
-                if let (Some(active), Some(data)) = (&mut self.active, self.interest.data()) {
-                    if active.data.same_phase(data) {
+                if let Some(data) = self.interest.data().cloned() {
+                    let settings = self.effective_settings(&data);
+                    if let Some(active) = &mut self.active
+                        && active.data.same_phase(&data)
+                    {
                         if change == TraceRecipeChange::SamplingView {
-                            active.retarget_sampling(data.camera(), data);
+                            active.retarget_sampling(data.camera(), settings, &data);
                         }
                         active.job.target_spp = data.output().samples_per_pixel;
                         active.job.tile_pixels = data.output().batch_pixels;
-                        active.data = data.clone();
+                        active.data = data;
                     }
                 }
             }
@@ -883,7 +930,7 @@ impl TraceRecipePreview {
                 data.output().size[1],
                 data.output().samples_per_pixel,
             )?;
-            job.settings = data.settings();
+            job.settings = self.effective_settings(&data);
             job.tile_pixels = data.output().batch_pixels;
             job.set_waker(self.wake.clone());
             job.tracer.set_host_view_tag(self.interest.generation());
@@ -980,7 +1027,7 @@ impl TraceRecipePreview {
                 .map_err(|e| e.to_string())?,
         };
         target.pin_frame(frame.pins).map_err(|e| e.to_string())?;
-        active.job.tracer.encode_resolve_profile(
+        active.job.tracer.encode_resolve_profile_with_denoise(
             frame.encoder,
             frame.pins,
             frame.resources,
@@ -991,6 +1038,7 @@ impl TraceRecipePreview {
             },
             exposure,
             display_profile,
+            self.model_denoise,
         )?;
         work.resolved = true;
         Ok(work)

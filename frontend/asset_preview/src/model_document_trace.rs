@@ -515,6 +515,14 @@ impl ModelDocument {
                 match installed {
                     Ok(()) => {
                         self.trace.view.producer.set_model_camera(camera);
+                        self.trace
+                            .view
+                            .producer
+                            .set_model_denoise(self.controls.trace_denoise_mode());
+                        self.trace.view.producer.set_model_anti_noise(
+                            self.controls.trace_filter_glossy,
+                            self.controls.trace_clamp_indirect(),
+                        );
                         self.trace.issue = None;
                         self.trace.view.qualified = true;
                         self.trace.view.producer.set_paused(self.trace.view.paused);
@@ -581,6 +589,14 @@ impl ModelDocument {
         self.trace.view.producer.set_model_display_profile(Some(
             RecipeDisplayProfile::ALL[self.controls.trace_choice(TraceField::Display)],
         ));
+        self.trace
+            .view
+            .producer
+            .set_model_denoise(self.controls.trace_denoise_mode());
+        self.trace.view.producer.set_model_anti_noise(
+            self.controls.trace_filter_glossy,
+            self.controls.trace_clamp_indirect(),
+        );
         match self.trace.view.encode(frame, self.image, bounds, true) {
             Ok(resolved) => {
                 self.trace.showing_trace = (resolved || self.trace.showing_trace)

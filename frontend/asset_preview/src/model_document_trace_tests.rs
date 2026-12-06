@@ -971,3 +971,94 @@ fn trace_scale_applies_to_both_viewport_axes_with_a_bounded_base_size() {
     let small = doc.trace_parameters(Vec2::new(320., 180.)).unwrap();
     assert_eq!(small.output.size, [320, 180]);
 }
+
+#[test]
+fn anti_noise_and_denoise_controls_update_view_without_host_rerequest() {
+    use crate::model_controls::ModelControlAction;
+    use render::pathtrace::{
+        GpuDenoiseMode,
+        recipe_input::{camera_at, trace_settings_at},
+    };
+
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    // Defaults match three-gpu-pathtracer anti-noise baseline: Sobol+BlueNoise, GPU Standard denoise,
+    // filter_glossy=0.5, clamp_indirect=10.0.
+    assert_eq!(doc.controls.trace_denoise_mode(), GpuDenoiseMode::Standard);
+    assert_eq!(doc.controls.trace_filter_glossy, 0.5);
+    assert_eq!(doc.controls.trace_clamp_indirect(), 10.0);
+    assert_eq!(doc.controls.trace_choice(TraceField::Sampling), 1);
+
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, true);
+    let (parameters, generation) = port.requests.last().unwrap().clone();
+    assert_eq!(parameters.trace.sampling, RecipeSampling::Sobol4);
+    assert_eq!(parameters.output.denoise, RecipeDenoise::Off);
+
+    let mut handoff = crate::trace_recipe_preview::tests::fixture();
+    handoff.key.candidate_generation = generation;
+    handoff.key.version.asset = handoff.key.model.asset;
+    handoff.camera =
+        camera_at(&parameters, handoff.source_origin, handoff.prepared_origin).unwrap();
+    handoff.settings =
+        trace_settings_at(&parameters, handoff.source_origin, handoff.prepared_origin).unwrap();
+    handoff.output = parameters.output.clone();
+    Arc::make_mut(&mut handoff.definition).settings = ProjectRecipeSettings {
+        camera: parameters.camera.clone(),
+        trace: parameters.trace.clone(),
+        output: parameters.output.clone(),
+        stage: parameters.stage.clone(),
+        lighting: parameters.lighting.clone(),
+    };
+    let data = Arc::new(
+        crate::trace_recipe_data::TraceRecipePreviewData::new_from_host(handoff, Arc::new(()))
+            .unwrap(),
+    );
+    port.trace_data = Some(data.clone());
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert!(doc.trace.view.qualified);
+    let request_count = port.requests.len();
+
+    for (idx, expected) in [
+        (0, GpuDenoiseMode::Off),
+        (1, GpuDenoiseMode::Light),
+        (2, GpuDenoiseMode::Standard),
+        (3, GpuDenoiseMode::Strong),
+    ] {
+        assert!(doc.handle_control_action(
+            &mut ui,
+            ModelControlAction::TraceChoice(TraceField::Denoise, idx),
+            &mut port,
+            asset
+        ));
+        assert_eq!(doc.controls.trace_denoise_mode(), expected);
+    }
+    assert!(doc.handle_control_action(
+        &mut ui,
+        ModelControlAction::TraceFilterGlossy(0.85),
+        &mut port,
+        asset
+    ));
+    assert!((doc.controls.trace_filter_glossy - 0.85).abs() < 1e-6);
+    assert!(!doc.handle_control_action(
+        &mut ui,
+        ModelControlAction::TraceFilterGlossy(f32::NAN),
+        &mut port,
+        asset
+    ));
+    for (idx, expected) in [(0, 0.0), (1, 5.0), (2, 10.0), (3, 20.0)] {
+        assert!(doc.handle_control_action(
+            &mut ui,
+            ModelControlAction::TraceChoice(TraceField::ClampIndirect, idx),
+            &mut port,
+            asset
+        ));
+        assert_eq!(doc.controls.trace_clamp_indirect(), expected);
+    }
+    assert_eq!(
+        port.requests.len(),
+        request_count,
+        "Transient denoise/anti-noise tweaks must not re-request Host scene preparation"
+    );
+    assert_eq!(doc.trace.generation, generation);
+    assert!(doc.trace.view.qualified);
+}

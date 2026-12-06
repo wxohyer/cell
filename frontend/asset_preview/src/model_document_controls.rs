@@ -456,7 +456,31 @@ impl ModelDocument {
             }
             #[cfg(not(feature = "pathtrace"))]
             A::TracePause | A::TraceCancel => return false,
-            A::TraceChoice(TraceField::Denoise, index) if index != 0 => return false,
+            A::TraceFilterGlossy(v) if !v.is_finite() => return false,
+            A::TraceChoice(TraceField::Denoise, _) => {
+                // 实时 GPU 降噪属于非破坏性显示后处理，切换不触发 Host 重建也不重置已累积 SPP。
+                self.controls.apply(&action);
+                #[cfg(feature = "pathtrace")]
+                if self.mode == DisplayMode::Trace {
+                    self.trace
+                        .view
+                        .producer
+                        .set_model_denoise(self.controls.trace_denoise_mode());
+                }
+                return true;
+            }
+            A::TraceFilterGlossy(_) | A::TraceChoice(TraceField::ClampIndirect, _) => {
+                // 抗火萤与间接光钳制直接作用于当前 GPU 光追任务，无需重新请求 Host 场景。
+                self.controls.apply(&action);
+                #[cfg(feature = "pathtrace")]
+                if self.mode == DisplayMode::Trace {
+                    self.trace.view.producer.set_model_anti_noise(
+                        self.controls.trace_filter_glossy,
+                        self.controls.trace_clamp_indirect(),
+                    );
+                }
+                return true;
+            }
             A::TraceChoice(..) | A::TraceBounces(_) => {
                 self.controls.apply(&action);
                 #[cfg(feature = "pathtrace")]

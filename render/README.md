@@ -180,13 +180,23 @@ sRGB 输出的预乘混色由真实 GPU 回读验收；非 sRGB 输出沿用现�
 账本。首次生产或代次变化时创建候选纹理。成功进入 tracked queue 后才确认就绪，
 放弃 encoder 时恢复原注册。遮住或卸载的容器可以释放注册，在途工作仍保有设备租约。
 
-缓存资格由内容代次、逻辑和物理尺寸、目标格式、实际采样的图集身份和内容 epoch，
+缓存资格由内容代次、逻辑和物理尺寸、目标格式、mipmap 级数、实际采样的图集身份和内容 epoch，
 以及依赖表面的纹理代次决定。同一 encoder 内先编码子表面，随后可由父表面采样。
+UI 离屏目标由独立的 `ui::target_pool::UiTargetPool` 管理，不占用外部生产者的 `ExternalImageRegistry` 槽位与统计；
 `output` 取得已提交的指定代次，`frame_output` 也可取得本 encoder 前序 pass 的产物。
 缓存分别统计编码、提交、GPU 完成、命中、回退及目标峰值字节。
-图集添加新项或扩容时保留已烘焙像素。独立 SVG、RGBA 图像和计划外纹理继续直绘。
+图集添加新项或扩容时保留已烘焙像素。独立 SVG 与光栅图像可在离屏表面内直接绘制，仅计划外实时外部纹理继续直绘。
+显式空间导出目标默认使用 `UiSurfaceTargetSpec::Spatial`（`Rgba8UnormSrgb` 与自动 GPU Mipmap 链），
+三维侧既可由 `three_d::ui_surface::UiWorldRenderer` 以各向异性过滤绘制平面/圆弧，也可经 `StaticSceneRenderer::set_dynamic_ui_materials` 动态绑定到任意 3D 模型材质的 `BaseColor` / `Emissive` 槽。
 默认上限为 16 项、单张 8 Mi 像素、每帧 10 Mi 像素与 8 层依赖。
 目标和缓冲计入现有设备预算，构网及初始化消耗当帧 CPU 和动态上传预算。
+
+## 整层 UI 保留合成（RetainedUiLayer）
+
+`ui::retained_layer::RetainedUiLayer` 在 3D 场景或光追持续刷新而 UI 未变化时，按实时 `ExternalImage` 视口自动划分静态 UI 段，
+在变更首帧直绘、静止后一次烘焙、后续帧以全屏三角形 blit 合成静态 UI 段并直接绘制实时外部视口。
+真实 GPU 回归 `ui::retained_layer::tests::retained_ui_layer_composites_live_3d_viewport_with_zero_ui_rerasterization`
+覆盖 `Bgra8UnormSrgb` 与 `Bgra8Unorm` 下的实时视口切换、半透明 HUD 叠加与弃帧恢复，须通过 `--ignored` 显式执行。
 
 sRGB 窗口的容器目标存储线性预乘混合结果，由纹理格式提供 sRGB 编码和解码。
 显式编码的 Unorm 窗口沿用自身显示空间混合，容器目标用 `SrgbEncodedPremultiplied` 标记

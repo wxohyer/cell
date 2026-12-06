@@ -289,9 +289,10 @@ Host 在应用普通 GPU 生产者之后处理 EUI 表面。独立布局的 Scen
 可使用直绘；连续变化的可选表面等代次稳定一帧后烘焙。
 
 `encode_gpu_frame_after_ui_surfaces` 可在同一 encoder 后续 pass 通过
-`UiSurfaceGpuFrame::ui_surface` 读取目标并保留提交租约。`gpu_frame_presented`
-在主窗口已提交呈现后触发，可发布匹配的命中快照。可选诊断
-`RUST_LOG=cell_ui_surface=debug` 输出 CPU 捕获、依赖、回退、提交和窗口帧间隔。
+`UiSurfaceGpuFrame::ui_surface` 从独立的 `UiTargetPool` 读取目标并保留提交租约。`gpu_frame_presented`
+在主窗口已提交呈现后触发，可发布匹配的命中快照。主窗口默认启用整层 `RetainedUiLayer` 合成：
+当仅外部 3D 视口/光追持续重绘而 UI 未脏时，跳过全量 UI 光栅化并以全屏三角形 blit 静态 UI 段（桌面诊断可设 `CELL_UI_RETAINED_LAYER=0` 关闭）。
+可选诊断 `RUST_LOG=cell_ui_surface=debug` 输出 CPU 捕获、依赖、回退、提交和窗口帧间隔。
 [EUI 表面 API](../eui/README.md) · [GPU 纹理合同](../render/README.md)
 
 ## GPU 图像生产回调

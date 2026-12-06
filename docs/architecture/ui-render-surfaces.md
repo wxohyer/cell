@@ -113,3 +113,19 @@ Scene 中另设「UI 表面」组件，引用 UI 资源，可选择整份 UI 或
 | 4　圆弧与 VR 接口 | 圆弧几何、拾取/反投影一致性、射线设备适配、双视图消费；预留任意模型扩展 | 真实窗口验弧面两端和接缝、遮挡、拖拽、文字候选位置；两眼共用一次 UI 栅格化。真实头显、软键盘、双手并发分别列验收，按可用设备报告。 |
 
 阶段 0、1 分别验证静止面板是否停止重新生成像素，以及省下的开销能否反映在实际呈现间隔上。后续三维组件可沿用二维阶段验证的纹理生产和提交机制。
+
+## 8. 三层解耦重构（资源层 / 整层保留合成 / 显式空间与模型贴图）
+
+为解决旧实现中“图标资源追踪侵入离屏表面、局部侧栏缓存难以满足 3D 连续刷新时 UI 零重绘、空间 UI 强绑定主窗口格式且无法贴到任意 3D 模型”的问题，系统进一步拆清为三个正交层：
+
+1. **资源层解耦（Icon / Image 与离屏目标分离）**：
+   - `eui/src/surface.rs` 与 `eui/src/renderer.rs` 移除 `IconPaintReads` / `surface_icon_reads` 图标窃听逻辑，离屏表面仅感知通用的场景资源修订号 `paint_resource_revision`；`UiScene::prepare_icons_after_layout` 在静态帧直接跳过全树图标收集。
+   - 解除离屏表面对 `PreparedImage`（独立光栅与矢量 SVG）的直绘回退限制，`UiMeshRenderer::encode_surface_mesh` 统一支持矢量/光栅图像与嵌套子表面。
+   - `render/src/ui/target_pool.rs` 独立出 `UiTargetPool`，UI 离屏目标与外部 3D/缩略图生产者的 `ExternalImageRegistry` 各自拥有独立槽位、统计与预算。
+2. **目标 1：3D 连续渲染时的整层 UI 保留合成（`RetainedUiLayer`）**：
+   - [retained_layer.rs](../../render/src/ui/retained_layer.rs) 按实时 `ExternalImage`（如 3D 视口、光追预览）将主窗口绘制流自动分段为静态 UI 段与实时外部视口段。
+   - 变更首帧直绘避免拖分隔条/缩放回退；UI 静止后一次性烘焙静态 UI 段纹理，后续 3D/光追持续刷新帧在 CPU 跳过图标收集与网格上传，GPU 仅以单全屏三角形 blit 静态 UI 段并叠加实时 3D 视口（可用 `CELL_UI_RETAINED_LAYER=0` 关闭做对照）。
+3. **目标 2：显式空间 UI 目标与任意 3D 模型材质贴图**：
+   - 显式导出表面默认采用 `UiSurfaceTargetSpec::Spatial`（独立 `Rgba8UnormSrgb` 格式 + 完整 GPU Mipmap 链 + 8× 各向异性过滤），不再受主窗口 swapchain 格式与单级 mip 限制。
+   - [ui_surface.rs](../../three_d/src/ui_surface.rs) 新增 `UiSurfaceShape::ModelMaterial { slot, primitive_index }`（支持 `BaseColor`、`Emissive`、`BaseColorAndEmissive`），持久化场景与材质资产仍不写入临时 GPU ID。
+   - 运行时经 `StaticSceneRenderer::set_dynamic_ui_materials` 将离屏 UI 目标动态绑定至任意 3D 模型的 PBR 材质槽，并通过 `PickService` 命中三角形 UV 反查回 `WorldUiInput` / `UiScene` 实现空间射线交互。

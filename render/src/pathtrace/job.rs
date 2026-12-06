@@ -923,7 +923,7 @@ impl RenderJob {
             };
             let next_pixel = self.tile_start + count;
             let completes_sweep = next_pixel >= total_pixels;
-            let write_guides = !self.viewport_presentation && self.settings.debug_mode == 0;
+            let write_guides = self.settings.debug_mode == 0 && self.tracer.has_guide_layers();
             self.tracer.encode_tile(
                 encoder,
                 pins,

@@ -26,7 +26,7 @@ pub mod prepare;
 pub mod recipe_input;
 pub mod recipe_lighting;
 pub mod tracer;
-pub use tracer::{TraceDiagnosticSummary, validate_scene_settings};
+pub use tracer::{GpuDenoiseMode, TraceDiagnosticSummary, validate_scene_settings};
 
 pub(super) const INTEGRATOR_SOURCE: &str = concat!(
     include_str!("../three_d/grounded_background.wgsl"),
@@ -50,6 +50,7 @@ pub(super) const INTEGRATOR_SOURCE: &str = concat!(
 
 pub(super) const UTILITY_SOURCE: &str = include_str!("shaders/tally.wgsl");
 pub(super) const TURQUIN_LUT_SOURCE: &str = include_str!("shaders/turquin_lut.wgsl");
+pub(super) const DENOISE_SOURCE: &str = include_str!("shaders/denoise_atrous.wgsl");
 pub(super) const RESOLVE_SOURCE: &str = concat!(
     include_str!("../shaders/display.wgsl"),
     "\n",
@@ -57,11 +58,12 @@ pub(super) const RESOLVE_SOURCE: &str = concat!(
 );
 
 /// Production WGSL shader sources validated on Native and Browser WebGPU backends.
-pub fn shader_sources() -> [(&'static str, &'static str); 4] {
+pub fn shader_sources() -> [(&'static str, &'static str); 5] {
     [
         ("render.pathtrace.integrator", INTEGRATOR_SOURCE),
         ("render.pathtrace.utility", UTILITY_SOURCE),
         ("render.pathtrace.turquin_lut", TURQUIN_LUT_SOURCE),
+        ("render.pathtrace.denoise_atrous", DENOISE_SOURCE),
         ("render.pathtrace.resolve", RESOLVE_SOURCE),
     ]
 }

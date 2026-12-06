@@ -687,3 +687,254 @@ fn camera_inside_absorbing_volume_and_instance_refit_and_zero_ms_resolve() {
         );
     });
 }
+
+#[test]
+fn gpu_atrous_denoiser_reduces_low_spp_variance_and_preserves_raw_target() {
+    use render::pathtrace::GpuDenoiseMode;
+
+    pollster::block_on(async {
+        let domain = gpu_domain().await;
+        let cube = make_cube_primitive(0.9);
+        // High-contrast small bright area light + dark ambient creates genuine low-SPP Monte Carlo noise
+        // on the flat front face of the diffuse cube.
+        let scene = TraceScene {
+            name: "denoise_box".into(),
+            meshes: vec![
+                TraceMesh {
+                    name: "diffuse_box".into(),
+                    geometry: cube,
+                },
+                TraceMesh {
+                    name: "emissive_lamp".into(),
+                    geometry: make_cube_primitive(0.45),
+                },
+            ],
+            instances: vec![
+                TraceInstance {
+                    mesh: 0,
+                    material: 0,
+                    world: identity_matrix(),
+                },
+                TraceInstance {
+                    mesh: 1,
+                    material: 1,
+                    world: translation_matrix(1.6, 1.8, 2.0),
+                },
+            ],
+            materials: vec![
+                TraceMaterial {
+                    name: "matte_grey".into(),
+                    base_color: [0.65, 0.62, 0.58, 1.0],
+                    metallic: 0.0,
+                    roughness: 0.9,
+                    ..Default::default()
+                },
+                TraceMaterial {
+                    name: "lamp".into(),
+                    base_color: [1.0, 1.0, 1.0, 1.0],
+                    emissive: [40.0, 36.0, 30.0],
+                    double_sided: true,
+                    ..Default::default()
+                },
+            ],
+            textures: vec![],
+            lights: vec![],
+            environment: TraceEnvironment {
+                width: 2,
+                height: 1,
+                pixels: vec![[0.05, 0.08, 0.14], [0.9, 0.85, 0.75]],
+                intensity: 0.8,
+                rotation: 0.0,
+            },
+            default_camera: TraceCamera {
+                position: [0.0, 0.0, 2.5],
+                target: [0.0, 0.0, 0.0],
+                up: [0.0, 1.0, 0.0],
+                fov_y: 45.0,
+                ..Default::default()
+            },
+            diagnostics: vec![],
+        };
+
+        let w = 64u32;
+        let h = 64u32;
+        let prepared = Arc::new(prepare(&scene).expect("prepare denoise scene"));
+        let mut job = RenderJob::new(
+            domain.clone(),
+            prepared.clone(),
+            prepared.default_camera(),
+            w,
+            h,
+            2,
+        )
+        .expect("create denoise job");
+        job.settings = TraceSettings {
+            sampling: RecipeSampling::CounterHash,
+            max_bounces: 4,
+            diffuse_bounces: 3,
+            glossy_bounces: 3,
+            filter_glossy: 0.7,
+            clamp_direct: 0.0,
+            clamp_indirect: 10.0,
+            ..Default::default()
+        };
+        pump_job_to_completion(&domain, &mut job);
+        assert_eq!(job.completed_spp(), 2);
+
+        let resolve_and_read = |job: &RenderJob, mode: GpuDenoiseMode| -> Vec<[u8; 4]> {
+            let scope = domain
+                .device()
+                .push_error_scope(wgpu::ErrorFilter::Validation);
+            let tex = domain.device().create_texture(&wgpu::TextureDescriptor {
+                label: Some("denoise_test_resolve"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let padded_bpr = (w * 4).div_ceil(256) * 256;
+            let staging = domain.device().create_buffer(&wgpu::BufferDescriptor {
+                label: Some("denoise_test_staging"),
+                size: u64::from(padded_bpr * h),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut pins = domain.new_frame().unwrap();
+            let mut budget = FrameResourceBudget::new(FrameResourceLimits::default());
+            let mut enc = domain
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            job.tracer
+                .encode_resolve_profile_with_denoise(
+                    &mut enc,
+                    &mut pins,
+                    &mut budget,
+                    TraceResolveTarget {
+                        view: &view,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        size: (w, h),
+                    },
+                    0.0,
+                    RecipeDisplayProfile::NarkowiczFit,
+                    mode,
+                )
+                .expect("encode_resolve_profile_with_denoise");
+            enc.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &staging,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(padded_bpr),
+                        rows_per_image: Some(h),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            domain.submit_tracked(enc.finish(), pins).unwrap();
+            let slice = staging.slice(..);
+            let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let done_cb = done.clone();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                r.expect("map staging");
+                done_cb.store(true, std::sync::atomic::Ordering::Release);
+            });
+            while !done.load(std::sync::atomic::Ordering::Acquire) {
+                domain
+                    .device()
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: Some(std::time::Duration::from_secs(5)),
+                    })
+                    .unwrap();
+            }
+            let mapped = slice.get_mapped_range().expect("mapped staging view");
+            let mut out = Vec::with_capacity((w * h) as usize);
+            for y in 0..h {
+                let row = &mapped[(y * padded_bpr) as usize..((y * padded_bpr) + w * 4) as usize];
+                for px in row.chunks_exact(4) {
+                    out.push([px[0], px[1], px[2], px[3]]);
+                }
+            }
+            drop(mapped);
+            staging.unmap();
+            assert!(
+                pollster::block_on(scope.pop()).is_none(),
+                "wgpu validation error during GPU denoise ({mode:?})"
+            );
+            out
+        };
+
+        let raw_a = resolve_and_read(&job, GpuDenoiseMode::Off);
+        let light = resolve_and_read(&job, GpuDenoiseMode::Light);
+        let standard = resolve_and_read(&job, GpuDenoiseMode::Standard);
+        let strong = resolve_and_read(&job, GpuDenoiseMode::Strong);
+        // Cached second call for Standard + toggling back to Off must keep raw target untouched.
+        let standard_cached = resolve_and_read(&job, GpuDenoiseMode::Standard);
+        let raw_b = resolve_and_read(&job, GpuDenoiseMode::Off);
+
+        assert_eq!(job.completed_spp(), 2, "GPU denoise must not reset SPP");
+        assert_eq!(
+            raw_a, raw_b,
+            "Toggling GPU denoise off must restore exact raw HDR target"
+        );
+        assert_eq!(
+            standard, standard_cached,
+            "Cached GPU denoise output must match freshly computed output"
+        );
+
+        // Compute luminance variance over the interior of the lit front cube face (x,y in 20..44).
+        let center_stats = |img: &[[u8; 4]]| -> (f64, f64) {
+            let mut vals = Vec::new();
+            for y in 20..44 {
+                for x in 20..44 {
+                    let p = img[(y * w + x) as usize];
+                    let lum = 0.2126 * f64::from(p[0])
+                        + 0.7152 * f64::from(p[1])
+                        + 0.0722 * f64::from(p[2]);
+                    vals.push(lum);
+                }
+            }
+            let mean = vals.iter().sum::<f64>() / vals.len() as f64;
+            let var = vals.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / vals.len() as f64;
+            (mean, var)
+        };
+
+        let (raw_mean, raw_var) = center_stats(&raw_a);
+        let (light_mean, light_var) = center_stats(&light);
+        let (std_mean, std_var) = center_stats(&standard);
+        let (str_mean, str_var) = center_stats(&strong);
+
+        assert!(
+            raw_mean > 20.0,
+            "front cube face should be visibly lit: mean={raw_mean}"
+        );
+        assert!(
+            (std_mean - raw_mean).abs() < 25.0
+                && (light_mean - raw_mean).abs() < 25.0
+                && (str_mean - raw_mean).abs() < 25.0,
+            "GPU denoiser must preserve energy (raw={raw_mean:.2}, light={light_mean:.2}, std={std_mean:.2}, strong={str_mean:.2})"
+        );
+        assert!(
+            std_var < raw_var * 0.65 && str_var <= std_var + 1.0 && light_var < raw_var,
+            "GPU À-Trous denoiser must significantly reduce low-SPP variance (raw_var={raw_var:.2}, light_var={light_var:.2}, std_var={std_var:.2}, strong_var={str_var:.2})"
+        );
+    });
+}

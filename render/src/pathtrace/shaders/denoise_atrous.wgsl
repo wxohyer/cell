@@ -1,0 +1,297 @@
+// Real-time GPU Guide-Guided À-Trous Wavelet Denoiser for progressive path tracing.
+//
+// Operates non-destructively on `output_target` (RGB layers 0..2, coverage layer 3,
+// first-hit auxiliary albedo layers 4..6, world normal layers 7..9) and `sample_count_target`.
+// Uses core WebGPU `rgba16float` write-only storage + `texture_2d<f32>` ping-pong targets
+// for 100% Native Metal/Vulkan/DX12 and Browser WebGPU (wasm32) compatibility.
+
+struct DenoiseParams {
+    // x: width, y: height, z: step_size (1, 2, 4, 8, 16), w: flags (bit 0 = premult_bg, bit 1 = firefly_suppress)
+    dims_step: vec4<u32>,
+    // x: sigma_luma, y: phi_normal, z: sigma_albedo, w: blend_strength
+    weights: vec4<f32>,
+}
+
+@group(0) @binding(0) var<uniform> denoise_params: DenoiseParams;
+@group(0) @binding(1) var accum_src: texture_2d_array<f32>;
+@group(0) @binding(2) var sample_count_src: texture_2d<u32>;
+@group(0) @binding(3) var ping_in: texture_2d<f32>;
+@group(0) @binding(4) var ping_out: texture_storage_2d<rgba16float, write>;
+
+const MAX_HALF_FLOAT: f32 = 65000.0;
+const DEMOD_FLOOR: f32 = 0.04;
+
+fn dn_luma(c: vec3<f32>) -> f32 {
+    return dot(max(c, vec3<f32>(0.0)), vec3<f32>(0.2126, 0.7152, 0.0722));
+}
+
+fn dn_log_luma(c: vec3<f32>) -> f32 {
+    return log2(1.0 + dn_luma(c));
+}
+
+fn dn_load_raw(ip: vec2<i32>) -> vec4<f32> {
+    let r = textureLoad(accum_src, ip, 0, 0).x;
+    let g = textureLoad(accum_src, ip, 1, 0).x;
+    let b = textureLoad(accum_src, ip, 2, 0).x;
+    let a = textureLoad(accum_src, ip, 3, 0).x;
+    return vec4<f32>(max(r, 0.0), max(g, 0.0), max(b, 0.0), clamp(a, 0.0, 1.0));
+}
+
+struct GuideSample {
+    albedo: vec3<f32>,
+    normal: vec3<f32>,
+    coverage: f32,
+    is_geom: bool,
+}
+
+fn dn_load_guide(ip: vec2<i32>, premult: bool) -> GuideSample {
+    let cov = clamp(textureLoad(accum_src, ip, 3, 0).x, 0.0, 1.0);
+    var alb = vec3<f32>(
+        textureLoad(accum_src, ip, 4, 0).x,
+        textureLoad(accum_src, ip, 5, 0).x,
+        textureLoad(accum_src, ip, 6, 0).x,
+    );
+    var nrm = vec3<f32>(
+        textureLoad(accum_src, ip, 7, 0).x,
+        textureLoad(accum_src, ip, 8, 0).x,
+        textureLoad(accum_src, ip, 9, 0).x,
+    );
+    if premult && cov > 1e-4 {
+        let inv_c = 1.0 / cov;
+        alb *= inv_c;
+        nrm *= inv_c;
+    }
+    alb = clamp(alb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let n_len = length(nrm);
+    let is_geom = n_len > 0.1 && (!premult || cov > 1e-4);
+    let unit_n = select(vec3<f32>(0.0), nrm / max(n_len, 1e-6), is_geom);
+    return GuideSample(alb, unit_n, cov, is_geom);
+}
+
+fn dn_fg_radiance(raw: vec4<f32>, premult: bool) -> vec3<f32> {
+    if premult {
+        if raw.a <= 1e-4 {
+            return vec3<f32>(0.0);
+        }
+        return max(raw.rgb / raw.a, vec3<f32>(0.0));
+    }
+    return max(raw.rgb, vec3<f32>(0.0));
+}
+
+fn dn_demod_factor(albedo: vec3<f32>) -> vec3<f32> {
+    return max(albedo, vec3<f32>(DEMOD_FLOOR));
+}
+
+fn dn_kernel_weight(d: i32) -> f32 {
+    let ad = abs(d);
+    if ad == 0 {
+        return 0.375; // 6/16
+    }
+    if ad == 1 {
+        return 0.25; // 4/16
+    }
+    return 0.0625; // 1/16
+}
+
+// Pass 0: Unpremultiply, structure-aware 3x3 firefly clamping, and albedo demodulation.
+@compute @workgroup_size(8, 8, 1)
+fn denoise_prepare(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let width = denoise_params.dims_step.x;
+    let height = denoise_params.dims_step.y;
+    if gid.x >= width || gid.y >= height {
+        return;
+    }
+    let ip = vec2<i32>(i32(gid.x), i32(gid.y));
+    let spp = textureLoad(sample_count_src, ip, 0).r;
+    if spp == 0u {
+        textureStore(ping_out, ip, vec4<f32>(0.0));
+        return;
+    }
+
+    let premult = (denoise_params.dims_step.w & 1u) != 0u;
+    let firefly_suppress = (denoise_params.dims_step.w & 2u) != 0u;
+
+    let raw = dn_load_raw(ip);
+    let guide = dn_load_guide(ip, premult);
+    var fg = dn_fg_radiance(raw, premult);
+
+    if !guide.is_geom {
+        let clamped_bg = clamp(fg, vec3<f32>(0.0), vec3<f32>(MAX_HALF_FLOAT));
+        textureStore(ping_out, ip, vec4<f32>(clamped_bg, -f32(spp)));
+        return;
+    }
+
+    // Structure-aware 3x3 outlier firefly clamp (preserves genuine broad highlights and crisp edges).
+    if firefly_suppress && spp < 128u {
+        let max_c = vec2<i32>(i32(width) - 1, i32(height) - 1);
+        var neighbor_max = 0.0;
+        var neighbor_sum = 0.0;
+        var neighbor_cnt = 0.0;
+        for (var dy = -1; dy <= 1; dy = dy + 1) {
+            for (var dx = -1; dx <= 1; dx = dx + 1) {
+                if dx == 0 && dy == 0 {
+                    continue;
+                }
+                let q = clamp(ip + vec2<i32>(dx, dy), vec2<i32>(0), max_c);
+                let gq = dn_load_guide(q, premult);
+                if !gq.is_geom {
+                    continue;
+                }
+                if dot(guide.normal, gq.normal) < 0.85 {
+                    continue;
+                }
+                let da = guide.albedo - gq.albedo;
+                if dot(da, da) > 0.09 {
+                    continue;
+                }
+                if premult && abs(guide.coverage - gq.coverage) > 0.15 {
+                    continue;
+                }
+                let rq = dn_fg_radiance(dn_load_raw(q), premult);
+                let lq = dn_luma(rq);
+                neighbor_max = max(neighbor_max, lq);
+                neighbor_sum += lq;
+                neighbor_cnt += 1.0;
+            }
+        }
+        if neighbor_cnt >= 3.0 {
+            let center_l = dn_luma(fg);
+            let mean_l = neighbor_sum / neighbor_cnt;
+            let cap = max(neighbor_max * 2.25, mean_l * 3.5 + 0.25);
+            if center_l > cap && center_l > 0.5 {
+                fg *= cap / center_l;
+            }
+        }
+    }
+
+    let demod = dn_demod_factor(guide.albedo);
+    let irr = clamp(fg / demod, vec3<f32>(0.0), vec3<f32>(MAX_HALF_FLOAT));
+    textureStore(ping_out, ip, vec4<f32>(irr, f32(spp)));
+}
+
+// Passes 1..N: Edge-avoiding 5x5 B3-spline À-Trous wavelet step on demodulated irradiance.
+@compute @workgroup_size(8, 8, 1)
+fn denoise_atrous_step(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let width = denoise_params.dims_step.x;
+    let height = denoise_params.dims_step.y;
+    if gid.x >= width || gid.y >= height {
+        return;
+    }
+    let ip = vec2<i32>(i32(gid.x), i32(gid.y));
+    let center = textureLoad(ping_in, ip, 0);
+
+    // Background sky / unsampled pixels pass through untouched so environment maps stay razor sharp.
+    if center.w <= 0.0 {
+        textureStore(ping_out, ip, center);
+        return;
+    }
+
+    let step_size = i32(max(denoise_params.dims_step.z, 1u));
+    let premult = (denoise_params.dims_step.w & 1u) != 0u;
+    let guide_p = dn_load_guide(ip, premult);
+    if !guide_p.is_geom {
+        textureStore(ping_out, ip, center);
+        return;
+    }
+
+    let spp_p = max(center.w, 1.0);
+    let luma_p = dn_log_luma(center.rgb);
+    let step_decay = 1.0 / (1.0 + 0.12 * f32(step_size - 1));
+    let sigma_l = max((denoise_params.weights.x / sqrt(spp_p)) * step_decay, 0.04);
+    let phi_n = max(denoise_params.weights.y, 1.0);
+    let sigma_a = max(denoise_params.weights.z, 0.02);
+    let inv_sigma_a2 = 1.0 / (sigma_a * sigma_a);
+
+    let max_x = i32(width) - 1;
+    let max_y = i32(height) - 1;
+
+    var sum_rgb = center.rgb * (0.375 * 0.375);
+    var sum_w = 0.375 * 0.375;
+
+    for (var dy = -2; dy <= 2; dy = dy + 1) {
+        let wy = dn_kernel_weight(dy);
+        let qy = ip.y + dy * step_size;
+        if qy < 0 || qy > max_y {
+            continue;
+        }
+        for (var dx = -2; dx <= 2; dx = dx + 1) {
+            if dx == 0 && dy == 0 {
+                continue;
+            }
+            let qx = ip.x + dx * step_size;
+            if qx < 0 || qx > max_x {
+                continue;
+            }
+            let q = vec2<i32>(qx, qy);
+            let sample_q = textureLoad(ping_in, q, 0);
+            if sample_q.w <= 0.0 {
+                continue;
+            }
+            let guide_q = dn_load_guide(q, premult);
+            if !guide_q.is_geom {
+                continue;
+            }
+            if premult && abs(guide_p.coverage - guide_q.coverage) > 0.15 {
+                continue;
+            }
+
+            let ndot = max(dot(guide_p.normal, guide_q.normal), 0.0);
+            if ndot < 0.05 {
+                continue;
+            }
+            let w_n = pow(ndot, phi_n);
+
+            let da = guide_p.albedo - guide_q.albedo;
+            let w_a = exp(-dot(da, da) * inv_sigma_a2);
+
+            let dl = abs(luma_p - dn_log_luma(sample_q.rgb));
+            let w_l = exp(-dl / sigma_l);
+
+            let w = dn_kernel_weight(dx) * wy * w_n * w_a * w_l;
+            sum_rgb += sample_q.rgb * w;
+            sum_w += w;
+        }
+    }
+
+    let out_rgb = clamp(sum_rgb / max(sum_w, 1e-6), vec3<f32>(0.0), vec3<f32>(MAX_HALF_FLOAT));
+    textureStore(ping_out, ip, vec4<f32>(out_rgb, center.w));
+}
+
+// Final Pass: Remodulate filtered irradiance by albedo and restore coverage/premultiplication.
+@compute @workgroup_size(8, 8, 1)
+fn denoise_remodulate(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let width = denoise_params.dims_step.x;
+    let height = denoise_params.dims_step.y;
+    if gid.x >= width || gid.y >= height {
+        return;
+    }
+    let ip = vec2<i32>(i32(gid.x), i32(gid.y));
+    let raw = dn_load_raw(ip);
+    let filtered = textureLoad(ping_in, ip, 0);
+
+    if filtered.w <= 0.0 {
+        let out_raw = clamp(raw.rgb, vec3<f32>(0.0), vec3<f32>(MAX_HALF_FLOAT));
+        textureStore(ping_out, ip, vec4<f32>(out_raw, raw.a));
+        return;
+    }
+
+    let premult = (denoise_params.dims_step.w & 1u) != 0u;
+    let guide = dn_load_guide(ip, premult);
+    if !guide.is_geom {
+        let out_raw = clamp(raw.rgb, vec3<f32>(0.0), vec3<f32>(MAX_HALF_FLOAT));
+        textureStore(ping_out, ip, vec4<f32>(out_raw, raw.a));
+        return;
+    }
+
+    let demod = dn_demod_factor(guide.albedo);
+    let remod = max(filtered.rgb * demod, vec3<f32>(0.0));
+    let raw_fg = dn_fg_radiance(raw, premult);
+    let blend = clamp(denoise_params.weights.w, 0.0, 1.0);
+    let final_fg = mix(raw_fg, remod, blend);
+    let out_rgb = select(final_fg, final_fg * raw.a, premult);
+    textureStore(
+        ping_out,
+        ip,
+        vec4<f32>(clamp(out_rgb, vec3<f32>(0.0), vec3<f32>(MAX_HALF_FLOAT)), raw.a),
+    );
+}

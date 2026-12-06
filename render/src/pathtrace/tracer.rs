@@ -102,6 +102,38 @@ impl TraceDiagnosticSummary {
     }
 }
 
+/// Real-time GPU guide-guided À-Trous wavelet denoiser strength.
+/// Operates non-destructively on the accumulated HDR radiance, albedo, and normal guides.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum GpuDenoiseMode {
+    #[default]
+    Off,
+    Light,
+    Standard,
+    Strong,
+}
+
+impl GpuDenoiseMode {
+    fn steps(self) -> &'static [u32] {
+        match self {
+            Self::Off => &[],
+            Self::Light => &[1, 2, 4],
+            Self::Standard => &[1, 2, 4, 8],
+            Self::Strong => &[1, 2, 4, 8, 16],
+        }
+    }
+
+    /// `(sigma_luma, phi_normal, sigma_albedo, blend_strength)`
+    fn weights(self) -> [f32; 4] {
+        match self {
+            Self::Off => [0.0, 64.0, 0.25, 0.0],
+            Self::Light => [1.6, 96.0, 0.20, 0.78],
+            Self::Standard => [2.6, 72.0, 0.25, 0.96],
+            Self::Strong => [4.0, 48.0, 0.35, 1.0],
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TraceSettings {
     pub mask_filter: RecipeMaskFilter,
@@ -120,6 +152,13 @@ pub struct TraceSettings {
     pub debug_mode: u32,
     /// Camera background: 0 environment, 1 white, 2 linear 18% grey, 3 black, 4 transparent.
     pub background_mode: u32,
+    /// Secondary-bounce glossy roughness regularization (`0.0` = off, `0.0..=1.0`), matching
+    /// `three-gpu-pathtracer`'s `filterGlossyFactor` to suppress specular-diffuse-specular fireflies.
+    pub filter_glossy: f32,
+    /// Direct path contribution clamp (`0.0` = disabled), matching `three-gpu-pathtracer`'s `clampDirect`.
+    pub clamp_direct: f32,
+    /// Indirect path contribution clamp (`0.0` = disabled), matching `three-gpu-pathtracer`'s `clampIndirect`.
+    pub clamp_indirect: f32,
 }
 
 impl Default for TraceSettings {
@@ -139,6 +178,9 @@ impl Default for TraceSettings {
             environment_intensity: 1.0,
             debug_mode: 0,
             background_mode: 0,
+            filter_glossy: 0.5,
+            clamp_direct: 0.0,
+            clamp_indirect: 10.0,
         }
     }
 }
@@ -161,6 +203,12 @@ pub(super) fn validate_settings(settings: TraceSettings) -> Result<(), String> {
         || settings.environment_intensity < 0.0
         || settings.debug_mode > 2
         || settings.background_mode > 4
+        || !settings.filter_glossy.is_finite()
+        || !(0.0..=1.0).contains(&settings.filter_glossy)
+        || !settings.clamp_direct.is_finite()
+        || settings.clamp_direct < 0.0
+        || !settings.clamp_indirect.is_finite()
+        || settings.clamp_indirect < 0.0
     {
         return Err("Invalid tracing settings".into());
     }
@@ -442,6 +490,84 @@ struct ResolveParamsGpu {
     sizes: [u32; 4],
     modes: [u32; 4],
     exposure: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct DenoiseParamsGpu {
+    dims_step: [u32; 4],
+    weights: [f32; 4],
+}
+
+struct GpuDenoiseWorkspace {
+    width: u32,
+    height: u32,
+    ping: ManagedTexture,
+    pong: ManagedTexture,
+    result_is_pong: bool,
+    cached_key: Option<(u32, u64, GpuDenoiseMode, u32)>,
+}
+
+impl GpuDenoiseWorkspace {
+    fn create(
+        domain: &DeviceResources,
+        consumer: &ConsumerLease,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, String> {
+        let bytes_each = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|n| n.checked_mul(8))
+            .ok_or("GPU denoise target byte overflow")?;
+        let device = domain.device();
+        let make = |label| -> Result<ManagedTexture, String> {
+            let l = lease(domain, consumer, ResourceClass::ViewTarget, bytes_each)?;
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            Ok(ManagedTexture {
+                texture,
+                view,
+                lease: l,
+            })
+        };
+        Ok(Self {
+            width,
+            height,
+            ping: make("render.pathtrace.denoise_ping")?,
+            pong: make("render.pathtrace.denoise_pong")?,
+            result_is_pong: false,
+            cached_key: None,
+        })
+    }
+
+    fn pin_frame(&self, pins: &mut FramePins) -> Result<(), String> {
+        pins.retain_resource(&self.ping.lease)
+            .map_err(|e| e.to_string())?;
+        pins.retain_resource(&self.pong.lease)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    fn result_view(&self) -> &wgpu::TextureView {
+        if self.result_is_pong {
+            &self.pong.view
+        } else {
+            &self.ping.view
+        }
+    }
 }
 
 #[repr(C)]
@@ -942,6 +1068,8 @@ pub struct PathTracer {
 
     targets: AccumulationTargets,
     denoised_target: Option<AccumulationTargets>,
+    gpu_denoise: Mutex<Option<GpuDenoiseWorkspace>>,
+    trace_version: u64,
     pending_denoised: Option<Arc<TraceImage>>,
     pending_refit: Option<Arc<InstanceRefitCandidate>>,
     pending_material_patches: BTreeMap<usize, (f32, f32)>,
@@ -1323,6 +1451,8 @@ impl PathTracer {
             initial_scene_bytes,
             targets,
             denoised_target: None,
+            gpu_denoise: Mutex::new(None),
+            trace_version: 0,
             pending_denoised: None,
             pending_refit: None,
             pending_material_patches: BTreeMap::new(),
@@ -1336,6 +1466,10 @@ impl PathTracer {
 
     pub fn actual_abi(&self) -> TraceAbi {
         self.abi
+    }
+
+    pub fn has_guide_layers(&self) -> bool {
+        self.targets.layers >= 10
     }
 
     pub fn device_resources(&self) -> &Arc<DeviceResources> {
@@ -1481,6 +1615,10 @@ impl PathTracer {
         self.pending_denoised = None;
         self.pending_publication = None;
         self.epoch = self.epoch.wrapping_add(1).max(1);
+        self.trace_version = self.trace_version.wrapping_add(1);
+        if let Ok(mut guard) = self.gpu_denoise.lock() {
+            *guard = None;
+        }
         self.needs_gpu_clear = true;
         Ok(())
     }
@@ -1491,6 +1629,12 @@ impl PathTracer {
         self.pending_denoised = None;
         self.pending_publication = None;
         self.epoch = self.epoch.wrapping_add(1).max(1);
+        self.trace_version = self.trace_version.wrapping_add(1);
+        if let Ok(mut guard) = self.gpu_denoise.lock()
+            && let Some(ws) = guard.as_mut()
+        {
+            ws.cached_key = None;
+        }
         self.needs_gpu_clear = true;
         Ok(())
     }
@@ -1885,10 +2029,11 @@ impl PathTracer {
         let total_rot = self.scene.env_rotation + settings.environment_rotation;
         let (sin_rot, cos_rot) = total_rot.sin_cos();
         let env_gain = self.scene.env_intensity * settings.environment_intensity;
-        let filter_glossy = match settings.normal_filter {
+        let filter_glossy_floor = match settings.normal_filter {
             RecipeNormalFilter::Renormalize => 0.0f32,
             RecipeNormalFilter::UnitMeanVmfGgx => 0.35f32,
         };
+        let filter_glossy = settings.filter_glossy.max(filter_glossy_floor);
         let catcher = if settings.debug_mode == 0 && settings.background_mode != 0 {
             settings
                 .shadow_catcher
@@ -1923,7 +2068,7 @@ impl PathTracer {
                 cam_frame.forward[0],
                 cam_frame.forward[1],
                 cam_frame.forward[2],
-                0.0,
+                settings.clamp_direct,
             ],
             dims_tile: [width, height, tile.start, tile.count],
             bounces: [
@@ -1938,7 +2083,7 @@ impl PathTracer {
                 mode_bits,
                 u32::from(write_guides && settings.debug_mode == 0),
             ],
-            env_and_clamp: [env_gain, cos_rot, sin_rot, 20.0],
+            env_and_clamp: [env_gain, cos_rot, sin_rot, settings.clamp_indirect],
             env_cdf_info: [
                 self.scene.env_cdf.env_width,
                 self.scene.env_cdf.env_height,
@@ -2053,6 +2198,7 @@ impl PathTracer {
             pins.retain_resource(r).map_err(|e| e.to_string())?;
         }
         self.targets.pin_frame(pins)?;
+        self.trace_version = self.trace_version.wrapping_add(1);
 
         work.sampling_tile = Some(tile);
         if publish_on_complete {
@@ -2303,6 +2449,28 @@ impl PathTracer {
         exposure: f32,
         profile: RecipeDisplayProfile,
     ) -> Result<(), String> {
+        self.encode_resolve_profile_with_denoise(
+            encoder,
+            pins,
+            budget,
+            target,
+            exposure,
+            profile,
+            GpuDenoiseMode::Off,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_resolve_profile_with_denoise(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        pins: &mut FramePins,
+        budget: &mut FrameResourceBudget,
+        target: TraceResolveTarget<'_>,
+        exposure: f32,
+        profile: RecipeDisplayProfile,
+        denoise: GpuDenoiseMode,
+    ) -> Result<(), String> {
         if target.size.0 == 0 || target.size.1 == 0 {
             return Err("Resolve target dimensions must be non-zero".into());
         }
@@ -2327,6 +2495,164 @@ impl PathTracer {
         let active_src = self.denoised_target.as_ref().unwrap_or(&self.targets);
         active_src.pin_frame(pins)?;
 
+        let run_gpu_denoise = denoise != GpuDenoiseMode::Off
+            && self.denoised_target.is_none()
+            && presented.settings.debug_mode == 0
+            && active_src.layers >= 10;
+
+        let mut ws_guard = self.gpu_denoise.lock().unwrap_or_else(|e| e.into_inner());
+        let mut use_denoised = false;
+        if run_gpu_denoise {
+            let need_alloc = ws_guard
+                .as_ref()
+                .is_none_or(|ws| ws.width != active_src.width || ws.height != active_src.height);
+            if need_alloc {
+                *ws_guard = Some(GpuDenoiseWorkspace::create(
+                    &self.domain,
+                    &self.consumer,
+                    active_src.width,
+                    active_src.height,
+                )?);
+            }
+            if let Some(ws) = ws_guard.as_mut() {
+                ws.pin_frame(pins)?;
+                let cache_key = (
+                    presented.epoch,
+                    self.trace_version,
+                    denoise,
+                    presented.settings.background_mode,
+                );
+                if ws.cached_key != Some(cache_key) {
+                    let steps = denoise.steps();
+                    let pass_count = (steps.len() + 2) as u64;
+                    let dn_u_bytes = size_of::<DenoiseParamsGpu>() as u64;
+                    budget
+                        .reserve_dynamic_upload(dn_u_bytes * pass_count)
+                        .map_err(|e| e.to_string())?;
+
+                    let premult = u32::from(presented.settings.background_mode != 0);
+                    let dn_flags = premult | (1u32 << 1); // bit 1 = structure-aware firefly suppression
+                    let weights = denoise.weights();
+                    let gx = active_src.width.div_ceil(8);
+                    let gy = active_src.height.div_ceil(8);
+
+                    let dispatch_pass = |encoder: &mut wgpu::CommandEncoder,
+                                         pins: &mut FramePins,
+                                         pipeline: &wgpu::ComputePipeline,
+                                         label: &str,
+                                         step_size: u32,
+                                         in_view: &wgpu::TextureView,
+                                         out_view: &wgpu::TextureView|
+                     -> Result<(), String> {
+                        let params = DenoiseParamsGpu {
+                            dims_step: [active_src.width, active_src.height, step_size, dn_flags],
+                            weights,
+                        };
+                        let u_l = lease(
+                            &self.domain,
+                            &self.consumer,
+                            ResourceClass::Upload,
+                            dn_u_bytes,
+                        )?;
+                        let u_b = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                            label: Some(label),
+                            contents: bytemuck::bytes_of(&params),
+                            usage: wgpu::BufferUsages::UNIFORM,
+                        });
+                        pins.retain_resource(&u_l).map_err(|e| e.to_string())?;
+                        let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some(label),
+                            layout: &display.resource.denoise_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: u_b.as_entire_binding(),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::TextureView(
+                                        &active_src.output_tex.view,
+                                    ),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 2,
+                                    resource: wgpu::BindingResource::TextureView(
+                                        &active_src.sample_count_tex.view,
+                                    ),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 3,
+                                    resource: wgpu::BindingResource::TextureView(in_view),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 4,
+                                    resource: wgpu::BindingResource::TextureView(out_view),
+                                },
+                            ],
+                        });
+                        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                            label: Some(label),
+                            timestamp_writes: None,
+                        });
+                        pass.set_pipeline(pipeline);
+                        pass.set_bind_group(0, &bg, &[]);
+                        pass.dispatch_workgroups(gx, gy, 1);
+                        Ok(())
+                    };
+
+                    // Pass 0: prepare + firefly clamp + albedo demodulation -> ping
+                    dispatch_pass(
+                        encoder,
+                        pins,
+                        &display.resource.denoise_prepare_pipeline,
+                        "render.pathtrace.denoise_prepare",
+                        1,
+                        &ws.pong.view,
+                        &ws.ping.view,
+                    )?;
+                    let mut current_in_is_pong = false;
+
+                    // Passes 1..N: multi-scale À-Trous wavelet steps
+                    for &step in steps {
+                        let (in_v, out_v) = if current_in_is_pong {
+                            (&ws.pong.view, &ws.ping.view)
+                        } else {
+                            (&ws.ping.view, &ws.pong.view)
+                        };
+                        dispatch_pass(
+                            encoder,
+                            pins,
+                            &display.resource.denoise_step_pipeline,
+                            "render.pathtrace.denoise_step",
+                            step,
+                            in_v,
+                            out_v,
+                        )?;
+                        current_in_is_pong = !current_in_is_pong;
+                    }
+
+                    // Final pass: albedo remodulation + coverage restore
+                    let (in_v, out_v) = if current_in_is_pong {
+                        (&ws.pong.view, &ws.ping.view)
+                    } else {
+                        (&ws.ping.view, &ws.pong.view)
+                    };
+                    dispatch_pass(
+                        encoder,
+                        pins,
+                        &display.resource.denoise_remodulate_pipeline,
+                        "render.pathtrace.denoise_remodulate",
+                        1,
+                        in_v,
+                        out_v,
+                    )?;
+                    ws.result_is_pong = !current_in_is_pong;
+                    ws.cached_key = Some(cache_key);
+                }
+                use_denoised = true;
+            }
+        }
+
         let profile_id = match profile {
             RecipeDisplayProfile::NarkowiczFit => 0u32,
             RecipeDisplayProfile::LinearClamp => 1u32,
@@ -2340,7 +2666,8 @@ impl PathTracer {
                 target.format,
                 wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
             );
-        let flags = u32::from(has_catcher) | (u32::from(encode_srgb) << 1);
+        let flags =
+            u32::from(has_catcher) | (u32::from(encode_srgb) << 1) | (u32::from(use_denoised) << 2);
 
         let resolve_u = ResolveParamsGpu {
             sizes: [
@@ -2365,6 +2692,14 @@ impl PathTracer {
         });
         pins.retain_resource(&u_lease).map_err(|e| e.to_string())?;
 
+        let denoised_view = if use_denoised {
+            ws_guard
+                .as_ref()
+                .map_or(&display.resource.dummy_denoised_view, |ws| ws.result_view())
+        } else {
+            &display.resource.dummy_denoised_view
+        };
+
         let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("render.pathtrace.resolve_bg"),
             layout: &display.resource.layout,
@@ -2377,8 +2712,13 @@ impl PathTracer {
                     binding: 1,
                     resource: wgpu::BindingResource::TextureView(&active_src.output_tex.view),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(denoised_view),
+                },
             ],
         });
+        drop(ws_guard);
 
         let render_pipeline = display.resource.render_pipeline_for(device, target.format);
 

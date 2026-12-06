@@ -5,7 +5,8 @@
 struct ResolveParams {
     // x: src_w, y: src_h, z: dst_w, w: dst_h
     sizes: vec4<u32>,
-    // x: display_profile, y: background_mode, z: debug_mode, w: flags (bit 0 = has_catcher, bit 1 = encode_srgb_oetf)
+    // x: display_profile, y: background_mode, z: debug_mode,
+    // w: flags (bit 0 = has_catcher, bit 1 = encode_srgb_oetf, bit 2 = use_denoised_src)
     modes: vec4<u32>,
     // x: exposure_scale, yzw: unused
     exposure: vec4<f32>,
@@ -13,6 +14,7 @@ struct ResolveParams {
 
 @group(0) @binding(0) var<uniform> resolve_params: ResolveParams;
 @group(0) @binding(1) var resolve_src: texture_2d_array<f32>;
+@group(0) @binding(2) var denoised_src: texture_2d<f32>;
 
 @vertex
 fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4<f32> {
@@ -21,23 +23,39 @@ fn vs_main(@builtin(vertex_index) vertex_index: u32) -> @builtin(position) vec4<
     return vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
 }
 
-fn load_accum_texel(ip: vec2<i32>, has_catcher: bool, out_catcher: ptr<function, vec3<f32>>) -> vec4<f32> {
-    let r = textureLoad(resolve_src, ip, 0, 0).x;
-    let g = textureLoad(resolve_src, ip, 1, 0).x;
-    let b = textureLoad(resolve_src, ip, 2, 0).x;
-    let a = textureLoad(resolve_src, ip, 3, 0).x;
+fn load_accum_texel(
+    ip: vec2<i32>,
+    has_catcher: bool,
+    use_denoised: bool,
+    out_catcher: ptr<function, vec3<f32>>,
+) -> vec4<f32> {
+    var rgba = vec4<f32>(0.0);
+    if use_denoised {
+        rgba = textureLoad(denoised_src, ip, 0);
+    } else {
+        let r = textureLoad(resolve_src, ip, 0, 0).x;
+        let g = textureLoad(resolve_src, ip, 1, 0).x;
+        let b = textureLoad(resolve_src, ip, 2, 0).x;
+        let a = textureLoad(resolve_src, ip, 3, 0).x;
+        rgba = vec4<f32>(r, g, b, a);
+    }
     if has_catcher {
         let cu = max(textureLoad(resolve_src, ip, 10, 0).x, 0.0);
         let cb = clamp(textureLoad(resolve_src, ip, 11, 0).x, 0.0, cu);
-        let cc = clamp(textureLoad(resolve_src, ip, 12, 0).x, 0.0, max(1.0 - clamp(a, 0.0, 1.0), 0.0));
+        let cc = clamp(textureLoad(resolve_src, ip, 12, 0).x, 0.0, max(1.0 - clamp(rgba.a, 0.0, 1.0), 0.0));
         *out_catcher = vec3<f32>(cu, cb, cc);
     } else {
         *out_catcher = vec3<f32>(0.0);
     }
-    return vec4<f32>(r, g, b, a);
+    return rgba;
 }
 
-fn sample_accum(dst_pos: vec2<f32>, has_catcher: bool, out_catcher: ptr<function, vec3<f32>>) -> vec4<f32> {
+fn sample_accum(
+    dst_pos: vec2<f32>,
+    has_catcher: bool,
+    use_denoised: bool,
+    out_catcher: ptr<function, vec3<f32>>,
+) -> vec4<f32> {
     let src_w = i32(resolve_params.sizes.x);
     let src_h = i32(resolve_params.sizes.y);
     let dst_w = i32(resolve_params.sizes.z);
@@ -46,7 +64,7 @@ fn sample_accum(dst_pos: vec2<f32>, has_catcher: bool, out_catcher: ptr<function
 
     if src_w == dst_w && src_h == dst_h {
         let ip = clamp(vec2<i32>(dst_pos), vec2<i32>(0), max_c);
-        return load_accum_texel(ip, has_catcher, out_catcher);
+        return load_accum_texel(ip, has_catcher, use_denoised, out_catcher);
     }
 
     let uv = dst_pos / vec2<f32>(f32(max(dst_w, 1)), f32(max(dst_h, 1)));
@@ -63,10 +81,10 @@ fn sample_accum(dst_pos: vec2<f32>, has_catcher: bool, out_catcher: ptr<function
     var c10 = vec3<f32>(0.0);
     var c01 = vec3<f32>(0.0);
     var c11 = vec3<f32>(0.0);
-    let v00 = load_accum_texel(p00, has_catcher, &c00);
-    let v10 = load_accum_texel(p10, has_catcher, &c10);
-    let v01 = load_accum_texel(p01, has_catcher, &c01);
-    let v11 = load_accum_texel(p11, has_catcher, &c11);
+    let v00 = load_accum_texel(p00, has_catcher, use_denoised, &c00);
+    let v10 = load_accum_texel(p10, has_catcher, use_denoised, &c10);
+    let v01 = load_accum_texel(p01, has_catcher, use_denoised, &c01);
+    let v11 = load_accum_texel(p11, has_catcher, use_denoised, &c11);
 
     if has_catcher {
         *out_catcher = mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
@@ -91,10 +109,11 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let debug_mode = resolve_params.modes.z;
     let has_catcher = (resolve_params.modes.w & 1u) != 0u;
     let encode_srgb = (resolve_params.modes.w & 2u) != 0u;
+    let use_denoised = (resolve_params.modes.w & 4u) != 0u;
     let scale = resolve_params.exposure.x;
 
     var cat = vec3<f32>(0.0);
-    let mean = sample_accum(position.xy, has_catcher, &cat);
+    let mean = sample_accum(position.xy, has_catcher, use_denoised, &cat);
 
     let composite = debug_mode == 0u && bg_mode != 0u;
     let coverage = select(1.0, clamp(mean.a, 0.0, 1.0), composite);

@@ -283,17 +283,14 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
             }
 
             let surf = evaluate_surface_record(hit, ray_dir, max_roughness_seen);
-            if write_guides && !guide_captured {
-                let spec_like = (surf.metallic > 0.85 || surf.transmission > 0.5) && surf.roughness < 0.08;
-                if !spec_like || bounce >= 2u {
-                    guide_albedo = clamp(surf.color, vec3<f32>(0.0), vec3<f32>(1.0));
-                    guide_normal = clamp(surf.normal, vec3<f32>(-1.0), vec3<f32>(1.0));
-                    guide_captured = true;
-                }
-            }
 
             // Unlit material terminates immediately with its base color.
             if surf.unlit {
+                if write_guides && !guide_captured {
+                    guide_albedo = clamp(throughput * surf.color, vec3<f32>(0.0), vec3<f32>(1.0));
+                    guide_normal = clamp(surf.normal, vec3<f32>(-1.0), vec3<f32>(1.0));
+                    guide_captured = true;
+                }
                 radiance += clamp_path_contribution(throughput * surf.color, bounce);
                 break;
             }
@@ -344,6 +341,20 @@ fn main_trace(@builtin(global_invocation_id) gid: vec3<u32>) {
 
             // Sample BSDF continuation ray.
             let scatter = bsdf_sample(surf, world_wo);
+
+            // Capture denoiser auxiliary guides (albedo + world normal) following three-gpu-pathtracer:
+            // look past pure mirrors and transmissive surfaces, while retaining a fallback if the
+            // reflected/refracted ray escapes to the environment.
+            if write_guides && !guide_captured {
+                let is_mirror = surf.roughness <= 0.02 && surf.metallic >= 0.98;
+                let is_aux = !scatter.is_transmissive && !is_mirror;
+                guide_albedo = clamp(throughput * surf.color, vec3<f32>(0.0), vec3<f32>(1.0));
+                guide_normal = clamp(surf.normal, vec3<f32>(-1.0), vec3<f32>(1.0));
+                if is_aux || bounce >= 2u {
+                    guide_captured = true;
+                }
+            }
+
             if scatter.pdf <= 0.0 || all(scatter.color <= vec3<f32>(0.0)) {
                 break;
             }

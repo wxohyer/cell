@@ -1,1 +1,0 @@
-abi=Compact4 width=64 height=64 spp=4 invalid=0 diagnostic=0 geometry_pixels=1410 submissions=7 sampling_batches=4 epoch=2 tag=41 rejected_after_completion=3 image_owner_retained=true

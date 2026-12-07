@@ -1,8 +1,0 @@
-
-running 3 tests
-test gaussian::tests::sh_is_view_dependent_and_invalid_values_fail ... ok
-test gaussian::tests::covariance_rotates_anisotropy_and_bounds_include_three_sigma ... ok
-test gaussian::tests::fingerprint_tracks_validated_content_and_sh_degree ... ok
-
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 45 filtered out; finished in 0.00s
-

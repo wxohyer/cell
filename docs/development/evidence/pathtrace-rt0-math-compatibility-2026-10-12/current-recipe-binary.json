@@ -1,9 +1,0 @@
-{
-  "path": "/Volumes/App/codex/Cell-raytrace-qa/rt0-rt9-completion-01/v05/bin/cell_render_recipe",
-  "sha256": "df20538c2df950ffeb5658739156a936dc9b16c40a6a765753599488a237ed16",
-  "build_log": "current-recipe-build-01.log",
-  "build_command": "cargo build --locked --offline -p cell_editor --features pathtrace --bin cell_render_recipe",
-  "build_exit_code": 0,
-  "baseline": "f07c87bf1fab9a9b171e03c851812f5c757e79a2",
-  "git_status_after_build": "clean"
-}

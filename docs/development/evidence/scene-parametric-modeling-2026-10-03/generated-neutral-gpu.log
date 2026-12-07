@@ -1,9 +1,0 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.52s
-     Running tests/static_scene_gpu.rs (target/debug/deps/static_scene_gpu-94e9be9f841d9d78)
-
-running 1 test
-static-scene GPU: AdapterInfo { name: "Apple M4", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: true }
-test generated_mesh_and_world_lines_render_without_models_reuse_and_obey_depth_native ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 41 filtered out; finished in 5.80s
-

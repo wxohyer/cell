@@ -1,6 +1,0 @@
-    Blocking waiting for file lock on build directory
-   Compiling asset_preview v0.1.0 (/Volumes/App/Cell/frontend/asset_preview)
-   Compiling cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 22s
-/Volumes/App/Cell/target/qa/scene-preview-camera/.Cell Editor.app.stage-mfje6c1k: replacing existing signature
-/Volumes/App/Cell/target/qa/scene-preview-camera/Cell Editor.app

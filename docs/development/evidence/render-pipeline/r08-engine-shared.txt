@@ -1,7 +1,0 @@
-
-running 1 test
-test effect_performance_tests::current_main_scene_shared_cpu_resources ... CELL_SHARED_CPU_RESOURCES={"author_dirty":true,"author_revision":7,"cache_decoded_bytes":505805820,"cache_entries":643,"cache_hits_after_second":643,"cache_raw_bytes":502837700,"cache_total_bytes":1008643520,"first_payload_read_bytes":502837700,"first_snapshot_including_decode_ms":6528.402042,"preparations_after_second":643,"preparations_before_second":643,"project_revision":93,"scope":"CPU snapshots only; same cache, previous=None; OS cache not purged; no GPU/GUI timing","second_payload_read_bytes":0,"second_snapshot_including_cache_ms":1449.3014170000001,"shared_waits":0}
-ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 476 filtered out; finished in 8.24s
-

@@ -1,3 +1,0 @@
-    Blocking waiting for file lock on build directory
-   Compiling cell_app v0.1.0 (/Volumes/App/Cell/app/cell_app)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 22s

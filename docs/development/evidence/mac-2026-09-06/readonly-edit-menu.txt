@@ -1,8 +1,0 @@
-Window: "Cell Editor", App: CellMacReadonly.
-1 编辑, Secondary Actions: Cancel, Pick
-	2 menu Secondary Actions: Cancel
-		3 (disabled) 撤销, ID: fireMenuItemAction:
-		4 (disabled) 恢复, ID: fireMenuItemAction:
-		5 (disabled) 剪切, ID: fireMenuItemAction:
-		6 复制, ID: fireMenuItemAction:
-		7 (disabled) 粘贴, ID: fireMenuItemAction:

@@ -57,6 +57,26 @@ impl WireFusion {
 /// 节点、Pin、连线和文字绘制的函数入口，不持有作品或运行状态。
 pub struct BlueprintPaint;
 
+struct BoundaryCardSpec<'a> {
+    rect: Rect,
+    output: bool,
+    role: &'a str,
+    title: &'a str,
+    selected: bool,
+    enabled: bool,
+    scale: f32,
+}
+
+struct PinDrawParams<'a> {
+    viewport: Rect,
+    node: &'a BlueprintNode,
+    position: Vec2,
+    origin: Vec2,
+    scale: f32,
+    pin_index: usize,
+    draw_label: bool,
+}
+
 impl BlueprintPaint {
     /// 方法边界卡片的标题与端口行几何；绘制、命中和跨边界连线共用。
     pub(crate) const INTERFACE_HEADER_HEIGHT: f32 =
@@ -95,13 +115,15 @@ impl BlueprintPaint {
     ) {
         Self::draw_boundary_card(
             renderer,
-            rect,
-            output,
-            if output { "输出" } else { "输入" },
-            title,
-            false,
-            true,
-            scale,
+            BoundaryCardSpec {
+                rect,
+                output,
+                role: if output { "输出" } else { "输入" },
+                title,
+                selected: false,
+                enabled: true,
+                scale,
+            },
         );
     }
 
@@ -225,17 +247,16 @@ impl BlueprintPaint {
         renderer.pop_clip();
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn draw_boundary_card(
-        renderer: &mut Renderer<'_>,
-        rect: Rect,
-        output: bool,
-        role: &str,
-        title: &str,
-        selected: bool,
-        enabled: bool,
-        scale: f32,
-    ) {
+    fn draw_boundary_card(renderer: &mut Renderer<'_>, spec: BoundaryCardSpec<'_>) {
+        let BoundaryCardSpec {
+            rect,
+            output,
+            role,
+            title,
+            selected,
+            enabled,
+            scale,
+        } = spec;
         if !scale.is_finite() || scale <= 0.0 || rect.width() <= 0.0 || rect.height() <= 0.0 {
             return;
         }
@@ -737,13 +758,15 @@ impl BlueprintPaint {
         Self::draw_pin_with_connectivity(
             renderer,
             &is_connected,
-            viewport,
-            node,
-            position,
-            origin,
-            scale,
-            pin_index,
-            false,
+            PinDrawParams {
+                viewport,
+                node,
+                position,
+                origin,
+                scale,
+                pin_index,
+                draw_label: false,
+            },
         );
     }
 
@@ -800,17 +823,19 @@ impl BlueprintPaint {
                 .unwrap_or(&node.title);
             Self::draw_boundary_card(
                 renderer,
-                rect,
-                output,
-                if output {
-                    "方法输出"
-                } else {
-                    "方法输入"
+                BoundaryCardSpec {
+                    rect,
+                    output,
+                    role: if output {
+                        "方法输出"
+                    } else {
+                        "方法输入"
+                    },
+                    title,
+                    selected,
+                    enabled: node.enabled,
+                    scale,
                 },
-                title,
-                selected,
-                node.enabled,
-                scale,
             );
             Self::draw_pins_with_connectivity(
                 renderer,
@@ -976,29 +1001,33 @@ impl BlueprintPaint {
             Self::draw_pin_with_connectivity(
                 renderer,
                 &is_connected,
-                viewport,
-                node,
-                position,
-                origin,
-                scale,
-                pin_index,
-                draw_labels,
+                PinDrawParams {
+                    viewport,
+                    node,
+                    position,
+                    origin,
+                    scale,
+                    pin_index,
+                    draw_label: draw_labels,
+                },
             );
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn draw_pin_with_connectivity(
         renderer: &mut Renderer<'_>,
         is_connected: &impl Fn(usize) -> bool,
-        viewport: Rect,
-        node: &BlueprintNode,
-        position: Vec2,
-        origin: Vec2,
-        scale: f32,
-        pin_index: usize,
-        draw_label: bool,
+        params: PinDrawParams<'_>,
     ) {
+        let PinDrawParams {
+            viewport,
+            node,
+            position,
+            origin,
+            scale,
+            pin_index,
+            draw_label,
+        } = params;
         let min = origin + position * scale;
         let size = node.size * scale;
         let rect = Rect::from_min_max(min, min + size);
@@ -1339,7 +1368,7 @@ impl BlueprintGrid {
                 .create_target_with_encoding(self.image, width, height, format, encoding)
                 .map_err(|e| e.to_string())?,
         };
-        let grid = self.renderer.as_mut().unwrap();
+        let grid = self.renderer.as_mut().ok_or("网格渲染器未初始化")?;
         grid.set_srgb_encoded_output(encoding == ExternalImageEncoding::SrgbEncodedOpaque);
         grid.update_state(
             frame.context,

@@ -1,7 +1,0 @@
-{
-  "render/src/pathtrace/shaders/area_sampling.wgsl": "addca4d4bffa19e2175d6a492a6c71b482621b33f8143ae93c736a78b525e103",
-  "render/src/pathtrace/shaders/trace.wgsl": "553cc4590df3189284912d600affa024d49bc8f5f7482a3382d778758c7afcaf",
-  "render/src/pathtrace/mod.rs": "149d9546aaa899ab522b8b3e6eb18cb63bff91f69c33fe4d34e4c448828b9296",
-  "render/tests/pathtrace_area_sampling.rs": "8b5e2afa36dba38953040277adee23b72c8cf76853130e7529539ce99552a5db",
-  "render/src/pathtrace/prepare/light_gpu_tests.rs": "ab352c570a956795da763604684598766455e538c91de7aa2007ba8e96c227ca"
-}

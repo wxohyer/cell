@@ -1,6 +1,0 @@
-{
-  "result": {
-    "type": "string",
-    "value": "{\"dpr\":1.25,\"css\":[1710,952],\"backing\":[1710,952],\"trace\":[{\"kind\":\"mql-create\",\"data\":{\"q\":\"(resolution: 2dppx), (-webkit-device-pixel-ratio: 2)\",\"matches\":true},\"dpr\":2,\"t\":80163.19999999925},{\"kind\":\"mql-create\",\"data\":{\"q\":\"(resolution: 1dppx),\\n             (-webkit-device-pixel-ratio: 1)\",\"matches\":true},\"dpr\":1,\"t\":80186},{\"kind\":\"unobserve\",\"data\":{\"tag\":\"CANVAS\"},\"dpr\":1,\"t\":80186.59999999963},{\"kind\":\"observe\",\"data\":{\"tag\":\"CANVAS\"},\"dpr\":1,\"t\":80186.59999999963},{\"kind\":\"mql-change\",\"data\":{\"q\":\"(resolution: 2dppx), (-webkit-device-pixel-ratio: 2)\",\"matches\":false},\"dpr\":1,\"t\":80186.69999999925},{\"kind\":\"unobserve\",\"data\":{\"tag\":\"CANVAS\"},\"dpr\":1,\"t\":80194.5},{\"kind\":\"observe\",\"data\":{\"tag\":\"CANVAS\"},\"dpr\":1,\"t\":80194.5}]}"
-  }
-}

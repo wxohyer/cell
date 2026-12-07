@@ -1,8 +1,0 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.57s
-     Running unittests src/lib.rs (/Volumes/App/codex/cell/build-cache/debug/deps/render-2984828c553935e9)
-
-running 1 test
-test pathtrace::tracer::thin_interval_legacy_raw_tests::shadow_endpoint_diagnostic::actual_legacy_visibility_clones_and_bounded_endpoint_events ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 511 filtered out; finished in 169.48s
-

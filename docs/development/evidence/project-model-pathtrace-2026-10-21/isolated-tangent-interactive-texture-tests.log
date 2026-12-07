@@ -1,9 +1,0 @@
-
-running 4 tests
-test pathtrace::model_bridge::tests::interactive_texture_tests::interactive_texture_scratch_admission_cancel_and_full_proof_remain_enforced ... ok
-test pathtrace::model_bridge::tests::interactive_texture_tests::interactive_existing_authored_mip_is_selected_without_replacing_its_content ... ok
-test pathtrace::model_bridge::tests::interactive_texture_tests::derived_normal_chain_keeps_supported_preparation_without_forging_aa_certificate ... ok
-test pathtrace::model_bridge::tests::interactive_texture_tests::interactive_256_uses_color_vector_data_variants_without_changing_full_source ... ok
-
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 543 filtered out; finished in 2.96s
-

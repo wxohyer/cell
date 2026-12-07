@@ -1,8 +1,0 @@
-The following is a diff from the previous accessibility tree for Window: "Cell · Raytrace" with ~ and + representing changed and added elements, respectively. Removed elements are summarized by ID range.
-~		68 text (settable) 存储布局已切换 · 采样重置，等待新完整预览
-~				88 pop up button (settable) Compact4 · 默认
-~				89 text (settable) 作业 compact4 · 等待新首帧；仍显示 extended8 完整预览；设备已启用 8 个存储绑定
-~				103 text (settable) 0 / 64 SPP
-~		113 pop up button (settable) 同镜头分屏
-~		114 text (settable) 等待第一张完整光追图；保留旧比较画面
-The focused UI element is 88 pop up button (settable) Compact4 · 默认

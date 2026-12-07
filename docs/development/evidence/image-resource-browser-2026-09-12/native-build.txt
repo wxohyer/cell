@@ -1,4 +1,0 @@
-   Compiling cell_editor v0.1.0 (/Volumes/App/worktrees/ebb7/Cell/app/cell_editor)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 11.28s
-/private/tmp/cell-image-browser-final-20260912/Cell Editor.app: replacing existing signature
-/private/tmp/cell-image-browser-final-20260912/Cell Editor.app

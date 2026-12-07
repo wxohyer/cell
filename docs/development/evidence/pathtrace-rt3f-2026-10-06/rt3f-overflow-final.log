@@ -1,9 +1,0 @@
-   Compiling render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
-    Finished `test` profile [unoptimized] target(s) in 5.32s
-     Running tests/pathtrace_job.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/pathtrace_job-b3cf384ef67d0c8c)
-
-running 1 test
-test environment_product_overflow_is_rejected_before_uniform_upload ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.07s
-

@@ -1,3 +1,0 @@
-Request: http://127.0.0.1:8114/?cell-scene-demo=create
-Computer Use server: Browser Use could not complete this action because a browser security check was unavailable. Reason: The admin-enforced policy could not be verified, so access was not granted. Browser use could not verify the admin-enforced policy before accessing http://127.0.0.1:8114. This failure may be temporary. The agent may retry after the issue is resolved, but must not bypass browser security controls or use an indirect workaround.
-No alternate browser, proxy, or indirect page access attempted.

@@ -50,6 +50,20 @@ fn protocol(message: &'static str) -> ProcessError {
 pub struct ProcessBackend {
     supervisor: Supervisor,
 }
+
+struct SubmitSpec {
+    admission: Admission,
+    nonce: [u8; 16],
+    module: Arc<ValidatedModule>,
+    entry: u32,
+    package_digest: [u8; 32],
+    source: [u8; 48],
+    request_wire: Vec<u8>,
+    inputs: BTreeMap<u32, Vec<u8>>,
+    execution_credit: Box<dyn Send>,
+    output_credit: Box<dyn Send>,
+    host: Option<crate::controlled_host::Context>,
+}
 impl ProcessBackend {
     pub fn new(supervisor: Supervisor) -> Self {
         Self { supervisor }
@@ -72,7 +86,7 @@ impl ProcessBackend {
         execution_credit: Box<dyn Send>,
         output_credit: Box<dyn Send>,
     ) -> Result<ProcessCall, ProcessError> {
-        self.submit_inner(
+        self.submit_inner(SubmitSpec {
             admission,
             nonce,
             module,
@@ -83,8 +97,8 @@ impl ProcessBackend {
             inputs,
             execution_credit,
             output_credit,
-            None,
-        )
+            host: None,
+        })
     }
     #[allow(clippy::too_many_arguments)]
     pub fn submit_host(
@@ -103,7 +117,7 @@ impl ProcessBackend {
         if module.section().profile != crate::section::HOST_TASK_PROFILE {
             return Err(protocol("progress Host Task profile required"));
         }
-        self.submit_inner(
+        self.submit_inner(SubmitSpec {
             admission,
             nonce,
             module,
@@ -111,27 +125,26 @@ impl ProcessBackend {
             package_digest,
             source,
             request_wire,
-            BTreeMap::new(),
+            inputs: BTreeMap::new(),
             execution_credit,
             output_credit,
-            Some(context),
-        )
+            host: Some(context),
+        })
     }
-    #[allow(clippy::too_many_arguments)]
-    fn submit_inner(
-        &self,
-        admission: Admission,
-        nonce: [u8; 16],
-        module: Arc<ValidatedModule>,
-        entry: u32,
-        package_digest: [u8; 32],
-        source: [u8; 48],
-        request_wire: Vec<u8>,
-        inputs: BTreeMap<u32, Vec<u8>>,
-        execution_credit: Box<dyn Send>,
-        output_credit: Box<dyn Send>,
-        host: Option<crate::controlled_host::Context>,
-    ) -> Result<ProcessCall, ProcessError> {
+    fn submit_inner(&self, submit: SubmitSpec) -> Result<ProcessCall, ProcessError> {
+        let SubmitSpec {
+            admission,
+            nonce,
+            module,
+            entry,
+            package_digest,
+            source,
+            request_wire,
+            inputs,
+            execution_credit,
+            output_credit,
+            host,
+        } = submit;
         if (module.section().profile.as_str() == crate::section::HOST_TASK_PROFILE)
             != host.is_some()
         {

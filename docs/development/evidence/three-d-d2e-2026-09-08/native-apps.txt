@@ -1,8 +1,0 @@
-    Checking cell_3d v0.1.0 (/Volumes/App/Cell/three_d)
-    Checking cell_3d_tools v0.1.0 (/Volumes/App/Cell/three_d_tools)
-    Checking render v0.1.0 (/Volumes/App/Cell/render)
-    Checking scene_editor v0.1.0 (/Volumes/App/Cell/scene_editor)
-    Checking eui_winit v0.1.0 (/Volumes/App/Cell/eui_winit)
-    Checking cell_scene_workbench v0.1.0 (/Volumes/App/Cell/arena/cell_scene_workbench)
-    Checking cell_editor v0.1.0 (/Volumes/App/Cell/app/cell_editor)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 37.47s

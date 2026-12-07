@@ -1,9 +1,0 @@
-    Blocking waiting for file lock on build directory
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 58.78s
-     Running unittests src/lib.rs (target/debug/deps/render-a57d50ca0c13b061)
-
-running 1 test
-test ui::vector::tests::gradient_pixels_match_raster_and_reuse_geometry ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 142 filtered out; finished in 5.56s
-

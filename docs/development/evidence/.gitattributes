@@ -1,5 +1,0 @@
-# Exact command output and unified patches intentionally retain their original
-# blank lines and patch context. Source/document whitespace checks still apply.
-*.log -whitespace
-*.txt -whitespace
-*.patch -whitespace

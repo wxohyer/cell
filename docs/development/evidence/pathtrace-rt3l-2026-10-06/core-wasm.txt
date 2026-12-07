@@ -1,3 +1,0 @@
-    Checking cell_3d v0.1.0 (/Volumes/App/worktrees/ca75/Cell/three_d)
-    Checking render v0.1.0 (/Volumes/App/worktrees/ca75/Cell/render)
-    Finished `dev` profile [unoptimized] target(s) in 8.98s

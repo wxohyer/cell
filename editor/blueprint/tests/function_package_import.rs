@@ -13,8 +13,7 @@ use cell_blueprint_function_wasm::{
 };
 use cell_id::{IdGeneratorExt, SequenceIdGenerator};
 use cell_project::*;
-use db::AssetPath;
-use std::{collections::BTreeMap, sync::Arc};
+use std::collections::BTreeMap;
 
 pub(crate) fn archive(large: bool) -> Vec<u8> {
     let mut resources = vec![];

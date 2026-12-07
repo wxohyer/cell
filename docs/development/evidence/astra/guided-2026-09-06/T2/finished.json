@@ -1,8 +1,0 @@
-{
-  "unix": 1788649782.947563,
-  "manual_review_required": [
-    "属性可逆并幂等",
-    "未改写事件与主题布局契约"
-  ],
-  "repair_sha256": "ef54fe513b5799dde1551b1fa90cdb07fc3ffae25e49d4e5cf632406438665ed"
-}

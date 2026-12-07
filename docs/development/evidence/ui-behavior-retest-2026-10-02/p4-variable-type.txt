@@ -1,7 +1,0 @@
-
-running 2 tests
-test graph_local_integer_to_number_rebinds_get_set_and_rejects_connected_boolean ... ok
-test instance_variable_integer_to_number_rebinds_get_set_without_losing_pins_or_wires ... ok
-
-test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s
-

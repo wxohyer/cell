@@ -1,4 +1,0 @@
-    Blocking waiting for file lock on build directory
-   Compiling blueprint_editor v0.1.0 (/tmp/cell-retest-phase-source-20261002/editor/blueprint)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 44s
-  Executable tests/project_session.rs (target/debug/deps/project_session-5aed57a1cf516a1d)

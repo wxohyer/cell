@@ -404,9 +404,7 @@ fn gpu_original_cutout_mask_retains_visible_opaque_texels() {
     let mut preview = MaterialPreview::default();
     // 保留已提交 RT3j 输入和当前作者 UV 偏移。
     // 读取真实内嵌 PNG 字节，不能替换成全不透明纹理或降低 cutoff。
-    let glb = include_bytes!(
-        "../../../../docs/development/evidence/pathtrace-rt3j-2026-10-06/cutout.glb"
-    );
+    let glb = include_bytes!("../../tests/fixtures/cutout.glb");
     let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
     let document: serde_json::Value = serde_json::from_slice(&glb[20..20 + json_len]).unwrap();
     let binary = &glb[28 + json_len..];

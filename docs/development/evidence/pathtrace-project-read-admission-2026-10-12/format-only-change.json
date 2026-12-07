@@ -1,8 +1,0 @@
-{
-  "path": "project/src/lib.rs",
-  "before_sha256": "408c501addbe2a08cd247f52eae7cc67899f6b84988cc6aef4634187fd22a82c",
-  "after_sha256": "1897d70de8a8b7256cb8bafacb4a0bdfb053a8d7f1f50e85c6befc8a5de9a56a",
-  "operation": "Swap two adjacent independent pub use groups exactly as cargo fmt --all --check requests",
-  "only_block_order_changed": true,
-  "renderer_shader_material_recipe_changed": false
-}

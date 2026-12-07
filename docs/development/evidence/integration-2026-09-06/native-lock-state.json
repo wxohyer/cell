@@ -1,7 +1,0 @@
-{
-  "command": "ioreg -n Root -d1 -a",
-  "CGSSessionScreenIsLocked": [
-    true
-  ],
-  "privacy": "Only lock flag retained; other system session metadata omitted."
-}

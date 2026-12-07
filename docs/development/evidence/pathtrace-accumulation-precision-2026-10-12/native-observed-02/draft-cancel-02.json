@@ -1,6 +1,0 @@
-{
-  "actual_CUA": "set cameraX3.125, preview epoch2; Escape restoredX3 and baseline label/epoch3",
-  "saved_author_sha256_unchanged": "e22fed24f0fb6425d9491f1c6e6be00bc08e9fb893f1ec94e6b8d23d44c100af",
-  "baseline_sha256": "e22fed24f0fb6425d9491f1c6e6be00bc08e9fb893f1ec94e6b8d23d44c100af",
-  "scope": "Actual saved author bytes unchanged; no GUI assertion of revision/history solely from AX"
-}

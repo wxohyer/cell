@@ -1,1 +1,0 @@
-Four fixtures, strict replay, and two rejection checks passed.

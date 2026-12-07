@@ -1,7 +1,0 @@
-ufbx.c:3683:7: error: assigning to 'void *' from incompatible type 'void'
- 3683 |                 ptr = ufbx_malloc(total);
-      |                     ^ ~~~~~~~~~~~~~~~~~~
-ufbx.c:3730:7: error: assigning to 'void *' from incompatible type 'void'
- 3730 |                 ptr = ufbx_realloc(old_ptr, old_total, total);
-      |                     ^ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-2 errors generated.

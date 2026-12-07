@@ -1,3 +1,0 @@
-- heading "Cell isolated Web SaveAll regression" [level=1]
-- generic: "Loading locked wasm test… running 1 test test clean_save_all_receipts_equal_web_kernel_head_and_cold_reopen ... ok test result: ok. 1 passed; 0 failed; 0 ignored; 0 filtered out; finished in 0.27s"
-- generic: "Discovered 1 test(s): __wbgt__web_save_all_noop::clean_save_all_receipts_equal_web_kernel_head_and_cold_reopen RESULT: PASS"

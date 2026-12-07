@@ -1,9 +1,0 @@
-   Compiling raytrace v0.1.0 (/Volumes/App/worktrees/ca75/Cell/arena/raytrace)
-    Finished `test` profile [optimized] target(s) in 17.29s
-     Running unittests src/lib.rs (/Volumes/App/Cell-RT3e-QA/cargo-target/debug/deps/raytrace-b671860f8e37256c)
-
-running 1 test
-test app::raster_controls::tests::actual_viewport_layout_has_area_and_external_images_in_all_modes ... ok
-
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 91 filtered out; finished in 1.26s
-

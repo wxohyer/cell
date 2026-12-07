@@ -1,6 +1,0 @@
-{
-  "actual_CUA": "Same fixed app normal quit pid29061 -> reopen pid29687 -> open saved recipe, X3.125 -> Trace64/64 complete; screenshot observed valid SSS cube and X3.125",
-  "saved_recipe_sha256": "545141daf5028de7cb31a6b1ba14d0bddb19496fadcd1ba73c77a2de152d5c14",
-  "normal_exit_both": true,
-  "scope": "Native current display and save/reopen, no screenshot filesystem archive claimed"
-}

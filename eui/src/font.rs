@@ -24,6 +24,7 @@ mod layout;
 mod manager;
 mod measurement;
 mod paint_projection;
+pub use paint_projection::FontProjectionError;
 mod system;
 #[cfg(test)]
 mod tests;

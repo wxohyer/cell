@@ -1,3 +1,11 @@
+/// Error returned when a retained [`TextLayout`] can no longer be projected onto
+/// the current [`FontAtlas`] pixels (e.g., atlas identity mismatch, latched font
+/// error, or glyph rebuild failure).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FontProjectionError {
+    StaleFontAtlas,
+}
+
 use super::*;
 
 /// 通过静态分发为每个投影采样构造一个输出的私有接口。
@@ -475,7 +483,7 @@ impl FontAtlas {
     pub(crate) fn layout_pixel_uvs(
         &mut self,
         layout: &TextLayout,
-    ) -> Result<Vec<(Vec2, Vec2)>, crate::renderer::StaleMeshError> {
+    ) -> Result<Vec<(Vec2, Vec2)>, FontProjectionError> {
         self.with_layout_pixel_uvs(layout, |view| view.collect())
     }
 
@@ -484,16 +492,16 @@ impl FontAtlas {
         &mut self,
         layout: &TextLayout,
         consume: impl for<'uv> FnOnce(LayoutPixelUvView<'uv>) -> T,
-    ) -> Result<T, crate::renderer::StaleMeshError> {
+    ) -> Result<T, FontProjectionError> {
         if self.last_error().is_some() {
-            return Err(crate::renderer::StaleMeshError::FontAtlas);
+            return Err(FontProjectionError::StaleFontAtlas);
         }
         if let Some(error) = layout.error {
             self.record_error(error);
-            return Err(crate::renderer::StaleMeshError::FontAtlas);
+            return Err(FontProjectionError::StaleFontAtlas);
         }
         if layout.version.identity != self.texture_version().identity {
-            return Err(crate::renderer::StaleMeshError::FontAtlas);
+            return Err(FontProjectionError::StaleFontAtlas);
         }
         let mut last_validated: Option<(FontId, uuid::Uuid, u32)> = None;
         for glyph in &layout.glyphs {
@@ -507,7 +515,7 @@ impl FontAtlas {
             }
             if let Err(error) = self.validate_glyph_source(&glyph.key) {
                 self.record_error(error);
-                return Err(crate::renderer::StaleMeshError::FontAtlas);
+                return Err(FontProjectionError::StaleFontAtlas);
             }
             last_validated = Some(identity);
         }
@@ -536,11 +544,11 @@ impl FontAtlas {
             .collect::<Result<Vec<_>, FontLoadError>>()
             .map_err(|error| {
                 self.record_error(error);
-                crate::renderer::StaleMeshError::FontAtlas
+                FontProjectionError::StaleFontAtlas
             })?;
         if let Err(error) = self.prepare_glyph_pixels(keys.iter().map(|key| Ok((key, None)))) {
             self.record_error(error);
-            return Err(crate::renderer::StaleMeshError::FontAtlas);
+            return Err(FontProjectionError::StaleFontAtlas);
         }
         let size = Vec2::new(self.width as f32, self.height as f32);
         let mut uvs = keys

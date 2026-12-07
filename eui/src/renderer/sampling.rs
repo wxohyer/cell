@@ -10,6 +10,14 @@ pub enum StaleMeshError {
     ImageAtlas,
 }
 
+impl From<crate::font::FontProjectionError> for StaleMeshError {
+    fn from(error: crate::font::FontProjectionError) -> Self {
+        match error {
+            crate::font::FontProjectionError::StaleFontAtlas => Self::FontAtlas,
+        }
+    }
+}
+
 fn compatible(mapping: cell_graphics::TextureMapping, current: Option<TextureVersion>) -> bool {
     current.is_some_and(|current| {
         mapping.identity == current.identity.as_u128()

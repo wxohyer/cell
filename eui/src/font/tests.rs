@@ -162,7 +162,7 @@ fn sampling_source_run_preserves_error_layout_and_foreign_atlas_priority() {
     let before = atlas.manager.backend_cache_stats();
     assert_eq!(
         atlas.layout_pixel_uvs(&foreign),
-        Err(crate::renderer::StaleMeshError::FontAtlas)
+        Err(crate::font::FontProjectionError::StaleFontAtlas)
     );
     assert_eq!(atlas.take_error(), None);
     foreign.error = Some(FontLoadError::AtlasDimensions);
@@ -351,7 +351,7 @@ fn retained_layout_rejects_reused_font_id_after_manager_replacement_but_allows_a
     for _ in 0..2 {
         assert_eq!(
             atlas.layout_pixel_uvs(&old),
-            Err(crate::renderer::StaleMeshError::FontAtlas)
+            Err(crate::font::FontProjectionError::StaleFontAtlas)
         );
         assert!(atlas.take_error().is_some());
         assert_eq!(atlas.texture_data(), pixels);

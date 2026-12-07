@@ -1615,14 +1615,6 @@ fn sidebar_patch(
     }
     Ok(patch)
 }
-impl PatchOwner<crate::SideBarHostStylePatch> for SideBarHost {
-    fn declared_patch(&self) -> crate::SideBarHostStylePatch {
-        self.declarative_patch_state().0
-    }
-    fn whole_style_owned(&self) -> bool {
-        self.declarative_patch_state().1
-    }
-}
 
 trait PatchOwner<P> {
     fn validate_patch(&self, _patch: &P, _theme: &eui::Theme) -> Result<(), DeclarativeError> {
@@ -1714,62 +1706,47 @@ fn patch_adapter<W: Widget + PatchOwner<P>, P: PatchFields + Clone + 'static>(
     )
 }
 
-impl PatchOwner<ProjectBrowserStylePatch> for ProjectBrowser {
-    fn declared_patch(&self) -> ProjectBrowserStylePatch {
-        self.declarative_patch_state().0
-    }
-    fn whole_style_owned(&self) -> bool {
-        self.declarative_patch_state().1
-    }
+macro_rules! impl_patch_owner {
+    ($widget:ty => $patch:ty) => {
+        impl PatchOwner<$patch> for $widget {
+            fn declared_patch(&self) -> $patch {
+                self.declarative_patch_state().0
+            }
+            fn whole_style_owned(&self) -> bool {
+                self.declarative_patch_state().1
+            }
+        }
+    };
+    ($widget:ty => $patch:ty, tag = $tag:literal, validate = $validate:ident) => {
+        impl PatchOwner<$patch> for $widget {
+            fn validate_patch(
+                &self,
+                patch: &$patch,
+                theme: &eui::Theme,
+            ) -> Result<(), DeclarativeError> {
+                self.$validate(patch, theme)
+                    .map_err(|message| DeclarativeError::Build {
+                        tag: $tag.into(),
+                        message,
+                    })
+            }
+
+            fn declared_patch(&self) -> $patch {
+                self.declarative_patch_state().0
+            }
+            fn whole_style_owned(&self) -> bool {
+                self.declarative_patch_state().1
+            }
+        }
+    };
 }
 
-impl PatchOwner<ProjectExplorerStylePatch> for ProjectExplorer {
-    fn declared_patch(&self) -> ProjectExplorerStylePatch {
-        self.declarative_patch_state().0
-    }
-    fn whole_style_owned(&self) -> bool {
-        self.declarative_patch_state().1
-    }
-}
-
-impl PatchOwner<ActivityBarStylePatch> for ActivityBar {
-    fn declared_patch(&self) -> ActivityBarStylePatch {
-        self.declarative_patch_state().0
-    }
-    fn whole_style_owned(&self) -> bool {
-        self.declarative_patch_state().1
-    }
-}
-
-impl PatchOwner<WorkbenchStylePatch> for Workbench {
-    fn validate_patch(
-        &self,
-        patch: &WorkbenchStylePatch,
-        theme: &eui::Theme,
-    ) -> Result<(), DeclarativeError> {
-        self.validate_declarative_patch(patch, theme)
-            .map_err(|message| DeclarativeError::Build {
-                tag: "Workbench".into(),
-                message,
-            })
-    }
-
-    fn declared_patch(&self) -> WorkbenchStylePatch {
-        self.declarative_patch_state().0
-    }
-    fn whole_style_owned(&self) -> bool {
-        self.declarative_patch_state().1
-    }
-}
-
-impl PatchOwner<LogViewStylePatch> for LogView {
-    fn declared_patch(&self) -> LogViewStylePatch {
-        self.declarative_patch_state().0
-    }
-    fn whole_style_owned(&self) -> bool {
-        self.declarative_patch_state().1
-    }
-}
+impl_patch_owner!(SideBarHost => crate::SideBarHostStylePatch);
+impl_patch_owner!(ProjectBrowser => ProjectBrowserStylePatch);
+impl_patch_owner!(ProjectExplorer => ProjectExplorerStylePatch);
+impl_patch_owner!(ActivityBar => ActivityBarStylePatch);
+impl_patch_owner!(Workbench => WorkbenchStylePatch, tag = "Workbench", validate = validate_declarative_patch);
+impl_patch_owner!(LogView => LogViewStylePatch);
 
 #[cfg(test)]
 mod tests {

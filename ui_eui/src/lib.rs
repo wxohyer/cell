@@ -32,11 +32,27 @@ pub fn authoring_catalog_ready() -> bool {
 /// allocated name, plus hash tables, adapters, actions/bindings and catalog
 /// slots. The catalog moves the descriptors; the callback objects are dropped.
 /// These code-recipe limits do not constrain any authored project or user tag.
+/// Maximum compiled widget tags covered by the product authoring recipe.
+const AUTHORING_CATALOG_MAX_TAGS: u64 = 96;
+/// Number of per-tag field vectors (attribute names and style/property names).
+const AUTHORING_CATALOG_FIELD_VECTORS: u64 = 2;
+/// Maximum field entries per vector for a single registered tag.
+const AUTHORING_CATALOG_MAX_FIELDS_PER_VECTOR: u64 = 128;
+/// Average byte budget per code-owned literal string plus allocator/header overhead.
+const AUTHORING_CATALOG_LITERAL_BYTES: u64 = 64 + 32;
+/// Fixed hash-table and descriptor overhead per tag in bytes.
+const AUTHORING_CATALOG_TABLE_BYTES_PER_TAG: u64 = 4 * 1024;
+/// Adapter/action slot budget per tag (slot count * bytes per slot).
+const AUTHORING_CATALOG_ADAPTER_BYTES_PER_TAG: u64 = 128 * 32;
+
 pub const fn authoring_catalog_bootstrap_upper() -> (u64, u64, u64) {
-    let rows = 96u64;
-    let fields = 2 * 128u64;
-    let strings = rows * fields * (4 * std::mem::size_of::<String>() as u64 + 2 * (64 + 32));
-    let tables_and_adapters = rows * (4 * 1024 + 128 * 32);
+    let rows = AUTHORING_CATALOG_MAX_TAGS;
+    let fields = AUTHORING_CATALOG_FIELD_VECTORS * AUTHORING_CATALOG_MAX_FIELDS_PER_VECTOR;
+    let strings = rows
+        * fields
+        * (4 * std::mem::size_of::<String>() as u64 + 2 * AUTHORING_CATALOG_LITERAL_BYTES);
+    let tables_and_adapters = rows
+        * (AUTHORING_CATALOG_TABLE_BYTES_PER_TAG + AUTHORING_CATALOG_ADAPTER_BYTES_PER_TAG);
     let bytes = strings + tables_and_adapters;
     (8 * bytes, bytes, bytes)
 }
@@ -84,14 +100,27 @@ mod catalog_tests {
     use std::collections::BTreeMap;
 
     #[test]
+    fn product_catalog_recipe_bounds_cover_actual_registered_tags() {
+        let registry = author_registry();
+        let tag_count = registry.iter_descriptors().count() as u64;
+        assert!(
+            tag_count > 0 && tag_count <= AUTHORING_CATALOG_MAX_TAGS,
+            "registered tag count {tag_count} exceeded AUTHORING_CATALOG_MAX_TAGS ({AUTHORING_CATALOG_MAX_TAGS})"
+        );
+    }
+
+    #[test]
     fn product_catalog_covers_each_representable_author_tag_on_another_worker() {
         let registry = author_registry();
         let (_, stage, _) = authoring_catalog_bootstrap_upper();
         assert!(registry.registration_allocation_usage().unwrap().1 <= stage / 2);
         let rows = registry.iter_descriptors().collect::<Vec<_>>();
-        assert!(rows.len() <= 96);
+        assert!((rows.len() as u64) <= AUTHORING_CATALOG_MAX_TAGS);
         for d in rows {
-            assert!(d.properties.len() <= 128 && d.style_properties.len() <= 128);
+            assert!(
+                (d.properties.len() as u64) <= AUTHORING_CATALOG_MAX_FIELDS_PER_VECTOR
+                    && (d.style_properties.len() as u64) <= AUTHORING_CATALOG_MAX_FIELDS_PER_VECTOR
+            );
             assert!(
                 d.properties
                     .iter()

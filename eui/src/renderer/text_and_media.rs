@@ -174,7 +174,7 @@ impl<'a> Renderer<'a> {
                     clip_max,
                 });
             });
-        })
+        }).map_err(StaleMeshError::from)
     }
 
     /// 按默认字体请求布局并提交文本；准备失败由图集错误锁存阻止整候选输出。

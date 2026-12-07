@@ -29,15 +29,9 @@ mod embedded_receipt;
 pub use embedded_receipt::{UiEmbeddedContentNodePatch, UiEmbeddedContentReceipt};
 
 /// UI 属性面板的声明式外壳；动态字段行使用独立模板并按稳定键保留控件。
-pub const INSPECTOR_TEMPLATE: &str = eui_components::inspector_panel_xml!(
-    "ui",
-    "UI 属性",
-    "ui",
-    "ui",
-    "请选择控件",
-    include_str!("../ui/inspector.eui.xml"),
-);
-pub const INSPECTOR_STYLES: &str = eui_components::inspector::BASE_STYLES;
+pub const INSPECTOR_TEMPLATE: &str = include_str!("../ui/inspector.eui.xml");
+pub const INSPECTOR_STYLES: &str =
+    eui_components::inspector_styles!(include_str!("../ui/inspector.eui.css"));
 pub const HIERARCHY_TEMPLATE: &str = include_str!("../ui/hierarchy.eui.xml");
 pub const LIBRARY_TEMPLATE: &str = include_str!("../ui/palette.eui.xml");
 

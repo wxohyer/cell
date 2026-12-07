@@ -126,6 +126,8 @@ pub struct UiWidgetInspector {
     editable: bool,
     event_context_available: bool,
     title: WidgetId,
+    type_icon: WidgetId,
+    type_icon_visible: WidgetId,
     slot_group: WidgetId,
     padding_group: WidgetId,
     coordinate_group: WidgetId,
@@ -180,6 +182,8 @@ impl UiWidgetInspector {
             editable: false,
             event_context_available: false,
             title: id("ui-inspector")?,
+            type_icon: id("ui-inspector-type-icon")?,
+            type_icon_visible: id("ui-inspector-type-icon-visible")?,
             slot_group: id("ui-slot-group")?,
             padding_group: id("ui-padding-group")?,
             coordinate_group: id("ui-inspector-coordinate-group")?,
@@ -374,7 +378,7 @@ impl UiWidgetInspector {
             let title = frame
                 .as_ref()
                 .and_then(|_| views.inspector_selection_title());
-            self.present_sections(ui, title.as_deref(), &mut updates);
+            self.present_sections(ui, title.as_ref(), &mut updates);
         }
         let structure = refresh_schema || coordinates_expanded != self.coordinates_expanded;
         self.coordinates_expanded = coordinates_expanded;

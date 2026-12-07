@@ -72,7 +72,7 @@ impl UiWidgetInspector {
     pub(super) fn present_sections(
         &self,
         ui: &mut DeclarativeUi,
-        selection_title: Option<&str>,
+        selection: Option<&(String, Option<eui::IconRef>)>,
         updates: &mut Updates,
     ) {
         let heading = self.schema.iter().find(|spec| spec.key == "slot.section");
@@ -80,7 +80,16 @@ impl UiWidgetInspector {
             ui,
             self.title,
             "selection",
-            selection_title.unwrap_or("请选择控件"),
+            selection.map_or("请选择控件", |(title, _)| title.as_str()),
+        );
+        let icon = selection.and_then(|(_, icon)| icon.as_ref());
+        updates.visibility(ui, self.type_icon_visible, "selection", icon.is_some());
+        updates.patch::<eui::Icon>(
+            ui,
+            self.type_icon,
+            "selection",
+            |widget| widget.icon_ref() != icon,
+            |widget| widget.set_ref(icon.cloned()),
         );
         for (id, field, visible) in [
             (self.slot_visible, "slot.section", heading.is_some()),

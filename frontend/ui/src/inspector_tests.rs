@@ -2869,6 +2869,30 @@ fn inspector_heading_shows_the_selected_widget_type() {
             })
             .unwrap()
     };
+    let icon_id = rows.type_icon;
+    let icon = |ui: &DeclarativeUi| {
+        ui.runtime()
+            .scene()
+            .with_widget(icon_id, |widget| {
+                widget
+                    .as_any()
+                    .downcast_ref::<eui::Icon>()
+                    .unwrap()
+                    .icon_ref()
+                    .cloned()
+            })
+            .flatten()
+    };
+    assert_eq!(
+        icon(&ui),
+        Some(crate::author_view::author_widget_icon("Button"))
+    );
+    let scene = ui.runtime().scene();
+    let icon_bounds = scene
+        .with_widget(icon_id, |widget| widget.bounds())
+        .unwrap();
+    let title_bounds = scene.with_widget(title, |widget| widget.bounds()).unwrap();
+    assert!(icon_bounds.width() > 0. && icon_bounds.max.x < title_bounds.min.x);
     assert_eq!(heading(&ui), "Button");
 
     let name = control(&mut rows, "widget.name", "ui-row-text");
@@ -2912,6 +2936,15 @@ fn inspector_heading_shows_the_selected_widget_type() {
     views.set_selections(Some(first), vec![first, label]);
     rows.sync(&mut ui, &views, Some(owner)).unwrap();
     assert_eq!(heading(&ui), "多种控件");
+    assert_eq!(icon(&ui), None);
+
+    views.set_selection(Some(label));
+    rows.sync(&mut ui, &views, Some(owner)).unwrap();
+    assert_eq!(heading(&ui), "Label");
+    assert_eq!(
+        icon(&ui),
+        Some(crate::author_view::author_widget_icon("Label"))
+    );
 
     views.set_selection(Some(root));
     rows.sync(&mut ui, &views, Some(owner)).unwrap();

@@ -1,7 +1,7 @@
 //! Allocation-bounded first pass rejects duplicate JSON keys and oversized structures.
 use crate::ProgramCodecLimits;
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
-use std::{collections::BTreeSet, fmt};
+use std::{borrow::Cow, collections::HashSet, fmt};
 struct Scan {
     remaining: usize,
     depth: usize,
@@ -70,8 +70,10 @@ impl<'de> Visitor<'de> for Seed<'_> {
         Ok(())
     }
     fn visit_map<A: MapAccess<'de>>(self, mut a: A) -> Result<(), A::Error> {
-        let mut seen = BTreeSet::new();
-        while let Some(key) = a.next_key::<String>()? {
+        // Borrow unescaped JSON keys directly from the input slice (`Cow::Borrowed`)
+        // to avoid allocating a heap `String` for every field during preflight.
+        let mut seen: HashSet<Cow<'de, str>> = HashSet::new();
+        while let Some(key) = a.next_key::<Cow<'de, str>>()? {
             if key.len() > 65536 || seen.len() > self.0.remaining {
                 return Err(de::Error::custom("program JSON key budget exceeded"));
             }

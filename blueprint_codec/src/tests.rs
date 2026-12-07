@@ -56,17 +56,120 @@ fn roundtrip(p: &CompiledProgram) -> Arc<CompiledProgram> {
     );
     decode_program(&bytes, Default::default()).unwrap()
 }
+#[derive(Default)]
+struct CaptureHost {
+    console_messages: Vec<String>,
+}
+impl Host for CaptureHost {
+    fn state_epoch(&self, _: &InvocationScope) -> u64 {
+        0
+    }
+    fn variable_get(
+        &mut self,
+        _: &InvocationScope,
+        _: blueprint_definition::VariableId,
+    ) -> Result<Value, String> {
+        Err("unused".into())
+    }
+    fn variable_set(
+        &mut self,
+        _: &InvocationScope,
+        _: blueprint_definition::VariableId,
+        _: Value,
+    ) -> Result<(), String> {
+        Err("unused".into())
+    }
+    fn self_value(&mut self, _: &InvocationScope) -> Result<Value, String> {
+        Err("unused".into())
+    }
+    fn operation_spec(&self, _: HostOperation) -> Option<HostOperationSpec> {
+        None
+    }
+    fn emit_event(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: blueprint_definition::EventId,
+        _: InstanceHandle,
+        _: NamedValues,
+    ) -> Result<(), String> {
+        Err("unused".into())
+    }
+    fn query(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostValues, String> {
+        Err("unused".into())
+    }
+    fn command(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostValues, String> {
+        Err("unused".into())
+    }
+    fn begin_task(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        _: HostOperation,
+        _: HostValues,
+    ) -> Result<HostTaskHandle, String> {
+        Err("unused".into())
+    }
+    fn publish_messages(
+        &mut self,
+        _: &InvocationScope,
+        _: &EffectCallId,
+        messages: Vec<RuntimeMessage>,
+    ) -> Result<(), String> {
+        for message in messages {
+            if matches!(message.channel, RuntimeMessageChannel::Console) {
+                self.console_messages.push(message.text);
+            }
+        }
+        Ok(())
+    }
+}
+
 fn run(p: &CompiledProgram) -> Vec<String> {
-    let entry = &p.entries[&p.startup[0]];
-    let mut c = ExecutionContext::default();
-    Executor::new(&p.graphs[&entry.graph])
-        .advance_flow(
-            &mut FlowExecution::new(&entry.node),
-            &mut c,
-            std::time::Duration::ZERO,
-        )
-        .unwrap();
-    c.console_messages
+    let mut ids = SequenceIdGenerator::new(88_000_000);
+    let run = ids.generate();
+    let owner = OwnerHandle {
+        run,
+        owner: ids.generate(),
+        generation: 1,
+    };
+    let instance = InstanceHandle {
+        owner,
+        instance: ids.generate(),
+        generation: 1,
+    };
+    let scope = InvocationScope {
+        run,
+        owner,
+        instance,
+        invocation: ids.generate(),
+        task: ids.generate(),
+    };
+    let entry = p.startup[0];
+    let mut vm = ProgramInvocation::new(
+        Arc::new(p.clone()),
+        entry,
+        scope,
+        NamedValues::new(),
+        ExecutionLimits::default(),
+    )
+    .unwrap();
+    let mut host = CaptureHost::default();
+    let result = vm.step(&mut host, 1024);
+    assert!(matches!(result.state, InvocationState::Completed(_)));
+    host.console_messages
 }
 #[test]
 fn independent_program_codec_executes_the_same_vm() {

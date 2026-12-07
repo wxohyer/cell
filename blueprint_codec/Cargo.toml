@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-blueprint = { path = "../blueprint" }
+blueprint = { workspace = true }
 blueprint_definition = { workspace = true }
 cell_blueprint_function = { workspace = true, default-features = false }
 cell_id = { workspace = true }

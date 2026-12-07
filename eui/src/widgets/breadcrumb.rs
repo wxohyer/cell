@@ -433,16 +433,16 @@ impl Widget for Breadcrumb {
                 let hit = self.hit(pointer.position);
                 match pointer.kind {
                     PointerEventKind::Down
-                        if hit.is_some()
-                            && pointer.button == super::widget::PointerButton::Primary =>
+                        if pointer.button == super::widget::PointerButton::Primary =>
                     {
-                        let index = hit.unwrap();
-                        self.pressed = Some(self.items[index].key.clone());
-                        self.highlighted = self.pressed.clone();
-                        self.hovered = hit;
-                        ctx.capture_pointer();
-                        ctx.request_focus();
-                        ctx.stop_propagation();
+                        if let Some(index) = hit {
+                            self.pressed = Some(self.items[index].key.clone());
+                            self.highlighted = self.pressed.clone();
+                            self.hovered = hit;
+                            ctx.capture_pointer();
+                            ctx.request_focus();
+                            ctx.stop_propagation();
+                        }
                     }
                     PointerEventKind::Up
                         if pointer.button == super::widget::PointerButton::Primary =>

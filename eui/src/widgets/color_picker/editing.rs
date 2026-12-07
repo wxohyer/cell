@@ -665,5 +665,5 @@ fn sample_stops(stops: &[ColorStop], position: f32) -> Color32 {
             return Color32::from_rgba_unmultiplied(out[0], out[1], out[2], out[3]);
         }
     }
-    stops.last().unwrap().color
+    stops.last().map_or(first.color, |stop| stop.color)
 }

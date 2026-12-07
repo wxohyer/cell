@@ -763,11 +763,18 @@ fn actual_font_ink_centers_in_every_horizontal_and_vertical_row_at_one_and_two_d
             include_bytes!("../../../assets/fonts/inter/Inter-Regular.ttf"),
         )
         .unwrap();
+    #[cfg(not(target_arch = "wasm32"))]
+    let chinese_font = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/assets/fonts/simsun.ttf"
+    ))
+    .expect("read simsun.ttf test fixture");
+    #[cfg(not(target_arch = "wasm32"))]
+    let chinese_font = chinese_font.as_slice();
+    #[cfg(target_arch = "wasm32")]
+    let chinese_font: &[u8] = include_bytes!("../../../assets/fonts/simsun.ttf");
     manager
-        .register_font(
-            "Segmented QA Chinese",
-            include_bytes!("../../../assets/fonts/simsun.ttf"),
-        )
+        .register_font("Segmented QA Chinese", chinese_font)
         .unwrap();
     manager.set_default_family(
         FontRole::Ui,

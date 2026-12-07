@@ -289,7 +289,7 @@ impl LogicalMeasurementService {
                 },
                 catalog_stale: false,
                 layouts: lru::LruCache::sparse(
-                    std::num::NonZeroUsize::new(TEXT_LAYOUT_CACHE_CAPACITY).unwrap(),
+                    const { std::num::NonZeroUsize::new(TEXT_LAYOUT_CACHE_CAPACITY).unwrap() },
                 ),
                 bytes: 0,
                 glyphs: 0,
@@ -859,12 +859,10 @@ impl LogicalMeasurementService {
 impl State {
     fn retire_projections(&mut self, atlas: uuid::Uuid) {
         for (_, entry) in self.layouts.iter_mut() {
-            if entry
+            if let Some(projection) = entry
                 .projection
-                .as_ref()
-                .is_some_and(|p| p.qualification.atlas == atlas)
+                .take_if(|p| p.qualification.atlas == atlas)
             {
-                let projection = entry.projection.take().unwrap();
                 let bytes = projection
                     .payload_bytes()
                     .expect("admitted projection byte size");
@@ -876,8 +874,9 @@ impl State {
     fn clear(&mut self) {
         // clear() 保留映射桶。退役时替换唯一 LRU，使旧桶/节点释放，
         // 新的空 LRU 再按需增长。
-        self.layouts =
-            lru::LruCache::sparse(std::num::NonZeroUsize::new(TEXT_LAYOUT_CACHE_CAPACITY).unwrap());
+        self.layouts = lru::LruCache::sparse(
+            const { std::num::NonZeroUsize::new(TEXT_LAYOUT_CACHE_CAPACITY).unwrap() },
+        );
         self.bytes = 0;
         self.glyphs = 0;
     }

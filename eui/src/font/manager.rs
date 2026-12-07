@@ -311,7 +311,7 @@ struct RequestChains(Mutex<lru::LruCache<FontRequest, Arc<[FontId]>>>);
 impl Default for RequestChains {
     fn default() -> Self {
         Self(Mutex::new(lru::LruCache::sparse(
-            std::num::NonZeroUsize::new(64).unwrap(),
+            const { std::num::NonZeroUsize::new(64).unwrap() },
         )))
     }
 }

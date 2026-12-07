@@ -1437,10 +1437,9 @@ impl UiScene {
 
                 if input.pointer_pressed {
                     // 旧拥有者清理状态后才移交手势。
-                    if self.pointer_capture.is_some()
-                        && self.pointer_capture_button != PointerButton::Primary
+                    if self.pointer_capture_button != PointerButton::Primary
+                        && let Some(path) = self.pointer_capture.take()
                     {
-                        let path = self.pointer_capture.take().unwrap();
                         let button = self.pointer_capture_button;
                         dispatch_pointer_event_on_path(
                             self.root_mut_for_input(),
@@ -1531,10 +1530,9 @@ impl UiScene {
                 }
                 if input.secondary_pointer_pressed {
                     // 旧拥有者清理状态后才移交手势。
-                    if self.pointer_capture.is_some()
-                        && self.pointer_capture_button != PointerButton::Secondary
+                    if self.pointer_capture_button != PointerButton::Secondary
+                        && let Some(path) = self.pointer_capture.take()
                     {
-                        let path = self.pointer_capture.take().unwrap();
                         let button = self.pointer_capture_button;
                         dispatch_pointer_event_on_path(
                             self.root_mut_for_input(),

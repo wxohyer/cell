@@ -811,7 +811,9 @@ impl Splitter {
         if values == l.candidate {
             return WidgetUpdate::default();
         }
-        self.lease.as_mut().unwrap().candidate = values.clone();
+        if let Some(lease) = self.lease.as_mut() {
+            lease.candidate = values.clone();
+        }
         if !self.lazy {
             self.sizes = values.clone();
             for (p, s) in self.panels.iter_mut().zip(&values) {
@@ -1462,7 +1464,9 @@ impl Widget for Splitter {
                     let u = self.start(self.active, 0., Some(k.key));
                     c.apply_widget_update(u);
                 }
-                let l = self.lease.as_ref().unwrap();
+                let Some(l) = self.lease.as_ref() else {
+                    return;
+                };
                 let current = l.candidate[l.separator];
                 let target = match k.key {
                     UiKey::Home => 0.,
@@ -1530,17 +1534,27 @@ impl Widget for Splitter {
                         _ => {}
                     }
                 }
-                PointerEventKind::Move
-                    if p.pressed && self.lease.as_ref().is_some_and(|l| l.key.is_none()) =>
-                {
-                    let delta = self.axis(p.position) - self.lease.as_ref().unwrap().origin;
-                    let u = self.change(delta);
-                    c.apply_widget_update(u);
-                    c.stop_propagation();
+                PointerEventKind::Move if p.pressed => {
+                    if let Some(origin) = self
+                        .lease
+                        .as_ref()
+                        .filter(|l| l.key.is_none())
+                        .map(|l| l.origin)
+                    {
+                        let delta = self.axis(p.position) - origin;
+                        let u = self.change(delta);
+                        c.apply_widget_update(u);
+                        c.stop_propagation();
+                    }
                 }
                 PointerEventKind::Up => {
-                    if self.lease.as_ref().is_some_and(|l| l.key.is_none()) {
-                        let delta = self.axis(p.position) - self.lease.as_ref().unwrap().origin;
+                    if let Some(origin) = self
+                        .lease
+                        .as_ref()
+                        .filter(|l| l.key.is_none())
+                        .map(|l| l.origin)
+                    {
+                        let delta = self.axis(p.position) - origin;
                         let u = self.change(delta);
                         c.apply_widget_update(u);
                         let u = self.finish();

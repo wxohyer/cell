@@ -5,18 +5,9 @@ pub use blueprint_compiler::program_compiler::*;
 #[cfg(test)]
 use crate::*;
 #[cfg(test)]
-#[allow(unused_imports)]
-use blueprint::{
-    CompiledEntry, CompiledHandler, CompiledProgram, CompiledPublicImplementation,
-    CompiledPublicInterface, EntryKey, EntryPort, Graph, HostOperationSpec, Node, NodeKind,
-    SourceLocation, SourceOwner, Value, ValueType,
-};
+use blueprint::{CompiledProgram, NodeKind, SourceOwner, Value, ValueType};
 #[cfg(test)]
-#[allow(unused_imports)]
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 #[cfg(test)]
 fn runtime_id(id: NodeId) -> String {
     format!("editor_{id}")

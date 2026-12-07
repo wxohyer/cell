@@ -16,7 +16,7 @@ use eui::widgets::ScrollView;
 use eui::{
     Collapse, CollapseItem, CollapseStyle, DeclarativeError, EventContext, IconRef, Renderer,
     TextInput, UiAction, UiActionKind, UiActionValue, UiEvent, UiEventPhase, Widget,
-    WidgetDescriptor, WidgetFactoryRegistry, WidgetId, WidgetRef,
+    WidgetDescriptor, WidgetFactoryRegistry, WidgetId,
 };
 use math::{Color32, Rect, Vec2};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, sync::Arc};
@@ -132,10 +132,6 @@ impl BlueprintPalette {
         state.preview = None;
         state.preview_label = None;
         state.drops.clear();
-    }
-    #[allow(dead_code)]
-    pub fn widget(&self) -> WidgetRef {
-        Box::new(Palette::new(self.state.clone()))
     }
     pub fn register_factories(
         &self,

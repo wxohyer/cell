@@ -86,7 +86,7 @@ fn fixture() -> Fixture {
     }
 }
 fn request(
-    f: &Fixture,
+    _f: &Fixture,
     target: cell_semantics::SemanticRef,
     operation: &str,
     args: BTreeMap<cell_semantics::SemanticName, SemanticValue>,

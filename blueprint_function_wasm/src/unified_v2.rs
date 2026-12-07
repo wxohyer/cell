@@ -14,11 +14,87 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+use wasm_encoder::{CustomSection, RawSection};
 use wasmparser::{ExternalKind, Parser, Payload, Validator};
 
 pub const NODE_V2_SECTION_NAME: &str = "cell.node.v2";
 pub const MAX_NODE_V2_MODULE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_NODE_V2_MANIFEST_BYTES: usize = 512 * 1024;
+
+/// Appends a validated `cell.node.v2` custom manifest section to raw core WASM bytes
+/// and immediately re-validates the sealed module.
+pub fn seal_node_v2_module(
+    raw_wasm: &[u8],
+    manifest: &NodeModuleManifestV2,
+) -> Result<ValidatedNodeV2Module, ModuleError> {
+    manifest.validate()?;
+    let manifest_bytes = serde_json_canonicalizer::to_vec(manifest)
+        .map_err(|e| ModuleError::new(ModuleErrorKind::Section, e.to_string()))?;
+    if manifest_bytes.len() > MAX_NODE_V2_MANIFEST_BYTES {
+        return Err(ModuleError::new(
+            ModuleErrorKind::Budget,
+            "cell.node.v2 manifest exceeds 512 KiB",
+        ));
+    }
+    let mut out = wasm_encoder::Module::new();
+    let mut parser = Parser::new(0);
+    parser.set_features(scalar_features());
+    for payload in parser.parse_all(raw_wasm) {
+        let payload = payload?;
+        if let Some((id, range)) = payload.as_section() {
+            if let Payload::CustomSection(custom) = &payload
+                && custom.name() == NODE_V2_SECTION_NAME
+            {
+                return Err(ModuleError::new(
+                    ModuleErrorKind::Section,
+                    "input module already contains a cell.node.v2 section",
+                ));
+            }
+            let start = usize::try_from(range.start).map_err(|_| {
+                ModuleError::new(ModuleErrorKind::Budget, "section offset overflow")
+            })?;
+            let end = usize::try_from(range.end).map_err(|_| {
+                ModuleError::new(ModuleErrorKind::Budget, "section offset overflow")
+            })?;
+            let data = raw_wasm.get(start..end).ok_or_else(|| {
+                ModuleError::new(ModuleErrorKind::Malformed, "invalid section range")
+            })?;
+            out.section(&RawSection { id, data });
+        }
+    }
+    out.section(&CustomSection {
+        name: std::borrow::Cow::Borrowed(NODE_V2_SECTION_NAME),
+        data: std::borrow::Cow::Owned(manifest_bytes),
+    });
+    ValidatedNodeV2Module::validate(Arc::from(out.finish()))
+}
+
+/// Unified host capability gate for `cell.node.v2` modules.
+/// Replaces separate per-domain WASM host adapters (`controlled_host`, `controlled_number`,
+/// `controlled_animator`, `buffer`) with one orthogonal capability interface.
+pub trait CapabilityGate {
+    fn on_bytes_read(&mut self, _handle: u32, _offset: u32, _len: u32) -> Result<Vec<u8>, String> {
+        Err("bytes capability not granted".into())
+    }
+    fn on_bytes_write(&mut self, _data: &[u8]) -> Result<u32, String> {
+        Err("bytes capability not granted".into())
+    }
+    fn on_progress(&mut self, _fraction: f32, _label: &str) -> Result<(), String> {
+        Err("progress capability not granted".into())
+    }
+    fn on_bound_object_call(
+        &mut self,
+        _operation: &str,
+        _args: &[cell_blueprint_function::node_v2::FrameValue],
+    ) -> Result<Vec<cell_blueprint_function::node_v2::FrameValue>, String> {
+        Err("bound object capability not granted".into())
+    }
+}
+
+/// Default deny-all gate for pure / host-free `cell.node.v2` modules.
+#[derive(Default)]
+pub struct DenyAllCapabilityGate;
+impl CapabilityGate for DenyAllCapabilityGate {}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NodeModuleManifestV2 {
@@ -261,16 +337,47 @@ pub mod native_executor {
 
     impl std::error::Error for UnifiedExecError {}
 
-    /// Single-engine bounded native executor for `cell.node.v2` host-free modules.
+    /// Single-engine bounded native executor for `cell.node.v2` modules with
+    /// digest-keyed compiled `Module` caching (avoids redundant Cranelift compiles).
     pub struct UnifiedV2Executor {
         engine: Engine,
+        cache: std::sync::Mutex<std::collections::HashMap<String, Module>>,
     }
 
     impl UnifiedV2Executor {
         pub fn new() -> Result<Self, UnifiedExecError> {
             let engine =
                 crate::wasmtime_engine::new_epoch_task_engine().map_err(UnifiedExecError)?;
-            Ok(Self { engine })
+            Ok(Self {
+                engine,
+                cache: std::sync::Mutex::new(std::collections::HashMap::new()),
+            })
+        }
+
+        fn compiled_module(
+            &self,
+            module: &ValidatedNodeV2Module,
+        ) -> Result<Module, UnifiedExecError> {
+            {
+                let cache = self
+                    .cache
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                if let Some(compiled) = cache.get(module.digest()) {
+                    return Ok(compiled.clone());
+                }
+            }
+            let compiled = Module::new(&self.engine, module.bytes().as_ref())
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+            let mut cache = self
+                .cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if cache.len() >= 32 {
+                cache.clear();
+            }
+            cache.insert(module.digest().to_owned(), compiled.clone());
+            Ok(compiled)
         }
 
         pub fn invoke_host_free(
@@ -292,8 +399,7 @@ pub mod native_executor {
             let request_bytes = encode_request_frame(inputs, limits)
                 .map_err(|e| UnifiedExecError(e.to_string()))?;
 
-            let compiled = Module::new(&self.engine, module.bytes().as_ref())
-                .map_err(|e| UnifiedExecError(e.to_string()))?;
+            let compiled = self.compiled_module(module)?;
             let store_limits: StoreLimits = StoreLimitsBuilder::new()
                 .memory_size(32 * 1024 * 1024)
                 .table_elements(4096)

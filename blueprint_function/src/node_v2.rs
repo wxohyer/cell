@@ -764,6 +764,174 @@ impl<T: NodeReturnV2> NodeReturnV2 for Result<T, NodeBusinessError> {
     }
 }
 
+/// Static table entry produced by `export_node_v2_guest!` for each `#[blueprint_node]`.
+#[derive(Clone, Copy)]
+pub struct NodeGuestEntryV2 {
+    pub contract: fn() -> NodeContractV2,
+    pub invoke: fn(&[u8]) -> Result<Vec<u8>, FrameError>,
+}
+
+/// Bounded linear-memory arena used by `cell.node.v2` WASM guests.
+#[cfg(target_arch = "wasm32")]
+pub mod guest_abi {
+    use super::*;
+    use std::cell::RefCell;
+
+    struct Allocation {
+        ptr: u32,
+        bytes: Box<[u8]>,
+    }
+
+    struct Arena {
+        allocations: Vec<Allocation>,
+        input_bytes: usize,
+        invoked: bool,
+    }
+
+    thread_local! {
+        static ARENA: RefCell<Arena> = const {
+            RefCell::new(Arena {
+                allocations: Vec::new(),
+                input_bytes: 0,
+                invoked: false,
+            })
+        };
+    }
+
+    pub fn alloc(length: u32) -> u32 {
+        let limits = FrameLimits::default();
+        let len = length as usize;
+        if len == 0 || len > limits.max_bytes {
+            return 0;
+        }
+        ARENA.with(|arena| {
+            let Ok(mut arena) = arena.try_borrow_mut() else {
+                return 0;
+            };
+            if arena.invoked
+                || arena.allocations.len() >= 2
+                || arena
+                    .input_bytes
+                    .checked_add(len)
+                    .is_none_or(|total| total > limits.max_bytes + 8)
+            {
+                return 0;
+            }
+            let bytes = vec![0u8; len].into_boxed_slice();
+            let Some(ptr) = crate::guest_ptr_u32(bytes.as_ptr()) else {
+                return 0;
+            };
+            arena.input_bytes += len;
+            arena.allocations.push(Allocation { ptr, bytes });
+            ptr
+        })
+    }
+
+    pub fn invoke(
+        entries: &[NodeGuestEntryV2],
+        entry_index: u32,
+        req_ptr: u32,
+        req_len: u32,
+        resp_desc_ptr: u32,
+    ) -> i32 {
+        let Some(entry) = entries.get(entry_index as usize) else {
+            return 1;
+        };
+        let request = ARENA.with(|arena| {
+            let mut arena = arena.try_borrow_mut().ok()?;
+            if arena.invoked {
+                return None;
+            }
+            arena.invoked = true;
+            let req_alloc = arena
+                .allocations
+                .iter()
+                .find(|a| a.ptr == req_ptr && a.bytes.len() == req_len as usize)?;
+            Some(req_alloc.bytes.to_vec())
+        });
+        let Some(request) = request else {
+            return 2;
+        };
+        let Ok(response) = (entry.invoke)(&request) else {
+            return 3;
+        };
+        let accepted = ARENA.with(|arena| {
+            let mut arena = arena.try_borrow_mut().ok()?;
+            let desc_idx = arena
+                .allocations
+                .iter()
+                .position(|a| a.ptr == resp_desc_ptr && a.bytes.len() == 8)?;
+            let resp_len = u32::try_from(response.len()).ok()?;
+            let bytes = response.into_boxed_slice();
+            let resp_ptr = crate::guest_ptr_u32(bytes.as_ptr())?;
+            arena.allocations.push(Allocation {
+                ptr: resp_ptr,
+                bytes,
+            });
+            let desc = &mut arena.allocations[desc_idx].bytes;
+            desc[..4].copy_from_slice(&resp_ptr.to_le_bytes());
+            desc[4..].copy_from_slice(&resp_len.to_le_bytes());
+            Some(())
+        });
+        if accepted.is_some() { 0 } else { 4 }
+    }
+}
+
+/// Export one or more `(contract_fn, invoke_fn)` pairs as a complete `cell.node.v2` WASM guest.
+#[macro_export]
+macro_rules! export_node_v2_guest {
+    ($(($contract:path, $invoke:path)),+ $(,)?) => {
+        pub const CELL_NODE_V2_ENTRIES: &[$crate::node_v2::NodeGuestEntryV2] = &[
+            $(
+                $crate::node_v2::NodeGuestEntryV2 {
+                    contract: $contract,
+                    invoke: $invoke,
+                },
+            )+
+        ];
+
+        #[cfg(target_arch = "wasm32")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn cell_node_v2_abi_version() -> i32 {
+            $crate::node_v2::UNIFIED_NODE_V2_ABI_VERSION
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn cell_node_v2_alloc(length: i32) -> i32 {
+            let Ok(length) = u32::try_from(length) else {
+                return 0;
+            };
+            $crate::node_v2::guest_abi::alloc(length) as i32
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        #[unsafe(no_mangle)]
+        pub extern "C" fn cell_node_v2_invoke(
+            entry_index: i32,
+            req_ptr: i32,
+            req_len: i32,
+            resp_desc_ptr: i32,
+        ) -> i32 {
+            let (Ok(entry_index), Ok(req_ptr), Ok(req_len), Ok(resp_desc_ptr)) = (
+                u32::try_from(entry_index),
+                u32::try_from(req_ptr),
+                u32::try_from(req_len),
+                u32::try_from(resp_desc_ptr),
+            ) else {
+                return 2;
+            };
+            $crate::node_v2::guest_abi::invoke(
+                CELL_NODE_V2_ENTRIES,
+                entry_index,
+                req_ptr,
+                req_len,
+                resp_desc_ptr,
+            )
+        }
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

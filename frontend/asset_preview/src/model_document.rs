@@ -69,14 +69,15 @@ impl ModelDocument {
 
     fn mode_control(
         selected: DisplayMode,
+        show_trace: bool,
         available: impl Fn(DisplayMode) -> bool,
     ) -> eui::SegmentedControl {
-        let mut modes = eui::SegmentedControl::from_items(DisplayMode::ALL.map(|mode| {
-            eui::SegmentItem::new(mode.label())
-                .with_enabled(available(mode))
-                .with_icon_ref(eui::IconRef::from_static(mode.icon()))
-                .with_selection_value(UiActionValue::Text(mode.key().into()))
-        }));
+        let mut modes = eui::SegmentedControl::from_items(
+            DisplayMode::ALL
+                .into_iter()
+                .filter(|mode| *mode != DisplayMode::Trace || show_trace)
+                .map(|mode| mode.segment(available(mode))),
+        );
         modes.set_size(eui::SegmentedSize::Small);
         modes.style_mut().icon_size = 15.;
         modes.style_mut().icon_gap = 3.;
@@ -89,7 +90,9 @@ impl ModelDocument {
     }
 
     pub fn mount_workbench_mode_switch(&mut self) -> eui::SegmentedControl {
-        let modes = Self::mode_control(self.mode, |mode| self.mode_available(mode));
+        let modes = Self::mode_control(self.mode, self.trace_preference_enabled(), |mode| {
+            self.mode_available(mode)
+        });
         self.mode_switch = modes.id();
         modes
     }
@@ -99,7 +102,7 @@ impl ModelDocument {
         let mut viewport = ImageViewport::new(image);
         viewport.set_alt("模型预览 · 拖动旋转 / 右键平移 / 滚轮缩放");
         let viewport_id = viewport.id();
-        let modes = Self::mode_control(DisplayMode::Material, |mode| mode.available(None));
+        let modes = Self::mode_control(DisplayMode::Material, false, |mode| mode.available(None));
         let mode_switch = modes.id();
         let mut view = eui::OverlayPanel::new();
         view.push(
@@ -294,7 +297,7 @@ impl ModelDocument {
             #[cfg(feature = "pathtrace")]
             {
                 if matches!(controller.model_trace_enabled(), Ok(Some(false))) {
-                    self.disable_model_trace();
+                    self.disable_model_trace(ui);
                 } else {
                     self.trace.view.producer.set_paused(true);
                     self.trace.view.withdraw();

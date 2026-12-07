@@ -201,8 +201,8 @@
       <SizeBox width="860" height="700" padding="0">
         <Frame class="ce-global-window" role="window" semantics-label="系统设置">
           <DockPanel class="ce-global-dock">
-            <Top size="96"><DockPanel class="ce-global-dock">
-              <Top size="38">
+            <Top size="76"><DockPanel class="ce-global-dock">
+              <Top size="30">
                 <HBox padding="0 18 0 18" spacing="8">
                   <Icon slot-cross-align="center" class="ce-global-brand" icon-ref="cell/editor/settings"/>
                   <Label id="global-settings-title" slot-cross-align="center" class="ce-global-title" text="系统设置"/>

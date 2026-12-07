@@ -57,6 +57,13 @@ impl DisplayMode {
             Self::Trace => "光追",
         }
     }
+
+    pub(super) fn segment(self, enabled: bool) -> eui::SegmentItem {
+        eui::SegmentItem::new(self.label())
+            .with_enabled(enabled)
+            .with_icon_ref(eui::IconRef::from_static(self.icon()))
+            .with_selection_value(UiActionValue::Text(self.key().into()))
+    }
 }
 
 impl ModelDocument {
@@ -263,7 +270,9 @@ impl ModelDocument {
     }
 
     pub(super) fn update_mode_availability(&mut self, ui: &mut DeclarativeUi) {
-        let data = self.data.as_deref();
+        if !self.mode_available(self.mode) {
+            self.set_display_mode(ui, DisplayMode::Material);
+        }
         ui.runtime_mut()
             .scene_mut()
             .with_widget_mut_preserving_structure(self.mode_switch, |w| {
@@ -271,16 +280,23 @@ impl ModelDocument {
                     .as_any_mut()
                     .downcast_mut::<eui::SegmentedControl>()
                     .unwrap();
-                for mode in DisplayMode::ALL {
-                    group.set_segment_enabled(
-                        group.segments()[mode as usize].id,
-                        self.mode_available(mode),
-                    );
+                let trace_index = DisplayMode::Trace as usize;
+                match (
+                    self.trace_preference_enabled(),
+                    group.segments().get(trace_index),
+                ) {
+                    (true, None) => group.push_segment(
+                        DisplayMode::Trace.segment(self.mode_available(DisplayMode::Trace)),
+                    ),
+                    (false, Some(item)) => group.remove_segment(item.id),
+                    _ => {}
+                }
+                for (index, mode) in DisplayMode::ALL.into_iter().enumerate() {
+                    if let Some(item) = group.segments().get(index) {
+                        group.set_segment_enabled(item.id, self.mode_available(mode));
+                    }
                 }
             });
-        if data.is_some() && !self.mode_available(self.mode) {
-            self.set_display_mode(ui, DisplayMode::Material);
-        }
     }
 
     pub(super) fn mode_available(&self, mode: DisplayMode) -> bool {

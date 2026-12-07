@@ -682,6 +682,37 @@ fn select_mode(
 }
 
 #[test]
+fn viewport_trace_button_follows_global_preference() {
+    let (mut ui, mut doc, mut port, asset) = fixture();
+    let segment_count = |ui: &DeclarativeUi, doc: &ModelDocument| {
+        ui.runtime()
+            .scene()
+            .with_widget(doc.mode_switch, |w| {
+                w.as_any()
+                    .downcast_ref::<eui::SegmentedControl>()
+                    .unwrap()
+                    .segments()
+                    .len()
+            })
+            .unwrap()
+    };
+    port.setting = Ok(Some(false));
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert_eq!(segment_count(&ui, &doc), 3);
+    port.setting = Ok(Some(true));
+    doc.sync(&mut ui, &mut port, asset, true);
+    assert_eq!(segment_count(&ui, &doc), 4);
+    assert_eq!(doc.viewport_mode(), "trace");
+    port.setting = Ok(Some(false));
+    doc.sync(&mut ui, &mut port, asset, false);
+    assert_eq!(segment_count(&ui, &doc), 3);
+    assert_eq!(doc.viewport_mode(), "material");
+    let control = doc.mount_workbench_mode_switch();
+    assert_eq!(control.segments().len(), 3);
+    assert_eq!(control.selected_index(), Some(2));
+}
+
+#[test]
 fn explicit_trace_uses_view_only_qualification_and_each_raster_mode_retires_it() {
     use crate::model_controls::{CameraField, ModelControlAction};
     let (mut ui, mut doc, mut port, asset) = fixture();

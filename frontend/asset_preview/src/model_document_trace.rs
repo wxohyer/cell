@@ -283,7 +283,7 @@ impl ModelDocument {
         p.validate().map_err(str::to_owned)?;
         Ok(p)
     }
-    pub(super) fn disable_model_trace(&mut self) {
+    pub(super) fn disable_model_trace(&mut self, ui: &mut DeclarativeUi) {
         // An already-enabled preference makes Trace available on open. Only
         // observing it disabled first lets a later live enable select Trace.
         self.trace.follow_preference = true;
@@ -300,6 +300,7 @@ impl ModelDocument {
         self.trace.view.enabled = false;
         self.trace.view.paused = false;
         self.trace.view.cancelled = false;
+        self.update_mode_availability(ui);
     }
     pub(super) fn control_trace_sampling(
         &mut self,
@@ -350,9 +351,8 @@ impl ModelDocument {
             }
             Ok(Some(false)) => {
                 let retire = self.trace.preference_enabled || self.mode == DisplayMode::Trace;
-                self.disable_model_trace();
+                self.disable_model_trace(ui);
                 if retire {
-                    self.update_mode_availability(ui);
                     port.clear_model_trace_preview(asset);
                 }
                 return;

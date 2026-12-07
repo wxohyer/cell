@@ -10,7 +10,7 @@ fn sampling_source_run_fixture() -> (FontAtlas, FontId, FontId) {
     let secondary = manager
         .register_font(
             "Run Secondary",
-            include_bytes!("../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+            include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
         )
         .unwrap();
     (FontAtlas::with_manager(manager), primary, secondary)

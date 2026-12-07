@@ -14,7 +14,7 @@ pub(super) trait ProjectedUvProducer {
 pub(super) trait MeasuredPaintOutput {
     type Value;
     const NEEDS_KEY: bool;
-    fn make<const EMPTY_COORDINATES: bool>(
+    pub(super) fn make<const EMPTY_COORDINATES: bool>(
         &mut self,
         glyph: &measurement::MeasuredGlyph,
         rect: Rect,
@@ -29,7 +29,7 @@ impl MeasuredPaintOutput for TextGlyphPaintOutput {
     type Value = TextGlyph;
     const NEEDS_KEY: bool = true;
     #[inline(always)]
-    fn make<const EMPTY_COORDINATES: bool>(
+    pub(super) fn make<const EMPTY_COORDINATES: bool>(
         &mut self,
         glyph: &measurement::MeasuredGlyph,
         rect: Rect,
@@ -63,7 +63,7 @@ impl MeasuredPaintOutput for PixelQuadPaintOutput {
     type Value = (Rect, Vec2, Vec2);
     const NEEDS_KEY: bool = false;
     #[inline(always)]
-    fn make<const EMPTY_COORDINATES: bool>(
+    pub(super) fn make<const EMPTY_COORDINATES: bool>(
         &mut self,
         _: &measurement::MeasuredGlyph,
         rect: Rect,
@@ -167,7 +167,7 @@ impl FontAtlas {
     // 调用者先以可失败方式预留全部输出槽。两个 slice-map 分支
     // 都恰好为每个采样产生一个值，不引入中间分配。
     #[inline]
-    fn for_each_projected_uv<C: ProjectedUvProducer>(
+    pub(super) fn for_each_projected_uv<C: ProjectedUvProducer>(
         samples: &[measurement::PaintSample],
         dimensions: (u32, u32),
         context: &mut C,
@@ -210,7 +210,7 @@ impl FontAtlas {
     /// 仅在原投影通过完整资格门禁后调用。输出 Vec 已预留；
     /// 模式只选择一次，不对每个字形重复判断。
     #[inline]
-    fn extend_qualified_projection_output<O: MeasuredPaintOutput>(
+    pub(super) fn extend_qualified_projection_output<O: MeasuredPaintOutput>(
         measured: &MeasuredText,
         projection: &measurement::PaintProjection,
         dimensions: (u32, u32),
@@ -228,7 +228,7 @@ impl FontAtlas {
     /// 命中时从已具资格的条目直接构造消费者输出。
     /// 未命中则丢弃局部输出：扩容可能重归一化全部缓存 UV，
     /// 必须先完成普通批处理，才能返回任何可绘制结果。
-    fn cached_measured_output<O: MeasuredPaintOutput>(
+    pub(super) fn cached_measured_output<O: MeasuredPaintOutput>(
         &self,
         measured: &MeasuredText,
         mut output: O,

@@ -17,12 +17,12 @@ use crate::font::{
 };
 use crate::image::{ImageHandle, ImageInfo, NineSlice, UiTextureAtlas};
 
-mod sampling;
 mod color_paint;
 mod sampling;
 mod shapes;
 mod surfaces;
 mod text_and_media;
+pub use sampling::StaleMeshError;
 pub(crate) use sampling::{mesh_sampling_current, rebase_mesh, validate_mesh};
 
 /// 保留网格无法与请求的资源或变换组合时的错误。

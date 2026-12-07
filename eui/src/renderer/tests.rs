@@ -88,7 +88,7 @@ fn custom_paint_font() -> FontAtlas {
     fonts
         .register_font(
             "Paint Mono",
-            include_bytes!("../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
+            include_bytes!("../../assets/fonts/jetbrains-mono/JetBrainsMono-Regular.ttf"),
         )
         .unwrap();
     fonts.set_default_family(

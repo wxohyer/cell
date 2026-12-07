@@ -11,11 +11,11 @@ mod pickers;
 #[cfg(feature = "descriptions")]
 pub(super) use display::{DescriptionsParameters, descriptions_parameters};
 pub(super) use inputs::{
-    SegmentedParameters, SwitchParameters, segmented_parameters, switch_parameters,
-    text_input_limit, validate_segmented_properties, validate_switch_properties,
+    segmented_parameters, switch_parameters,
+    validate_segmented_properties, validate_switch_properties,
     validate_text_input_properties,
 };
-pub(super) use layout::{SplitterParameters, splitter_parameters, validate_splitter_properties};
+pub(super) use layout::{splitter_parameters, validate_splitter_properties};
 pub(super) use overlays_nav::validate_context_menu_properties;
 #[cfg(feature = "time-picker")]
 pub(super) use pickers::{

@@ -52,10 +52,11 @@ pub use measurement::author_validation_empty_font_allocation;
 pub(crate) use measurement::{LogicalMeasurementService, MeasuredText};
 use measurement::{SharedFontError, backend_error};
 
+#[cfg(test)]
 use atlas_raster::AtlasRasterTarget;
+#[cfg(test)]
 use paint_projection::{
-    MeasuredPaintOutput, PixelQuadPaintOutput, ProjectedPaintProducer, ProjectedUvProducer,
-    TextGlyphPaintOutput,
+    MeasuredPaintOutput, PixelQuadPaintOutput, ProjectedUvProducer, TextGlyphPaintOutput,
 };
 /// 默认的字体图集尺寸（单通道 8bit 灰度图）
 const INITIAL_ATLAS_SIZE: u32 = 512;

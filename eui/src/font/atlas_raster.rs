@@ -241,7 +241,7 @@ impl FontAtlas {
         Ok(())
     }
 
-    fn prepare_glyph_pixels<'a>(
+    pub(super) fn prepare_glyph_pixels<'a>(
         &mut self,
         requested: impl IntoIterator<
             Item = Result<(&'a GlyphKey, Option<(usize, usize)>), FontLoadError>,

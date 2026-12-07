@@ -32,24 +32,6 @@ impl BoundScalarQuery for PublicNumberAdapter<'_, '_> {
 }
 impl ApplicationRuntimeHost {
     #[cfg(any(test, feature = "test-support"))]
-    pub fn external_number_request_queued(&self) -> bool {
-        self.function_tasks.external_number_request_queued()
-    }
-    pub fn authorize_external_public_number(
-        &self,
-        scope: &InvocationScope,
-        binding: &CompiledLibraryCall,
-    ) -> Result<(), LibraryCallError> {
-        cell_blueprint_function::public_number_host::task_spec(binding.spec())
-            .map_err(crate::functions::builtin::sdk_error)?;
-        self.function_tasks.authorize(binding)?;
-        self.object_access.authorize(
-            BoundLibraryKind::UiPublicProperty,
-            scope.run,
-            capability(binding),
-        )
-    }
-    #[cfg(any(test, feature = "test-support"))]
     pub fn public_number_request_queued(&self) -> bool {
         self.function_tasks.public_number.request_queued()
     }

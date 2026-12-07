@@ -119,10 +119,6 @@ mod hierarchy_tests;
 #[path = "ui/library_diagnostic_tests.rs"]
 mod library_diagnostic_tests;
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
-mod library_external_animator_tests;
-#[cfg(all(test, unix, not(target_arch = "wasm32")))]
-mod library_external_number_tests;
-#[cfg(all(test, unix, not(target_arch = "wasm32")))]
 mod library_host_progress_tests;
 #[cfg(all(test, unix, not(target_arch = "wasm32")))]
 mod library_public_number_tests;

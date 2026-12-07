@@ -129,61 +129,7 @@ impl Backend {
         let digest = module.digest().to_owned();
         let host_profile =
             module.section().profile == cell_blueprint_function::HOST_TASK_WASM_PROFILE;
-        let number_profile =
-            module.section().profile == cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE;
-        let animator_profile =
-            module.section().profile == cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE;
-        let task = if animator_profile {
-            if !inputs.is_empty() {
-                return Err(failure(
-                    LibraryCallErrorKind::Protocol,
-                    "animator_inputs",
-                    "Animator scalar Task cannot carry buffers",
-                ));
-            }
-            let mut token = [0; 32];
-            token[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-            token[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-            let context = cell_blueprint_function_wasm::controlled_host::Context::new(token)
-                .map_err(crate::functions::builtin::sdk_error)?;
-            self.backend.submit_animator(
-                launch.admission,
-                launch.nonce,
-                module,
-                entry,
-                launch.package,
-                launch.source,
-                request,
-                execution,
-                output,
-                context,
-            )
-        } else if number_profile {
-            if !inputs.is_empty() {
-                return Err(failure(
-                    LibraryCallErrorKind::Protocol,
-                    "number_inputs",
-                    "public Number scalar Task cannot carry buffers",
-                ));
-            }
-            let mut token = [0; 32];
-            token[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-            token[16..].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
-            let context = cell_blueprint_function_wasm::controlled_host::Context::new(token)
-                .map_err(crate::functions::builtin::sdk_error)?;
-            self.backend.submit_number(
-                launch.admission,
-                launch.nonce,
-                module,
-                entry,
-                launch.package,
-                launch.source,
-                request,
-                execution,
-                output,
-                context,
-            )
-        } else if host_profile {
+        let task = if host_profile {
             if !inputs.is_empty() {
                 return Err(failure(
                     LibraryCallErrorKind::Protocol,
@@ -527,66 +473,6 @@ impl Task {
         self.0
             .task
             .reply_host(request.0, response)
-            .map_err(map_error)
-    }
-}
-
-pub(crate) struct NumberRequest(cell_blueprint_function_wasm::controlled_number::Request);
-impl NumberRequest {
-    pub fn guest(
-        &self,
-    ) -> Result<cell_blueprint_function::public_number_host::GuestNumberRequest, LibraryCallError>
-    {
-        self.0.guest().map_err(crate::functions::builtin::sdk_error)
-    }
-}
-impl Task {
-    pub fn number_request(&mut self) -> Result<Option<NumberRequest>, LibraryCallError> {
-        Ok(self.0.task.try_number_request().map(NumberRequest))
-    }
-    pub fn reply_number(
-        &mut self,
-        request: NumberRequest,
-        status: u32,
-        value: f64,
-    ) -> Result<(), LibraryCallError> {
-        let response = request
-            .0
-            .response(status, value)
-            .map_err(crate::functions::builtin::sdk_error)?;
-        self.0
-            .task
-            .reply_number(request.0, response)
-            .map_err(map_error)
-    }
-}
-
-pub(crate) struct AnimatorRequest(cell_blueprint_function_wasm::controlled_animator::Request);
-impl AnimatorRequest {
-    pub fn guest(
-        &self,
-    ) -> Result<cell_blueprint_function::animator_host::GuestAnimatorRequest, LibraryCallError>
-    {
-        self.0.guest().map_err(crate::functions::builtin::sdk_error)
-    }
-}
-impl Task {
-    pub fn animator_request(&mut self) -> Result<Option<AnimatorRequest>, LibraryCallError> {
-        Ok(self.0.task.try_animator_request().map(AnimatorRequest))
-    }
-    pub fn reply_animator(
-        &mut self,
-        request: AnimatorRequest,
-        status: u32,
-        value: f64,
-    ) -> Result<(), LibraryCallError> {
-        let response = request
-            .0
-            .response(status, value)
-            .map_err(crate::functions::builtin::sdk_error)?;
-        self.0
-            .task
-            .reply_animator(request.0, response)
             .map_err(map_error)
     }
 }

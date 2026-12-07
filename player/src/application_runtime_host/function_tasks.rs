@@ -21,8 +21,6 @@ mod backend_policy;
 use backend_policy::BackendPolicy;
 pub mod buffer;
 pub mod builtin;
-pub mod external_animator;
-pub mod external_number;
 pub mod host_progress;
 pub mod public_number;
 pub mod typed;
@@ -53,8 +51,7 @@ pub fn supports_release_profile(
                     | BUFFER_PROFILE
                     | TYPED_PROFILE
                     | cell_blueprint_function::HOST_TASK_WASM_PROFILE
-                    | cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE
-                    | cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE
+                    | cell_blueprint_function::node_v2::UNIFIED_NODE_V2_PROFILE
             )
         }
     }
@@ -74,8 +71,6 @@ pub(crate) struct Pending {
     typed: Option<typed::TypedPending>,
     completed: Option<Completion>,
     progress: Option<host_progress::ProgressPending>,
-    number: Option<external_number::NumberPending>,
-    animator: Option<external_animator::AnimatorPending>,
     // Keeps NativeOutput's staging permit alive through admission/cancellation.
     output: Option<platform::Output>,
 }
@@ -92,8 +87,6 @@ pub(crate) struct FunctionTaskHost {
     state: RunState,
     progress_finished: Vec<(InvocationScope, EffectCallId, Option<LibraryCallErrorKind>)>,
     debug_scope: Option<InvocationScope>,
-    #[cfg(any(test, feature = "test-support"))]
-    test_hold_animator_seek: bool,
 }
 impl FunctionTaskHost {
     fn backend_policy(&self) -> BackendPolicy {
@@ -119,8 +112,6 @@ impl FunctionTaskHost {
             state: RunState::Preparing,
             progress_finished: Vec::new(),
             debug_scope: None,
-            #[cfg(any(test, feature = "test-support"))]
-            test_hold_animator_seek: false,
         }
     }
     pub fn set_completion_waker(&mut self, wake: Option<crate::platform::RuntimeWaker>) {
@@ -170,10 +161,7 @@ impl FunctionTaskHost {
             && state == RunState::Running
             && (self.builtin.len() > 0
                 || self.public_number.len() > 0
-                || self
-                    .pending
-                    .values()
-                    .any(|p| p.progress.is_some() || p.number.is_some() || p.animator.is_some()))
+                || self.pending.values().any(|p| p.progress.is_some()))
         {
             self.notify_progress();
         }
@@ -325,8 +313,6 @@ impl FunctionTaskHost {
                     )),
                     completed: None,
                     progress: None,
-                    number: None,
-                    animator: None,
                     output: None,
                 },
             );
@@ -378,8 +364,6 @@ impl FunctionTaskHost {
                     }),
                     completed: None,
                     progress: None,
-                    number: None,
-                    animator: None,
                     output: None,
                 },
             );
@@ -425,10 +409,6 @@ impl FunctionTaskHost {
                 buffer: None,
                 typed: None,
                 completed: None,
-                animator: (profile == cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE)
-                    .then(external_animator::AnimatorPending::default),
-                number: (profile == cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
-                    .then(external_number::NumberPending::default),
                 progress: (profile == cell_blueprint_function::HOST_TASK_WASM_PROFILE)
                     .then(host_progress::ProgressPending::default),
                 output: None,
@@ -499,9 +479,7 @@ impl FunctionTaskHost {
                     .as_ref()
                     .and_then(|r| r.as_ref().err())
                     .filter(|e| e.kind != LibraryCallErrorKind::Business)
-                    .cloned()
-                    .or_else(|| pending.number.as_ref().and_then(|n| n.failure.clone()))
-                    .or_else(|| pending.animator.as_ref().and_then(|n| n.failure.clone()));
+                    .cloned();
                 pending.completed = Some(Err(first.unwrap_or_else(|| {
                     failure(
                         LibraryCallErrorKind::Permission,
@@ -512,16 +490,7 @@ impl FunctionTaskHost {
             }
             if pending.completed.is_none() {
                 if let Some(output) = pending.task.as_mut().unwrap().poll() {
-                    let parent_failure = pending
-                        .number
-                        .as_ref()
-                        .and_then(|n| n.failure.clone())
-                        .or_else(|| pending.animator.as_ref().and_then(|n| n.failure.clone()));
                     match output {
-                        Ok(output) if parent_failure.is_some() => {
-                            pending.completed = Some(Err(parent_failure.unwrap()));
-                            pending.output = Some(output);
-                        }
                         Ok(output) => {
                             pending.completed = Some(
                                 output
@@ -530,9 +499,7 @@ impl FunctionTaskHost {
                             );
                             pending.output = Some(output);
                         }
-                        Err(error) => {
-                            pending.completed = Some(Err(parent_failure.unwrap_or(error)))
-                        }
+                        Err(error) => pending.completed = Some(Err(error)),
                     }
                 } else {
                     continue;
@@ -710,13 +677,7 @@ pub fn request(
         })?;
         parameters.insert(parameter.key.clone(), binding.scalar_parameter(&id)?);
     }
-    let encode = if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE)
-    {
-        cell_blueprint_function::animator_host::encode_request
-    } else if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
-    {
-        cell_blueprint_function::public_number_host::encode_request
-    } else if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)
+    let encode = if matches!(&binding.reference().implementation,ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::HOST_TASK_WASM_PROFILE)
     {
         cell_blueprint_function::host_task::encode_request
     } else {

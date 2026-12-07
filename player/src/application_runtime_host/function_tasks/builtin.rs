@@ -493,12 +493,7 @@ impl FunctionTaskHost {
         self.state == RunState::Running && (self.builtin.has_work() || self.public_number.len() > 0)
     }
     pub fn has_pending_builtins(&self) -> bool {
-        self.builtin.len() > 0
-            || self.public_number.len() > 0
-            || self
-                .pending
-                .values()
-                .any(|p| p.number.is_some() || p.animator.is_some())
+        self.builtin.len() > 0 || self.public_number.len() > 0
     }
     pub fn revoke_builtins(&mut self) {
         self.builtin.revoke();

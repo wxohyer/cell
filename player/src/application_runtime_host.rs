@@ -418,8 +418,6 @@ impl ApplicationRuntimeHost {
         self.drain_builtin_diagnostics(session)?;
         self.drain_public_number_tasks(session)?;
         self.drain_external_progress(session)?;
-        self.drain_external_number(session)?;
-        self.drain_external_animator(session)?;
         self.function_tasks.drain(session)?;
         for (scope, call, failure) in self.function_tasks.take_progress_finished() {
             self.diagnostics.finish(scope, &call, failure);
@@ -909,16 +907,7 @@ impl HostDispatcher for ApplicationRuntimeHost {
                 if binding.is_sync_number_wasm() {
                     return self.sync_number.authorize(scope, binding);
                 }
-                self.function_tasks.authorize(binding)?;
-                if matches!(&binding.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::ANIMATOR_TASK_WASM_PROFILE)
-                {
-                    self.authorize_external_animator(scope, binding)?;
-                }
-                if matches!(&binding.reference().implementation,cell_blueprint_function::ImplementationRef::Wasm{profile,..} if profile==cell_blueprint_function::PUBLIC_NUMBER_TASK_WASM_PROFILE)
-                {
-                    self.authorize_external_public_number(scope, binding)?;
-                }
-                Ok(())
+                self.function_tasks.authorize(binding)
             }
         }
     }
@@ -1009,13 +998,17 @@ impl HostDispatcher for ApplicationRuntimeHost {
 
     fn library_animator_task_operation(
         &mut self,
-        scope: &InvocationScope,
-        call: &EffectCallId,
-        binding: &CompiledLibraryCall,
-        operation: cell_runtime::LibraryAnimatorTaskOperation,
-        context: &cell_runtime::LibraryObjectContext<'_>,
+        _scope: &InvocationScope,
+        _call: &EffectCallId,
+        _binding: &CompiledLibraryCall,
+        _operation: cell_runtime::LibraryAnimatorTaskOperation,
+        _context: &cell_runtime::LibraryObjectContext<'_>,
     ) -> Result<f64, LibraryCallError> {
-        self.invoke_external_animator(scope, call, binding, operation, context)
+        Err(LibraryCallError::new(
+            LibraryCallErrorKind::Unavailable,
+            "cell.node.v2.required",
+            "legacy animator_host WASM profile was removed; use cell.node.v2 Capability::BoundObject(Animator)",
+        ))
     }
 
     fn library_public_number_function(

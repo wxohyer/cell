@@ -21,6 +21,8 @@ pub use section::{ModuleEntry, ModuleSection};
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
 pub mod native;
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
+mod wasmtime_engine;
 
 /// Opt-in, certificate-gated scalar instance reuse; defaults to fresh instances.
 #[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]

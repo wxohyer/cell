@@ -54,19 +54,19 @@ const MAX_SYNC_INITIALIZATION_PER_CALL: usize = 500_000;
 pub(crate) const MAX_VALUE_BYTES: usize = 1024 * 1024;
 pub(crate) const MAX_RECORDS: usize = 4096;
 
-/// Clones and nested graphs share cancellation and resource accounting.
+/// Clones and nested graphs share cancellation and resource accounting in a single allocation.
 #[derive(Debug)]
-struct ByteBudget {
+struct RunBudgetInner {
+    steps: AtomicUsize,
     retained: AtomicUsize,
     logical: AtomicUsize,
     initialization: AtomicUsize,
+    cancelled: AtomicBool,
 }
 
 #[derive(Clone, Debug)]
 pub struct RunBudget {
-    steps: Arc<AtomicUsize>,
-    bytes: Arc<ByteBudget>,
-    cancelled: Arc<AtomicBool>,
+    inner: Arc<RunBudgetInner>,
     pub(crate) depth: usize,
 }
 impl Default for RunBudget {
@@ -74,30 +74,28 @@ impl Default for RunBudget {
         #[cfg(test)]
         record_budget_allocations();
         Self {
-            steps: Arc::new(AtomicUsize::new(MAX_RUN_STEPS)),
-            bytes: Arc::new(ByteBudget {
+            inner: Arc::new(RunBudgetInner {
+                steps: AtomicUsize::new(MAX_RUN_STEPS),
                 retained: AtomicUsize::new(MAX_RETAINED_BYTES),
                 logical: AtomicUsize::new(MAX_BYTES_PROCESSING),
                 initialization: AtomicUsize::new(MAX_SYNC_INITIALIZATION_WORK),
+                cancelled: AtomicBool::new(false),
             }),
-            cancelled: Arc::new(AtomicBool::new(false)),
             depth: 0,
         }
     }
 }
 impl RunBudget {
     pub(crate) fn control_allocation_bytes() -> usize {
-        2 * (std::mem::size_of::<AtomicUsize>() + 64) + std::mem::size_of::<ByteBudget>() + 64
+        std::mem::size_of::<RunBudgetInner>() + 64
     }
 
     pub fn with_limits(limits: crate::ExecutionLimits) -> Self {
         #[cfg(test)]
         record_budget_allocations();
         Self {
-            steps: Arc::new(AtomicUsize::new(
-                limits.steps.min(usize::MAX as u64) as usize
-            )),
-            bytes: Arc::new(ByteBudget {
+            inner: Arc::new(RunBudgetInner {
+                steps: AtomicUsize::new(limits.steps.min(usize::MAX as u64) as usize),
                 retained: AtomicUsize::new(limits.retained_bytes),
                 logical: AtomicUsize::new(MAX_BYTES_PROCESSING),
                 initialization: AtomicUsize::new(
@@ -105,24 +103,24 @@ impl RunBudget {
                         .saturating_mul(MAX_SYNC_INITIALIZATION_PER_CALL)
                         .min(MAX_SYNC_INITIALIZATION_WORK),
                 ),
+                cancelled: AtomicBool::new(false),
             }),
-            cancelled: Arc::new(AtomicBool::new(false)),
             depth: 0,
         }
     }
     pub fn remaining_steps(&self) -> usize {
-        self.steps.load(Ordering::Relaxed)
+        self.inner.steps.load(Ordering::Relaxed)
     }
     pub fn remaining_bytes(&self) -> usize {
-        self.bytes.retained.load(Ordering::Relaxed)
+        self.inner.retained.load(Ordering::Relaxed)
     }
 
     pub fn remaining_bytes_processing(&self) -> usize {
-        self.bytes.logical.load(Ordering::Relaxed)
+        self.inner.logical.load(Ordering::Relaxed)
     }
     pub(crate) fn process_value(&self, value: &Value) -> Result<(), String> {
         let logical = check_bytes_lengths(value)?;
-        self.bytes
+        self.inner
             .logical
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 n.checked_sub(logical)
@@ -131,19 +129,19 @@ impl RunBudget {
             .map_err(|_| "execution Bytes processing budget exhausted".into())
     }
     pub fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
+        self.inner.cancelled.store(true, Ordering::Relaxed);
     }
     pub fn remaining_sync_initialization(&self) -> usize {
-        self.bytes.initialization.load(Ordering::Relaxed)
+        self.inner.initialization.load(Ordering::Relaxed)
     }
     pub(crate) fn is_cancelled(&self) -> bool {
-        self.cancelled.load(Ordering::Relaxed)
+        self.inner.cancelled.load(Ordering::Relaxed)
     }
     pub(crate) fn spend_sync_initialization(&self, units: usize) -> Result<(), String> {
         if self.is_cancelled() {
             return Err("execution cancelled".into());
         }
-        self.bytes
+        self.inner
             .initialization
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 n.checked_sub(units)
@@ -152,10 +150,11 @@ impl RunBudget {
             .map_err(|_| "execution synchronous initialization inventory exhausted".into())
     }
     pub(crate) fn spend_steps(&self, units: usize) -> Result<(), String> {
-        if self.cancelled.load(Ordering::Relaxed) {
+        if self.inner.cancelled.load(Ordering::Relaxed) {
             return Err("execution cancelled".into());
         }
-        self.steps
+        self.inner
+            .steps
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 n.checked_sub(units)
             })
@@ -163,16 +162,17 @@ impl RunBudget {
             .map_err(|_| "execution step budget exhausted".into())
     }
     pub(crate) fn step(&self) -> Result<(), String> {
-        if self.cancelled.load(Ordering::Relaxed) {
+        if self.inner.cancelled.load(Ordering::Relaxed) {
             return Err("execution cancelled".into());
         }
-        self.steps
+        self.inner
+            .steps
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
             .map(|_| ())
             .map_err(|_| "execution step budget exhausted".into())
     }
     pub(crate) fn retain(&self, bytes: usize) -> Result<(), String> {
-        self.bytes
+        self.inner
             .retained
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 n.checked_sub(bytes)

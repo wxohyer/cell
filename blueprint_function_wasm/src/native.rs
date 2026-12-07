@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use wasmtime::{
-    Config, Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline,
+    Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline,
 };
 
 pub const ENGINE_VERSION: &str = "49.0.2";
@@ -888,18 +888,8 @@ fn callable(
         })
 }
 fn engine() -> Result<Engine, NativeError> {
-    let mut config = Config::new();
-    config
-        .wasm_features(wasmtime::WasmFeatures::all(), false)
-        .wasm_features(crate::scalar_features(), true)
-        .consume_fuel(true)
-        .epoch_interruption(true)
-        .max_wasm_stack(512 * 1024)
-        .memory_reservation(32 * 1024 * 1024)
-        .memory_reservation_for_growth(0)
-        .memory_guard_size(65536)
-        .memory_init_cow(false);
-    Engine::new(&config).map_err(|e| NativeError::new(NativeErrorKind::Compile, e.to_string()))
+    crate::wasmtime_engine::new_epoch_task_engine()
+        .map_err(|e| NativeError::new(NativeErrorKind::Compile, e))
 }
 
 struct Cached {

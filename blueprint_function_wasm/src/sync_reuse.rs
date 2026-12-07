@@ -91,19 +91,6 @@ struct Slot {
     id: u64,
 }
 
-fn engine_config() -> wasmtime::Config {
-    let mut config = wasmtime::Config::new();
-    // The certified policy uses only MVP control/direct calls/i32 plus f64.
-    // charge and fail are ordinary function imports, requiring no proposal.
-    // Do not inherit engine defaults (including GC without a configured collector)
-    // or the broader Task profile features; static qualification remains authoritative.
-    config
-        .wasm_features(wasmtime::WasmFeatures::all(), false)
-        .wasm_features(wasmtime::WasmFeatures::FLOATS, true)
-        .consume_fuel(true);
-    config
-}
-
 /// Compiled immutable code prepared before a Run. Holds no owner or invocation authority.
 pub struct PreparedSyncCode {
     engine: Engine,
@@ -119,8 +106,8 @@ impl PreparedSyncCode {
     /// Compilation is preparation work; an external supervisor must bound it.
     /// The certificate is constructed only by the shared formal static policy validator.
     pub fn compile(cert: &CertifiedSyncModule) -> Result<Self, SyncError> {
-        let engine = Engine::new(&engine_config())
-            .map_err(|e| error(FailureKind::Unavailable, e.to_string()))?;
+        let engine = crate::wasmtime_engine::shared_sync_engine()
+            .map_err(|e| error(FailureKind::Unavailable, e))?;
         let module = Module::new(&engine, cert.derived_bytes())
             .map_err(|e| error(FailureKind::Unavailable, e.to_string()))?;
         let entry = &cert.section().entries[0];
@@ -561,7 +548,7 @@ mod engine_tests {
     fn native_engine_feature_closure_accepts_sync_shapes_and_rejects_gc() {
         // Tests the actual backend Config independently of certificate qualification.
         // The formal policy/derived-byte audit remains the only module admission gate.
-        let engine = Engine::new(&engine_config()).unwrap();
+        let engine = crate::wasmtime_engine::shared_sync_engine().unwrap();
         let mut types = TypeSection::new();
         types.ty().function([], []);
         types.ty().function([ValType::I32], []);

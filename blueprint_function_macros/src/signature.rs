@@ -31,6 +31,11 @@ pub(crate) fn validate(args: &FunctionArgs, function: &ItemFn) -> syn::Result<Si
             matches!(s.value().as_str(), "ui_public_property_number" | "animator")
         }) && args.call == Call::Task
             && args.effect == Effect::Write);
+    let owned_task_error = if args.observations {
+        "observations requires first owned OwnedTaskContext"
+    } else {
+        "host_context write task requires first owned OwnedTaskContext"
+    };
     let mut parameters = vec![];
     let mut context = false;
     for (index, argument) in signature.inputs.iter().enumerate() {
@@ -54,10 +59,7 @@ pub(crate) fn validate(args: &FunctionArgs, function: &ItemFn) -> syn::Result<Si
         }
         if owned_task && index == 0 {
             if matches!(&*argument.ty, Type::Reference(_)) {
-                return Err(syn::Error::new_spanned(
-                    argument,
-                    "observations requires first owned OwnedTaskContext",
-                ));
+                return Err(syn::Error::new_spanned(argument, owned_task_error));
             }
             context = true;
         } else if let Type::Reference(reference) = &*argument.ty {
@@ -104,10 +106,7 @@ pub(crate) fn validate(args: &FunctionArgs, function: &ItemFn) -> syn::Result<Si
         }
     }
     if owned_task && !context {
-        return Err(syn::Error::new_spanned(
-            signature,
-            "observations requires first owned OwnedTaskContext",
-        ));
+        return Err(syn::Error::new_spanned(signature, owned_task_error));
     }
     if args.buffer && !context {
         return Err(syn::Error::new_spanned(

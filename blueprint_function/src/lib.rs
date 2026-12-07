@@ -3,6 +3,15 @@
 
 extern crate self as cell_blueprint_function;
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn guest_ptr_u32(ptr: *const u8) -> Option<u32> {
+    let addr = ptr as usize;
+    if addr == 0 {
+        return None;
+    }
+    u32::try_from(addr).ok()
+}
+
 pub mod animator_host;
 pub mod buffer;
 mod canonical;

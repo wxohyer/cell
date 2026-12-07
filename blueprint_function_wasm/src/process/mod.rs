@@ -965,6 +965,7 @@ impl Drop for OwnedChild {
     fn drop(&mut self) {
         if !self.reaped {
             self.kill_group();
+            let mut non_eintr_retries = 0u32;
             loop {
                 match self.child.wait() {
                     Ok(_) => {
@@ -972,7 +973,17 @@ impl Drop for OwnedChild {
                         break;
                     }
                     Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                    Err(_) => thread::sleep(TICK),
+                    Err(e) if e.raw_os_error() == Some(libc::ECHILD) => {
+                        self.reaped = true;
+                        break;
+                    }
+                    Err(_) => {
+                        non_eintr_retries += 1;
+                        if non_eintr_retries >= 200 {
+                            break;
+                        }
+                        thread::sleep(TICK);
+                    }
                 }
             }
         }

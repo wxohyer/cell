@@ -53,10 +53,9 @@ fn allocate_limited(length: u32, limit: usize) -> u32 {
             return 0;
         }
         let bytes = vec![0; length].into_boxed_slice();
-        let pointer = bytes.as_ptr() as usize as u32;
-        if pointer == 0 {
+        let Some(pointer) = crate::guest_ptr_u32(bytes.as_ptr()) else {
             return 0;
-        }
+        };
         arena.input_bytes += length;
         arena.allocations.push(Allocation { pointer, bytes });
         pointer
@@ -128,12 +127,9 @@ pub fn invoke(
         if bytes.is_empty() || bytes.len() > limits.response_bytes {
             return None;
         }
-        let length = bytes.len() as u32;
+        let length = u32::try_from(bytes.len()).ok()?;
         let bytes = bytes.into_boxed_slice();
-        let pointer = bytes.as_ptr() as usize as u32;
-        if pointer == 0 {
-            return None;
-        }
+        let pointer = crate::guest_ptr_u32(bytes.as_ptr())?;
         arena.allocations.push(Allocation { pointer, bytes });
         let descriptor = &mut arena.allocations[descriptor_index].bytes;
         descriptor[..4].copy_from_slice(&pointer.to_le_bytes());
@@ -212,12 +208,9 @@ pub fn invoke_typed(
         if bytes.is_empty() || bytes.len() > limits.response_bytes {
             return None;
         }
-        let length = bytes.len() as u32;
+        let length = u32::try_from(bytes.len()).ok()?;
         let bytes = bytes.into_boxed_slice();
-        let pointer = bytes.as_ptr() as usize as u32;
-        if pointer == 0 {
-            return None;
-        }
+        let pointer = crate::guest_ptr_u32(bytes.as_ptr())?;
         arena.allocations.push(Allocation { pointer, bytes });
         let descriptor = &mut arena.allocations[descriptor_index].bytes;
         descriptor[..4].copy_from_slice(&pointer.to_le_bytes());

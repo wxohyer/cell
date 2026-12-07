@@ -84,23 +84,45 @@ pub struct ValidatedModule {
 }
 impl ValidatedModule {
     pub fn validate(bytes: Arc<[u8]>) -> Result<Self, ModuleError> {
-        // Sync Number has a separate, strictly smaller stateless binary ABI.
-        let mut sync_profile = false;
-        if bytes.len() <= MAX_MODULE_BYTES {
-            for payload in Parser::new(0).parse_all(&bytes) {
-                if let Payload::CustomSection(custom) = payload? {
-                    if custom.name() == SECTION_NAME {
-                        sync_profile = crate::section::is_sync_number_profile(
-                            &ModuleSection::decode(custom.data())?.profile,
-                        );
+        if bytes.len() > MAX_MODULE_BYTES {
+            return Err(budget("module exceeds 8 MiB"));
+        }
+        // Bounded pre-scan to detect sync_number profile and decode the callable
+        // custom section once without re-decoding JSON in the non-sync path.
+        let mut predecoded_section: Option<ModuleSection> = None;
+        let mut custom_bytes = 0usize;
+        for payload in Parser::new(0).parse_all(&bytes) {
+            let Ok(payload) = payload else {
+                // Defer malformed/feature errors to the authoritative validator
+                // so budget checks on earlier sections keep exact error priority.
+                break;
+            };
+            if let Payload::CustomSection(custom) = payload {
+                if custom.name().len() > 256 {
+                    return Err(budget("custom section name exceeds 256 bytes"));
+                }
+                custom_bytes = custom_bytes.saturating_add(custom.data().len());
+                if custom_bytes > 2 * 1024 * 1024 {
+                    return Err(budget("custom sections exceed 2 MiB"));
+                }
+                if custom.name() == SECTION_NAME {
+                    if predecoded_section.is_some() {
+                        return Err(ModuleError::new(
+                            ModuleErrorKind::Section,
+                            "duplicate callable section",
+                        ));
                     }
+                    predecoded_section = Some(ModuleSection::decode(custom.data())?);
                 }
             }
         }
-        let section = if sync_profile {
+        let is_sync = predecoded_section
+            .as_ref()
+            .is_some_and(|section| crate::section::is_sync_number_profile(&section.profile));
+        let section = if is_sync {
             crate::sync_policy::validate_profile(&bytes)?
         } else {
-            validate_binary(&bytes)?
+            validate_binary(&bytes, predecoded_section)?
         };
         let digest = sha256(&bytes);
         Ok(Self {
@@ -154,7 +176,10 @@ fn check_operators(mut reader: wasmparser::OperatorsReader<'_>) -> Result<(), Mo
     Ok(())
 }
 
-fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
+fn validate_binary(
+    bytes: &[u8],
+    mut predecoded_section: Option<ModuleSection>,
+) -> Result<ModuleSection, ModuleError> {
     if bytes.len() > MAX_MODULE_BYTES {
         return Err(budget("module exceeds 8 MiB"));
     }
@@ -380,7 +405,10 @@ fn validate_binary(bytes: &[u8]) -> Result<ModuleSection, ModuleError> {
                             "duplicate callable section",
                         ));
                     }
-                    section = Some(ModuleSection::decode(custom.data())?);
+                    section = Some(match predecoded_section.take() {
+                        Some(decoded) => decoded,
+                        None => ModuleSection::decode(custom.data())?,
+                    });
                 } else if custom.name().starts_with("cell.") {
                     return Err(ModuleError::new(
                         ModuleErrorKind::Section,

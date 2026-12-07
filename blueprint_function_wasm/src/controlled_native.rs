@@ -7,7 +7,7 @@ use crate::{
 };
 use cell_blueprint_function::{animator_host, host_task, public_number_host};
 use std::io::{Read, Write};
-use wasmtime::{Config, Engine, Instance, Module, Store, StoreLimitsBuilder};
+use wasmtime::{Instance, Module, Store, StoreLimitsBuilder};
 fn error(kind: NativeErrorKind, message: impl std::fmt::Display) -> NativeError {
     NativeError {
         kind,
@@ -80,17 +80,8 @@ pub(crate) fn run(
         host_task::decode_request(spec, request, Default::default())
     }
     .map_err(|e| error(NativeErrorKind::Wire, e))?;
-    let mut config = Config::new();
-    config
-        .wasm_features(wasmtime::WasmFeatures::all(), false)
-        .wasm_features(crate::scalar_features(), true)
-        .consume_fuel(true)
-        .max_wasm_stack(512 * 1024)
-        .memory_reservation(32 * 1024 * 1024)
-        .memory_reservation_for_growth(0)
-        .memory_guard_size(65536)
-        .memory_init_cow(false);
-    let engine = Engine::new(&config).map_err(|e| error(NativeErrorKind::Compile, e))?;
+    let engine = crate::wasmtime_engine::shared_controlled_task_engine()
+        .map_err(|e| error(NativeErrorKind::Compile, e))?;
     let compiled = Module::new(&engine, module.bytes().as_ref())
         .map_err(|e| error(NativeErrorKind::Compile, e))?;
     let mut store = Store::new(

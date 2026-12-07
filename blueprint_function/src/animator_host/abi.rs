@@ -33,10 +33,9 @@ pub fn allocate(n: u32) -> u32 {
             return 0;
         }
         let bytes = vec![0; n].into_boxed_slice();
-        let ptr = bytes.as_ptr() as usize as u32;
-        if ptr == 0 {
+        let Some(ptr) = crate::guest_ptr_u32(bytes.as_ptr()) else {
             return 0;
-        }
+        };
         a.allocations.push(Allocation { ptr, bytes });
         ptr
     })
@@ -138,11 +137,8 @@ fn execute(
         a.allocations.truncate(3)
     }
     let bytes = bytes.into_boxed_slice();
-    let ptr = bytes.as_ptr() as usize as u32;
-    if ptr == 0 {
-        return Err(invalid());
-    }
-    let len = bytes.len() as u32;
+    let ptr = crate::guest_ptr_u32(bytes.as_ptr()).ok_or_else(invalid)?;
+    let len = u32::try_from(bytes.len()).map_err(|_| invalid())?;
     let desc = a
         .allocations
         .iter_mut()

@@ -1,6 +1,6 @@
 use crate::*;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
@@ -369,10 +369,10 @@ impl BlueprintDefinition {
                 .saturating_add(event.name.len())
                 .saturating_add(event.host_event.as_ref().map_or(0, String::len));
         }
-        let mut bindings = BTreeSet::new();
+        let mut bindings = BTreeMap::new();
         for binding in &self.bindings {
             identity!(binding.id);
-            bindings.insert(binding.id);
+            bindings.insert(binding.id, binding.kind);
             if binding.name.trim().is_empty() || binding.name.len() > 1024 {
                 return Err(DefinitionError::InvalidBinding);
             }
@@ -380,10 +380,10 @@ impl BlueprintDefinition {
         }
         for variable in &self.variables {
             if let AuthorValue::Binding(binding) = variable.default {
-                if !bindings.contains(&binding) {
+                let Some(kind) = bindings.get(&binding).copied() else {
                     return Err(DefinitionError::InvalidBinding);
-                }
-                let actual = match self.bindings.iter().find(|b| b.id == binding).unwrap().kind {
+                };
+                let actual = match kind {
                     BindingKind::Resource => PinType::Resource,
                     BindingKind::LocalTarget => PinType::Handle,
                 };

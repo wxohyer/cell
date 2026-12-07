@@ -38,7 +38,7 @@ impl DefinitionWorkCapture {
         let mut active = ACTIVE
             .get_or_init(|| Mutex::new(None))
             .lock()
-            .expect("definition capture lock");
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *active = Some(capture.clone());
         ENABLED.store(true, Ordering::Release);
         capture

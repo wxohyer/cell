@@ -86,6 +86,8 @@ mod debugger;
 mod debugger_host;
 #[path = "ui/effects.rs"]
 mod effects;
+#[path = "ui/audio_inspector.rs"]
+mod audio_inspector;
 #[path = "ui/inspector_host.rs"]
 mod inspector_host;
 #[cfg(all(test, feature = "pathtrace", not(target_arch = "wasm32")))]
@@ -406,6 +408,7 @@ pub struct CellEditor {
     audio_picker: crate::image_file_picker::ImagePicker,
     audio_device: crate::audio_device::SharedAudioDevice,
     audio_preview: crate::audio_preview::AudioPreview,
+    audio_inspector: audio_inspector::AudioInspector,
     #[cfg(target_arch = "wasm32")]
     project_import_picker: crate::project_import_picker::ProjectImportPicker,
     #[cfg(target_arch = "wasm32")]
@@ -819,6 +822,7 @@ impl CellEditor {
             audio_picker: crate::image_file_picker::ImagePicker::audio(),
             audio_device: crate::audio_device::AudioDevice::shared(),
             audio_preview: Default::default(),
+            audio_inspector: Default::default(),
             #[cfg(target_arch = "wasm32")]
             project_import_picker: Default::default(),
             #[cfg(target_arch = "wasm32")]
@@ -2654,6 +2658,7 @@ impl CellEditor {
     }
 
     fn refresh_inspector_binding(&mut self) {
+        self.sync_audio_inspector();
         self.sync_material_author();
         self.sync_recipe_author();
         let text = match &self.inspector_owner {
@@ -2705,6 +2710,7 @@ impl CellEditor {
         self.inspector_owner =
             entry.map_or(InspectorOwner::ProjectBrowser, InspectorOwner::Project);
         self.refresh_inspector_binding();
+        self.select_inspector_tab();
     }
 
     fn request_project_browser_focus(&mut self) {
@@ -3971,6 +3977,7 @@ impl EuiApplication for CellEditor {
             .tasks
             .set_completion_waker(Some(wake.clone()));
         self.project_settings.set_completion_waker(wake.clone());
+        self.audio_inspector.set_completion_waker(wake.clone());
         self.behavior_reuse.set_completion_waker(wake.clone());
         #[cfg(feature = "memory-first-authoring")]
         self.recovery_prompt.set_waker(wake.clone());
@@ -4277,6 +4284,7 @@ impl EuiApplication for CellEditor {
         }
 
         self.audio_preview.needs_frame(&self.audio_device)
+            || self.audio_inspector.needs_frame()
             || self.blueprint_navigation.tasks.is_pending()
             || self.blueprint_navigation.selecting_pending()
             || self.shared_event_navigation.tasks.is_pending()
@@ -4420,6 +4428,7 @@ impl EuiApplication for CellEditor {
 
         self.application_run_ui.library_advance.begin_frame();
         self.tick_audio_preview();
+        self.sync_audio_inspector();
         self.publish_audio_device_warnings();
         self.poll_project_settings();
         self.poll_runtime_breakpoint_binding();
@@ -5059,6 +5068,7 @@ impl EuiApplication for CellEditor {
             }
             if self.handle_model_controls_action(action)
                 || self.handle_model_hierarchy_action(action)
+                || self.handle_audio_inspector_action(action)
             {
                 changed = true;
                 continue;

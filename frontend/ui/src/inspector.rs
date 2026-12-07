@@ -252,7 +252,7 @@ impl UiWidgetInspector {
                     self.container,
                     targets.iter().map(|node| (project, asset, *node)),
                     &field.key,
-                    variant(field),
+                    variant(field, targets.len() == 1),
                 )
             })
             .chain(self.event_order.iter().map(|field| {

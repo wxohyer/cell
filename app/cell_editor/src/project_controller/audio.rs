@@ -2,6 +2,27 @@
 use super::*;
 use scene_editor_frontend::inspector_audio::AudioClipOption;
 impl ProjectController {
+    pub(crate) fn audio_asset_version(
+        &self,
+        asset: AssetId,
+    ) -> Option<crate::audio_preview::AssetVersion> {
+        Some(crate::audio_preview::AssetVersion {
+            project: self.current_project_id()?,
+            asset,
+            revision: self.document_revision?,
+            binding: self.session_binding_generation,
+        })
+    }
+
+    pub(crate) fn audio_asset_session(
+        &self,
+        version: crate::audio_preview::AssetVersion,
+    ) -> Option<ProjectSessionHandle> {
+        (self.audio_asset_version(version.asset) == Some(version))
+            .then(|| self.session.clone())
+            .flatten()
+    }
+
     pub(crate) fn authorize_audio_preview(
         &self,
         component: cell_3d::document::SceneComponentId,

@@ -11,6 +11,7 @@
   `editor/scene` 提供领域能力，App/Host 提供授权快照、执行正式 Project Command 并消费结果。
 
 编辑过程只更新本地 Draft，确认后形成一次命令；取消不补偿已提交请求。
+变换面板的位置、旋转和缩放字段可左右拖动调整，松开时确认当前值。
 切标签页或关闭视图可退役本地交互，但 Host 仍须处理已发送请求的最终结果。
 统一约束见[输入、命令与作品权威契约](../../docs/architecture/editor-interaction-command-contract.md)。
 

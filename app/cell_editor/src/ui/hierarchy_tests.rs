@@ -189,7 +189,7 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
     let mut frame = eui::UiFrame::default();
     frame.actions.push(
         eui::UiAction::new(padding, eui::UiActionKind::ValueChanged)
-            .with_value(eui::UiActionValue::Text("12.5".into())),
+            .with_value(eui::UiActionValue::Number(12.5)),
     );
     editor.process_frame(frame, SIZE);
     assert_eq!(
@@ -212,8 +212,8 @@ fn declared_ui_inspector_fields_commit_once_and_survive_save_reopen() {
     );
     let mut frame = eui::UiFrame::default();
     frame.actions.push(
-        eui::UiAction::new(padding, eui::UiActionKind::Submitted)
-            .with_value(eui::UiActionValue::Text("12.5".into())),
+        eui::UiAction::new(padding, eui::UiActionKind::EditConfirmed)
+            .with_value(eui::UiActionValue::Number(12.5)),
     );
     editor.process_frame(frame, SIZE);
     settle(&mut editor, None);

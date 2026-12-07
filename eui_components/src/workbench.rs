@@ -1902,11 +1902,8 @@ impl Widget for Workbench {
                 if let Some(interaction) =
                     EventState::from_event(event, ctx.is_focused(), ctx.is_focus_visible())
                 {
-                    let over_layout_control = self
-                        .title_bar
-                        .control_bounds()
-                        .iter()
-                        .any(|bounds| rect_contains(*bounds, pointer.position));
+                    let over_layout_control =
+                        self.title_bar.contains_layout_control(pointer.position);
                     let control_interaction = self.dragging_splitter.is_none()
                         && (over_layout_control
                             || self.title_bar.has_hovered_control()
@@ -1958,11 +1955,7 @@ impl Widget for Workbench {
         self.splitters
             .iter()
             .any(|splitter| rect_contains(splitter.hit, position))
-            || self
-                .title_bar
-                .control_bounds()
-                .iter()
-                .any(|bounds| rect_contains(*bounds, position))
+            || self.title_bar.contains_layout_control(position)
     }
 
     fn is_dirty(&self) -> bool {

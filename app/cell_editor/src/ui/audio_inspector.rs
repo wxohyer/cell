@@ -1,0 +1,377 @@
+//! Inspect one authorized sound asset and audition its decoded clip through the editor audio device.
+use super::{CellEditor, InspectorOwner};
+use crate::audio_preview::AssetVersion;
+use cell_audio::AudioClip;
+use cell_project::{
+    ProjectResourceBlobRequest, ProjectSessionErrorCode, ProjectSessionHandle,
+    ProjectSessionPortError,
+    task_host::{ProjectTaskDispatch, ProjectTaskHost},
+};
+use cell_storage::OperationContext;
+use eui::{Button, UiAction, UiActionKind, UiValue};
+use eui_components::ProjectExplorerItemKind;
+use std::sync::Arc;
+
+const MAX_SOURCE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ATTEMPTS: u8 = 3;
+
+struct AudioDetails {
+    name: String,
+    path: String,
+    encoded_bytes: usize,
+    clip: Arc<AudioClip>,
+}
+
+#[derive(Default)]
+pub(super) struct AudioInspector {
+    scope: Option<AssetVersion>,
+    requested: Option<AssetVersion>,
+    attempts: u8,
+    result: Option<Result<AudioDetails, String>>,
+    tasks: ProjectTaskHost<Result<AudioDetails, ProjectSessionPortError>>,
+}
+
+impl AudioInspector {
+    pub(super) fn set_completion_waker(&self, wake: eui_winit::HostWaker) {
+        self.tasks.set_completion_waker(Some(wake));
+    }
+
+    pub(super) fn needs_frame(&self) -> bool {
+        self.tasks.is_pending() || (self.scope.is_some() && self.result.is_none())
+    }
+}
+
+fn invalid(message: impl Into<String>) -> ProjectSessionPortError {
+    ProjectSessionPortError::new(
+        ProjectSessionErrorCode::InvalidRequest,
+        "audio inspector",
+        message,
+    )
+}
+
+async fn read_audio(
+    session: ProjectSessionHandle,
+    key: AssetVersion,
+) -> Result<AudioDetails, ProjectSessionPortError> {
+    let entry = session
+        .read_asset_metadata(key.project, key.asset, key.revision)
+        .await?;
+    if entry.asset != key.asset || entry.kind != db::AssetKind::Audio {
+        return Err(invalid("声音资源身份无效"));
+    }
+    let revision = entry
+        .saved_revision
+        .ok_or_else(|| invalid("声音资源没有可用版本"))?;
+    let blob = session
+        .read_resource_blob(
+            ProjectResourceBlobRequest {
+                project: key.project,
+                asset: key.asset,
+                revision,
+                role: "content".into(),
+                max_bytes: MAX_SOURCE_BYTES,
+                expected_project_revision: Some(key.revision),
+            },
+            OperationContext::default().with_budget(MAX_SOURCE_BYTES),
+        )
+        .await?;
+    if blob.project != key.project
+        || blob.asset != key.asset
+        || blob.revision != revision
+        || blob.project_revision != key.revision
+        || blob.role != "content"
+    {
+        return Err(invalid("声音资源已变化"));
+    }
+    let encoded_bytes = blob.bytes.len();
+    Ok(AudioDetails {
+        name: entry.display_name,
+        path: entry.relative_path.as_str().to_owned(),
+        encoded_bytes,
+        clip: cell_audio::decode_clip(Arc::from(blob.bytes)).map_err(invalid)?,
+    })
+}
+
+impl CellEditor {
+    pub(super) fn audio_asset_version(&self) -> Option<AssetVersion> {
+        let InspectorOwner::Project(entry) = &self.inspector_owner else {
+            return None;
+        };
+        if entry.source_id != "project"
+            || !self.project_controller.model().items.iter().any(|item| {
+                item.key == entry.entry_key && item.kind == ProjectExplorerItemKind::Audio
+            })
+        {
+            return None;
+        }
+        self.project_controller
+            .audio_asset_version(entry.entry_key.parse().ok()?)
+    }
+
+    pub(super) fn sync_audio_inspector(&mut self) {
+        let scope = self.audio_asset_version();
+        let inspector = &mut self.audio_inspector;
+        if inspector.scope != scope {
+            inspector.scope = scope;
+            inspector.result = None;
+            inspector.attempts = 0;
+        }
+        if let Some(reply) = inspector.tasks.poll() {
+            let requested = inspector.requested.take();
+            if requested == scope {
+                match reply {
+                    Err(error) => inspector.result = Some(Err(error.to_string())),
+                    Ok(Err(error))
+                        if error.code() == ProjectSessionErrorCode::Busy
+                            && inspector.attempts < MAX_ATTEMPTS => {}
+                    Ok(result) => {
+                        inspector.result = Some(result.map_err(|error| error.to_string()))
+                    }
+                }
+            }
+        }
+        let Some(scope) = scope else {
+            return;
+        };
+        if inspector.result.is_none()
+            && !inspector.tasks.is_pending()
+            && !self.project_controller.has_pending_operation()
+            && let Some(session) = self.project_controller.audio_asset_session(scope)
+        {
+            match inspector.tasks.dispatch(move || read_audio(session, scope)) {
+                Ok(ProjectTaskDispatch::Pending) => {
+                    inspector.requested = Some(scope);
+                    inspector.attempts += 1;
+                }
+                Ok(ProjectTaskDispatch::Busy) => {}
+                Err(error) => inspector.result = Some(Err(error.to_string())),
+            }
+        }
+        let (name, details) = match &inspector.result {
+            Some(Ok(info)) => {
+                let meta = &info.clip.metadata;
+                (
+                    info.name.clone(),
+                    format!(
+                        "{}\n时长 {:.2} 秒 · {} Hz · {} 声道\n源文件 {:.1} KiB",
+                        info.path,
+                        meta.duration_seconds,
+                        meta.sample_rate,
+                        meta.channels,
+                        info.encoded_bytes as f64 / 1024.,
+                    ),
+                )
+            }
+            Some(Err(error)) => (String::new(), format!("无法读取声音：{error}")),
+            None => (String::new(), "正在读取声音…".into()),
+        };
+        for (key, value) in [
+            ("editor.audio-name", name),
+            ("editor.audio-details", details),
+        ] {
+            let value = UiValue::Text(value);
+            if self.declarative.view_model().get(key) != Some(&value) {
+                self.declarative.view_model_mut().insert(key.into(), value);
+            }
+        }
+        let playing = self.audio_preview.asset() == Some(scope);
+        let enabled =
+            !self.application_run_ui.running() && matches!(&inspector.result, Some(Ok(_)));
+        if let Some(id) = self.declarative.output().id("audio-asset-audition") {
+            let label = if playing {
+                "停止预览"
+            } else {
+                "播放预览"
+            };
+            let needs_update = self.declarative.runtime().scene().with_widget(id, |w| {
+                let button = w.as_any().downcast_ref::<Button>().unwrap();
+                button.is_enabled() != enabled || button.label() != label
+            });
+            if needs_update == Some(true) {
+                self.declarative
+                    .runtime_mut()
+                    .scene_mut()
+                    .with_widget_mut_preserving_structure(id, |w| {
+                        let button = w.as_any_mut().downcast_mut::<Button>().unwrap();
+                        button.set_enabled(enabled);
+                        button.set_label(label);
+                    });
+            }
+        }
+    }
+
+    pub(super) fn handle_audio_inspector_action(&mut self, action: &UiAction) -> bool {
+        if action.kind != UiActionKind::Activated
+            || self.declarative.output().id("audio-asset-audition") != Some(action.source)
+        {
+            return false;
+        }
+        if let Some(scope) = self.audio_asset_version()
+            && Some(scope) == self.audio_inspector.scope
+            && !self.application_run_ui.running()
+        {
+            if self.audio_preview.asset() == Some(scope) {
+                self.audio_preview.stop(&self.audio_device);
+            } else if let Some(Ok(info)) = &self.audio_inspector.result {
+                let result = self
+                    .project_controller
+                    .audio_asset_session(scope)
+                    .ok_or("声音来源已变化".to_owned())
+                    .and_then(|session| {
+                        session
+                            .authorize_asset_views(scope.project, &[scope.asset], scope.revision)
+                            .map_err(|error| error.to_string())
+                    })
+                    .and_then(|()| {
+                        self.audio_preview
+                            .start_asset(&self.audio_device, scope, info.clip.clone())
+                    });
+                if let Err(error) = result {
+                    self.set_status_left(error);
+                }
+            }
+            self.sync_audio_inspector();
+        }
+        true
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use crate::command::ProjectSelection;
+    use eui_components::{ProjectBrowserAction, ProjectExplorerAction};
+    use eui_winit::{EuiApplication, PlatformCapabilities, PlatformKind};
+    use math::Vec2;
+
+    #[test]
+    fn selected_audio_asset_installs_its_declarative_inspector() {
+        let root = tempfile::tempdir().unwrap();
+        let mut app = CellEditor::new_with_platform(PlatformCapabilities::for_platform(
+            PlatformKind::Windows,
+        ));
+        app.project_controller
+            .set_product_user_state_provider_for_test(root.path().join("user"));
+        let outcome = app
+            .project_controller
+            .create_project(ProjectSelection::NativePath(
+                root.path()
+                    .join("Audio.cell")
+                    .to_string_lossy()
+                    .into_owned(),
+            ));
+        super::super::blueprint_tests::settle(&mut app, Some(outcome));
+        let project = app.project_controller.current_project_id().unwrap();
+
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend(1636u32.to_le_bytes());
+        bytes.extend(b"WAVEfmt ");
+        bytes.extend(16u32.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(8000u32.to_le_bytes());
+        bytes.extend(16000u32.to_le_bytes());
+        bytes.extend(2u16.to_le_bytes());
+        bytes.extend(16u16.to_le_bytes());
+        bytes.extend(b"data");
+        bytes.extend(1600u32.to_le_bytes());
+        bytes.resize(1644, 0);
+
+        use cell_id::{IdGeneratorExt, SystemIdGenerator};
+        let source = app.project_controller.automation_session().unwrap();
+        let session = source.document_session().unwrap();
+        let revision = session.current_revision().unwrap();
+        let command = cell_project::ProjectCommand::ImportDocumentResources {
+            resources: vec![cell_project::ProjectDocumentResourceImport {
+                asset: db::AssetImport {
+                    id: SystemIdGenerator.generate(),
+                    kind: db::AssetKind::Audio,
+                    path: db::AssetPath::new("Tone.wav").unwrap(),
+                    display_name: "Tone".into(),
+                    tags: Default::default(),
+                    message: "导入测试声音".into(),
+                    bytes,
+                },
+                revision: SystemIdGenerator.generate(),
+                blobs: Vec::new(),
+            }],
+        };
+        let receipt = pollster::block_on(session.execute_project_command(
+            revision,
+            SystemIdGenerator.generate(),
+            command,
+        ))
+        .unwrap();
+        let binding = app.project_controller.automation_generation();
+        let outcome = app
+            .project_controller
+            .consume_automation_result(project, binding, receipt);
+        super::super::blueprint_tests::settle(&mut app, Some(outcome));
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let advance = |app: &mut CellEditor| {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "audio Inspector did not settle"
+            );
+            let size = Vec2::new(1440., 900.);
+            let frame = app.update(&Default::default(), size);
+            app.process_frame(frame, size);
+            std::thread::yield_now();
+        };
+        let key = loop {
+            if let Some(item) = app
+                .project_controller
+                .model()
+                .items
+                .iter()
+                .find(|i| i.kind == ProjectExplorerItemKind::Audio)
+            {
+                break item.key.clone();
+            }
+            advance(&mut app);
+        };
+        app.handle_browser_action(ProjectBrowserAction::Explorer {
+            source_id: "project".into(),
+            action: ProjectExplorerAction::Select { key },
+        });
+        while app.audio_inspector.result.is_none() {
+            advance(&mut app);
+        }
+        let result = app
+            .audio_inspector
+            .result
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap();
+        assert_eq!(result.clip.metadata.sample_rate, 8000);
+        assert_eq!(result.clip.metadata.channels, 1);
+        assert_eq!(result.clip.metadata.duration_seconds, 0.1);
+        let output = app.declarative.output();
+        let scene = app.declarative.runtime().scene();
+        assert_eq!(
+            scene.with_widget(output.id("scene-properties-tabs").unwrap(), |w| {
+                w.as_any()
+                    .downcast_ref::<eui::TabView>()
+                    .unwrap()
+                    .active_key()
+                    == Some("audio-asset")
+            }),
+            Some(true)
+        );
+        assert_eq!(
+            scene.with_widget(output.id("audio-asset-audition").unwrap(), |w| {
+                w.as_any()
+                    .downcast_ref::<eui::Button>()
+                    .unwrap()
+                    .is_enabled()
+            }),
+            Some(true)
+        );
+        assert!(
+            app.audio_preview.asset().is_none(),
+            "selection must never autoplay"
+        );
+    }
+}

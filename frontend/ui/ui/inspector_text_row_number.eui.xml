@@ -1,0 +1,4 @@
+<InspectorRow>
+  <Label id="ui-row-label" class="inspector-label"/>
+  <InputNumber id="ui-row-text" class="inspector-number" drag-to-adjust="true" step="1"/>
+</InspectorRow>

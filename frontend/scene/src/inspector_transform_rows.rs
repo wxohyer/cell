@@ -529,9 +529,24 @@ mod tests {
             let [x_bounds, y_bounds, z_bounds] = triplet.axes().map(|axis| {
                 let input = rows.ids[axis.index()].unwrap();
                 assert_eq!(rows.axis_for(input), Some(axis));
-                scene.with_widget(input, |widget| widget.bounds()).unwrap()
+                scene
+                    .with_widget(input, |widget| {
+                        assert!(
+                            widget
+                                .as_any()
+                                .downcast_ref::<InputNumber>()
+                                .unwrap()
+                                .drag_to_adjust()
+                        );
+                        widget.bounds()
+                    })
+                    .unwrap()
             });
             assert!(x_bounds.width() > 0.);
+            assert!(
+                x_bounds.min.x < 74.,
+                "the compact label leaves room for the axis fields"
+            );
             assert_eq!(x_bounds.min.y, y_bounds.min.y);
             assert_eq!(x_bounds.min.y, z_bounds.min.y);
             assert!(x_bounds.max.x <= y_bounds.min.x && y_bounds.max.x <= z_bounds.min.x);

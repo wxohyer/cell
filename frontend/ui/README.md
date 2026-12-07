@@ -8,6 +8,8 @@
 接受回执更新原有控件的表面策略，保留稳定节点、布局、输入和 Plot 状态。
 拖动工作台分隔条改变画布尺寸时，作者预览更新内层布局与命中几何，由外层画布生成最终绘制网格。节点的 `render-surface` 是[作品属性](../../editor/ui/README.md#作者结构与布局)，不是 [Editor 的全局离屏渲染偏好](../../app/cell_editor/README.md#系统设置)。
 
+属性面板的数值字段支持横向拖动和键盘输入。拖动更新留在控件草稿中，松开后通过原项目命令确认。统一边距可一次调整四边，四边值不同时仍可分别编辑。
+
 颜色弹层与滚动条的当前验证范围见[验收记录](docs/inspector-color-scrollbar-acceptance.md)。
 对齐控件复用 SegmentedControl 的职责、测试和实际运行结果见[对齐验收记录](docs/inspector-alignment-segmented-acceptance.md)。
 

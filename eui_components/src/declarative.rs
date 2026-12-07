@@ -818,7 +818,30 @@ pub fn register_declarative_factories(
                 let mut leading = None;
                 let mut center = None;
                 let mut trailing = None;
+                let mut controls = Vec::new();
                 for slot in &child.children {
+                    if slot.tag == "LayoutControl" {
+                        use crate::workbench_bar::LayoutControlPlacement;
+                        if !slot.children.is_empty() {
+                            return Err(build_error(slot, "LayoutControl cannot contain children"));
+                        }
+                        let index = match slot.attribute("target") {
+                            Some("primary-side-bar") => 0,
+                            Some("panel") => 1,
+                            Some("secondary-side-bar") => 2,
+                            _ => return Err(build_error(slot, "LayoutControl requires a valid target")),
+                        };
+                        let placement = match slot.attribute("placement") {
+                            Some("leading") => LayoutControlPlacement::Leading,
+                            Some("trailing") => LayoutControlPlacement::Trailing,
+                            _ => return Err(build_error(slot, "LayoutControl placement must be leading or trailing")),
+                        };
+                        if controls.iter().any(|&(target, _)| target == index) {
+                            return Err(build_error(slot, "TitleBar contains duplicate LayoutControl target"));
+                        }
+                        controls.push((index, placement));
+                        continue;
+                    }
                     let target = match slot.tag.as_str() {
                         "LeadingSlot" => &mut leading,
                         "CenterSlot" => &mut center,
@@ -827,7 +850,7 @@ pub fn register_declarative_factories(
                             return Err(build_error(
                                 slot,
                                 format!(
-                                    "TitleBar child must be LeadingSlot, CenterSlot, or TrailingSlot; got '{other}'"
+                                    "TitleBar child must be LayoutControl, LeadingSlot, CenterSlot, or TrailingSlot; got '{other}'"
                                 ),
                             ));
                         }
@@ -849,6 +872,9 @@ pub fn register_declarative_factories(
                 bar.set_leading(leading);
                 bar.set_center(center);
                 bar.set_trailing(trailing);
+                if !controls.is_empty() {
+                    bar.set_control_placements(controls);
+                }
                 title_bar = Some(bar);
                 continue;
             }
@@ -2157,6 +2183,39 @@ mod tests {
         assert!(workbench.bottom_bar().right().is_some());
         assert!(output.id("title-menu").is_some());
         assert!(output.id("status-right").is_some());
+    }
+
+    #[test]
+    fn declared_title_bar_controls_follow_placement_and_omit_unlisted_targets() {
+        use math::Vec2;
+
+        let mut registry = WidgetFactoryRegistry::new();
+        register_declarative_factories(&mut registry).unwrap();
+        let document = UiDocument::parse(
+            r#"<Workbench>
+              <TitleBar>
+                <LayoutControl target="secondary-side-bar" placement="leading"/>
+                <LayoutControl target="primary-side-bar" placement="trailing"/>
+              </TitleBar>
+              <PrimarySideBar><Label/></PrimarySideBar>
+              <EditorArea><Label/></EditorArea>
+              <SecondarySideBar><Label/></SecondarySideBar>
+              <PanelRegion><Label/></PanelRegion>
+            </Workbench>"#,
+        )
+        .unwrap();
+        let mut output = document.build(&StyleSheet::default(), &registry).unwrap();
+        let mut root = output.take_root();
+        root.layout(Vec2::ZERO, Vec2::new(1200.0, 800.0));
+        let workbench = root.as_any().downcast_ref::<Workbench>().unwrap();
+        let [primary, panel, secondary] = *workbench.title_bar().control_bounds();
+        assert!(primary.min.x > 1100.0);
+        assert_eq!(panel.width(), 0.0);
+        assert_eq!(secondary.min.x, 11.0);
+        for bounds in [primary, secondary] {
+            let center = (bounds.min + bounds.max) * 0.5;
+            assert!(!workbench.is_title_bar_drag_region(center));
+        }
     }
 
     #[test]

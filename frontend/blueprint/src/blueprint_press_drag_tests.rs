@@ -307,7 +307,7 @@ fn escape_cancels_captured_drag_before_release_in_same_input_batch() {
 }
 
 #[test]
-fn cancelling_a_connected_input_drag_preserves_its_original_wire() {
+fn connected_input_drag_preserves_original_wire_until_one_replacement_is_submitted() {
     let (views, mut runtime, graph, original_source) = fixture(true, 1.);
     let mut graph = (*graph).clone();
     let target = graph.nodes[1].id;
@@ -383,4 +383,23 @@ fn cancelling_a_connected_input_drag_preserves_its_original_wire() {
         assert_eq!(graph.connections[0].from_node, original_source);
         assert!(views.state.borrow().pending_wire.is_none());
     }
+
+    input.pointer_moved(start);
+    input.primary_pressed();
+    input.pointer_moved(end[0]);
+    frame(&mut runtime, &mut input);
+    assert!(views.take_edit_actions().is_empty());
+    input.primary_released();
+    frame(&mut runtime, &mut input);
+
+    assert!(matches!(
+        views.take_edit_actions().as_slice(),
+        [BlueprintEditAction {
+            kind: BlueprintEditKind::Connect { from_node, from_pin, to_node, to_pin },
+            ..
+        }] if *from_node == replacement && *from_pin == graph.node(replacement).unwrap().pin_id(0).unwrap()
+            && *to_node == target && *to_pin == graph.node(target).unwrap().pin_id(0).unwrap()
+    ));
+    assert_eq!(graph.connections.len(), 1);
+    assert_eq!(graph.connections[0].from_node, original_source);
 }

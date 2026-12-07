@@ -19,8 +19,8 @@ Project Adapter 负责引用、权限、Diff 和原子事务。配置没有第�
 
 持久修改由 [`scene_editor`](../editor/scene/README.md) 的 Project Adapter 经权限、Revision、
 事务与恢复边界执行；本 crate 不提供第二个项目写入入口。领域错误不依赖 ProjectSession、
-编辑器、UI、窗口、GPU 或具体来源 SDK。直接 Cell 依赖为 `cell_id`、`db`（AssetId）、
-`blueprint_definition`（纯行为 attachment）与 `math`（f64 几何/仿射）。
+编辑器、EUI、窗口、GPU 或具体来源 SDK。直接 Cell 依赖为 `cell_id`、`db`（AssetId）、
+`blueprint_definition`（纯行为 attachment）、`cell_ui`（稳定 UI 节点身份）与 `math`（f64 几何/仿射）。
 
 ## 作者与派生
 
@@ -72,8 +72,8 @@ Model 静态层级在实际遍历时惰性准备，只有整次投影成功且�
 
 `ui_surface` 保存 UI 资源及可选容器的稳定身份、实例模式、逻辑尺寸、世界宽度和分辨率档位。
 Scene／Prefab 投影保留活跃组件及其完整实例身份、世界变换和继承剖切。平面和圆弧共用
-同一份三角位置及左上起点 UV。设备无关射线与 UV 反投影使用这些三角形。
-见[空间 UI 表面](docs/ui-surfaces.md)。
+同一份三角位置及左上起点 UV；射线和 UV 反投影使用这些三角形。模型材质模式改用实体已有的
+网格与 UV，运行时将 UI 纹理绑定到底色、自发光或两者，不写入材质资产。见[空间 UI 表面](docs/ui-surfaces.md)。
 
 `render_recipe` 提供当前渲染请求的纯参数DTO、临时工作室灯光与展示构件、8灯组／8展示预设和有界几何生成。
 它还提供独立 `RenderRecipeAsset` 作者 envelope 与稳定 Model/环境 AssetRef，settings 复用五组已有参数，

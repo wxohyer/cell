@@ -1,6 +1,6 @@
 # EUI 布局组件示例
 
-`eui_layout_example` 是一个自包含的窗口化案例，用于验证 EUI 布局组件的声明式组合。
+`layout` 是一个自包含的窗口化案例，用于验证 EUI 布局组件的声明式组合。
 界面结构和视觉样式分别位于：
 
 - [`ui/layout_demo.eui.xml`](ui/layout_demo.eui.xml)
@@ -16,13 +16,7 @@ Rust 代码只负责：
 ## 运行
 
 ```bash
-cargo run -p layout
-```
-
-也可以按 manifest 路径运行：
-
-```bash
-cargo run --manifest-path examples/eui/layout/Cargo.toml
+cargo run --locked -p layout
 ```
 
 ## 覆盖范围
@@ -46,8 +40,7 @@ cargo run --manifest-path examples/eui/layout/Cargo.toml
 ## 验证
 
 ```bash
-cargo test --manifest-path examples/eui/layout/Cargo.toml
-cargo check --manifest-path examples/eui/layout/Cargo.toml
+cargo test --locked -p layout
 ```
 
 测试会确认 XML/CSS 能构建出所有目标布局类型，并且首个逻辑帧可以生成可见网格。
@@ -58,4 +51,4 @@ cargo check --manifest-path examples/eui/layout/Cargo.toml
 - 本目录不得修改 `examples/` 以外的项目。
 - UI 默认使用声明模式；除非 EUI 声明式构建器尚不支持某类叶子控件，否则不在示例中
   手写 Widget 树。
-- 示例只依赖 `eui`、`math`、`input` 和 `render`，不引入 `blueprint` 或 `blueprint_editor`。
+- 示例使用 `eui`、`math` 和 `eui_winit`；不引入蓝图或作者编辑器。

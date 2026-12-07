@@ -41,10 +41,16 @@ def main():
     # Metadata can be large; only retain whether the locked workspace was readable.
     report["locked_metadata"].pop("output", None)
     listing = run("git", "lfs", "ls-files", "--json")
+    index = run("git", "ls-files", "--cached", "-z")
     failures = []
     files = []
-    if listing["exit_code"] == 0:
+    if listing["exit_code"] == 0 and index["exit_code"] == 0:
+        # Git LFS may still report HEAD entries staged for deletion. The index
+        # distinguishes those from accidentally missing tracked worktree files.
+        tracked = set(index["output"].split("\0"))
         for entry in json.loads(listing["output"])["files"]:
+            if entry["name"] not in tracked:
+                continue
             path = ROOT / entry["name"]
             digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
             valid = digest == entry["oid"] and path.stat().st_size == entry["size"]

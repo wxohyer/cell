@@ -7,8 +7,8 @@
 依据：[P0 合同](../architecture/large-document-p0-contracts.md)、
 [实施计划](large-document-authoring-implementation-plan.md)与
 [P1 记录](large-document-p1-progress.md)。原 P0 JSON 为历史基线，保持原样。
-本轮机器记录为 [consumers.json](../evidence/large-document-p1/consumers.json) 和
-[operations.json](../evidence/large-document-p1/operations.json)。
+本轮机器记录为 [consumers.json](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/large-document-p1/consumers.json) 和
+[operations.json](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/large-document-p1/operations.json)。
 
 ## 入口闭包与格式归属
 
@@ -89,7 +89,9 @@ Blueprint 局部 `exact_json_eq` 与 frontend `property_image_matches` 的嵌套
 `p1-source-freeze-20261024-r2` 后，P1 两份 JSON 的 source_closure 已统一刷新；
 默认复核确认源码闭包相符，P0 历史 JSON 保持不变。
 
-### 最终冻结步骤
+### 当时的冻结步骤
+
+以下是历史执行过程。[旧检查器及配套 JSON](https://github.com/wxohyer/cell/tree/41343e6c11923e351eaba16f63021bcdcfe09c79)不再随当前工作树维护，源指纹只适用于原冻结候选。
 
 1. 主代理确认生产源码冻结，先由本角色复核 Adapter hooks 与正式 registry 的源码边界。
 2. 执行 `python3 scripts/check_format_baseline.py --check`。若有变化，逐项人工审查并登记；

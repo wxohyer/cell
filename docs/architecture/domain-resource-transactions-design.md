@@ -7,7 +7,7 @@
 
 实施状态：通用 producer、权限及恢复接线已完成，正式中立 Native／Web、多角色来源、
 N/M／Unknown、新PID可写恢复及普通SDK回归已通过，见
-[阶段证据](../evidence/domain-resource-transactions-2026-11-01/README.md)。本片不交付具体
+[阶段证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/domain-resource-transactions-2026-11-01/README.md)。本片不交付具体
 Blueprint 创建业务；后续域实现消费该通用接缝。
 
 ## 范围与入口

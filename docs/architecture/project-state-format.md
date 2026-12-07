@@ -1,6 +1,9 @@
-# 当前受管项目状态格式
+# 受管项目状态格式（历史）
 
-当前合同使用版本 1，不写入格式代际标记，完整身份与字段映射见
+> **历史实现说明。** 本文记载旧 `ProjectResourceSession` 的 Catalog/Session 发布布局；引用的
+> 基础实现并不代表产品默认工程仍走此布局。正式可编辑工程见[文档分区设计](document-scoped-project-storage.md)。
+
+此代合同使用版本 1，不写入格式代际标记，当前各格式的身份与字段映射见
 [格式基线](format-baseline.md)和[机器登记](format-baseline-registry.json)。
 实现入口：[publication.rs](../../project/src/publication.rs)、[managed.rs](../../project/src/managed.rs)、
 [session_refs.rs](../../project/src/session_refs.rs)。

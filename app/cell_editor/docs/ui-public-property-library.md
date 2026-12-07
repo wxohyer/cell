@@ -85,7 +85,7 @@ Native 正式 Open 导出目录，Web 用正式目录导入同一项目。Run �
 
 本版分层测试、Native/Bridge/Web v1构建，以及Native/Web实际功能运行和保存冷重开已通过。
 正式机器门、实际产品身份、关键完整Query/运行/撤权收据与原截图见
-[公开UI Number本版证据](../../../docs/evidence/blueprint-ui-public-number-2026-10-17/README.md)。
+[公开UI Number本版证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-ui-public-number-2026-10-17/README.md)。
 Native同选/取消、Undo/Redo/Undo+Save、不同Owner child与完整作者不变均有独立证据；
 Web实际正向42.5/0、独立read/write撤权诊断、Save/reload选确切项目并新Run42.5/0已留图。
 Web未做同选/UndoRedo、无完整作者Query，不能外推Native作者结论或负向数值。

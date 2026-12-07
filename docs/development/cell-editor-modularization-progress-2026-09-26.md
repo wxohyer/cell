@@ -3,7 +3,18 @@
 起点 `main@8559525f`，本轮按[补全实施计划](cell-editor-modularization-implementation-plan-2026-09-26.md)
 逐个可回退边界提交。外观以[本轮 P0 实跑截图](cell-editor-modularization-p0-2026-09-26.md)
 为准；旧设计稿不覆盖当前 Workbench。以下“已提交”表示该子切片通过注明的验证，
-**不表示 P1–P9 整阶段已完成**。
+**不表示 P1–P9 整阶段已完成**。这份记录对应 2026-09-26 的迁移，不是当前功能状态；当前边界见[模块说明](../architecture/module-boundaries.md)和[前端入口](../../frontend/README.md)。
+
+## 已归并的分片记录
+
+| 分片 | 当时验证范围 | 原始记录 |
+| --- | --- | --- |
+| P3 动态字段行 | 保留 WidgetId、焦点与光标；模板构建失败不改原树，卸载后旧命令失效。此片只证明基础机制。 | [P3](https://github.com/wxohyer/cell/blob/178e979e97aa16d751d0cb74b97fa5d7e04ca946/docs/development/cell-editor-modularization-p3-2026-09-26.md) |
+| P4 Blueprint | 声明式工具栏与文档实例、层级投影，含 Metal 固定画面和 wasm 编译；不含真实 IME 与手势。 | [P4](https://github.com/wxohyer/cell/blob/178e979e97aa16d751d0cb74b97fa5d7e04ca946/docs/development/cell-editor-modularization-p4-blueprint-2026-09-26.md) |
+| P5 UI | 声明式文档、组件树与拖放意图，含 Metal 固定画面和 wasm 编译；不含真实键盘与长尾时延。 | [P5](https://github.com/wxohyer/cell/blob/178e979e97aa16d751d0cb74b97fa5d7e04ca946/docs/development/cell-editor-modularization-p5-ui-2026-09-26.md) |
+| 共用层级 | 三域共用展示树与输入意图，Host 仍负责会话、权限及命令。验证含共享前端、应用集成及依赖检查。 | [共用层级](https://github.com/wxohyer/cell/blob/178e979e97aa16d751d0cb74b97fa5d7e04ca946/docs/development/cell-editor-modularization-hierarchy-shared-2026-09-26.md) |
+
+## 施工日志
 
 | 计划范围 | 本轮已提交的具体能力 | 仍需完成 |
 | --- | --- | --- |

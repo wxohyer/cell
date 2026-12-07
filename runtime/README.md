@@ -4,7 +4,7 @@
 可恢复 Task、Delay/WaitEvent/HostTask、公平时间片与主动停止。不包含 Project writer、
 Widget、编辑器或 GPU。派生程序和执行协议来自 blueprint，作者符号来自 blueprint_definition。
 
-## 内置标量函数库接入
+## 函数库调用与结果接纳
 
 数值Function通过`numeric_function`资格化，`begin_numeric_batch`冻结参数并在正常tick预算中求值。
 可靠批结果、取消/Owner退休与累计预算见[数值函数合同](../blueprint/docs/numeric-functions.md)。
@@ -26,9 +26,9 @@ Query 宿主外部状态改变后，在下一 VM slice 前调用 `notify_library
 业务错误分类、code、冻结实现和实际 SourceLocation，不依赖解析错误字符串。
 
 真实 SDK 的 compute/query/write 经 RunSession/RuntimeHost 的测试与 Task 受控回执测试分开。
-Native／Web 后端、作者节点和导入 GUI 由应用组合根拥有，完成状态与实际验收见
-[函数库 M6 方案](../docs/development/blueprint-function-library-m6-plan.md)及其各版证据；
-Runtime 的票据／预算测试不替代这些应用验收。
+实际执行由 [Player](../player/README.md) 的 Host 接入 [WASM 后端](../blueprint_function_wasm/README.md)，
+作品导入与授权仍由应用组合根拥有。Runtime 签发和接纳票据，不直接运行 WASM；组件级测试、
+真实后端和 Native/Web 编辑器验收相互独立，见[函数库阶段证据](../docs/development/blueprint-function-library-progress.md)。
 
 ## 启动与所有权
 
@@ -55,7 +55,7 @@ UI/Scene 实际宿主由应用组合根实现；此包只拥有 prepare/mount/re
 协议后序清理子树，Ready 子实例发送 `blueprint.closed`，未启动候选静默退役。
 Blueprint Owner 不算外部输入来源，纯计算完成后不会因保留子实例而永久运行。
 
-## P6 共享执行索引
+## 共享执行索引
 
 每个 RunSession 按精确 `Arc<CompiledProgram>` 的指针身份复用不可变
 `PreparedProgram`。缓存强持有 prepared，prepared 强持有原程序；不按 Asset／Definition
@@ -100,18 +100,6 @@ Runtime 回归与 wasm 编译不替代完整应用或浏览器验收。
 调试取消、通用取消及公共票据取消共用既有历史字节／条数 reservation 与首次记录规则。
 捕获不执行 VM、不合成调用或恢复退休帧，禁用捕获不保留记录，Owner 关闭和 Stop 仍清理历史。
 Faulted 的首次记录不被后续取消覆盖，Host 取消次数和公开回执清理顺序不因捕获而改变。
-
-2026-10-12 Core late fix 后定向验证：
-`cargo test --locked --offline -p cell_runtime --lib` 144 项通过，其中新增 P6 回归 20 项；
-`cargo check --locked --offline -p cell_runtime --target wasm32-unknown-unknown` 通过。
-既有 FIFO、公平时间片、同步关闭、公开调用、P5 StopWorld 与 Host 边界回归保持通过。
-两处旧容量 fixture 保留原绝对容量拒绝，并将原 1024／128 字节增量放在已计费基础结构之后，
-原捕获原子性与 Host 效果前预留断言不放宽。
-
-App 的 `ui::debug_execution_p6_tests` 行为矩阵 9 项通过（排除全部 `p6_keep_`），包含真实
-child invocation 的 Cancelled 历史、Completed／Faulted 即时只读状态、嵌套 Function／Task、
-共享代码冻结来源及作者权威保持。此前 136 项仅为 Core late fix 前的历史证据；
-完整 App／workspace 门禁及重新构建后的 Native／Web 实际验收由应用整合阶段另行记录。
 
 ## Host 输入与关闭
 
@@ -326,16 +314,7 @@ VM 的策略索引增长计入 Run live-bytes 门禁。
 `arm_debug_startup` 武装启动 VM 的 Node 暂停并保留来源断点。应用接口和验收边界见
 [个人断点契约](../docs/architecture/blueprint-personal-breakpoints.md)。
 
-## P4 验收更新（2026-10-12）
-
-当前验收状态见[分阶段实施记录](../docs/development/blueprint-debugging-implementation-2026-10-11.md)，
-此前 P4 Native 待补的说明以本节为准。Core 与 Runtime 各 98 项 lib 测试通过；
-真实 App／ProjectSession 的保存重开与只读定位回归通过。Native 成功案例确认监视
-不求值、单步后缓存 22、最终输出 30；除零案例确认任务移除后三层帧、故障时变量／
-Pin 和有界轨迹仍可读取，原任务不可继续，Stop 清除检查现场。
-Web 只有 wasm 编译证据；跨实例同步恢复、异步来源及 Host 边界增强仍属于 P5。
-
-## P5 跨实例调用与因果来源
+## 跨实例调用与因果来源
 
 公开 Function 采用独立的 `new_public_synchronous` 模式，可保留真实 VM 现场并调试，
 但不能等待、启动 Task 或安装生命周期边界。原同步生命周期清理仍禁止取得调试暂停。
@@ -351,7 +330,7 @@ Delay/Event/HostTask 等待。Task 来源不是同步栈帧。终态历史有界
 取消不重试。实现与平台证据分别见[跨实例调试契约](../docs/architecture/blueprint-debug-calls.md)
 及[实施记录](../docs/development/blueprint-debugging-implementation-2026-10-11.md)。
 
-## M3B 运行期 Bytes（2026-10-14）
+## 运行期 Bytes
 
 `RunSession` 私有 `BytesIssuer` 是本会话唯一发行权威。`bytes_input` 接受当前完整 Owner，
 `pin_bytes` 返回执行读取 pin；同 Run/Owner 公共 ID 的外部 issuer 仍因物理权威不同被拒绝。
@@ -516,15 +495,6 @@ Paused 禁止签新 permit，已经生成的有界候选可按原 permit 接纳�
 取消、完成或当前授权撤销后拒绝迟到候选。此协议不授予 Widget／Project 作者写能力，也不
 构成任意 Rust callback 的抢占或内存沙箱。
 
-2026-10-16 M6B1 Runtime 层定向验证：新增真实 VM 回归 9 项通过，完整
-`cargo test --locked --offline -p cell_runtime --lib` 221 项通过，
-`cargo check --locked --offline -p cell_runtime --target wasm32-unknown-unknown --lib` 通过。
-新增回归覆盖实际 effect identity/source、默认拒绝／当前撤权、Paused 已有候选、Stop／Owner
-退出、foreign ticket／Run、单调序号／进度、call 字节／条数、跨节点 invocation 与跨调用 Owner／Run
-累计、满 completion FIFO 和接收失败不退款。首轮复用的旧 fixture 缺少 SourceMap 导致 9 项拒绝；
-只在新诊断 fixture 中补齐冻结来源后通过，生产协议保持缺失来源即拒绝。应用组合根、实际
-Native／Chrome 展示、正式作品保存重开仍由本版应用验收单独完成。
-
 M6B1 整合追加：`revalidate_library_observation_permit(&permit, host)` 复用正式接纳前的私有
 身份／冻结来源检查，并重新执行当前 Host 授权；它明确要求 Running，供应用在下一次 poll 前
 核准旧 permit，不重签、也不重置计费。Paused 仍可走 accept 接收已生成候选。
@@ -535,12 +505,7 @@ M6B1 整合追加：`revalidate_library_observation_permit(&permit, host)` 复�
 返回 outcome、不消费原 ticket。原 `complete_library_task` 保留原签名并委托新入口，现有调用方
 行为不变；outcome 表示队列接纳，不宣称 VM 已恢复或整个任务已完成。
 
-2026-10-16 追加验证：新低 value_bytes、满 FIFO outcome、poll 前重核真实 VM 回归 3 项通过；
-`library_` 聚焦 43 项通过，完整 Runtime lib 224 项通过，wasm32 生产 lib 检查通过。三项门的
-Runtime 源码前后 SHA 一致；首轮即通过，无新增编译错误或失败重试。旧 221 项结果保留为追加前
-快照，实际 App 输出状态与唤醒修复仍需组合根独立验收。
-
-## 可信对象同步短借用（M6B2a 实施中）
+## 可信对象同步短借用
 
 带目标的库Function通过原library_preflight后，Runtime从当前instance.bindings、真实
 InstanceBindingPlan和ObjectRecord解析Local UiWidget。要求真实task或inflight scope、Ready UI
@@ -560,20 +525,7 @@ selected debug stepping scope保留原执行门。
 普通Host command在效果前预检、保留原成功后递增行为。新增Budget边界不转换Business。
 Owner退休遇epoch耗尽只诊断/故障并继续清理，不把组合预算失败变成退役前置条件。
 
-2026-10-16 Runtime/Core门已执行：新增真实plan／VM回归13项通过；完整Core为212 unit +
-13 integration，Runtime lib为237项，均0失败；两包wasm32 --all-targets检查通过。None原调用的
-真实SDK compute/query/write及旧Runtime回归保持正常值。组合epoch耗尽的close/Stop回归确认
-仍清理全部Owner、instance、object和task；单独外部invalidate/notify在变更前返回Budget。
-
-首轮新增debug测试编译使用了旧DebugTargetState未实现的PartialEq；修为matches后，第二轮
-12/1红为尚无core pause时重复StepInto。两次仅修夹具，最终沿debug_advance取得真实暂停，
-再StepInto并确认Completed；生产身份与生命周期约束没有放松。原日志保留。wasm保留Core
-1项及Runtime 2项既有dead_code warning，不宣称无警告。完整计划见
-[M6B2](../docs/development/blueprint-function-library-m6b2-plan.md)，实际应用数值来源、敏感值、
-中央grant、作者Command与双端保存重开仍由应用整合阶段单独验收。
-
-
-## Animator 同步对象 proof（M6B2b，待主测试中心集成验收）
+## Animator 同步对象证明
 
 `LibraryObjectContext` 沿用 B2a 的全部 getter、私有构造和同一 callback 的短借用。新的
 `HostContextObjectKind::Animator` 只接纳 Ready Scene Owner、Scene endpoint 及精确
@@ -593,17 +545,7 @@ query epoch，以使同 Owner 不同实例共享的实际 Animator 查询同时�
 state 的原规则，但可能已改模型的失败也全局失效。外部 Scene 推进需 App
 在下一 VM slice 前调用 `notify_library_query_changed`，耗尽时由 App failclosed 停止原 Run。
 
-`src/library_object_context_tests.rs` 新增 `animator_context_` 回归：真实 Scene plan/VM 读0.25、
-写0.5及第二目标隔离，plan/registry/Owner/代际反例，真实 Prefab plan 和独立 endpoint 拒绝，
-暂停/退休、真实 selected debug、epoch耗尽/失败写、外部失效后的双依赖重算、同 Scene Owner
-两实例（不同 slot、同作者 Animator）中 cached Query 持有同步段时拒绝另一实例 debug seek
-且零效果，reader 正常结束后再执行合法 debug seek、核对全局 epoch 与后继 Query 实际值、
-7类原 typed mutation 的全局失效/组合预算效果前拒绝，以及精确 Core
-binding-kind 校验。Host 是受控标量 test double；这些测试不代替真实 AnimatorPlayback/clip、
-Scene Host、App grant 或 Native/Web 作者作品验收。此次开发 worktree 未运行 Cargo，所有
-编译/测试由主调度测试中心统一执行；下游需要先整合新增 Animator metadata/helper。
-
-## UI 公开 Number 函数与真实 Write Task（M6B2c，待中心验证）
+## UI 公开 Number 函数与 Write Task
 
 `UiPublicPropertyNumber` 使用实际 Owner/Instance 的保留 `public_target` Handle Pin，
 经本实例冻结的 ImportId 与完整公开端点 lease 定位变量；它与 BoundObject、Object 和
@@ -629,13 +571,8 @@ SDK 终态失败退役尚未执行的 setter，即使最终 completion FIFO 满�
 Target 退役给原 SDK Task 结构化失败。原公共节点仅在旧 Host 完成边界转换为文本；内部
 公共回执、Number FIFO 和 LibraryTask 完成保留错误分类，不解析 Display 还原权限或预算。
 
-该独立源码切片的 `public::number_tests` 包含 12 项 Runtime/真实 SDK 回归；本工作区未执行
-Cargo、Native/Web 应用或视觉验收。中心测试、App grant/driver 与正式作者作品双端保存重开
-仍是后续独立门禁，不能据此宣称 B2c 已完成。
-
 M6C3d Animator外部Task使用原allocation/ticket签发的私有owned identity capture。完整plan
 在预算预留后复制，原program Arc/BindingId/source/object/作用域冻结；opaque permit无构造器、
 Clone或serde。每次safe point重验原VM悬挂后构造短借用对象context，仅Scene可用；并等待
 同Owner其它同步段释放。seek预留checked caller/global epoch，callback后失败也失效。
-完成、取消、debug退役、Owner/Run关闭均沿原Task生命周期清理capture和信用。此源码切片
-尚未执行中心Cargo/Native/Web门，实际Scene/guest接入与编译分别验收。
+完成、取消、调试退休及 Owner/Run 关闭均沿原 Task 生命周期清理捕获身份和信用。

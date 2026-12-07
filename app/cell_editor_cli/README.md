@@ -1,15 +1,20 @@
 # Cell Editor CLI
 
-`cell_editor_cli` 是 Cell Editor 的独立命令行 package。已完成的 C1 范围为连接正在运行的
-Editor，查询它已有的项目会话，并读取已有 operation 的回执。C2 已完成严格 context
-下的连接写命令接入；源码接入和验收结论见 [C2 记录](../../docs/development/cell-editor-cli-c2-evidence.md)。
-实现、测试与实际运行状态见
-[阶段记录](../../docs/development/cell-editor-cli-progress.md)。
+`cell_editor_cli` 连接运行中的 Editor/无窗口 Host，也可直接读写本地文档工程。不启动 GUI 即可创建工程、查询作者或保存来源、执行受支持的 Project Command。连接能力取决于原 Host、当前会话、来源和授权，使用 `capabilities` 或 `agent capabilities` 查询。
+
+从仓库根目录查看命令帮助：
+
+```bash
+cargo run --locked -p cell_editor_cli -- --help
+```
+
+- 本地工程直接调用：`--project PATH`；默认只读，支持的终端写命令按下节显式提交。
+- 连接现有编辑器：`instances` 查找实例，再用 `--instance ID` 附着；无窗口长会话用 `session serve`、`session list` 和 `--session ID`。细节见[构建与连接](#构建与连接)和[无窗口长会话](#独立可写长会话c4a)。
+- `runtime`、`pathtrace`、`oidn` 是 CLI 的非默认 Cargo feature；实际依赖关系见 [Cargo 配置](Cargo.toml)。已发布 `.cellapp` 的独立运行不使用此 CLI，见 [Cell 运行器](../cell/README.md)。
 
 ## 原生文档分区工程
 
-本地创建、打开及下列读写命令默认使用文档分区格式。`--document-project` 可显式声明
-这组命令。旧工程的对照验收使用封存版本的 CLI。
+本地创建、打开及下列读写命令默认使用 `cell-document-project` v3。`--document-project` 可显式选择这一命令路径，并不选择旧版本。正常打开拒绝 v2；已有 v2 工程用[离线升级工具](#离线升级-v2-工程)。
 
 ```bash
 cell_editor_cli --project /absolute/Empty.cell --name Empty --json project create
@@ -50,10 +55,7 @@ Saved，其他未保存修改仍需 `project save`。查询原导入的结果可
 macOS 和 Linux 的 `--project PATH --write project compact` 运行原项目会话的空间整理，
 报告段数、逻辑字节、读代和读者占用情况。
 
-面向 Agent 的下一轮增强见[接入设计](../../docs/architecture/cell-editor-cli-agent.md)与
-[实施计划](../../docs/development/cell-editor-cli-agent-plan.md)。A0 已接入离线 `agent contract`
-与显式 `--agent` 结果 profile；A1 已接入能力摘要、按需 schema 与共享查询投影，验收见阶段记录。
-A2 已接入 typed intent 与原 prepare/apply/cancel/save；本轮三域、GUI/Headless 与保存重开证据见同一阶段记录。
+Agent 发现、编辑、对账与运行观察见下文，能力边界见[接入设计](../../docs/architecture/cell-editor-cli-agent.md)。各阶段证据汇总在[Agent 记录](../../docs/development/cell-editor-cli-agent-progress.md)。
 
 ## 恢复原创建
 
@@ -316,58 +318,14 @@ Python 包与原 C7 managed CLI 安装分开：`scripts/package_cell_editor_agen
 [Agent 阶段记录](../../docs/development/cell-editor-cli-agent-progress.md)。无具体消费方的新 MCP
 映射与 TypeScript 客户端依已批准计划保留后续范围，现有 stdio MCP adapter 不变。
 
-两种模式的完整目标和后续前置见[阶段计划 V2](../../docs/development/cell-editor-cli-plan.md)。
-C3 增加 `--project PATH` 的独立只读 Host，支持 author/saved 来源；实现与本轮验收状态见
-[C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)。
-C4a 已接入长期独立可写会话，本轮 macOS 实现与验收见
-[C4a 记录](../../docs/development/cell-editor-cli-c4a-evidence.md)；完整关闭/恢复与 batch/三域等价
-分别在 C4b/C4c 验收。C2 连接写包括 prepare/apply、保存与 Undo/Redo；原运行控制的可选 C6 接入见下节，完整 MCP 不开放。
-C4b 的状态/关闭/放弃与明确恢复选择已完成本轮 macOS 验收，范围及限制见
-[C4b 记录](../../docs/development/cell-editor-cli-c4b-evidence.md)；其候选与结果单独登记，不能复用 C4a 运行结论。
-C4c 已完成本轮macOS batch/三域GUI与Headless作者等价、完整Diff/分页/保存重开、五视图
-Inspector与新受控GUI正常退出；范围及UI Canvas/空Scene/旧exit未知限制见
-[C4c记录](../../docs/development/cell-editor-cli-c4c-evidence.md)。不称RuntimeUI/mesh/声音渲染通过。
-C4c实际提交为f75fe4ba，旧退出/Canvas限制保留。
-C5a已完成本轮macOS validate/publish、真实GUI Native空闲交付、连接Checked与LocalSaved
-同字节对照及受控退出；范围/旧panic与资源候选限制见
-[C5a记录](../../docs/development/cell-editor-cli-c5a-evidence.md)。不称Canvas文字/Web浏览器/听觉通过，
-代码与记录同批独立提交，隔离snapshot不作验收identity。
-C5a实际提交为e3556a20。
-C5b本轮macOS项目/资源交换接入已验收：九组Native、1065检查/14 canaries、GUI导入/
-保存冷开与Busy修后Author/Saved完整交付均已核；原GUI正常Quit0、82项目文件镜像与
-正式cold PR5/seq0/fullpub补后态。旧两个export与两个status FailedBusy保留，不能写成
-live-after full status查询成功；代码与本轮验收记录纳入同一个独立提交，见[C5b记录](../../docs/development/cell-editor-cli-c5b-evidence.md)。
-C5b实际提交为f45a2ad9。
-C5c Native Saved Recipe facade复用原专用inspect/render API，本轮自身CLI测试、运行与
-效果门已完成，见[C5c记录](../../docs/development/cell-editor-cli-c5c-evidence.md)。旧候选完成
-双ABI Metal PNG/EXR矩阵，最新2507/82/f9d候选完成inspect、Compact4 PNG与不覆盖复验。
-gui=false/未执行GUI，本新增范围未改GUI输入或renderer，不追加GUI renderer门；OIDN SDK
-与完整RSS限制保留。代码与本轮验收记录按同一C5c独立阶段提交交付。
-C5c实际提交为858c093d。
-C6可选runtime复用原Run/Debug/UI、函数批准及共享作者准备工厂，本轮macOS限定范围已验收，见
-[C6记录](../../docs/development/cell-editor-cli-c6-evidence.md)。最终7d3候选诊断exact回归与
-新GUI同Run物理click/Pause/Resume/Stop、作者查询/20文件纯度及原Popen退出0已核；旧四profile
-矩阵保原窗口，不据此称新binary重跑整组。Native CancelStart未发送、实际取消kill等限制保留。
-代码与验收记录按同一C6独立阶段提交交付。
-C6实际提交为7aafe089。
-C7最终author/runtime-render安装、迁移、无Cargo PATH、源码受限保存冷开、helper正负例、
-final payload update与installed GUI同Run交互均已验收，见[发行合同](../../docs/development/cell-editor-cli-distribution.md)
-及[C7记录](../../docs/development/cell-editor-cli-c7-evidence.md)。本轮只收口macOS限定范围；
-未验平台/公证/SDK/Native Pending Cancel/RSS等后续项保持，代码与记录按同一独立阶段提交交付。
-连接模式复用 `cell_editor::automation` 的 Request、实例发现、传输与原 engine；独立只读模式
-经正式 Provider/Session 和同一产品 Adapter 装配读取，不构造 GUI Controller。
-C1 读取合同保留；C2 将 Bridge/MCP 的上述作者输入同步升级为严格 context，旧弱写明确拒绝。
-当前依赖会包含 Editor 的 GUI/渲染依赖。连接查询使用已有项目；独立查询只读打开明确项目，
-两者均不启动 Editor 窗口、GPU device 或音频设备。
-
 ## 构建与连接
 
-使用仓库锁定工具链和依赖；可控构建输出放在约定目录：
+使用仓库锁定工具链和依赖。默认构建目录如下；若覆盖 `CARGO_TARGET_DIR` 或传 `--target-dir`，请使用相应目录下的二进制：
 
 ```bash
-cargo build --locked -p cell_editor_cli --target-dir /Volumes/App/codex/cell-runtime/native-target
-/Volumes/App/codex/cell-runtime/native-target/debug/cell_editor_cli --help
-/Volumes/App/codex/cell-runtime/native-target/debug/cell_editor_cli --json instances
+cargo build --locked -p cell_editor_cli
+./target/debug/cell_editor_cli --help
+./target/debug/cell_editor_cli --json instances
 ```
 
 以下例子中的 `cell_editor_cli` 指上述可执行文件；安装到 PATH 后可直接使用该名称。
@@ -1076,26 +1034,19 @@ RecoveryRequired/Unknown 仍保留原未知状态与退出码 7。
 
 ## 验证与后续边界
 
-C1 需同时验证参数/输入预算/白名单、真实 binary 的 stdout/退出码、同一 GUI 的 Bridge 对照、
-原 operation 等待与断连行为，以及查询前后作者状态不变。实际结果和限制写入
-[阶段记录](../../docs/development/cell-editor-cli-progress.md)，不以本 README 的命令示例代替验收。
+[CLI 实施记录](../../docs/development/cell-editor-cli-progress.md)与[Agent 实施记录](../../docs/development/cell-editor-cli-agent-progress.md)索引各阶段的候选、回归和实际运行范围；命令示例或源码不代替实测。`.cellapp` 的检查与运行见 [Cell](../cell/README.md)，配方 GPU、预算和输出合同见[无窗口配方命令](../cell_editor/docs/render-recipe-cli.md)。
 
-C2 的严格 context、分类准入与真实连接写验收见 [C2 记录](../../docs/development/cell-editor-cli-c2-evidence.md)。
-C3 独立只读实现与验收状态见 [C3 记录](../../docs/development/cell-editor-cli-c3-evidence.md)，
-不以本 README 的接口说明推导已通过测试。C4a 长会话门禁见
-[C4a 记录](../../docs/development/cell-editor-cli-c4a-evidence.md)；完整关闭/恢复与 batch/三域等价
-分别在 C4b/C4c 验收。
-`.cellapp` 发布与作者运行复用已有 Publish/Player；已发布包仍使用
-[`cell`](../cell/README.md) 的检查和运行入口。配方渲染仍遵守
-[专用 CLI](../cell_editor/docs/render-recipe-cli.md)的 GPU、预算和输出合同。
+## 离线升级 v2 工程
 
+在支持该 Unix 示例的 Native 环境中，关闭原工程并保留稳定副本，向不存在的独立 `.cell` 位置升级：
 
-## 初始项目格式
+```bash
+cargo run --release --locked -p cell_editor_cli --example upgrade_v2_project -- /absolute/OldV2.cell /absolute/NewV3.cell
+```
 
-当前完整项目、领域文档与关联持久化格式统一作为初始 1.0 格式，wire 版本为整数 `1`。
-CLI 不提供格式兼容、升级、迁移或回退命令；旧布局、未知版本与不符合当前结构的输入
-由正式 Project Provider 明确拒绝。正常保存、关闭、创建恢复与当前格式故障恢复仍使用
-原 ProjectSession 和生命周期命令，不解释旧格式材料或覆盖原项目。
+[升级示例](examples/upgrade_v2_project.rs)只读源容器，写出 v3 并以只读方式重开核对身份。它不是 `cell_editor_cli` 子命令，也不是 GUI/Web 的兼容 reader；不要覆盖原工程。报告分别列出 Author、Saved、升级用时和空间变化，不表示可以继续查询升级前的命令回执。未知格式、缺失资料及损坏输入不会通过常规打开自动修复。
+
+## 长会话回执边界
 
 长CLI会话按原128活跃正文/4096小事实额度背压。客户端完整消费并留存原结果后，可
 对明确终态使用公开operation ack，把正文退休为可查Acknowledged；TTL只退休正文，

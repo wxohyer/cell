@@ -6,10 +6,10 @@
 
 | 目录 | 说明 | 主要入口 | 补充文档 |
 | --- | --- | --- | --- |
-| `altas/` | UI 素材生成流程的功能回归测试，验证 `render` 模块中的资产导出能力。 | `cargo test -p altas` | [Altas 功能测试说明](altas/README.md) |
-| `console/` | `cell_core::control` 的终端适配器，验证变量、命令、历史与真实交互。 | `cargo run -p console` | [Console 终端适配器](console/README.md) |
-| `cell_eui_console/` | 基于 EUI 的本地 Console 工作台，验证结构化输出、补全、变量编辑与任务进度。 | `cargo run -p cell_eui_console` | [Cell EUI Console](cell_eui_console/README.md) |
-| `sdf/` | 使用 wgpu 演示 SDF 网格渲染及相关着色器实验。 | `cargo run -p sdf` | [SDF 实验说明](sdf/README.md) |
+| `altas/` | UI 素材生成流程的功能回归测试，验证 `render` 模块中的资产导出能力。 | `cargo test --locked -p altas` | [Altas 功能测试说明](altas/README.md) |
+| `console/` | `cell_core::control` 的终端适配器，验证变量、命令、历史与真实交互。 | `cargo run --locked -p console_demo --bin console` | [Console 终端适配器](console/README.md) |
+| `cell_eui_console/` | 基于 EUI 的本地 Console 工作台，验证结构化输出、补全、变量编辑与任务进度。 | `cargo run --locked -p cell_eui_console` | [Cell EUI Console](cell_eui_console/README.md) |
+| `sdf/` | 使用 wgpu 演示 SDF 网格渲染及相关着色器实验。 | `cargo run --locked -p sdf` | [SDF 实验说明](sdf/README.md) |
 | `gaussian_splatting/` | 真实 3D Gaussian 数据、屏幕过滤和 Mesh 共享深度/HDR 的只读渲染实验。 | `cargo run --locked -p gaussian_splatting` | [Gaussian Splatting Lab](gaussian_splatting/README.md) |
 | `fire_lab/` | 营火、烟雾的 GPU 体积演化与 EUI 交互试炼。 | `cargo run --locked -p cell_fire_lab` | [火焰试炼](fire_lab/README.md) |
 | `fire_editor/` | 基于 EUI Workbench 的营火预设、层级、属性和 3D 预览。 | `cargo run --locked -p fire_editor` | [火焰编辑器](fire_editor/README.md) |

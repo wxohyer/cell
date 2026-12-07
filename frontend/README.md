@@ -2,7 +2,7 @@
 
 `frontend/` 将作品数据呈现为编辑界面、资源浏览器和预览，并把用户意图交给宿主。
 领域规则在 `editor/`，作品状态与历史在 ProjectSession，共享运行能力在 Player。
-这里没有独立应用入口，由 `app/cell_editor` 组合运行。
+这里没有独立应用入口，由 [Cell Editor](../app/cell_editor/README.md) 组合运行。
 
 ## 项目索引
 
@@ -43,7 +43,7 @@
 | `resource_browser`、`editor_ui_shared`、`effect_render_shared` | 无 |
 
 Scene 与资源预览复用 `scene_view`，Blueprint 与 UI 的高层前端保持独立。
-目录外的领域、控件、渲染和平台依赖见各包 README 与 Cargo.toml。
+目录外的领域、控件、渲染和平台依赖见各包入口与 Cargo 配置。应用级离屏渲染偏好见 [Editor 系统设置](../app/cell_editor/README.md#系统设置)。
 
 ## 修改与验证
 

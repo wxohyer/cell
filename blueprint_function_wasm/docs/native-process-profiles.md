@@ -6,7 +6,7 @@
 [Native 函数 helper](../../app/cell_editor/docs/native-function-helper.md)，该接入正在中心验收。主树 C2 联合 fault6/0、实际
 Wasmtime helper8/0，旧 API native_backend 8/0/0ignored、native_typed 4/0/0ignored、native_buffer 6/0/0ignored，以及
 shared/Web wasm library 编译均通过，三个门均 exit0/source_equal=true。
-[验收记录](../../docs/evidence/blueprint-native-process-c2-2026-10-16/README.md)保留原始失败及
+[验收记录](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c2-2026-10-16/README.md)保留原始失败及
 修补前后结果。这里没有 App 发行、GUI 或 OS sandbox 验收结论。
 
 ## 正式入口与权威

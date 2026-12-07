@@ -87,5 +87,5 @@ assert_eq!(saved.message, "render.vsync committed to User layer");
 ## 验证
 
 ```bash
-cargo test -p cell_core
+cargo test --locked -p cell_core
 ```

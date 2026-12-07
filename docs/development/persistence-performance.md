@@ -38,7 +38,7 @@ RSS 包含进程分配器高水位、完整文档和 Undo；本次没有引入�
 
 ## 重跑
 
-分别使用独立 checkout 的 92c1110 和 f4080ce，按根目录工具链指引执行：
+这是历史复现命令：包装脚本和对应 Rust 夹具已移出当前工作树。分别在 [92c1110](https://github.com/wxohyer/cell/tree/92c1110a9b6c03ae1de57ee2a28e3d98f47e48ec) 和 [f4080ce](https://github.com/wxohyer/cell/tree/f4080ceab2e4e6c02f3a7e7d75de3ef7793d09d8) 的独立 checkout 中，按各自工具链指引执行：
 
 ```bash
 cargo build --locked --release -p cell_project --example persistence_profile

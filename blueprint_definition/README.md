@@ -50,8 +50,9 @@ Task、公开 setter、Signal 订阅及其他等待仍被拒绝，UI/Scene/Prefa
 签名、冻结版本和实例代际。当前格式没有增加新节点模板或兼容迁移。
 ## 函数库静态契约
 
-`function_library` 提供内置 Rust 与外部 WASM 函数共用的标量描述、精确实现引用、
-稳定 PortId/FieldId 派生和预算校验。独立描述使用
+`function_library` 提供内置 Rust 与外部 WASM 函数共用的函数描述、名义类型表、精确实现
+引用、稳定 PortId/FieldId 派生和预算校验。各 profile 的可执行类型与 ABI 见
+[WASM 执行器](../blueprint_function_wasm/README.md)，定义本身不执行函数。独立描述使用
 `cell.blueprint_function_library` schema 1；沿用当前格式规则，不写入格式代际标记。
 反序列化后必须调用 `LibrarySpec::validate`，调用者还须在解析前限制字节量。
 验证精确引用的形状不等于验证内容摘要或授予执行权限。

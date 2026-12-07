@@ -9,8 +9,7 @@
 独立 Blueprint 只使用 `BlueprintProgramDocument`：必填
 `schema_id=cell.blueprint_program`、`schema_version=1`，
 正文包含当前完整 attachment 和真实 main_graph。Library 同样只接受初始格式 schema 1、
-`schema_id=cell.blueprint_library`。当前完整结构即初始 1.0 格式；旧格式、旧布局及其版本转换入口已经删除，
-不会将已有项目正文回退或迁移到新格式。
+`schema_id=cell.blueprint_library`。领域 codec 不隐式解释旧正文或布局。这些 schema 与[工程容器](../../app/cell_editor/README.md#工程保存与历史)独立。
 正式 JSON 写入使用两空格缩进，保留当前声明和数组次序，检查实际输出字节预算。
 
 `BlueprintProjectAdapter::new/default` 直接创建一个 Inline attachment、共享事件主画布和
@@ -63,7 +62,9 @@ GraphData／NodeData／正文构造字段均拒绝，错误丢弃整个事务候
 
 ## 普通项目节点编辑
 
-Reference 项目的独立 Inline Blueprint 已接入 `blueprint.node_create`、
+以下介绍早期 Reference 交付使用的领域 reducer／记录。它不说明当前文档工程的默认容器、等价操作或验收；当前入口见上节。历史命令名和边界用于定位共享实现。
+
+Reference 阶段的独立 Inline Blueprint 接入 `blueprint.node_create`、
 `blueprint.node_move` / `blueprint.nodes_move`、`blueprint.node_delete` /
 `blueprint.nodes_delete`。节点库、GUI 和无窗口调用共用原作者规则及 Project Command。
 新增节点保留真实 Node/Pin 身份，可继续移动、删除；函数入口／返回仍由声明管理。
@@ -74,8 +75,7 @@ source cursor 绑定出生身份，只记录真实新增节点／Pin、presentat
 正反 Diff 不携带完整 graph/attachment 或全 node_order。当前成员根同时供字段、移动、
 显式物化与保存使用。当前 standalone descriptor.delta_version 为1，只接受当前完整
 codec；不提供旧 descriptor、内部候选格式或 topology node_create 的兼容 reader。
-canonical program、working schema 与各领域增量均采用初始 1.0 基线。项目容器
-统一为 Reference1，见[导入设计](../../docs/architecture/reference-resource-import-design.md)；不读取旧容器。
+原 Reference 容器见[历史导入设计](../../docs/architecture/reference-resource-import-design.md)。
 具体已验结果与600冷开、连线剩余首红见
 [700节点实施记录](../../docs/development/blueprint-storage-700-progress.md)；不是700节点完整交付。
 
@@ -87,7 +87,7 @@ App显示读取同一Working。冷预算按实际object／struct-sequence位置�
 成员资格读取当前handler／interface，冷Undo恢复后也采用同一lookup。本轮没有局部改声明
 的producer；后续变更须同步失效该来源。该子片当时格式为descriptor6；现仅读当前descriptor8。
 Native／真实Chrome／Main双SDK及GUI保存新PID范围见
-[G3证据](../../docs/evidence/blueprint-storage-g3-current-2026-11-02/README.md)；
+[G3证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-g3-current-2026-11-02/README.md)；
 该片不替代后续PinShape与局部删除的独立验收。
 
 G4的单节点／原批量节点删除使用当前 `LocalNodeDelete1`，与PinShape1、NodeInsert2、
@@ -474,8 +474,7 @@ M6D4 显式 Capture Business 仅对独立同步声明错误profile开放，普�
 同一 decoder；UI scalar wrapper 的完整身份与载荷由 UI Adapter 严格判别。
 
 该 hook 只做关闭历史的 codec 准入，不重放历史、不读取完整 Definition，也不声称证明
-exact-old、当前模板、来源或宿主关系。实际 transition 继续负责这些不变量；
-Project 只接受初始 1.0 格式，旧能力升级和迁移入口已删除。
+exact-old、当前模板、来源或宿主关系。实际 transition 继续负责这些不变量。该领域 hook 不处理项目容器升级。
 
 普通 Float 与 canonical JSON 保留 `-0.0 / +0.0` 的持久字节区别。typed overlay、精确旧值
 与 `behavior.node_property` 等正文记录对触及的单 node/field 比较局部 JSON 字节，不能仅以

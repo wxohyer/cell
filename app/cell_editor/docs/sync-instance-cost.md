@@ -3,7 +3,7 @@
 本版在合并基线 `15e7ad2c` 上补充 Native 与真实 Chrome 的 App 成本测量入口。
 复用行为与选择方式沿用 [M6E4 实例复用](sync-instance-reuse.md)，默认保持 Fresh。
 工具不写生产遥测，不增加公开测试 GUI，不改变作品、运行授权、默认模式或执行预算。
-本版通过情况与原始失败见[精选证据](../../../docs/evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md)。
+本版通过情况与原始失败见[精选证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md)。
 
 ## 测量路径与适用范围
 

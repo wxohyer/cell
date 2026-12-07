@@ -93,8 +93,7 @@ Blueprint 的编辑/调试/Agent 三态原则一致。
 
 ## 实现边界
 
-- `app/cell_ui_editor` 的 Rust 代码只负责文档状态、命令派发和数据绑定；未来编辑器
-  布局改动应优先在 `.eui.xml` / `.eui.css` 中完成，与现有 README 的约束一致。
+- 这是 v1 草案，不作为当前代码定位。正式壳层见[统一 Editor 模板](../../../../app/cell_editor/ui/cell_editor.eui.xml)，UI 文档展示与交互见 [UI 前端](../../../../frontend/ui/README.md)；作者命令与作品状态遵守[统一契约](../../../../docs/architecture/editor-interaction-command-contract.md)。
 - `BlueprintUiBridge` 继续只转发 `ui.command.*` / `ui.binding.*` 事件到 `blueprint`
   的 `ExecutionContext`，不反向读取蓝图执行状态；绑定活动面板只读展示已转发事件，
   不新增第二份事件语义。

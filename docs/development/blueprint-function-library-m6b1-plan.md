@@ -2,7 +2,7 @@
 
 日期：2026-10-16。实现基线 `fd21f14566190c0812e2399b5ca532c7777d92ed`。
 用户已批准 M6 五类范围、逐版验收和自主推进。本页细化已批准 M6B 的第一版，
-本版已完成双端验收，真实结果见[验收证据](../evidence/blueprint-diagnostic-task-2026-10-16/README.md)；
+本版已完成双端验收，真实结果见[验收证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-diagnostic-task-2026-10-16/README.md)；
 本页保留实施合同，[总方案](blueprint-function-library-m6-plan.md)的后继范围保持开放。
 
 ## 范围与现有入口

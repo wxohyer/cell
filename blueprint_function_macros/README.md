@@ -133,15 +133,15 @@ SDK Bytes；别名、tuple、NodeResult 仍取真实 Rust trait。Bytes 参数�
 严格窄 buffer imports，没有新的 global/TLS arena。实际编译和算法 fixture 见
 [buffer_functions](../examples/blueprint/buffer_functions/README.md)。
 
-## M4C2A typed Native 标签与 derive（历史基础阶段）
+## typed 标签与 derive
 
 `#[derive(BlueprintData)]`要求显式`#[blueprint(record/list/tag_enum,key="...")]`；每个Record
 字段/Enum变体均有稳定key，List必须有限max_items与一个Vec<T>新类型字段。f32 alias和窄
 整数取实际trait而非拼写。泛型/where、payload、错shape、多个List字段拒绝；缺失/重复/递归
 类型闭包由正式LibrarySpec工厂校验，不把Rust编译成功当发布成功。
 
-函数标签显式`typed=true`，库显式`profile:"cell.typed.v1",types:[...]`，当前Native compute
-Function与descriptor Task分开；actual Task guest/raw尚未接入。静态默认值消费共用检查器
+函数标签显式`typed=true`，库显式`profile:"cell.typed.v1",types:[...]`，Native compute Function 与 Task descriptor 分开；`guest:true` 走 typed 的独立记录与零 imports ABI。
+静态默认值使用共用检查器
 规范结果；Result/Option/assert展开使用绝对路径，caller遮蔽不能关闭编译门。
 真实consumer harness已覆盖SDK依赖改名、shadow Prelude/assert与函数名__cell_inputs，
 以及错slots、泛型、空整数交集、payload Enum和匿名Vec的编译拒绝。
@@ -161,22 +161,21 @@ guest raw与Native metadata都用Definition的稳定ID helper，动态SDK仍核�
 
 B2b Animator 使用同一 Number-only Context 路径，种类来自标签而非 capability 字符串。
 真实消费方编译用例同时覆盖 Animator 别名成功及 bool/f32、Task、buffer、typed、
-observations、Context 业务 Pin 与 guest 的拒绝；该新增源码仍待主测试中心执行。
+observations、Context 业务 Pin 与旧 guest profile 的拒绝。
 Scene-only Owner/endpoint 与精确发行授权由 Runtime/App 核验，不在宏层假造。
 
-## B2c 公开 Number 上下文（待集中验收）
+## 公开 Number 上下文
 
 `host_context="ui_public_property_number"` 生成统一 unit `HostContextSpec::UiPublicPropertyNumber`。
 Read 沿用 `pure, call="function", reads="host"` 与首 `&QueryContext`。
 Write 明确使用 `impure, call="task"`、首 owned `OwnedTaskContext`，返回 `BlueprintTask<()>`，
 调用 `context.public_number_write(value)`。Writer 不声明 `reads="host"` 或 `observations=true`，
-不能混用 buffer/typed adapter。宏生成真实 `NativeInvoker::TaskFactory`，该上下文的任意 guest
-导出继续由统一 Host context seal 拒绝。Number 别名仍按解析后的 sealed scalar 类型验证。
+不能混用 buffer/typed adapter。宏生成真实 `NativeInvoker::TaskFactory`，原计算 guest profile 不接受此上下文；显式 Host Task profile 见下文。Number 别名仍按解析后的 sealed scalar 类型验证。
 
 M6C3b 的显式 `guest:true,profile:"cell.host.task.v1"` 要求所有导出为真正的
 `observations=true` TaskFactory，capability 恰为 `cell.host.progress`，生成独立 Host Task
 raw section 与 `cell_host_step`。进度仍来自 finite-fold 成功工作计数；原三种 guest profile
-继续拒绝 observation adapter。实现与待验收边界见 [SDK 合同](../blueprint_function/docs-host-task.md)。
+继续拒绝 observation adapter。实现与验证入口见 [SDK 合同](../blueprint_function/docs-host-task.md)。
 
 M6C3c `guest:true,profile:"cell.host.public_number.task.v1"` 仅导出原
 `host_context="ui_public_property_number"` owned Tasks；read和write分别恰一项能力。
@@ -191,9 +190,9 @@ M6C3d 显式 `guest:true,profile:"cell.host.animator.task.v1"` 只接受原
 [SDK合同](../blueprint_function/docs-animator-host-task.md)。
 `blueprint_sync_number!(|value| value*2.0+1.0)` 单独编译受限 Number 表达式 IR，拒绝任意调用、
 状态、await 和转换；实际 WASM 生成、正式包验证及预算入口见
-[同步 Number Function](../blueprint_function_wasm/docs/sync-number-function-d2.md)。源码未验收。
+[同步 Number Function](../blueprint_function_wasm/docs/sync-number-function-d2.md)。
 
 `blueprint_sync_number_try!(|value| value*2.0+1.0, reject_negative="org.cell.qa.negative")`
 复用同一闭集表达式规则，只接受精确的 reject_negative 字符串字面量选项；声明码仍须
 在生成/执行时用真实 LibrarySpec 验证。宏不接纳错误文本或 field。
-详见[同步 Number 声明错误](../blueprint_function_wasm/docs/sync-number-errors-d4.md)，待中心验证。
+详见[同步 Number 声明错误](../blueprint_function_wasm/docs/sync-number-errors-d4.md)。

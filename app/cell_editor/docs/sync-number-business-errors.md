@@ -7,7 +7,7 @@ Native r06首CODE/7/9与新进程冷CODE闭合；Web r10固定三样本全保、
 恢复-3Save/冷开source/精确regrant与revoke拒绝闭合。Web仅可见作者核对，无full Query/history/cursor。
 组件54、prelink2/business5、opt3 split exact1、r09独立2+5与r10独立3+1保留各自来源，不重标全套新跑。
 正式web-dev整体2+SDK/blueprint3保断言/overflow/release，Native dev与原预算/Fresh不变。
-本版产品、实际来源、历史失败与作者检查限制见[精选证据](../../../docs/evidence/blueprint-sync-business-d4-2026-10-17/README.md)。
+本版产品、实际来源、历史失败与作者检查限制见[精选证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-sync-business-d4-2026-10-17/README.md)。
 
 本版使用独立 `cell.sync-number-errors.v1`，不扩展原 `cell.sync-number.v1` 或原三个
 Task profile。底层合同、SDK源码和预算边界见

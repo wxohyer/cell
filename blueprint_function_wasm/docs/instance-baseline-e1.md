@@ -17,7 +17,7 @@ digest明确拒绝，以及独立有限计划的真实1秒外部监督超时/dir
 
 本版没有Editor/VM运行行为或生产实例池增量；既有双端GUI保留原C4证据，
 E2正式资格与D3/E3同步执行器仍后继。精确命令、原始结果和限制见
-[E1证据](../../docs/evidence/blueprint-instance-cost-e1-2026-10-17/README.md)。
+[E1证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-instance-cost-e1-2026-10-17/README.md)。
 
 ## 可执行测量入口
 
@@ -160,5 +160,5 @@ Native/Web 计时只证明后端，不证明 App/VM、GUI 或跨项目授权验�
 ## 当前验证状态
 
 本分支仅完成源码、静态格式/语法与文档链接检查。没有新性能数值、Native/helper 运行、
-浏览器、RSS 或 App/GUI 验收。旧 [M5 F22](../../docs/evidence/blueprint-function-library-m5-f22-2026-10-15/README.md)
+浏览器、RSS 或 App/GUI 验收。旧 [M5 F22](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m5-f22-2026-10-15/README.md)
 用于识别既有 timing 口径和实验缺口，未作为本版新结果。

@@ -53,7 +53,7 @@ flowchart LR
     Review --> Spec["docs/product/ui 已确认规范"]
     Spec --> EUI["eui 令牌与通用组件"]
     EUI --> App["app/* 页面组合"]
-    App --> Verify["eui_test 或实际应用验证"]
+    App --> Verify["ui_showcase 或实际应用验证"]
 ```
 
 视觉稿中的颜色和尺寸进入代码前，应先成为明确的设计令牌或组件规则；应用页面不要

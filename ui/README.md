@@ -16,12 +16,12 @@
 Slot 数值及控件子项规则；这些继续通过 EUI 正式注册表和布局校验完成，避免复制控件语义。
 调用者须同时验证来源资源、公开 Slot、绑定、实际编码字节预算及 EUI 语义后才能运行。
 
-本阶段 `ui_editor::LayoutDocument` 仍是作者侧组合外壳，持有行为附件、作者 codec 和 Project
+`ui_editor::LayoutDocument` 是作者侧组合外壳，持有行为附件、作者 codec 和 Project
 命令；现有严格格式、字段顺序、两空格编码与稳定 ID 保持。EUI 构建/变更方法、Slot 数值转换
 与 CSS lowering 已统一由 `cell_ui_eui` 提供；作者适配与共享 Player 运行物化使用同一转换。
 本模块不提供另一条作者写入、保存、历史或 ProjectSession 路径。
 
-验证由统一测试任务执行：
+验证入口：
 
 ```bash
 cargo test --locked -p cell_ui

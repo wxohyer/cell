@@ -46,4 +46,4 @@ Chrome3是独立后端测试，不代替正式Editor。
 无硬实时或零偶发超时保证。旧r1实际、r2超时与Palette/Save误序均留原scope；数学4仅继承
 原r2纯函数，不计为额外r3测试，也不预称D5同frame。
 
-结果、来源和限制见[本阶段证据](../../../docs/evidence/blueprint-sync-number-d3-2026-10-17/README.md)。
+结果、来源和限制见[本阶段证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-sync-number-d3-2026-10-17/README.md)。

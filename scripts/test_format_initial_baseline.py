@@ -1,23 +1,30 @@
-"""The reset document baseline admits exactly integer 1 without version negotiation."""
+"""Each envelope admits exactly its registered integer without version negotiation."""
 import copy
 import json
 import unittest
 import check_format_baseline as checker
 
 
+DOCUMENT_V3_ENVELOPES = {'cell-document-project', 'cell.document-project.head'}
+
+
 class ProjectEnvelopePolicyTests(unittest.TestCase):
     def setUp(self):
         self.rows = json.loads(checker.REGISTRY.read_text())['formats']
 
-    def test_all_current_families_use_exact_reset_version(self):
+    def test_all_current_families_use_their_exact_integer_version(self):
+        self.assertLessEqual(DOCUMENT_V3_ENVELOPES, {row['schema_id'] for row in self.rows})
         for row in self.rows:
+            expected = 3 if row['schema_id'] in DOCUMENT_V3_ENVELOPES else 1
             self.assertTrue(checker.registry_version_policy(row), row['schema_id'])
             self.assertEqual(type(row['schema_version']), int)
-            self.assertEqual(row['schema_version'], 1)
+            self.assertEqual(row['schema_version'], expected, row['schema_id'])
 
     def test_unknown_or_noninteger_versions_are_rejected_for_every_family(self):
         for original in self.rows:
-            for version in [0, 2, 3, 4, 8, True, 1.0, '1', '1.0', None]:
+            for version in [0, 1, 2, 3, 4, 8, True, 1.0, 3.0, '1', '3', '1.0', None]:
+                if type(version) is int and version == original['schema_version']:
+                    continue
                 row = copy.deepcopy(original)
                 row['schema_version'] = version
                 self.assertFalse(checker.registry_version_policy(row), (row['schema_id'], version))

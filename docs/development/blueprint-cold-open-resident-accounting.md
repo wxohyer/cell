@@ -140,10 +140,10 @@ Intent、restart、pending 混合或不满足窄资格的场景继续使用原�
 
 | 门 | 实际结果 | 证据 |
 | --- | --- | --- |
-| 600 节点原项目副本 | 四进程全部退出 0；Undo 1000、Redo 1000；最终 Author/Saved 字节相等 | [完整摘要](../evidence/blueprint-long-cold-2026-11-05/600-lifecycle.json) |
-| 700 节点原项目副本 | 同候选四进程全部退出 0；Undo 1000、Redo 1000；最终 Author/Saved 字节相等 | [完整摘要](../evidence/blueprint-long-cold-2026-11-05/700-lifecycle.json) |
-| 原件保护 | 600 的 66991 文件、700 的 71779 文件完整 SHA 保持；使用 APFS 独立副本 | [来源与保护](../evidence/blueprint-long-cold-2026-11-05/provenance.json) |
-| Native 定向测试 | Core 45、Blueprint 19、DB 10，共 74 项通过 | [逐项收据](../evidence/blueprint-long-cold-2026-11-05/validation.json) |
+| 600 节点原项目副本 | 四进程全部退出 0；Undo 1000、Redo 1000；最终 Author/Saved 字节相等 | [完整摘要](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-long-cold-2026-11-05/600-lifecycle.json) |
+| 700 节点原项目副本 | 同候选四进程全部退出 0；Undo 1000、Redo 1000；最终 Author/Saved 字节相等 | [完整摘要](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-long-cold-2026-11-05/700-lifecycle.json) |
+| 原件保护 | 600 的 66991 文件、700 的 71779 文件完整 SHA 保持；使用 APFS 独立副本 | [来源与保护](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-long-cold-2026-11-05/provenance.json) |
+| Native 定向测试 | Core 45、Blueprint 19、DB 10，共 74 项通过 | [逐项收据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-long-cold-2026-11-05/validation.json) |
 | 真实分配 | 删除/PinShape/连线/字段/创建等正反向峰值、累计分配与返回留存符合各自上界 | 同上逐项日志 |
 | wasm | 最终共享生产代码锁定编译检查通过 | 同上 |
 

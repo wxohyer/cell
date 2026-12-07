@@ -819,7 +819,7 @@ fmt／docs／diff门通过。格式完整自测与后续稳定源码补验按各
 JSON语法而非原生容器容量，before Pin文本不取包含after的整个delta；测量与构造各自
 收费，已有行Clone独立收费，原执行次数及配额保留。内层重复nodes排序延至Program
 出口，metadata规范化和独立公开入口顺序保留，原始256上限及分配观测均通过。
-版本控制的[阶段证据与收据](../evidence/blueprint-storage-g1-2026-11-01/README.md)
+版本控制的[阶段证据与收据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-g1-2026-11-01/README.md)
 记录二进制摘要、真实运行与历史路径、取消观察边界、格式门窗口及复验入口。
 
 G1 不关闭后续范围：带依赖删除／恢复、通用结构局部化、S2 连续输入与慢盘回显、
@@ -841,7 +841,7 @@ Effect变体、格式兼容或Blueprint业务特判。中立A/B Native/Web主链
 
 具体边界、实际源码窗口与环境中断处理见
 [核心进度](storage-core-persistence-progress.md)及
-[事务验收](../evidence/domain-resource-transactions-2026-11-01/README.md)。
+[事务验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/domain-resource-transactions-2026-11-01/README.md)。
 Blueprint G2的领域创建计划／当前import根、S2回显以及后续持久页与回收继续原计划。
 
 ### 5.20 通用节点创建与双 SDK 保存冷开（G2，限定阶段完成）
@@ -876,7 +876,7 @@ Core 不按节点或库名分支，typed prepare 错误不吞掉，也不重复�
 ResourceTopology、NodeInsert2、NodeInsert2，后两次delta4890／4940B。Native另核
 303CAS／308文件与6条原请求路径。GUI没有以CLI作者写替代，最终第三节点未再冷开。
 完整边界、工具feature区别、源码／二进制摘要和复验入口见
-[G2证据](../evidence/blueprint-storage-g2-2026-11-02/README.md)。
+[G2证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-g2-2026-11-02/README.md)。
 
 Reference4、Program1、working2、descriptor6及既有delta格式保持，不提供旧格式兼容。
 本阶段不关闭G3顺序／附属根／PinShape、G4删除、S2连续输入与慢盘、S3-D持久页及
@@ -920,7 +920,7 @@ false/retrySome，实际1failed。最窄改background_read_in_flight仅看worker
 完整续验通过也不抹去原失败。Host/muda裸指针生命周期风险已只读审计，不猜测性升级
 依赖或catch panic。此平台异常和底栏缺口分别保留，S5整体可靠性不据本片豁免。
 源码/包SHA、所有门、环境中断及未关闭边界见
-[G3当前根证据](../evidence/blueprint-storage-g3-current-2026-11-02/README.md)。
+[G3当前根证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-g3-current-2026-11-02/README.md)。
 
 Reference4、Program1、working2、descriptor6及既有delta格式保持。PinShape1/descriptor7
 正在隔离实现；G4删除、S2主体、S3-D生产页及长cold、S4真实回收和S5仍继续。
@@ -945,7 +945,7 @@ Saved40／rev30后PID92067正常退出0，新PID92170完整快照231993B相同�
 本片只记录，不补业务白名单，不以其Pending前置断言伪报整例通过。真实系统IME、
 GUI ACK重叠、Web GUI、ResourceLock Busy/已释放Writing两窗的草稿与P联合门仍待验，
 不同候选/编译/自动化/实际窗口证据分列。源码95项、App/helper摘要、原命令及所有已知
-边界见[S2输入证据](../evidence/blueprint-storage-s2-input-2026-11-02/README.md)。
+边界见[S2输入证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-s2-input-2026-11-02/README.md)。
 
 ### 5.23 PinShape 签名与附属 Pin 局部化（限定完成）
 
@@ -970,7 +970,7 @@ MFwasm、Chrome Pin2/SDK1通过，完整格式check及selftest140families/119typ
 冷开后再切换模式的退休身份仅自动专项，不冒GUI已验。真实系统IME、GUI ACK重叠、
 700长history/S3-D/S4/最终Release指标不由本片替代。生产41路径与7个正式fixture
 共同冻结，App/helper/归档身份及所有命令见
-[PinShape证据](../evidence/blueprint-storage-pin-shape-2026-11-02/README.md)。
+[PinShape证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-pin-shape-2026-11-02/README.md)。
 
 ### 5.24 G4 通用局部删除与完整恢复（限定完成）
 
@@ -993,7 +993,7 @@ PID41645退出0，新PID42362完整snapshot175494B相同、再次2。冷开后De
 标题续编保存18／rev19、第二进程退出0。本图辅助集合为空，非空闭包由自动测试另证。
 旧CLI离线codec mismatch及旧property-birth fixture创建前置FAIL均保留，非当前新包
 cold失败；另有旧Ref4 seeded9 resident失败仍待D阶段。源身份、格式门、原失败与全部
-收据见[G4证据](../evidence/blueprint-storage-g4-2026-11-02/README.md)。
+收据见[G4证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-g4-2026-11-02/README.md)。
 
 ### 5.25 S2 真实资源锁 Busy 的展示保留（限定完成）
 
@@ -1011,7 +1011,7 @@ mutex占用时，若当前Session／binding／view／owner／graph及显示sourc
 String取消无作者修改。Run Value3、Saved19／rev20，PID52121退出0；新PID54574完整
 175658B snapshot相同、复跑3，标题续编保存20／rev21、退出0。GUI没有测试持锁能力，
 不冒称窗口制造真实Mutex；IME composing／Writing P07／Web GUI另待联合。全部原失败、
-测试／编译／窗口及限制见[资源锁证据](../evidence/blueprint-storage-s2-resource-mutex-2026-11-02/README.md)。
+测试／编译／窗口及限制见[资源锁证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-s2-resource-mutex-2026-11-02/README.md)。
 
 ## 6. 阶段状态
 

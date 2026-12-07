@@ -31,7 +31,7 @@ P0 建立可重复观测、正式操作和消费者清单、后续接口与格�
 
 ## 本次验证与观测结果
 
-完整命令、源码/构建溯源、实际运行和限制见 [P0 QA 证据](../evidence/large-document-p0/qa-summary.md)。
+完整命令、源码/构建溯源、实际运行和限制见 [P0 QA 证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/large-document-p0/qa-summary.md)。
 
 - Core 有界记录、跨 capture/thread、typed 作者开关等价和既有 Session 定向回归通过。
 - App 三项诊断/来源身份回归默认并行通过；正式 Adapter/Registry 精确对照与清单拒绝负例通过。

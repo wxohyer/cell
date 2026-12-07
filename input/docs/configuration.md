@@ -1,6 +1,6 @@
 # 输入配置参考
 
-`InputConfig` 使用 RON。下面的完整示例覆盖当前全部 8 类 Binding 和 3 类 Trigger：
+`InputConfig` 使用 RON。下面的完整示例覆盖当前全部 9 类 Binding 和 3 类 Trigger：
 
 ```ron
 (
@@ -43,6 +43,11 @@
                         (type: "keyboard", key: "KeyA", scale: -1.0),
                         (type: "keyboard", key: "KeyD", scale: 1.0),
                     ],
+                ),
+                (
+                    name: "camera.precise",
+                    kind: digital,
+                    bindings: [(type: "modifier", modifier: "shift")],
                 ),
                 (
                     name: "camera.zoom",
@@ -105,6 +110,8 @@
 
 | 路径 | 类型 | 默认值 | 说明 |
 | --- | --- | --- | --- |
+| `schema_id` | `String` | 无，必填 | `cell.input_config` |
+| `schema_version` | `u32` | 无，必填 | `1` |
 | `contexts` | `Vec<ContextConfig>` | `[]` | Context 列表 |
 | `contexts[].name` | `String` | 无，必填 | 非空白且全局唯一 |
 | `contexts[].priority` | `u32` | `0` | 越大越先处理 |
@@ -181,7 +188,18 @@ triggers: [(type: "chord", action: "player.aim")]
 )
 ```
 
-## 8 类 Binding
+## 9 类 Binding
+
+### `modifier`
+
+```ron
+(type: "modifier", modifier: "alt")
+```
+
+只支持 `digital`。`modifier` 必填，允许 `alt`、`control`、`shift`、`command`，不区分左右键。
+Winit 的 `ModifiersChanged` 或直注入的 `InputEvent::Modifier` 更新组状态；物理 `KeyCode`
+不会代替组事件。与 `pointer_scroll`／`touchpad_swipe` 的瞬时 `modifier` 过滤字段不同，
+此 Binding 本身构成一个持续数字 Action。
 
 ### `keyboard`
 
@@ -279,6 +297,7 @@ triggers: [(type: "chord", action: "player.aim")]
 
 | Binding `type` | `digital` | `axis1d` | `axis2d` | 生命周期 |
 | --- | :---: | :---: | :---: | --- |
+| `modifier` | ✓ | — | — | 持续 |
 | `keyboard` | ✓ | ✓ | — | 持续 |
 | `mouse_button` | ✓ | — | — | 持续 |
 | `mouse_wheel` | — | ✓ | — | 瞬时 |

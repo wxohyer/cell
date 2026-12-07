@@ -1,15 +1,14 @@
 # WASM Web task host
 
-M6E1 adds the standalone `instance-baseline.html?plan=fixtures/scalar/plan.json` harness.
-It observes this unchanged executor's fresh Workers, checks exact raw oracle bytes and preserves
-real timing limits. It does not enable a pool. Candidate status, staging and Native cross-check
-requirements are documented in [the E1 baseline contract](../docs/instance-baseline-e1.md).
+[`runner.js`](runner.js) exports `WasmTaskExecutor`; [`worker.js`](worker.js) is its trusted same-origin
+Worker script. Neither depends on the editor, ProjectSession or Widgets. The composition root owns the
+executor's scope and lifetime, and the Runtime controls Task resumption. Pausing a Run does not reset
+an already running guest's deadline. This worker-based Task path is separate from
+[synchronous Number Function reuse](../docs/web-instance-pool-e3.md).
 
-`runner.js` exports `WasmTaskExecutor`; `worker.js` is its trusted, same-origin worker script.
-Neither module depends on the editor, ProjectSession or Blueprint Widgets. The composition root owns
-one executor per project/owner scope and closes it when that scope ends. Task/Run suspension must not
-change an already running guest's deadline. Actual Cell Task resumption and project package import
-belong to M2A.
+The standalone `instance-baseline.html?plan=fixtures/scalar/plan.json` harness observes fresh Workers,
+checks exact oracle bytes and preserves actual timing limits; it does not enable a pool. See the
+[baseline contract](../docs/instance-baseline-e1.md) for staging and Native cross-checks.
 
 ## Invocation contract
 
@@ -114,9 +113,9 @@ Limit overrides may only tighten queue sizes or deadlines; they cannot widen thi
 
 ## Real browser probe
 
-The parent implementation task generates the real Rust guest, direct Rust expected values and bad
-modules. Serve these files from the same HTTP(S) origin with the following layout under
-`/Volumes/App/codex/cell/blueprint-function-library/m2/`:
+Generate the real Rust guest, its direct Rust oracle and the negative fixtures using the
+[shared probe recipe](../../examples/blueprint/wasm_functions/README.md). In a fresh staging directory,
+serve these artifacts from the same HTTP(S) origin with the following layout:
 
 ```text
 web/
@@ -133,7 +132,7 @@ web/
 
 Build `cell_blueprint_function_wasm` as a `wasm32-unknown-unknown` cdylib using the workspace's locked
 toolchain, then run the matching wasm-bindgen CLI with `--target web --out-name
-cell_blueprint_function_wasm` into `web/pkg`. All staging outputs stay below the task's `m2` directory.
+cell_blueprint_function_wasm` into `web/pkg`. Keep generated outputs in staging, not in the source tree.
 The page uses `worker-src 'self'` and permits WASM compilation with `script-src 'self'
 'wasm-unsafe-eval'`; it contains no inline script and fetches no remote runtime or CDN dependency.
 An HTTP server is necessary; a `file:` load is not browser acceptance.

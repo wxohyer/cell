@@ -7,7 +7,7 @@
 ## 运行
 
 ```bash
-cargo run -p console_demo
+cargo run --locked -p console_demo --bin console
 ```
 
 可用输入示例：
@@ -55,5 +55,5 @@ app.exit
 ## 验证
 
 ```bash
-cargo test -p console_demo
+cargo test --locked -p console_demo
 ```

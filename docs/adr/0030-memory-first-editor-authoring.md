@@ -1,6 +1,10 @@
 # ADR-0030：内存优先作者会话与延迟项目发布
 
-状态：已采纳的目标决策，按阶段实施；当前生产路径仍逐命令持久发布。2026-09-23。
+- 状态：Accepted；保留内存接受和正式发布分离的长期决定。
+- 日期：2026-09-23
+
+> 下文记录批准时的旧逐命令发布背景与候选实现。现行 Draft、Accepted、RecoverySynced、Saved
+> 及失败保护的承诺以[内存与恢复契约](../architecture/project-memory-persistence-contract.md)为准。
 
 详细迁移、恢复与验收范围见[三编辑器内存优先编辑方案](../architecture/editor-memory-first-authoring-proposal-2026-09-23.md)。
 

@@ -3,7 +3,7 @@
 Scene 状态、相机、效果与光栅运行呈现的边界见 [Scene 运行模块](docs/scene-runtime.md)。
 
 `cell_player` 提供编辑器预览、独立 Native 运行器和 WASM 运行器共用的应用运行生命周期。
-分阶段迁移对应 [实施计划](../docs/development/cell-player-refactor-plan.md)。
+产品编译输出由 [Publish](../publish/README.md) 提供，容器由 [Release](../release/README.md) 负责。
 
 ## 当前职责
 
@@ -26,10 +26,9 @@ Unsupported的is_settled为None，未初始化为Some(true)。State仅jobs==0且
 opaque guards，原guard析构返回后才退观察数；不新增budget/ledger或凭pendinglen0退款。
 
 Host须保留原Stop/failure/failed-start owner直到原child+credits退休，不通过新Run清隔离。
-默认作者查询不初始化RunUi/GPU/audio；App可选headless运行与GUI共用原driver/完整输入
-校验，本轮macOS限定能力/验收与限制见[C6记录](../docs/development/cell-editor-cli-c6-evidence.md)。
-sourcefixture与真实helper/OSchild取消/reap证据分开；七项分层、旧Native矩阵与最终
-7d3诊断/GUI窗口分别记录，不能把读取口存在扩大为任意平台/GPU/听觉或Stop当刻kill通过。
+默认作者查询不初始化运行 UI、GPU 或音频。无窗口和 GUI 共用驱动及输入核验；
+[C6 记录](../docs/development/cell-editor-cli-c6-evidence.md) 区分接口夹具、真实 helper 退出和产品验收。
+一次排空结果不证明 Stop 时已杀掉仍在运行的子进程。
 
 ## 依赖与过渡边界
 
@@ -49,14 +48,8 @@ Host 授权继续由实际宿主决定；库类型候选不等于授权。
 
 编辑器 `application_run` 仅保留作者检查访问器和薄适配器，所有入口委托本 crate，不保留第二份
 循环或状态。`hosts` 中的共享应用、UI、Scene 与函数执行 Host 消费中立 `PreparedPlayerInput`；
-App 薄适配保留作者证明验证、Project 授权、发行 helper 清单与输出显示。发布容器、
-读取预算、加载/切换异步状态机由相应阶段完成。这里的 RuntimeDescriptor 是内存中的已准备输入，
-不等于发布文件 codec，也不宣称已完成独立项目运行验收。
-
-测试涵盖不依赖编辑器的真实 Blueprint 启动变量写入、暂停/恢复、停止退休、固定版本冲突与域准备
-失败回滚；测试执行与 Native/Web 实机验收由总控测试代理统一报告。
-
-P3 的接口协作与逐文件迁移边界见 [Host 运行上下文迁移](docs/runtime-host-migration.md)。
+App 薄适配保留作者证明验证、Project 授权、发行 helper 清单与输出显示。`RuntimeDescriptor` 是内存中的已准备输入，
+不是发行文件 codec。共享 Host 的职责和接入详见 [Host 运行上下文](docs/runtime-host-migration.md)。
 
 ## 共享函数运行准备
 
@@ -74,7 +67,7 @@ catalog、版本与LibraryCall派发，约定见[数值函数合同](../blueprin
 `platform::RuntimeWaker` 是不依赖窗口库的唤醒函数。Native process 与 Web Worker 的原任务后端
 已迁入共享应用 Host；NativeHelperProvider 由可执行程序注入，保持进程级 Supervisor 和
 quarantine，不能通过重新创建 Run 重置隔离。原内置算法、公开 Number 与 Animator
-合同、类型化回执及同步来源回归一并迁移到共享模块，由统一测试代理执行。
+合同、类型化回执与同步来源校验均在共享 Host 中执行，见 [WASM 执行器](../blueprint_function_wasm/README.md)。
 
 ## 可选 UI 运行
 
@@ -119,7 +112,6 @@ turn 重试原完成候选。Paused/Busy 仍消费允许的回执而不推进 VM
 渲染读取运行 snapshot。输出捕获精确宿主 FrozenResourceRef 与 OwnerKind，App 另行恢复显示名。
 
 `test-support` 对全部测试专用 hold/metrics 字段、初始化与分支设编译门，普通发行不保留这些状态。
-共享 Host 的源码已迁移，阶段通过状态与 Native/Web 实际运行证据以统一测试代理及总控验收为准。
 
 Native/Web 表面可通过 `RuntimeUiHost::update_input_frame[_in_region]` 消费完整 canonical
 Input 帧；多个区域使用 `update_input_frame_in_regions` 的同一全局事件循环，空区域也可供
@@ -157,3 +149,13 @@ Editor 通过同名薄模块重导出，Native 组合根负责 owner、相机、
 CSS source、内层 Widget ID、父边 StoredSlot 与 `slot_widgets` 映射；移除生成的可见性
 包装时一并保留 Grid/UniformGrid 的 `row` / `column`，隐藏节点仍占用原父单元格。它仅支持已接受的
 局部可见性投影，不引入 Project、作者修订或 Command。既有 `build` 调用仍沿原默认策略。
+
+## 验证
+
+```bash
+cargo test --locked -p cell_player --features hosts
+cargo check --locked -p cell_player --features hosts --target wasm32-unknown-unknown
+```
+
+共享测试覆盖真实 Blueprint 启动、暂停/恢复、停止、版本冲突和候选失败回滚。运行器与编辑器
+还需分别验证真实 Native/浏览器、输入呈现及音频；见[整合记录](../docs/development/cell-player-refactor-plan.md)。

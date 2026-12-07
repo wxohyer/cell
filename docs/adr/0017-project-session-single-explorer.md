@@ -1,7 +1,10 @@
 # ADR-0017：每项目单一会话、Explorer 与事务历史
 
-- 状态：Accepted
+- 状态：Accepted；项目会话、浏览器和命令所有权不变，历史布局部分已替代。
 - 日期：2026-08-31
+
+> 下文的单一项目级 `OperationHistory` 是当时的布局。现行文档工程中，每个打开文档的
+> 多视图共享由同一 ProjectSession 托管的有界内存历史；见[文档分区合同](../architecture/document-scoped-project-storage.md)。
 
 ## 背景
 

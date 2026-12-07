@@ -333,7 +333,7 @@ Native Host 为同平台轮安全点之后到达的后台通知保留下一轮�
 尚未消费的待办；不以强制重绘、递归服务或增加模拟步推动 RPC。
 可选 `RUST_LOG=cell_editor_bridge=debug` 记录窄输入拒绝的类别与租约检查布尔结果，
 不记录观察正文或输入值。实际产品、后台回执与 Native/Web 窗口证据见
-[Inspector Bridge 验收](../../../docs/evidence/blueprint-inspector-bridge-2026-10-16/README.md)。
+[Inspector Bridge 验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-inspector-bridge-2026-10-16/README.md)。
 
 ## 外部函数包
 

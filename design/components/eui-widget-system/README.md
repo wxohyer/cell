@@ -5,12 +5,11 @@
 - 状态：`approved`
 - 最后更新：2026-08-13
 - 目标平台：macOS / Web
-- 实现来源：`eui/src/widgets/mod.rs`
-- 关联规范：[`../../../docs/product/ui/design-system.md`](../../../docs/product/ui/design-system.md)
-- 验证入口：`app/eui_test`
+- 实现入口：[EUI Widget](../../../eui/src/widgets/mod.rs)
+- 关联规范：[UI 设计系统](../../../docs/product/ui/design-system.md)
+- 验证入口：[EUI Showcase](../../../examples/eui/ui_showcase/README.md)与 [Widgets](../../../examples/eui/widgets/README.md)
 
-这套稿件以当前源码导出为清单，定义统一的深色编辑器视觉语言。它是待评审提案，不表示
-所有效果已在 EUI 中实现。
+这是已批准的 v1 视觉基线，不是当前控件目录或运行验收报告。具体可用控件与 feature 以 [EUI 文档](../../../eui/README.md)为准。
 
 ## 视觉稿
 
@@ -133,5 +132,5 @@
 
 1. 将共享颜色、圆角、焦点环、控件高度整理为 EUI 主题令牌。
 2. 先实现输入与基础内容，再实现导航、数据控件和浮层。
-3. 每个控件在 `eui_test` 同屏展示默认、悬停、聚焦、禁用和错误等适用状态。
+3. 在控件示例或应用中检查默认、悬停、聚焦、禁用和错误等适用状态；示例未覆盖的状态应单独验证。
 4. 桌面 Retina 与 Web 100%/125%/150% 缩放分别检查，不以编译通过代替视觉验收。

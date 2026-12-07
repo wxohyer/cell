@@ -1,4 +1,8 @@
-# 大文档作者、持久化与读取设计（已批准修订）
+# 大文档作者、持久化与读取设计（历史批准方案）
+
+> **Reference 代历史方案。** 保留用户批准、设计理由和阶段证据；下文的 P2–P6 排程、容量
+> 与旧格式不是当前承诺。当前工程从[文档分区设计](document-scoped-project-storage.md)与
+> [格式基线](format-baseline.md)入手；长期作者/恢复边界见[强制契约](project-memory-persistence-contract.md)。
 
 > 2026-10-30：用户认可当前新格式 600～700 节点 Blueprint 优先交付，接续以
 > [具体设计](blueprint-storage-700-design.md)和

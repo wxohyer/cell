@@ -255,9 +255,7 @@ apply_recheck_compute_us + authority_install_us + receipt_view_us + other_local_
   该包已不存在。施工时接入现有 `cell_editor`；复用
   [Blueprint 离屏基准](../../app/cell_editor/src/ui/blueprint_pan_perf.rs)的受控输入和帧采样模式，
   但不能把平移/离屏成绩当成属性编辑/真实上屏成绩。
-- [持久化包装脚本](../../scripts/profile_persistence.py)目前只以进程状态判断失败；
-  `project/examples/persistence_profile.rs`（历史基线 `cce021c8`，当前已删除）预算耗尽会提前停止并正常返回。
-  必须补 `completed == requested` 检查，符合[原文档门禁](persistence-performance.md)。
+- [旧持久化跑分](persistence-performance.md#重跑)的包装器和探针均已退出当前树。旧包装器只看进程状态，夹具在预算耗尽时可以正常返回；评估历史结果必须另核 `completed == requested`。
 - [历史计费](../../project/src/change_set.rs)尚未完整计算 Semantic Diff；在 R2 一起纠正，
   否则“内存未增长”的测量口径不可信。
 

@@ -2,15 +2,14 @@
 
 `cell` 是已发布项目的独立可执行应用入口，与
 [`cell_editor`](../cell_editor/README.md) 编辑器并列。
-目标类似游戏引擎打包后的播放器：加载发布时已剔除编辑信息的项目，执行其运行内容。
+它加载发布时已剔除编辑信息的 `.cellapp`，不打开作者 `.cell` 目录。
 
 已批准的[跨平台运行器与发布格式设计](../../docs/architecture/cell-player-and-release-design.md)
 覆盖发布文件播放、与项目捆绑分发和 WASM 网页嵌入；
 [分阶段重构计划](../../docs/development/cell-player-refactor-plan.md)列出模块迁移与验收顺序。
 当前按计划推进，实际阶段与证据见[实施记录](../../docs/development/cell-player-implementation-progress.md)。
 
-本版渲染范围已明确为光栅。`pathtrace` 仅保留未来能力占位，不接入光追执行、OIDN、
-光追资源准备或发行依赖；Native、项目独立应用和 Web 均遵守这一范围。
+运行器使用光栅；[运行器 Cargo 配置](Cargo.toml)不提供 `pathtrace` 或 OIDN feature。两者在 Editor 的配方入口中另行配置。
 
 ## 当前实现与验收状态
 
@@ -19,12 +18,7 @@
 Scene 光栅呈现和音频沿 `cell_player` 的唯一实现。当前阶段的编译、测试与真实窗口证据由
 [实施记录](../../docs/development/cell-player-implementation-progress.md)逐项记录。
 
-P4 的 macOS 发布文件与 Native 运行闭环已完成：正式 Debug/Release 包均用
-EngineLesson.cellapp 完成实际窗口、相机、播放控制、正常退出和新进程重开验证；用户分别确认
-两个包的声音正常并与冲程对应。最终 Editor 包的工程打开、项目运行、返回和重开也已验证。
-本版仍为光栅运行器。P5 的 macOS 项目捆绑已完成本机双击、搬移、只读目录/离线与听声验收；
-Cell Web 入口及内燃机 Chrome 验收见 [P6 记录](../../docs/development/cell-web-runtime-p6-evidence.md)。
-Windows/Linux 实机、正式发行签名、其它浏览器及完整性能预算仍按后续范围推进。
+macOS 通用包、项目捆绑的历史实测与限制见上面的实施记录；Web 内燃机课件的 Chrome 验收单列在 [P6 记录](../../docs/development/cell-web-runtime-p6-evidence.md)。
 
 ```bash
 cargo run --locked -p cell -- /path/to/project.cellapp
@@ -34,8 +28,8 @@ cargo run --locked -p cell -- --headless /path/to/project.cellapp --ticks 120
 cargo build --locked -p cell --release
 ```
 
-默认运行器不编译八类可选复杂控件：BorderBeam、ColorPicker、DatePicker、TimePicker、
-MathFormula、Inspector、浮动 Window 和 RetainerPanel。项目用到哪项，就在构建时显式选择：
+默认运行器不编译下列可选控件：BorderBeam、ColorPicker、DatePicker、TimePicker、
+MathFormula、Inspector、浮动 Window、RetainerPanel 和 Descriptions。项目用到哪项，就在构建时显式选择：
 
 ```bash
 cargo build --locked -p cell --release --features color-picker,math-formula
@@ -56,12 +50,7 @@ macOS 打包同样可使用 `--widget-features color-picker,math-formula`，省�
 [精简与全量 Release 对比（2026-10-29）](../../docs/development/cell-release-feature-comparison-2026-10-29.md)。
 结果区分程序包字节、项目安装终点、稳态内存和实际 UI 验收，不用体积降幅推算所有课件的运行收益。
 
-VS Code 可选择 `macOS: Debug Cell (.app)` 或 `macOS: Release Cell (.app)`，先调用共享
-macOS 打包脚本，再运行 `Cell.app` 内的 `cell`。Debug 包输出到
-`/Volumes/App/codex/cell-runtime/dev-app-bundles/Cell.app`，Release 包输出到
-`/Volumes/App/codex/cell-runtime/release-app-bundles/Cell.app`；缓存共用
-`/Volumes/App/codex/cell-runtime/native-target`。Release 使用打包器的 Thin LTO、符号剥离和
-单代码生成单元配方，源码断点调试使用 Debug。完整配置见[开发指南](../../docs/development/desktop-and-web.md)。
+VS Code 可选择 `macOS: Debug Cell (.app)` 或 `macOS: Release Cell (.app)`，先打包再运行。使用 Debug 做源码断点调试；配置与产物位置见[开发指南](../../docs/development/desktop-and-web.md)。
 
 `--inspect` 完整解析运行 descriptor 与来源，但不安装运行对象或授予函数执行权；`--verify` 另外检查
 全部载荷；`--headless` 使用同一共享 Host/生命周期/VM 推进作为输出等价验证，不能替代真实 GUI、
@@ -144,12 +133,14 @@ Stop分段与实际外部图像退休低频记录。默认关闭时不创建新�
 UI 区域合成、Scene 光栅呈现、声音与停止退休。`native` 保留文件／线程／窗口启动兼容入口；
 `web` 只适配浏览器传输、页面控制和生命周期，不复制 Player、VM、领域解码器或资源缓存。
 
-在 `app/cell` 中用 Trunk 构建／启动示例页。实际生成物和缓存应指定到任务目录：
+安装 Trunk 与 `wasm32-unknown-unknown` 目标后，从仓库根目录启动示例页：
 
 ```bash
-CARGO_TARGET_DIR=/Volumes/App/codex/cell-player/p6/wasm-target \
-trunk serve --offline --dist /Volumes/App/codex/cell-player/p6/web-dist
+cd app/cell
+trunk serve
 ```
+
+[Trunk 配置](Trunk.toml)锁定依赖，开发使用 `web-dev`。需要隔离生成物和构建缓存时，分别指定 `--dist` 与 `CARGO_TARGET_DIR`。
 
 先在 Editor 保存工程，再选择“文件 → 发布已保存项目（Web 目标）…”生成 `.cellapp`。
 示例页可打开浏览器 File，或输入 HTTP(S) 项目 URL；`?project=URL` 自动下载和准备，
@@ -203,11 +194,10 @@ node --test app/cell/web/bridge.test.mjs
 使用与通用运行器相同的[打包脚本](../../scripts/package_macos_app.py)，将已发布项目复制进标准应用包：
 
 ```bash
-CARGO_TARGET_DIR=/Volumes/App/codex/cell-runtime/native-target \
-python3 scripts/package_macos_app.py cell --release --offline \
-  --cellapp /Volumes/App/codex/cell-player/p4/engine-lesson/published/EngineLesson.cellapp \
+python3 scripts/package_macos_app.py cell --release \
+  --cellapp /absolute/EngineLesson.cellapp \
   --app-name EngineLesson --bundle-id dev.cell.project.enginelesson \
-  --output /Volumes/App/codex/cell-player/p5/app-bundles
+  --output /absolute/app-bundles
 ```
 
 结果为 `EngineLesson.app`，双击应用默认加载内嵌课件，无需附带项目路径参数。已发布文件必须是
@@ -250,6 +240,5 @@ EUI 的命名 `Image.source` 需要宿主注册图像，但现 Cell 作者验证
 
 ## 生成物与性能
 
-构建生成物遵循本机生成物目录约定，通过 `CARGO_TARGET_DIR` 指向 `/Volumes/App/codex` 下的
-任务专用目录。小体积、快速启动、低内存和流畅运行是目标，须以实际发布作品分别测量冷启动、
+测量时将生成物与缓存放到任务专用目录。小体积、快速启动、低内存和流畅运行是目标，须以实际发布作品分别测量冷启动、
 首帧、帧时间、内存和完整发行体积；空骨架数据不能充当性能结论。

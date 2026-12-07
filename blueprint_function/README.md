@@ -154,9 +154,9 @@ LibraryIdentity、精确 publication 和 package provenance 由正式 LibraryTyp
 含 `Named(TypeId)` 输入/输出的 callable 合同额外纳入整库 `library_type_contract_digest`，
 未被当前函数直接引用的声明改变也会改变该函数摘要。原 primitive callable 投影与黄金字节
 保持不变；类型/member 名称属于运行合同，函数/端口展示名称仍遵循原 scalar 投影规则。
-这些 canonical helper 可供正式描述与编译读取；现 Native/Guest scalar、buffer、static/raw
-与 Wire 执行路径明确拒绝 Named。库注册与调用拒绝非空类型声明，未开放 compound
-derive、业务调用、typed raw 或 typed Wire；其实现属于 M4C。
+这些 canonical helper 可供正式描述与编译读取。scalar 与 buffer 的注册、静态记录和 Wire
+继续拒绝 Named 和非空类型表；复合值应在独立的 typed profile 中声明与执行，不能用这两种
+profile 传输。
 
 ```bash
 cargo test --locked -p cell_blueprint_function
@@ -166,8 +166,7 @@ cargo check --locked -p cell_blueprint_function --target wasm32-unknown-unknown
 
 [tagged_library 示例](examples/tagged_library.rs)实际执行插值、多输出、中文输入、受控 Query/Effect
 与已声明失败，并比较普通 Rust 调用与已注册调用的结果。测试分别覆盖纯标量/多输出、完整输入输出、默认值、受控 Host Query/Effect、
-错误、预算、精确绑定、JCS 黄金向量，以及宏正反编译案例。运行日志和专用构建缓存放
-`/Volumes/App/codex/cell/blueprint-function-library/`；上述命令是验证入口，不代表所有平台已经通过。
+错误、预算、精确绑定、JCS 黄金向量，以及宏正反编译案例。实际 Native/Web 后端和产品运行入口见 [WASM 模块](../blueprint_function_wasm/README.md)。
 
 数值边界的真实 guest、直接 Rust 对照和 Native/Web 向量见
 [numeric_functions](../examples/blueprint/numeric_functions/README.md)。Bytes 的 Runtime authority 与接纳边界独立于数值适配；当前有限 Task API 见下节，不以数值验收替代字节流执行验收。
@@ -196,7 +195,7 @@ Host import前发生，此时status2不携带输出，宿主不能仅凭guest终
 宿主确已观察到容量、调用、fuel或deadline超限时由该宿主证据分类。错误、取消和迟到都不得发布
 部分tuple；输入pins与实际复制预算要保持到guest真正退出。
 
-## M4C2A Native typed 基础（基础门禁完成）
+## Native typed 接口
 
 显式 `BlueprintData` derive 支持 Record、有限容量 List newtype 和无payload tag Enum；
 类型/字段/变体稳定key复用Definition派生helper，真实Rust traits保留f32/窄整数约束。
@@ -211,11 +210,10 @@ compute边界；原scalar/buffer注册、调用与raw仍拒新Named/Color/Vector
 扩展sealed BlueprintScalar。Color为[f32;4]，Vector为[f64;3]，逐分量有限与正零，无颜色clamp。
 
 显式 `guest:true` 现通过同一 static 描述导出 `cell.typed.v1` 编译记录和零 imports ABI，
-M4C2B 的真实 guest、直接 Rust 对照与执行门禁见
-[typed_functions](../examples/blueprint/typed_functions/README.md)。App typed dispatch、作者
-compound defaults/parameters/overrides 和实际编辑器冷重开仍是后续独立门禁，整个 M4C 未完成。
+实际 guest、直接 Rust 对照与执行配方见
+[typed_functions](../examples/blueprint/typed_functions/README.md)。SDK 接入不等同于作品的保存重开。
 
-## M4D1 作者值边界
+## 作者值边界
 
 库default与作品override现在只有Definition `AuthorValue`正文；legacy scalar/buffer
 执行参数和Wire仍用明确的ScalarValue窄adapter。primitive默认先计费、校验后才复制，
@@ -223,7 +221,7 @@ canonical合同采用同一窄library codec，不让i64经过JSON number。typed
 given/default tuple与累计额度再复制。静态描述和复合参数/默认接纳仍在M4D后续门，
 这一权威切换不等于开放复合作者编辑。
 
-## M4D2 复合default与parameter的SDK合同
+## 复合默认值与参数
 
 Definition字段沿用同一AuthorValue，library-local Named TypeId与完整实际声明参与借用
 校验、复制计划和原地数值归一。Named只在parameter出现时也冻结全类型闭包摘要。
@@ -241,8 +239,7 @@ raw在String/Vec/map分配前同时扣单值与累计预算，预算错误保留
 类型为StaticAuthorValue，禁止任意表达式、输出默认和scalar/buffer使用此选项。Native
 非guest库也在const阶段检查完整声明/default闭包，宏不是唯一的动态SDK校验入口。
 示例见[typed Functions](../examples/blueprint/typed_functions/README.md)。
-这一层已支持SDK与隔离WASM算法；Core/Runtime作者参数投影、正式Command/Inspector与
-实际编辑器保存冷重开在后续M4D独立完成。
+作者命令、Runtime 参数投影及产品保存重开仍应分别验证，不能由 SDK 验证代替。
 
 ## Typed Task Wire 与编译记录
 
@@ -266,7 +263,7 @@ Native 累计 staging 64 MiB且随不可拆出的 NativeTypedOutput 保留；Web
 归还此 transient 费用，Promise 后的值仍需拥有者 Runtime 另行计费。限制只可收紧，编码后的
 消息也经过同样的 JSON 门，不能生成同限 decoder 拒绝的消息。
 
-## B2b Animator 标签（实现待集成验收）
+## Animator 标签
 
 `host_context="animator"` 生成原 `HostContextSpec::BoundObject` 的 Animator 类别。
 Number-only 的 sealed 参数/返回别名、`QueryContext` / `EffectContext`、
@@ -278,9 +275,8 @@ SDK 不解析 Scene Binding、Prefab、clip 或 Owner，不凭 `animator.get_pha
 描述可以声明 Animator，旧 raw 编码与 scalar/buffer/typed/owned Task 入口仍拒绝
 Some，guest 无新 imports。SDK trait Host 回归仅证明原调用边界，不能替代真实
 Animator phase/seek、Scene Owner/endpoint、撤权及 Native/Web 作品验收。
-新增测试和宏 consumer 尚待主测试中心在整合源码上运行。
 
-## B2c 公开 Number 属性 Task（待集中验收）
+## 公开 Number 属性 Task
 
 `OwnedTaskContext::public_number_write(value)` 返回真实 `BlueprintTask<()>`。
 只有精确 Number 输入、零参数/输出/业务错误、`ui.public_property.write` 能力的
@@ -295,7 +291,7 @@ Pending 且不重复耗工作单位。Runtime 原目标 FIFO 产生 typed ack �
 恢复成功。导出请求占一次 Host call 与 8 bytes；请求发出和 ack 消费各占一个工作单位。
 Runtime 的正式权限、完整来源、Ready UI、FIFO、回执和取消验收不由该 SDK 接缝代替。
 
-## 显式外部 Host Task（M6C3b，待中心验收）
+## 显式外部 Host Task
 
 `cell.host.task.v1` 复用原 finite-fold 诊断工作计数，增加逐次 ACK 的 cooperative guest
 入口；metadata、严格 wire、实际 factory、raw record 和单次完成仍由 SDK 同一合同负责。
@@ -308,7 +304,8 @@ M6C3c 的[公开 Number 外部 Task](docs-public-number-host-task.md)保留原�
 
 M6C3d 的[Animator外部Task](docs-animator-host-task.md)为read/seek各一次真实owned Task，
 沿原Animator上下文并等待typed父回执；Scene/Prefab边界、来源证明、范围和epoch由原
-Runtime/SceneHost掌握，SDK不制造对象权限。源码不代表实际双端Scene验收通过。
+Runtime/SceneHost 掌握，SDK 不制造对象权限。
+
 ## 有界同步 Number 源语言
 
 `sync_number::SyncNumberProgram` 与可选宏 `blueprint_sync_number!(|value| value*2.0+1.0)`
@@ -316,13 +313,12 @@ Runtime/SceneHost掌握，SDK不制造对象权限。源码不代表实际双端
 Number→Number Function；它不是任意 Rust 转译器或原 Task profile 的隐式升级。精确合同、
 预算、原包证书和本版未验收范围见[同步合同](../blueprint_function_wasm/docs/sync-number-function-d2.md)。
 
-## D4 同步 Number 声明错误
+## 同步 Number 声明错误
 
 `blueprint_sync_number_try!(|value| value*2.0+1.0, reject_negative="org.cell.qa.negative")`
 生成私有验证的 `sync_number_errors::SyncNumberFallibleProgram`。索引和原生 oracle 必须
 消费实际 LibrarySpec/function_id；错误 code ASCII 排序零基，消息取该目录 description，
-field=None。原 sync_number 源码及旧 profile 保持原规则；本切片尚未由中心运行验收，
-完整 API、真实 WASM 与验证入口见[错误合同](../blueprint_function_wasm/docs/sync-number-errors-d4.md)。
+field=None。原 sync_number 源码及旧 profile 保持原规则；完整 API、真实 WASM 与验证入口见[错误合同](../blueprint_function_wasm/docs/sync-number-errors-d4.md)。
 
 ## 共享只读函数目录
 

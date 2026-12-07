@@ -30,8 +30,8 @@ Plot仍是独立的eui_components控件，以custom身份注册纯属性校验�
 制作/发布工具可依赖本适配器而无需链接 Player 或作者 Frontend。
 
 默认不启用可选复杂控件。本包以同名 feature 转发 `border-beam`、`color-picker`、
-`date-picker`、`time-picker`、`math-formula`、`inspector`、`floating-window`、`retainer`，
-`all-widgets` 聚合全部八项；未启用的标签不在正式注册表、作者目录或运行构建能力中。
+`date-picker`、`time-picker`、`math-formula`、`inspector`、`floating-window`、`retainer`、
+`descriptions`，`all-widgets` 聚合这九项；未启用的标签不在正式注册表、作者目录或运行构建能力中。
 `UiTree` 校验会指出所需 feature，不将缺失控件降级为空内容。
 能力来自本次二进制实际编译集合，不由项目文件自行注册或开启；完整规则见
 [EUI 条件编译合同](../eui/docs/widget-features.md)。

@@ -8,20 +8,15 @@ p50/p95/p99，以及 CPU/重绘间隔分别超过 60 Hz 和 120 Hz 标称预算�
 受系统调度影响，不等同于漏掉 vsync。GPU timestamp 尚未实现，任何
 `surface_render` 数据都只是 CPU 侧调用耗时，不代表 GPU 真正执行时间。
 
-`PerfSession` 默认关闭。应用只有在设置 `CELL_PERF_OUTPUT` 时才采样：
-
-```bash
-CELL_PERF_OUTPUT=target/perf/run.json \
-CELL_PERF_WARMUP=120 \
-CELL_PERF_FRAMES=600 \
-cargo run --profile perf -p cell_ui_editor
-```
+`PerfSession` 是可选采样接口；宿主调用 `from_env` 时，只有设置 `CELL_PERF_OUTPUT` 才启用。
+`CELL_PERF_WARMUP` 和 `CELL_PERF_FRAMES` 分别控制热身帧和采样窗口。当前工作区没有接入
+该环境入口的生产应用，不能只设置变量就期待 Editor 输出帧报告。
 
 比较同一场景的优化前后报告；可选阈值只检查 CPU 帧和重绘间隔的 p95，超过时返回
 非零状态：
 
 ```bash
-cargo run -p cell_perf --bin perf_compare -- \
+cargo run --locked -p cell_perf --bin perf_compare -- \
   before.json after.json --fail-above 10
 ```
 

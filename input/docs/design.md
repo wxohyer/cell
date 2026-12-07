@@ -29,7 +29,7 @@ Chord，并以 AND 组合同一 Action 的多个条件。通用 Modifier 管线�
 ```text
 input/src
 ├── action.rs   # ActionId/Kind/Value、ActionPhase 和 Action 快照
-├── binding.rs  # 8 类 Binding 的内部定义、状态与值聚合
+├── binding.rs  # 9 类 Binding 的内部定义、状态与值聚合
 ├── config.rs   # RON 数据结构、解析、校验和错误类型
 ├── context.rs  # InputContext 与 Context 内的 Action 运行时
 ├── event.rs    # 可直接构造的底层 InputEvent
@@ -74,7 +74,7 @@ Action 会在下一份快照完成，而不是静默消失。
 
 ### Binding
 
-当前支持 8 类 Binding：`keyboard`、`mouse_button`、`mouse_wheel`、
+当前支持 9 类 Binding：`modifier`、`keyboard`、`mouse_button`、`mouse_wheel`、
 `pointer_scroll`、`pointer_delta`、`touchpad_pinch`、`touchpad_rotate`、
 `touchpad_swipe`。完整类型矩阵见
 [配置参考](configuration.md#binding-与-action-类型矩阵)。
@@ -155,7 +155,7 @@ Manager 先按既有 Context 优先级解析原始 `ActionValue`，再在帧边�
 
 Binding 分为两种生命周期：
 
-- 持续型：`keyboard`、`mouse_button`。按下状态跨 `next_frame` 保留，直到 release、
+- 持续型：`modifier`、`keyboard`、`mouse_button`。按下状态跨 `next_frame` 保留，直到 release、
   Context 重置或窗口失焦；`keyboard + axis1d` 在按住期间持续输出其 `scale`。
 - 瞬时型：`mouse_wheel`、`pointer_scroll`、`pointer_delta`、`touchpad_pinch`、
   `touchpad_rotate`、`touchpad_swipe`。同一应用帧内的多个事件先累加，快照取样后清零。

@@ -107,11 +107,11 @@ read/write各自检查。非持久grant_generation与撤权使用同一UI/Bridge
 
 ## B2a 本版结果
 
-已完成可信UiWidget Number、正式作者绑定和Native/Web v2实际验收，见[最终证据](../evidence/blueprint-ui-value-2026-10-16/README.md)。完整App1233/1/52原红与仅cfgtest修补后socket9/0分列，不冒充全量全绿；feature-off限制保留。B2b、B2c在独立工作区并行实现，各自仍须中心测试、实际运行、文档和提交后验收。
+已完成可信UiWidget Number、正式作者绑定和Native/Web v2实际验收，见[最终证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-ui-value-2026-10-16/README.md)。完整App1233/1/52原红与仅cfgtest修补后socket9/0分列，不冒充全量全绿；feature-off限制保留。B2b、B2c在独立工作区并行实现，各自仍须中心测试、实际运行、文档和提交后验收。
 
 ## B2b 本版结果
 
-B2b的可信Scene Animator标量读/seek、正式绑定、跨slice真实推进及独立read/seek撤权已实现，分层测试与Native/Web v3实际运行、保存冷重开已留证，见[本版验收](../evidence/blueprint-scene-animator-2026-10-16/README.md)。首版明确只支持Scene端点，Prefab拒绝保持。App未重复全量门，专项重叠、历史红轮、Web观察与完整Native Query的证据强度分别说明。
+B2b的可信Scene Animator标量读/seek、正式绑定、跨slice真实推进及独立read/seek撤权已实现，分层测试与Native/Web v3实际运行、保存冷重开已留证，见[本版验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-scene-animator-2026-10-16/README.md)。首版明确只支持Scene端点，Prefab拒绝保持。App未重复全量门，专项重叠、历史红轮、Web观察与完整Native Query的证据强度分别说明。
 
 B2a保持前版已验收；B2b实现与精选证据由中心复核并同次中文提交。B2c公开属性及外部业务Host、M6C–M6E均按已批准方案继续，开发提交不当作已验收。构建后纯格式登记变化与v3产品内置清单另列，不冒称最终所有源码逐字节相同。
 
@@ -126,4 +126,4 @@ Native首次冷开Root/Child完整Query与原P4精确相等，冷Save0/0 seq0；
 新Run再42.5/0，本版双端功能运行与保存冷开通过。Web未执行同选/UndoRedo、无完整作者
 Query，Native/共享自动化回归单列，负向数值不据截图推断。App8含默认导出no-op，显式QAexport
 另有1项通过；不能将构建与专项绿门当作双端产品或完整App全量完成。
-证据及原红限制见[公开UI Number](../evidence/blueprint-ui-public-number-2026-10-17/README.md)。
+证据及原红限制见[公开UI Number](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-ui-public-number-2026-10-17/README.md)。

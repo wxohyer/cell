@@ -16,16 +16,9 @@ App 的 `PreparedRunInput` 只是 `CompiledRunInput` 的包装，额外拥有会
 Host、builtin catalog、实际builtin检查和目标函数profile支持由组合根以只读合同注入。
 制作侧首期复用现有 editor 领域 Adapter，独立运行器不依赖本包。
 
-制作服务已提供 `.cellapp` 编码、领域验证、完整读回及显式动态集合；独立 Cell 使用同一发行格式加载。
-`.cellpack` 的兼容资源交换导出保持独立，容器或单包测试通过不替代 P4 产品验收。
-详见[设计](../docs/architecture/cell-player-and-release-design.md)与
-[阶段计划](../docs/development/cell-player-refactor-plan.md)。本包的构建、测试与Native/Web实际
-运行由专用测试 Agent 统一验证；文档不将尚未执行的门禁记为通过。
 
-C5b 的 `.cellpack` 资源交换继续由 Project 原 export/prepare/sealed-import 拥有；App
-只复用同一次 Core closure evidence 与严格外部文件交付，不把资源交换改称运行发行或执行
-授权。两种 Saved metadata 合同的差异与本阶段未验收范围见
-[C5b 记录](../docs/development/cell-editor-cli-c5b-evidence.md)。
+`.cellpack` 是 [Project 资源交换](../project/docs/resource-package.md)；`.cellapp` 是
+独立运行器读取的 [发行容器](../release/README.md)，两者都不包含执行授权。
 
 ## 运行发行构建
 
@@ -49,7 +42,7 @@ Revision 与辅助载荷库存都来自这个保存根；正文和原始载荷�
 `read_saved_publication_blob`，不拼接当前作者 Catalog。已接受的改名、移动、创建、删除或
 入口切换在保存前不会进入运行包。保存后下一次发布才采用新基线。
 
-文档分区工程从 Saved 入口按资产 ID 读取确切修订，保留同一会话游标，以有界遍历建立依赖闭包。
+当前 v3 文档分区工程从 Saved 入口按资产 ID 读取确切修订，保留同一会话游标，以有界遍历建立依赖闭包。
 主正文在冻结时由已校验的确切修订物化并计算摘要，辅助载荷沿原资源角色读取。交付前复核当前权限、
 Saved 修订、路径和辅助角色摘要。CLI、Editor 和 Web 使用同一发布服务。
 
@@ -76,24 +69,11 @@ pinned key/kind/path/blob inventory；它不保存正文、不 Serialize、没�
 原 Saved snapshot/Head 和 exact pinned metadata/blob inventory 再核来源，不重读正文、
 不重新 freeze/compile，不改成最新来源。最终安装仍由原 Host 安全点完成。
 
-App 的同一产品装配 `publication_service` 将标题也绑定到同 expected PR 的 Saved Catalog
-`project_name`，不使用 cached opening Manifest 或 dirty 作者 Settings，并核开始 cursor 与
-builder source cursor 一致。CLI/GUI 新接入与当前验证限制见
-[C5a 记录](../docs/development/cell-editor-cli-c5a-evidence.md)；本轮 Native 实际交付/Cell
-读回与headless120、共享wasm/自动及真实GUI保存后空闲交付、连接Checked/LocalSaved同字节
-已记录；Canvas文字、声音/浏览器运行未计通过，旧资源错误不靠UI业务修复掩盖。
 `publish_saved_main_with_dynamic` 接收有名字的显式资源集合，逐根复用同一保存读取器；
 合并时核对同 Project/Revision/cursor、重复确切键的完整字节/引用/块以及全局累计预算。
 显式集合与其完整传递闭包进入目录，startup v1 保守全部急加载。未声明来源不能在运行时
 到作者目录补齐，重复集合/资源、缺保存版本或读取基线变化明确拒绝。
 
-真实 Project 测试位于 `app/cell_editor/src/run_release_tests.rs`，复用原权威读取夹具验证最后
-保存 Scene 转运行 DTO、dirty 作者状态与历史不变、无作者读写、取消和未保存来源拒绝。
-实际 Saved Project 发布测试已覆盖普通 Scene、显式动态集合、原始函数归档、共享 Library /
-两端点 / 三挂载构造值及 40 MiB 原始源。独立 Cell 的共享行为回归实际得到 `[1, 6, 12]`，
-同时验证程序 Arc 共用与 Ready/Closed 生命周期；新增真正外部 Task 发布用例保留
-TypeOnly 静态归档用例，执行和授权退休由独立运行验证器检查。最终验收以总实施记录和
-专用测试 Agent 的当前日志为准，新增合同修复须单独验证，不沿用先前快照的通过状态。
 
 原始 Gaussian、音频、字体、图像和 Binary 统一使用
 `cell_resources::runtime_source::RawRuntimeSource`：小源与大源都写一个严格元数据块，原始字节
@@ -115,3 +95,15 @@ TypeOnly 静态归档用例，执行和授权退休由独立运行验证器检�
 已显式声明的错误或过期 pin 不会被归一化成最新版本，端点、声明身份、类型和读写合同仍严格核对。
 此行为由真实保存 Project 的共享 Library / 两端点 / 三挂载用例与错误 pin 拒绝覆盖；
 独立 Cell 测试直接读取其正式 `.cellapp`，不引入作者编译器或第二份加载实现。
+
+## 验证
+
+```bash
+cargo test --locked -p cell_publish
+cargo check --locked -p cell_publish --target wasm32-unknown-unknown
+```
+
+[真实工程用例](../app/cell_editor/src/run_release_tests.rs)验证精确 Saved 选择、脏作者状态不变、
+独立运行描述与外部函数归档。[交付设计](../docs/architecture/cell-player-and-release-design.md)和
+[发布实际验收](../docs/development/cell-editor-cli-c5a-evidence.md)区分编码/读回、应用运行、界面和音频，
+旧收据不自动证明当前版本或其他平台。

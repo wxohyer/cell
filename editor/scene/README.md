@@ -3,7 +3,7 @@
 `scene_editor` 拥有 Scene/Prefab 的项目 Adapter、语义发现、Command 和资源读取。
 `SceneProjectAdapter::new()` 与 `PrefabProjectAdapter::new()` 使用当前完整格式：
 必填独立 `schema_id` 与 `schema_version = 1`，不写入格式代际标记。
-当前完整作者模型即初始 1.0 格式；旧版本 reader、布局转换和显式迁移代码均已删除。
+领域 codec 不自动读取或转换旧正文；领域版本不等同于[工程容器版本](../../app/cell_editor/README.md#工程保存与历史)。
 格式契约见 [当前格式基线](../../docs/architecture/format-baseline.md)。
 作者 JSON 使用两空格缩进；紧凑与格式化编码在相同当前合同下具有相同语义和身份。
 
@@ -18,6 +18,8 @@
 按冻结版本验证可选稳定容器。配置和运行几何见[空间 UI 表面](../../three_d/docs/ui-surfaces.md)。
 
 ## 默认项目的空白创建与基础编辑
+
+本节记录局部作者根与 reducer 接入；正式文档工程的分页和加载路径见下一节。
 
 Scene／Prefab 的正式创建现提供 canonical profile、64 KiB 初始正文上界及无附件的
 真实 immutable owning root。空 Scene 不分配实体；Prefab 保留 AssetId 派生的单根
@@ -68,7 +70,6 @@ Prefab 使用同一空间页组保存单根层级和组件，内嵌蓝图保存�
 ## 作者能力
 
 - 完整 Material Definition 支持薄片/实体透射与体积吸收参数；基础、高光三字段与纹理操作保留完整参数块，见[作者合同](docs/material-transmission-authoring.md)。
-  参数保存、严格类型与事务边界见[薄片作者合同](docs/material-transmission-authoring.md)。
   清漆标量同样通过完整定义保存，权重 0 保留其它参数；活动组合由渲染消费者验证，
   见[清漆作者合同](docs/material-clearcoat-authoring.md)。
   各向异性提供强度与弧度旋转的独立操作及完整定义入口，关闭时保留方向，
@@ -334,4 +335,4 @@ Scene 与 Prefab 的正式 `validate_persisted_delta` 分别只接受
 
 该门仅检查关闭历史的格式、完整 scope 与局部预算；不重放整段历史，不 materialize 宿主，
 也不替代 transition 对精确旧值、冻结 attachment/slot、Animator context 或资源来源的验证。
-Project 只接受初始 1.0 格式，旧能力升级和迁移入口已删除。
+该领域 hook 不处理项目容器升级。

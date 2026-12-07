@@ -3,8 +3,7 @@
 `ui_editor` 是平台无关的 UI 作者文档与 Project Adapter。当前唯一正文采用完整资源组合结构：
 必填 `schema_id = "cell.ui"`、`schema_version = 1`，不写入格式代际标记。
 正常 codec 拒绝缺失标识、错误领域、旧版本及未知字段，不进行隐式转换。
-当前完整作者结构即初始 1.0 格式；旧格式 reader、能力升级、迁移和回退入口均已删除。格式契约见
-[当前格式基线](../../docs/architecture/format-baseline.md)。
+领域 schema 独立于[工程容器](../../app/cell_editor/README.md#工程保存与历史)；容器版本变化不表示 UI 正文能兼容旧结构。
 
 `UiProjectAdapter::new/default` 新建当前格式，`encode_layout/decode_layout` 使用同一严格编码。
 JSON 使用两空格缩进；紧凑的当前 JSON 可以读取，字段、节点顺序与持久身份在重编码后保持。

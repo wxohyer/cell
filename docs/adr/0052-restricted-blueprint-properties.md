@@ -4,7 +4,7 @@
 > 当前普通节点属性以 [ADR-0048](0048-blueprint-node-properties.md) 的第四版为准；
 > 本文保留原阶段范围和证据，不将主线能力收窄到旧四标量 profile。
 
-- 状态：Accepted，用户于 2026-10-29 授权 R4D-P1；实现、动态验收和提交分别登记。
+- 状态：Superseded（主线属性范围见 [ADR-0048](0048-blueprint-node-properties.md)）；用户于 2026-10-29 授权旧分支的 R4D-P1，实施、动态验收和提交分别登记。
 - 起始基线：`07b90056`，分支 `codex/large-document-p1`。
 - 范围：默认 Reference 项目的普通独立 Inline Blueprint Program，仅 title、enabled 和四种标量节点 value。
 - 当前动态门：限定领域、Native/Web公共链及实际CLI验收已通过；候选、收据与限制见[交付记录](../development/blueprint-restricted-properties.md)。
@@ -79,4 +79,4 @@ Core command preview 沿相同 `supports_incremental_action` 准入，先经原�
 
 本 ADR 记录批准的长期边界，不声明上述动态门通过。GUI 属性面板、视觉、渲染及其它领域
 后置；R4E 多 owner／依赖、R4F 其它接入、P4 容量和 P5 删除不随本片开放。状态见
-[能力矩阵](../development/large-document-p3-r4-capability-matrix.md#13-r4d-p1普通独立蓝图受限属性)。
+[历史能力矩阵](../development/large-document-p3-r4-capability-matrix.md#历史记录r4d-p1-受限属性分支)。

@@ -42,8 +42,9 @@ Inspector、浮动 Window、RetainerPanel 和 Descriptions 通过独立 Cargo fe
 
 声明式容器可设置 `render-surface="cached"`，Rust 调用方可通过
 `UiScene::set_surface_policy` 按挂载控件 ID 登记。使用 `BuildOutput` 自行组装
-Scene 时，挂载完成后调用 `apply_surface_policies`。Scene 同时提供全局开关
-`set_surface_cache_enabled`。
+Scene 时，挂载完成后调用 `apply_surface_policies`。`set_surface_cache_enabled` 只切换该 Scene
+中已获准的可选分区，不自动划分面板，也不关闭显式导出。这与 Host 的整窗保留合成和可选的
+`RetainerPanel`（CPU 网格缓存）是三种不同机制。
 
 Scene 为容器生成像素对齐的局部网格。嵌套计划带有实际采样的子表面代次，先子后父。
 GPU 宿主成功提交后以 `set_surface_ready` 确认代次。当前代次等待确认时，
@@ -61,6 +62,11 @@ GPU 宿主成功提交后以 `set_surface_ready` 确认代次。当前代次等�
 独立子树输出包含裁剪到子树视口的所属浮层，交互可通过 `hit_within` 校验范围。
 独立光栅／SVG（`PreparedImage`）支持直接在离屏表面内捕获，仅未在当前表面计划中声明的外部实时纹理（如 3D 视口）保持直绘；离屏表面通过通用资源修订号与图标资源解耦，静态帧跳过全树图标收集。
 [设计与验证阶段](../docs/architecture/ui-render-surfaces.md)
+
+## 注册图标
+
+应用注册 [`cell_icons` 来源包](../icons/README.md)，再向 EUI Scene 安装共享的 `IconResourceContext`。
+Rust 与 XML 示例见[图标资源用法](docs/components.md#icon-与图标资源)。
 
 ## 验证
 

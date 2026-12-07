@@ -1,9 +1,9 @@
 # 编辑会话保存期间继续编辑：冻结与重基合同
 
-状态：已批准的[内存优先方案](editor-memory-first-authoring-proposal-2026-09-23.md)中
-“保存期间继续编辑”的施工细化。当前代码**尚未实现**本合同，生产路径不得以
-`memory-authoring-test` 为默认。实现记录见
-[内存优先施工记录](../development/editor-memory-first-implementation.md)。
+> **历史施工设计。** 本文细化早期[内存优先方案](editor-memory-first-authoring-proposal-2026-09-23.md)的
+> 保存并发；下文的重基、恢复 epoch 和 `memory-authoring-test` 是当时的候选，不是当前接口。
+> 冻结精确保存版本、隔离后续作者状态、保留失败材料等现行要求见[内存与恢复契约](project-memory-persistence-contract.md)。
+> 阶段事实见[内存优先施工记录](../development/editor-memory-first-implementation.md)。
 
 ## 问题与边界
 

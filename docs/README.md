@@ -1,240 +1,33 @@
 # Cell 文档中心
 
-这里存放跨 crate、需要团队共同维护的项目文档。模块内部的详细 API、配置和使用
-说明放在对应 crate 的 `README.md` 或 `docs/` 中。
+从任务出发选择入口。跨模块边界在这里维护；具体用法以模块文档为准。带日期的实施和验收只证明当时的候选，不是当前功能清单。
 
-## 产品
+## 使用与开发
 
-- [蓝图函数库快速上手](../app/cell_editor/docs/blueprint-function-library-quickstart.md)
-- [愿景与目标](product/vision.md)
-- [术语表](product/terminology.md)
-- [CellEditor 总 PRD V0.1.0](product/cell-editor-prd-v0.1.0.md)
-- [UI Editor PRD V0.1.0](product/ui-editor-prd-v0.1.0.md)
-- [Blueprint Editor PRD V0.1.0](product/blueprint-editor-prd-v0.1.0.md)
-- [3D Scene Editor PRD V0.1.0](product/scene-editor-prd-v0.1.0.md)
-- [CellEditor PRD 待确认项](product/cell-editor-prd-open-questions-v0.1.0.md)
-- [课件特效系统产品设计（已批准）](product/courseware-effects-prd.md)
-- [课件特效系统评审入口与阶段（已批准）](product/courseware-effects-review.md)
-- [UI 产品规范](product/ui/README.md)
+| 我想…… | 从这里开始 |
+| --- | --- |
+| 启动或打包应用 | [快速开始](../README.md#快速开始) · [桌面与 Web](development/desktop-and-web.md) |
+| 编辑、运行或用命令操作作品 | [Cell Editor](../app/cell_editor/README.md) · [CLI](../app/cell_editor_cli/README.md) · [Cell 运行器](../app/cell/README.md) |
+| 接入 Blueprint 函数库 | [导入与使用](../app/cell_editor/docs/blueprint-function-library-quickstart.md) · [SDK](../blueprint_function/README.md) |
+| 验证修改 | [构建与测试](development/build-and-test.md) · [验证矩阵](development/validation-matrix.md) · [调试与现场证据](development/debugging.md) · [性能基准](development/performance-benchmarking.md) |
+| 更新文档 | [文档维护规则](development/documentation-guide.md) |
 
-## 视觉设计
+## 架构与实现
 
-- [视觉设计工作区](../design/README.md)
-- [视觉基础](../design/foundations/README.md)
-- [组件视觉稿](../design/components/README.md)
-- [Blueprint 编辑器视觉稿](../design/products/cell-blueprint/README.md)
+- [架构导航](architecture/README.md)：分层、项目格式、输入、运行与渲染。
+- [输入、Command 与作品权威](architecture/editor-interaction-command-contract.md)、[项目内存权威与恢复](architecture/project-memory-persistence-contract.md)、[存储与具体类型解耦](architecture/storage-type-independence-contract.md)是强制契约；不等同于所有既有实现已通过验收。
+- [架构决策记录](adr/README.md)说明为什么做出决策；[历史索引](history/README.md)提供旧方案、阶段记录和证据的查找入口。
 
-## 架构
+| 模块 | 入口 |
+| --- | --- |
+| 项目、字节存储、数据 | [Project](../project/README.md) · [Storage](../storage/README.md) · [DB](../db/README.md) · [格式登记](architecture/format-baseline.md) |
+| 作者领域 | [Blueprint](../editor/blueprint/README.md) · [UI](../editor/ui/README.md) · [Scene / Prefab](../editor/scene/README.md) |
+| 执行与发布 | [Blueprint 执行](../blueprint/README.md) · [Runtime](../runtime/README.md) · [Player](../player/README.md) · [Publish](../publish/README.md) · [Release](../release/README.md) |
+| 界面与图形 | [Input](../input/README.md) · [EUI](../eui/README.md) · [组合控件](../eui_components/README.md) · [平台 Host](../eui_winit/README.md) · [Graphics](../graphics/README.md) · [Render](../render/README.md) · [3D](../three_d/README.md) |
+| 基础契约 | [ID](../id/README.md) · [语义](../semantics/README.md) · [权限](../permission/README.md) · [Core](../core/README.md) |
 
-- [EUI 离屏表面与三维交互设计（待评审）](architecture/ui-render-surfaces.md)
+## 产品与设计
 
-- [按编辑文档加载的项目存储、事务设计与实施计划（已批准）](architecture/document-scoped-project-storage.md)
-- [下一代 Cell 工程存储格式设计（设计稿）](architecture/packed-project-format-design.md)
-- [600～700 节点蓝图编辑与存储设计（当前接续）](architecture/blueprint-storage-700-design.md)
-- [大文档编辑与存储统一重构方案（已批准）](architecture/large-document-authoring-and-storage-design.md)
-
-- [系统概览](architecture/overview.md)
-- [模块边界](architecture/module-boundaries.md)
-- [依赖规则](architecture/dependencies.md)
-- [运行时控制系统](architecture/runtime-control.md)
-- [Cell 跨平台运行器与发布格式设计（已批准，实施中）](architecture/cell-player-and-release-design.md)
-- [蓝图函数库统一设计（已批准，内置 Rust 与外部 WASM）](architecture/blueprint-function-library-design.md)
-- [资源内嵌蓝图与应用运行会话设计（已批准）](architecture/embedded-blueprint-runtime-design-2026-09-29.md)
-- [蓝图执行准备、共享索引与应用调试投影](architecture/blueprint-execution-kernel.md)
-- [蓝图调试 P6 固定版本验收](development/blueprint-debugging-p6-acceptance-2026-10-12.md)
-- [统一 ID 系统](architecture/id-system.md)
-- [统一权限系统](architecture/permission-system.md)
-- [跨平台存储系统](architecture/storage-system.md)
-- [存储核心框架与不可变对象写入确认](development/storage-core-persistence-progress.md)
-- [领域正文与精确依赖的统一资源事务](architecture/domain-resource-transactions-design.md)
-- [存储与具体类型解耦（强制契约）](architecture/storage-type-independence-contract.md)
-- [项目内存权威、异步持久化与可靠恢复（强制契约）](architecture/project-memory-persistence-contract.md)
-- [文档与资源管理系统](architecture/document-resource-system.md)
-- [当前格式基线与机器登记](architecture/format-baseline.md)
-- [工程容器格式](architecture/project-container-format.md)
-- [当前受管项目状态格式](architecture/project-state-format.md)
-- [项目会话、单一 Explorer 与统一事务系统](architecture/project-session-explorer.md)
-- [轻量 Scene、Prefab 与 3D 资源文档系统](architecture/scene-document-system.md)
-- [3D 场景层级、组件与代码导读](architecture/scene-hierarchy-and-components.md)
-- [图标资源注册与 EUI 准备边界（已采用）](adr/0025-icon-resources.md)
-- [CPU 二维绘制与共享 SVG 边界（已采用）](adr/0026-cpu-graphics.md)
-- [图标管理与二维图形系统（总体提案）](architecture/icon-and-graphics-system.md)
-- [Cell 3D 资源、场景与运行体系（详细设计提案）](architecture/three-d-asset-system.md)
-- [现代三维渲染、材质与高斯泼溅（详细设计提案）](architecture/three-d-rendering-system.md)
-- [可选光追与渲染工作台升级设计（实施中）](architecture/path-tracing-upgrade-design.md)
-- [光追历史引用与 GPU 资源退休（未来约束）](architecture/path-tracing-temporal-resource-lifetime.md)
-- [课件特效系统精简架构（已实施）](architecture/courseware-effects-system.md)
-- [Effect v1 文件与第三方交换规格（草案）](architecture/courseware-effect-format-v1.md)
-- [课件特效、气流、火焰与流体系统（早期总体提案，后续参考）](architecture/three-d-effects-system.md)
-- [Cell Console 系统](architecture/console-system.md)
-- [Editor 输入、Command 与作品权威（强制契约）](architecture/editor-interaction-command-contract.md)
-- [Cell Editor CLI 共用架构基线与 V2 实施衔接](architecture/cell-editor-cli.md)
-- [Cell Editor CLI Agent 接入设计（A0–A2 已批准实施）](architecture/cell-editor-cli-agent.md)
-- [编辑器主工具栏迁入 TitleBar：设计与实施规划（提案）](architecture/editor-titlebar-toolbar.md)
-- [三编辑器单属性事务局部化设计（待评审）](architecture/editor-property-transaction-refactor.md)
-- [三编辑器内存优先编辑与延迟发布（已批准，施工中）](architecture/editor-memory-first-authoring-proposal-2026-09-23.md)
-- [Cell Editor 功能模块、声明式界面与共享资源重构方案（第三版，已批准）](architecture/cell-editor-refactor-plan-2026-09-24.md)
-- [核心数据流](architecture/data-flow.md)
-- [平台模型](architecture/platform-model.md)
-- [UI 分层与组合控件边界](architecture/ui-layering.md)
-- [EUI 统一布局契约与编辑器接入详细设计（提案）](architecture/eui-layout-system.md)
-- [字体启动内存重构：源码审查与详细设计（已批准）](architecture/font-memory-refactor-design.md)
-- [Cell 语义系统](architecture/semantic-system.md)
-
-## 开发
-
-- [下一代工程格式实施与性能对照计划（设计稿）](development/packed-project-format-plan.md)
-- [600～700 节点蓝图存储实施计划（双契约修订，S1通用化进行中）](development/blueprint-storage-700-implementation-plan.md)
-- [600～700 节点蓝图存储实施与基线记录](development/blueprint-storage-700-progress.md)
-- [大文档 P0/P1 合入 main 验证记录（2026-10-24）](development/large-document-p1-main-merge-2026-10-24.md)
-- [字体启动内存重构施工与验收方案（已批准）](development/font-memory-refactor-plan.md)
-- [字体启动内存重构实施记录](development/font-memory-refactor-progress.md)
-- [字体内存重构当前验收结论](development/font-memory-refactor-acceptance.md)
-- [字体迁移中发现的后续事项](development/font-memory-refactor-followups.md)
-- [大文档编辑与存储重构实施计划（已批准）](development/large-document-authoring-implementation-plan.md)
-- [大文档实施记录与诊断口径](development/large-document-authoring-progress.md)
-- [P1 普通属性端到端增量实施记录](development/large-document-p1-progress.md)
-- [不可见结构增长的读取侧对照验收](development/read-amplification-acceptance-2026-10-24.md)
-- [大文档 P0 操作与消费者清单](development/large-document-p0-inventory.md)
-- [大文档 P0 冻结合同](architecture/large-document-p0-contracts.md)
-
-- [Cell 共享运行层与发布格式分阶段重构计划（已批准）](development/cell-player-refactor-plan.md)
-- [Cell 共享运行层与发布格式实施记录](development/cell-player-implementation-progress.md)
-- [Cell 精简与全量 Release 实测对比](development/cell-release-feature-comparison-2026-10-29.md)
-- [Cell Editor CLI 分阶段实施计划 V2（已批准，C1/C2/C3/C4a/C4b 已完成各自范围）](development/cell-editor-cli-plan.md)
-- [Cell Editor CLI 实施记录](development/cell-editor-cli-progress.md)
-- [Cell Editor CLI Agent 增强实施计划（A0–A2 已批准）](development/cell-editor-cli-agent-plan.md)
-- [Cell Editor CLI Agent 阶段记录](development/cell-editor-cli-agent-progress.md)
-- [Cell Editor CLI C2 接入与验收记录](development/cell-editor-cli-c2-evidence.md)
-- [Cell Editor CLI C3 独立只读接入与验收记录](development/cell-editor-cli-c3-evidence.md)
-- [Cell Editor CLI C4a 长寿命可写会话实施与验收记录](development/cell-editor-cli-c4a-evidence.md)
-- [Cell Editor CLI C4b 关闭、恢复与失败结果实施记录](development/cell-editor-cli-c4b-evidence.md)
-- [Cell Editor CLI C4c batch 与三域作者等价验收记录](development/cell-editor-cli-c4c-evidence.md)
-- [Cell Editor CLI C5a 保存来源校验与发布交付验收记录（本轮macOS完成）](development/cell-editor-cli-c5a-evidence.md)
-- [Cell Editor CLI C5b 项目生命周期与资源交换验收记录（本轮macOS完成）](development/cell-editor-cli-c5b-evidence.md)
-- [Cell Editor CLI C5c 保存配方检查与渲染验收记录（本轮CLI自身范围完成）](development/cell-editor-cli-c5c-evidence.md)
-- [Cell Editor CLI C6 原运行控制与无窗口作者试跑验收记录（本轮macOS限定范围完成）](development/cell-editor-cli-c6-evidence.md)
-- [Cell Editor CLI C7 发行合同（本轮macOS限定范围完成）](development/cell-editor-cli-distribution.md)
-- [Cell Editor CLI C7 安装/Native/GUI与来源验收记录（本轮macOS限定范围完成）](development/cell-editor-cli-c7-evidence.md)
-- [Cell Editor CLI C7 逐项验收矩阵（真实pass与限制分窗）](development/cell-editor-cli-c7-acceptance.md)
-- [Cell Editor CLI V2 源码重审（2026-10-19）](development/cell-editor-cli-review-2026-10-19.md)
-- [RT0–RT9 当前总进度与剩余任务](development/path-tracing-current-status.md)
-- [光栅／可选光追／材质整体审查与收尾计划（2026-10-12）](development/path-tracing-closeout-plan-2026-10-12.md)
-- [蓝图函数库实施里程碑（实施中）](development/blueprint-function-library-milestones.md)
-- [蓝图函数库阶段进展](development/blueprint-function-library-progress.md)
-- [光追升级实施记录](development/path-tracing-implementation-progress-2026-10-05.md)
-- [光追升级编码实施计划（实施中，2026-10-05）](development/path-tracing-implementation-plan-2026-10-05.md)
-- [场景参数化 Mesh 与 Curve 实施计划（待评审）](development/scene-parametric-modeling-implementation-plan-2026-10-03.md)
-- [蓝图走查修正实施计划（已批准，实施中，2026-09-30）](development/blueprint-correction-implementation-plan-2026-09-30.md)
-- [蓝图走查修正实施记录](development/blueprint-correction-implementation-progress-2026-09-30.md)
-- [蓝图当前概念与实现状态盘点](development/blueprint-capability-inventory-2026-10-02.md)
-- [编辑能力与 AI 接入验收（2026-09-28）](development/editor-authoring-ai-access-acceptance-2026-09-28.md)
-- [四冲程控制面板与大模型操控记录（2026-09-28）](development/four-stroke-ui-llm-authoring-report-2026-09-28.md)
-- [公开 Command 创作四冲程界面（2026-09-28）](development/four-stroke-ui-public-command-report-2026-09-28.md)
-- [内嵌蓝图与三类入口实施计划（已批准）](development/embedded-blueprint-implementation-plan-2026-09-29.md)
-- [内嵌蓝图分阶段实施记录](development/embedded-blueprint-implementation-progress-2026-09-29.md)
-- [编辑能力与 AI 接入实施记录](development/editor-authoring-ai-access-progress-2026-09-28.md)
-
-- [渲染整合源码审计（2026-09-15）](development/render-pipeline-audit-2026-09-15.md)
-- [渲染框架整合与场景运行实施计划（已批准）](development/render-pipeline-integration-plan.md)
-- [渲染框架整合施工与验证记录](development/render-pipeline-integration-progress.md)
-
-- [内燃机特效参考图重设计与样板验证](development/engine-effects-reference-redesign.md)
-
-- [构建与测试](development/build-and-test.md)
-- [验证矩阵与平台验收入口](development/validation-matrix.md)
-- [完整应用与真实 Web 光追验收收尾（2026-10-11）](development/evidence/full-acceptance-closure-2026-10-11/README.md)
-- [Web resize／首次管线准备验收（2026-10-12）](development/evidence/web-resize-cold-closure-2026-10-12/README.md)
-- [Web三材质首用与Preparing取消／切换验收（2026-10-12）](development/evidence/web-material-lifecycle-2026-10-12/README.md)
-- [真实Browser同Promise共享与单项FIFO验收（2026-10-12）](evidence/web-shared-promise-queue-2026-10-12/README.md)
-- [真实Browser四原key／三个等待项FIFO验收（2026-10-12）](evidence/web-multi-fifo-2026-10-12/README.md)
-- [真实Browser多等待FIFO取消／重启验收（2026-10-12）](evidence/web-fifo-cancel-2026-10-12/README.md)
-- [Editor 边界收敛记录与待办里程碑](development/editor-boundary-adoption.md)
-- [编辑器平移惯性与缓动](development/editor-pan-inertia.md)
-- [2026-09-07 项目结构与可靠性审查（问题与建议，非修复完成声明）](development/cell-project-review-2026-09-07.md)
-- [桌面与 Web](development/desktop-and-web.md)
-- [调试与现场证据](development/debugging.md)
-- [性能基准测试](development/performance-benchmarking.md)
-- [Cell 运行资源与启动性能优化方案 v2（已批准）](development/cell-runtime-performance-plan.md)
-- [Cell 运行资源与启动性能实施记录](development/cell-runtime-performance-progress.md)
-- [内燃机运行性能分阶段修正](development/engine-runtime-performance-2026-10-21.md)
-- [三编辑器事务 Release 实测（2026-09-19）](development/three-editor-release-audit-2026-09-19.md)
-- [三编辑器单属性亚毫秒重构实施计划（待评审）](development/three-editor-property-refactor-plan-2026-09-19.md)
-- [三编辑器跨平台能力矩阵（R6）](development/three-editor-platform-capability-matrix-2026-09-19.md)
-- [三编辑器单属性重构性能对比（2026-09-19）](development/three-editor-property-refactor-performance-2026-09-19.md)
-- [单属性重构纠正记录](development/property-refactor-correction.md)
-- [macOS 蓝图属性回弹与 Head 基线修复](development/mac-blueprint-property-head-conflict-2026-09-23.md)
-- [内存优先编辑施工记录](development/editor-memory-first-implementation.md)
-- [Cell Editor 模块化 M0 基线与阶段门禁](development/cell-editor-modularization-m0-baseline-2026-09-25.md)
-- [Cell Editor 模块化 M1 目录与共用 UI](development/cell-editor-modularization-m1-2026-09-25.md)
-- [Cell Editor 模块化 M2 共享 CPU/GPU 资源](development/cell-editor-modularization-m2-2026-09-25.md)
-- [Cell Editor 模块化 M3 UI 前端视图](development/cell-editor-modularization-m3-ui-2026-09-25.md)
-- [Cell Editor 模块化 M3 Blueprint 前端视图](development/cell-editor-modularization-m3-blueprint-2026-09-25.md)
-- [Cell Editor 模块化 M3 Scene 前端视图](development/cell-editor-modularization-m3-scene-2026-09-25.md)
-- [Cell Editor 模块化 M4 资源预览与持久缩略图](development/cell-editor-modularization-m4-2026-09-25.md)
-- [Cell Editor 模块化 M5 Project Browser 前端](development/cell-editor-modularization-m5-browser-2026-09-25.md)
-- [Cell Editor 模块化 M5 文档 Host 装配](development/cell-editor-modularization-m5-host-2026-09-25.md)
-- [Cell Editor 模块边界与声明式界面缺口审查](development/cell-editor-modularization-gap-audit-2026-09-26.md)
-- [Cell Editor 模块化与声明式界面补全实施计划](development/cell-editor-modularization-implementation-plan-2026-09-26.md)
-- [Cell Editor 模块化补全 P0 当前运行基线](development/cell-editor-modularization-p0-2026-09-26.md)
-- [Cell Editor 模块化补全 P1 静态模板与模块合同](development/cell-editor-modularization-p1-2026-09-26.md)
-- [Cell Editor 模块化补全 P2 Scene 固定界面与所有权纵切](development/cell-editor-modularization-p2-scene-2026-09-26.md)
-- [Cell Editor 模块化补全 P3 稳定动态字段行](development/cell-editor-modularization-p3-2026-09-26.md)
-- [Cell Editor 模块化补全 P4 Blueprint 声明式文档切片](development/cell-editor-modularization-p4-blueprint-2026-09-26.md)
-- [Cell Editor 模块化补全 P5 UI 声明式文档切片](development/cell-editor-modularization-p5-ui-2026-09-26.md)
-- [Cell Editor 模块化补全 共用层级展示机制](development/cell-editor-modularization-hierarchy-shared-2026-09-26.md)
-- [Cell Editor 模块化补全阶段施工状态](development/cell-editor-modularization-progress-2026-09-26.md)
-- [Web 蓝图局部编辑与提交响应方案（待评审）](architecture/web-blueprint-incremental-editing.md)
-- [系统改进计划与实施方案（提案）](development/system-improvement-plan.md)
-- [EUI 通用布局能力实施方案（提案）](development/eui-layout-implementation-plan.md)
-- [项目会话与 Explorer 实施计划](development/project-session-explorer-implementation-plan.md)
-- [图标资源管理首期实施与验收方案](development/icon-resource-management-plan.md)
-- [图标资源管理实际验证记录](development/icon-resource-management-validation.md)
-- [图标产品接入与原生/Web 验收](development/icon-resource-management-followup.md)
-- [可缩放 SVG 实施与验收（G0–G4 已实施，待用户验收）](development/canvas-svg-implementation-plan.md)
-- [Cell 3D / 3D Tools / 课件特效实施步骤（提案）](development/three-d-implementation-plan.md)
-- [内燃机课件准备：3D 实施与 Mac 验收计划（已批准，8 步）](development/engine-courseware-3d-plan.md)
-- [内燃机交互课件与体积效果接入（2026-10-13，已批准）](development/engine-interactive-courseware-plan-2026-10-13.md)
-- [内燃机交互课件阶段交付与验收（2026-10-13）](development/engine-interactive-courseware-acceptance-2026-10-13.md)
-- [课件特效施工与验证记录](development/courseware-effects-implementation.md)
-- [课件特效验收项目生成及播放说明](development/courseware-effects-acceptance.md)
-- [内燃机课件 3D 实施与验收记录](development/engine-courseware-3d-progress.md)
-- [三维与课件特效实施记录](development/three-d-implementation-progress.md)
-- [三维系统源码审计（2026-09-08）](history/three-d-system-audit-2026-09-08.md)
-- [图标、二维图形与三维资源总体路线（后续参考）](development/icon-and-graphics-implementation-plan.md)
-- [文档维护规则](development/documentation-guide.md)
-
-## 决策
-
-- [架构决策记录](adr/README.md)
-
-## 模块文档
-
-- [Cell ID](../id/README.md)
-- [Cell Semantics](../semantics/README.md)
-- [Cell Permission](../permission/README.md)
-- [Cell Project](../project/README.md)
-- [Cell Core](../core/README.md)
-- [Blueprint](../blueprint/README.md)
-- [蓝图函数库 SDK](../blueprint_function/README.md)
-- [蓝图函数标签宏](../blueprint_function_macros/README.md)
-- [Database](../db/README.md)
-- [Blueprint Editor](../editor/blueprint/README.md)
-- [UI Editor 作者模型](../editor/ui/README.md)
-- [Scene / Prefab 作者模型](../editor/scene/README.md)
-- [Input](../input/README.md)
-- [Cell Graphics](../graphics/README.md)
-- [Cell Icons](../icons/README.md)
-- [EUI](../eui/README.md)
-- [EUI Components](../eui_components/README.md)
-- [EUI Winit 平台宿主](../eui_winit/README.md)
-- [Math](../math/README.md)
-- [Render](../render/README.md)
-- [Animation](../animation/README.md)
-- [Performance](../perf/README.md)
-- [Cell Editor 统一正式应用](../app/cell_editor/README.md)
-- [Cell Editor CLI 独立命令行入口](../app/cell_editor_cli/README.md)
-
-阅读顺序建议：开发功能时先看系统概览，再进入目标模块 README；实现界面时同时
-查看 UI 产品规范和对应视觉稿。Editor 输入与作品操作必须同时遵守[统一边界契约](architecture/editor-interaction-command-contract.md)。只有需要理解历史决策时才阅读 ADR。
-实施计划与审查记录需结合页首状态、提交和验证范围阅读，不能把建议或历史目标当作当前已验收 API。
+- [愿景](product/vision.md) · [术语](product/terminology.md) · [Cell Editor PRD](product/cell-editor-prd-v0.1.0.md)。
+- [Blueprint PRD](product/blueprint-editor-prd-v0.1.0.md) · [UI PRD](product/ui-editor-prd-v0.1.0.md) · [Scene PRD](product/scene-editor-prd-v0.1.0.md)。产品文档说明目标，不作为实现状态或 API 参考。
+- [UI 产品规范](product/ui/README.md)约定行为；[视觉设计工作区](../design/README.md)保留视觉稿和评审，按稿件状态使用。

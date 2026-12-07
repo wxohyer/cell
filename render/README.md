@@ -1,13 +1,11 @@
 # Render 模块说明
 
 `render` 提供共享 GPU 设备、UI 绘制、图集、矩阵转换和帧调度能力。
-旧三维实验已按 [ADR-0027](../docs/adr/0027-three-d-domain-and-effects.md) 退役；
-静态三维 Scene/Model 预览入口见 [three_d](docs/static-scene-preview.md)，光照档案、编辑器接线与
-其它阶段进度见[实施记录](../docs/development/three-d-implementation-progress.md)。
+三维入口见[静态 Scene/Model 预览](docs/static-scene-preview.md)，领域边界见 [ADR-0027](../docs/adr/0027-three-d-domain-and-effects.md)。
 
-核心 `pathtrace` 仍为可选能力。Editor 默认构建包含它，模型预览光追在系统设置里默认关闭。正式 RenderRecipe GUI 与单配方 CLI
-复用本模块核心；GUI 当前仅提供 Denoise Off 预览，Native CLI 支持 PNG／线性 EXR 与可选
-CPU OIDN。启用模型预览光追后，Model 浏览器在动画未播放时使用临时光追（节点动画按暂停帧取样）。Material/Scene 视口光追、正式 Compare、Trace 批量与 Bake 仍属后续范围。
+`render` 默认不启用 Cargo feature；`pathtrace` 提供光追核心，`pathtrace-denoise-oidn` 在
+Native 上增加 CPU OIDN 适配。Editor 默认构建包含 `pathtrace`，模型预览光追在系统设置里默认关闭。
+RenderRecipe GUI 与单配方 CLI 复用同一核心；GUI 预览只提供 Denoise Off，Native CLI 支持 PNG／线性 EXR 与可选 CPU OIDN。启用模型预览光追后，Model 浏览器在动画未播放时使用临时光追（节点动画按暂停帧取样）。Material/Scene 视口光追、正式 Compare、Trace 批量与 Bake 仍属后续范围。
 当前逐材质支持域、实时近似及入口限制见[支持表与收尾计划](../docs/development/path-tracing-closeout-plan-2026-10-12.md)，
 CLI 参数见[无窗口配方命令](../app/cell_editor/docs/render-recipe-cli.md)。
 
@@ -26,7 +24,7 @@ CLI 参数见[无窗口配方命令](../app/cell_editor/docs/render-recipe-cli.m
   可显式启用内置 HDR 工作室 IBL 与[单主方向光阴影](docs/directional-shadows.md)。
 - [实时透射预览](docs/raster-transmission.md)：薄片/实体折射、屏幕颜色粗糙过滤与厚度吸收近似。
 - [厚玻璃与粗糙玻璃](docs/solid-glass.md)：正式路径追踪的闭合几何、介质边界与有限能力。
-- `effects`：冻结课件粒子与 UV 代理表面、线性 HDR/只读深度绘制；见[特效绘制合同](docs/courseware-effects.md)。
+- `effects`：课件粒子和 UV 代理表面；见[特效绘制合同](docs/courseware-effects.md)。`fire_preview`：供宿主组合的 [Fire](../fire/README.md) 烟火 GPU 预览。
 - `pathtrace`：默认关闭的[统一 PBR 路径追踪核心](docs/path-tracing.md)，由宿主驱动离屏准备、编码与完成（SAH BVH、Skyline 贴图图集、空间功率 LightTree、GPU 实时 3D Turquin 多散射 LUT、模块化特化 Megakernel 与零延迟 HDR Resolve）。
 - [各向异性金属](docs/anisotropic-metal.md)：标量参数、匹配方向能量、切线坐标与光栅近似。
 - [固定配方的 Trace 参数转换](docs/recipe-trace-input.md)：共用相机与追踪字段映射，在 f64 中合并来源和准备原点。
@@ -72,7 +70,7 @@ fill、stroke 和 glow coverage；默认圆角矩形仍走无纹理 analytic qua
 
 ## 依赖边界
 
-- `render` 当前直接依赖的 Cell crate 是 `cell_graphics`、`cell_3d`、`math`、`eui` 和 `input`；
+- `render` 当前直接依赖的 Cell crate 是 `cell_graphics`、`cell_3d`、`cell_fire`、`math`、`eui` 和 `input`；
   平台及第三方依赖以 [Cargo.toml](Cargo.toml) 为准。
 - CPU 二维 UiMesh、SVG 规范化与三角化属于 `cell_graphics`；render 消费这些数据并拥有 GPU 准备/提交。
 - CPU 三维格式、校验、解码与实例投影属于 `cell_3d`；render 只消费宿主冻结的资源快照，不读 ProjectSession 或来源文件。
@@ -157,7 +155,8 @@ FrameGraph 声明 DepthSnapshot 的复制依赖和 DepthOverlay 的采样依赖�
 
 生产者向目标输出**经过显示变换的线性预乘颜色**，alpha 保持线性；sRGB 格式负责
 存储编码/采样解码。UI 合成只应用 tint 和自身输出编码，不再次执行场景曝光。
-单层、单 mip、单采样的目标由 registry 创建；目标保留 `RenderContext::shared_device()` 的共享所有权身份，跨设备注册在
+普通外部生产者使用 registry 创建单层、单 mip、单采样目标；与下文空间 UI 目标区分。
+目标保留 `RenderContext::shared_device()` 的共享所有权身份，跨设备注册在
 创建 bind group 前拒绝。注册表之间须传同一设备 `Arc` 的 clone；单独包装相同 wgpu handle
 也按不同所有权域处理。不能依赖 wgpu 设备 handle 的 Eq 判断跨 Instance 身份。目标的尺寸、格式和预算错误不会覆盖旧注册。
 默认限制 64 个注册图像、256 MiB、最长边 8192（同时受设备上限约束）。
@@ -186,15 +185,19 @@ UI 离屏目标由独立的 `ui::target_pool::UiTargetPool` 管理，不占用�
 `output` 取得已提交的指定代次，`frame_output` 也可取得本 encoder 前序 pass 的产物。
 缓存分别统计编码、提交、GPU 完成、命中、回退及目标峰值字节。
 图集添加新项或扩容时保留已烘焙像素。独立 SVG 与光栅图像可在离屏表面内直接绘制，仅计划外实时外部纹理继续直绘。
-显式空间导出目标默认使用 `UiSurfaceTargetSpec::Spatial`（`Rgba8UnormSrgb` 与自动 GPU Mipmap 链），
-三维侧既可由 `three_d::ui_surface::UiWorldRenderer` 以各向异性过滤绘制平面/圆弧，也可经 `StaticSceneRenderer::set_dynamic_ui_materials` 动态绑定到任意 3D 模型材质的 `BaseColor` / `Emissive` 槽。
+普通缓存分区使用窗口格式和单 mip；显式空间导出默认用 `UiSurfaceTargetSpec::spatial_default()`，
+即独立 `Rgba8UnormSrgb` 和在同一 encoder 生成的完整 mip 链。三维光栅端使用 8× 各向异性采样：
+`UiWorldRenderer` 绘制平面／圆弧，`StaticSceneRenderer::set_dynamic_ui_materials` 将同一类纹理绑定
+到[模型材质](../three_d/docs/ui-surfaces.md#模型材质贴图)，不修改作品资产。
 默认上限为 16 项、单张 8 Mi 像素、每帧 10 Mi 像素与 8 层依赖。
 目标和缓冲计入现有设备预算，构网及初始化消耗当帧 CPU 和动态上传预算。
 
 ## 整层 UI 保留合成（RetainedUiLayer）
 
 `ui::retained_layer::RetainedUiLayer` 在 3D 场景或光追持续刷新而 UI 未变化时，按实时 `ExternalImage` 视口自动划分静态 UI 段，
-在变更首帧直绘、静止后一次烘焙、后续帧以全屏三角形 blit 合成静态 UI 段并直接绘制实时外部视口。
+在变更首帧直绘、静止后烘焙；复用帧每个静态段只做全屏三角形合成，实时外部视口仍直接绘制。
+这不是零 UI pass、零 GPU 工作或固定帧率保证。Host 接入和开关见
+[eui_winit](../eui_winit/README.md#声明式容器的离屏绘制)。
 真实 GPU 回归 `ui::retained_layer::tests::retained_ui_layer_composites_live_3d_viewport_with_zero_ui_rerasterization`
 覆盖 `Bgra8UnormSrgb` 与 `Bgra8Unorm` 下的实时视口切换、半透明 HUD 叠加与弃帧恢复，须通过 `--ignored` 显式执行。
 

@@ -129,7 +129,7 @@ Busy／切图失效、零／多参数及长名称，并补保存重开和实际�
 Draft 代次，旧确认不清新草稿；IME preedit 不被规范化值覆盖。显示延续只使用 Host 核准的
 旧 snapshot／root lease，确认仍需原 Project Command 准入。Native 与真实新包的
 编辑／取消／SDK运行／保存冷开范围及 Web、慢盘未验项见
-[S2输入证据](../../docs/evidence/blueprint-storage-s2-input-2026-11-02/README.md)。
+[S2输入证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-s2-input-2026-11-02/README.md)。
 
 ## 界面入口
 
@@ -158,10 +158,8 @@ Draft 代次，旧确认不清新草稿；IME preedit 不被规范化值覆盖�
 
 ## 验证与详细记录
 
-默认 Reference 项目中普通独立蓝图的节点新增、移动、删除接入及当前验收状态，见
-[节点编辑第一版](../../docs/development/blueprint-node-editing-v1.md)；连接、断开、替换及
-保存冷开的当前状态见[连线编辑第二版](../../docs/development/blueprint-wire-editing-v2.md)。
-存在前端意图不代表所有领域操作都已具备持久 producer。
+当前文档工程的普通独立蓝图编辑见[领域接入](../../editor/blueprint/README.md#按文档打开的工程)。
+[节点编辑第一版](../../docs/development/blueprint-node-editing-v1.md)与[连线编辑第二版](../../docs/development/blueprint-wire-editing-v2.md)保留 Reference 阶段的验收范围。前端意图不代表当前会话一定支持该操作。
 
 普通独立图的常量与节点参数按原 Inspector schema 编辑，经 `blueprint.property_set`
 进入同一个 Project Command；文字输入仅更新本地缓冲，Enter 或字段失焦确认一次，

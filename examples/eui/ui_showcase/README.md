@@ -10,15 +10,17 @@
 
 ## 运行
 
+先按[验证矩阵](../../../docs/development/validation-matrix.md)核对 LFS 字体，再从工作区根运行：
+
 ```bash
-cargo run -p ui_showcase
+cargo run --locked -p ui_showcase
 ```
 
 Web：
 
 ```bash
 cd examples/eui/ui_showcase
-trunk serve
+trunk serve --locked
 ```
 
 macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准 `.app` 的
@@ -27,7 +29,7 @@ macOS 自动化或发布检查可把 `target/{profile}/ui_showcase` 放入标准
 优先使用系统 UI 字体，Web 使用逻辑 `system-ui`，两者最终都能回退到 Cell 内置字体。
 
 窗口默认使用 1600 × 1000 逻辑像素，最小尺寸为 1180 × 720。
-视觉检查时可用 `UI_SHOWCASE_PAGE=composites cargo run -p ui_showcase` 直接打开指定分类；
+视觉检查时可用 `UI_SHOWCASE_PAGE=composites cargo run --locked -p ui_showcase` 直接打开指定分类；
 可选值与左侧路由一致，例如 `general`、`data-entry`、`feedback`、`layout` 和
 `diagnostics`、`icons`、`vectors` 和 `formulas`。
 
@@ -247,9 +249,8 @@ Theme 重新解析声明式 CSS Token，并让根 Canvas、基础容器、组合
 切换使用 `DeclarativeUi::set_theme` 原地更新，保留 Widget ID、未提交输入、当前页面与字体
 图集及其 Retina 缩放；不会重新构建组件实验室。
 
-展示清单原有 50 个 EUI 视觉单元，本次 BorderBeam 新增 1 个，按 General 装饰控件归类，
-并提供独立验收页；现为 51 个 EUI + 7 个组合控件，合计 58。
-这是展示清单数量，不是声明式工厂注册标签数或所有 Rust 类型数。
+本示例显式启用 `eui/all-widgets`。页面是代表性视觉场景，不是控件或工厂标签盘点；
+当前正式标签与 feature 见 [控件总表](../../../eui/docs/component-catalog.md)。
 
 Navigation 页包含声明式 `Breadcrumb`：单级默认路径、祖先激活、整体禁用、空路径和
 230 px 窄容器中的长路径；长路径还包含重复标签与禁用祖先。点击可用祖先或使用键盘
@@ -260,15 +261,15 @@ Data Display 页的 Rust API 示例包含完整 Inspector：可搜索属性、Co
 已修改过滤、高级属性、默认值恢复，以及由标准 TextInput/Switch/Select/Number Widget
 组成的属性行。
 
-Frame CPU mesh 对比使用 `cargo bench -p eui --bench frame_render`，分别覆盖 1000 个
+Frame CPU mesh 对比使用 `cargo bench --locked -p eui --bench frame_render`，分别覆盖 1000 个
 analytic、NineSlice 和 SDF fill/stroke/glow Frame。
 
 ## 验收证据
 
-- `cargo test -p ui_showcase`：构建、路由和首帧几何；
-- `cargo run -p ui_showcase`：桌面指针、键盘、浮层、滚动和视觉检查；
-- `cargo check -p ui_showcase --target wasm32-unknown-unknown`：Web 目标编译；
-- `cd examples/eui/ui_showcase && trunk serve`：浏览器 WebGPU、输入、浮层和视觉检查；
+- `cargo test --locked -p ui_showcase`：构建、路由和首帧几何；
+- `cargo run --locked -p ui_showcase`：桌面指针、键盘、浮层、滚动和视觉检查；
+- `cargo check --locked -p ui_showcase --target wasm32-unknown-unknown`：Web 目标编译；
+- `cd examples/eui/ui_showcase && trunk serve --locked`：浏览器 WebGPU、输入、浮层和视觉检查；
 - 桌面运行与 wasm 编译都不能替代实际浏览器验收。
 
 ## 性能基准
@@ -277,7 +278,7 @@ Showcase 同时是 EUI 的消费方性能基准，覆盖历史兼容帧、transi
 以及 12 帧 Drawer Portal 动画：
 
 ```bash
-cargo bench -p ui_showcase --bench showcase
+cargo bench --locked -p ui_showcase --bench showcase
 ```
 
 常规渲染应保持一个 GPU batch/draw call；CPU paint range 数只用于验证 painter order，
@@ -340,7 +341,7 @@ GPU 诊断来自真实宿主帧统计，显示累计矢量准备次数、累计�
 保持零 Layout、零 mesh_changed，并复用同一最终 mesh Arc。全页探针需要显式运行：
 
 ```bash
-CELL_UI_WALK_OUTPUT=/Volumes/App/codex/cell-ui-full-audit-2026-10-17/showcase-walk.json \
+CELL_UI_WALK_OUTPUT=/tmp/cell-showcase-walk.json \
 cargo test --locked -p ui_showcase --lib all_pages_runtime_performance_walkthrough -- --ignored --nocapture
 ```
 
@@ -415,7 +416,7 @@ Clear 完整点击保焦，以及视口边缘面板与独立列滚动。编译/�
 [TimePicker 合同](../../../eui/docs/time-picker.md)。
 
 TimePicker 的默认包回归与作者 Session 回归是两个门：后者显式运行
-`cargo test --locked -p ui_editor --features memory-first-authoring time_picker --lib`，
+`cargo test --locked -p ui_editor --features memory-first-authoring,time-picker --lib`，
 覆盖正式 Command 接受未保存作者状态、非法候选原子拒绝、SaveAll 与冷开。
 
 ## Radio 验证卡
@@ -438,10 +439,9 @@ Extra 真实按钮、span/filled、空列表、窄宽容器响应式。搜索 `d
 Native 也可设置 `UI_SHOWCASE_PAGE=descriptions`。按钮只更新演示状态，不执行作品编辑。
 合同与 feature 边界见 [Descriptions](../../../eui/docs/descriptions.md)。
 
-## ContextMenu 三版源码改造
+## ContextMenu
 
 Navigation 的 Rust 示例增加分组/分隔、shortcut、danger、checkbox/radio和级联。
 网格/排序由示例Host接收StableId后回投，菜单不会伪造业务设置成功；主题继承由稀疏
 StylePatch保留。菜单显式打开和周期重排使用不同API。
-本次仅编码与静态检查，未构建或实际运行；完整合同与后续验收见
-[ContextMenu](../../../eui/docs/context-menu.md)。
+菜单接口与验证边界见 [ContextMenu](../../../eui/docs/context-menu.md)。

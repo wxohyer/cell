@@ -83,5 +83,5 @@ Native 通过正式 Open 打开导出目录，Web 通过正式目录选择器 Im
 视觉位置和双端撤权仍须分别保留实际应用证据。
 
 本版已由中心完成分层回归、Native/Web v3 实际运行、绑定确认/同选/取消、撤权与保存冷重开。
-结果、历史失败与覆盖限制见[本版验收](../../../docs/evidence/blueprint-scene-animator-2026-10-16/README.md)，
+结果、历史失败与覆盖限制见[本版验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-scene-animator-2026-10-16/README.md)，
 这些结果不代表后续公开属性、外部 Host、进程隔离或同步 Function 已验收。

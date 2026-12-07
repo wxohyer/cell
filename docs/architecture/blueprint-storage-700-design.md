@@ -1,5 +1,9 @@
 # 600～700 节点蓝图的编辑与存储设计
 
+> **Reference 代专项设计与验收历史。** 文中的阶段号、旧 wire 基线及长历史指标只适用于
+> 当时的授权与样本。正式文档工程的历史与打开规则见[文档分区设计](document-scoped-project-storage.md)；
+> [存储与具体类型解耦](storage-type-independence-contract.md)和[内存权威与恢复](project-memory-persistence-contract.md)继续适用。
+
 日期：2026-10-30。审查基线：`d7d6913c1adc282e33a6751f6aba15fa600bf365`，
 工作区分支 `file-storage`。2026-10-30用户授权实施，2026-11-01批准按两条强制契约
 修订规划；当前S1进行通用化及Pin身份收口。既有有限交付见实施记录，新增协议和

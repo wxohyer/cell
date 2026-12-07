@@ -35,7 +35,7 @@ Web 的 metadata 仍可能读取已有 JS 单值，故不把上述计数称作 I
 正式 SDK 父／新子进程，以及真实 IDB abort／intent Unknown／final Unknown 三门已通过。
 新增六项浏览器门、原 Native reader 九项也已实际通过。当前正式GUI将gain从1确认到2，
 只产生一次作者变更并运行输出8；保存正常退出后，新PID冷开完整记录一致，再运行8并
-正常退出。见[阶段验收与原始收据](../evidence/storage-core-persistence-2026-11-01/README.md)。
+正常退出。见[阶段验收与原始收据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/storage-core-persistence-2026-11-01/README.md)。
 生成物位于 `/Volumes/App/codex/cell-blueprint-storage-700-20261030/core-framework-20261101`。
 
 原 `saved_document_root_reader` 测试使用 Native `pollster` harness，九个测试体不变，
@@ -62,5 +62,5 @@ ImageId复算共用原会话／预算／历史／保存恢复。没有引入Blue
 中立A/B正式Native/Web测试、三项安全门、N/M及两种Unknown、新PID Writable接租、
 多角色辅助块物理损坏拒绝，以及原SDK普通编辑回归已通过。见
 [设计](../architecture/domain-resource-transactions-design.md)与
-[验收收据](../evidence/domain-resource-transactions-2026-11-01/README.md)。
+[验收收据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/domain-resource-transactions-2026-11-01/README.md)。
 后续Blueprint G2只接领域创建计划／当前来源根，不重新建立依赖事务、持久格式或历史。

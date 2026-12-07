@@ -1,11 +1,8 @@
 # 系统架构概览
 
-> 更新日期：2026-09-10
-> 本文描述当前已经落入 Cargo Workspace 与源码的系统结构；
-> 尚未完成的能力会明确标记为“部分实现”或“规划中”。精确依赖、API 和平台支持范围以
-> `Cargo.toml`、各 crate 源码及测试为最终事实来源。
-> 实现状态不等于全平台验收通过；基线 `6c1f17a` 的失败与待验证项见
-> [项目审查记录](../development/cell-project-review-2026-09-07.md)。
+> **系统分层导读。** 项目部分已按文档分区入口更新。其他领域的能力、平台与 API 以各 crate
+> 的 README、Cargo manifest 和源码为准；2026-09 的产品及成熟度记录不作为当前验收。
+> 规范、当前实现与历史设计的入口见[架构导航](README.md)。
 
 Cell 是一个以 Rust 构建的图形化编程语言与编辑器工作区，目标是在桌面端与 Web 端提供统一的
 项目管理、节点编辑、UI 编辑、Scene/Prefab 编辑、执行、调试、输入和渲染体验。
@@ -176,9 +173,9 @@ flowchart TD
 
 ## 项目工作台的权威数据流
 
-统一编辑器围绕一个项目级写入边界工作。在一个 `cell_editor` 运行态中，一个打开项目只创建一个
-`ProjectSessionHandle`、一个 Project Browser、一个项目级 OperationHistory 和一个
-EditorRegistry。切换 Blueprint、UI 或 Scene 编辑器不会重新打开项目，也不会复制资源树或撤销栈。
+统一编辑器围绕一个项目级写入边界工作。Project Browser 和各领域编辑视图共享该项目的
+会话权威。当前文档工程以 `ProjectDocumentProjectHandle` 打开工程，以文档会话句柄打开
+编辑文档。同一文档的多视图共享一份内存历史；不是每个 Widget 一份，也不是工程复用一个全局栈。
 
 ```mermaid
 flowchart LR
@@ -189,12 +186,12 @@ flowchart LR
     Editors["Blueprint / UI / Scene Editors"]
     App["app/cell_editor\n命令与组合"]
     Store["ProjectStoreProvider\n发现 / 创建 / 打开 / 用户状态"]
-    Session["ProjectSessionHandle\nQuery / Command / Adapter / External"]
+    Session["ProjectSession\n项目与文档命令 / 查询"]
     Policy["Revision + Permission + Validation"]
     Adapter["领域 Adapter\nSemantic Action"]
-    ChangeSet["ProjectChangeSet"]
-    History["项目级 Undo / Redo / Checkpoint"]
-    DB["db Resource State"]
+    ChangeSet["原子作者事务与完整 Diff"]
+    History["每个打开文档的 Undo / Redo"]
+    DB["作者根 / Saved 根 / 检查点"]
     Storage["cell_storage 后端"]
     Projection["Explorer / Catalog / Semantic Diff"]
 
@@ -227,14 +224,15 @@ flowchart LR
 
 - 列举、创建、打开和删除能力声明；
 - `ProjectLocator::DesktopPath`、`BrowserProject` 和 `RemoteProject` 的类型化路由；
-- 创建或返回统一的 `ProjectSessionHandle`；
+- 通过 `create_document_project` / `open_document_project` 创建或打开正式文档工程；
 - 保存 Project Browser 等项目级用户状态，但不把这些视图状态写入项目 Undo 历史。
 
 应用不得把原生路径、IndexedDB 数据库名或远程对象键当作一个伪统一文件系统。
 
 ### ProjectSession
 
-`ProjectSessionPort` 由四组高层端口组成：
+既有 `ProjectSessionPort` 按以下职责分组；当前文档工程由 `ProjectDocumentSessionPort`
+提供工程和文档会话入口。编辑器接线见[选择工程](../../app/cell_editor/src/project_controller/saved_open.rs)。
 
 - **Query**：Manifest、Explorer Snapshot、Catalog、History 状态，以及授权领域发现；
 - **Command**：项目命令与 prepare_command / apply_prepared 审阅后应用；
@@ -256,37 +254,19 @@ Project Browser 的创建、重命名、移动、复制、删除、导入、撤�
 2. 校验调用 Principal 的能力和作用域；
 3. 校验 expected Revision，拒绝陈旧写入；
 4. 通过领域 Adapter 应用业务规则；
-5. 生成原子、可逆的 `ProjectChangeSet`；
-6. 更新 Resource State、OperationHistory 和投影；
-7. 返回稳定状态码、Diagnostic、Diff 和新 Revision。
+5. 为实际修改生成完整 Diff，原子安装新的作者状态并更新适用历史；
+6. 返回带原命令身份的结果。作品接受、恢复性持久化和精确 Saved 均按各自边界报告。
 
-撤销/重做属于项目，不属于某个 Widget、Panel、Tab 或编辑器实例。Browser 的导航历史、显隐、滚动、
-Tiles/List 和最大化按钮状态属于用户表现状态，不进入项目事务历史。
+文档历史由会话托管，Undo/Redo 合计最多 100 步；最后一个编辑视图关闭后释放，冷重开不恢复该
+内存列表。精确 Saved 与已达到恢复边界的作者状态分别恢复。Browser 的导航、滚动与显示偏好
+不进入作品事务历史。见[内存与恢复契约](project-memory-persistence-contract.md)。
 
 ## 工程容器与资源模型
 
-Desktop 可编辑工程使用 `.cell/` 目录容器：
-
-```text
-MyProject.cell/
-├── project.json
-├── Content/
-│   ├── UI/
-│   ├── Blueprints/
-│   ├── Documents/
-│   ├── Scenes/
-│   └── Assets/
-└── .cell/
-    ├── HEAD.json
-    ├── catalog.json          # 受管格式版本屏障
-    ├── publication/
-    ├── objects/
-    ├── refs/
-    ├── journal/
-    └── migrations/
-```
-
-受管发布与旧格式迁移见[状态格式 v2](project-state-format.md)。核心身份和生命周期如下：
+正式可编辑工程使用 `cell-document-project` v3。Desktop 以 `.cell/` 目录容器持有
+Bootstrap、原子 HEAD 和数据段，Web 用已登记工程的浏览器存储承载同一文档格式。
+打开时检查项目提交点和有界日志；具体文档通过目录按需读取。版本及 Native 离线工具见
+[格式基线](format-baseline.md)。核心身份和生命周期如下：
 
 | 对象 | 含义 |
 | --- | --- |
@@ -300,9 +280,9 @@ MyProject.cell/
 | `WorkingCopy` | 尚未形成永久资源版本的领域编辑状态 |
 | `Tombstone` | 可由历史恢复的已删除资源或目录信息 |
 
-`Content/` 是作者可识别的源文件外壳，`.cell/` 保存资源目录、对象和恢复数据；可重建缓存进入
-`cache://`，不作为权威项目数据。`.cellarchive` 和 `.cellpack` 的容器种类及扩展名已经定义，
-但完整归档、发布、签名、版本解析和挂载协议仍属于后续工作。
+Project Browser 的资源路径是目录投影，不是可以替代工程提交的 `Content/` 源树。
+`.cellpack` 用于作者资源交换，`.cellapp` 用于发布运行，两者均不是可直接编辑的工程；
+`.cellarchive` 是规划的工程归档。可重建 `cache://` 不作为权威项目数据。
 
 资源内核、工程布局和加载目标分别见[文档与资源管理系统](document-resource-system.md)与
 [工程容器格式](project-container-format.md)。
@@ -315,10 +295,10 @@ MyProject.cell/
 - Primary Side Bar 显示当前领域的 Blueprint Members/Palette、UI Hierarchy 或 Scene Hierarchy；
 - Secondary Side Bar 用作 Inspector；
 - EditorRegistry 按 `AssetKind` 将资源路由到 Blueprint、UI、Scene/Prefab 或通用 Inspector；
-- 所有编辑器共享同一 ProjectSession、Catalog、Revision 和 History；
+- 所有编辑器共享项目会话和目录权威，Undo/Redo 按文档会话定位；
 - Native 项目 Future 在线程执行器中完成，Web 使用 `spawn_local`，Controller 通过统一队列轮询结果。
 
-Project Browser v2 当前已经提供：
+以下 Project Browser v2 清单保留早期工作台的对照范围，不是当前能力表。该阶段已提供：
 
 - 可分别显隐的 Source Tree 与 Asset View；
 - 两列同显时，Tree 只显示 source 与目录，Asset View 显示 CurrentLocation 的直接子项；
@@ -337,8 +317,8 @@ Project Browser v2 当前已经提供：
 - Library/Package 的实际后端、发布、版本解析和挂载；
 - 大目录分页、增量子树查询和跨启动完整 Workbench/Panel 几何持久化。
 
-当前目录结果不等于索引查询：Desktop/Web 的投影仍遍历 Catalog 进行筛选，Remote 从完整缓存
-快照裁剪；可见范围绘制与底层查询复杂度需要分别验证。
+当时 Desktop/Web 的目录投影遍历 Catalog，Remote 从完整缓存快照裁剪。可见范围绘制与
+底层查询复杂度仍须分别验证，不能从此旧记录推断当前分页成本。
 详细行为见[项目会话、单一 Project Browser 与统一事务系统](project-session-explorer.md)和
 [Project Browser 产品规范](../product/ui/project-explorer.md)。
 
@@ -445,9 +425,11 @@ Desktop 与 Web 共享领域文档、项目命令、EUI 组件和编辑器逻辑
 Transport 或 Host Adapter 内。具体能力矩阵见[平台模型](platform-model.md)，远程项目协议见
 [远程项目 Gateway 与会话协议](remote-project-gateway.md)。
 
-## 当前成熟度
+## 2026-09 成熟度快照
 
-| 范围 | 状态 | 当前结论 |
+以下列出早期系统集成的历史范围，不用于判断当前功能或支持平台；现在从[各模块与契约入口](README.md)查证。
+
+| 范围 | 当时状态 | 当时结论 |
 | --- | --- | --- |
 | 类型化 ID、权限、虚拟存储 | 已实现 | 已形成低层基础 crate 和明确反向依赖禁令 |
 | Resource Catalog、Blob、Revision、ChangeSet、History、Checkpoint | 已实现基础 | 高级迁移、派生产物、发布包和大文件分块仍需继续完善 |

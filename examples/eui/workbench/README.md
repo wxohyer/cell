@@ -16,13 +16,13 @@ TitleBar 内建。
 ## 运行
 
 ```bash
-cargo run -p eui_workbench
+cargo run --locked -p eui_workbench
 ```
 
 可直接启动视觉验收预设：
 
 ```bash
-CELL_WORKBENCH_PRESET=primary-right-panel-right cargo run -p eui_workbench
+CELL_WORKBENCH_PRESET=primary-right-panel-right cargo run --locked -p eui_workbench
 ```
 
 其它预设为 `primary-right`、`panel-left`、`panel-right`、`centered` 和 `merged-views`；
@@ -31,7 +31,7 @@ CELL_WORKBENCH_PRESET=primary-right-panel-right cargo run -p eui_workbench
 主题验收：
 
 ```bash
-CELL_WORKBENCH_THEME=light cargo run -p eui_workbench
+CELL_WORKBENCH_THEME=light cargo run --locked -p eui_workbench
 ```
 
 未设置时使用 Dark Theme；两套主题共享同一份 `token(...)` CSS。
@@ -40,15 +40,13 @@ Web：
 
 ```bash
 cd examples/eui/workbench
-NO_COLOR=false trunk serve --release
+NO_COLOR=false trunk serve --locked --release
 ```
 
 默认优先 WebGPU；内嵌浏览器出现不可呈现的 WebGPU surface 时，可用
 `http://127.0.0.1:8080/?backend=webgl` 验证 WebGL2 后备。
 
-当前阶段先完成 Workbench 功能和交互，再进行专项 Web 体积优化。现有产物基线、字体占比、
-功能开发期间的约束和后续优化顺序见
-[Workbench Web 体积基线与后续优化](docs/web-size-baseline.md)。
+早期构建体积和字体占比见[历史 Web 体积基线](docs/web-size-baseline.md)，不要作为当前产物尺寸。
 
 ## 覆盖范围
 
@@ -114,7 +112,7 @@ Canvas，并通过失败回调立即归还 View。
 多窗口宿主启用后可直接启动 Floating View 验收：
 
 ```bash
-CELL_WORKBENCH_FLOAT_ON_START=workbench-rs cargo run -p eui_workbench
+CELL_WORKBENCH_FLOAT_ON_START=workbench-rs cargo run --locked -p eui_workbench
 ```
 
 主窗口首帧后会创建独立 OS 窗口；关闭辅助窗口时，View 自动回到原 Group。
@@ -124,20 +122,20 @@ CELL_WORKBENCH_FLOAT_ON_START=workbench-rs cargo run -p eui_workbench
 ```bash
 CELL_WORKBENCH_FLOAT_ON_START=workbench-rs \
 CELL_WORKBENCH_FLOAT_AUTO_CLOSE_FRAMES=120 \
-cargo run -p eui_workbench
+cargo run --locked -p eui_workbench
 ```
 
 ## 验证
 
 ```bash
-cargo test -p eui_workbench
-cargo check -p eui_workbench --target wasm32-unknown-unknown
-cargo run -p eui_workbench
+cargo test --locked -p eui_workbench
+cargo check --locked -p eui_workbench --target wasm32-unknown-unknown
+cargo run --locked -p eui_workbench
 ```
 
 自动化测试覆盖声明式构建、布局管理命令和首帧可见网格；桌面运行用于检查拖动、光标、
 面板换位、最小窗口和视觉密度。
 
-macOS 自动化检查可将 `target/debug/eui_workbench` 放入标准 `.app` 的
+macOS 自动化检查可将 `target/debug/eui_workbench_desktop` 放入标准 `.app` 的
 `Contents/MacOS/CellWorkbench`，并复用 [`macos/Info.plist`](macos/Info.plist)。稳定的
 `dev.cell.workbench` bundle identifier 只用于定位 QA 窗口。

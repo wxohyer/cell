@@ -1,5 +1,9 @@
 # 项目会话、单一 Project Browser 与统一事务系统
 
+> **长期所有权决策与早期实施记录。** 一项目一作者会话、一个 Project Browser、统一事务入口继续适用。
+> 下文的 M0–M8、Catalog/Content 联合发布及全局历史是早期实现；现行工程的可写门槛、
+> 目录和按文档历史见[文档分区存储](document-scoped-project-storage.md)。
+
 > 状态：已批准架构，M0–M8 基础实施完成。批准日期：2026-08-31。M1 契约和 M2 Desktop
 > MetadataOnly 会话、进程内 Registry、单写者租约、Explorer 投影、共享 ProjectExplorer v1、
 > 三个独立应用的可写 Explorer 接入、M4A 同后端资源事务、M4B Catalog/Content 联合发布和

@@ -15,7 +15,8 @@ panic 的兼容包装，也走同一设备预算。Host 应使用可失败入口
 | SVG compact geometry / gradient tables | 实际 vertex、index、paint、stop buffer 字节数 | vector cache 与准备提交 |
 | SVG resolve / RGBA raster | 实际纹理尺寸乘 4 | PreparedVector Arc、cache 与提交 |
 | SVG 4x MSAA scratch | 实际纹理尺寸乘 16 | 当前 scratch 与准备提交 |
-| ExternalImage target | 实际格式字节数；一个物理 key | target Arc、registry、view 与提交 |
+| ExternalImage target | 按格式与目标尺寸计；一个物理 key | target Arc、registry、view 与提交 |
+| UI 离屏目标 | 独立 `UiTargetPool` 统计；空间目标一并计入 mip 链 | target Arc、pool、消费视图与提交 |
 
 设备总账与消费者工作集使用同一个分配租约；本地 LRU 和旧诊断计数仍提供各子系统的
 逻辑驻留视图，不用于替代设备总账。纹理 view、bind group 不重复收取它们所引用的纹理
@@ -59,6 +60,10 @@ Host 仍负责设备轮询与退出 drain。
 仅接收 `Arc<Device>` 的旧 registry 构造器仍是显式未记账兼容路径。它创建的未记账目标不能
 注册到 managed registry，以防通过旧 API 绕过设备准入；正式 Host 与预览生产者需共享同一
 设备域。跨设备目标在创建采样 bind group 前被拒绝。
+
+`UiTargetPool` 不占外部注册槽，但 UI 离屏纹理仍由同一设备预算与提交租约保活。
+同帧目标由后续 pass 采样时须保留租约；编码、提交与 GPU 完成不是同一回执。
+窗口分区、空间目标及整层合成的使用见[渲染说明](../README.md#二维容器离屏缓存)。
 
 ## Web Trace 管线准备
 

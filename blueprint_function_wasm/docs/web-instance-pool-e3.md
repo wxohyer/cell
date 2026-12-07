@@ -13,7 +13,7 @@ finite/backward检查、取消/预算优先次序与Core原绝对deadline保留�
 r4纯clock3/0、新ChromePool5/0/0通过，新Web实际saved3输出7并保存冷开再次输出7。
 r4首Run同步browser trap的Deadline原红保留，后继一次同saved3独立Run成功；不抹首次拒绝。
 撤销原digest授权后prepare实际拒绝；可见saved3/3nodes2wires及原包保持，未操作作者。
-Web未提供machinefull权威Query/history/cursor，不将可见检查扩写为完整作者权威比较。最终见[本版证据](../../docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/README.md)。
+Web未提供machinefull权威Query/history/cursor，不将可见检查扩写为完整作者权威比较。最终见[本版证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/README.md)。
 
 ## 真实同步执行及实例资格
 

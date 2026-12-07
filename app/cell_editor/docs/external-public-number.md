@@ -42,7 +42,7 @@ Main本轮在C3b提交2911e6e4+67 staged、9450冻结源c9f62de0…上实际通�
 真正Main Web r2构建exit0/source_equal。Node只适配Worker transport，不代替正式Editor窗口。
 原Host99a35/module d2b和原Number3a4f…模块来源分别核对，算法/请求计数/oracle不改。
 旧候选Web没有后补Host factory修补，不能替代本阶段r2；Root现已对51064真正产品完成first/cold及首次write撤权拒绝，窗口事实与限制分列如下。实际门和原log见
-[本版证据](../../../docs/evidence/blueprint-external-public-number-c3c-2026-10-17/README.md)。
+[本版证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-external-public-number-c3c-2026-10-17/README.md)。
 
 Native保留原source与测试scope：40本地包完整dev/build输入，父/子模块正文、macro作用域、
 manifest/lock/toolchain/cfg/helper均受保护；仅两条cfgtest模块声明排序机械正规化、两份不参与

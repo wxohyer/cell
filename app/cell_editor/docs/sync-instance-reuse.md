@@ -9,13 +9,13 @@ App 默认仍为 Fresh；仅显式选择 `qualified-one-slot` 后，才为已有
 
 2026-10-18 合并基线为 `15e7ad2c`。E4 下列实际记录继续绑定各原产品；E5a 已完成当前合并
 修后产品的最小 mount0/Stop、项目 A→B 未授权拒绝/精确授权、保存冷开/重授和 Output 选择/复制，见
-[本版证据](../../../docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)。
+[本版证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)。
 Native ColdFix在同Codex user-data/qualified下正常Quit0后冷开同B，P4/D10 clean和完整Query等保存基线，
 cold0/Stop及OS Copy295B通过。两个初wait退役窗口错误保留，同原Open后继completed/pendingfalse，未重发。
 Webr02作用域与r03Copy分源，18项相关绿也保各source/binary，不叠旧13或改挂旧后端矩阵。
 原合并 A 按钮与原 E4 撤权结果保留原产品范围，不增重复窗口项或重标来源。
 E5a已独立提交`5693864b`；E5b [App成本比较](sync-instance-cost.md)已完成新Native/真实Chrome
-各十二行及严格pair，详见[E5b证据](../../../docs/evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md)。
+各十二行及严格pair，详见[E5b证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md)。
 两端均Fresh创建6对Qualified创建1/复用5；仅每模式五个正式样本，Native复用VM advance
 p95为0.276459ms，高于Fresh0.191917ms。保持Fresh默认/Qualified显式，不从计数、
 Web4ms政策或backend中位数推出稳定全产品或Release收益；原样本继续绑定原产品来源。
@@ -75,6 +75,6 @@ NativeR6对比快照63仅多session.lock/heartbeat，排两非作者lease后61/6
 原Native逻辑坐标36,51六miss与首3错误预期不覆盖，运行截图像素72,103后六事件被接受；遗漏grant的Failed
 operation未重放。cold PID65507约43s发现延迟后未重启即正常Open/Run，live sample不当crash或永久死锁；
 qualified Audio Xrun另列警告。Web不能借Native补完整作者/机器身份，实例化仍不可抢占，不承诺完整sandbox或性能收益。
-精确产品、原失败、实际与静态检查见[E4精选证据](../../../docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/README.md)。
+精确产品、原失败、实际与静态检查见[E4精选证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/README.md)。
 
 最终v2双端UI原收据与可见0/原文已齐。Native使用独立61文件正式保存Button副本，不是handoff内37文件初始导出；旧65507的Quit调用超时仍属unknown，未重发、kill或删除lock。该未知退出与先前cold成功分列，不推断crash；新PID85776已正常启动完成本轮唯一UI Run。

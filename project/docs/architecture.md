@@ -14,9 +14,23 @@
 - 不依赖 UI、渲染、应用或具体领域实现；平台差异收在 cfg 分隔的宿主模块内。
 - 序列化契约版本为 `PROJECT_SESSION_SCHEMA_VERSION`（当前 1），协议变更须同步推进。
 
-## 分层
+## 当前的文档分区会话
 
-crate 内部按「契约 → 内核 → 接入 → 宿主」单向依赖组织，上层不感知下层的存储与平台细节：
+产品作者入口使用 `cell-document-project` v3。先在 [生命周期命令](../src/lifecycle.rs)
+及 [Provider](../src/store.rs) 建立项目，随后由 [`ProjectDocumentSessionPort`](../src/document_session.rs)
+提供按文档读取和事务。Desktop 与 Web 分别从 [原生接入](../src/document_session_native.rs)和
+[浏览器接入](../src/document_session_web.rs) 进入同一 [文档会话内核](../src/document_session_runtime.rs)；
+浏览器注册与整工程导入在 [文档项目注册](../src/web_document_registry.rs)。
+
+文档内核选择同一 HEAD 的作者、精确 Saved、检查点和短日志尾；[工程存储](../src/document_storage.rs)
+管理目录页和不可变段，领域 Adapter 解释目标文档的页组。打开编辑句柄才建立该文档的会话历史，
+保存不重建旧全项目历史。版本识别、普通只读打开和离线升级的边界见 [工程格式](../README.md#当前工程格式与兼容边界)。
+
+## 既有资源会话分层
+
+下表及后续旧 `ProjectResourceSession`、完整 Catalog、全局 `OperationHistory` 与发布流程
+描述独立的既有资源会话；本 crate 的端口与领域职责同样适用，但其具体磁盘表示和历史规则
+不能套用于当前文档会话。crate 内部按「契约 → 内核 → 接入 → 宿主」组织：
 
 | 层 | 当前模块 |
 | --- | --- |

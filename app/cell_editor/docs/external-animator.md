@@ -33,7 +33,7 @@ fuel/deadline不续。主线程安全点持opaque permit，Host callback不重�
 helper30e、目标cfg、模块正文及原组件范围保持。当前是静态继承收口，没有新Main测试、
 Cargo/Trunk或新二进制。原App19、Scene2、r06export1（原1PASS3FAIL组）、Console1、
 r07Actor3分别留原退出码，不合成MainApp24。实际门和继承证明见
-[本版精选证据](../../../docs/evidence/blueprint-external-animator-c3d-2026-10-17/README.md)。
+[本版精选证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-external-animator-c3d-2026-10-17/README.md)。
 
 原Runtime回归涵盖实际VM/注册表/plan scope、完整plan变化、对象替换、当前授权、Pause、
 Prefab、一次op、checked epoch/partial failure及同Owner同步段背压；scope与原组保持。

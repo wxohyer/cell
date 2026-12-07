@@ -5,8 +5,8 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 ## 状态
 
 - `Proposed`：等待评审。
-- `Accepted`：当前采用。
-- `Superseded`：已由另一份 ADR 取代。
+- `Accepted`：已经采纳；不代表实施或验收已完成。个别格式或实现可被后续决策替代，见各 ADR 的范围说明。
+- `Superseded`：已被后续决策替代，保留原授权与决策依据。
 - `Rejected`：讨论过但未采用。
 
 ## 模板
@@ -26,7 +26,9 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 ## 替代方案
 ```
 
-## 当前决策
+## 已采纳决策
+
+当前格式与强制开发契约从[架构导航](../architecture/README.md)进入，不用旧 ADR 的版本号推断现行 codec。
 
 - [ADR-0054：属性 Pin 的确认身份与同值求值](0054-confirmed-property-pin-birth.md)
 
@@ -71,7 +73,7 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 - [0022：项目发布指针与资源生命周期](0022-project-publication-and-resource-lifecycle.md)
 
 - [ADR-0023：持久作者身份与项目迁移屏障](0023-persistent-author-identities.md)
-
+- [ADR-0024：Draft 对象引用](0024-draft-object-references.md)
 - [ADR-0025：图标资源注册、光栅缓存与 EUI 准备边界](0025-icon-resources.md)
 
 - [ADR-0026：CPU 二维绘制与 SVG 所有权](0026-cpu-graphics.md)
@@ -102,6 +104,7 @@ ADR 用于记录影响多个模块、难以从代码直接看出原因的长期�
 
 - [ADR-0050：普通资源创建与基础编辑复用现有项目权威](0050-resource-creation-basic-editing.md)
 
-- [ADR-0051：有界完整领域候选与单一 Reference v3 基线](0051-bounded-domain-full-candidates.md)
+## 历史格式与已替代方案
 
-- [ADR-0052：普通独立蓝图受限属性的历史分支方案](0052-restricted-blueprint-properties.md)
+- [ADR-0051：有界完整领域候选与单一 Reference v3 基线](0051-bounded-domain-full-candidates.md)（保留候选规则与批准记录；Reference v3 已被取代）
+- [ADR-0052：普通独立蓝图受限属性的历史分支方案](0052-restricted-blueprint-properties.md)（当前范围见 [ADR-0048](0048-blueprint-node-properties.md)）

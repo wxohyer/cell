@@ -11,7 +11,7 @@
 | [组件公共契约](component-contract.md) | 公共状态、身份、事件和完整性要求 |
 | [通用规范问题修复](conformance-fixes-2026-10-27.md) | 输入取消、有限渲染、模态隔离、键盘与声明式修复及独立验证 |
 | [库维护约定](library-maintenance.md) | 实现入口、兼容边界、注释、失效与交付规则 |
-| [控件按需编译](widget-features.md) | 默认基础能力、八项可选控件、跨层转发与精简打包 |
+| [控件按需编译](widget-features.md) | 默认基础能力、九项可选控件、跨层转发与精简打包 |
 | [本轮类库规整验收](library-cleanup-acceptance.md) | 中文职责与方法注释、内部清理、失效修复及本次验证 |
 | [Slot 布局](slot-layout.md) | 尺寸、锚点、局部叠放、线性／网格／停靠 |
 | [事件系统](event-system.md) | 路由、捕获、取消、焦点、IME 和剪贴板 |
@@ -20,6 +20,7 @@
 | [无障碍语义与动作](accessibility.md) | Semantics、虚拟条目和动作 |
 | [主题](theme.md) | Token、覆盖优先级和运行时切换 |
 | [字体](fonts.md) | 注册、匹配、fallback、测量、图集预算和错误 |
+| [容器离屏绘制](../README.md#容器离屏绘制) | CPU 表面计划、内嵌 Scene 与显式导出 |
 | [性能架构](performance.md) | 失效、缓存、合批、增量上传和观测口径 |
 
 ## 控件用法与专题合同

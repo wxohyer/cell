@@ -1,6 +1,6 @@
 # Native helper 可信资源策略（M6C4）
 
-Main在C3d正式提交020c5e7f后接入原最小C4三生产文件，复用已封存signed88 Native产品及相关实测；本轮未重编/重跑，最终review/commit待Root。范围与精选原件见[C4证据](../../docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)。本策略补充[C1监督](native-process-c1.md)和[真实profile helper](native-process-profiles.md)，不改变Job身份、协议、原admission/完成门或业务授权。
+Main在C3d正式提交020c5e7f后接入原最小C4三生产文件，复用已封存signed88 Native产品及相关实测；本轮未重编/重跑，最终review/commit待Root。范围与精选原件见[C4证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)。本策略补充[C1监督](native-process-c1.md)和[真实profile helper](native-process-profiles.md)，不改变Job身份、协议、原admission/完成门或业务授权。
 
 ## 入口与失败封闭
 

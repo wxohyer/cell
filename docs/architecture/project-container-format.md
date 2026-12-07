@@ -26,74 +26,25 @@ Cell 将“正在编辑的工程”“用于交换的归档”“发布运行包
 
 ## `.cell/` 布局
 
-```text
-MyProject.cell/
-├── project.json
-├── Content/
-│   ├── UI/
-│   ├── Blueprints/
-│   ├── Documents/
-│   ├── Scenes/
-│   └── Assets/
-│       ├── Images/
-│       ├── Fonts/
-│       ├── Models/
-│       ├── Materials/
-│       └── Audio/
-└── .cell/
-    ├── HEAD.json             # 受管项目唯一发布指针
-    ├── catalog.json          # 独立仓库 Catalog；独立仓库目录入口
-    ├── publication/
-    ├── objects/
-    ├── refs/
-    ├── journal/
-    └── recovery/
-```
+当前文档工程以 `project.json` 中的 `cell-document-project`、版本 `3` 和 `ProjectId` 引导。
+`.cell/HEAD.json` 选择 Author 和 Saved 目录、各自项目元数据、检查点和有界日志；文档记录、目录页
+及资源数据是 `.cell/document-storage/segments/` 中的不可变范围。工程内部文件不是手工编辑入口；
+逻辑资源路径用于展示和组织，稳定身份仍由 `AssetId` 表示。见[当前格式](format-baseline.md)和
+[文档分区存储](document-scoped-project-storage.md)。
 
-- `project.json` 是轻量工程清单，保存格式版本、`ProjectId`、显示名称、时间和入口资源；
-- `Content/` 保存作者可识别、可直接组织的声明式 UI、Blueprint、工程文档和源资源；
-- `.cell/` 是 `db` 管理的内部数据根，不作为用户手工编辑入口；
-- 独立 ResourceRepository 将 `.cell/` 挂载为 `project://`；受管项目的 ProjectSession
-  挂载整个工程，以 `.cell/HEAD.json` 发布 Catalog/Session，详见[当前状态格式](project-state-format.md)；
-- `publication/` 存放状态对象和提交日志，`recovery/` 保存当前会话恢复记录。
-
-`Content/` 中的路径用于展示和工程组织，不是资源身份。被资源系统管理的对象仍使用
-`AssetId`，版本正文仍进入内容寻址的 `objects/`。应用或领域适配器负责把可编辑源文件
-注册为资源，`db` 不解释 UI、Blueprint 或 Markdown 的业务语义。
+`Content/` 源树加 `publication/`、`objects/` 的布局属于[旧受管格式](project-state-format.md)；
+它不是当前工程正文的第二个权威，也不能据此填写新的 Bootstrap。
 
 ## Explorer 投影边界
 
-已批准的 Project Explorer 目标默认以项目名称为唯一根节点，并把 `Content/` 下的 UI、Blueprints、
-Documents、Scenes 和 Assets 扁平显示在项目根下；`.cell/`、`project.json`、对象存储、恢复日志
-和缓存默认隐藏。该树是 ProjectManifest、Content 组织、ResourceCatalog、WorkingCopy 与权限的
-展示投影，不是第二份权威目录。
-
-Explorer 的重命名、移动、删除和导入不得直接调用文件系统。目标流程必须通过项目事务同时更新
-Content 组织和受管资源元数据，保持 `AssetId` 不变。详细提案见
-[项目会话、单一 Explorer 与统一事务系统](project-session-explorer.md)，已确认交互见
-[Project Explorer 产品规范](../product/ui/project-explorer.md)。当前 Project Browser 经统一 Project Command 完成作者目录操作。
+Project Browser 投影会话选择的项目元数据、文档目录和权限，不把工程内部文件绘成作者资源。
+重命名、移动、删除和导入经 Project Command；改名与移动不改变 `AssetId`，也不直接移动底层段。
+交互见 [Project Explorer 产品规范](../product/ui/project-explorer.md)。
 
 ## `project.json`
 
-第一版示例：
-
-```json
-{
-  "format": "cell-project",
-  "format_version": 1,
-  "project_id": "project:00000000-0000-7000-8000-000000000001",
-  "name": "My Project",
-  "created_at": "2026-08-17T08:00:00Z",
-  "updated_at": "2026-08-17T08:00:00Z",
-  "entrypoints": {
-    "main.ui": "asset:00000000-0000-7000-8000-000000000002"
-  }
-}
-```
-
-入口采用可扩展的“角色到 `AssetId`”映射，而不是把应用业务写死在底层格式中。角色名只
-允许字母、数字、`-`、`_` 和 `.`。遇到未知格式或未知版本时必须明确拒绝打开，不能猜测
-解析。
+文档工程的 Bootstrap 只含 `format`、`version` 和 `project`。显示名称和入口属于会话的项目元数据，
+不在 Bootstrap 中。具体规范字节和拒绝负例见 [Bootstrap codec](../../db/src/document_storage.rs)。
 
 ## 虚拟存储映射
 
@@ -129,10 +80,6 @@ exports/
 
 ## 创建与打开
 
-`ProjectWorkspace::create` 只接受以 `.cell` 结尾且尚不存在的目标。它先在同级临时目录
-完成整个结构，再重命名到目标位置，避免应用看到半初始化工程。`ProjectWorkspace::open`
-会检查清单、格式版本和必要目录，但不会自动创建 `catalog.json`；资源目录仍由
-`ResourceRepository::create` 初始化。
-
-旧 RON 工程、旧 Cell 文件与目录均退出支持；项目创建发布完整当前 Head，打开不会迁移或
-补造旧元数据。当前协议见[格式基线](format-baseline.md)。
+正式创建由 `ProjectLifecycleCommands` 编排，普通打开调用 Provider 的 `open_document_project`。
+Reader 先识别 Bootstrap 的确切格式和版本，不尝试旧布局，也不补造旧元数据。Native 的显式
+离线 v2 → v3 工具是单独入口；支持范围见[格式基线](format-baseline.md)。

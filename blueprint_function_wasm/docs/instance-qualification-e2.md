@@ -2,7 +2,7 @@
 
 2026-10-17 在 Main E1 正式提交 `bbf37707` 上仅接入本阶段 Native 实例资格与共享调用类型。
 实际 `sync_reuse` 14 项、引擎 feature 闭集 1 项均通过（15/0/0），共享 wasm32 lib 检查 exit 0；
-原始命令、源码与日志见[精选组件证据](../../docs/evidence/blueprint-native-instance-qualification-e2-2026-10-17/README.md)。
+原始命令、源码与日志见[精选组件证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-instance-qualification-e2-2026-10-17/README.md)。
 默认仍为 Fresh；本版没有 Editor 行为变化，既有 C3/C4 双端 GUI 证据保留原身份。
 新增 Web 同步执行与作者/App 接入由 D3/E3/E4 接续，共享 wasm 检查不代替 Chrome 运行。
 

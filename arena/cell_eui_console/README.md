@@ -13,7 +13,7 @@
 ## 运行
 
 ```bash
-cargo run -p cell_eui_console
+cargo run --locked -p cell_eui_console
 ```
 
 常用操作：
@@ -61,7 +61,8 @@ EUI Renderer 实际提交的 Draw Call，以及当前 GPU UI Mesh 的顶点、�
 `ui.export_obj [path.obj]` 将执行命令时的当前帧 EUI Mesh 导出为 Wavefront OBJ，供
 Blender 检查三角形拓扑。不传路径时写入工作目录下的
 `exports/ui/current-ui.obj`；重复执行会覆盖该生成文件。相对路径以进程工作目录为基准，
-包含空格的路径需要使用引号。
+包含空格的路径需要使用引号。默认 `exports/ui/` 下的输出是本机生成物，不进入版本控制，
+也不是运行输入或测试夹具。
 
 导出内容包含普通 UI 顶点、索引和渲染时展开的字形四边形；Console 会回显绝对路径、
 顶点数、三角形数和字形四边形数。OBJ 保留 EUI 的二维坐标约定：`Z = 0`，Y 轴向下。
@@ -92,6 +93,6 @@ Blender 检查三角形拓扑。不传路径时写入工作目录下的
 ## 验证
 
 ```bash
-cargo test -p cell_console -p cell_eui_console
-cargo run -p cell_eui_console
+cargo test --locked -p cell_console -p cell_eui_console
+cargo run --locked -p cell_eui_console
 ```

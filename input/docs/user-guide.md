@@ -51,7 +51,7 @@ input.apply_config(config).expect("应用输入配置");
 ```
 
 `apply_config` 是原子的：校验或编译失败时，Manager 继续使用上一份 Context。完整 RON
-字段、8 类 Binding、3 类 Trigger、类型矩阵和错误列表见[配置参考](configuration.md)。
+字段、9 类 Binding、3 类 Trigger、类型矩阵和错误列表见[配置参考](configuration.md)。
 
 一个可直接加载的 Tap + Hold/Chord 配置如下：
 

@@ -24,5 +24,5 @@
 ## 验证
 
 ```bash
-cargo test -p cell_console
+cargo test --locked -p cell_console
 ```

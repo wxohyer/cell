@@ -21,10 +21,10 @@
 
 | 视觉范围 | 实现位置 |
 | --- | --- |
-| 编辑器壳层、停靠面板尺寸 | `app/cell_ui_editor/ui/cell_ui_editor.eui.xml` |
-| 颜色、字体、间距令牌 | `app/cell_ui_editor/ui/cell_ui_editor.eui.css` |
-| 文档状态、命令与数据绑定 | `app/cell_ui_editor/src/` |
-| 通用控件、Inspector 与设计令牌 | `eui/src/` |
+| 编辑器壳层、停靠面板 | [统一 Workbench 模板](../../../app/cell_editor/ui/cell_editor.eui.xml) |
+| 共享配色、字体和间距 | [Workbench 样式](../../../app/cell_editor/ui/cell_editor.eui.css)与 [EUI](../../../eui/README.md) |
+| UI 文档布局与作者操作 | [UI 前端](../../../frontend/ui/README.md)与 [UI 作者模型](../../../editor/ui/README.md) |
+| 通用控件与共享组合 | [EUI](../../../eui/README.md)与 [EUI Components](../../../eui_components/README.md) |
 
 设计时应同时覆盖 macOS 触控板与鼠标交互，并检查桌面和 Web 布局。视觉稿中新增的
 活动栏、绑定与预览工作台在实现前需先经过设计与开发评审。

@@ -37,6 +37,6 @@ assert!(decision.is_allowed());
 ## 验证
 
 ```bash
-cargo test -p cell_permission
-cargo check -p cell_permission --target wasm32-unknown-unknown
+cargo test --locked -p cell_permission
+cargo check --locked -p cell_permission --target wasm32-unknown-unknown
 ```

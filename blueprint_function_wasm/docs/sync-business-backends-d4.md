@@ -7,7 +7,7 @@ Native r06首CODE/7/9与新进程冷CODE闭合；Web r10固定三样本全保、
 恢复-3Save/冷开source/精确regrant与revoke拒绝闭合。Web仅可见作者核对，无full Query/history/cursor。
 组件54、prelink2/business5、opt3 split exact1、r09独立2+5与r10独立3+1保留各自来源，不重标全套新跑。
 正式web-dev整体2+SDK/blueprint3保断言/overflow/release，Native dev与原预算/Fresh不变。
-本版产品、实际来源、历史失败与作者检查限制见[精选证据](../../docs/evidence/blueprint-sync-business-d4-2026-10-17/README.md)。
+本版产品、实际来源、历史失败与作者检查限制见[精选证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-sync-business-d4-2026-10-17/README.md)。
 
 原后端增量的历史基线为 `12528d2c` 与 E2/E3 审计 `510b13bf`；当时开发分支未运行Cargo或窗口。
 该历史状态不代表当前Main：现已整合唯一policy、SDK、Core/App与后端，组件和Native实际结果

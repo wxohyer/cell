@@ -32,4 +32,4 @@ Web r10已完成本阶段必要实际：规范高层4次StepInto后无active调�
 旧空白表面图不称可见7，Continue7由原同RunOutput原文证明。
 
 原普通首Run的instance-setup Deadline与唯一独立control7都保留，不能说每次Run成功或旧故障全部消除。
-这不是新的Main构建或重跑全部测试，来源与限制见[本阶段证据](../../../docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/README.md)。
+这不是新的Main构建或重跑全部测试，来源与限制见[本阶段证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/README.md)。

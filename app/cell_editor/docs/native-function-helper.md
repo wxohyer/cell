@@ -7,7 +7,7 @@
 及 macOS manifest/签名检查；三类Web实际运行/冷重开与三类Native首轮/新进程
 冷开、三类helper故障、故障后作者恢复及受控清洁环境新进程三profile已完成本机验收；
 Linux/UX及完整OS边界继续单列，不据此关闭C3b或整个M6C。
-[本版精选证据](../../../docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md)
+[本版精选证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md)
 区分各次源码/产物身份、原失败和新通过，不将构建替代 Native/Web 或 Linux 实跑。
 
 ## 正式执行入口
@@ -83,7 +83,7 @@ App，生成 `bin/cell_editor_desktop`、`libexec/cell-function-runner` 与审�
 wasm32 all-targets check 通过；原 Native API 为 backend **8/0**、buffer **6/0**、typed
 **4/0**。macOS packager Python 回归 **13/0**。Native 构建与 manifest/签名检查、Bridge
 构建冻结、实际 Trunk Web 构建与 dist 检查五门均 exit0。具体 argv、来源与原日志见
-[收据](../../../docs/evidence/blueprint-native-process-c3a-2026-10-17/receipt.json)，这些组不重复累计。
+[收据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c3a-2026-10-17/receipt.json)，这些组不重复累计。
 
 Native 产品 `dev.cell.blueprint.process.m6c3av1` 的签后 helper 摘要为
 `d9fefbe50fa640ac3af99d4967ad605cab9b2f8588ce6c80f8f92b0796bc4135`，与 manifest 一致；
@@ -101,7 +101,7 @@ Native 产品 `dev.cell.blueprint.process.m6c3av1` 的签后 helper 摘要为
 Compiling/Running workspace root 均来自 Main，无 workspace Fresh 或错误 root；9084项
 源在完整测试窗口不变。签后 v1 helper 原件与缓存副本同为上述 d9 摘要，两处 strict
 签名验证 exit0；完整配方、源摘要与压缩原日志见
-[Main 重验](../../../docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#main-cfgtest-清理后的独立重验)。
+[Main 重验](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#main-cfgtest-%E6%B8%85%E7%90%86%E5%90%8E%E7%9A%84%E7%8B%AC%E7%AB%8B%E9%87%8D%E9%AA%8C)。
 
 新 C3b 满槽失败有明确 `Budget / cell.wasm.staging` 诊断；仅 cfgtest 等待自己填入的
 8个 jobs 实际终态/reap 和槽账本归位，随后 C3b scalar12/0、Main38/0。该新证据不证明
@@ -155,18 +155,18 @@ WebM6CaptureQA（同 ProjectId），保留首次无 main 的 NotFound，经 SetM
 基线后全局 Run 输出 `Web M6A：声明业务错误已捕获`。reload、正式重开和重新授权后再次
 运行完成；两轮 Stop 后均为原3节点/3连线，保存反馈 `no changes to save`。实际页面 DOM
 精确绑定本版 JS/WASM，截图、产品绑定与运行范围见
-[Scalar Web 证据](../../../docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#scalar-web-实际运行与冷重开通过)。
+[Scalar Web 证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#scalar-web-%E5%AE%9E%E9%99%85%E8%BF%90%E8%A1%8C%E4%B8%8E%E5%86%B7%E9%87%8D%E5%BC%80%E9%80%9A%E8%BF%87)。
 
 Typed Web 也已在18125正式打开 WebTypedReleaseQA 并完成首轮与同 ProjectId 冷重开复跑，
 包摘要可见前缀9155be816ce1、2函数。两轮均输出 `Web typed：发行包导入后编辑成功`，
 Stop 后原3节点/3连线、保存无变更；本次未设 main 或编辑作品。Typed 页面独立 DOM 与
-v1 库存核验、截图见[Typed Web 证据](../../../docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#typed-web-实际运行与冷重开通过)。
+v1 库存核验、截图见[Typed Web 证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#typed-web-%E5%AE%9E%E9%99%85%E8%BF%90%E8%A1%8C%E4%B8%8E%E5%86%B7%E9%87%8D%E5%BC%80%E9%80%9A%E8%BF%87)。
 
 Buffer Web 已完成首轮和同 ProjectId 冷重开复跑、Stop＋Save 无变更。当前 WebBufferQA
 作者基线为8节点/9连线，额外 Print/Format 节点保留；旧6节点历史不适用。首轮无 main
 错误保留，正式 SetMain＋保存建立运行基线属于有意作者变更。Inspector 的当前输入前缀
 `Cell Bytes wxohyer` 与实际 Console 对应，图文本未改；可见转录不冒称 Unicode 字节校验。
-[Buffer Web 证据](../../../docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#buffer-web-实际运行与冷重开通过)
+[Buffer Web 证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#buffer-web-%E5%AE%9E%E9%99%85%E8%BF%90%E8%A1%8C%E4%B8%8E%E5%86%B7%E9%87%8D%E5%BC%80%E9%80%9A%E8%BF%87)
 保留首轮、输入输出对应和冷重开终态，三类 Web 本轮实际运行/冷重开均通过。
 
 Native三首轮已在原签后v1产品完成：Scalar/Typed/Buffer分别自然completed，实际Console
@@ -175,7 +175,7 @@ Save均独立核对精确。Typed/Buffer的正式SetMain发生在运行基线之
 Scalar还完成正常退出旧进程后同bundle新进程冷开：PID63745、新instance1edf15b6…，完整
 Query与原基线相等。跨session cursor的session UUID变化单列，不宣称它跨进程身份不变。
 Buffer机器完整Query只证明作者输入精确全宽中文串，Console仍为Root实际截图/proof，未作
-机器Console字节读回。详[Native运行证据](../../../docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#native-首轮及三类新进程冷开完成)。
+机器Console字节读回。详[Native运行证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#native-%E9%A6%96%E8%BD%AE%E5%8F%8A%E4%B8%89%E7%B1%BB%E6%96%B0%E8%BF%9B%E7%A8%8B%E5%86%B7%E5%BC%80%E5%AE%8C%E6%88%90)。
 
 Typed/Buffer也已完成同新进程正式冷开和新Run；Stop前自然completed由run-observe证明，
 实际Console截图来自完成Stop后查看原Run日志，finish复用该Stop receipt不重发。
@@ -186,14 +186,14 @@ Missing helper产品故障已完整验证：Buffer实际Run在UI显示
 `cell.wasm.helper_unavailable: helper missing/unreadable`（Root截图/proof，非Bridge原文读取），
 完整Query/history/cursor、Stop及最终validated空Diff Save保持。Root临时移走原helper的
 受控窗口后finally恢复同signed bytes、d9摘要与原模式，helper/bundle strictverify均0且未重签。
-[故障证据](../../../docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#native-helper故障的历史与新增证据)
+[故障证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#native-helper%E6%95%85%E9%9A%9C%E7%9A%84%E5%8E%86%E5%8F%B2%E4%B8%8E%E6%96%B0%E5%A2%9E%E8%AF%81%E6%8D%AE)
 分列实际故障与恢复。tamper先前仅机器failure/Stop及恢复已证，锁屏期间缺UI原文/图；
 crash首轮未捕获child、未发信号且正常完成，closed_not_accepted，不算crash成功。
 
 后继libproc轮已精确核child67519/PPID63745/startidentity并仅一SIGKILL；原Run实际host诊断、
 Stop/完整Query/history/cursor/finalvalidatedSave及原helper双签恢复均机器核定。该机器时点UI与继续编辑仍pending，未替代旧pswatch负结果，当时Native完整接受case数仍7。另有4项指定源码
 read-deny/正向对照真实通过，但不是App运行/物理无checkout证明；旧脚本/proof摘要与仅改
-TMPDIR后的未执行新脚本分列，见本版[发行读取对照](../../../docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#发行环境r01读取对照的历史时点)。
+TMPDIR后的未执行新脚本分列，见本版[发行读取对照](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#%E5%8F%91%E8%A1%8C%E7%8E%AF%E5%A2%83r01%E8%AF%BB%E5%8F%96%E5%AF%B9%E7%85%A7%E7%9A%84%E5%8E%86%E5%8F%B2%E6%97%B6%E7%82%B9)。
 
 Root随后解锁，在原PID63745/原Run保留的扩展Console确认tamper为
 `cell.wasm.helper_unavailable: helper digest differs`；crash为
@@ -211,7 +211,7 @@ PID85011/instance3fa76e71…；launcher=inspection=三case实际pid，受监督�
 exit0。Scalar/Typed/Buffer均真实complete，Query/history/cursor/Stop/Save精确；Buffer仅Root
 复核三header变化无semantic。r02实际4读取对照不覆盖r01，r01启动未见存活instance/无exitcode
 保留negative。该验证仅已知两源码根不可读，不称源码物理不存在或完整sandbox；详情见
-[最终恢复与受控运行](../../../docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#故障后正式作者恢复两次事务与逻辑reopen)。
+[最终恢复与受控运行](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md#%E6%95%85%E9%9A%9C%E5%90%8E%E6%AD%A3%E5%BC%8F%E4%BD%9C%E8%80%85%E6%81%A2%E5%A4%8D%E4%B8%A4%E6%AC%A1%E4%BA%8B%E5%8A%A1%E4%B8%8E%E9%80%BB%E8%BE%91reopen)。
 
 历史TCC/锁屏/pending逐时点保留。Linux实机与Typed面板UX/声音观察未扩写为通过；Web图数
 与保存clean、Root实际Console截图均不冒称机器Unicode字节读取或完整跨session历史相等。已通过构建、签名与回归不代替这些项目。OS 探针现有 CPU/NPROC 局部

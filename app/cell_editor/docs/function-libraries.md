@@ -179,7 +179,7 @@ Runtime 的每块 8 MiB、实体/staging 各 32 MiB、peak 64 MiB 仍生效；SD
 16 MiB 不代表应用允许每一种组合都启动。应用按冻结输出声明预留容量，超出当前 Run
 预算会在 guest 启动前拒绝。完整所有权契约见
 [Runtime Bytes](../../../docs/architecture/runtime-bytes.md)，双端作者运行与重开见
-[M3D 验收](../../../docs/evidence/blueprint-function-library-m3d-2026-10-14/README.md)。
+[M3D 验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m3d-2026-10-14/README.md)。
 
 
 ## 复合类型与来源
@@ -225,11 +225,11 @@ UI 资源实例的公开构造参数使用实际组件来源及转发关系重�
 可编辑的复合字段沿同一 AuthorValue 归一和正式 Command 路径提交。
 
 函数 Inspector 的 Native/Web 实际创作、运行和重开证据见
-[M4D4 GUI](../../../docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/README.md)；
+[M4D4 GUI](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/README.md)；
 UI 构造参数的 Native 实际表单、取消、一次提交、Undo/Redo、完整保存冷重开和界面测试见
-[M4D4F](../../../docs/evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/README.md)。
+[M4D4F](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/README.md)。
 公开构造合同的共享 Native/Chrome 回归见
-[M4D4E](../../../docs/evidence/blueprint-function-library-m4d4e-constructor-query-2026-10-15/README.md)。
+[M4D4E](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d4e-constructor-query-2026-10-15/README.md)。
 这些证据分列共享测试与实际窗口覆盖，不宣称已做 Web 构造参数全部表单的窗口验收。
 
 ## 发布项目与资源交换
@@ -245,5 +245,5 @@ UI 构造参数的 Native 实际表单、取消、一次提交、Undo/Redo、完
 既有 Web 编辑器的函数发行需要完整静态目录及同源 HTTP 服务，包含 Worker/runner 和所需响应头。
 本地回环服务可用于离线分发；不能以 `file://` 打开，全面阻断回环网络也无法重载 Worker。
 旧交换格式的精确核验、Native 隔离冷缓存和 Web 实际导入/编辑/重载/下载见
-[M5C](../../../docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)，
+[M5C](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)，
 该证据不代表新 Cell Web 播放器已经验收。

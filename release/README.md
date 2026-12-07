@@ -4,8 +4,9 @@
 领域正文保持不透明，由 Blueprint/UI/Scene 等所属模块解码和验证。本模块不依赖 Player、
 Project、编辑器、领域编译器或 GPU，也不提供运行授权。
 
-设计与施工顺序见[运行器设计](../docs/architecture/cell-player-and-release-design.md)和
-[阶段计划](../docs/development/cell-player-refactor-plan.md)。本包前置实现不代表 P4 产品闭环完成。
+[Publish](../publish/README.md) 构建发行内容，独立 [Cell 加载器](../app/cell/src/package.rs) 读取并
+校验实际 profile。发行容器不是 `.cell` 工程或 `.cellpack` 资源交换。见
+[运行器设计](../docs/architecture/cell-player-and-release-design.md)。
 
 ## 容器合同
 
@@ -50,7 +51,7 @@ content_id。该身份证明内容一致性，既不证明发行者签名，也�
 
 `require_profile` 检查公共与 profile 能力；`render.pathtrace` 是 Reserved/Unsupported，
 即使宿主误报支持也明确拒绝。本包没有光追或 OIDN 依赖。variant 的设备适用性与领域 ABI
-仍由未来加载层按运行合同核对，容器校验成功不代表域支持已通过。
+由运行加载层按运行合同核对，容器校验成功不代表域支持已通过。
 
 ## 读取、预算与生产写入
 
@@ -81,16 +82,15 @@ raw 字符串预算包含转义，故会保守拒绝超长转义表达。领域 
 回归位于 [tests/container.rs](tests/container.rs)，覆盖独立 SHA-256 黄金向量、压缩/符号/
 物理重编号/非零包起点不变性、来源/变体/许可敏感性、伪造逻辑身份、截断/未知版本/保留位、
 重复 JSON/未知字段、引用/重叠/角色、载荷损坏、解压炸弹、预算租约、取消及错误范围适配。
-测试执行由本轮专用测试 Agent 统一负责，覆盖容器、领域 codec、制作服务和独立 Cell 的
-不同边界。原始日志保存在本机生成物目录 `/Volumes/App/codex/cell-player/p4/logs/`；
-以总实施记录引用的当前快照和实际结果为准。容器通过不表示播放器真实运行已验收。
+容器、领域 codec、制作服务与独立 Cell 各有门禁；产品验证见
+[分阶段记录](../docs/development/cell-player-refactor-plan.md)，不能由容器测试代替。
 
 ```bash
 cargo test --locked -p cell_release
 cargo check --locked -p cell_release --target wasm32-unknown-unknown
 ```
 
-P4 组合合同增加两个中立引用，不使容器依赖 Blueprint 或 UI：`ResourceRecord.behavior`
+组合合同提供两个中立引用，不使容器依赖 Blueprint 或 UI：`ResourceRecord.behavior`
 关联程序和实例 binding-plan 块；`constructor_bindings` 关联父资源内的原始实例 CellId、
 确切目标 ResourceKey 与已编译构造 binding-plan。逻辑投影覆盖它们解析后的载荷内容元组。
 所属领域加载器继续交叉核对实际资源/Definition/Slot/目标身份，容器摘要不代替这些校验。

@@ -1,6 +1,10 @@
-# 项目引用状态格式
+# 项目引用状态格式（历史）
 
-## 当前读取协议
+> **历史格式与封存对照。** 下文“新建”和“当前”指 Reference 代当时的行为，不是正式
+> 文档工程的打开、保存或兼容承诺。Reference 的多轮设计和对应证据保留供追溯；随后 Packed
+> 工程亦已封存对照。现在从[格式基线](format-baseline.md)和[文档分区设计](document-scoped-project-storage.md)入手。
+
+## 旧版 Reference HEAD 读取协议
 
 新建工程写入 HEAD `version: 2` 与 `reader_protocol: "object_collection_v1"`。
 该协议为支持本机对象读者隔离和回收的版本建立持久边界。尚未实现这种隔离的旧版程序

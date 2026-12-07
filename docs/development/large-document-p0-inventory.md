@@ -15,14 +15,13 @@
 - [输入、Command 与作品权威](../architecture/editor-interaction-command-contract.md)：GUI/CLI/Agent
   同路、Draft、一次确认事务和迟到/未知结果的强制合同。
 - [当前增量范围](../../project/docs/session-incremental-authoring.md)：现有源码的 typed 适用条件。
-- [逐操作与字段族 JSON](../evidence/large-document-p0/operations.json)：10 个正式 Adapter 的完整
+- [逐操作与字段族 JSON](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/large-document-p0/operations.json)：10 个正式 Adapter 的完整
   `operation_schema` 名称集合、25 个 ProjectCommand、2 个生命周期命令、13 个内部可逆操作、
   19 个操作分类、generic 属性的字段域与 12 个字段族；正式 Registry 的 77 个 tag、1088 个
   tag/字段对也已逐项保存。分类引用共享失败合同，不省略正式操作名。
-- [消费者 JSON](../evidence/large-document-p0/consumers.json)：32 个正式格式边界的实际文件、
+- [消费者 JSON](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/large-document-p0/consumers.json)：32 个正式格式边界的实际文件、
   源码锚点、平台、当前读取权威、新格式改造点与验证闭包。
-- [只读检查器](../../scripts/check_large_document_inventory.py)：源文件 SHA-256、路径/锚点存在、
-  分类与 Adapter 集合自洽；可追加正式 Rust fixture 的运行时精确集合对照。
+- [历史只读检查器](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/scripts/check_large_document_inventory.py)：核对源文件指纹、路径/锚点与 Adapter 分类，可追加 Rust fixture 对照。脚本与其冻结 JSON 不再从当前工作树运行。
 
 P0 登记的“完整”指正式产品注册的 Adapter schema 操作集合和下列关键格式边界，
 不是整个仓库所有文本读取调用的传递闭包。运行时每个目标的 affordance、宿主能力、ACL、

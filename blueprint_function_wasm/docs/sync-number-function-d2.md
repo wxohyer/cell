@@ -70,7 +70,7 @@ Native/Web adapter 必须把 meter 对接实际 charge callback，并在执行�
 2026-10-17：在已接受 C4 的 Main `c3f5876d` 上仅接入本版。SDK4、IEEE1、宏1、
 正式证书4、原 VM meter5 与直接同步求值1，共16项实际通过；相同源、索引和锁文件
 在每门前后保持。`cell_runtime` 与静态 WASM 包的 wasm32 lib 检查通过。完整命令、计数、
-原始日志及来源见 [D2 组件证据](../../docs/evidence/blueprint-sync-number-d2-2026-10-17/README.md)。
+原始日志及来源见 [D2 组件证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-sync-number-d2-2026-10-17/README.md)。
 
 本阶段没有 Native/Web 新执行器或 Editor 作者入口；不以静态 wasm 检查冒充浏览器执行。
 既有 C3/C4 双端 GUI 保持原已接受证据，没有无变化产品重建或新 GUI 声明。

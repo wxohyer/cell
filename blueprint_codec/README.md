@@ -52,4 +52,4 @@ cargo check --locked -p blueprint_program_codec --target wasm32-unknown-unknown
 ```
 
 回归分别检查实际 VM 输出、精确来源与绑定、名义复合值、函数调用 Arc 注册、确定性、缺失/伪造
-合同、重复字段/身份、未知字段和预算失败。发布容器和 Native 文件运行是后续产品集成门禁。
+合同、重复字段/身份、未知字段和预算失败。发行容器及 Native/Web 实际运行须分别验证；见[发行文档](../release/README.md)。

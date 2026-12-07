@@ -1,6 +1,6 @@
 # G1 通用作者费用与公共字段：实施合同
 
-状态：2026-11-01 G1a/G1b 已完成限定 Native 交付门，含真实未预置 SDK、通用公共字段、原预算回归、实际 GUI／guest 运行、保存及新 OS PID 冷开。证据见[阶段验收](../evidence/blueprint-storage-g1-2026-11-01/README.md)。设计基线为`1160f2608e2222b73179ef1099caefb5ddb46eef` / file-storage加当时未提交Pin身份候选；历史专项收据保留。该结论不关闭后续结构局部化、S2、S3、S4或600／700长历史门。
+状态：2026-11-01 G1a/G1b 已完成限定 Native 交付门，含真实未预置 SDK、通用公共字段、原预算回归、实际 GUI／guest 运行、保存及新 OS PID 冷开。证据见[阶段验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-g1-2026-11-01/README.md)。设计基线为`1160f2608e2222b73179ef1099caefb5ddb46eef` / file-storage加当时未提交Pin身份候选；历史专项收据保留。该结论不关闭后续结构局部化、S2、S3、S4或600／700长历史门。
 
 必须遵守当前AGENTS、[存储与具体类型解耦契约](storage-type-independence-contract.md)及[输入、命令与作品权威契约](editor-interaction-command-contract.md)。r6b 的 allocator/正确性收据不证明该新契约合规；不能再把 Float/FormatText、54 个 Host、org.cell.plot 或某个函数名作为存储费用成立前提。
 

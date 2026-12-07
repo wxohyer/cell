@@ -1,0 +1,69 @@
+# Cell Editor 工作台操作与专题导航
+
+[应用入口](../README.md)说明启动、工程格式和系统设置。这里按工作流串起应用独有的菜单、页签和运行目标；领域操作及约束以对应模块和正式能力查询为准。
+
+## 项目、资源与文档
+
+- 「文件 → 项目设置」在工作区打开一个设置页签。基本信息与入口先编辑 Draft，「保存设置」才提交；项目外部变更不会静默覆盖表单。参见[项目设置协议](../../../project/docs/project-settings.md)。
+- 资源浏览器的「创建」使用右键所在目录（资源项使用父目录、空白处使用当前目录）。资源创建、移动、删除及目录编辑始终使用 Project Command。工具栏或主活动入口可收起底部 Project 面板；最大化使用同一个工作台内的面板，不是操作系统全屏。
+- 同一文档可以按工作台布局排列、跨组移动、分屏或关闭；编辑文档和 Tool View 属于不同拖放域。层级树和 Inspector 随活动文档切换。「视图」可找回蓝图/UI/场景层级。项目、已接受正文和历史不以 Widget 为权威。
+- 「导出资源包」导出选中项及递归依赖的 `.cellpack`，不修改项目。「导入资源包」对选定目标生成新的身份并重建引用。详见[资源包协议](../../../project/docs/resource-package.md)；跨平台定位见[文件管理器定位](project-browser-file-manager.md)。
+- `Cmd/Ctrl+O` 打开项目，`Cmd/Ctrl+S` 保存，`Cmd/Ctrl+Z` 撤销。Mac 使用系统菜单，其它平台在标题栏显示菜单；同一命令在无有效上下文时禁用。主工具栏布局见[TitleBar](../../../docs/architecture/editor-titlebar-toolbar.md)。
+
+## 蓝图
+
+节点库可搜索、拖放或激活添加；蓝图层级项拖到本画布定位已有节点，而不是复制节点。用兼容 Pin 拖连；按断线修饰键点击 Pin 或对应可见连线。节点移动和连接只在确认时提交一次，视觉融合动画不产生后续命令。文字字段按 Enter 或字段规则确认，Esc 可取消未提交输入。见[前端交互](../../../frontend/blueprint/README.md)、[连线反馈](blueprint-wire-feedback.md)、[颜色合成](blueprint-color-composition.md)和[属性提交响应](blueprint-property-latency.md)。
+
+「视图 → 当前蓝图变量」和侧栏变量入口编辑实例变量、图局部变量与函数参数。资源引用、共享库和实现可沿画布上的「打开所选引用 / 实现」导航；面包屑返回，固定历史版本只读。参见[变量作者契约](../../../docs/architecture/blueprint-variable-authoring.md)、[组合与导航](../../../docs/architecture/blueprint-instance-navigation.md)及[内嵌蓝图复用契约](../../../docs/architecture/embedded-blueprint-reuse-contract-2026-09-29.md)。
+
+内置库、外部 `.cellfn` 的实际节点从已注册目录发现，作者资产保存精确引用而不执行描述文本。开始使用及许可见[快速上手](blueprint-function-library-quickstart.md)、[项目函数库](function-libraries.md)和[Native helper](native-function-helper.md)。
+
+- 内置对象函数：[Scene Animator](scene-animator-library.md)、[UI 公开 Number](ui-public-property-library.md)。
+- 外部 Host Task：[进度](external-host-progress.md)、[公开 Number](external-public-number.md)、[Animator](external-animator.md)。
+- 受控同步函数：[Number](sync-number-functions.md)、[业务错误](sync-number-business-errors.md)、[调试预算](sync-debug-budget.md)、[实例复用](sync-instance-reuse.md)和[成本测量](sync-instance-cost.md)。
+
+## UI 布局与行为
+
+UI 标签的 Layout／Logic 用于选择作者表面，Layout 内的 Design／Preview 则切换作者控件和真实控件输入。布局预览不运行蓝图。布局 Inspector 可打开已有事件处理器；缺少处理器时才由正式命令创建。图目录导航不创建图、不改作品或历史。图选择、缩放、相机与浮窗几何属于视图状态。
+
+「UI 资源组合」以授权 UI 资产为来源插入实例；公开构造参数和内容槽经正式资源合同读取。挂入内容保留调用方身份。Logic 中从层级拖入控件或用「添加到蓝图／获取值／获取文本」菜单建立绑定，读请求按实际控件能力和敏感值边界展示。删除目标的同一命令移除目标映射，保留可由 Undo 恢复的引用关系。见[UI 前端](../../../frontend/ui/README.md)和[领域操作](../../../editor/ui/README.md)。
+
+## 场景、预设件与导入
+
+Scene 和 Prefab 各有内容与 Logic 表面。Prefab Logic 编辑定义资产而非场景里的投影对象；从逻辑页显式创建或打开就绪图。可编辑项以实际领域命令与当前权限为准。示例：在 Scene 里通过右键创建相机、Mesh、Curve 或灯光；相机可带轨道、平面漫游或自由飞行控制器，创建不自动设为主相机。Scene 预演优先使用有效主相机，没有指定时取最后呈现的编辑视角；这个后备不保存。存在但失效的主相机不回退。变换 Gizmo、层级和属性表单共用正式编辑边界。参见[场景编辑合同](../../../editor/scene/docs/scene-editing.md)、[属性稳定性](scene-inspector-stability.md)及[Scene 显示设置](scene-display-settings.md)。
+
+「导入 GLB…」一次事务导入自包含 GLB 的模型、材质、纹理、动画与 Prefab；不要求已打开场景。支持外部依赖的 `.gltf` 导入使用平台提供的有界文件入口，不把相对依赖当任意本机路径。导入成功后选中新 Prefab；放置是下一步独立操作。将可用的 Prefab、Gaussian 或 `.celleffect` 从资源浏览器拖入可编辑的 Scene 视口，按来源身份创建场景实例，不替换资源本身。导入的材质在默认文档工程中是只读资源；其它会话的材质编辑入口见[材质作者表单](../../../frontend/asset_preview/docs/material-definition-inspector.md)和[Draft 输入合同](material-draft-input.md)。
+
+## 图片、模型、特效与声音
+
+- 图片单击使用临时预览页签，双击或 Enter 固定。画布聚焦时 `F`／Home 适应，`1` 原始大小，`+`／`-` 缩放，方向键平移，`Q`／`E` 旋转，`B` 切换背景。支持静态图片及 HDR 显示；部分多帧格式只预览首帧，部分压缩格式仅支持二维基级。参见[图片资源浏览器](../../../docs/development/image-resource-browser-plan.md)和[渲染合同](../../../render/docs/raster-images.md)。
+- 文件菜单的「导入图片」可多选（至多 32 张、单文件 64 MiB、整批 128 MiB），用选择时的授权项目和目录执行一次命令。「导入 HDR 纹理」是另外的纹理及来源记录入口，不能与图片的 HDR 显示混为一谈；见 [HDR 作者入口](../../../editor/scene/README.md#hdr-纹理导入)。
+- 模型有独立层级、材质槽和动画片段面板；隐藏模型节点只影响该预览。参见[模型预览器](../../../docs/development/model-previewer.md)和[材质预览器](../../../docs/development/material-previewer.md)。Gaussian 预览不使用普通 PBR 重照明。
+- `.celleffect` 资源页提供播放、定位、逐帧、速度及路径辅助线；场景工具栏接入导入和绑定。发布的是当前支持的特效资源，不执行外部 DCC 的原生特效图。参见[特效验收作品](../../../docs/development/courseware-effects-acceptance.md)。
+- 「导入声音」接受 WAV/MP3/OGG；将资源拖入 Scene 生成声音来源。试听与项目运行互斥，不写作者状态；Web 需要实际浏览器输入激活音频。见[音频作者入口](../../../editor/scene/README.md#声音作者入口)及[音频示例](audio-stage12-acceptance.md)。
+
+## 运行与调试
+
+| 命令 | 冻结的来源或作用 |
+| --- | --- |
+| 运行项目 | 读取项目 `main`，冻结入口及完整授权依赖；可从文件菜单设置或清空主入口。 |
+| 预览当前资源 | UI 布局交互、Scene 行为预演或 Prefab 定义预览。Scene 预演不允许全局场景切换命令。 |
+| 测试当前界面 | 冻结当前 UI 和其蓝图，不要求项目主入口。使用[测试浮窗](ui-test-window.md)，关闭或停止回收运行实例。 |
+| 触发此事件一次 | 事件节点右键，零参数事件可通过临时 Host 执行；参数化事件使用完整 UI 测试。 |
+| 试跑当前图 | 冻结指定所属资源、Definition、Graph 和作者版本，不依赖项目主入口。 |
+
+运行视图显示冻结来源，并提供暂停、继续、终止；作者页签或作者修改不会替换正在运行的冻结代码。输出控制台隐藏时继续采集，停止后仍可复制输出；屏幕消息和日志按 PrintString 的独立开关路由。调试从真实 Run／Owner／Invocation 读取栈、局部变量、Pin 监视与轨迹；私有值需单独授权，不能用作者画布状态替代运行结果。见[调用现场](../../../docs/architecture/blueprint-debug-inspection.md)、[跨实例调用](../../../docs/architecture/blueprint-debug-calls.md)和[个人断点](../../../docs/architecture/blueprint-personal-breakpoints.md)。
+
+## 专题验证
+
+从仓库根目录执行[验证矩阵](../../../docs/development/validation-matrix.md)的文档、Desktop 或 wasm32 门禁；选用本次涉及的实际功能验证。下面是额外的本地工具，不是默认产品模式：
+
+| 用途 | 入口与限制 |
+| --- | --- |
+| Scene 演示项目 | `scene-demo`；Desktop 为 `CELL_SCENE_DEMO_PATH` 指定尚不存在的 `.cell` 路径；Web 需加 `--features scene-demo`，用 `?cell-scene-demo=create` 启动。重开已有工程时移除该参数。 |
+| 3D 与课件生成 | `three-d-acceptance` 下的 `cell_3d_acceptance`；见[内燃机 3D 记录](../../../docs/development/engine-courseware-3d-progress.md)、[课件交付检查](../../../docs/development/petrol-engine-courseware-delivery.md)和[参考图特效](../../../docs/development/engine-effects-reference-redesign.md)。 |
+| 图片浏览生成 | `cargo run --locked -p cell_editor --features image-browser-acceptance --bin cell_image_browser_acceptance -- /tmp/ImageBrowserAcceptance.cell /tmp/ImageBrowserSources`；输出位置互相独立且不能已存在。见[图片验收](../../../docs/development/image-resource-browser-validation.md)。 |
+| 音频生成 | `audio-demo` 下的 `cell_audio_demo`；运行、听觉验证与局限见[音频验收](audio-stage12-acceptance.md)。 |
+| 内存与规模诊断 | `read-scale-benchmark`、`allocation-observation`、`allocation-diagnostics` 的测量范围见[读取侧对照](../../../docs/development/read-amplification-acceptance-2026-10-24.md)及[分配热点](../../../docs/development/ui-allocation-hotspots-2026-10-24.md)。这些功能不改变工程格式或保存保证。 |
+
+历史交付记录保留各自源码、平台和作品输入范围：例如[编辑器回归 R32](../../../docs/development/editor-regression-r32.md)、[嵌入行为](../../../docs/development/embedded-blueprint-implementation-progress-2026-09-29.md)及[调试实施](../../../docs/development/blueprint-debugging-implementation-2026-10-11.md)。不能用其中某次验收代替当前版本的窗口运行。字体准备失败、渲染任务取消等恢复边界见[运行性能实施](../../../docs/development/cell-runtime-performance-progress.md)及[渲染整合](../../../docs/development/render-pipeline-integration-progress.md)。

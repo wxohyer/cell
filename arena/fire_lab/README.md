@@ -16,8 +16,7 @@ cargo run --locked -p cell_fire_lab
 
 ```bash
 cd arena/fire_lab
-trunk serve --locked --address 127.0.0.1 --port 5174 \
-  --dist /Volumes/App/codex/cell-fire/web
+trunk serve --locked --address 127.0.0.1 --port 5174
 ```
 
 ## 操作

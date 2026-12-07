@@ -1,42 +1,27 @@
 # cell_blueprint_function_wasm
 
-WASM 函数库的静态包校验、打包工具与有界 Native/Web 执行器。它消费
-`blueprint_definition` 的唯一函数合同和 `cell_blueprint_function` 的共享 Wire，不拥有项目
-作者状态、权限权威、编辑器节点或 Blueprint VM。M2 提供双宿主探针；M2A 的
-项目导入、冻结准备、执行权限和运行 ticket 由 `blueprint_editor` / `cell_editor` 接入，
-当前验证状态见阶段进展，使用边界见[项目函数库](../app/cell_editor/docs/function-libraries.md)。
+负责 WASM 函数包的静态校验、打包和有界 Native/Web 执行。函数合同来自
+[`blueprint_definition`](../blueprint_definition/README.md)，guest 包装和共享 Wire 来自
+[`cell_blueprint_function`](../blueprint_function/README.md)。应用准备工程来源与运行授权，
+[`cell_player`](../player/README.md) 持有执行 Host，[`cell_runtime`](../runtime/README.md)
+接纳完整候选；本 crate 不拥有作者状态、作品权限、Widget 或 VM。
 
-设计入口：[统一设计](../docs/architecture/blueprint-function-library-design.md)、
-[标量契约](../docs/architecture/blueprint-function-library-contract-v1.md)、
-[阶段进展](../docs/development/blueprint-function-library-progress.md)。
+| Profile | 用途和隔离边界 |
+| --- | --- |
+| `cell.scalar.v1` | 无 imports 的标量计算 Task。 |
+| `cell.buffer.v1` | 有限 Bytes Task，只提供八个固定传输 imports。 |
+| `cell.typed.v1` | 无 imports 的有限复合值 Task，不接收 Bytes。 |
+| `cell.host.task.v1` | [受控进度 Task](docs/controlled-host-task.md)，显式让出并恢复，不开放任意 Host。 |
+| `cell.host.public_number.task.v1` | [公开 UI Number](docs/public-number-host-task.md)，一次有授权的 read 或 write；端点由宿主绑定。 |
+| `cell.host.animator.task.v1` | [Scene Animator](docs/animator-host-task.md)，一次受限的 read 或 seek；权限、短借用与安全点由宿主裁决。 |
+| `cell.sync-number.v1` / `cell.sync-number-errors.v1` | 独立的同步 Number Function；后者增加声明式业务错误。参见[同步合同](docs/sync-number-function-d2.md)、[错误合同](docs/sync-number-errors-d4.md)和[双端实现](docs/sync-business-backends-d4.md)。 |
 
-2026-10-18：D4/D5/E4 已分别交付并合并至 `15e7ad2c`；以下各阶段保留其交付时的能力边界，
-其中“后续接入”不表示该能力当前仍未实现。E5a合并产品作用域分源回归与双端实际已完成并提交`5693864b`；
-E5b新的Native/真实Chrome同包App十二行与pair核对已通过，见[App成本](../app/cell_editor/docs/sync-instance-cost.md)
-与[E5b证据](../docs/evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md)。
-批准的M6五类受限方案实现与验证已完成，见[范围矩阵](../docs/development/blueprint-function-library-m6-plan.md#2026-10-18-批准范围收口矩阵)；
-五个正式样本不证明Release或稳定全产品收益，Fresh继续默认、Qualified显式。旧memory ABI不因此获得复用资格，
-Native2ms/Web4ms、原权威/账本/退池政策不变。[E5a证据](../docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)保持其准确产品来源。
-
-M6D2 的正式独立 Number Function profile、SDK 源语言、精确原包证书与 VM 累计计费入口见
-[同步 Number Function 合同](docs/sync-number-function-d2.md)。Main 本阶段 Native 组件16项与
-共享 wasm 静态检查已通过；Native/Web 执行器和 Editor 作者接入仍属后续 E2/D3/E3，
-既有 C3/C4 双端 GUI 证据保留原来源，详见
-[D2 组件证据](../docs/evidence/blueprint-sync-number-d2-2026-10-17/README.md)。
-
-## 原 Native process 的排空观察
-
-`process::Supervisor::drain_state` 返回非serde的SupervisorDrainState(active_jobs,
-owned_credits,quarantined)，ProcessBackend只薄转发。owned_credits包原execution/output
-opaque guard，先析构原guard返回再退观察数；cancel/drop本地Task不等于原child已reap/
-输出credit退休，也不退款或增加预算。is_settled只取jobs与credits均0，sticky quarantine
-可在settled后仍禁止新执行；clone共享原supervisor，不能用新Run重置隔离。
-
-Player公开读取口沿原OnceLock.get，不初始化backend/helper/授权。源码阻塞Drop与stickyq
-fixture、实际OS fault peer、真实原runner的cancel/reap/late output各自验证；C6当前接口
-与本轮macOS限定验收及限制见[C6记录](../docs/development/cell-editor-cli-c6-evidence.md)。
-该观察不新增wire/header/family；SDK/Player/OSpeer/原runner七项分层、旧Native与最终
-诊断/GUI窗口分别登记，不由有限guest非零→排空推断Stop当刻仍有child或已验证kill。
+Profile 独立验证，不从旧 profile 推断新能力。同步后端默认 `Fresh`；Native 与 Web 的显式
+单槽复用需要相应资格、当前执行授权以及正确的调用身份，失败不得把污染实例归还池。
+见[Native 资格](docs/instance-qualification-e2.md)、[Web 池](docs/web-instance-pool-e3.md)与
+[实例成本基线](docs/instance-baseline-e1.md)。Task 的 fresh 实例/Worker 不因此复用。
+产品导入流程见[项目函数库](../app/cell_editor/docs/function-libraries.md)；交付时各端的实际运行、
+异常与限制见[阶段证据索引](../docs/development/blueprint-function-library-progress.md)。
 
 ## 静态入口
 
@@ -61,38 +46,25 @@ fixture、实际OS fault peer、真实原runner的cancel/reap/late output各自�
 
 静态包、section、profile 与打包 API 不要求执行后端。`native-backend` 只在非 wasm32
 目标引入 Wasmtime，`web-backend` 只在 wasm32 目标提供浏览器绑定；独立 crate 默认启用
-两种能力以保留探针命令。Workspace 依赖默认关闭这两项，Editor 只消费静态校验，
-应用按目标显式选择后端。`native_backend` 回归与 Native probe examples 同样受 feature 守卫，
-静态使用方不链接 Native 执行器。
+两种能力以保留探针命令。Workspace 依赖默认关闭这两项；静态使用方不链接执行器，
+产品运行由 Player 和应用组合根按目标选择后端。`native_backend` 回归与 Native 探针也受 feature 守卫。
 
-## 可选 Native 进程监督
+## Native helper 与退出保证
 
-`native-process` 在 Unix 非 wasm32 目标提供父端有界 IPC 与一次退出回执；组合根显式注入
-受控 helper 的绝对路径与 SHA-256。C1 保留候选及 credit 到实际 wait/reap，完整候选仍由父
-profile 层重验。`process-fault-peer` 提供独立故障驱动；正式 B2c 基线的中心协议 5/0、
-父监督 6/0 与 shared/Web wasm library 编译已通过。阶段证据不包含 App 后端切换或完整
-OS sandbox。协议、截止、复制预算、回收限制与中心命令见
-[Native 进程监督 C1](docs/native-process-c1.md)。
+`native-process` 在 Unix 非 wasm32 目标提供父端有界 IPC 和一次退出回执；
+`native-process-profiles` 另提供 `cell-function-runner` 及受控 profile 适配。组合根注入
+已验证的 helper 路径与摘要；父端保留候选和 credit 到真实 wait/reap，并再验证候选。
+见[父端监督](docs/native-process-c1.md)、[三种计算 profile 的子进程适配](docs/native-process-profiles.md)
+和[可信启动资源约束](docs/native-process-resource-policy.md)。这不是完整 OS 沙箱或进程 RSS 保证。
 
-M6E1 的独立成本 harness、真实观测口径与下一版资格库存见
-[实例成本基线与资格合同](docs/instance-baseline-e1.md)。本版只引入成本工具与受限资格清单，
-不开放生产实例池；真实组件运行记录保留其原发布/源码身份。
-
-M6E2 的正式无状态证书消费、默认 Fresh / 显式 Native 单槽复用及逐调用权威/预算合同见
-[实例资格与 Native 复用](docs/instance-qualification-e2.md)。本版仅增加 Native 后端资格，Main 实际 15 项与共享 wasm 静态检查通过；
-Web 同步执行器、作者与 App 选择仍由 D3/E3/E4 接续。
-
-
-M6E3 的 Web 同步单槽池、完整身份/预算复核和同发布双端 oracle 见
-[Web 实例池与双端基线](docs/web-instance-pool-e3.md)。默认 Fresh，显式资格才复用。
-早期组件 Native12 rows、真实 Chrome5 及三类篡改拒绝已验证；Debug并发时间不作收益依据。
-Native 沿 D3 r3 原产品身份；E3 r3 两次实际 Deadline 拒绝保留，Web-only 调用时钟优化已接入，
-r4 clock3、新 ChromePool5 通过，新 Web 实际输出7、保存冷开输出7及撤权拒绝已闭合；
-首Run Deadline 保留，详情见[本版证据](../docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/README.md)。
+`process::Supervisor::drain_state` 只读观察 `active_jobs`、`owned_credits` 和 `quarantined`，
+不初始化 helper，不授执行权限或额度。credit 在原 guard 析构后才退出计数；取消或丢弃
+本地 Task 不等于子进程已回收。jobs 与 credits 均归零才算排空；sticky quarantine 独立，
+重新建 Run 不会解除。真实进程与运行器验收边界见 [C6 记录](../docs/development/cell-editor-cli-c6-evidence.md)。
 
 ## 执行与所有权
 
-Native 使用锁定的 Wasmtime 49.0.2 与 Cranelift，禁用 WASI、组件、线程与全局磁盘缓存。
+进程内 Native 后端使用锁定的 Wasmtime 与 Cranelift，禁用 WASI、组件、线程与全局磁盘缓存。
 `NativeBackend::submit` 只接受已校验模块，先验证完整请求，再进入有界队列；返回的 task
 支持取消和一次终态接收。每次调用使用全新 Store/实例，版本查询、alloc、invoke 共用
 10,000,000 fuel 和 2 秒客体截止，epoch tick 为 10 ms。准备阶段含排队共 10 秒，
@@ -110,7 +82,7 @@ NativeOutput 持有 staging permit 直到释放，累计 staging 上限 1 MiB。
 Web 使用相同 Rust 静态与 Wire 校验；受控 `worker.js` 执行无 imports 的原始 guest，
 每次调用新 Worker/实例，主控持有截止与取消。具体 API、缓存/队列限制、CSP 和浏览器
 计时边界见 [Web 执行器](web/README.md)。它不将 guest JavaScript 或任意 Host 接口接入页面。
-Web staging 计数覆盖响应校验与接纳；返回值保留期间的 Runtime 预算属于 M2A。
+Web staging 计数覆盖响应校验与接纳；返回值保留期间仍由 Runtime 单独计费。
 
 ## Buffer Native 传输
 
@@ -141,29 +113,6 @@ Backend 另有各 32 MiB 的累计输入 transport 与 output staging 预算；�
 预约，返回值保留期间继续收费。`buffer_transport_stats`、返回 timings / stats 可观察
 实际计数。该执行器不代替应用的 RunSession resident / staging 权威和原子发布。
 
-新运行门禁使用 `native_buffer`、`buffer_profile` 及同字节
-`native_buffer_fault_vectors`。[`buffer_functions`](../examples/blueprint/buffer_functions/README.md)
-由同一标签实现提供真实 gzip/gunzip、UTF-8 来源与还原以及混合 tuple。
-`native_buffer_vector_probe` 消费它的共享计划，核对封口模块摘要、控制消息、每个 payload
-文件的完整字节与 SHA-256、业务错误，以及失败/退出后的 transport 回收。
-真正 Native/Web 与编辑器验收仍须阅读阶段证据；合成 ABI 故障回归不代表算法或项目作品已经验收。
-
-## 可复现探针
-
-[实际 Rust guest](../examples/blueprint/wasm_functions/README.md) 同时生成直接 Rust 对照值与
-零导入 WASM。`native_vector_probe` 和 Web 页面消费同一份 `probe-vectors.json`，核对原始
-模块摘要、成功 Wire 与完整业务错误；不会将文件缺失或摘要替换算成静态拒绝成功。
-`native_fault_vectors` 导出实际 ABI 故障模块，`static_fault_vectors` 导出 profile 负向模块。
-后者包含 Core 合法但 Cell profile 禁止的提案，避免因无关 Core 格式错误而假通过。
-[`assemble_probe.py`](examples/assemble_probe.py) 将直接 Rust 对照和两组故障导出整理到新目录，
-在复制前复核模块摘要，生成两端共用计划，包含四类标量、零输出、多输出和资源生命周期。
-
-所有本机生成物写入 `/Volumes/App/codex/cell/blueprint-function-library/m2`。
-使用仓库锁定工具链与 `--locked`，guest 单独按包构建，避免 Cargo feature 合并引入系统 ID
-生成器。`cell_id` 的 `system-generator` 隔离理由见 [ID 模块](../id/README.md)。
-测试入口为 `cargo test --locked -p cell_blueprint_function_wasm` 和
-`node --test blueprint_function_wasm/web/runner.test.mjs`；实际浏览器、执行性能与平台支持
-以阶段证据为准，单元测试不替代双端运行。
 
 ## Typed Native / Web Task
 
@@ -187,69 +136,31 @@ Chrome 对照；[阶段进展](../docs/development/blueprint-function-library-pr
 staging output drop与取消退出；`typed_profile_package` 验证声明布局篡改和排序等价。
 `typed_web` 是显式 HTTP fixture 的实际 Chrome Worker 门，Node doubles 仅验证宿主生命周期。
 
-M4C2C 增加 `submit_typed_leased`：调用方peak credit随queued/running作业以及完整
+使用 `submit_typed_leased` 时，调用方peak credit随queued/running作业以及完整
 NativeTypedOutput保留，错误或取消在真实job退出后drop。原始reply有界复制完成后，
 先销毁Store再解析候选，避免guest最大32MiB与DTO/JSON最大36MiB解析峰值叠加。
 fuel、原deadline和取消状态在Store数据中保留，退出后仍检查迟到结果；编译cache/RSS
-继续采用原边界。Native scalar也在回复复制后退出Store，旧真实ABI/lifecycle回归通过。
+继续采用原边界。Native scalar也在回复复制后退出Store。
 
-## 显式 Native 子进程候选适配
+## 验证与可复现探针
 
-`native-process-profiles` 提供正式专用 `cell-function-runner` 和三 profile
-`real_profiles::ProcessBackend`，复用 [C1 唯一监督器](docs/native-process-c1.md)，
-由父保留精确合同、授权与原信用，在实际退出后重验候选。主树 C1 基线上的联合门
-fault6/0、实际 Wasmtime helper8/0、旧 Native API 三专项及 shared/Web wasm 编译已通过；
-它不切换现有 App 后端。实现边界、完整业务错误、typed/buffer 分块与阶段证据见
-[三 profile 子进程适配](docs/native-process-profiles.md)。
+```bash
+cargo test --locked -p cell_blueprint_function_wasm
+cargo test --locked -p cell_blueprint_function_wasm --features native-process-profiles,process-fault-peer --test real_process_profiles --test native_process
+cargo check --locked -p cell_blueprint_function_wasm --no-default-features --features web-backend --target wasm32-unknown-unknown
+node --test blueprint_function_wasm/web/runner.test.mjs blueprint_function_wasm/web/worker.test.mjs
+```
 
-## 显式受控进度 Host Task
+子进程测试需要 Unix；实际浏览器测试还需要与锁定的 wasm-bindgen 版本匹配的 runner、
+Chrome/driver 和相应 HTTP fixture。Node 测试不代替真实 Worker 或产品运行。
 
-`cell.host.task.v1` 是独立无 imports 的 cooperative Task ABI，SDK 的真实 finite-fold 进度
-通过 yield/request/reply/resume 路径接入原 Native 监督器与 Web Worker。旧三 profile 不开放
-Host，UI 公开 Number 与 Animator 业务仍属后续切片。本版实现和实际 guest/负向验收配方见
-[受控进度 Host Task](docs/controlled-host-task.md)；所有实际中心验收仍单独记录。
-
-正式 Web App 的 Host progress session 经同一个已初始化的 `WebValidatedModule` wrapper
-创建，不额外要求全局 `WebHostSession` constructor，也不创建第二个 validator 实例。
-wrapper再次核验确切profile、函数与32字节上下文；原序号、ACK、预算与截止不变。
-App桥与生产runner的组合回归位于
-`app/cell_editor/web/function-task-host-integration.test.mjs`，仍不代替本轮正式Web Editor验收。
-
-## 公开 UI Number 业务 Host Task
-
-显式 `cell.host.public_number.task.v1` 只允许一次 read 或 write 的 typed 请求/回执，复用原
-`cell_host_step`、唯一 Native Supervisor 与 Web Worker 让出恢复。父端绑定原公开属性端点并
-裁决当前 read/write 权限，guest 没有目标字段或 Runtime 地址；旧三 profile 与 C3b progress
-保持原合同。实现、真实 SDK/故障 guest 与中心待验收门见
-[公开 UI Number Host 平台](docs/public-number-host-task.md)，Animator 仍属后继 C3d。
-
-Main C3c按最终同版源码接入，保留Native有效生产闭包与原cfgtest正文身份；两个独立测试模块
-声明排序以机械正规化证明等价，不为此重复大App编译。旧C3cWeb缺少后补Host factory修补，
-本轮共享validator及正式Web r2必须新建并实际验收；候选首轮/冷开与旧红仍保持原来源。
-
-## Scene Animator Host Task
-
-`cell.host.animator.task.v1` 显式提供一次 read_seconds 或 seek_seconds 的受控 Task 通路。
-Guest 仅拿本次 opaque token 和有限标量；原 SceneHost、短借用 proof、真实范围与授权仍由
-父安全点裁决，Prefab 不在本版允许范围。Native/Web 复用原监督与让出恢复，旧 profile 保持。
-[Animator 平台配方](docs/animator-host-task.md)分别列 SDK/实际 guest、平台参考 Host 与
-正式 SceneHost/App 待验收门，不能用编译或 Node doubles 代替。
-
-Main C3d已最小接入，保留最新Host wrapper和早期所有修补；Native模块机械等价及Wasm目标
-闭包相等只允许按原组件/产品身份复用，不等于新跑。C4差异受实际Native owner cfg和独立bin
-目标排除，不能只按文件名推断。本轮固定Web产品的新Actor字节版本窗口收据仍待Root完成，
-未提前接C4/DE，也不将旧呈现异常归因为已修复。
-
-## Native helper可信启动资源策略
-
-M6C4仅在专用runner的Job前安装CORE/CPU/FD及macOS非root NPROC策略，设置/回读失败exit71；保留原更严格继承、wall/fuel与reap。原signed88来源/实际组件及两轮Native证据按scope继承，父GUI RLIMIT、failure71及完整沙箱未验证。Wasm目标不编入这三Native路径，继续继承C3d产品，不重复Trunk。源码合同与限制见[资源策略](docs/native-process-resource-policy.md)，[精选证据](../docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)保留原source/产品身份。
-
-M6D4 新增独立声明错误profile与冻结索引内部终止；Native/Web共享静态政策及首系统失败优先，
-Business必退池，保留E3r4保守调用窗口。见[声明错误合同](docs/sync-number-errors-d4.md)与
-[双端后端](docs/sync-business-backends-d4.md)。新clock BusinessChrome5已实5/0；Native r5仅将store-independent Linker/InstancePre前移准备期，
-仍每call真实新Store/Instance。sharedPre2/business5已绿，opt3对照export通过但旧lease失败；
-测试close/drain/Weak0修正后原exact1通过，原红保留。Native r06首CODE/7/9及新进程冷CODE已实际闭合，Web r10必要实际已完成，冷首系统Timeout限制与有限控制均保留。
-
-D4 Web r09准备对象只储备最多一份无Frame/Owner/Run的Host imports，一次性移取；
-真正GuestInstance/收费/2ms仍在invoke，Fresh不变。新bindings2和独立Business5已实际2/0、5/0，
-正式产品与r10必要GUI已完成，冷首软2ms限制见本阶段证据。
+[实际 Rust guest](../examples/blueprint/wasm_functions/README.md) 同时生成直接 Rust 对照值与
+零导入 WASM。`native_vector_probe` 和 Web 页面消费同一份 `probe-vectors.json`，核对原始
+模块摘要、成功 Wire 与完整业务错误；不会将文件缺失或摘要替换算成静态拒绝成功。
+`native_fault_vectors` 导出实际 ABI 故障模块，`static_fault_vectors` 导出 profile 负向模块。
+后者包含 Core 合法但 Cell profile 禁止的提案，避免因无关 Core 格式错误而假通过。
+[`assemble_probe.py`](examples/assemble_probe.py) 将直接 Rust 对照和两组故障导出整理到新目录，
+在复制前复核模块摘要，生成两端共用计划，包含四类标量、零输出、多输出和资源生命周期。
+[Bytes](../examples/blueprint/buffer_functions/README.md)和[复合值](../examples/blueprint/typed_functions/README.md)
+示例也提供封包和实测对照。guest 单独按包构建，避免 feature 合并引入系统 ID；
+见 [ID 模块](../id/README.md)。

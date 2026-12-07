@@ -109,9 +109,11 @@ assert_eq!(storage.read(&path, &OperationContext::default())?, b"scene");
 ## 验证
 
 ```bash
-cargo test -p cell_storage
-cargo clippy -p cell_storage --all-targets -- -D warnings
-cargo check -p cell_storage --target wasm32-unknown-unknown
-# 需要与本机 Chrome 主版本匹配的 CHROMEDRIVER
-cargo test -p cell_storage --target wasm32-unknown-unknown --test web_storage
+cargo test --locked -p cell_storage
+cargo clippy --locked -p cell_storage --all-targets -- -D warnings
+cargo check --locked -p cell_storage --target wasm32-unknown-unknown
+# 实际浏览器：Chrome 与 driver 主版本匹配，runner 匹配锁定的 wasm-bindgen。
+CHROMEDRIVER=/path/to/chromedriver \
+CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
+  cargo test --locked -p cell_storage --target wasm32-unknown-unknown --test web_storage --test web_conditional_read
 ```

@@ -15,8 +15,8 @@
 ## 验证
 
 ```bash
-cargo test -p math
-cargo clippy -p math --all-targets -- -D warnings
+cargo test --locked -p math
+cargo clippy --locked -p math --all-targets -- -D warnings
 ```
 
 矩阵和线段基础回归使用手算结果及几何性质，不依赖第三方数学库作为测试基准。
@@ -25,7 +25,7 @@ cargo clippy -p math --all-targets -- -D warnings
 `quaternion_from_euler_xyz_f64` / `quaternion_to_euler_xyz_f64` 提供一致的内禀 XYZ（qX × qY × qZ）
 弧度转换；极点选择 Z=0，拒绝非有限输入。既有 f32 `Quat` 的 XYZ 转换复用同一公式。
 
-二维布尔运算可额外使用 `cargo test -p math --features clipper-calibration` 与 `clipper2` 对照校准。
+二维布尔运算可额外使用 `cargo test --locked -p math --features clipper-calibration` 与 `clipper2` 对照校准。
 
 详细用法见 [Boolean2d 使用说明](docs/boolean2d.md)。
 

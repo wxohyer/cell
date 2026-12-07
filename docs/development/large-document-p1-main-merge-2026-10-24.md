@@ -8,7 +8,7 @@
 保留 `eui_components -> input (dev)` 和可选 `cell_editor -> cell_perf` 两条独立依赖说明。
 
 原阶段结论见 [P1 阶段记录](large-document-p1-progress.md)、
-[独立 QA](../evidence/large-document-p1/qa-summary.md) 与
+[独立 QA](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/large-document-p1/qa-summary.md) 与
 [读取侧观测](read-amplification-acceptance-2026-10-24.md)。原冻结证据未改写，
 本次整合树与原冻结来源分别记录，不能将原包的 Native/Web 验收冒充本轮 GUI 验收。
 

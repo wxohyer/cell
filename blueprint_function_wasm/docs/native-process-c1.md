@@ -3,7 +3,7 @@
 日期：2026-10-16；正式主树补测：2026-10-17。开发基线 `87169fb0`，独立整合基线
 `e14b555e`，本版主树基线为 B2c `4605c93c` 加暂存 C1 增量。中心协议 5/0、父监督 6/0
 及 shared/Web wasm library 编译已通过，三个门均 exit0/source_equal=true；具体范围见
-[验收记录](../../docs/evidence/blueprint-native-process-c1-2026-10-16/README.md)。
+[验收记录](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c1-2026-10-16/README.md)。
 不切换应用现有 NativeBackend，不包含真实三 profile helper、业务 Host 桥、实例池或发行签名。
 
 `native-process` 仅在 Unix 非 wasm32 目标提供 `process` 模块，使用 workspace 锁定的

@@ -12,7 +12,7 @@
 
 ## 当前案例
 
-- [EUI 布局组件](eui/layout/README.md)：验证 `Panel`、`DockPanel`、`VBox`、`HBox`、
-  `GridPanel`、`UniformGridPanel`、`SizeBox`、`Canvas` 与 `TabView` 的声明式组合。
-- [EUI Workbench](eui/workbench/README.md)：验证 VS Code 风格工作台的区域布局、显隐、
-  换位、拖动和状态恢复。
+- [EUI 示例](eui/README.md)：布局、控件、Workbench、Plot 和 Showcase。
+- [动画示例](animation/README.md)：独立时间与插值逻辑如何接入 EUI。
+- Blueprint SDK 示例：[数值](blueprint/numeric_functions/README.md)、[类型化](blueprint/typed_functions/README.md)、
+  [字节流](blueprint/buffer_functions/README.md)、[WASM](blueprint/wasm_functions/README.md)。

@@ -40,7 +40,7 @@ Head 2/3 夹具使用历史元数据真实结构和独立 saved/dirty 字节；U
 需要追溯时，从上述历史源码基线 b06927d 恢复
 `project/examples/compatibility_probe.rs`，再分别建立三个独立 checkout；各自使用独立
 `--target-dir` 构建，保存二进制并校验正向对照。v1 使用 `--offline` 生成其缺失的锁文件，
-另外两个使用 `--locked`。当时的验收 checkout：
+另外两个使用 `--locked`。下列参数对应 [d1610d8e 的验收 checkout](https://github.com/wxohyer/cell/tree/d1610d8e9423d5765edc0f57f21752e339359f14)；该版本同时包含包装器与探针，当前工作树不再提供两者：
 
 ```bash
 cargo build --locked -p cell_project --example process_recovery_probe

@@ -113,7 +113,7 @@ Unknown、重复请求、rollback 后新 attempt，以及迟到/失败投影。
 
 前一冻结候选 `p1-source-freeze-20261024-r2` 的作者链自动验证结果如下，各行独立计数，不相加为
 一个总数。后续 r3 迁移/Storage 修复及其实际验证另列于下文；完整命令和原始日志由
-[独立 QA 记录](../evidence/large-document-p1/qa-summary.md)维护。
+[独立 QA 记录](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/large-document-p1/qa-summary.md)维护。
 
 | 验证范围 | 当前证据 |
 | --- | --- |

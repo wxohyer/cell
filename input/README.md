@@ -148,14 +148,13 @@ fn update(input: &mut InputManager, delta_seconds: f32) {
 内部消费；上层不能据聚合 pointer_down / pressed / released 决定领域 Draft 的提交。
 复杂手势和命中到编辑意图的转换可由窄适配器组合纯求解器完成，不将 EUI、领域或 Project 依赖引入 input。
 
-## 重构后的接口边界
+## InputManager 接口边界
 
 底层事件和帧边缘必须经过 `InputManager` 做全局 Context 解析：用
 `handle_window_event` / `handle_input_event` 投递，再用 `next_frame` 取样。
-不再依赖旧版 `InputContext::handle_*` / `collect_snapshots` 的局部状态，因为它们
-无法正确表达同名 Action 在多个 Context 之间的接力。
+不要按 Context 单独取样：同名 Action 可在多个 Context 之间接力。
 
-`InputManager::add_context` 现在返回
+`InputManager::add_context` 返回
 `Result<Option<InputContext>, InputConfigError>`：请处理类型冲突错误；返回的
 `Some` 是同名且已被原子替换的旧 Context。
 
@@ -181,11 +180,11 @@ Hold、在时限内释放的 Tap，以及要求另一个语义 Action 已 Trigge
 ## 验证
 
 ```bash
-cargo test -p input
+cargo test --locked -p input
 ```
 
 ## 进一步阅读
 
 - [使用手册](docs/user-guide.md)：事件循环、查询、DPI、EUI/ECS 和直注入；
-- [配置参考](docs/configuration.md)：完整 RON 结构、8 类 Binding 与类型矩阵；
+- [配置参考](docs/configuration.md)：完整 RON 结构、9 类 Binding 与类型矩阵；
 - [设计说明](docs/design.md)：数据流、优先级、消费规则和帧生命周期。

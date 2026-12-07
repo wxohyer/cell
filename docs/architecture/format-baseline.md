@@ -1,11 +1,19 @@
 # Cell 当前格式基线
 
-## 原生文档分区工程的资源导入
+## 当前可编辑工程：`cell-document-project` v3
 
-桌面与 CLI 使用 `cell-document-project` v2。资源批量导入复用同一 Bootstrap、HEAD、目录、
-文档根、索引页和段，正文与附属角色分别进入同一文档索引。导入事务一次发布新资源的
-Author 和 Saved 根，保留其他文档待保存的状态。设计、配额和读取规则见
-[文档分区工程存储](document-scoped-project-storage.md)。
+编辑器与本地 CLI 的文档工程入口创建和打开 `cell-document-project` v3。Bootstrap 与
+`cell.document-project.head` 均使用整数 `3`，目录页和文档根使用 `CDP3`，页头版本是独立的
+整数 `1`。当前读取器拒绝 v2 和 packed 工程，不自动转换。桌面 Provider 另有显式离线
+[v2 → v3 工具入口](../../app/cell_editor_cli/examples/upgrade_v2_project.rs)，写入独立目标，
+不是普通打开或 Web 导入的一部分。见[文档分区设计](document-scoped-project-storage.md)、
+[Bootstrap codec](../../db/src/document_storage.rs)和[分页 codec](../../project/src/document_storage_pages.rs)。
+
+### 文档工程的资源导入
+
+资源批量导入复用同一 Bootstrap、HEAD、目录、文档根、索引页和段，正文与附属角色分别进入
+同一文档索引。导入事务一次发布新资源的 Author 和 Saved 根，保留其他文档待保存的状态。
+以下结构源自 v2 的导入机制；不表示 v3 可以直接打开 v2 工程。
 
 原资产元数据增加可选的 `raw_revision`，绑定新导入的不可变资源与目录中保留的 Saved
 revision。分页作者文档和既有单组原始正文省略该字段。多角色资源在现有索引的 role `0` 下
@@ -14,10 +22,9 @@ revision。分页作者文档和既有单组原始正文省略该字段。多角
 正文长度。`content` 居首，附属角色按名排序，非空载荷对应后续序号的分块组。读取校验
 清单结构、角色和资源的精确 revision，重开、结果确认和段整理沿用现有 HEAD 选根。
 
-当前 reader 继续读取此前同版工程的单组原始正文。旧程序可识别 v2 控制记录，新资源原始
-元数据和多角色内容需要现行 reader。GLB 的 Model、Material、Texture、Animation、Prefab
-及 ImportRecord 领域 codec 保留各自的格式与校验；`ImportDocumentResources` 是会话
-命令，结果票据绑定正文及各角色摘要。
+当前文档工程中，单组原始正文与清单式多角色正文按各自布局读取。GLB 的 Model、Material、
+Texture、Animation、Prefab 及 ImportRecord 领域 codec 保留各自格式与校验；
+`ImportDocumentResources` 是会话命令，结果票据绑定正文及各角色摘要。
 
 ## 封存对照的 packed 工程
 
@@ -37,7 +44,10 @@ revision。分页作者文档和既有单组原始正文省略该字段。多角
 
 ## 2026-11-06：统一 1.0 基线
 
-用户已确认将项目容器、领域作者文档和关联持久化格式全部重置为 **1.0**；现有整数
+> **历史决策范围。** 这一批重置作用于当时的 Reference 等格式；不覆盖后续独立工程容器
+> `cell-document-project` 的版本。领域文档、页结构和工程容器各按登记独立校验。
+
+用户当时确认将项目容器、领域作者文档和关联持久化格式全部重置为 **1.0**；当时的整数
 wire 字段统一写 `1`，不改为浮点数或字符串。机器登记的全部当前 family 均声明
 整数 `schema_version: 1`。当前完整结构成为初始 1.0，读写双方同步采用同一结构；
 旧格式 reader、迁移、双写、能力协商和升级回退 API 与实现全部移除，不保留退役壳。
@@ -78,7 +88,7 @@ descriptor 5／7／8、旧升级入口及 family 数量均按原记录理解；�
 2026-11-01 G1真实SDK Reference导入暴露生产缺口，已按[通用资源导入设计](reference-resource-import-design.md)
 统一为单一Reference当前基线v4，Bootstrap/Manifest/Head/ObjectRef/Envelope、
 通用ImportProof强闭包、精确依赖与多role Saved已接入。DB创建/严格拒旧及限定Native
-SDK导入、保存冷开与GUI运行已验，见[G1证据](../evidence/blueprint-storage-g1-2026-11-01/README.md)；格式登记不代表其它领域或600/700长历史已通过。不增加v3兼容reader、迁移器
+SDK导入、保存冷开与GUI运行已验，见[G1证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-storage-g1-2026-11-01/README.md)；格式登记不代表其它领域或600/700长历史已通过。不增加v3兼容reader、迁移器
 或双写，Blueprint正文、Pin增量和SemanticDiff不随Reference机械升版。下方v3描述保留历史范围。
 
 2026-11-02 G4将普通Blueprint standalone descriptor切换为唯一当前8，新增嵌套
@@ -160,9 +170,13 @@ flush 完成前普通打开仍拒绝。显式恢复候选仅可跳过已验证�
 
 ## 真实登记与检查
 
-[机器登记](format-baseline-registry.json)是当前格式目录的唯一来源。
+本节保留校验器职责和分阶段登记的来历。具体 family、版本和数量以当前登记与检查输出为准；
+下述 R2/R3/P3 数字和接线状态只描述各阶段，不是当前产品能力。
+
+[机器登记](format-baseline-registry.json)记录已登记的格式，实际读写行为以所属 codec 为准。
 `scripts/check_format_baseline.py --check` 核对实际 Rust header、必填身份和版本字段、版本常量、
-身份拼写、所有生产 envelope 的覆盖，以及自动化公开的相同 JSON。
+身份拼写、生产 envelope 的覆盖及自动化公开的相同 JSON。登记与源码不一致应单独审查，
+不能据详细登记推断整个检查已通过。
 登记的格式类数、envelope/读取投影数和实际序列化边界由检查器输出；
 同一格式的多个 codec 不重复登记为新格式。
 编解码拒绝与保存重开仍由各所属 crate 的测试验证，静态检查不能代替运行验收。
@@ -311,7 +325,7 @@ CLI 批处理输入 `cell.automation_cli_batch` v1 是独立的前端编排信�
 `app/cell_editor_cli/src/batch.rs`，由手动严格 codec 校验完整 schema_id/schema_version 与
 steps/bindings，不新增作者文档格式或执行权威。每个构造后的 Request 仍经原严格 Request
 codec；输出继续使用 `cell.automation_cli_reply` v1。大小、顺序依赖、完整结果预算和本阶段
-验收见 [CLI batch](../../app/cell_editor_cli/README.md#批处理c4c-实施中)与
+验收见 [CLI batch](../../app/cell_editor_cli/README.md#批处理c4c)与
 [C4c 记录](../development/cell-editor-cli-c4c-evidence.md)。
 
 Blueprint 作者节点 `NodeData` 只保存逻辑；图的 `GraphData.presentation` 持久保存按稳定
@@ -319,7 +333,8 @@ NodeId 索引的布局。Program/Library 以及内嵌 attachment 的 UI/Scene/Pr
 Prefab 外层与内嵌 Scene 的版本必须同时为 1；此前的版本 2 不再是当前读取格式。
 
 普通作者 codec 只读取完整现行模型，不调用旧布局迁移，不回写输入，不接受缺失或未知的 metadata。
-除上述显式 v1→v2 项目信封迁移外，不执行历史布局升级或猜测重写；也不删除用户已有项目文件。
+普通工程打开不执行历史布局升级，也不删除用户已有项目文件。文档工程的显式 Native 离线
+v2 → v3 转换独立于作者 codec 和已退役的 P1 v1 → v2 项目信封迁移。
 schema_version 是作者正文根字段；Memory 存储与磁盘存储遵守同一根格式，不能建立影子正文、
 独立持久化或新的历史权威。
 

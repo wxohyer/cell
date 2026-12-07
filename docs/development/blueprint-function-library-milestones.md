@@ -30,18 +30,18 @@
 
 M3 按可回退边界细分：M3A 窄整数/f32；M3B Runtime Bytes 所有权、预算与原子接纳；
 M3C 双端 buffer Host 与真实 gzip/gunzip；M3D 作者流程与实际双端保存重开。
-M3A 的[数值验收](../evidence/blueprint-function-library-m3a-2026-10-14/README.md)已经通过，
+M3A 的[数值验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m3a-2026-10-14/README.md)已经通过，
 不代表 Bytes 或整个 M3 已完成；后续各子阶段仍遵循测试、实际运行、文档与提交门禁。
 
-M3B 的[Runtime Bytes 验收](../evidence/blueprint-function-library-m3b-2026-10-14/README.md)
+M3B 的[Runtime Bytes 验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m3b-2026-10-14/README.md)
 完成不透明值、RunSession 唯一 store、分账和原子完成；真实 Chrome 执行相同生产 API 回归。
 SDK buffer/WASM 算法及 Bytes 作者窗口/视觉闭环继续在 M3C/M3D，不能由 Runtime 回归替代。
 
-M3C 的[scoped buffer/真实算法验收](../evidence/blueprint-function-library-m3c-2026-10-14/README.md)
+M3C 的[scoped buffer/真实算法验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m3c-2026-10-14/README.md)
 完成独立 profile、有限 Context、真实 gzip/gunzip/UTF-8 五函数同模块 Native/Web 25 个向量。
 Web 总 transport 与容量伪装审查问题已有正式修复和真实 Chrome 回归，App/作者闭环继续 M3D。
 
-M3D 的[App 与作者验收](../evidence/blueprint-function-library-m3d-2026-10-14/README.md)
+M3D 的[App 与作者验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m3d-2026-10-14/README.md)
 完成原安全点 buffer Task bridge、正式包导入、真实双端六节点九连线的压缩解压与保存重开。
 Native 正常退出后新进程的完整作者查询相等；Web 为旧标签明确关闭后的新页面重开及复跑，
 未将其写成浏览器进程重启或完整 Web JSON 比对。后续进入 M4 与 M5。
@@ -152,12 +152,12 @@ WASM digest、配置、命令、结果与未解决问题。本文不预建未执
 | 范围 | 当前结果与证据 |
 | --- | --- |
 | M0–M3 | 契约、内置/外部标量、Bytes 所有权与真实压缩算法、双端作者运行及保存重开均完成各阶段门，详见进展中的原始阶段记录。 |
-| M4 | 复合类型、来源与 SDK/guest、参数编译及正式作者 Command 已完成；[D4D](../evidence/blueprint-function-library-m4d4d-gui-2026-10-15/README.md) 证明 Native/Web 函数 GUI 链，[D4E](../evidence/blueprint-function-library-m4d4e-constructor-query-2026-10-15/README.md) 证明共享构造合同 Native/Chrome 回归，[D4F](../evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/README.md) 证明 Native UI 构造表单、历史与完整保存冷重开。 |
-| M5 发布 | [M5B](../evidence/blueprint-function-library-m5b-2026-10-15/README.md) publisher 7/7、Controller 3/3，实际精确保存闭包及许可核验；[M5C](../evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md) 证明实际双目标导出、Native 导入/隔离冷缓存新进程复跑、Web 导入编辑/重载/下载及完整本地静态分发。 |
-| M5 恢复与回退 | [M5D](../evidence/blueprint-function-library-m5d-recovery-2026-10-15/README.md) 证明兼容发行重绑定及 Undo/Redo、缺来源实际拒绝与新进程完整作者比较、GUI exact restore、未授权拒绝及批准后的真实运行。许可修订保持同模块与合同，不称算法升级。 |
-| M5 性能 | [F22](../evidence/blueprint-function-library-m5-f22-2026-10-15/README.md) 记录真实 release SDK 分解与 Native/Chrome buffer 任务阶梯/热调用/预算边界；不推称 App/VM 高频吞吐。 |
+| M4 | 复合类型、来源与 SDK/guest、参数编译及正式作者 Command 已完成；[D4D](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/README.md) 证明 Native/Web 函数 GUI 链，[D4E](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d4e-constructor-query-2026-10-15/README.md) 证明共享构造合同 Native/Chrome 回归，[D4F](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/README.md) 证明 Native UI 构造表单、历史与完整保存冷重开。 |
+| M5 发布 | [M5B](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m5b-2026-10-15/README.md) publisher 7/7、Controller 3/3，实际精确保存闭包及许可核验；[M5C](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md) 证明实际双目标导出、Native 导入/隔离冷缓存新进程复跑、Web 导入编辑/重载/下载及完整本地静态分发。 |
+| M5 恢复与回退 | [M5D](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/README.md) 证明兼容发行重绑定及 Undo/Redo、缺来源实际拒绝与新进程完整作者比较、GUI exact restore、未授权拒绝及批准后的真实运行。许可修订保持同模块与合同，不称算法升级。 |
+| M5 性能 | [F22](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m5-f22-2026-10-15/README.md) 记录真实 release SDK 分解与 Native/Chrome buffer 任务阶梯/热调用/预算边界；不推称 App/VM 高频吞吐。 |
 | M0–M5 最终构建与测试 | 完整 App 1159 passed / 0 failed / 50 ignored，367.14s、exit0；其后 wasm all-targets exit0、12.73s。历史失败、仅测试准备修正和警告保留；50 ignored 不计为执行通过。 |
-| M6A 显式业务错误捕获 | [M6A](../evidence/blueprint-function-library-m6a-2026-10-15/README.md) 记录正式模式 Command、稳定错误端口、分支检查、同模式零效果、Native/Web 真实 guest、GUI 与保存冷重开。最终 App 1172/0/52、Host 50/0/5，wasm 全目标与双端产品构建通过；忽略项不计执行通过。 |
+| M6A 显式业务错误捕获 | [M6A](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m6a-2026-10-15/README.md) 记录正式模式 Command、稳定错误端口、分支检查、同模式零效果、Native/Web 真实 guest、GUI 与保存冷重开。最终 App 1172/0/52、Host 50/0/5，wasm 全目标与双端产品构建通过；忽略项不计执行通过。 |
 
 当前覆盖限制：Web UI constructor 全套产品表单未做窗口复跑，已有共享 Chrome 回归；
 Web 保存重开没有完整作者 JSON 比较，Native 则有完整查询及保存字节比较。运行公开属性

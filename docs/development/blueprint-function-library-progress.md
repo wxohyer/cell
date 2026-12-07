@@ -118,7 +118,7 @@ Editor 214 项、Frontend 237 项、应用 Blueprint 相关 128 项、标准库 
 连接常量 4 后 8，撤销连线恢复 12.5；独立 separator 属性输出 Hello / Cell，重开后相同。
 
 详细范围、源码/构建收据、实际画面与限制见
-[M1A 作者流程验收](../evidence/blueprint-function-library-m1a-2026-10-13/README.md)。
+[M1A 作者流程验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m1a-2026-10-13/README.md)。
 下一阶段为 M2 同一真实 guest 的 Native/Web 标量探针；M2A 项目导入与 Task bridge 仍待实施。
 
 
@@ -141,7 +141,7 @@ ABI/静态故障和非法请求。两端成功/业务错误 Wire 一致；各完
 已有锁定依赖没有升级；Native 引擎精确锁定 Wasmtime 49.0.2，静态 parser 为 0.258.3。
 
 完整原始摘要、构建收据、跨端结果、CSP、画面、复现方法与平台限制见
-[M2 双宿主验收](../evidence/blueprint-function-library-m2-2026-10-13/README.md)。
+[M2 双宿主验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m2-2026-10-13/README.md)。
 下一阶段 M2A 将外部包接入 sealed Project import、正式资源依赖、冻结运行与真实 Task。
 当前 M2 探针不代表编辑器外部插件产品闭环完成，也不包含 Bytes、复合类型和发布验收。
 
@@ -197,7 +197,7 @@ Web 最终新页面重开同一个 IndexedDB ProjectId，原参数、三根连�
 先复现失败再修复，25 项恢复窗口回归通过。恢复 fence 仍须原 Session/项目/generation 的
 完整授权核对完成才释放，不跳过领域验证，也不重发已成功 Restore。
 系统锁屏和可移动卷权限由用户处理后已解除，精选证据见
-[M2A 作者与运行验收](../evidence/blueprint-function-library-m2a-2026-10-14/README.md)。
+[M2A 作者与运行验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m2a-2026-10-14/README.md)。
 完整使用方式见[项目函数库](../../app/cell_editor/docs/function-libraries.md)。
 原始日志、截图与 QA 项目在 `/Volumes/App/codex/cell/blueprint-function-library/m2a/`；
 本阶段门禁已完成，源码、文档与收据一并提交；后续继续 M3/M4/M5。
@@ -225,7 +225,7 @@ Web 比较是 GUI 可见字段与运行证据，没有宣称完整作者 JSON �
 
 Native 应用打包、Web Trunk、环境、wasm 数值实际测试及文档/依赖/格式/fmt/diff 门禁通过。
 详细收据、源码摘要、原始日志入口与最终画面见
-[M3A 数值验收](../evidence/blueprint-function-library-m3a-2026-10-14/README.md)。
+[M3A 数值验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m3a-2026-10-14/README.md)。
 本机完整生成物位于 `/Volumes/App/codex/cell/blueprint-function-library/m3/numeric/`。
 本阶段没有实现 Bytes，也未将数值 guest 的双宿主执行冒充 Editor 导入 GUI；
 M3B/M3C/M3D、M4 和 M5 继续实施。
@@ -252,7 +252,7 @@ App bytes 过滤 9 项通过，Native/wasm32 调用方编译与 8 MiB 无窗口�
 Bytes 仅为流值，无作者默认/参数。Inspector 提供只读连线提示，安全调试投影不读正文。
 当前 scalar SDK/Wire/raw/profile 继续显式拒 Bytes；结构 Schema 补齐 Bytes 与 M3A 遗漏的
 Number32 枚举，版本仍为 1。详细结果和明确未验证范围见
-[M3B Runtime Bytes 验收](../evidence/blueprint-function-library-m3b-2026-10-14/README.md)。
+[M3B Runtime Bytes 验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m3b-2026-10-14/README.md)。
 本阶段没有 actual buffer guest/gzip、真实 guest 退出确认或 Bytes GUI/视觉/保存重开证据；
 这些继续在 M3C/M3D，M4/M5 仍未完成。
 
@@ -278,7 +278,7 @@ TypedArray 容量伪装均已正式修补并用实际 Chrome 复验。
 
 Root profile/retained LibraryImport 5 项通过，Native/wasm32 Editor/Frontend/App 调用方编译
 通过；共享调用方与 App function 回归、环境、文档、格式、依赖、fmt/diff 最终结果见
-[M3C 算法验收](../evidence/blueprint-function-library-m3c-2026-10-14/README.md)。
+[M3C 算法验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m3c-2026-10-14/README.md)。
 Cargo.lock 只新增本地 buffer fixture，原锁定包逐项相等，无第三方升级。
 App 的 buffer Task 启动与 Runtime staging 尚未接入，没有以旧窗口冒充 Bytes GUI 运行或重开。
 下一阶段 M3D 将在原安全点取得真实挂起 ticket/permit 和完整 credits 后启动 guest，再实际
@@ -307,7 +307,7 @@ BeginPlay → 文本转字节 → gzip → gunzip → 字节转文本 → Print 
 保留该修改，未把它计入原重开相等证明。Web 明确关闭旧 tab 后从新 tab 打开同一 ProjectId，
 参数、包、六节点九连线保留，重新授权并复跑相同输出；未宣称 Chrome 进程重启或完整
 Web JSON 权威比对。详细来源与截图见
-[M3D 验收](../evidence/blueprint-function-library-m3d-2026-10-14/README.md)。
+[M3D 验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m3d-2026-10-14/README.md)。
 
 M3 作者闭环已完成，M4 复合类型与 M5 发布/产品验收继续实施，整体功能库尚未收尾。
 
@@ -335,7 +335,7 @@ workspace all-targets 与 App/Core/Runtime wasm32 编译通过。Native 新 M4A 
 保存重开前真实 Session 最后 owner 释放、gizmo 显示等待作者 handoff 的确定性 writer gate。
 完整修后套件仍在复验，不能将精确通过写为全量通过。原始失败与冻结 M3D 基线证据均保留；
 仅实际完成对应修复/复验后更新门禁，不能以单个精确通过改写全量结果。
-详情见 [M4A 验收](../evidence/blueprint-function-library-m4a-2026-10-14/README.md)。
+详情见 [M4A 验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4a-2026-10-14/README.md)。
 
 
 M4A 基础实现与精选证据提交 `d5d42afd`。修后全套补记为 1133/4/35，旧五项 fixture
@@ -362,7 +362,7 @@ Shared真实public缓存/BindingPlan、forwarded ResourceInstance constructor进
 已执行。最终 Native：Definition70、SDK58、Core191、Runtime178、Editor254、Frontend271；
 实际 Chrome：Definition10、Core38、Runtime26、Editor8。App authority3与run_compile14
 通过；最终workspace all-targets、App wasm、fmt、依赖与格式登记通过。
-完整回执与限定见 [M4B 验收](../evidence/blueprint-function-library-m4b-2026-10-14/README.md)。
+完整回执与限定见 [M4B 验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4b-2026-10-14/README.md)。
 
 新增typed SDK derive/static raw/profile/Wire和同一个真实guest双宿主仍是M4C；compound
 function default/parameter/override的单AuthorValue权威、实际typed GUI编辑与冷重开仍是M4D。
@@ -381,7 +381,7 @@ Inspector Record默认值和Array新增元素读取合法建议值，没有binar
 最终Native：Core195、Definition76、Editor255/3ignored、Frontend272/2ignored、SDK50、
 Runtime183；实际Chrome数值专项Core4/Definition6/Editor1/Runtime5，真实fanout三个同体双端
 通过。App run_compile14、workspace all-targets/App wasm与基础检查通过，
-回执见 [M4C1验收](../evidence/blueprint-function-library-m4c1-2026-10-14/README.md)。UI公开constructor的source-aware持久归一
+回执见 [M4C1验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4c1-2026-10-14/README.md)。UI公开constructor的source-aware持久归一
 仍须在M4D补齐；其现校验/Runtime归一不作为持久canonical证明。
 M4C2 typed derive、Color/Vector SDK、新raw/profile/Wire及真实双宿主尚未实现，M4/M5未完成。
 
@@ -395,7 +395,7 @@ no-heap验证、公开tuple转换入口以及宏卫生/规范default审计项已
 
 Native SDK60/Macro9/Definition76/Core196、Editor255/Frontend272/Runtime183通过；
 实际Core Chrome组件1、App run_compile14与workspace/SDK-App wasm门通过。
-详情见 [M4C2A验收](../evidence/blueprint-function-library-m4c2a-2026-10-15/README.md)。typed guest/raw/profile/Wire/双宿主与App/GUI未实现，M4C未完成。
+详情见 [M4C2A验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4c2a-2026-10-15/README.md)。typed guest/raw/profile/Wire/双宿主与App/GUI未实现，M4C未完成。
 
 ## M4C2B typed raw / Wire / 双宿主执行器（本阶段门禁完成）
 
@@ -412,7 +412,7 @@ const 负例、消息预算与编码对称、完整类型表篡改和真实 ABI/
 真实 Rust guest 的直接 Rust 对照、Native Wasmtime 与实际 Chrome Worker 执行同一
 封包字节，6 个向量与热调用10次通过。包括嵌套 Record/List/Enum、Color/Vector、f32/+0、
 i64::MAX、声明业务错误及拒绝向量；阶段证据见
-[M4C2B 验收](../evidence/blueprint-function-library-m4c2b-2026-10-15/README.md)。
+[M4C2B 验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4c2b-2026-10-15/README.md)。
 
 本提交尚未接入 App typed Task bridge；现 App 仍明确只 dispatch scalar/buffer。
 M4C2C 应从 Core 共用候选投影与 Runtime 实际 ticket/manifest/credit 接入，不能仅放宽
@@ -431,7 +431,7 @@ Native先退出Store再解析typed候选，caller lease保留到实际退出或o
 退役后接纳候选，取消不提前退款。默认64MiB Run会拒绝两个各约36MiB同时保留的调用，
 不隐式扩大额度。正式包、编译器、Runtime与Native App链，以及实际Chrome App-linked
 backend/Worker链均已执行；具体回执、源码与限制见
-[M4C2C验收](../evidence/blueprint-function-library-m4c2c-2026-10-15/README.md)。
+[M4C2C验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4c2c-2026-10-15/README.md)。
 
 本阶段不代表compound默认值/参数/override作者编辑或GUI冷重开完成。后续M4D继续统一
 AuthorValue权威和窄整数codec，完成source-aware公开constructor持久归一、正式Command
@@ -447,7 +447,7 @@ scalar/buffer窄adapter与typed整tuple默认预算继续使用原执行入口�
 相关包all-targets1119通过/0失败/2既有跳过；另测实际memory-first Editor255/3既有跳过，
 文档示例9通过。codec同体Native16/实际Chrome16通过。冻结旧typed包真实Native App7、
 原scalar9、冻结旧buffer包9、App run_compile14通过；workspace/App wasm与基础检查通过。
-回执见 [M4D1验收](../evidence/blueprint-function-library-m4d1-2026-10-15/README.md)。
+回执见 [M4D1验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d1-2026-10-15/README.md)。
 
 这一步只切换作者权威与codec，复合default/parameter/override的合同接纳、static/raw、
 编译、来源归一与正式Command/Inspector继续在后续M4D；没有将codec回转或旧包运行
@@ -466,7 +466,7 @@ SDK复合6、静态4、注册预算10；Native私有counter实证迟Missing/低�
 SDK依赖改名/遮蔽和Native unused声明、default字段/范围/路径的真实正反编译通过。
 最终封口guest `de00507f…81f03c`在Native与真实Chrome Worker同体9向量+warm10通过，
 包 `b8cc6eee…58e91b`保留于生成物；详情见
-[M4D2验收](../evidence/blueprint-function-library-m4d2-2026-10-15/README.md)。
+[M4D2验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d2-2026-10-15/README.md)。
 
 Core编译参数、Runtime原始参数投影、owner-aware override Command/Inspector、公开UI
 constructor持久归一与实际GUI保存冷重开继续后续M4D。SDK/guest门不替代这些产品门；
@@ -490,7 +490,7 @@ App 不再另行复制参数；旧 scalar/buffer 后端显式窄转换。
 最后 Core11、Runtime11、Definition8、Editor3 另在 Native/真实Chrome同体通过。新冻结包
 正式 App5 在修正后复跑通过，旧 scalar9/buffer9/typed7通过，App wasm all-targets通过。
 格式基线移除已删除的 metadata JSON 计费 serializer 登记；fmt/docs/环境与依赖检查通过。
-[M4D3证据](../evidence/blueprint-function-library-m4d3-2026-10-15/README.md)分列实际命令和限制。
+[M4D3证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d3-2026-10-15/README.md)分列实际命令和限制。
 
 Inspector 复合表单、public UI constructor 持久归一、实际 Native/Web GUI 作者操作及
 保存冷重开继续 M4D4；M5发行/离线/故障/性能及历史完整 App 门仍未关闭。无窗口编码回转
@@ -513,7 +513,7 @@ revision门保持。UI只读JSON投影保留i64，MAX与MAX−1完整Diff及冷�
 Chrome1通过。Definition107、UI原lib91、Project历史2、原constructor同源/Kind1通过，
 App wasm all-targets与基础门通过。默认发布拒绝制造孤儿；memory-first两端断言真实退役
 后接受修复并SaveAll。详情与早期fixture失败见
-[M4D4A证据](../evidence/blueprint-function-library-m4d4a-2026-10-15/README.md)。
+[M4D4A证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d4a-2026-10-15/README.md)。
 
 新Session重开使用MemoryStorage，不替代实际GUI或磁盘冷重开；函数Inspector复合编辑与
 Native/Web作者运行闭环继续M4D4B，M5及历史完整App门仍未完成。
@@ -531,7 +531,7 @@ Native 新增 6 项实际资源包回归与 1 项 Desktop 权限拒绝通过，�
 回归 6 项通过；`memory-first-authoring` wasm32 检查通过。首次权限 fixture 的注册
 位置及缺少保存前置均保留原日志，修正测试准备后复验，没有把准备问题冒充生产缺陷。
 具体命令、6 个源文件与限制见
-[M5A 证据](../evidence/blueprint-function-library-m5a-2026-10-15/README.md)。
+[M5A 证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m5a-2026-10-15/README.md)。
 
 这只是 App 发布器可复用的 Project 基础。M4D4B Inspector 与实际双端作者闭环仍继续，
 M5 的 App 静态核验、离线分发、故障／性能及完整 App 门没有由本阶段代替。
@@ -548,7 +548,7 @@ Validated／empty 保存仅核对当前 UI，不记录新发布或推进无关 s
 原受控红 0/1 转为新交接组 7/7，既有 titlebar、SaveAll 与 scoped-save 11 项通过。
 Logic Save 增加真实 publication lane 接纳与作者队列已排空断言，未改变 handled bool
 的事件消费含义。原失败和 fixture 修正均见
-[专项证据](../evidence/blueprint-function-library-m5-ui-save-2026-10-15/README.md)。
+[专项证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m5-ui-save-2026-10-15/README.md)。
 这不反推历史完整套件的原失败原因；完整 App、实际 GUI 与 M5 总门继续验证。
 
 ## M5B App 静态保存发布与正式菜单路由（专项门通过，产品验收未完成）
@@ -564,14 +564,14 @@ File 菜单 Native/Web 命令已接 Controller；成功回包核 ProjectId 与 S
 
 Native publisher **7/7**、Controller **3/3**（含 dirty 主入口只读与跨项目/同项目新 Session 拒旧结果）
 通过。首次包环境/Port 委托、compressed magic 断言和未先保存正文的 Controller fixture 失败均保留；
-实际记录、逐份 source/log SHA 与正式路由范围见 [M5B 证据草稿](../evidence/blueprint-function-library-m5b-2026-10-15/README.md)。
+实际记录、逐份 source/log SHA 与正式路由范围见 [M5B 证据草稿](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m5b-2026-10-15/README.md)。
 
 先前第四次完整 App **1157 passed / 0 failed / 50 ignored，422.60s，exit0**；前三次完整失败日志、
 四项focused测试修正及来源限制均保留，见M5B四轮报告。没有把原始未复现的错误统一归因autosave，
 也没有把50项ignored记作执行通过。完整App门通过不代表M4总完成或所有GUI/离线门完成。
 
 Root实际FileSetMain/Save后Native/Web导出两包均260601字节，物理SHA `482801de…f71def`；
-独立静态151项审计与后继实际GUI证据见 [M5C](../evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)。
+独立静态151项审计与后继实际GUI证据见 [M5C](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m5c-gui-release-2026-10-15/README.md)。
 Native新项目正式导入先拒无grant、批准后运行；正常退出后新PID78268、无HOME/Cargo/Rustup环境、
 新user-data且PATH无Rust工具链，重新grant后Run65b81171e48e输出成功。此为冷缓存门，未证明OS断网。
 Web已有新项目导入编辑/冷reload再grant/run；CDP全面offline阻断loopback Worker的失败原件保留。
@@ -597,14 +597,14 @@ M5当前选定源码新增21项清单（原20项+recipe-worker测试），旧清
 M4D4B 已提交 `412f7b08`：函数 Inspector 的 Record/List/tag Enum 编辑使用临时 Draft，
 完整所属来源参与字段归一，确认一次正式 Command，取消不改作者状态。公开查询中的
 稳定 JSON 字段键崩溃另由 `85d33248` 修复。Native/Web 实际函数创作、真实 typed Task
-运行与重开证据见 [M4D4D](../evidence/blueprint-function-library-m4d4d-gui-2026-10-15/README.md)。
+运行与重开证据见 [M4D4D](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d4d-gui-2026-10-15/README.md)。
 
 公开 UI 构造合同超过旧 16 KiB 展示摘要限额时曾被截断，`46c30e6c` 沿原查询总预算提供
 完整操作合同，缺失/截断/超预算明确报错；没有增加另一套作者权威或无界查询。
-[M4D4E](../evidence/blueprint-function-library-m4d4e-constructor-query-2026-10-15/README.md)
+[M4D4E](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d4e-constructor-query-2026-10-15/README.md)
 记录 Native 8、实际 Chrome 8 与 App 定向 5 项通过。
 
-[M4D4F](../evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/README.md)
+[M4D4F](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m4d4f-constructor-gui-2026-10-15/README.md)
 另证 Native 实际 UI 资源实例的 Settings 五种叶值和 Samples 列表编辑、Draft 取消、
 一次确认、完整 Undo/Redo 及保存新进程冷重开。正式 Query 提供 clean/Revision，实际
 保存正文补足展示摘要省略的复合值；重开后完整保存字节 SHA 保持相同，界面测试有
@@ -616,7 +616,7 @@ M4D4B 已提交 `412f7b08`：函数 Inspector 的 Record/List/tag Enum 编辑使
 
 ## 2026-10-15 M5 高频调用与字节任务性能
 
-`9dbdc9d5` 的 [F22 证据](../evidence/blueprint-function-library-m5-f22-2026-10-15/README.md)
+`9dbdc9d5` 的 [F22 证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m5-f22-2026-10-15/README.md)
 记录真实 release SDK 的直接调用/SDK/JSON 分解，以及同一 buffer guest 的 Native/Chrome
 长度阶梯、预算拒绝和热 gzip/gunzip。高频标量每路 100000 次、25 个 batch，百分位属于
 batch 均值，不是逐次尾延迟。Native 与 Chrome 的 backend 时钟口径分别保留，不作不公平
@@ -625,7 +625,7 @@ batch 均值，不是逐次尾延迟。Native 与 Chrome 的 backend 时钟口�
 ## 2026-10-15 M5D 恢复验收与 M0–M5 整合结论
 
 本次没有再改 Rust。最后生产实现仍是已验收并提交的公开构造合同与精确保存发布路径；
-`812f0a15` 同步使用指南。[M5D](../evidence/blueprint-function-library-m5d-recovery-2026-10-15/README.md)
+`812f0a15` 同步使用指南。[M5D](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m5d-recovery-2026-10-15/README.md)
 补齐实际窗口恢复链及完整作者比较：
 
 - 同一模块、同一完整合同的许可修订包使精确 package digest 从 `9155be81…` 变为
@@ -682,7 +682,7 @@ Core 分支接续和编译支配检查、正式作者 Command 及 Inspector；�
 ## 2026-10-15 M6A 显式声明业务错误捕获
 
 M6A 的 compute Task 切片已实现并通过本版验收；M6B–M6E 仍未实现，整个 M6 保持开放。
-[本版证据](../evidence/blueprint-function-library-m6a-2026-10-15/README.md)保留全部失败候选、
+[本版证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-function-library-m6a-2026-10-15/README.md)保留全部失败候选、
 最终源码和原始回执，不能把不同快照的专项通过数叠加成当前完整门。
 
 调用点显式选择 `capture_business` 后增加稳定 failed 与 code/message/field 端口，原成功
@@ -719,7 +719,7 @@ Adapter 已完成源码映射，仍未实施，不将只读方案算作本版产
 用户要求优先使用 `cell_editor_bridge`，缺少能力直接补齐后继续。本版已实现窄范围的
 独立 Blueprint LibraryCall Inspector 观察、节点选择及受控输入；CLI/MCP 走相同 schema，
 真实控件仍经原 Draft 和 Project Command，不新增作者写入权威。
-[精选证据](../evidence/blueprint-inspector-bridge-2026-10-16/README.md)记录源码、原始门和实际窗口。
+[精选证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-inspector-bridge-2026-10-16/README.md)记录源码、原始门和实际窗口。
 
 实际验收修复 Observe 首帧需求、Select 同正常帧渲染后的回执收尾、Pending 读取的锁竞争、
 typed Busy 与原终态保护，以及 Native 同平台轮迟到通知丢失下一轮唤醒的问题。
@@ -745,7 +745,7 @@ App 又重跑一次。所有生成物在 `/Volumes/App/codex/cell/blueprint-func
 ## 2026-10-16 M6B1 有界诊断与可信内置分片 Task
 
 本版已完成实现、测试和 Native/Web 实际验收；
-[精选证据](../evidence/blueprint-diagnostic-task-2026-10-16/README.md)记录最终源码、原始门、
+[精选证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-diagnostic-task-2026-10-16/README.md)记录最终源码、原始门、
 真实按钮操作与保存重开。该结论只覆盖诊断/进度和确切可信内置计算，不关闭整个 M6B。
 
 SDK 增加 owned Context 与有限 fold Task，取消、系统 fatal、Host 次数和字节预算共用一次
@@ -801,7 +801,7 @@ App组合五个开发工作区，公共合同由中心冻结，代理直接对�
 Runtime签发真实短借用对象证明，App精确发行/来源/Run授权核验。撤权会失效同一待消费Query，
 实际红轮Cached0.25撤权后错误Print0.5已由原VM回归修复；修后Permission且无新Print，已提交值保留。
 
-[最终证据](../evidence/blueprint-ui-value-2026-10-16/README.md)分列机器门和Native/Web v2实际操作：
+[最终证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-ui-value-2026-10-16/README.md)分列机器门和Native/Web v2实际操作：
 绑定/Draft取消/一次确认/同选/UndoRedo/保存冷开；指定Slider读写，另一目标为0；撤权后拒绝原调用。
 Native v2保留用户三个节点的位置调整，以P7/D27另立比较基线，不覆盖v1。Web鼠标实际读值
 0.24870465695858002、写后读0.75，Stop回作者布局0/0；不从截图推断Web完整Session字节或历史。
@@ -817,7 +817,7 @@ feature-off test/check的cfg编译限制、App通知耗尽Stop分支仅源码复
 
 ## 2026-10-16 M6B2b Scene Animator 与 Bridge 双端收口
 
-已实现可信Scene Animator read_seconds/seek_seconds、完整Binding/组件来源、真实场景推进与Query epoch，以及独立read/seek授权。Native/Web v3已实际运行、保存冷重开；证据见[本版验收](../evidence/blueprint-scene-animator-2026-10-16/README.md)。本版实现与精选证据同次提交，静态门由中心完成；不据源码候选关闭B2c或M6C–M6E。
+已实现可信Scene Animator read_seconds/seek_seconds、完整Binding/组件来源、真实场景推进与Query epoch，以及独立read/seek授权。Native/Web v3已实际运行、保存冷重开；证据见[本版验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-scene-animator-2026-10-16/README.md)。本版实现与精选证据同次提交，静态门由中心完成；不据源码候选关闭B2c或M6C–M6E。
 
 Core212+integration13、Definition128、SDK119/macros9通过；同一复合命令Runtime原249/1使整体exit101，修正测试调度后Runtime独立250/0。Editor93、Frontend268/0/2ignored、SceneEditor82、SceneView82/0/3ignored，以及Scene正式作者2/0。App Scene专题8/0后增冷导航，最终绑定专题3/0；Bridge owner2/0、原UI值4/0等分层门通过。所有专项重叠、不相加；未重跑当前完整App，零测试命中过滤器不计覆盖。
 
@@ -840,13 +840,13 @@ Native已实测同选/取消零作者变化、清空import与Undo/Redo/Undo+Save
 已正式导入，正向42.5/0、预撤read/write均实显原撤权诊断；Web缺完整Query，不推断负向值。
 Web Save后reload并选择确切Project，冷开13nodes/18wires，新Run再实际42.5/0，
 本版双端功能运行/保存冷开通过。Web同选/UndoRedo未做、无完整作者Query，Native及共享
-自动化作者证据分列；M6整体仍开放。证据：[B2c](../evidence/blueprint-ui-public-number-2026-10-17/README.md)。
+自动化作者证据分列；M6整体仍开放。证据：[B2c](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-ui-public-number-2026-10-17/README.md)。
 
 ## 2026-10-17 M6C1 进程协议与父监督阶段收口
 
 独立候选基于正式 B2b `e14b555e`；主树在 B2c `4605c93c` 上整合可选父监督与 bounded IPC，
 中心补测协议 5/0、父监督 fault6/0、shared/Web wasm library 编译通过，三个原始门均
-exit0/source_equal=true。[范围与证据](../evidence/blueprint-native-process-c1-2026-10-16/README.md)
+exit0/source_equal=true。[范围与证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c1-2026-10-16/README.md)
 分别保留原开发树首次编译红/修复后结果及本次实际主树收据。故障 peer 真实覆盖 OS 子进程
 生命周期但不执行 Wasmtime；原独立整合只静态验证的记录仍属历史，不代替本次实跑。
 未切换 App backend，未验收产品发行、GUI、Linux 或完整 OS sandbox；C1 切片完成不等于
@@ -857,7 +857,7 @@ exit0/source_equal=true。[范围与证据](../evidence/blueprint-native-process
 在正式 C1 `a4f13357` 上整合 scalar/typed/buffer 专用 Wasmtime 子进程及父端完整候选重验。
 主树联合门 fault peer6/0、实际 helper8/0，旧 API native_backend 8/0/0ignored、native_typed 4/0/0ignored、native_buffer 6/0/0ignored，
 以及 shared/Web wasm library 编译通过，三个门均 exit0/source_equal=true。
-[阶段证据](../evidence/blueprint-native-process-c2-2026-10-16/README.md)保留原开发树 SDK 引用/
+[阶段证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c2-2026-10-16/README.md)保留原开发树 SDK 引用/
 导入编译红、6/2 运行红、sender 诊断、readiness/capacity 修补和新主树实际结果；不将两轮
 重叠 fault6 相加。原独立整合未调用 Cargo 的记录保留为历史，不替代本次新依赖闭包验证。
 C2 执行器切片完成；App 默认后端未切换，App 发行/GUI/Linux/OS sandbox 与完整 M6C
@@ -871,7 +871,7 @@ C2 执行器切片完成；App 默认后端未切换，App 发行/GUI/Linux/OS s
 （backend8、buffer6、typed4）和 packager Python **13/0** 均通过。
 Native 构建及 manifest/签名检查、Bridge 构建冻结、实际 Trunk Web 构建和 dist 检查五门
 全部 exit0；签后 helper、签后主程序与 Cargo 签前字节身份各自保留。
-[精选证据](../evidence/blueprint-native-process-c3a-2026-10-17/README.md)收录 compact 来源元数据、
+[精选证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-process-c3a-2026-10-17/README.md)收录 compact 来源元数据、
 原日志无损压缩、QA 原字节复制收据和产品库存，不复制巨大 source 清单或二进制。
 
 原失败保持独立：r02 scalar10/2且Stop通过；r04 APFS clone scalar sequence11/1、
@@ -1009,7 +1009,7 @@ HTTP12/12身份绑定，冷footer无更改。六原图路径含两组相同bytes
 运行收据分别保留；不称Web机器Query/history/cursor精确不变。
 当前本机本阶段必要门、产品、双端正向及冷开证据闭合，Linux实机/完整OS边界与其它M6版本
 不在此结论内；源码尚由Root最终review/commit。详见
-[本版精选证据](../evidence/blueprint-external-host-progress-c3b-2026-10-17/README.md)。
+[本版精选证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/README.md)。
 C3c公开Number、C3d外部Animator、C4资源策略及D/E源码没有提前接入。
 
 
@@ -1037,7 +1037,7 @@ signed1bba实际SHA/部署/pin分列，不重签、不用fa5/88。
 与旧candidate分源。当前本机本阶段必要变化门/产物/Native继承及properMainr2实际首轮冷开/
 该首次write拒绝证据已齐，待Rootreviewcommit；其它M6阶段、Linux/完整OS及未提供专项不关闭。
 完整门、闭包和原件见
-[本版证据](../evidence/blueprint-external-public-number-c3c-2026-10-17/README.md)。
+[本版证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-external-public-number-c3c-2026-10-17/README.md)。
 
 
 ## 2026-10-17 M6C3d 外部AnimatorTask（Main继承与固定Web实际双轮收口）
@@ -1060,7 +1060,7 @@ NativeC4代码未接入。Root在18135重新绑定14HTTP，固定产品已实际
 reload+正式Open完整project验证。每轮只有一runtime帧，不claim时序运动/完整Web作者Query/history，
 不称新Main构建；原02c68候选窗口、r02Native未接受异常仍独立。当前本阶段继承身份与本机
 实际窗口证据已齐，待Rootreviewcommit；未提供的专项、Linux/OS边界与其它M6阶段不关闭。详见
-[本版证据](../evidence/blueprint-external-animator-c3d-2026-10-17/README.md)。
+[本版证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-external-animator-c3d-2026-10-17/README.md)。
 
 ## 2026-10-17 M6C4 可信helper资源策略（Main接入，待Root最终review）
 
@@ -1068,7 +1068,7 @@ reload+正式Open完整project验证。每轮只有一runtime帧，不claim时�
 
 Root两Native首轮/新进程cold均complete、监督exit0、五Console采样及每轮8完整Query/Stop/validated空Save/会话history-cursor保持；cold独立机器empty-state未提供，单runtime帧不称时序运动。controls返回70不是失败71，Python父limit读数不是GUI App RLIMIT。硬内存、FD/子孙/文件网络完整沙箱、Linux及GUI failure71仍不claim。Web9059有效输入与同14fixed产品不变，沿C3d新字节first/cold继承，不做无变化Trunk/Chrome重跑。
 
-当前仅本阶段源码/证据待Root复核提交，不把组件或正常业务运行扩写为全部M6/DE完成。见[C4证据](../evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)。
+当前仅本阶段源码/证据待Root复核提交，不把组件或正常业务运行扩写为全部M6/DE完成。见[C4证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-resource-policy-c4-2026-10-17/README.md)。
 
 
 ## 2026-10-17 M6D2 正式同步 Number 合同（Main 组件16与共享wasm检查通过）
@@ -1082,7 +1082,7 @@ Main 实际 SDK4、IEEE1、宏1、certificate4、原meter5、VM直接同步求�
 这是已批准的底层合同/组件阶段，没有新增Editor作者、Native/Web执行器或实例池；
 不将共享wasm检查记成Chrome运行，也不把既有C3/C4 GUI改称新D2运行。同步作者与双端
 实际运行由D3/E3接续；E1/E2及D4/D5/E4尚未提前接入。原证据与范围见
-[D2精选组件记录](../evidence/blueprint-sync-number-d2-2026-10-17/README.md)。
+[D2精选组件记录](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-sync-number-d2-2026-10-17/README.md)。
 
 
 ## 2026-10-17 M6E1 成本工具与实例资格库存（Main接入）
@@ -1095,7 +1095,7 @@ Main三工具构建exit0。既有Native36calls/真实Chrome18rows与同包full-b
 
 本版没有Editor产品行为变化，双端GUI沿原C4实证；不把成本工具等同生产池或App收益。
 E2资格、D3/E3同步双端与后续D4/D5/E4尚未接入。范围与原件见
-[E1成本组件证据](../evidence/blueprint-instance-cost-e1-2026-10-17/README.md)。
+[E1成本组件证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-instance-cost-e1-2026-10-17/README.md)。
 
 
 ## 2026-10-17 M6E2 正式 Native 实例资格（Main 组件15通过）
@@ -1106,7 +1106,7 @@ E2资格、D3/E3同步双端与后续D4/D5/E4尚未接入。范围与原件见
 
 本阶段只开放受限同步 Number 的 Native 后端资格；旧三 Task profile 不取得复用资格。
 没有 Editor 产品变更，双端 GUI 沿原 C3/C4 证据；没有新增 Web 执行或成本收益结论，
-D3/E3 双端同步与 D4/D5/E4 尚未接入。见[E2组件证据](../evidence/blueprint-native-instance-qualification-e2-2026-10-17/README.md)。
+D3/E3 双端同步与 D4/D5/E4 尚未接入。见[E2组件证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-native-instance-qualification-e2-2026-10-17/README.md)。
 
 
 ## M6D3 同步Number Function（r3必要流程完成，截止拒绝保留）
@@ -1125,7 +1125,7 @@ saved0首Run e14032fec76f得到charge检查点Deadline拒绝，唯一新Run55550
 旧r1产品/Native实际、Palette1/1/E0433及Save误序均保原来源。Root最终fmt/deps0；format初红漏
 prepare_override_noop两次临时序列化登记，Root仅补registry count2后75families/78headers通过，
 不改Rust/API或重建产品。用法见[同步Number](../../app/cell_editor/docs/sync-number-functions.md)，
-范围和原件见[本阶段证据](../evidence/blueprint-sync-number-d3-2026-10-17/README.md)。
+范围和原件见[本阶段证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-sync-number-d3-2026-10-17/README.md)。
 
 
 ## 2026-10-17 M6E3 Web同步实例池（组件与本阶段实际闭合）
@@ -1139,7 +1139,7 @@ D3r3产品身份。E3r3两次quiet实际Deadline拒绝已保留原始收据，�
 原红保留；原digest撤权后prepare拒绝，可见saved3/3nodes2wires及原包保持。
 loaded a2349f44d66ca9f2模块与新产品/HTTP14匹配，Native沿D3r3原产品身份。Web未提供完整
 authorQuery/history/cursor，不声称任意机器2ms必成功，也不宣称App复用收益。见
-[E3本版证据](../evidence/blueprint-web-instance-pool-e3-2026-10-17/README.md)。
+[E3本版证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-web-instance-pool-e3-2026-10-17/README.md)。
 
 
 ## 2026-10-17 M6D4 同步声明错误与显式捕获（必要功能验收闭合）
@@ -1155,7 +1155,7 @@ Web无full作者Query/history/cursor；Native edited_runs也不扩成完整paire
 保留原来源。Native预链接仍每call新Store/Instance；正式web-dev整体2+SDK/blueprint3保开发安全检查，
 无权威Host imports最多1份一次性移取，GuestInstance/收费/原2ms仍invoke；不是预热或新复用模式。
 旧Native/Web红、Audio INFO、QA37来源和ignored打包guard限制见
-[D4最终精选证据](../evidence/blueprint-sync-business-d4-2026-10-17/README.md)。未重新测成本、不称根治超时。
+[D4最终精选证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-sync-business-d4-2026-10-17/README.md)。未重新测成本、不称根治超时。
 
 
 ## M6D5 同步Function受控调试（Main接入与必要实际收口）
@@ -1174,7 +1174,7 @@ Webr10 served18210的本阶段必要实际已完成：规范高层4Step866353b60
 7只由原同RunOutput文字证明；新高层4步Stop后图才可见7。Web无数值clock/完整authorQuery/
 history/cursor，不借Native补填；2ms/8192不变，无硬实时或全部Run成功保证。
 用法见[同步调试](../../app/cell_editor/docs/sync-debug-budget.md)，
-范围见[本阶段证据](../evidence/blueprint-sync-debug-budget-d5-2026-10-17/README.md)。
+范围见[本阶段证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-sync-debug-budget-d5-2026-10-17/README.md)。
 
 
 ## 2026-10-17 M6E4 App显式同步实例复用（必要实际与共享Console收口）
@@ -1200,7 +1200,7 @@ Native旧274同binary7/0、新r06组件1/0、两模式同Run六Button七0及full
 P8D17clean、SavedHeadg8保持。Web无fullquery/history/cursor/机器Instance，GUI七0不推内部池计数。
 原坐标miss/首3误期/遗漏grantFailed不重放/43s发现延迟及AudioXrun各保原件，不称crash或Bridge缺功能。
 不保证零超时、硬实时、无条件冷可用或性能收益。见[App用法](../../app/cell_editor/docs/sync-instance-reuse.md)和
-[E4最终证据](../evidence/blueprint-app-instance-reuse-e4-2026-10-17/README.md)。
+[E4最终证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-app-instance-reuse-e4-2026-10-17/README.md)。
 
 ## 2026-10-18 M6E5a 合并产品作用域验收（实际验收完成）
 
@@ -1221,7 +1221,7 @@ cold27910，同Codex user-data/qualified；首Run607d与cold5c20各0/Stop，Save
 完整Query等保存基线，OS Copy295B相同。两次初wait退役窗口错误保留，后继同原Open ID已completed/
 pendingfalse，未重发Open，不宣首次wait无错误。Webr02完成A→B deny/grant、Save无更改及cold重授0；
 r03仅补必要mount0/Stop和Copy，Root OS回读295B匹配新a15f，TabClipboard空不当产品失败。
-七Rust格式及格式基线由Root实际通过，文档/差异结果随本版证据记录；见[E5a最终证据](../evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)。
+七Rust格式及格式基线由Root实际通过，文档/差异结果随本版证据记录；见[E5a最终证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)。
 E5b 的真实性能比较另版推进，不因本版功能验收关闭整个 M6 或宣称复用收益。
 
 
@@ -1252,6 +1252,6 @@ DWARF custom派生92,229,829B后，独立ChromeDriver155/profile单轮成功；�
 导出器五合成控制与正式37文件导出分列。Root最终四test-only Rustfmt与格式基线76/79已0，
 仅最终文档/差异门按本次提交前收据记录，不重跑构建、成本或窗口。
 
-精确源码/产品/原失败和31份精选原件见[E5b证据](../evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md)，
+精确源码/产品/原失败和31份精选原件见[E5b证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-app-instance-cost-e5b-2026-10-18/README.md)，
 测量口径见[App成本](../../app/cell_editor/docs/sync-instance-cost.md)。批准范围的受限完成与未测限制见
 [M6矩阵](blueprint-function-library-m6-plan.md#2026-10-18-批准范围收口矩阵)，不扩大任意Host/类型/旧ABI池或完整OS沙箱。

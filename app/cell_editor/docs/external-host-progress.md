@@ -55,7 +55,7 @@ Runtime2、protocol5；平台fault6、real profiles10、Host3；同一App binary
 formal source2、Host2；四个JS suite73。全部0 failed/ignored，原每门source前后精确一致。
 原protocol外部配方误计7，当前本版确切注册为5，计数断言旧红与纠正proof分列；不引未来
 Number/Animator测试补数，不把候选旧绿色改挂本轮。实际命令、完整ENV、压缩原log与compact meta
-见[本版证据](../../../docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/README.md)。
+见[本版证据](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-external-host-progress-c3b-2026-10-17/README.md)。
 
 Main shared validator/bindgen及真正C3b Web r2构建已完成。原Trunk中断无可确认exitcode，
 只记interrupted/partial；同源同BASE/build仅续Trunk的新label实际exit0，不重跑旧129项门。

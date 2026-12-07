@@ -21,7 +21,7 @@ Recent任务仍pending时，作者激活准入先等待该lane，不消耗后续
 恢复后续接同一次正式Open、原sequence/session/generation，只完成剩余激活尾部，不重发Open或作品Command。
 旁任务与准入 bookkeeping 不改变作者正文、历史或权限。该准入补充限定Native，Web行为保持。
 本次合并发现、分源回归和双端实际边界见
-[M6E5a作用域验收](../../../docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)：本版Native同B保存后正常退出/新进程冷开与Web项目切换已实际通过。
+[M6E5a作用域验收](https://github.com/wxohyer/cell/blob/41343e6c11923e351eaba16f63021bcdcfe09c79/docs/evidence/blueprint-merged-scope-e5a-2026-10-18/README.md)：本版Native同B保存后正常退出/新进程冷开与Web项目切换已实际通过。
 Native初wait观察窗口错误保留，同原operation后继completed，未重发Open；不把界面说明当作完整平台或历史失败根因证明。
 
 Desktop沿既有StorageScheme::User保存`recent-projects.json`，schema_version为1，最多10项、64KiB，路径必须为绝对DesktopPath。根目录复用CELL_USER_DATA_PATH／平台用户数据目录，不写入工程Content、Catalog、HEAD或Undo。每项含ProjectId、名称和locator；按locator去重置顶。Native窄Provider以OS文件锁保护整个读改写，跨Provider／进程共同锁定`recent-projects.lock`，2秒有界等待；完整索引沿Storage原子替换。锁文件不是作品权威。

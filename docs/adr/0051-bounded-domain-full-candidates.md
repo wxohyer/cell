@@ -1,5 +1,8 @@
 # ADR-0051：有界完整领域候选与单一 Reference v3 基线
 
+> **历史格式决策。** Reference v3 已被后续格式取代；本 ADR 保留 DomainFull 批准范围和集成证据，
+> 不作为现行项目格式或能力表。现行入口见[格式基线](../architecture/format-baseline.md)。
+>
 > 集成说明：本决策来自 WIP 分支原 ADR-0049，重新编号以保留主目录已有的注释编辑决策身份。
 > 本轮获用户批准保留主线 typed UI 与蓝图第四版能力；Full 限制仅约束合法 None 后的 Full 路径。
 > 实施与独立验收以 [D1 主线集成记录](../development/domain-full-d1-main-integration.md) 为准。

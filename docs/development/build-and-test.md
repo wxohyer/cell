@@ -6,9 +6,7 @@
 
 ## 工具链与资源预检
 
-仓库固定 Rust 1.99.0 stable，使用 minimal profile，并在 `rust-toolchain.toml` 中声明
-rust-analyzer、rustfmt、clippy 与 wasm32-unknown-unknown。CI 从同一文件激活工具链。
-在仓库根目录确认实际生效的工具链，再安装该工具链的检查组件；不要为修复环境而升级依赖或改锁文件。
+版本、组件和 wasm 目标以仓库的[工具链配置](../../rust-toolchain.toml)为准。在仓库根目录确认实际生效的版本；不要为修复环境而升级依赖或改锁文件。
 
 ```bash
 rustup show active-toolchain
@@ -44,7 +42,7 @@ git diff --check
 新增或修改 Editor 输入/作品操作时，按[统一边界契约](../architecture/editor-interaction-command-contract.md)
 说明输入意图、Draft、Command、领域 Adapter 或 Project 处理器、Transaction 和权威结果的对应关系，并覆盖
 GUI 与无窗口执行等价、连续 Update 不改作品、取消/冲突、Applied 迟到和保存重开。
-当前[边界收敛里程碑](editor-boundary-adoption.md)明确存量缺口及未实现的检查器。
+[早期边界审查](editor-boundary-adoption.md)只用于追溯当时缺口；当前约束以契约与受影响路径的实现为准。
 依赖检查只核查 crate 边，不能证明 app 内部没有键鼠或存储旁路；这部分必须审查源码和运行契约。
 
 ## 聚焦检查
@@ -52,9 +50,10 @@ GUI 与无窗口执行等价、连续 Update 不改作品、取消/冲突、Appl
 macOS/Linux 的完整 Editor 库测试包含实际外部函数执行，先使用正式 Native 测试入口：
 
 ```bash
+native_run=$(mktemp -d)
 python3 -B scripts/run_editor_native_tests.py \
-  --target-dir /Volumes/App/codex/cell-runtime/native-target \
-  --output /Volumes/App/codex/Cell-editor-regression/editor-native-01 --offline
+  --target-dir "$native_run/target" \
+  --output "$native_run/results" --offline
 ```
 
 输出目录必须全新；filter/exact/no-run 的使用见
@@ -121,7 +120,7 @@ CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner \
 | Linux / macOS | 根 workspace 的全部目标与 doctest、Project 与 App 的内存作者配置、Input 的两种 feature 配置 |
 | Linux / macOS 可选渲染 | render 启用 pathtrace-denoise-oidn 的全部目标与 doctest；独立 arena/raytrace workspace 的全部目标与 doctest |
 | Windows | DB / Storage / Project 测试和统一编辑器库测试 |
-| Chrome | Storage、Project、Scene Editor、3D、3D Tools、Blueprint、Render、Gaussian 的全部 43 个已声明浏览器 integration targets；另跑 Project 内存作者变体和 pathtrace shader 变体 |
+| Chrome | Storage、Project、Scene Editor、3D、3D Tools、Blueprint、Render 和 Gaussian 的浏览器 integration tests；具体目标和 feature 变体以 workflow 为准。 |
 | wasm32 编译 | Storage / Project / App、Input 两种 feature、Animation、Render pathtrace |
 | Python 工具 | Linux / macOS / Windows 运行 scripts 下全部 unittest；macOS 包发布测试在 macOS 实际执行，其它平台保留明确的平台跳过 |
 | 依赖 | 锁文件安全公告检查 |

@@ -11,6 +11,6 @@ animation_showcase -> eui -> animation
 应用写入 ViewModel 的采样结果。窗口、输入与 GPU 依赖不会进入 `animation` crate。
 
 ```bash
-cargo run -p animation_showcase
-cargo test -p animation_showcase
+cargo run --locked -p animation_showcase
+cargo test --locked -p animation_showcase
 ```

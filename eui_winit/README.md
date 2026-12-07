@@ -1,6 +1,6 @@
 # eui_winit
 
-`eui_winit` 是 EUI 桌面应用的正式平台集成层，统一装配 winit、`input`、`render` 和
+`eui_winit` 是 EUI 桌面与 Web 应用的正式平台集成层，统一装配 winit、`input`、`render` 和
 EUI。它负责窗口和 surface 生命周期、逐帧 `InputFrame`、逻辑像素转换、帧调度、
 cursor、IME、字体/图片 atlas 同步与网格提交。
 
@@ -274,9 +274,9 @@ Workbench Web 组合直接使用单窗口 `run_app`，因此不会编译其 Floa
 ## 验证
 
 ```bash
-cargo test -p eui_winit
-cargo run -p layout
-cargo run -p widgets
+cargo test --locked -p eui_winit
+cargo run --locked -p layout
+cargo run --locked -p widgets
 ```
 
 窗口交互、滚动、IME 和高 DPI 仍需启动应用实际检查。
@@ -290,18 +290,25 @@ Host 在应用普通 GPU 生产者之后处理 EUI 表面。独立布局的 Scen
 
 `encode_gpu_frame_after_ui_surfaces` 可在同一 encoder 后续 pass 通过
 `UiSurfaceGpuFrame::ui_surface` 从独立的 `UiTargetPool` 读取目标并保留提交租约。`gpu_frame_presented`
-在主窗口已提交呈现后触发，可发布匹配的命中快照。主窗口默认启用整层 `RetainedUiLayer` 合成：
-当仅外部 3D 视口/光追持续重绘而 UI 未脏时，跳过全量 UI 光栅化并以全屏三角形 blit 静态 UI 段（桌面诊断可设 `CELL_UI_RETAINED_LAYER=0` 关闭）。
-可选诊断 `RUST_LOG=cell_ui_surface=debug` 输出 CPU 捕获、依赖、回退、提交和窗口帧间隔。
-[EUI 表面 API](../eui/README.md) · [GPU 纹理合同](../render/README.md)
+在主窗口已提交呈现后触发，可发布匹配的命中快照。显式空间导出默认使用独立 sRGB 目标与 mip 链，
+不依赖主窗口格式，也不受主 Scene 可选缓存开关控制。
+
+整层 `RetainedUiLayer` 是独立的呈现策略：稳定帧复用静态 UI 段，实时 3D 视口仍逐帧合成。
+Host 每次呈现查询 `EuiApplication::ui_retained_layer_enabled()`（trait 默认 `true`）。Cell Editor
+覆盖该方法；桌面与 Web 的「系统设置 → 渲染 → UI 离屏渲染」默认关闭、无需重启，控制整层合成
+和主 Scene 的可选容器缓存门。开关不创建缓存分区，也不修改文档的 `render-surface` 声明。
+
+桌面诊断中，`CELL_UI_SURFACE_CACHE=0/1` 覆盖 Editor 偏好（并改变传给 Host 的整层默认值），
+`CELL_UI_RETAINED_LAYER=0/1` 覆盖 Host 最终的整层选择，不改变容器缓存门。第三方 Host 可用
+后者独立对照。`RUST_LOG=cell_ui_surface=debug` 输出离屏计划、回退、提交和缓存统计。
+[EUI 表面 API](../eui/README.md#容器离屏绘制) · [GPU 纹理合同](../render/README.md#二维容器离屏缓存)
 
 ## GPU 图像生产回调
 
-应用可实现 `EuiApplication::encode_gpu_frame(&mut UiGpuFrame)`，在实际取得 surface
-纹理后、UI pass 前执行离屏渲染。`UiGpuFrame` 提供本窗口的 `RenderContext`、同帧
+应用可实现 `EuiApplication::encode_gpu_frame(&mut UiGpuFrame)`，在 UI pass 前执行离屏渲染。Native 先取得 drawable；Web 先编码已准入的 producer，再取得 drawable。`UiGpuFrame` 提供本窗口的 `RenderContext`、同帧
 encoder、该encoder的资源pins、外部图像注册表、共享`FrameResourceBudget`、逻辑/物理尺寸与 DPI。生产者须将已纳管资源的租约保留在pins中，
 Host通过同设备域的tracked submit绑定到本次队列提交，GPU完成后再退休。Host 在生产者和 UI 都完成编码后
-提交并呈现；surface 获取失败与仅更新无障碍状态时不会调用生产者。
+提交；取得 drawable 才呈现。Web 晚取得 drawable 失败仍可提交已编码的离屏工作；仅更新无障碍状态不执行生产者。
 桌面、Web 及 Web 多窗口兼容包装使用同一回调契约。应用的持续画面更新仍通过
 `needs_continuous_redraw` / `frame_policy` 调度；不必使 EUI mesh 每帧变脏。
 

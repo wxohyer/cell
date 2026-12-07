@@ -15,6 +15,7 @@ pub mod section;
 pub mod sync_execution;
 pub mod sync_guest;
 pub mod sync_policy;
+pub mod unified_v2;
 
 pub use profile::{ModuleError, ModuleErrorKind, ValidatedModule, scalar_features};
 pub use section::{ModuleEntry, ModuleSection};

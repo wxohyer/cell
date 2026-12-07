@@ -5,6 +5,7 @@ use proc_macro::TokenStream;
 mod args;
 mod data;
 mod expand;
+mod node_v2;
 mod signature;
 mod sync_number;
 mod sync_number_errors;
@@ -13,6 +14,16 @@ mod typed_expand;
 pub fn blueprint_data(input: TokenStream) -> TokenStream {
     syn::parse::<syn::DeriveInput>(input)
         .and_then(data::derive)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Publish one ordinary Rust function as a unified `cell.node.v2` Blueprint node
+/// using compact binary value frames and orthogonal execution/capability metadata.
+#[proc_macro_attribute]
+pub fn blueprint_node(attributes: TokenStream, item: TokenStream) -> TokenStream {
+    syn::parse::<syn::ItemFn>(item)
+        .and_then(|function| node_v2::expand(attributes, function))
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }

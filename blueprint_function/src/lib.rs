@@ -21,6 +21,7 @@ mod error;
 pub mod guest;
 pub mod host_task;
 mod native;
+pub mod node_v2;
 pub mod public_number_host;
 mod scalar;
 mod static_author;
@@ -54,6 +55,6 @@ pub use scalar::{BlueprintOutputs, BlueprintScalar};
 
 #[cfg(feature = "macros")]
 pub use cell_blueprint_function_macros::{
-    BlueprintData, blueprint_function, blueprint_library, blueprint_sync_number,
+    BlueprintData, blueprint_function, blueprint_library, blueprint_node, blueprint_sync_number,
     blueprint_sync_number_try,
 };

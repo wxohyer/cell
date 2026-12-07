@@ -1,0 +1,580 @@
+//! Unified `cell.node.v2` WASM static validator and native binary-frame executor.
+//!
+//! Instead of maintaining separate validators and runners per business profile,
+//! `cell.node.v2` validates one core WASM ABI and gates host imports purely by
+//! the module's declared orthogonal `Capability` set.
+
+use crate::profile::{ModuleError, ModuleErrorKind, scalar_features};
+use cell_blueprint_function::node_v2::{
+    Capability, NodeContractV2, UNIFIED_NODE_V2_ABI_VERSION, UNIFIED_NODE_V2_PROFILE,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+use wasmparser::{ExternalKind, Parser, Payload, Validator};
+
+pub const NODE_V2_SECTION_NAME: &str = "cell.node.v2";
+pub const MAX_NODE_V2_MODULE_BYTES: usize = 8 * 1024 * 1024;
+pub const MAX_NODE_V2_MANIFEST_BYTES: usize = 512 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NodeModuleManifestV2 {
+    pub profile: String,
+    #[serde(default)]
+    pub capabilities: Vec<Capability>,
+    pub nodes: Vec<NodeContractV2>,
+}
+
+impl NodeModuleManifestV2 {
+    pub fn validate(&self) -> Result<(), ModuleError> {
+        if self.profile != UNIFIED_NODE_V2_PROFILE {
+            return Err(ModuleError::new(
+                ModuleErrorKind::Section,
+                "manifest profile must be cell.node.v2",
+            ));
+        }
+        if self.nodes.is_empty() || self.nodes.len() > 256 {
+            return Err(ModuleError::new(
+                ModuleErrorKind::Section,
+                "manifest must declare 1..=256 nodes",
+            ));
+        }
+        let mut seen_ids = BTreeSet::new();
+        for node in &self.nodes {
+            node.validate()
+                .map_err(|e| ModuleError::new(ModuleErrorKind::Contract, e.to_string()))?;
+            if !seen_ids.insert(node.id.as_str()) {
+                return Err(ModuleError::new(
+                    ModuleErrorKind::Contract,
+                    "duplicate node id in cell.node.v2 manifest",
+                ));
+            }
+            for cap in &node.capabilities {
+                if !self.capabilities.contains(cap) {
+                    return Err(ModuleError::new(
+                        ModuleErrorKind::Contract,
+                        "node requires a capability not declared by the module manifest",
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ValidatedNodeV2Module {
+    bytes: Arc<[u8]>,
+    digest: String,
+    manifest: NodeModuleManifestV2,
+}
+
+impl ValidatedNodeV2Module {
+    pub fn validate(bytes: Arc<[u8]>) -> Result<Self, ModuleError> {
+        if bytes.len() > MAX_NODE_V2_MODULE_BYTES {
+            return Err(ModuleError::new(
+                ModuleErrorKind::Budget,
+                "cell.node.v2 module exceeds 8 MiB",
+            ));
+        }
+        let mut manifest: Option<NodeModuleManifestV2> = None;
+        let mut memory_count = 0usize;
+        let mut exports = BTreeMap::new();
+        let mut import_modules = BTreeSet::new();
+        let mut parser = Parser::new(0);
+        parser.set_features(scalar_features());
+
+        for payload in parser.parse_all(&bytes) {
+            match payload? {
+                Payload::Version { encoding, .. } => {
+                    if encoding != wasmparser::Encoding::Module {
+                        return Err(ModuleError::new(
+                            ModuleErrorKind::Profile,
+                            "only core WASM modules are supported",
+                        ));
+                    }
+                }
+                Payload::StartSection { .. } => {
+                    return Err(ModuleError::new(
+                        ModuleErrorKind::Profile,
+                        "start section is forbidden in cell.node.v2",
+                    ));
+                }
+                Payload::MemorySection(reader) => {
+                    for mem in reader {
+                        let mem = mem?;
+                        memory_count += 1;
+                        if mem.memory64 || mem.shared {
+                            return Err(ModuleError::new(
+                                ModuleErrorKind::Profile,
+                                "memory64 and shared memory are forbidden",
+                            ));
+                        }
+                        if mem.maximum.is_none_or(|max| max > 512) {
+                            return Err(ModuleError::new(
+                                ModuleErrorKind::Budget,
+                                "memory maximum must be explicitly bounded to <= 512 pages (32 MiB)",
+                            ));
+                        }
+                    }
+                }
+                Payload::ImportSection(reader) => {
+                    for import in reader.into_imports() {
+                        let import = import?;
+                        import_modules.insert(import.module.to_owned());
+                    }
+                }
+                Payload::ExportSection(reader) => {
+                    for export in reader {
+                        let export = export?;
+                        if exports
+                            .insert(export.name.to_owned(), export.kind)
+                            .is_some()
+                        {
+                            return Err(ModuleError::new(
+                                ModuleErrorKind::Profile,
+                                "duplicate export name",
+                            ));
+                        }
+                    }
+                }
+                Payload::CustomSection(custom) if custom.name() == NODE_V2_SECTION_NAME => {
+                    if manifest.is_some() {
+                        return Err(ModuleError::new(
+                            ModuleErrorKind::Section,
+                            "duplicate cell.node.v2 manifest section",
+                        ));
+                    }
+                    if custom.data().len() > MAX_NODE_V2_MANIFEST_BYTES {
+                        return Err(ModuleError::new(
+                            ModuleErrorKind::Budget,
+                            "cell.node.v2 manifest exceeds 512 KiB",
+                        ));
+                    }
+                    let decoded: NodeModuleManifestV2 = serde_json::from_slice(custom.data())
+                        .map_err(|e| ModuleError::new(ModuleErrorKind::Section, e.to_string()))?;
+                    decoded.validate()?;
+                    manifest = Some(decoded);
+                }
+                _ => {}
+            }
+        }
+
+        Validator::new_with_features(scalar_features())
+            .validate_all(&bytes)
+            .map_err(|e| ModuleError::new(ModuleErrorKind::Profile, e.to_string()))?;
+
+        let manifest = manifest.ok_or_else(|| {
+            ModuleError::new(
+                ModuleErrorKind::Section,
+                "missing cell.node.v2 manifest section",
+            )
+        })?;
+        if memory_count != 1 {
+            return Err(ModuleError::new(
+                ModuleErrorKind::Profile,
+                "cell.node.v2 requires exactly one defined linear memory",
+            ));
+        }
+
+        // Gate every imported host module strictly by declared capabilities.
+        let mut allowed_import_modules = BTreeSet::new();
+        for cap in &manifest.capabilities {
+            match cap {
+                Capability::Bytes => {
+                    allowed_import_modules.insert("cell.cap.bytes");
+                }
+                Capability::Progress => {
+                    allowed_import_modules.insert("cell.cap.progress");
+                }
+                Capability::BoundObject(_) => {
+                    allowed_import_modules.insert("cell.cap.object");
+                }
+            }
+        }
+        for module_name in &import_modules {
+            if !allowed_import_modules.contains(module_name.as_str()) {
+                return Err(ModuleError::new(
+                    ModuleErrorKind::Profile,
+                    format!("undeclared host capability import module `{module_name}`"),
+                ));
+            }
+        }
+
+        // Verify required unified exports.
+        for (name, expected_kind) in [
+            ("memory", ExternalKind::Memory),
+            ("cell_node_v2_abi_version", ExternalKind::Func),
+            ("cell_node_v2_alloc", ExternalKind::Func),
+            ("cell_node_v2_invoke", ExternalKind::Func),
+        ] {
+            if exports.get(name) != Some(&expected_kind) {
+                return Err(ModuleError::new(
+                    ModuleErrorKind::Profile,
+                    format!("missing or mismatched required export `{name}`"),
+                ));
+            }
+        }
+
+        let digest = format!("sha256:{:x}", Sha256::digest(&bytes));
+        Ok(Self {
+            bytes,
+            digest,
+            manifest,
+        })
+    }
+
+    pub fn bytes(&self) -> &Arc<[u8]> {
+        &self.bytes
+    }
+
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+
+    pub fn manifest(&self) -> &NodeModuleManifestV2 {
+        &self.manifest
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
+pub mod native_executor {
+    use super::*;
+    use cell_blueprint_function::node_v2::{
+        FrameLimits, FrameValue, NodeCallOutcome, decode_response_frame, encode_request_frame,
+    };
+    use wasmtime::{Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder};
+
+    pub const DEFAULT_FUEL: u64 = 20_000_000;
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct UnifiedExecError(pub String);
+
+    impl std::fmt::Display for UnifiedExecError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(&self.0)
+        }
+    }
+
+    impl std::error::Error for UnifiedExecError {}
+
+    /// Single-engine bounded native executor for `cell.node.v2` host-free modules.
+    pub struct UnifiedV2Executor {
+        engine: Engine,
+    }
+
+    impl UnifiedV2Executor {
+        pub fn new() -> Result<Self, UnifiedExecError> {
+            let engine =
+                crate::wasmtime_engine::new_epoch_task_engine().map_err(UnifiedExecError)?;
+            Ok(Self { engine })
+        }
+
+        pub fn invoke_host_free(
+            &self,
+            module: &ValidatedNodeV2Module,
+            entry_index: u32,
+            inputs: &[FrameValue],
+            fuel: u64,
+        ) -> Result<NodeCallOutcome, UnifiedExecError> {
+            if !module.manifest().capabilities.is_empty() {
+                return Err(UnifiedExecError(
+                    "invoke_host_free only admits capability-free modules".into(),
+                ));
+            }
+            if (entry_index as usize) >= module.manifest().nodes.len() {
+                return Err(UnifiedExecError("entry_index out of bounds".into()));
+            }
+            let limits = FrameLimits::default();
+            let request_bytes = encode_request_frame(inputs, limits)
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+
+            let compiled = Module::new(&self.engine, module.bytes().as_ref())
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+            let store_limits: StoreLimits = StoreLimitsBuilder::new()
+                .memory_size(32 * 1024 * 1024)
+                .table_elements(4096)
+                .instances(1)
+                .memories(1)
+                .tables(1)
+                .build();
+            let mut store = Store::new(&self.engine, store_limits);
+            store.limiter(|l| l);
+            store.set_epoch_deadline(u64::MAX);
+            store
+                .set_fuel(fuel)
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+
+            let instance = Instance::new(&mut store, &compiled, &[])
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+            let memory = instance
+                .get_memory(&mut store, "memory")
+                .ok_or_else(|| UnifiedExecError("missing memory export".into()))?;
+            let abi_version = instance
+                .get_typed_func::<(), i32>(&mut store, "cell_node_v2_abi_version")
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+            let alloc = instance
+                .get_typed_func::<i32, i32>(&mut store, "cell_node_v2_alloc")
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+            let invoke = instance
+                .get_typed_func::<(i32, i32, i32, i32), i32>(&mut store, "cell_node_v2_invoke")
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+
+            let version = abi_version
+                .call(&mut store, ())
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+            if version != UNIFIED_NODE_V2_ABI_VERSION {
+                return Err(UnifiedExecError(format!(
+                    "expected ABI version {UNIFIED_NODE_V2_ABI_VERSION}, got {version}"
+                )));
+            }
+
+            let req_len = i32::try_from(request_bytes.len())
+                .map_err(|_| UnifiedExecError("request exceeds i32".into()))?;
+            let req_ptr = alloc
+                .call(&mut store, req_len)
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+            let desc_ptr = alloc
+                .call(&mut store, 8)
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+            if req_ptr <= 0 || desc_ptr <= 0 {
+                return Err(UnifiedExecError(
+                    "guest allocator returned null pointer".into(),
+                ));
+            }
+
+            memory
+                .write(&mut store, req_ptr as usize, &request_bytes)
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+
+            let status = invoke
+                .call(&mut store, (entry_index as i32, req_ptr, req_len, desc_ptr))
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+            if status != 0 {
+                return Err(UnifiedExecError(format!(
+                    "guest invoke failed with ABI status {status}"
+                )));
+            }
+
+            let mut desc = [0u8; 8];
+            memory
+                .read(&store, desc_ptr as usize, &mut desc)
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+            let resp_ptr = u32::from_le_bytes([desc[0], desc[1], desc[2], desc[3]]) as usize;
+            let resp_len = u32::from_le_bytes([desc[4], desc[5], desc[6], desc[7]]) as usize;
+            if resp_len == 0 || resp_len > limits.max_bytes {
+                return Err(UnifiedExecError(
+                    "response frame length out of bounds".into(),
+                ));
+            }
+            let mut resp_bytes = vec![0u8; resp_len];
+            memory
+                .read(&store, resp_ptr, &mut resp_bytes)
+                .map_err(|e| UnifiedExecError(e.to_string()))?;
+
+            decode_response_frame(&resp_bytes, limits).map_err(|e| UnifiedExecError(e.to_string()))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cell_blueprint_function::node_v2::{
+        ExecutionMode, FrameLimits, FrameValue, NodeCallOutcome, PortDescriptor, PortValueKind,
+        encode_response_frame,
+    };
+    use wasm_encoder::{
+        CodeSection, CustomSection, ExportKind, ExportSection, Function, FunctionSection,
+        ImportSection, Instruction, MemorySection, MemoryType, Module, TypeSection, ValType,
+    };
+
+    fn sample_manifest(capabilities: Vec<Capability>) -> NodeModuleManifestV2 {
+        NodeModuleManifestV2 {
+            profile: UNIFIED_NODE_V2_PROFILE.into(),
+            capabilities,
+            nodes: vec![NodeContractV2 {
+                id: "com.acme.echo_ok".into(),
+                category: "Test".into(),
+                mode: ExecutionMode::SyncPure,
+                capabilities: vec![],
+                inputs: vec![PortDescriptor {
+                    name: "x".into(),
+                    kind: PortValueKind::Int,
+                }],
+                outputs: vec![PortDescriptor {
+                    name: "result".into(),
+                    kind: PortValueKind::Int,
+                }],
+                error_codes: vec![],
+            }],
+        }
+    }
+
+    fn build_minimal_v2_wasm(
+        manifest: &NodeModuleManifestV2,
+        extra_import_module: Option<&str>,
+        canned_response: &[u8],
+    ) -> Vec<u8> {
+        let mut module = Module::new();
+
+        let mut types = TypeSection::new();
+        types.ty().function([], [ValType::I32]); // 0: abi_version
+        types.ty().function([ValType::I32], [ValType::I32]); // 1: alloc
+        types.ty().function(
+            [ValType::I32, ValType::I32, ValType::I32, ValType::I32],
+            [ValType::I32],
+        ); // 2: invoke
+        module.section(&types);
+
+        let import_count = if let Some(mod_name) = extra_import_module {
+            let mut imports = ImportSection::new();
+            imports.import(mod_name, "op", wasm_encoder::EntityType::Function(0));
+            module.section(&imports);
+            1u32
+        } else {
+            0u32
+        };
+
+        let mut funcs = FunctionSection::new();
+        funcs.function(0);
+        funcs.function(1);
+        funcs.function(2);
+        module.section(&funcs);
+
+        let mut memories = MemorySection::new();
+        memories.memory(MemoryType {
+            minimum: 1,
+            maximum: Some(4),
+            memory64: false,
+            shared: false,
+            page_size_log2: None,
+        });
+        module.section(&memories);
+
+        let mut exports = ExportSection::new();
+        exports.export("memory", ExportKind::Memory, 0);
+        exports.export("cell_node_v2_abi_version", ExportKind::Func, import_count);
+        exports.export("cell_node_v2_alloc", ExportKind::Func, import_count + 1);
+        exports.export("cell_node_v2_invoke", ExportKind::Func, import_count + 2);
+        module.section(&exports);
+
+        let mut code = CodeSection::new();
+        // abi_version() -> 2
+        let mut f0 = Function::new([]);
+        f0.instruction(&Instruction::I32Const(UNIFIED_NODE_V2_ABI_VERSION));
+        f0.instruction(&Instruction::End);
+        code.function(&f0);
+
+        // alloc(len) -> bump pointer stored at linear memory address 0 (starts at 1024)
+        let mut f1 = Function::new([(1, ValType::I32)]);
+        f1.instruction(&Instruction::I32Const(0));
+        f1.instruction(&Instruction::I32Load(wasm_encoder::MemArg {
+            offset: 0,
+            align: 2,
+            memory_index: 0,
+        }));
+        f1.instruction(&Instruction::LocalTee(1));
+        f1.instruction(&Instruction::I32Eqz);
+        f1.instruction(&Instruction::If(wasm_encoder::BlockType::Empty));
+        f1.instruction(&Instruction::I32Const(1024));
+        f1.instruction(&Instruction::LocalSet(1));
+        f1.instruction(&Instruction::End);
+        f1.instruction(&Instruction::I32Const(0));
+        f1.instruction(&Instruction::LocalGet(1));
+        f1.instruction(&Instruction::LocalGet(0));
+        f1.instruction(&Instruction::I32Add);
+        f1.instruction(&Instruction::I32Store(wasm_encoder::MemArg {
+            offset: 0,
+            align: 2,
+            memory_index: 0,
+        }));
+        f1.instruction(&Instruction::LocalGet(1));
+        f1.instruction(&Instruction::End);
+        code.function(&f1);
+
+        // invoke(entry, req_ptr, req_len, desc_ptr) -> writes canned response at offset 256
+        let mut f2 = Function::new([]);
+        for (i, byte) in canned_response.iter().enumerate() {
+            f2.instruction(&Instruction::I32Const(256 + i as i32));
+            f2.instruction(&Instruction::I32Const(*byte as i32));
+            f2.instruction(&Instruction::I32Store8(wasm_encoder::MemArg {
+                offset: 0,
+                align: 0,
+                memory_index: 0,
+            }));
+        }
+        // Write descriptor: [resp_ptr = 256, resp_len]
+        f2.instruction(&Instruction::LocalGet(3));
+        f2.instruction(&Instruction::I32Const(256));
+        f2.instruction(&Instruction::I32Store(wasm_encoder::MemArg {
+            offset: 0,
+            align: 2,
+            memory_index: 0,
+        }));
+        f2.instruction(&Instruction::LocalGet(3));
+        f2.instruction(&Instruction::I32Const(canned_response.len() as i32));
+        f2.instruction(&Instruction::I32Store(wasm_encoder::MemArg {
+            offset: 4,
+            align: 2,
+            memory_index: 0,
+        }));
+        f2.instruction(&Instruction::I32Const(0));
+        f2.instruction(&Instruction::End);
+        code.function(&f2);
+
+        module.section(&code);
+
+        let manifest_bytes = serde_json::to_vec(manifest).unwrap();
+        module.section(&CustomSection {
+            name: std::borrow::Cow::Borrowed(NODE_V2_SECTION_NAME),
+            data: std::borrow::Cow::Owned(manifest_bytes),
+        });
+
+        module.finish()
+    }
+
+    #[test]
+    fn validator_gates_imports_strictly_by_declared_capabilities() {
+        let canned = encode_response_frame(
+            &NodeCallOutcome::Ok(vec![FrameValue::Int(99)]),
+            FrameLimits::default(),
+        )
+        .unwrap();
+
+        // Undeclared host import must be rejected.
+        let bad = build_minimal_v2_wasm(&sample_manifest(vec![]), Some("cell.cap.bytes"), &canned);
+        assert!(ValidatedNodeV2Module::validate(Arc::from(bad)).is_err());
+
+        // Declaring Bytes capability admits `cell.cap.bytes`.
+        let good = build_minimal_v2_wasm(
+            &sample_manifest(vec![Capability::Bytes]),
+            Some("cell.cap.bytes"),
+            &canned,
+        );
+        assert!(ValidatedNodeV2Module::validate(Arc::from(good)).is_ok());
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-backend"))]
+    #[test]
+    fn native_executor_roundtrips_real_wasm_v2_binary_frame() {
+        let expected = NodeCallOutcome::Ok(vec![FrameValue::Int(1234)]);
+        let canned = encode_response_frame(&expected, FrameLimits::default()).unwrap();
+        let bytes = build_minimal_v2_wasm(&sample_manifest(vec![]), None, &canned);
+        let validated = ValidatedNodeV2Module::validate(Arc::from(bytes)).unwrap();
+
+        let executor = native_executor::UnifiedV2Executor::new().unwrap();
+        let outcome = executor
+            .invoke_host_free(
+                &validated,
+                0,
+                &[FrameValue::Int(42)],
+                native_executor::DEFAULT_FUEL,
+            )
+            .unwrap();
+        assert_eq!(outcome, expected);
+    }
+}

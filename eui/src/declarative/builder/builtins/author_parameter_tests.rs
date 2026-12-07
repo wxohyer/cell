@@ -152,9 +152,7 @@ fn switch_pure_and_runtime_parsers_reject_the_same_invalid_xml_and_css() {
         assert!(
             registry
                 .validate_author_properties(&doc.root)
-                .and_then(
-                    |_| registry.validate_author_style(&doc.root, &ResolvedStyle::default())
-                )
+                .and_then(|_| registry.validate_author_style(&doc.root, &ResolvedStyle::default()))
                 .is_err(),
             "author accepted {xml}"
         );
@@ -715,9 +713,7 @@ fn button_semantic_options_parse_and_validate() {
         button.icon_placement(),
         crate::widgets::ButtonIconPlacement::End
     );
-    assert!(
-        button.is_danger() && button.is_ghost() && button.is_block() && button.is_loading()
-    );
+    assert!(button.is_danger() && button.is_ghost() && button.is_block() && button.is_loading());
     assert!(!button.is_enabled());
     for xml in [
         r#"<Button size="huge"/>"#,

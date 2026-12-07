@@ -97,7 +97,6 @@ impl Default for InputNumberStyle {
     }
 }
 
-
 impl InputNumber {
     pub(super) fn apply_resolved_style(&mut self, style: InputNumberStyle) {
         if self.style == style {

@@ -89,7 +89,6 @@ pub(crate) fn collect_surface_geometry(
     state
 }
 
-
 /// 描边样式，封装颜色与宽度，方便调用 MeshBuilder。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StrokeStyle {
@@ -233,7 +232,6 @@ fn add_surface_quad(
     );
 }
 
-
 fn fit_borders(first: f32, second: f32, available: f32) -> (f32, f32) {
     let total = first + second;
     if total <= available || total <= f32::EPSILON {
@@ -315,7 +313,6 @@ const IMAGE_MODE: f32 = 5.0;
 #[cfg(test)]
 #[path = "renderer/shadow_clip_tests.rs"]
 mod shadow_clip_tests;
-
 
 #[cfg(test)]
 mod tests;

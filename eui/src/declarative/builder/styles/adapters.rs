@@ -2,7 +2,11 @@ use super::super::*;
 use super::display::*;
 use super::inputs::*;
 use super::layout_overlays::*;
-#[cfg(any(feature = "time-picker", feature = "date-picker", feature = "color-picker"))]
+#[cfg(any(
+    feature = "time-picker",
+    feature = "date-picker",
+    feature = "color-picker"
+))]
 use super::pickers::*;
 use crate::{ImageStyle, MenuStyle, TextInputStyle};
 
@@ -15,7 +19,6 @@ fn element(tag: &str) -> UiElement {
         text: String::new(),
     }
 }
-
 
 /// 按内置标签选择只读样式准备器；未知标签返回 None，不按运行控件类型建立第二条分派链。
 /// 下层 apply_* 解析函数可逐字段改写候选，错误不负责回滚；准备器必须先用独立候选解析成功再应用。
@@ -573,4 +576,3 @@ pub(in crate::declarative::builder) fn adapter(tag: &str) -> Option<WidgetStyleA
         _ => None,
     }
 }
-

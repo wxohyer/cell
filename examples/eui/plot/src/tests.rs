@@ -1,4 +1,5 @@
 use super::*;
+use eui::Widget;
 #[test]
 fn range_inputs_have_real_interactive_height_in_the_host_layout() {
     let mut app = <Demo as EuiApplication>::init();

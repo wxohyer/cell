@@ -20,7 +20,6 @@ pub(in crate::declarative::builder) fn button_kind(
     }
 }
 
-
 /// 在候选按钮样式上解析类型、字重与公共外观，供作者纯校验复用。
 pub(in crate::declarative::builder) fn apply_author_button_style(
     element: &UiElement,
@@ -33,7 +32,6 @@ pub(in crate::declarative::builder) fn apply_author_button_style(
     }
     apply_button_style(element, style, target)
 }
-
 
 /// 解析文本输入的尺寸预设；未知尺寸拒绝，不用任意像素值代替预设。
 pub(in crate::declarative::builder) fn text_input_size(
@@ -53,7 +51,6 @@ pub(in crate::declarative::builder) fn text_input_size(
         )),
     }
 }
-
 
 /// 解析输入框外观形态，与功能状态和文字值分开处理。
 pub(in crate::declarative::builder) fn text_input_variant(
@@ -75,7 +72,6 @@ pub(in crate::declarative::builder) fn text_input_variant(
     }
 }
 
-
 /// 中立 UI 作者适配器复用同一解析器，不创建控件或字体。
 pub(in crate::declarative::builder) fn validate_text_input_style(
     element: &UiElement,
@@ -88,7 +84,6 @@ pub(in crate::declarative::builder) fn validate_text_input_style(
     );
     apply_text_input_style(element, style, &mut prepared)
 }
-
 
 /// 把字体、边框、装饰和各交互状态颜色写入候选样式，不操作编辑器文字或选择。
 pub(in crate::declarative::builder) fn apply_text_input_style(
@@ -172,7 +167,6 @@ pub(in crate::declarative::builder) fn apply_text_input_style(
     Ok(())
 }
 
-
 /// 解析选择器触发区、搜索区和弹层选项的外观，不重写候选 value。
 pub(in crate::declarative::builder) fn apply_select_style(
     element: &UiElement,
@@ -241,7 +235,6 @@ pub(in crate::declarative::builder) fn apply_select_style(
     }
     Ok(())
 }
-
 
 /// 解析数字框文字、前后缀及步进区域外观；不修改数值或编辑草稿。
 pub(in crate::declarative::builder) fn apply_input_number_style(
@@ -313,7 +306,6 @@ pub(in crate::declarative::builder) fn apply_input_number_style(
     }
     Ok(())
 }
-
 
 /// 解析勾选框图形、标签和交互状态外观；checked 与半选状态单独管理。
 pub(in crate::declarative::builder) fn apply_checkbox_style(
@@ -406,7 +398,6 @@ pub(in crate::declarative::builder) fn apply_checkbox_style(
     Ok(())
 }
 
-
 /// 解析单选项尺寸与标签颜色，不改变选中值或组内互斥关系。
 pub(in crate::declarative::builder) fn apply_radio_button_style(
     element: &UiElement,
@@ -460,7 +451,6 @@ pub(in crate::declarative::builder) fn apply_radio_button_style(
     Ok(())
 }
 
-
 /// 按尺寸预设建立临时候选并解析分段样式，不创建条目或修改选择。
 pub(in crate::declarative::builder) fn validate_segmented_style(
     element: &UiElement,
@@ -470,7 +460,6 @@ pub(in crate::declarative::builder) fn validate_segmented_style(
     let mut target = crate::SegmentedStyle::from_theme_size(&Theme::default(), parameters.size);
     apply_segmented_style(element, style, &mut target)
 }
-
 
 /// 解析分段尺寸、内边距和各状态颜色，拒绝不支持的负尺寸。
 pub(in crate::declarative::builder) fn apply_segmented_style(
@@ -560,7 +549,6 @@ pub(in crate::declarative::builder) fn apply_segmented_style(
     }
     Ok(())
 }
-
 
 /// 解析轨道、手柄、刻度与提示外观；候选范围和选择值由 Slider 独立管理。
 pub(in crate::declarative::builder) fn apply_slider_style(
@@ -734,7 +722,6 @@ pub(in crate::declarative::builder) fn apply_slider_style(
     Ok(())
 }
 
-
 /// 用已解析尺寸建立临时开关样式并执行正式字段校验，不创建 Widget。
 pub(in crate::declarative::builder) fn validate_switch_style(
     element: &UiElement,
@@ -744,7 +731,6 @@ pub(in crate::declarative::builder) fn validate_switch_style(
     let mut target = crate::SwitchStyle::from_theme_size(&Theme::default(), parameters.size);
     apply_switch_style(element, style, &mut target)
 }
-
 
 /// 解析两态轨道、手柄和状态颜色；Checked 绑定与功能参数不由样式解析写入。
 pub(in crate::declarative::builder) fn apply_switch_style(
@@ -833,7 +819,6 @@ pub(in crate::declarative::builder) fn apply_switch_style(
     Ok(())
 }
 
-
 /// 解析补全面板与输入外观，候选数据及当前自由文本保持独立。
 pub(in crate::declarative::builder) fn apply_auto_complete_style(
     element: &UiElement,
@@ -894,4 +879,3 @@ pub(in crate::declarative::builder) fn apply_auto_complete_style(
     }
     Ok(())
 }
-

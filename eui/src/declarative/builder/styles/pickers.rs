@@ -1,4 +1,8 @@
-#[cfg(any(feature = "time-picker", feature = "date-picker", feature = "color-picker"))]
+#[cfg(any(
+    feature = "time-picker",
+    feature = "date-picker",
+    feature = "color-picker"
+))]
 use super::super::*;
 #[cfg(feature = "time-picker")]
 use super::inputs::{apply_text_input_style, text_input_size, text_input_variant};
@@ -40,7 +44,6 @@ pub(in crate::declarative::builder) fn validate_time_picker_style(
     let mut prepared = crate::TimePickerStyle::from_theme_with(&Theme::default(), size, variant);
     apply_time_picker_style(element, style, &mut prepared)
 }
-
 
 /// 解析时间输入与候选列面板的样式，维持显示字段和选择值的边界。
 #[cfg(feature = "time-picker")]
@@ -117,7 +120,6 @@ pub(in crate::declarative::builder) fn apply_time_picker_style(
     Ok(())
 }
 
-
 /// 解析日期输入和日历面板的几何及状态颜色，不更改当前日期。
 #[cfg(feature = "date-picker")]
 pub(in crate::declarative::builder) fn apply_date_picker_style(
@@ -188,7 +190,6 @@ pub(in crate::declarative::builder) fn apply_date_picker_style(
     Ok(())
 }
 
-
 /// 把触发器、色板、通道和预设布局字段写入候选，不替代颜色值校验。
 #[cfg(feature = "color-picker")]
 pub(in crate::declarative::builder) fn apply_color_picker_style(
@@ -244,4 +245,3 @@ pub(in crate::declarative::builder) fn apply_color_picker_style(
     }
     Ok(())
 }
-

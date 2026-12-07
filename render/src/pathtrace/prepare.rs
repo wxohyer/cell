@@ -139,6 +139,14 @@ impl PreparedScene {
         self.instance_count as usize
     }
 
+    pub fn triangle_count(&self) -> usize {
+        self.meshes.iter().map(|mesh| mesh.triangles.len()).sum()
+    }
+
+    pub fn blas_count(&self) -> usize {
+        self.meshes.len()
+    }
+
     pub fn material_count(&self) -> usize {
         self.materials_source.len()
     }

@@ -78,6 +78,7 @@ fn measurement_service() -> LogicalMeasurementService {
         .unwrap_or_else(default_measurement_service)
 }
 
+#[cfg(feature = "math-formula")]
 pub(crate) fn with_font_measurement_service<R>(
     operation: impl FnOnce(&LogicalMeasurementService) -> R,
 ) -> R {

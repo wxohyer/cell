@@ -13,9 +13,9 @@ use thiserror::Error;
 
 use crate::image::TextureDirtyRegion;
 
-mod backend;
 mod atlas_api;
 mod atlas_raster;
+mod backend;
 mod cache;
 #[cfg(test)]
 mod candidate_tests;
@@ -23,11 +23,11 @@ mod data;
 mod layout;
 mod manager;
 mod measurement;
-mod system;
-mod text_geometry;
 mod paint_projection;
+mod system;
 #[cfg(test)]
 mod tests;
+mod text_geometry;
 pub use text_geometry::{TextBoundary, TextGeometry, TextLine};
 
 use backend::{
@@ -192,7 +192,6 @@ struct GlyphInfo {
     uv_max: Vec2,
     size: Vec2,
 }
-
 
 /// 待准入位图的尺寸，不拥有位图像素。
 #[derive(Clone, Copy, Default)]

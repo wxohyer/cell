@@ -117,7 +117,7 @@ fn collect_overlays(
         if !visibility.is_visible() {
             return;
         }
-        let mut child_context = context.to_vec();
+        let mut owned_context = None;
         let translation = overlay_owner_translation(widget, translation);
         // 固定浮层建立新的场景空间，包括其命中裁剪。
         let inherited_hit_clip = if widget
@@ -143,9 +143,10 @@ fn collect_overlays(
                 trigger,
             );
             if descriptor.creates_stacking_context {
-                child_context = path;
+                owned_context = Some(path);
             }
         }
+        let child_context: &[u32] = owned_context.as_deref().unwrap_or(context);
 
         // 普通命中必须同时通过每个祖先的边界与子节点裁剪。
         let bounds = widget.bounds();
@@ -192,7 +193,7 @@ fn collect_overlays(
             };
             collect(
                 child,
-                &child_context,
+                child_context,
                 translation,
                 Some(child_hit_clip),
                 overlays,
@@ -721,22 +722,31 @@ impl UiScene {
                 renderer.pop_clip();
             }
             let overlay_mesh = renderer.into_mesh();
-            crate::renderer::rebase_mesh(
-                Arc::make_mut(&mut self.cached_mesh),
-                font.texture_version(),
-                Some(images.texture_version()),
-            )
-            .expect("base mesh was validated before composition");
-            Arc::make_mut(&mut self.cached_mesh).append(&overlay_mesh);
+            let font_version = font.texture_version();
+            let image_version = Some(images.texture_version());
+            let cached = Arc::make_mut(&mut self.cached_mesh);
+            if !crate::renderer::mesh_sampling_current(cached, font_version, image_version) {
+                crate::renderer::rebase_mesh(cached, font_version, image_version)
+                    .expect("base mesh was validated before composition");
+            }
+            cached.append(&overlay_mesh);
             exported_overlays = Some(overlay_mesh);
+        } else {
+            let font_version = font.texture_version();
+            let image_version = Some(images.texture_version());
+            if !crate::renderer::mesh_sampling_current(
+                &self.cached_mesh,
+                font_version,
+                image_version,
+            ) {
+                crate::renderer::rebase_mesh(
+                    Arc::make_mut(&mut self.cached_mesh),
+                    font_version,
+                    image_version,
+                )
+                .expect("base mesh was validated before composition");
+            }
         }
-
-        crate::renderer::rebase_mesh(
-            Arc::make_mut(&mut self.cached_mesh),
-            font.texture_version(),
-            Some(images.texture_version()),
-        )
-        .expect("base mesh was validated before composition");
         self.root.mark_clean();
         self.cached_portal_owners = portal_owners;
         self.cached_icon_stamp = self.prepared_icons.stamp;

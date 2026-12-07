@@ -46,7 +46,6 @@ pub(in crate::declarative::builder) fn apply_breadcrumb_style(
     Ok(())
 }
 
-
 /// 解析下拉触发器本身的样式；菜单浮层外观由独立解析函数负责。
 pub(in crate::declarative::builder) fn apply_dropdown_style(
     element: &UiElement,
@@ -104,7 +103,6 @@ pub(in crate::declarative::builder) fn apply_dropdown_style(
     Ok(())
 }
 
-
 /// 只解析 popup 前缀字段到菜单候选，避免触发器颜色覆盖浮层的独立外观。
 pub(in crate::declarative::builder) fn apply_dropdown_menu_style(
     element: &UiElement,
@@ -150,7 +148,6 @@ pub(in crate::declarative::builder) fn apply_dropdown_menu_style(
     }
     Ok(())
 }
-
 
 /// 解析常驻菜单的行、图标、边框和状态样式，保持菜单条目身份不变。
 pub(in crate::declarative::builder) fn apply_menu_style(
@@ -242,7 +239,6 @@ pub(in crate::declarative::builder) fn apply_menu_style(
     Ok(())
 }
 
-
 /// 解析临时菜单面板与条目状态样式，不构建或激活菜单数据。
 pub(in crate::declarative::builder) fn apply_context_menu_style(
     element: &UiElement,
@@ -327,7 +323,6 @@ pub(in crate::declarative::builder) fn apply_context_menu_style(
     Ok(())
 }
 
-
 /// 解析折叠标题、内容、箭头和边框外观；展开集合由控件状态管理。
 pub(in crate::declarative::builder) fn apply_collapse_style(
     element: &UiElement,
@@ -409,7 +404,6 @@ pub(in crate::declarative::builder) fn apply_collapse_style(
     Ok(())
 }
 
-
 /// 解析抽屉面板、标题、遮罩与关闭按钮外观，不切换打开状态。
 pub(in crate::declarative::builder) fn apply_drawer_style(
     element: &UiElement,
@@ -470,7 +464,6 @@ pub(in crate::declarative::builder) fn apply_drawer_style(
     }
     Ok(())
 }
-
 
 /// 解析页签栏与内容区样式，不重建页面或改变选中页。
 pub(in crate::declarative::builder) fn apply_tab_view_style(
@@ -538,7 +531,6 @@ pub(in crate::declarative::builder) fn apply_tab_view_style(
     Ok(())
 }
 
-
 /// 先解析非值配置，再在临时候选上校验分隔样式，不修改运行布局。
 pub(in crate::declarative::builder) fn validate_splitter_style(
     element: &UiElement,
@@ -551,7 +543,6 @@ pub(in crate::declarative::builder) fn validate_splitter_style(
         &mut SplitterStyle::from_theme(&Theme::default()),
     )
 }
-
 
 /// 校验并写入分隔条、命中区、握柄与键盘步长；键盘步长必须为正。
 pub(in crate::declarative::builder) fn apply_splitter_style(
@@ -598,7 +589,6 @@ pub(in crate::declarative::builder) fn apply_splitter_style(
     Ok(())
 }
 
-
 /// 解析提示面板文字、边框及尺寸，不负责显示或关闭提示。
 pub(in crate::declarative::builder) fn apply_popover_style(
     element: &UiElement,
@@ -632,7 +622,6 @@ pub(in crate::declarative::builder) fn apply_popover_style(
     Ok(())
 }
 
-
 /// 解析确认面板与动作按钮外观，不执行确认或取消动作。
 pub(in crate::declarative::builder) fn apply_popconfirm_style(
     element: &UiElement,
@@ -665,7 +654,6 @@ pub(in crate::declarative::builder) fn apply_popconfirm_style(
     }
     Ok(())
 }
-
 
 /// 解析消息面板的排版、颜色和布局，不写入消息队列或计时状态。
 pub(in crate::declarative::builder) fn apply_message_style(
@@ -721,7 +709,6 @@ pub(in crate::declarative::builder) fn apply_message_style(
     Ok(())
 }
 
-
 /// 解析停靠分隔区域和交互色，不改变当前停靠内容及其身份。
 pub(in crate::declarative::builder) fn apply_dock_style(
     element: &UiElement,
@@ -767,7 +754,6 @@ pub(in crate::declarative::builder) fn apply_dock_style(
     Ok(())
 }
 
-
 /// 解析 Panel 背景、边框和滚动表现；子树结构与滚动输入仍沿正式容器协议。
 pub(in crate::declarative::builder) fn apply_panel_style(
     element: &UiElement,
@@ -788,4 +774,3 @@ pub(in crate::declarative::builder) fn apply_panel_style(
     }
     Ok(())
 }
-

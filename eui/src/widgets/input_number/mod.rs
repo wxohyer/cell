@@ -22,13 +22,12 @@ use crate::{
     style::Theme,
 };
 
-
 mod api;
 mod interaction;
 mod style;
-mod widget_impl;
 #[cfg(test)]
 mod tests;
+mod widget_impl;
 
 pub use style::InputNumberStyle;
 
@@ -177,7 +176,6 @@ impl Default for InputNumber {
     }
 }
 
-
 fn decimal_places(format: &str) -> Option<usize> {
     if !format.is_empty() && format.chars().all(|ch| matches!(ch, '0' | '#')) {
         return Some(0);
@@ -200,7 +198,6 @@ fn decimal_places(format: &str) -> Option<usize> {
         .count();
     (digits > 0).then_some(digits)
 }
-
 
 // 将整个替换内容作为数字草稿验证；逐字符过滤可能悄悄将
 // “1e999”或“12oops”等内容变成另一个数字。
@@ -250,7 +247,6 @@ fn numeric_draft(text: &str) -> bool {
     }
     i == bytes.len()
 }
-
 
 fn rect_contains(rect: Rect, point: Vec2) -> bool {
     rect.width() > 0.0

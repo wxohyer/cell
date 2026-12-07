@@ -5,16 +5,12 @@ struct PaintMeasurementProbe {
     bounds: Rect,
     observations: std::rc::Rc<std::cell::RefCell<Vec<(crate::font::MeasurementStamp, Vec2)>>>,
     overlay_observations: Option<
-        std::rc::Rc<
-            std::cell::RefCell<Vec<(&'static str, crate::font::MeasurementStamp, Vec2)>>,
-        >,
+        std::rc::Rc<std::cell::RefCell<Vec<(&'static str, crate::font::MeasurementStamp, Vec2)>>>,
     >,
 }
 impl PaintMeasurementProbe {
     fn new(
-        observations: std::rc::Rc<
-            std::cell::RefCell<Vec<(crate::font::MeasurementStamp, Vec2)>>,
-        >,
+        observations: std::rc::Rc<std::cell::RefCell<Vec<(crate::font::MeasurementStamp, Vec2)>>>,
     ) -> Self {
         Self {
             id: crate::WidgetId::new_v4(),
@@ -165,8 +161,7 @@ fn direct_scene_render_and_export_snapshot_keep_paint_measurement_on_the_scene_s
     );
 }
 #[test]
-fn direct_render_and_snapshot_keep_overlay_preparation_descriptors_and_nonportal_paint_in_scope()
- {
+fn direct_render_and_snapshot_keep_overlay_preparation_descriptors_and_nonportal_paint_in_scope() {
     let observations = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let overlays = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let mut widget = PaintMeasurementProbe::new(observations);
@@ -198,9 +193,11 @@ fn direct_render_and_snapshot_keep_overlay_preparation_descriptors_and_nonportal
             "missing {stage}"
         );
     }
-    assert!(actual.iter().all(
-        |entry| entry.1 == service.measurement_stamp() && entry.2 == expected.bounds.size()
-    ));
+    assert!(
+        actual.iter().all(
+            |entry| entry.1 == service.measurement_stamp() && entry.2 == expected.bounds.size()
+        )
+    );
 }
 
 #[test]
@@ -352,9 +349,9 @@ fn scaled_paint_uses_inverse_clip_and_restores_ancestor_clip() {
     let mesh = renderer.into_mesh();
     assert_eq!(mesh.vertices[0].pos, Vec2::new(45.0, 50.0));
     assert!(
-        mesh.vertices.iter().all(
-            |v| v.clip_min == Vec2::new(35.0, 40.0) && v.clip_max == Vec2::new(90.0, 100.0)
-        )
+        mesh.vertices
+            .iter()
+            .all(|v| v.clip_min == Vec2::new(35.0, 40.0) && v.clip_max == Vec2::new(90.0, 100.0))
     );
     assert_eq!(mesh.vertices[0].uv, Vec2::ZERO);
 }
@@ -476,14 +473,7 @@ fn text_raster_lod_preserves_exact_geometry_scale_and_clip() {
     let mut font = FontAtlas::default();
     let mut renderer = Renderer::new(&mut font, None);
     renderer.push_clip(clip);
-    renderer.draw_text_with_raster_lod(
-        origin,
-        "Zoom",
-        Color32::white(),
-        24.0,
-        Some(200.0),
-        12.0,
-    );
+    renderer.draw_text_with_raster_lod(origin, "Zoom", Color32::white(), 24.0, Some(200.0), 12.0);
     let output = renderer.into_mesh();
     assert_eq!(output.glyphs.len(), source.glyphs.len());
     for (actual, expected) in output.glyphs.iter().zip(source.glyphs.iter()) {

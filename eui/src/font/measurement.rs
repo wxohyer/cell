@@ -31,8 +31,10 @@ pub struct MeasurementStamp {
 /// 逻辑测量阶段的单字形结果，拥有来源 key 与墨迹/绘制矩形，不包含位图或 UV。
 #[derive(Clone, Debug)]
 pub(crate) struct MeasuredGlyph {
+    #[cfg_attr(not(feature = "math-formula"), allow(dead_code))]
     pub ink_rect: Option<Rect>,
     pub paint_rect: Option<Rect>,
+    #[cfg_attr(not(any(test, feature = "math-formula")), allow(dead_code))]
     pub missing: bool,
     pub(super) key: GlyphKey,
     pub(super) logical_px: f32,
@@ -180,6 +182,7 @@ impl MeasuredText {
     }
     /// 每个消费者按引用保守计入完整共享载荷和坐标拥有者块，
     /// 不把 Arc 简化为固定大小。
+    #[cfg(any(test, feature = "math-formula"))]
     pub fn conservative_bytes(&self) -> usize {
         self.checked_conservative_bytes().unwrap_or(usize::MAX)
     }
@@ -327,9 +330,11 @@ impl LogicalMeasurementService {
     pub fn measurement_stamp(&self) -> MeasurementStamp {
         lock(&self.state).stamp
     }
+    #[cfg(any(test, feature = "math-formula"))]
     pub fn is_empty(&self) -> bool {
         lock(&self.state).manager.database().is_empty()
     }
+    #[cfg(feature = "math-formula")]
     pub fn scale_factor(&self) -> f32 {
         f32::from_bits(lock(&self.state).stamp.scale_bits)
     }
@@ -341,6 +346,7 @@ impl LogicalMeasurementService {
     }
     /// 公式内容校验使用与原子测量相同的目录快照；
     /// 过期来源错误仍可通过共享错误锁存区分。
+    #[cfg(feature = "math-formula")]
     pub fn formula_text_supported(&self, text: &str, request: &FontRequest) -> bool {
         let state = lock(&self.state);
         if state.catalog_stale {
@@ -859,10 +865,7 @@ impl LogicalMeasurementService {
 impl State {
     fn retire_projections(&mut self, atlas: uuid::Uuid) {
         for (_, entry) in self.layouts.iter_mut() {
-            if let Some(projection) = entry
-                .projection
-                .take_if(|p| p.qualification.atlas == atlas)
-            {
+            if let Some(projection) = entry.projection.take_if(|p| p.qualification.atlas == atlas) {
                 let bytes = projection
                     .payload_bytes()
                     .expect("admitted projection byte size");

@@ -193,6 +193,9 @@ impl UiScene {
     /// 焦点作用域则路由给其正常聚焦后代。宿主可在编辑器意图分发前
     /// 使用同一只读查询选择语义输入上下文。
     pub fn interaction_keyboard_owner(&self) -> Option<WidgetId> {
+        if self.overlays.entries().is_empty() {
+            return None;
+        }
         let scopes = collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
         let scope = scopes.last();
         let capturing = self.overlays.entries().iter().rev().find(|entry| {
@@ -245,6 +248,9 @@ pub(super) fn collect_modal_focus_scopes(
     index: &WidgetTreeIndex,
     overlays: &OverlayManager,
 ) -> Vec<ModalFocusScope> {
+    if !overlays.entries().iter().any(|entry| entry.focus_scope) {
+        return Vec::new();
+    }
     let owners = overlays
         .focus_scopes()
         .filter(|owner| {

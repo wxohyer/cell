@@ -58,7 +58,6 @@ pub(in crate::declarative::builder) fn apply_label_style(
     Ok(())
 }
 
-
 /// 解析图标显示尺寸和颜色等外观，资源引用的解析仍走图标资源入口。
 pub(in crate::declarative::builder) fn apply_icon_style(
     element: &UiElement,
@@ -105,7 +104,6 @@ pub(in crate::declarative::builder) fn apply_icon_style(
     Ok(())
 }
 
-
 /// 解析基础文字字体与颜色，未指定字段保留调用方的候选基线。
 pub(in crate::declarative::builder) fn apply_text_style(
     element: &UiElement,
@@ -128,7 +126,6 @@ pub(in crate::declarative::builder) fn apply_text_style(
     }
     Ok(())
 }
-
 
 /// 解析受限公式字号、字体、颜色与对齐，使用公式样式校验拒绝非法度量。
 #[cfg(feature = "math-formula")]
@@ -175,7 +172,6 @@ pub(in crate::declarative::builder) fn apply_math_formula_style(
     Ok(())
 }
 
-
 /// 解析语义排版的字形、行高和装饰颜色，不把样式更新当成文本编辑。
 pub(in crate::declarative::builder) fn apply_typography_style(
     element: &UiElement,
@@ -219,7 +215,6 @@ pub(in crate::declarative::builder) fn apply_typography_style(
     }
     Ok(())
 }
-
 
 /// 解析进度条几何及前景／背景，不更新进度数值。
 pub(in crate::declarative::builder) fn apply_progress_bar_style(
@@ -269,7 +264,6 @@ pub(in crate::declarative::builder) fn apply_progress_bar_style(
     Ok(())
 }
 
-
 /// 解析分隔线颜色、厚度和间距，不改变父布局的内容身份。
 pub(in crate::declarative::builder) fn apply_divider_style(
     element: &UiElement,
@@ -287,7 +281,6 @@ pub(in crate::declarative::builder) fn apply_divider_style(
     }
     Ok(())
 }
-
 
 /// 解析树行、缩进、展开指示器与选择色，不改节点展开集合或选中身份。
 pub(in crate::declarative::builder) fn apply_tree_view_style(
@@ -382,7 +375,6 @@ pub(in crate::declarative::builder) fn apply_tree_view_style(
     Ok(())
 }
 
-
 /// 解析列表行、辅助文字和选中指示器外观，不重排列表模型。
 pub(in crate::declarative::builder) fn apply_list_view_style(
     element: &UiElement,
@@ -438,7 +430,6 @@ pub(in crate::declarative::builder) fn apply_list_view_style(
     Ok(())
 }
 
-
 /// 解析属性面板标题、分类、行与动作区样式，不写领域属性值。
 #[cfg(feature = "inspector")]
 pub(in crate::declarative::builder) fn apply_inspector_style(
@@ -492,7 +483,6 @@ pub(in crate::declarative::builder) fn apply_inspector_style(
     Ok(())
 }
 
-
 /// 解析图片 tint 和背景等外观，图像来源及绘制模式由控件参数管理。
 pub(in crate::declarative::builder) fn apply_image_style(
     element: &UiElement,
@@ -518,7 +508,6 @@ pub(in crate::declarative::builder) fn apply_image_style(
     }
     Ok(())
 }
-
 
 /// 解析数字／圆点／状态徽标的几何与配色，计数内容不由此函数更新。
 pub(in crate::declarative::builder) fn apply_badge_style(
@@ -587,7 +576,6 @@ pub(in crate::declarative::builder) fn apply_badge_style(
     Ok(())
 }
 
-
 /// 解析缎带高度、折角、溢出和颜色，保留被包裹内容的布局身份。
 pub(in crate::declarative::builder) fn apply_badge_ribbon_style(
     element: &UiElement,
@@ -627,7 +615,6 @@ pub(in crate::declarative::builder) fn apply_badge_ribbon_style(
 
     Ok(())
 }
-
 
 /// 解析提示的绘制样式；尺寸参数必须有限且非负，正文/触发配置由工厂负责。
 pub(in crate::declarative::builder) fn apply_tooltip_style(
@@ -672,7 +659,6 @@ pub(in crate::declarative::builder) fn apply_tooltip_style(
     }
     Ok(())
 }
-
 
 /// 解析详情网格绘制与测量参数；不重建真实内容，也不更改字段值。
 #[cfg(feature = "descriptions")]
@@ -720,4 +706,3 @@ pub(in crate::declarative::builder) fn apply_descriptions_style(
     }
     Ok(())
 }
-

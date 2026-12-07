@@ -1,4 +1,8 @@
-#[cfg(any(feature = "time-picker", feature = "date-picker", feature = "color-picker"))]
+#[cfg(any(
+    feature = "time-picker",
+    feature = "date-picker",
+    feature = "color-picker"
+))]
 use super::super::*;
 #[cfg(feature = "time-picker")]
 use super::inputs::text_input_bool;
@@ -117,7 +121,9 @@ pub(in crate::declarative::builder) fn time_picker_value(
 }
 /// 纯校验时间格式、步长、禁用规则及功能参数，不创建内部 TextInput 或运行字体。
 #[cfg(feature = "time-picker")]
-pub(in crate::declarative::builder) fn validate_time_picker_properties(element: &UiElement) -> Result<(), DeclarativeError> {
+pub(in crate::declarative::builder) fn validate_time_picker_properties(
+    element: &UiElement,
+) -> Result<(), DeclarativeError> {
     for name in ["min", "max"] {
         if element.attribute(name).is_some() {
             return Err(build_error(
@@ -256,7 +262,11 @@ fn parse_color_picker_preset_groups(
         .collect()
 }
 
-#[cfg(any(feature = "time-picker", feature = "date-picker", feature = "color-picker"))]
+#[cfg(any(
+    feature = "time-picker",
+    feature = "date-picker",
+    feature = "color-picker"
+))]
 impl Builder<'_> {
     /// 复用已验证的时间参数构建输入与候选面板；初始 value 不等于用户确认。
     #[cfg(feature = "time-picker")]
@@ -411,7 +421,6 @@ impl Builder<'_> {
         }
         Ok(picker)
     }
-
 
     /// 解析颜色／渐变及色板配置，按预算校验预设；无效初值拒绝构建。
     #[cfg(feature = "color-picker")]

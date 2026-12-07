@@ -15,7 +15,10 @@ impl AtlasRasterTarget<'_> {
             journal_start: self.journal.len(),
         }
     }
-    pub(super) fn item(&self, request: &RasterBatchRequest<'_>) -> Result<&PendingGlyph, FontLoadError> {
+    pub(super) fn item(
+        &self,
+        request: &RasterBatchRequest<'_>,
+    ) -> Result<&PendingGlyph, FontLoadError> {
         let item = self
             .pending
             .get(request.token)
@@ -167,7 +170,6 @@ impl RasterBatchTarget for AtlasRasterTarget<'_> {
     }
 }
 
-
 impl FontAtlas {
     /// 返回贴图尺寸，供渲染管线创建/resize 纹理使用
     pub fn texture_dimensions(&self) -> (u32, u32) {
@@ -228,7 +230,11 @@ impl FontAtlas {
         self.texture_state.take_since(uploaded)
     }
 
-    pub(super) fn check_glyph_dimensions(&self, width: usize, height: usize) -> Result<(), FontLoadError> {
+    pub(super) fn check_glyph_dimensions(
+        &self,
+        width: usize,
+        height: usize,
+    ) -> Result<(), FontLoadError> {
         let pixels = width
             .checked_mul(height)
             .ok_or(FontLoadError::AtlasCapacity)?;
@@ -380,7 +386,11 @@ impl FontAtlas {
         }
     }
 
-    pub(super) fn plan_glyph(&self, width: usize, height: usize) -> Result<GlyphPlacement, FontLoadError> {
+    pub(super) fn plan_glyph(
+        &self,
+        width: usize,
+        height: usize,
+    ) -> Result<GlyphPlacement, FontLoadError> {
         self.check_glyph_dimensions(width, height)?;
         if self.glyphs.len() >= self.limits.max_glyphs {
             return Err(FontLoadError::AtlasCapacity);

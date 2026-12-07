@@ -23,21 +23,21 @@ pub(super) use display::{
 pub(super) use inputs::{
     apply_author_button_style, apply_auto_complete_style, apply_checkbox_style,
     apply_input_number_style, apply_radio_button_style, apply_segmented_style, apply_select_style,
-    apply_slider_style, apply_switch_style, button_kind, text_input_size,
-    text_input_variant, validate_segmented_style, validate_switch_style, validate_text_input_style,
+    apply_slider_style, apply_switch_style, button_kind, text_input_size, text_input_variant,
+    validate_segmented_style, validate_switch_style, validate_text_input_style,
 };
 pub(super) use layout_overlays::{
-    apply_collapse_style, apply_context_menu_style, apply_dock_style,
-    apply_drawer_style, apply_dropdown_menu_style, apply_dropdown_style, apply_menu_style,
-    apply_message_style, apply_panel_style, apply_popconfirm_style, apply_popover_style,
-    apply_splitter_style, apply_tab_view_style, validate_splitter_style,
+    apply_collapse_style, apply_context_menu_style, apply_dock_style, apply_drawer_style,
+    apply_dropdown_menu_style, apply_dropdown_style, apply_menu_style, apply_message_style,
+    apply_panel_style, apply_popconfirm_style, apply_popover_style, apply_splitter_style,
+    apply_tab_view_style, validate_splitter_style,
 };
 #[cfg(feature = "color-picker")]
 pub(super) use pickers::apply_color_picker_style;
 #[cfg(feature = "date-picker")]
 pub(super) use pickers::apply_date_picker_style;
 #[cfg(feature = "time-picker")]
-pub(super) use pickers::{apply_time_picker_style, validate_time_picker_style};
+pub(super) use pickers::validate_time_picker_style;
 pub(super) use supported_fields::supported_fields;
 
 /// 接受当前支持的 regular／semibold 字重及数值别名，未知字重返回明确错误。
@@ -56,4 +56,3 @@ fn font_weight(
         })
         .transpose()
 }
-

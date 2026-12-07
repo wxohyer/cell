@@ -1,5 +1,5 @@
-use super::layout_descriptors::{SLOT_FIELDS, builtin_layout_descriptor};
 use super::super::*;
+use super::layout_descriptors::{SLOT_FIELDS, builtin_layout_descriptor};
 use super::{AuthorValidator, FactoryRegistration, RegisteredFactory};
 
 impl WidgetFactoryRegistry {

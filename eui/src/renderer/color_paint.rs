@@ -191,7 +191,13 @@ impl<'a> Renderer<'a> {
         self.draw_color_picker_shape(rect, radius, 4.0, [hue, saturation, value, 0.0]);
     }
 
-    pub(super) fn draw_color_picker_shape(&mut self, rect: Rect, radius: f32, mode: f32, data: [f32; 4]) {
+    pub(super) fn draw_color_picker_shape(
+        &mut self,
+        rect: Rect,
+        radius: f32,
+        mode: f32,
+        data: [f32; 4],
+    ) {
         if !color_paint_rect_valid(rect)
             || !radius.is_finite()
             || data.iter().any(|value| !value.is_finite())

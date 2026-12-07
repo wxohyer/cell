@@ -116,7 +116,6 @@ pub(in crate::declarative::builder) fn segmented_parameters(
     })
 }
 
-
 /// 分段选项的已校验声明数据，不包含实际 Widget 子树。
 struct SegmentedItemParameters {
     label: String,
@@ -199,7 +198,9 @@ fn segmented_selected(
 }
 
 /// 纯校验分段配置和 Item 数据的预算、key 与选择合法性，不创建运行控件。
-pub(in crate::declarative::builder) fn validate_segmented_properties(element: &UiElement) -> Result<(), DeclarativeError> {
+pub(in crate::declarative::builder) fn validate_segmented_properties(
+    element: &UiElement,
+) -> Result<(), DeclarativeError> {
     segmented_parameters(element, &ResolvedStyle::default())?;
     let items = segmented_items(element)?;
     segmented_selected(element, items.len())?;
@@ -324,7 +325,9 @@ pub(in crate::declarative::builder) fn switch_parameters(
 }
 
 /// 复用开关配置解析检查作者属性，避免作者校验与运行工厂出现不同语法。
-pub(in crate::declarative::builder) fn validate_switch_properties(element: &UiElement) -> Result<(), DeclarativeError> {
+pub(in crate::declarative::builder) fn validate_switch_properties(
+    element: &UiElement,
+) -> Result<(), DeclarativeError> {
     switch_parameters(element, &ResolvedStyle::default())?;
     bool_property(element, &ResolvedStyle::default(), "checked")?;
     bool_attribute(element, "disabled")?;
@@ -379,7 +382,10 @@ fn text_input_count_mode(
 }
 
 /// 只接受明确 true／false 字面值；缺省保留 None，非法内容不得被当作 false。
-pub(super) fn text_input_bool(element: &UiElement, name: &str) -> Result<Option<bool>, DeclarativeError> {
+pub(super) fn text_input_bool(
+    element: &UiElement,
+    name: &str,
+) -> Result<Option<bool>, DeclarativeError> {
     element
         .attribute(name)
         .map(|value| match value {
@@ -394,7 +400,9 @@ pub(super) fn text_input_bool(element: &UiElement, name: &str) -> Result<Option<
 }
 
 /// 纯校验文本输入功能参数、计数与长度配置，不测量字体或生成编辑器。
-pub(in crate::declarative::builder) fn validate_text_input_properties(element: &UiElement) -> Result<(), DeclarativeError> {
+pub(in crate::declarative::builder) fn validate_text_input_properties(
+    element: &UiElement,
+) -> Result<(), DeclarativeError> {
     for name in [
         "multiline",
         "disabled",
@@ -687,7 +695,6 @@ impl Builder<'_> {
         Ok(group)
     }
 
-
     /// 解析数值、精度、前后缀和编辑配置；程序初始值不产生 Submitted。
     pub(in crate::declarative::builder) fn build_input_number(
         &self,
@@ -880,7 +887,6 @@ impl Builder<'_> {
         Ok(input)
     }
 
-
     /// 解析稳定 value 候选并设置单值选择；显示 label 不充当绑定身份。
     pub(in crate::declarative::builder) fn build_select(
         &self,
@@ -957,7 +963,6 @@ impl Builder<'_> {
         }
         Ok(select)
     }
-
 
     /// 解析唯一 Item 身份及初始选择，配置外观但不生成用户选择事件。
     pub(in crate::declarative::builder) fn build_segmented(

@@ -203,7 +203,9 @@ fn splitter_panel_configs(
 }
 
 /// 纯检查 Splitter 属性允许列表及面板数量、尺寸合同，未通过时不构建 Widget。
-pub(in crate::declarative::builder) fn validate_splitter_properties(element: &UiElement) -> Result<(), DeclarativeError> {
+pub(in crate::declarative::builder) fn validate_splitter_properties(
+    element: &UiElement,
+) -> Result<(), DeclarativeError> {
     for field in element.attributes.keys() {
         if !matches!(field.as_str(), "id" | "class" | "style")
             && !field.starts_with("slot-")
@@ -1034,7 +1036,6 @@ impl Builder<'_> {
         canvas.set_zoom_limits(min_zoom, max_zoom);
         Ok(canvas)
     }
-
 
     /// 先校验面板配置与单内容包装，再创建 SplitterPanel 并挂入同一分隔布局。
     pub(in crate::declarative::builder) fn build_splitter(

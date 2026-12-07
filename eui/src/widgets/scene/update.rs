@@ -1,0 +1,1338 @@
+use super::*;
+
+impl UiScene {
+    /// 根据输入状态驱动控件交互并输出渲染结果
+    pub fn update(&mut self, size: Vec2, input: UiInput) -> UiFrame {
+        self.update_with_paint_mode(size, input, false)
+    }
+
+    /// Update layout and platform state for a scene painted by its embedding renderer.
+    /// With delegated surface paint, the returned mesh is empty. `mesh_changed`
+    /// reports whether the embedding renderer needs to observe a visual update.
+    /// A later ordinary update or render rebuilds the standalone mesh on demand.
+    pub fn update_for_embedded_paint(&mut self, size: Vec2, input: UiInput) -> UiFrame {
+        self.update_with_paint_mode(size, input, self.surfaces.paint_delegated())
+    }
+
+    fn update_with_paint_mode(&mut self, size: Vec2, input: UiInput, defer_paint: bool) -> UiFrame {
+        let delta_seconds = input.delta_seconds;
+        let mut frame = self.update_transactions_with_paint_mode(
+            size,
+            vec![UiInputTransaction {
+                pointer_move: false,
+                accessibility: None,
+                input,
+                focus: None,
+                semantic: None,
+            }],
+            delta_seconds,
+            defer_paint,
+            None,
+        );
+        if defer_paint {
+            frame.mesh = SharedUiMesh::default();
+        }
+        frame
+    }
+
+    /// 向嵌入场景传递一个已归一化的语义事件。
+    /// 指针和窗口状态仍经普通输入事务处理。
+    pub fn update_with_event(&mut self, size: Vec2, input: UiInput, event: UiEventKind) -> UiFrame {
+        let delta_seconds = input.delta_seconds;
+        self.update_transactions(
+            size,
+            vec![UiInputTransaction {
+                pointer_move: false,
+                accessibility: None,
+                input,
+                focus: None,
+                semantic: Some(vec![event]),
+            }],
+            delta_seconds,
+        )
+    }
+
+    /// 通过与 UiRuntime 相同的焦点、滚动和保序输入事务路径分发辅助技术动作。
+    /// 嵌入场景仍拥有自身控件。
+    pub fn update_with_semantics_action(
+        &mut self,
+        size: Vec2,
+        input: UiInput,
+        request: crate::SemanticsActionRequest,
+    ) -> UiFrame {
+        let delta_seconds = input.delta_seconds;
+        self.update_transactions(
+            size,
+            vec![UiInputTransaction {
+                pointer_move: false,
+                input,
+                focus: None,
+                semantic: None,
+                accessibility: Some(crate::semantics::QueuedSemanticsAction::plain(request)),
+            }],
+            delta_seconds,
+        )
+    }
+
+    /// 按顺序消费同批输入事务，每次交互后落定路由几何，最后推进一次动画并生成帧。
+    /// 字体候选无法准备时拒绝余下交互，避免用失败文本几何处理输入。
+    pub(crate) fn update_transactions(
+        &mut self,
+        size: Vec2,
+        inputs: Vec<UiInputTransaction>,
+        delta_seconds: f32,
+    ) -> UiFrame {
+        self.update_transactions_with_paint_mode(size, inputs, delta_seconds, false, None)
+    }
+
+    pub(crate) fn update_transactions_with_paint_mode(
+        &mut self,
+        size: Vec2,
+        inputs: Vec<UiInputTransaction>,
+        delta_seconds: f32,
+        defer_paint: bool,
+        before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
+    ) -> UiFrame {
+        let font = self.font.clone();
+        crate::widgets::widget::with_font_measurement_context(&font, || {
+            self.update_transactions_inner(
+                size,
+                inputs,
+                delta_seconds,
+                defer_paint,
+                before_pointer_press,
+            )
+        })
+    }
+    fn update_transactions_inner(
+        &mut self,
+        size: Vec2,
+        inputs: Vec<UiInputTransaction>,
+        delta_seconds: f32,
+        defer_paint: bool,
+        mut before_pointer_press: Option<&mut dyn FnMut(&mut UiScene)>,
+    ) -> UiFrame {
+        if self.font.borrow().last_error().is_some() {
+            return self.reject_unpresentable_transactions(&inputs);
+        }
+        self.refresh_resource_dirtiness();
+        self.dirty |= !defer_paint && self.local_paint_deferred;
+        let size_changed = self
+            .last_size
+            .map(|previous| previous.x != size.x || previous.y != size.y)
+            .unwrap_or(true);
+        let idle_input = inputs.iter().all(|transaction| {
+            transaction.accessibility.is_none()
+                && transaction.focus.is_none()
+                && transaction.semantic.as_ref().is_none_or(Vec::is_empty)
+                && input_is_idle(
+                    &transaction.input,
+                    self.last_pointer_position,
+                    self.window_focused,
+                )
+        });
+        if !size_changed
+            && !self.dirty
+            && !self.animations_active
+            && !self.widget_index_dirty
+            && idle_input
+        {
+            self.last_base_mesh_reused = true;
+            let mut frame = UiFrame {
+                mesh: Arc::clone(&self.cached_mesh),
+                mesh_changed: false,
+                animations_active: false,
+                timings: UiFrameTimings {
+                    base_mesh_reused: true,
+                    ..UiFrameTimings::default()
+                },
+                ..UiFrame::default()
+            };
+            frame.focused_widget = self.focus.current();
+            frame.focus_visible = self.is_focus_visible();
+            frame.ime_position = self
+                .window_focused
+                .then(|| self.focused_text_input_caret_position())
+                .flatten();
+            return frame;
+        }
+        let animation_only = !size_changed
+            && !self.dirty
+            && self.animations_active
+            && !self.widget_index_dirty
+            && idle_input;
+        let active_overlay_animation = animation_only
+            && self
+                .overlays
+                .entries()
+                .iter()
+                .any(|entry| self.active_widgets.contains(&entry.owner));
+
+        let layout_started = Instant::now();
+        // 每帧先同步窗口尺寸和布局，保证命中测试使用的是最新矩形。
+        let initial_tree = if animation_only {
+            TreeFrameSummary {
+                needs_frame: true,
+                ..TreeFrameSummary::default()
+            }
+        } else {
+            summarize_tree(self.root.as_ref())
+        };
+        let needs_layout = size_changed || initial_tree.invalidation.needs_layout();
+        let observe_embedded_resize =
+            defer_paint && size_changed && idle_input && self.surfaces.tracks_embedded_paint();
+        if size_changed {
+            self.dirty = true;
+            self.last_size = Some(size);
+        }
+        if needs_layout {
+            let font = self.font.clone();
+            crate::widgets::widget::with_font_measurement_context(&font, || {
+                if observe_embedded_resize && !initial_tree.invalidation.needs_paint() {
+                    self.arrange_clean_embedded_root(size);
+                } else {
+                    self.arrange_root(size);
+                }
+            });
+            let viewport = Rect::from_min_max(Vec2::ZERO, size);
+            prepare_overlays(self.root.as_mut(), viewport, viewport);
+            self.dirty = true;
+        }
+        if needs_layout || self.widget_index_dirty {
+            self.rebuild_widget_index();
+        }
+        if needs_layout || initial_tree.invalidation.needs_paint() {
+            if !needs_layout {
+                let viewport = Rect::from_min_max(Vec2::ZERO, size);
+                prepare_overlays(self.root.as_mut(), viewport, viewport);
+            }
+            self.overlays = collect_overlay_manager(self.root.as_ref());
+            self.refresh_overlay_keyboard_owner();
+        }
+        let mut layout_elapsed = layout_started.elapsed();
+        let interaction_started = Instant::now();
+
+        let mut frame = UiFrame {
+            window_focused: Some(self.window_focused),
+            motion_delta_seconds: delta_seconds,
+            motion_theme: self.theme.motion,
+            ..UiFrame::default()
+        };
+        let mut transaction_layout_passes = 0;
+        let mut pending_paint_requested = false;
+        let mut pending_paint_owners = HashSet::new();
+        let mut input_mesh_preparation = Duration::ZERO;
+        let mut input_mesh_changed = false;
+        let mut input_base_changed = false;
+        self.refresh_overlay_keyboard_owner();
+        let mut announced_focus = self.focus.current();
+        let mut deferred_capture_surface = None;
+        for (transaction_index, transaction) in inputs.iter().enumerate() {
+            // 布局可能测量了失败文本；不得对其后备空几何做命中测试，
+            // 即使此前事务已重新布局也一样。
+            if self.font.borrow().last_error().is_some() {
+                return self.reject_unpresentable_transactions(&inputs[transaction_index..]);
+            }
+            let input = &transaction.input;
+            if input.pointer_pressed
+                && let Some(prepare) = before_pointer_press.as_mut()
+            {
+                prepare(self);
+            }
+            let content_transaction = transaction.accessibility.is_some()
+                || transaction.focus.is_some()
+                || transaction
+                    .semantic
+                    .as_ref()
+                    .is_some_and(|events| !events.is_empty())
+                || !input_is_idle(input, self.last_pointer_position, self.window_focused);
+            // A continued resize only reaches the already captured surface.
+            // The settled geometry and normal preparation gate are required
+            // for every other transaction.
+            if content_transaction && deferred_capture_surface.is_none() {
+                self.refresh_resource_dirtiness();
+                if !self.dirty {
+                    self.dirty = pending_paint_requested
+                        || tree_invalidation(self.root.as_ref()).needs_paint();
+                }
+                if self.dirty || self.cached_base_checkpoint.is_none() {
+                    // 逻辑测量不准备像素。任何内容事件修改 Widget 前，
+                    // 先完成现有 CPU 绘制候选；这不代表 GPU 已呈现，呈现资格仍由宿主负责。
+                    let preparation_started = Instant::now();
+                    self.prepare_icons_after_layout();
+                    if pending_paint_requested && pending_paint_owners.is_empty() {
+                        pending_paint_owners.insert(self.root.id());
+                    }
+                    self.render_after_layout(
+                        pending_paint_requested.then_some(&pending_paint_owners),
+                    );
+                    input_mesh_preparation += preparation_started.elapsed();
+                    input_mesh_changed |= !self.last_mesh_reused;
+                    input_base_changed |= !self.last_base_mesh_reused;
+                    pending_paint_requested = false;
+                    pending_paint_owners.clear();
+                    if self.font.borrow().last_error().is_some() {
+                        self.cached_base_checkpoint = None;
+                        self.cached_final_composition = None;
+                        self.dirty = true;
+                        let mut rejected =
+                            self.reject_unpresentable_transactions(&inputs[transaction_index..]);
+                        rejected.timings.layout = layout_elapsed;
+                        rejected.timings.mesh = input_mesh_preparation;
+                        rejected.timings.interaction = interaction_started
+                            .elapsed()
+                            .saturating_sub(input_mesh_preparation);
+                        return rejected;
+                    }
+                }
+            }
+            // 每个事务的新绘制请求与累计帧记录分开，
+            // 防止已经准备过的拥有者在之后的每个门禁重复触发准备。
+            let prior_paint_requested = std::mem::take(&mut frame.event_paint_requested);
+            let prior_paint_owners = std::mem::take(&mut frame.event_paint_owners);
+            let scopes =
+                collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
+            self.dirty |= sync_modal_focus(&mut self.focus, &self.widget_index, &scopes);
+            self.dirty |= settle_focus(&mut self.focus, &self.widget_index);
+            if let Some(widget) = self.pending_keyboard_focus.take()
+                && self
+                    .widget_index
+                    .focus_order(self.focus.active_roots())
+                    .contains(&widget)
+            {
+                self.focus.take_request();
+                self.focus.take_traversal();
+                self.dirty |= self.focus.set_keyboard_focus(Some(widget));
+            }
+            let navigation = match transaction.focus {
+                Some(UiFocusRequest::Next) => Some(input::UiFocusNavigation::Next),
+                Some(UiFocusRequest::Previous) => Some(input::UiFocusNavigation::Previous),
+                _ => None,
+            };
+            frame.focused_widget = self.focus.current();
+            frame.focus_visible = self.window_focused && self.focus.is_visible();
+            let navigation_consumed = navigation.is_some_and(|direction| {
+                let Some(target) = self.focus.current() else {
+                    return false;
+                };
+                let Some(path) = self.widget_index.active_path(target).map(<[_]>::to_vec) else {
+                    return false;
+                };
+                dispatch_event_along_path(
+                    self.root_mut_for_input(),
+                    &path,
+                    &UiEvent {
+                        kind: UiEventKind::FocusNavigation(direction),
+                        target,
+                    },
+                    &mut frame,
+                )
+            });
+            match transaction.focus {
+                Some(UiFocusRequest::Next) if !navigation_consumed => self.request_focus_next(),
+                Some(UiFocusRequest::Previous) if !navigation_consumed => {
+                    self.request_focus_previous()
+                }
+                Some(UiFocusRequest::Next | UiFocusRequest::Previous) => {}
+                Some(UiFocusRequest::Widget(id)) => self.request_focus(id),
+                None => {}
+            }
+            let mut window_focus_changed = None;
+            if let Some(window_focused) = input.window_focused
+                && self.window_focused != window_focused
+            {
+                self.focus.invalidate_lease();
+                self.window_focused = window_focused;
+                frame.window_focused = Some(window_focused);
+                window_focus_changed = Some(window_focused);
+                self.dirty = true;
+            }
+
+            let blocking_overlay_path = input
+                .pointer
+                .and_then(|pointer| {
+                    blocking_overlay_path_from_manager(
+                        self.root(),
+                        &self.widget_index,
+                        &self.overlays,
+                        pointer.position,
+                    )
+                })
+                .unwrap_or_default();
+
+            if input.pointer_pressed {
+                let position = input.pointer.map(|pointer| pointer.position);
+                if !blocking_overlay_path.is_empty() {
+                    // 复合输入控件的弹层虽在输入命中边界外，仍属于同一焦点交互；
+                    // 保持该后代焦点，直到选项收到 Up。
+                    let retained_focus = self.focus.current().filter(|id| {
+                        self.widget_index
+                            .active_path(*id)
+                            .is_some_and(|path| path.starts_with(&blocking_overlay_path))
+                    });
+                    let candidate = retained_focus.or_else(|| {
+                        blocking_overlay_path.iter().rev().copied().find(|id| {
+                            self.widget_index
+                                .active_state(*id)
+                                .is_some_and(WidgetState::accepts_pointer_focus)
+                        })
+                    });
+                    if !preserves_pointer_activation_focus(
+                        self.root(),
+                        &self.widget_index,
+                        &blocking_overlay_path,
+                        position,
+                    ) && self.focus.accepts_path(&blocking_overlay_path)
+                        && (candidate.is_some() || self.focus.active_scope().is_none())
+                        && self.focus.set_pointer_focus(candidate)
+                    {
+                        self.dirty = true;
+                    }
+                } else {
+                    let hit_path = input
+                        .pointer
+                        .and_then(|pointer| hit_test_path(self.root(), pointer.position))
+                        .unwrap_or_default();
+                    let candidate = hit_path.iter().rev().copied().find(|id| {
+                        self.widget_index
+                            .active_state(*id)
+                            .is_some_and(WidgetState::accepts_pointer_focus)
+                    });
+                    if !preserves_pointer_activation_focus(
+                        self.root(),
+                        &self.widget_index,
+                        &hit_path,
+                        position,
+                    ) && self.focus.accepts_path(&hit_path)
+                        && (candidate.is_some() || self.focus.active_scope().is_none())
+                        && self.focus.set_pointer_focus(candidate)
+                    {
+                        self.dirty = true;
+                    }
+                }
+            }
+
+            let pending_focus_traversal = self.focus.take_traversal();
+            if pending_focus_traversal != 0 {
+                let direction = pending_focus_traversal.signum();
+                for _ in 0..pending_focus_traversal.unsigned_abs() {
+                    let next = navigate_focus(
+                        &self.widget_index,
+                        self.focus.current(),
+                        direction,
+                        self.focus.active_roots(),
+                    );
+                    self.focus.set_keyboard_focus(next);
+                }
+                self.dirty = true;
+            }
+
+            if let Some(requested) = self.focus.take_request()
+                && self
+                    .widget_index
+                    .active_state(requested)
+                    .is_some_and(WidgetState::accepts_programmatic_focus)
+                && self
+                    .widget_index
+                    .active_path(requested)
+                    .is_some_and(|path| self.focus.accepts_path(path))
+            {
+                self.dirty |= self.focus.set_programmatic_focus(Some(requested));
+            }
+
+            frame.blocking_overlay_path = blocking_overlay_path;
+            frame.focused_widget = self.focus.current();
+            frame.focus_visible = self.is_focus_visible();
+            self.cancel_invalid_pointer_capture(input.modifiers, &mut frame);
+            if let Some(window_focused) = window_focus_changed {
+                let logical_focus = self.focus.current();
+                let (previous, current) = if window_focused {
+                    (None, logical_focus)
+                } else {
+                    (logical_focus, None)
+                };
+                dispatch_focus_transition(
+                    self.root.as_mut(),
+                    &self.widget_index,
+                    previous,
+                    current,
+                    self.focus.origin(),
+                    &mut frame,
+                );
+            }
+            if input.pointer_pressed
+                && let Some(position) = input.pointer.map(|pointer| pointer.position)
+                && let Some(entry) = self
+                    .overlays
+                    .topmost_outside_pointer_dismissible(position)
+                    .cloned()
+            {
+                self.dirty |= dismiss_overlay_entry(
+                    self.root.as_mut(),
+                    &self.widget_index,
+                    &entry,
+                    OverlayDismissReason::OutsidePointer,
+                    Some(position),
+                    &mut frame,
+                );
+            }
+            let current_focus = self.focus.current();
+            let focus_origin = self.focus.origin();
+            dispatch_focus_transition(
+                self.root.as_mut(),
+                &self.widget_index,
+                announced_focus,
+                current_focus,
+                focus_origin,
+                &mut frame,
+            );
+            announced_focus = current_focus;
+
+            if let Some(pointer) = input.pointer {
+                let hover_path = if deferred_capture_surface.is_some() {
+                    // The previous transaction verified that this position
+                    // still hits the same captured surface after its resize.
+                    self.pointer_hover_path.clone()
+                } else if frame.blocking_overlay_path.is_empty() {
+                    pointer_event_path(self.root(), pointer.position)
+                } else {
+                    frame.blocking_overlay_path.clone()
+                };
+                let previous_hover_path = std::mem::take(&mut self.pointer_hover_path);
+                let moved = self
+                    .last_pointer_position
+                    .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
+                    .unwrap_or(true);
+                // `None` 表示保留当前平台光标。只有真实指针事务从 Default 开始，
+                // 再由路由控件替换，避免指针静止时动画/统计帧交替显示缩放和默认光标。
+                if moved
+                    || input.pointer_pressed
+                    || input.secondary_pointer_pressed
+                    || input.secondary_pointer_released
+                    || pointer.released
+                    || previous_hover_path != hover_path
+                {
+                    frame.cursor_icon = Some(CursorIcon::Default);
+                }
+                frame.boundary_release_owner = self
+                    .pointer_capture
+                    .as_ref()
+                    .filter(|_| self.pointer_capture_button == PointerButton::Primary)
+                    .and_then(|path| path.last().copied());
+                let index_was_dirty = self.widget_index_dirty;
+                dispatch_pointer_boundary_events(
+                    self.root_mut_for_input(),
+                    &previous_hover_path,
+                    &hover_path,
+                    pointer,
+                    input.modifiers,
+                    &mut frame,
+                );
+                self.pointer_hover_path = hover_path.clone();
+
+                if input.pointer_pressed {
+                    // 旧拥有者清理状态后才移交手势。
+                    if self.pointer_capture_button != PointerButton::Primary
+                        && let Some(path) = self.pointer_capture.take()
+                    {
+                        let button = self.pointer_capture_button;
+                        dispatch_pointer_event_on_path(
+                            self.root_mut_for_input(),
+                            pointer,
+                            button,
+                            PointerEventKind::Cancel,
+                            &path,
+                            input.modifiers,
+                            &mut frame,
+                        );
+                        frame.pointer_capture_request = None;
+                    }
+                    // 按下时记录命中路径；抬起和移动优先复用该路径，实现指针捕获。
+                    let path = hover_path.clone();
+                    dispatch_pointer_event_on_path(
+                        self.root_mut_for_input(),
+                        pointer,
+                        PointerButton::Primary,
+                        PointerEventKind::Down,
+                        &path,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                    self.pointer_capture = match frame.pointer_capture_request.take() {
+                        Some(request) => pointer_capture_path(&path, request),
+                        None => None,
+                    };
+                    self.pointer_capture_button = PointerButton::Primary;
+                }
+                if pointer.released
+                    && (self.pointer_capture.is_none()
+                        || self.pointer_capture_button == PointerButton::Primary)
+                {
+                    let path = self
+                        .pointer_capture
+                        .take()
+                        .unwrap_or_else(|| hover_path.clone());
+                    dispatch_pointer_event_on_path(
+                        self.root_mut_for_input(),
+                        pointer,
+                        PointerButton::Primary,
+                        PointerEventKind::Up,
+                        &path,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                    // 匹配的指针释放结束后不得保留指针捕获。
+                    frame.pointer_capture_request = None;
+                    self.pointer_capture = None;
+                }
+
+                // Down/Up 已携带当前指针位置，
+                // 同一输入事务不再合成多余的 Move。
+                if moved
+                    && !input.pointer_pressed
+                    && !pointer.released
+                    && !input.secondary_pointer_pressed
+                    && !input.secondary_pointer_released
+                {
+                    let path = self
+                        .pointer_capture
+                        .clone()
+                        .unwrap_or_else(|| hover_path.clone());
+                    let button = if self.pointer_capture.is_some() {
+                        self.pointer_capture_button
+                    } else {
+                        PointerButton::Primary
+                    };
+                    dispatch_pointer_event_on_path(
+                        self.root_mut_for_input(),
+                        pointer,
+                        button,
+                        PointerEventKind::Move,
+                        &path,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                    if frame.captured_move_layout_surface.is_some()
+                        && previous_hover_path == hover_path
+                    {
+                        // No boundary callbacks ran, and the capture owner
+                        // declared that the size change preserves routing.
+                        self.widget_index_dirty = index_was_dirty;
+                    }
+                    if let Some(request) = frame.pointer_capture_request.take() {
+                        self.pointer_capture = pointer_capture_path(&path, request);
+                    }
+                }
+                if input.secondary_pointer_pressed {
+                    // 旧拥有者清理状态后才移交手势。
+                    if self.pointer_capture_button != PointerButton::Secondary
+                        && let Some(path) = self.pointer_capture.take()
+                    {
+                        let button = self.pointer_capture_button;
+                        dispatch_pointer_event_on_path(
+                            self.root_mut_for_input(),
+                            pointer,
+                            button,
+                            PointerEventKind::Cancel,
+                            &path,
+                            input.modifiers,
+                            &mut frame,
+                        );
+                        frame.pointer_capture_request = None;
+                    }
+                    dispatch_pointer_event_on_path(
+                        self.root_mut_for_input(),
+                        pointer,
+                        PointerButton::Secondary,
+                        PointerEventKind::Down,
+                        &hover_path,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                    self.pointer_capture = match frame.pointer_capture_request.take() {
+                        Some(request) => pointer_capture_path(&hover_path, request),
+                        None => None,
+                    };
+                    self.pointer_capture_button = PointerButton::Secondary;
+                }
+                if input.secondary_pointer_released
+                    && (self.pointer_capture.is_none()
+                        || self.pointer_capture_button == PointerButton::Secondary)
+                {
+                    let path = self
+                        .pointer_capture
+                        .take()
+                        .unwrap_or_else(|| hover_path.clone());
+                    dispatch_pointer_event_on_path(
+                        self.root_mut_for_input(),
+                        pointer,
+                        PointerButton::Secondary,
+                        PointerEventKind::Up,
+                        &path,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                    frame.pointer_capture_request = None;
+                    self.pointer_capture = None;
+                }
+                self.last_pointer_position = Some(pointer.position);
+            } else {
+                if self.last_pointer_position.is_some() {
+                    frame.cursor_icon = Some(CursorIcon::Default);
+                }
+                if !input.pointer_pressed
+                    && let Some(path) = self.pointer_capture.take()
+                {
+                    let position = self.last_pointer_position.unwrap_or(Vec2::ZERO);
+                    let button = self.pointer_capture_button;
+                    dispatch_pointer_event_on_path(
+                        self.root_mut_for_input(),
+                        PointerState {
+                            position,
+                            pressed: false,
+                            released: false,
+                        },
+                        button,
+                        PointerEventKind::Cancel,
+                        &path,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                    frame.pointer_capture_request = None;
+                }
+                let previous_hover_path = std::mem::take(&mut self.pointer_hover_path);
+                if !previous_hover_path.is_empty() {
+                    let pointer = PointerState {
+                        position: self.last_pointer_position.unwrap_or(Vec2::ZERO),
+                        pressed: false,
+                        released: false,
+                    };
+                    frame.boundary_release_owner = None;
+                    dispatch_pointer_boundary_events(
+                        self.root_mut_for_input(),
+                        &previous_hover_path,
+                        &[],
+                        pointer,
+                        input.modifiers,
+                        &mut frame,
+                    );
+                }
+                self.last_pointer_position = None;
+            }
+
+            if input.scroll_delta.length_squared() > f32::EPSILON {
+                let position = input
+                    .pointer
+                    .map(|pointer| pointer.position)
+                    .or(self.last_pointer_position);
+                if let Some(position) = position {
+                    let path = if frame.blocking_overlay_path.is_empty() {
+                        pointer_event_path(self.root(), position)
+                    } else {
+                        frame.blocking_overlay_path.clone()
+                    };
+                    if let Some(&target) = path.last() {
+                        let event = UiEvent {
+                            kind: UiEventKind::Wheel(UiWheelEvent {
+                                position,
+                                delta: input.scroll_delta,
+                            }),
+                            target,
+                        };
+                        let stopped = dispatch_event_along_path(
+                            self.root_mut_for_input(),
+                            &path,
+                            &event,
+                            &mut frame,
+                        );
+                        frame.wheel_consumed |= stopped
+                            || scroll_along_path(
+                                self.root_mut_for_input(),
+                                &path,
+                                input.scroll_delta,
+                            );
+                    }
+                }
+            }
+
+            // 指针处理器可以原子地启用子节点并聚焦它。
+            if frame.post_interaction_layout && frame.event_focus_request.is_some() {
+                self.rebuild_widget_index();
+            }
+            self.dirty |= commit_event_focus_request(
+                self.root.as_mut(),
+                &self.widget_index,
+                &mut self.focus,
+                self.window_focused,
+                &mut announced_focus,
+                &mut frame,
+            );
+
+            let cancel_consumed = if input.cancel {
+                self.overlays
+                    .topmost_escape_dismissible()
+                    .cloned()
+                    .is_some_and(|entry| {
+                        dismiss_overlay_entry(
+                            self.root.as_mut(),
+                            &self.widget_index,
+                            &entry,
+                            OverlayDismissReason::Escape,
+                            None,
+                            &mut frame,
+                        )
+                    })
+            } else {
+                false
+            };
+            self.dirty |= cancel_consumed;
+
+            self.refresh_overlay_keyboard_owner();
+            frame.overlay_keyboard_target = self.overlay_keyboard_owner;
+            let focused_id = self.overlay_keyboard_owner.or(self.focus.current());
+            if let Some(events) = &transaction.semantic {
+                for kind in events {
+                    if let UiEventKind::Zoom { position, .. } = kind {
+                        let path = if frame.blocking_overlay_path.is_empty() {
+                            pointer_event_path(self.root(), *position)
+                        } else {
+                            frame.blocking_overlay_path.clone()
+                        };
+                        if let Some(&target) = path.last() {
+                            let stopped = dispatch_event_along_path(
+                                self.root_mut_for_input(),
+                                &path,
+                                &UiEvent {
+                                    target,
+                                    kind: kind.clone(),
+                                },
+                                &mut frame,
+                            );
+                            frame.wheel_consumed |= stopped;
+                        }
+                        continue;
+                    }
+                    if cancel_consumed
+                        && matches!(
+                            kind,
+                            UiEventKind::Key(UiKeyEvent {
+                                key: UiKey::Escape,
+                                ..
+                            })
+                        )
+                    {
+                        continue;
+                    }
+                    let target = self
+                        .overlay_keyboard_owner
+                        .or(self.focus.current())
+                        .unwrap_or_else(|| self.root.id());
+                    let path = self
+                        .widget_index
+                        .active_path(target)
+                        .map(<[_]>::to_vec)
+                        .unwrap_or_else(|| vec![self.root.id()]);
+                    dispatch_event_along_path(
+                        self.root.as_mut(),
+                        &path,
+                        &UiEvent {
+                            target,
+                            kind: kind.clone(),
+                        },
+                        &mut frame,
+                    );
+                }
+            } else {
+                dispatch_semantic_input_events(
+                    self.root.as_mut(),
+                    &self.widget_index,
+                    focused_id,
+                    input,
+                    input.cancel && !cancel_consumed,
+                    &mut frame,
+                );
+            }
+
+            // 事件处理器可能在同一事务中启用已有子节点或创建弹层并请求焦点；
+            // 必须按目标当前状态校验。
+            if frame.post_interaction_layout && frame.event_focus_request.is_some() {
+                self.rebuild_widget_index();
+            }
+
+            self.dirty |= commit_event_focus_request(
+                self.root.as_mut(),
+                &self.widget_index,
+                &mut self.focus,
+                self.window_focused,
+                &mut announced_focus,
+                &mut frame,
+            );
+
+            if let Some(request) = &transaction.accessibility {
+                self.dispatch_queued_accessibility(request, &mut frame, &mut announced_focus);
+            }
+            self.resolve_clipboard_intents(&mut frame);
+
+            let capture_surface = frame
+                .captured_move_layout_surface
+                .take()
+                .or(deferred_capture_surface);
+            deferred_capture_surface = capture_surface.filter(|surface| {
+                transaction.pointer_move
+                    && !frame.post_interaction_layout
+                    && !frame.event_paint_requested
+                    && !self.widget_index_dirty
+                    && self.overlays.entries().is_empty()
+                    && self.pointer_capture_button == PointerButton::Primary
+                    && frame.pointer_capture_request.is_none()
+                    && self.pointer_capture.as_deref() == Some(self.pointer_hover_path.as_slice())
+                    && self.pointer_hover_path.last() == Some(&surface.0)
+                    && inputs.get(transaction_index + 1).is_some_and(|next| {
+                        next.pointer_move
+                            && next.input.pointer.is_some_and(|pointer| {
+                                pointer.pressed
+                                    && hits_pending_capture_surface(
+                                        self.root(),
+                                        pointer.position,
+                                        *surface,
+                                        &self.pointer_hover_path,
+                                    )
+                            })
+                    })
+            });
+            frame.post_interaction_layout |=
+                capture_surface.is_some() && deferred_capture_surface.is_none();
+
+            // 下一事件之前提交它会读取的交互几何和作用域，
+            // 不推进动画时钟，也不生成中间网格。
+            let transaction_layout_started = Instant::now();
+            if frame.post_interaction_layout {
+                let font = self.font.clone();
+                crate::widgets::widget::with_font_measurement_context(&font, || {
+                    self.arrange_root_for(size, &frame.layout_request_owners);
+                });
+                frame.layout_request_owners.clear();
+                let viewport = Rect::from_min_max(Vec2::ZERO, size);
+                prepare_overlays(self.root.as_mut(), viewport, viewport);
+                transaction_layout_passes += 1;
+                self.dirty = true;
+            }
+            if frame.post_interaction_layout
+                || self.widget_index_dirty
+                || frame.event_paint_requested
+            {
+                // 滚动和弹层状态变化可能只使绘制失效；
+                // 下一次输入前仍须落定它们在源坐标中的视口。
+                if !frame.post_interaction_layout {
+                    let viewport = Rect::from_min_max(Vec2::ZERO, size);
+                    prepare_overlays(self.root.as_mut(), viewport, viewport);
+                }
+                self.rebuild_widget_index();
+                self.overlays = collect_overlay_manager(self.root.as_ref());
+                self.refresh_overlay_keyboard_owner();
+            }
+            let scopes =
+                collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
+            self.dirty |= sync_modal_focus(&mut self.focus, &self.widget_index, &scopes);
+            self.dirty |= settle_focus(&mut self.focus, &self.widget_index);
+            self.cancel_invalid_pointer_capture(input.modifiers, &mut frame);
+            let settled = self.focus.current();
+            dispatch_focus_transition(
+                self.root.as_mut(),
+                &self.widget_index,
+                announced_focus,
+                settled,
+                self.focus.origin(),
+                &mut frame,
+            );
+            announced_focus = settled;
+            // Escape 和焦点转移可能在没有指针事件时释放捕获。
+            if matches!(
+                frame.pointer_capture_request.take(),
+                Some(PointerCaptureRequest::Release)
+            ) {
+                self.pointer_capture = None;
+            }
+            frame.focused_widget = settled;
+            frame.focus_visible = self.is_focus_visible();
+            frame.post_interaction_layout = false;
+            frame.bounded_semantics_edges = None;
+            layout_elapsed += transaction_layout_started.elapsed();
+            pending_paint_requested |= frame.event_paint_requested;
+            pending_paint_owners.extend(frame.event_paint_owners.iter().copied());
+            frame.event_paint_requested |= prior_paint_requested;
+            frame.event_paint_owners.extend(prior_paint_owners);
+        }
+
+        let prior_paint_owners = std::mem::take(&mut frame.event_paint_owners);
+        let prior_paint_requested = std::mem::take(&mut frame.event_paint_requested);
+        self.resolve_clipboard_intents(&mut frame);
+        self.apply_clipboard_completions(&mut frame);
+        let completion_paint_requested = frame.event_paint_requested;
+        frame.event_paint_requested |= prior_paint_requested;
+
+        let advanced_tree = if animation_only {
+            advance_active_widget_frames(
+                self.root.as_mut(),
+                &self.widget_index,
+                &mut self.active_widgets,
+                &mut frame,
+            )
+        } else {
+            self.active_widgets.clear();
+            advance_widget_frames(self.root.as_mut(), &mut frame, &mut self.active_widgets)
+        };
+        frame.animations_active = advanced_tree.needs_frame;
+        self.animations_active = frame.animations_active;
+        frame.timings.tree_nodes_visited = initial_tree
+            .nodes_visited
+            .saturating_add(advanced_tree.nodes_visited);
+        frame.timings.widgets_advanced = advanced_tree.widgets_advanced;
+        self.dirty |= commit_event_focus_request(
+            self.root.as_mut(),
+            &self.widget_index,
+            &mut self.focus,
+            self.window_focused,
+            &mut announced_focus,
+            &mut frame,
+        );
+
+        // 交互或动画可能改变首选尺寸。必须在清除失效标记之前提交这次布局，
+        // 否则会出现视觉状态已结束、子树仍停留在上一帧矩形的情况。
+        let post_interaction_layout_started = Instant::now();
+        if frame.post_interaction_layout {
+            let font = self.font.clone();
+            crate::widgets::widget::with_font_measurement_context(&font, || {
+                self.arrange_root_for(size, &frame.layout_request_owners);
+            });
+            let viewport = Rect::from_min_max(Vec2::ZERO, size);
+            prepare_overlays(self.root.as_mut(), viewport, viewport);
+            self.dirty = true;
+        }
+        if frame.post_interaction_layout || self.widget_index_dirty {
+            self.rebuild_widget_index();
+        }
+        if frame.event_paint_requested {
+            self.dirty = true;
+        }
+        layout_elapsed += post_interaction_layout_started.elapsed();
+        let overlay_state_changed = frame.post_interaction_layout
+            || frame.event_paint_requested
+            || (advanced_tree.invalidation.needs_paint()
+                && (!animation_only || active_overlay_animation));
+        let observed_in_overlay_walk = overlay_state_changed
+            && observe_embedded_resize
+            && !frame.post_interaction_layout
+            && !frame.event_paint_requested
+            && self.pointer_capture.is_none()
+            && self.widget_index.duplicates.is_empty();
+        if overlay_state_changed {
+            if !frame.post_interaction_layout {
+                let viewport = Rect::from_min_max(Vec2::ZERO, size);
+                prepare_overlays(self.root.as_mut(), viewport, viewport);
+            }
+            self.overlays = if observed_in_overlay_walk {
+                collect_overlays_for_embedded_resize(self.root.as_ref(), &mut self.surfaces)
+            } else {
+                collect_overlay_manager(self.root.as_ref())
+            };
+            self.refresh_overlay_keyboard_owner();
+        }
+        let visible_modals_after_interaction =
+            collect_modal_focus_scopes(self.root(), &self.widget_index, &self.overlays);
+        let scope_changed = sync_modal_focus(
+            &mut self.focus,
+            &self.widget_index,
+            &visible_modals_after_interaction,
+        );
+        let focus_changed = settle_focus(&mut self.focus, &self.widget_index);
+        if scope_changed || focus_changed {
+            self.dirty = true;
+        }
+        self.cancel_invalid_pointer_capture(
+            inputs
+                .last()
+                .map(|transaction| transaction.input.modifiers)
+                .unwrap_or_default(),
+            &mut frame,
+        );
+        let settled_focus = self.focus.current();
+        dispatch_focus_transition(
+            self.root.as_mut(),
+            &self.widget_index,
+            announced_focus,
+            settled_focus,
+            self.focus.origin(),
+            &mut frame,
+        );
+        frame.focused_widget = settled_focus;
+        frame.focus_visible = self.is_focus_visible();
+        self.dirty |= advanced_tree.invalidation.needs_paint();
+        self.prepare_icons_after_layout();
+        frame.timings.layout_passes = u32::from(needs_layout)
+            + transaction_layout_passes
+            + u32::from(frame.post_interaction_layout);
+        frame.timings.layout = layout_elapsed;
+        frame.timings.interaction = interaction_started
+            .elapsed()
+            .saturating_sub(input_mesh_preparation);
+        let mesh_started = Instant::now();
+        pending_paint_requested |=
+            completion_paint_requested || !frame.event_paint_owners.is_empty();
+        pending_paint_owners.extend(frame.event_paint_owners.iter().copied());
+        frame.event_paint_owners.extend(prior_paint_owners);
+        if pending_paint_requested && pending_paint_owners.is_empty() {
+            pending_paint_owners.insert(self.root.id());
+        }
+        let paint_owners = pending_paint_requested.then_some(&pending_paint_owners);
+        if defer_paint {
+            // Focus and capture callbacks may mutate a widget after the overlay
+            // walk. Use the ordinary observation if they could have run.
+            let observation_current = observed_in_overlay_walk
+                && !scope_changed
+                && !focus_changed
+                && announced_focus == settled_focus
+                && paint_owners.is_none();
+            self.defer_embedded_paint(paint_owners, observation_current);
+        } else {
+            frame.mesh = self.render_after_layout(paint_owners);
+        }
+        frame.mesh_changed = input_mesh_changed || !self.last_mesh_reused;
+        frame.timings.mesh_rebuilt = input_mesh_changed || (!defer_paint && frame.mesh_changed);
+        frame.timings.base_mesh_reused = !input_base_changed && self.last_base_mesh_reused;
+        frame.timings.mesh = input_mesh_preparation + mesh_started.elapsed();
+        frame.ime_position = self
+            .window_focused
+            .then(|| self.focused_text_input_caret_position())
+            .flatten();
+        frame
+    }
+
+    fn focused_text_input_caret_position(&self) -> Option<Vec2> {
+        let focused = self.focus.current()?;
+        let path = self.widget_index.active_path(focused)?;
+        fn caret_on_path(
+            widget: &dyn Widget,
+            path: &[WidgetId],
+            translation: Vec2,
+        ) -> Option<Vec2> {
+            if path.first() != Some(&widget.id()) {
+                return None;
+            }
+            let translation = overlay_owner_translation(widget, translation);
+            if path.len() == 1 {
+                return widget
+                    .ime_cursor_rect()
+                    .map(|rect| Vec2::new(rect.min.x, rect.max.y) + translation);
+            }
+            // 滚动容器在绘制和输入路由时平移保留子节点；
+            // 平台输入法候选窗口使用相同坐标空间。
+            let child_translation = translation + widget.children_translation();
+            let mut caret = None;
+            widget.visit_children(&mut |child| {
+                if child.id() == path[1] {
+                    caret = caret_on_path(child, &path[1..], child_translation);
+                }
+            });
+            caret
+        }
+        caret_on_path(self.root(), path, Vec2::ZERO)
+    }
+}
+
+/// 向每个浮层拥有者提供最近的活动内容视口。
+///
+/// Popup 保持在滚动、Tab、Panel、Window 与 Modal 内容区域内，
+/// 不跨到兄弟停靠表面；Modal 和 Message 层有意保留完整场景视口。
+pub(super) fn tree_invalidation(widget: &dyn Widget) -> WidgetInvalidation {
+    let mut invalidation = widget.invalidation();
+    if invalidation == WidgetInvalidation::Layout {
+        return invalidation;
+    }
+    widget.visit_children(&mut |child| {
+        if invalidation != WidgetInvalidation::Layout {
+            invalidation = invalidation.max(tree_invalidation(child));
+        }
+    });
+    invalidation
+}
+
+pub(super) fn input_is_idle(
+    input: &UiInput,
+    last_pointer_position: Option<Vec2>,
+    window_focused: bool,
+) -> bool {
+    if input.pointer_pressed
+        || input.secondary_pointer_pressed
+        || input.secondary_pointer_released
+        || input.activate
+        || input.cancel
+        || input.text_edit.is_some()
+        || input.scroll_delta.length_squared() > f32::EPSILON
+        || input
+            .window_focused
+            .is_some_and(|focused| focused != window_focused)
+    {
+        return false;
+    }
+    match input.pointer {
+        Some(pointer) => {
+            !pointer.pressed && !pointer.released && last_pointer_position == Some(pointer.position)
+        }
+        None => last_pointer_position.is_none(),
+    }
+}
+
+pub(super) fn tree_invalidation_excluding(
+    widget: &dyn Widget,
+    excluded_roots: &HashSet<WidgetId>,
+) -> WidgetInvalidation {
+    if excluded_roots.is_empty() {
+        return tree_invalidation(widget);
+    }
+    if excluded_roots.contains(&widget.id()) {
+        return WidgetInvalidation::Clean;
+    }
+    let mut invalidation = widget.invalidation();
+    if invalidation == WidgetInvalidation::Layout {
+        return invalidation;
+    }
+    widget.visit_children(&mut |child| {
+        if invalidation != WidgetInvalidation::Layout {
+            invalidation = invalidation.max(tree_invalidation_excluding(child, excluded_roots));
+        }
+    });
+    invalidation
+}
+
+/// 一次树推进收集的失效、动画和访问计数，避免为各状态重复遍历整树。
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct TreeFrameSummary {
+    pub(super) invalidation: WidgetInvalidation,
+    pub(super) needs_frame: bool,
+    pub(super) nodes_visited: u64,
+    pub(super) widgets_advanced: u64,
+}
+
+pub(super) fn summarize_tree(widget: &dyn Widget) -> TreeFrameSummary {
+    let mut summary = TreeFrameSummary {
+        invalidation: widget.invalidation(),
+        needs_frame: widget.needs_frame(),
+        nodes_visited: 1,
+        widgets_advanced: 0,
+    };
+    widget.visit_children(&mut |child| {
+        let child = summarize_tree(child);
+        summary.invalidation = summary.invalidation.max(child.invalidation);
+        summary.needs_frame |= child.needs_frame;
+        summary.nodes_visited = summary.nodes_visited.saturating_add(child.nodes_visited);
+    });
+    summary
+}
+
+/// 仅绘制的命令刷新可能在上次更新的活动登记落定后开启工作；
+/// 此处只发现这些变化，不执行控件代码。
+pub(super) fn collect_active_widgets(widget: &dyn Widget, active: &mut HashSet<WidgetId>) {
+    if widget.needs_frame() {
+        active.insert(widget.id());
+    }
+    widget.visit_children(&mut |child| collect_active_widgets(child, active));
+}
+
+pub(super) fn apply_theme_to_tree(widget: &mut dyn Widget, theme: &Theme) {
+    widget.apply_theme(theme);
+    widget.visit_all_children_mut(&mut |child| apply_theme_to_tree(child, theme));
+}
+
+#[cfg(test)]
+pub(super) fn append_overlay_layer(base: &mut UiMesh, layer: UiMesh, _bounds: &[Rect]) {
+    if layer.is_empty() {
+        return;
+    }
+    let mut compositor = cell_graphics::UiMeshBuilder::new();
+    compositor.append_mesh(base);
+    compositor.append_mesh(&layer);
+    *base = compositor.finish();
+}
+
+#[cfg(test)]
+pub(super) fn blocking_overlay_path(widget: &dyn Widget, position: Vec2) -> Option<Vec<WidgetId>> {
+    let overlays = collect_overlay_manager(widget);
+    let index = WidgetTreeIndex::build(widget);
+    blocking_overlay_path_from_manager(widget, &index, &overlays, position)
+}
+
+/// 只推进活动动画/计时器，并在同次遍历汇总树状态，
+/// 避免更新全部控件后再为动画与失效状态各扫描一次全树。
+fn advance_widget_frames(
+    widget: &mut dyn Widget,
+    frame: &mut UiFrame,
+    active_widgets: &mut HashSet<WidgetId>,
+) -> TreeFrameSummary {
+    let widget_id = widget.id();
+    let mut widgets_advanced = 0;
+    // 状态变化可能在 `needs_frame()` 为 true 前改变动画目标，
+    // 例如 reduced-motion Drawer 从稳定状态开始关闭。
+    // 先推进脏控件一次以观察新目标；之后纯动画帧仍跳过干净且不活动的控件。
+    if widget.needs_frame() || widget.invalidation().needs_paint() || frame.event_paint_requested {
+        let output = widget.update_frame(frame.motion_delta_seconds, frame.motion_theme);
+        merge_widget_update(frame, output, widget_id);
+        widgets_advanced = 1;
+    }
+
+    let mut summary = TreeFrameSummary {
+        invalidation: widget.invalidation(),
+        needs_frame: widget.needs_frame(),
+        nodes_visited: 1,
+        widgets_advanced,
+    };
+    if summary.needs_frame {
+        active_widgets.insert(widget_id);
+    }
+    widget.visit_children_mut(&mut |child| {
+        let child = advance_widget_frames(child, frame, active_widgets);
+        summary.invalidation = summary.invalidation.max(child.invalidation);
+        summary.needs_frame |= child.needs_frame;
+        summary.nodes_visited = summary.nodes_visited.saturating_add(child.nodes_visited);
+        summary.widgets_advanced = summary
+            .widgets_advanced
+            .saturating_add(child.widgets_advanced);
+    });
+    summary
+}
+
+/// 推进持久活动动画登记，无需遍历全树。
+/// 公开修改 API 会标记 Scene 为脏，因此只有上一帧活动控件是唯一可能变化来源时才走此路径。
+fn advance_active_widget_frames(
+    root: &mut dyn Widget,
+    index: &WidgetTreeIndex,
+    active_widgets: &mut HashSet<WidgetId>,
+    frame: &mut UiFrame,
+) -> TreeFrameSummary {
+    let paths = active_widgets
+        .iter()
+        .filter_map(|id| index.active_path(*id).map(|path| (*id, path.to_vec())))
+        .collect::<Vec<_>>();
+    active_widgets.clear();
+
+    let mut summary = TreeFrameSummary::default();
+    for (widget_id, path) in paths {
+        let Some((output, invalidation, needs_frame)) =
+            visit_widget_mut_on_path(root, &path, |widget| {
+                let output = widget.update_frame(frame.motion_delta_seconds, frame.motion_theme);
+                (output, widget.invalidation(), widget.needs_frame())
+            })
+        else {
+            continue;
+        };
+        merge_widget_update(frame, output, widget_id);
+        summary.invalidation = summary.invalidation.max(invalidation);
+        summary.needs_frame |= needs_frame;
+        summary.nodes_visited = summary.nodes_visited.saturating_add(1);
+        summary.widgets_advanced = summary.widgets_advanced.saturating_add(1);
+        if needs_frame {
+            active_widgets.insert(widget_id);
+        }
+    }
+    summary
+}

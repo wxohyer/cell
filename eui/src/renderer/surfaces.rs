@@ -529,7 +529,13 @@ impl<'a> Renderer<'a> {
             .map_or(0, |pending| pending.samples.len())
     }
 
-    pub(super) fn transform_replacements(&mut self, start: usize, delta: Vec2, scale: f32, clip: Rect) {
+    pub(super) fn transform_replacements(
+        &mut self,
+        start: usize,
+        delta: Vec2,
+        scale: f32,
+        clip: Rect,
+    ) {
         let Some(pending) = &mut self.surface_replacements else {
             return;
         };

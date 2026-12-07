@@ -380,8 +380,8 @@ mod gpu_repro {
             std::env::var_os("CELL_PATHTRACE_SCALE_GLASS").is_some()
         );
         for ((label, scale), prepared) in variants.iter().zip(&scenes) {
-            writeln!(report, "{label}: local_scale={scale:e}; origin={:?}; bounds={:?}; triangles={}; instances={}; diagnostics={:?}",
-            prepared.origin(), prepared.bounds(), prepared.triangle_count(), prepared.instance_count(), prepared.diagnostics()).unwrap();
+            writeln!(report, "{label}: local_scale={scale:e}; origin={:?}; bounds={:?}; triangles={}; instances={}; features={:?}",
+            prepared.origin(), prepared.bounds(), prepared.triangle_count(), prepared.instance_count(), prepared.features()).unwrap();
         }
         let mut failures = vec![];
         for (abi, slots) in [(TraceAbi::Compact4, 4), (TraceAbi::Extended8, 8)] {

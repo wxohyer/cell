@@ -76,6 +76,10 @@ impl TraceDiagnosticSummary {
     pub const BSDF: u32 = 1 << 1;
     const KNOWN_MASK: u32 = Self::QUERY | Self::BSDF;
 
+    pub fn bits(&self) -> u32 {
+        self.observed_bits
+    }
+
     pub fn known_bits(&self) -> u32 {
         self.observed_bits & Self::KNOWN_MASK
     }

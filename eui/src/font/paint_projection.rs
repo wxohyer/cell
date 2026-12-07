@@ -14,7 +14,7 @@ pub(super) trait ProjectedUvProducer {
 pub(super) trait MeasuredPaintOutput {
     type Value;
     const NEEDS_KEY: bool;
-    pub(super) fn make<const EMPTY_COORDINATES: bool>(
+    fn make<const EMPTY_COORDINATES: bool>(
         &mut self,
         glyph: &measurement::MeasuredGlyph,
         rect: Rect,
@@ -29,7 +29,7 @@ impl MeasuredPaintOutput for TextGlyphPaintOutput {
     type Value = TextGlyph;
     const NEEDS_KEY: bool = true;
     #[inline(always)]
-    pub(super) fn make<const EMPTY_COORDINATES: bool>(
+    fn make<const EMPTY_COORDINATES: bool>(
         &mut self,
         glyph: &measurement::MeasuredGlyph,
         rect: Rect,
@@ -63,7 +63,7 @@ impl MeasuredPaintOutput for PixelQuadPaintOutput {
     type Value = (Rect, Vec2, Vec2);
     const NEEDS_KEY: bool = false;
     #[inline(always)]
-    pub(super) fn make<const EMPTY_COORDINATES: bool>(
+    fn make<const EMPTY_COORDINATES: bool>(
         &mut self,
         _: &measurement::MeasuredGlyph,
         rect: Rect,
@@ -102,7 +102,6 @@ impl<O: MeasuredPaintOutput, const EMPTY_COORDINATES: bool> ProjectedUvProducer
         self.output.make::<EMPTY_COORDINATES>(glyph, rect, &info)
     }
 }
-
 
 impl FontAtlas {
     /// 把已有逻辑结果准备为当前图集上的绘制布局；只有完整采样资格匹配才复用投影。
@@ -279,7 +278,10 @@ impl FontAtlas {
         self.publish_measured_projection(measured);
         Ok(Some(values))
     }
-    pub(super) fn paint_qualification(&self, measured: &MeasuredText) -> measurement::PaintQualification {
+    pub(super) fn paint_qualification(
+        &self,
+        measured: &MeasuredText,
+    ) -> measurement::PaintQualification {
         let version = self.texture_version();
         measurement::PaintQualification {
             stamp: measured.stamp,
@@ -357,7 +359,10 @@ impl FontAtlas {
         }
         self.measurement.publish_projection(measured, projection);
     }
-    pub(super) fn validate_measured_stamp(&self, measured: &MeasuredText) -> Result<(), FontLoadError> {
+    pub(super) fn validate_measured_stamp(
+        &self,
+        measured: &MeasuredText,
+    ) -> Result<(), FontLoadError> {
         if let Some(error) = self.last_error() {
             return Err(error);
         }
@@ -366,7 +371,10 @@ impl FontAtlas {
         }
         Ok(())
     }
-    pub(super) fn prepare_measured_pixels(&mut self, measured: &MeasuredText) -> Result<(), FontLoadError> {
+    pub(super) fn prepare_measured_pixels(
+        &mut self,
+        measured: &MeasuredText,
+    ) -> Result<(), FontLoadError> {
         let result = (|| {
             self.validate_measured_stamp(measured)?;
             let scale = self.scale_factor;
@@ -395,7 +403,10 @@ impl FontAtlas {
         }
         Ok(())
     }
-    pub(super) fn measured_glyph_dimensions(&self, rect: Rect) -> Result<(usize, usize), FontLoadError> {
+    pub(super) fn measured_glyph_dimensions(
+        &self,
+        rect: Rect,
+    ) -> Result<(usize, usize), FontLoadError> {
         Self::glyph_dimensions_at_scale(rect, self.scale_factor, self.limits.max_dimension)
     }
     pub(super) fn glyph_dimensions_at_scale(

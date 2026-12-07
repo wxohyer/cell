@@ -84,6 +84,7 @@ impl FaceData {
             Ok(result)
         })
     }
+    #[cfg(feature = "math-formula")]
     pub fn covered_clusters(&self, clusters: &[&str]) -> Result<Vec<bool>, FontLoadError> {
         let limits = super::backend::BackendLimits::default();
         if clusters.len() > limits.glyphs

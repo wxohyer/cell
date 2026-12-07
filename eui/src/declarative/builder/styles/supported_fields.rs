@@ -800,4 +800,3 @@ pub(in crate::declarative::builder) fn supported_fields(tag: &str) -> &'static [
         _ => &[],
     }
 }
-

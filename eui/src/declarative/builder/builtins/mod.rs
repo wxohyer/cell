@@ -9,19 +9,15 @@ mod overlays_nav;
 mod pickers;
 
 #[cfg(feature = "descriptions")]
-pub(super) use display::{DescriptionsParameters, descriptions_parameters};
+pub(super) use display::descriptions_parameters;
 pub(super) use inputs::{
-    segmented_parameters, switch_parameters,
-    validate_segmented_properties, validate_switch_properties,
-    validate_text_input_properties,
+    segmented_parameters, switch_parameters, validate_segmented_properties,
+    validate_switch_properties, validate_text_input_properties,
 };
 pub(super) use layout::{splitter_parameters, validate_splitter_properties};
 pub(super) use overlays_nav::validate_context_menu_properties;
 #[cfg(feature = "time-picker")]
-pub(super) use pickers::{
-    time_picker_disabled_values, time_picker_placement, time_picker_status, time_picker_step,
-    time_picker_value, validate_time_picker_properties,
-};
+pub(super) use pickers::{time_picker_status, validate_time_picker_properties};
 
 fn strict_segmented_bool(
     value: Option<&str>,
@@ -52,4 +48,3 @@ fn bounded_segmented_text<'a>(
     }
     Ok(text)
 }
-

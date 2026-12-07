@@ -54,6 +54,7 @@ macro_rules! property {
 }
 impl TextInput {
     /// 仅供内部组合控件使用的策略；普通 TextInput 默认行为保持不变。
+    #[cfg(feature = "time-picker")]
     pub(crate) fn set_composite_decorations(
         &mut self,
         icon: Option<Color32>,
@@ -76,6 +77,7 @@ impl TextInput {
             self.dirty = true;
         }
     }
+    #[cfg(feature = "time-picker")]
     pub(crate) fn composite_clear_bounds(&self) -> Option<Rect> {
         self.decoration_rect(DecorationAction::Clear)
     }

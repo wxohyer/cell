@@ -1,6 +1,6 @@
-use super::layout_descriptors::builtin_descriptor;
 use super::super::*;
 use super::RegisteredFactory;
+use super::layout_descriptors::builtin_descriptor;
 
 impl WidgetFactoryRegistry {
     /// 一次登记内置 Widget 标签及兼容别名；数据条目和内容包装器由各父工厂专用解析。

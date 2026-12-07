@@ -25,6 +25,8 @@ pub mod node_v2;
 pub mod public_number_host;
 mod scalar;
 mod static_author;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod step_arena;
 pub mod sync_number;
 pub mod sync_number_errors;
 pub use static_author::StaticAuthorValue;

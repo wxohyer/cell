@@ -1,12 +1,9 @@
 //! Every address must name an exact allocation in this fresh instance arena.
 use super::*;
+use crate::step_arena::{StepAllocation, alloc_in_step_arena, write_step_response};
 use std::cell::RefCell;
-struct Allocation {
-    ptr: u32,
-    bytes: Box<[u8]>,
-}
 struct Arena {
-    allocations: Vec<Allocation>,
+    allocations: Vec<StepAllocation>,
     started: bool,
     done: bool,
     entry: u32,
@@ -23,21 +20,8 @@ pub fn allocate(n: u32) -> u32 {
         let Ok(mut a) = a.try_borrow_mut() else {
             return 0;
         };
-        let n = n as usize;
-        if a.started
-            || n == 0
-            || n > 65536
-            || a.allocations.len() >= 3
-            || a.allocations.iter().map(|x| x.bytes.len()).sum::<usize>() + n > 65536 + 24
-        {
-            return 0;
-        }
-        let bytes = vec![0; n].into_boxed_slice();
-        let Some(ptr) = crate::guest_ptr_u32(bytes.as_ptr()) else {
-            return 0;
-        };
-        a.allocations.push(Allocation { ptr, bytes });
-        ptr
+        let started = a.started;
+        alloc_in_step_arena(&mut a.allocations, started, n)
     })
 }
 fn execute(
@@ -131,22 +115,7 @@ fn execute(
             )?
         }
     };
-    // At most one immutable outgoing candidate. Previous host-request storage
-    // is dropped only after the acknowledgement has been accepted.
-    if a.allocations.len() > 3 {
-        a.allocations.truncate(3)
-    }
-    let bytes = bytes.into_boxed_slice();
-    let ptr = crate::guest_ptr_u32(bytes.as_ptr()).ok_or_else(invalid)?;
-    let len = u32::try_from(bytes.len()).map_err(|_| invalid())?;
-    let desc = a
-        .allocations
-        .iter_mut()
-        .find(|x| x.ptr == d)
-        .ok_or_else(invalid)?;
-    desc.bytes[..4].copy_from_slice(&ptr.to_le_bytes());
-    desc.bytes[4..].copy_from_slice(&len.to_le_bytes());
-    a.allocations.push(Allocation { ptr, bytes });
+    write_step_response(&mut a.allocations, d, bytes).ok_or_else(invalid)?;
     Ok(status)
 }
 pub fn step(

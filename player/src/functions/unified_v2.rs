@@ -86,6 +86,24 @@ impl UnifiedNodeV2Host {
         node_id: &str,
         inputs: &[FrameValue],
     ) -> Result<NodeCallOutcome, String> {
+        self.invoke_with_gate(
+            module_digest,
+            node_id,
+            inputs,
+            cell_blueprint_function_wasm::unified_v2::DenyAllCapabilityGate,
+        )
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn invoke_with_gate<
+        G: cell_blueprint_function_wasm::unified_v2::CapabilityGate + 'static,
+    >(
+        &self,
+        module_digest: &str,
+        node_id: &str,
+        inputs: &[FrameValue],
+        gate: G,
+    ) -> Result<NodeCallOutcome, String> {
         if !self.grant.is_active() {
             return Err("cell.node.v2 execution grant has been revoked".into());
         }
@@ -94,11 +112,12 @@ impl UnifiedNodeV2Host {
             .lookup(module_digest, node_id)
             .ok_or_else(|| format!("cell.node.v2 node `{node_id}` not registered"))?;
         self.executor
-            .invoke_host_free(
+            .invoke_with_gate(
                 module,
                 entry_index,
                 inputs,
                 cell_blueprint_function_wasm::unified_v2::native_executor::DEFAULT_FUEL,
+                gate,
             )
             .map_err(|e| e.to_string())
     }

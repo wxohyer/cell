@@ -2408,27 +2408,31 @@ impl CellEditor {
         kind: eui::MessageKind,
         persistent: bool,
     ) {
+        self.with_project_messages(|messages| {
+            let config = eui::MessageConfig::new(content, kind)
+                .with_key(key)
+                .closable(true);
+            messages.open(if persistent {
+                config.persistent()
+            } else {
+                config.with_duration(8.0)
+            });
+        });
+    }
+
+    fn with_project_messages(&mut self, update: impl FnOnce(&mut eui::Message)) {
         let Some(id) = self.declarative.output().id("project-import-messages") else {
             return;
-        };
-        let mut config = eui::MessageConfig::new(content, kind)
-            .with_key(key)
-            .closable(true);
-        config = if persistent {
-            config.persistent()
-        } else {
-            config.with_duration(8.0)
         };
         self.declarative
             .runtime_mut()
             .scene_mut()
             .with_widget_mut(id, |widget| {
-                widget
+                let host = widget
                     .as_any_mut()
                     .downcast_mut::<crate::blueprint_messages::BlueprintMessages>()
-                    .expect("project import message host")
-                    .message
-                    .open(config);
+                    .expect("project message host");
+                update(&mut host.message);
             });
     }
 
@@ -2942,10 +2946,7 @@ impl CellEditor {
             return true;
         }
         if let Some(result) = self.handle_explicit_run_command(command) {
-            let status = result
-                .err()
-                .unwrap_or_else(|| self.application_run_ui.status.clone());
-            self.with_workbench_mut(|w| w.chrome_mut().status_left = status);
+            self.report_application_command_result(result);
             return true;
         }
         if matches!(
@@ -2965,10 +2966,7 @@ impl CellEditor {
                 }
                 _ => unreachable!(),
             };
-            let status = result
-                .err()
-                .unwrap_or_else(|| self.application_run_ui.status.clone());
-            self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
+            self.report_application_command_result(result);
             return true;
         }
 
@@ -4960,11 +4958,17 @@ impl EuiApplication for CellEditor {
         for request in self.blueprint_views.take_event_once_requests() {
             if let Err(error) = self.trigger_event_once(request) {
                 self.run_output.fail(&error);
-                self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                self.show_application_prompt(error);
             }
             changed = true;
         }
         for message in self.blueprint_views.take_ui_feedback() {
+            self.show_project_message(
+                "blueprint-input",
+                &message,
+                eui::MessageKind::Warning,
+                false,
+            );
             self.set_status_left(message);
             changed = true;
         }

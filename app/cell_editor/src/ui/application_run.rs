@@ -7,6 +7,38 @@ use cell_runtime::RunState;
 use eui::{UiAction, Widget};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod message_tests {
+    use super::super::application_run_tests::project_notice;
+    use super::*;
+
+    #[test]
+    fn application_control_runtime_diagnostic_uses_one_message_until_retired() {
+        let mut app = CellEditor::new();
+        let text = "运行诊断：界面资源路径缺失".to_string();
+        app.publish_application_run_diagnostic(Some(text.clone()));
+        let (id, kind, message) = project_notice(&app, "run-diagnostic").unwrap();
+        assert_eq!(kind, eui::MessageKind::Error);
+        assert_eq!(message, text);
+        app.publish_application_run_diagnostic(Some(text.clone()));
+        assert_eq!(
+            project_notice(&app, "run-diagnostic"),
+            Some((id, eui::MessageKind::Error, text))
+        );
+        app.stop_application_run();
+        assert!(project_notice(&app, "run-diagnostic").is_none());
+    }
+
+    #[test]
+    fn application_control_runtime_start_failure_is_a_message_error() {
+        let mut app = CellEditor::new();
+        app.publish_application_start_failure(1, "缺少事件参数".into());
+        let (_, kind, message) = project_notice(&app, "run-prompt").unwrap();
+        assert_eq!(kind, eui::MessageKind::Error);
+        assert_eq!(message, "项目运行准备失败：缺少事件参数");
+    }
+}
+
 fn append_run_diagnostics(
     output: &mut crate::run_output::RunOutputPanel,
     observation: &cell_runtime::RunObservation,
@@ -67,6 +99,18 @@ pub(super) fn retain_scene_render_failure(
 }
 
 impl CellEditor {
+    pub(super) fn show_application_prompt(&mut self, message: String) {
+        self.show_project_message("run-prompt", &message, eui::MessageKind::Warning, false);
+        self.set_status_left(message);
+    }
+
+    pub(super) fn report_application_command_result(&mut self, result: Result<(), String>) {
+        match result {
+            Ok(()) => self.set_status_left(self.application_run_ui.status.clone()),
+            Err(error) => self.show_application_prompt(error),
+        }
+    }
+
     fn publish_application_run_diagnostic(&mut self, diagnostic: Option<String>) {
         let previous = self.application_run_ui.visible_diagnostic.take();
         if let Some(message) = &diagnostic {
@@ -92,6 +136,7 @@ impl CellEditor {
         if update_status {
             self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
         }
+        let mut surface_changed = false;
         if let Some(id) = self.application_run_ui.view
             && self
                 .declarative
@@ -105,6 +150,7 @@ impl CellEditor {
                 })
                 == Some(true)
         {
+            surface_changed = true;
             self.declarative
                 .runtime_mut()
                 .scene_mut()
@@ -116,6 +162,15 @@ impl CellEditor {
                         surface.set_diagnostic(diagnostic.clone());
                     }
                 });
+        }
+        if let Some(message) = &diagnostic {
+            if previous.as_ref() != Some(message) || surface_changed {
+                self.show_project_message("run-diagnostic", message, eui::MessageKind::Error, true);
+            }
+        } else if previous.is_some() {
+            self.with_project_messages(|messages| {
+                messages.destroy(Some("run-diagnostic"));
+            });
         }
         self.application_run_ui.visible_diagnostic = diagnostic;
     }
@@ -133,7 +188,8 @@ impl CellEditor {
         self.application_run_ui.automation_start_outcome = Some((sequence, Err(error)));
         let status = self.application_run_ui.status.clone();
         log::warn!("运行准备 {sequence} 失败：{status}");
-        self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = status);
+        self.show_project_message("run-prompt", &status, eui::MessageKind::Error, false);
+        self.set_status_left(status);
     }
     pub(super) fn current_live_gate(&self) -> AuthorStartGate {
         match self.current_live_gate_without_settings() {
@@ -417,8 +473,15 @@ impl CellEditor {
         }
         self.audio_preview.retire(&self.audio_device);
         // Also request activation before asynchronous frozen-resource reads.
-        if let Err(error) = self.audio_device.borrow_mut().unlock() {
+        let audio_error = self.audio_device.borrow_mut().unlock().err();
+        if let Some(error) = audio_error {
             log::warn!("声音输出设备暂不可用：{error}");
+            self.show_project_message(
+                "run-audio",
+                "声音输出设备暂不可用",
+                eui::MessageKind::Warning,
+                false,
+            );
         }
         let (session, revision, generation) = self.project_controller.application_run_source()?;
         let project = session.manifest().project_id;
@@ -1635,6 +1698,12 @@ impl CellEditor {
             // cannot turn that accepted run into a failed startup receipt.
             self.application_run_ui.status =
                 format!("运行已在启动边界暂停，调试面板暂不可用：{error}");
+            self.show_project_message(
+                "run-prompt",
+                self.application_run_ui.status.clone(),
+                eui::MessageKind::Warning,
+                false,
+            );
         }
         Ok(())
     }
@@ -1658,10 +1727,14 @@ impl CellEditor {
         {
             return false;
         }
-        match live.scene_presentation.apply_action(action, view) {
+        let result = live.scene_presentation.apply_action(action, view);
+        drop(shared);
+        match result {
             Ok(changed) => changed,
             Err(error) => {
-                self.application_run_ui.status = format!("运行视图操作失败：{error}");
+                let message = format!("运行视图操作失败：{error}");
+                self.application_run_ui.status = message.clone();
+                self.show_application_prompt(message);
                 false
             }
         }
@@ -1849,18 +1922,23 @@ impl CellEditor {
         true
     }
     pub(super) fn finish_application_input_batch(&mut self) {
-        if let Some(view) = self.application_run_ui.view {
+        let navigation_warning = self.application_run_ui.view.and_then(|view| {
             self.declarative
                 .runtime_mut()
                 .scene_mut()
                 .with_widget_mut_preserving_structure(view, |widget| {
-                    if let Some(surface) = widget
+                    widget
                         .as_any_mut()
-                        .downcast_mut::<crate::application_run_surface::ApplicationRunSurface>(
-                    ) {
-                        surface.finish_input_batch();
-                    }
-                });
+                        .downcast_mut::<crate::application_run_surface::ApplicationRunSurface>()
+                        .and_then(|surface| {
+                            surface.finish_input_batch();
+                            surface.take_navigation_warning()
+                        })
+                })
+                .flatten()
+        });
+        if let Some(warning) = navigation_warning {
+            self.show_application_prompt(format!("运行视图操作失败：{warning}"));
         }
         if let Some(live) = self.application_run_ui.shared.borrow_mut().as_mut() {
             let owners = live

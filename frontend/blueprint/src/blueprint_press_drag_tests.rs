@@ -415,6 +415,15 @@ fn assert_wire_replacement_drag(start_direction: PinDirection) {
         assert!(views.take_edit_actions().is_empty(), "case {case}");
         assert_eq!(graph.connections, [original_wire]);
         assert!(views.state.borrow().pending_wire.is_none());
+        if case == 2 {
+            assert_eq!(
+                views.take_ui_feedback(),
+                ["无法连接：请选择方向相反且类型兼容的引脚"]
+            );
+            assert!(views.operation_feedback().is_none());
+        } else {
+            assert!(views.take_ui_feedback().is_empty());
+        }
     }
 
     input.pointer_moved(start);
@@ -446,4 +455,58 @@ fn assert_wire_replacement_drag(start_direction: PinDirection) {
     input.primary_released();
     frame(&mut runtime, &mut input);
     assert!(views.take_edit_actions().is_empty());
+}
+
+#[test]
+fn dragging_an_existing_wire_in_either_direction_ends_without_an_edit() {
+    let (views, mut runtime, graph, source) = fixture(true, 1.);
+    let mut graph = (*graph).clone();
+    let target = graph.nodes[1].id;
+    let other = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 250.));
+    graph.connect(source, 0, target, 0).unwrap();
+    graph.connect(other, 0, target, 1).unwrap();
+    let edges = graph.connections.clone();
+    let graph = Arc::new(graph);
+    views.sync(Some(graph.clone()), Some(target), "wire test".into());
+    runtime.update(SIZE);
+    view(&runtime).publish_geometry();
+    let geometry = views.canvas_geometry().unwrap();
+    let pin = |node| {
+        let position = view(&runtime).pin_position(
+            graph.node(node).unwrap(),
+            0,
+            geometry.origin,
+            geometry.scale,
+        );
+        assert_eq!(
+            view(&runtime).hit_pin(&graph, position, geometry.origin, geometry.scale),
+            Some((node, 0))
+        );
+        position
+    };
+    let (output, input) = (pin(source), pin(target));
+    let mut events = UiInputCollector::default();
+    for (start, from, to) in [(source, output, input), (target, input, output)] {
+        events.pointer_moved(from);
+        events.primary_pressed();
+        events.pointer_moved(to);
+        frame(&mut runtime, &mut events);
+        assert!(matches!(
+            view(&runtime).gesture,
+            Some(Gesture::Wire { node, pin: 0, .. }) if node == start
+        ));
+        assert!(views.take_edit_actions().is_empty());
+
+        events.primary_released();
+        frame(&mut runtime, &mut events);
+        assert!(view(&runtime).gesture.is_none());
+        assert!(view(&runtime).released_fusion.is_none());
+        assert!(views.state.borrow().pending_wire.is_none());
+        assert!(views.take_edit_actions().is_empty());
+        assert!(views.take_ui_feedback().is_empty());
+        assert_eq!(
+            presented_edges(&graph, view(&runtime).wire_preview(&graph)).collect::<Vec<_>>(),
+            edges
+        );
+    }
 }

@@ -212,12 +212,12 @@ impl CellEditor {
             }
             "blueprint-stop" => {
                 if let Err(error) = self.stop_current_graph_trial() {
-                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                    self.show_application_prompt(error);
                 }
             }
             "blueprint-run" => {
                 if let Err(error) = self.try_current_graph() {
-                    self.with_workbench_mut(|workbench| workbench.chrome_mut().status_left = error);
+                    self.show_application_prompt(error);
                 }
             }
             _ => return,

@@ -691,6 +691,12 @@ impl CellEditor {
         };
         let result = self.execute_debugger_intent(intent);
         if let Err(error) = result {
+            if matches!(
+                intent,
+                DebuggerIntent::StartProject | DebuggerIntent::StartGraph
+            ) {
+                self.show_application_prompt(error.clone());
+            }
             self.debugger_ui.status = error;
             self.sync_runtime_debugger();
         }

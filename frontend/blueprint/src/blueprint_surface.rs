@@ -21,7 +21,8 @@ use blueprint_editor::inspector_schema::{
     Field, FieldEditorKind, field_editor_kind, fields, parse_field,
 };
 use blueprint_editor::{
-    BlueprintEditor, BlueprintNode, BlueprintPinId, GraphTarget, NodeId, PinDirection,
+    BlueprintConnection, BlueprintEditor, BlueprintNode, BlueprintPinId, GraphTarget, NodeId,
+    PinDirection,
 };
 use eui::{
     DeclarativeError, EventContext, Renderer, StrokeStyle, UiAction, UiActionKind, UiActionValue,
@@ -3673,35 +3674,6 @@ impl Widget for View {
                         self.gesture_geometry = None;
                         let context = gesture.context();
                         if self.editable(context) {
-                            if let Gesture::Wire {
-                                node,
-                                pin,
-                                origin,
-                                scale,
-                                ..
-                            } = &gesture
-                            {
-                                if let Some(candidate) = self.wire_candidate(
-                                    &document,
-                                    *node,
-                                    *pin,
-                                    pointer.position,
-                                    *origin,
-                                    *scale,
-                                ) {
-                                    if !candidate.compatible
-                                        && (candidate.node != *node || candidate.pin != *pin)
-                                    {
-                                        let mut state = self.state.borrow_mut();
-                                        let text =
-                                            "无法连接：请选择方向相反且类型兼容的引脚".to_string();
-                                        state.operation_feedback =
-                                            Some((Some(context), text.clone()));
-                                        state.ui_feedback.push(text);
-                                        state.epoch = state.epoch.wrapping_add(1);
-                                    }
-                                }
-                            }
                             let kind = match gesture {
                                 Gesture::Node {
                                     node,
@@ -3771,8 +3743,13 @@ impl Widget for View {
                                         origin,
                                         scale,
                                     )
-                                    .filter(|candidate| candidate.compatible)
                                     .and_then(|candidate| {
+                                        if !candidate.compatible {
+                                            self.state.borrow_mut().ui_feedback.push(
+                                                "无法连接：请选择方向相反且类型兼容的引脚".into(),
+                                            );
+                                            return None;
+                                        }
                                         let other = candidate.node;
                                         let other_pin = candidate.pin;
                                         let first = document.node(node)?;
@@ -3799,6 +3776,18 @@ impl Widget for View {
                                         ) {
                                             return None;
                                         }
+                                        let data_type = from.pin(fp)?.data_type;
+                                        if document.connections.contains(&BlueprintConnection {
+                                            from_node: from.id,
+                                            from_pin: fp,
+                                            to_node: to.id,
+                                            to_pin: tp,
+                                            data_type,
+                                        }) {
+                                            return None;
+                                        }
+                                        let from_pin = from.pin_id(fp)?;
+                                        let to_pin = to.pin_id(tp)?;
                                         self.released_fusion = Some(ReleasedFusion {
                                             context,
                                             node: other,
@@ -3809,21 +3798,16 @@ impl Widget for View {
                                             scale,
                                             bounds: self.bounds,
                                             elapsed: 0.,
-                                            data_type: from.pin(fp)?.data_type,
-                                            edge: (
-                                                from.id,
-                                                from.pin_id(fp)?,
-                                                to.id,
-                                                to.pin_id(tp)?,
-                                            ),
+                                            data_type,
+                                            edge: (from.id, from_pin, to.id, to_pin),
                                             fixed: self.pin_position(first, pin, origin, scale),
                                             output_drag: a.direction == PinDirection::Output,
                                         });
                                         Some(BlueprintEditKind::Connect {
                                             from_node: from.id,
-                                            from_pin: from.pin_id(fp)?,
+                                            from_pin,
                                             to_node: to.id,
-                                            to_pin: to.pin_id(tp)?,
+                                            to_pin,
                                         })
                                     }),
                                 Gesture::DisconnectWire { node, pin, .. } => {

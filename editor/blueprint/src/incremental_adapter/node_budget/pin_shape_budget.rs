@@ -1,6 +1,9 @@
 //! PinShape costs come from the actual target, resolved SignatureRecipe, cached
 //! Pin adjacency and exact attachment locators. No candidate/graph is built to
 //! discover fees. The original caller owns the one cumulative budget.
+use super::super::cost_math::{
+    add, btree_bytes, mul, semantic_ref_native as ref_native, text_bytes as text,
+};
 use super::super::node_indexes::AttachmentRef;
 use super::super::wire_state;
 use super::*;
@@ -8,39 +11,9 @@ use blueprint_definition::SignatureShape;
 use cell_project::{
     ProjectDomainTransitionUpperBound, ProjectDomainTypedActionUpperBound as Upper,
 };
-use cell_semantics::{SemanticIdentity, SemanticName};
-fn add(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_add(b)
-        .ok_or_else(|| invalid("PinShape upper addition"))
-}
-fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_mul(b)
-        .ok_or_else(|| invalid("PinShape upper multiplication"))
-}
-fn text(n: usize) -> Result<u64, ProjectCommandError> {
-    add(n as u64, 64)
-}
+use cell_semantics::SemanticName;
 fn tree<K, V>(n: usize) -> Result<u64, ProjectCommandError> {
-    if n == 0 {
-        return Ok(0);
-    }
-    mul(
-        1 + (n as u64 - 1) / 5,
-        (11 * (size_of::<K>() + size_of::<V>()) + 12 * size_of::<usize>() + 256) as u64,
-    )
-}
-fn ref_native(reference: &SemanticRef) -> Result<u64, ProjectCommandError> {
-    let more = match &reference.identity {
-        SemanticIdentity::Persistent { .. } => 0,
-        SemanticIdentity::Runtime { local, .. } => text(local.len())?,
-        SemanticIdentity::DocumentPath { path, .. } => text(path.as_str().len())?,
-    };
-    sum(&[
-        size_of::<SemanticRef>() as u64,
-        128,
-        text(reference.kind.as_str().len())?,
-        more,
-    ])
+    btree_bytes::<K, V>(n as u64)
 }
 fn value_native(value: &SemanticValue, depth: usize) -> Result<u64, ProjectCommandError> {
     if depth > 64 {

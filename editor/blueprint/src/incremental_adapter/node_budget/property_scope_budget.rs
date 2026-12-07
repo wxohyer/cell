@@ -91,13 +91,10 @@ pub(super) struct ScopeUpper {
     pub(super) staged_bytes: u64,
 }
 #[cfg(test)]
-fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_mul(b)
-        .ok_or_else(|| invalid("property scope fee overflow"))
-}
+use super::super::cost_math::{levels, mul_ctx};
 #[cfg(test)]
-fn levels(n: u64) -> u64 {
-    u64::from(u64::BITS - n.max(1).leading_zeros())
+fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
+    mul_ctx(a, b, "property scope fee overflow")
 }
 #[cfg(test)]
 fn tree_comparisons(n: u64) -> Result<u64, ProjectCommandError> {

@@ -22,14 +22,7 @@ const FAMILIES: [&str; 13] = [
     "blueprint.local",
     "blueprint.type",
 ];
-fn add(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_add(b)
-        .ok_or_else(|| invalid("Definition query addition overflow"))
-}
-fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_mul(b)
-        .ok_or_else(|| invalid("Definition query product overflow"))
-}
+use super::cost_math::{add, mul};
 #[derive(Clone, Copy, Default)]
 struct Cost {
     stage: u64,

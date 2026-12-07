@@ -5,10 +5,7 @@
 use super::*;
 
 #[cfg(test)]
-fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_mul(b)
-        .ok_or_else(|| invalid("Pin projection multiplication overflow"))
-}
+use super::super::cost_math::mul;
 #[cfg(test)]
 fn text(bytes: u64) -> Result<u64, ProjectCommandError> {
     sum(&[mul(bytes, 2)?, 32])

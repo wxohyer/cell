@@ -55,17 +55,7 @@ pub(super) struct CommonFieldProof {
     request_wire: u64,
     known_noop: bool,
 }
-fn add(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_add(b)
-        .ok_or_else(|| invalid("common field cost addition overflow"))
-}
-fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_mul(b)
-        .ok_or_else(|| invalid("common field cost multiplication overflow"))
-}
-fn total(values: &[u64]) -> Result<u64, ProjectCommandError> {
-    values.iter().try_fold(0, |a, b| add(a, *b))
-}
+use super::super::cost_math::{add, mul, sum as total};
 fn replace(total: u64, before: u64, after: u64) -> Result<u64, ProjectCommandError> {
     total
         .checked_sub(before)

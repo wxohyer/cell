@@ -8,44 +8,13 @@ use blueprint_definition::{EventHandlerDeclaration, EventId, HandlerId, PortId, 
 use cell_project::{
     ProjectDomainTransitionUpperBound, ProjectDomainTypedActionUpperBound as Upper,
 };
-use cell_semantics::{SemanticIdentity, SemanticName};
+use cell_semantics::SemanticName;
 
-fn add(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_add(b)
-        .ok_or_else(|| invalid("delete fee addition overflow"))
-}
-fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_mul(b)
-        .ok_or_else(|| invalid("delete fee multiplication overflow"))
-}
+use super::super::cost_math::{
+    add, btree_bytes as tree, mul, semantic_ref_native as reference_native, text_bytes as string,
+};
 fn width(n: u64) -> Result<usize, ProjectCommandError> {
     usize::try_from(n).map_err(|_| invalid("delete fee count width"))
-}
-/// Rust BTree B=6: shallow node slots and allocator overhead are separate from
-/// the owned values/strings and the persistent COW paths charged below.
-fn tree<K, V>(n: u64) -> Result<u64, ProjectCommandError> {
-    if n == 0 {
-        return Ok(0);
-    }
-    mul(
-        1 + (n - 1) / 5,
-        (11 * (size_of::<K>() + size_of::<V>()) + 12 * size_of::<usize>() + 256) as u64,
-    )
-}
-fn string(n: usize) -> Result<u64, ProjectCommandError> {
-    add(n as u64, 64)
-}
-fn reference_native(r: &SemanticRef) -> Result<u64, ProjectCommandError> {
-    let more = match &r.identity {
-        SemanticIdentity::Persistent { .. } => 0,
-        SemanticIdentity::Runtime { local, .. } => string(local.len())?,
-        SemanticIdentity::DocumentPath { path, .. } => string(path.as_str().len())?,
-    };
-    sum(&[
-        size_of::<SemanticRef>() as u64 + 128,
-        string(r.kind.as_str().len())?,
-        more,
-    ])
 }
 fn semantic_value_native(v: &SemanticValue, depth: usize) -> Result<u64, ProjectCommandError> {
     if depth > 64 {

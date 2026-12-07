@@ -9,14 +9,9 @@ use cell_project::{
 use serde_json::Value;
 #[path = "definition_library_replacement.rs"]
 mod library_replacement;
+use super::cost_math::{mul, sum};
 fn fail() -> ProjectCommandError {
     invalid("Definition quote overflow")
-}
-fn sum(v: &[u64]) -> Result<u64, ProjectCommandError> {
-    node_budget::sum(v)
-}
-fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_mul(b).ok_or_else(fail)
 }
 fn map_unit(fields: u64, arrays: u64, items: u64, strings: u64, bytes: u64) -> Shape {
     Shape {

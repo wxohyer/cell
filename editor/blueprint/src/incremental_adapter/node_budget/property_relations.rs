@@ -1,11 +1,8 @@
 //! Existing outgoing relations retained by signature-changing Pin rows.
 //! Counts come from current wire roots and prepaid payload arrays, never Pin
 //! after-images. Relation equality/diff membership can be quadratic.
+use super::super::cost_math::mul;
 use super::*;
-fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_mul(b)
-        .ok_or_else(|| invalid("property relation fee overflow"))
-}
 fn text(n: u64) -> Result<u64, ProjectCommandError> {
     sum(&[mul(n, 2)?, 32])
 }

@@ -28,17 +28,7 @@ pub(super) struct DecodedSignatureCounts {
     semantic_text: u64,
     max_text: u64,
 }
-fn add(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_add(b)
-        .ok_or_else(|| invalid("signature cache count overflow"))
-}
-fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_mul(b)
-        .ok_or_else(|| invalid("signature cache count overflow"))
-}
-fn sum(values: &[u64]) -> Result<u64, ProjectCommandError> {
-    values.iter().try_fold(0, |a, b| add(a, *b))
-}
+use super::cost_math::{add, mul, sum};
 impl DecodedSignatureCounts {
     pub(super) fn current_opening_rows(self, source_nodes: u64) -> current_members::OpeningRows {
         current_members::OpeningRows {

@@ -24,6 +24,8 @@ const MAX_MOVE_DELTA_BYTES: usize = 4 * 1024 * 1024;
 const MAX_MOVE_DIFF_BYTES: usize = 8 * 1024 * 1024;
 #[path = "incremental_adapter/common_mutation_plan.rs"]
 mod common_mutation_plan;
+#[path = "incremental_adapter/cost_math.rs"]
+pub(crate) mod cost_math;
 #[path = "embedded_incremental_adapter.rs"]
 mod embedded;
 #[path = "incremental_adapter/node_budget.rs"]

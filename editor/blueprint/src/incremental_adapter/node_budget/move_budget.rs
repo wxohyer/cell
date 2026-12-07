@@ -7,17 +7,7 @@ use cell_semantics::SemanticIdentity;
 
 type Upper = cell_project::ProjectDomainTypedActionUpperBound;
 
-fn add(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_add(b)
-        .ok_or_else(|| invalid("move cost addition overflow"))
-}
-fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_mul(b)
-        .ok_or_else(|| invalid("move cost multiplication overflow"))
-}
-fn total(values: &[u64]) -> Result<u64, ProjectCommandError> {
-    values.iter().try_fold(0, |a, b| add(a, *b))
-}
+use super::super::cost_math::{add, mul, sum as total};
 fn buffer(bytes: u64) -> Result<u64, ProjectCommandError> {
     add(mul(bytes, 4)?, 256)
 }

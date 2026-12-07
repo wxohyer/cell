@@ -20,14 +20,7 @@ pub(super) struct CatalogCost {
     pub(super) actual: ActualCatalogMetrics,
     pub(super) inventory: InventoryMetrics,
 }
-fn add(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_add(b)
-        .ok_or_else(|| invalid("catalog cost addition overflow"))
-}
-fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_mul(b)
-        .ok_or_else(|| invalid("catalog cost multiplication overflow"))
-}
+use super::super::cost_math::{add, btree_bytes, levels, mul};
 fn vectors<T>(elements: u64, lists: u64) -> Result<u64, ProjectCommandError> {
     add(mul(elements, 4 * size_of::<T>() as u64)?, mul(lists, 128)?)
 }
@@ -35,14 +28,7 @@ fn strings(bytes: u64, count: u64) -> Result<u64, ProjectCommandError> {
     add(mul(bytes, 2)?, mul(count, 32)?)
 }
 fn tree<T>(count: u64) -> Result<u64, ProjectCommandError> {
-    let nodes = if count == 0 { 0 } else { 1 + (count - 1) / 5 };
-    mul(
-        nodes,
-        (11 * size_of::<T>() + 12 * size_of::<usize>() + 256) as u64,
-    )
-}
-fn levels(n: u64) -> u64 {
-    u64::from(u64::BITS - n.max(1).leading_zeros())
+    btree_bytes::<T, ()>(count)
 }
 fn type_label_bytes(ty: HostValueTypeView<'_>) -> Result<u64, ProjectCommandError> {
     if let Some(id) = ty.type_id() {

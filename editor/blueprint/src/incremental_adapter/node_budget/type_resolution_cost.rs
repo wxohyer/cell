@@ -15,17 +15,7 @@ pub(in crate::program_adapter::incremental) struct TypeResolutionMetrics {
     pub(super) library_records: u64,
     pub(super) shape_visit_work: u64,
 }
-fn add(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_add(b)
-        .ok_or_else(|| invalid("type resolution cost addition overflow"))
-}
-fn mul(a: u64, b: u64) -> Result<u64, ProjectCommandError> {
-    a.checked_mul(b)
-        .ok_or_else(|| invalid("type resolution cost multiplication overflow"))
-}
-fn levels(n: u64) -> u64 {
-    u64::from(u64::BITS - n.max(1).leading_zeros())
-}
+use super::super::cost_math::{add, levels, mul};
 impl TypeResolutionMetrics {
     pub(super) fn merge(&mut self, fee: Self) -> Result<(), ProjectCommandError> {
         self.work = add(self.work, fee.work)?;

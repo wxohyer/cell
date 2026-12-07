@@ -70,20 +70,58 @@ struct FinalCompositionState {
 ///
 /// 控件树是 UI 状态权威；路径索引与网格只是派生缓存。每次有序输入事务后落定交互几何，
 /// 再生成共享帧输出；窗口事件循环、GPU 呈现及项目作者 Command 均由宿主拥有。
+/// 场景图标准备与缓存状态，聚合图标资源准备期的跨帧字段。
+struct SceneIconState {
+    resources: Option<crate::SharedIconResources>,
+    prepared: crate::icon_resources::PreparedIconFrame,
+    prepared_viewport: Option<Vec2>,
+    prepared_once: bool,
+    cached_stamp: crate::IconPaintStamp,
+    pending: bool,
+    dpr: f32,
+}
+
+impl SceneIconState {
+    fn new(dpr: f32) -> Self {
+        Self {
+            resources: None,
+            prepared: Default::default(),
+            prepared_viewport: None,
+            prepared_once: false,
+            cached_stamp: Default::default(),
+            pending: false,
+            dpr,
+        }
+    }
+}
+
+/// 场景指针捕获与悬停路径状态。
+struct ScenePointerState {
+    last_position: Option<Vec2>,
+    capture: Option<Vec<WidgetId>>,
+    capture_button: PointerButton,
+    hover_path: Vec<WidgetId>,
+}
+
+impl Default for ScenePointerState {
+    fn default() -> Self {
+        Self {
+            last_position: None,
+            capture: None,
+            capture_button: PointerButton::Primary,
+            hover_path: Vec::new(),
+        }
+    }
+}
+
 pub struct UiScene {
     root: WidgetRef,
     widget_index: WidgetTreeIndex,
     widget_index_dirty: bool,
     font: SharedFontAtlas,
     images: SharedImageAtlas,
-    icons: Option<crate::SharedIconResources>,
-    prepared_icons: crate::icon_resources::PreparedIconFrame,
-    prepared_icons_viewport: Option<Vec2>,
-    prepared_icons_once: bool,
-    cached_icon_stamp: crate::IconPaintStamp,
+    icon_state: SceneIconState,
     paint_resource_revision: u64,
-    icon_pending: bool,
-    icon_dpr: f32,
     observed_image_limits_revision: u64,
     focus: FocusManager,
     overlays: OverlayManager,
@@ -103,10 +141,7 @@ pub struct UiScene {
     pending_keyboard_focus: Option<WidgetId>,
     last_size: Option<Vec2>,
     root_slot_layout: bool,
-    last_pointer_position: Option<Vec2>,
-    pointer_capture: Option<Vec<WidgetId>>,
-    pointer_capture_button: PointerButton,
-    pointer_hover_path: Vec<WidgetId>,
+    pointer_state: ScenePointerState,
     theme: Theme,
     window_focused: bool,
     clipboard: crate::clipboard::ClipboardTransactions,
@@ -312,14 +347,8 @@ impl UiScene {
             widget_index_dirty: true,
             font,
             images,
-            icons: None,
-            prepared_icons: Default::default(),
-            prepared_icons_viewport: None,
-            prepared_icons_once: false,
-            cached_icon_stamp: Default::default(),
+            icon_state: SceneIconState::new(icon_dpr),
             paint_resource_revision: 0,
-            icon_pending: false,
-            icon_dpr,
             observed_image_limits_revision: 0,
             focus: FocusManager::default(),
             overlays: OverlayManager::default(),
@@ -339,10 +368,7 @@ impl UiScene {
             pending_keyboard_focus: None,
             last_size: None,
             root_slot_layout: false,
-            last_pointer_position: None,
-            pointer_capture: None,
-            pointer_capture_button: PointerButton::Primary,
-            pointer_hover_path: Vec::new(),
+            pointer_state: ScenePointerState::default(),
             theme,
             window_focused: true,
             clipboard: Default::default(),
@@ -591,11 +617,11 @@ impl UiScene {
         self.surface_composition_dirty
             || !self.clipboard_completions.is_empty()
             || self.images.borrow().limits_revision() != self.observed_image_limits_revision
-            || self.icon_pending
+            || self.icon_state.pending
             || self
-                .icons
+                .icon_state.resources
                 .as_ref()
-                .is_some_and(|i| i.borrow().stamp(self.icon_dpr) != self.prepared_icons.stamp)
+                .is_some_and(|i| i.borrow().stamp(self.icon_state.dpr) != self.icon_state.prepared.stamp)
             || self.animations_active
             || summarize_tree(self.root()).needs_frame
     }
@@ -614,7 +640,7 @@ impl UiScene {
         if self.overlays.topmost_blocking(position).is_some() {
             return true;
         }
-        if self.pointer_capture.as_ref().is_some_and(|path| {
+        if self.pointer_state.capture.as_ref().is_some_and(|path| {
             !path.is_empty()
                 && path.iter().all(|id| {
                     self.widget_index
@@ -684,12 +710,12 @@ impl UiScene {
         }
         self.focus.invalidate_lease();
         self.pending_keyboard_focus = None;
-        if let Some(path) = self.pointer_capture.take() {
+        if let Some(path) = self.pointer_state.capture.take() {
             let pointer = PointerState {
-                position: self.last_pointer_position.unwrap_or(Vec2::ZERO),
+                position: self.pointer_state.last_position.unwrap_or(Vec2::ZERO),
                 ..Default::default()
             };
-            let button = self.pointer_capture_button;
+            let button = self.pointer_state.capture_button;
             let mut cancelled = UiFrame::default();
             dispatch_pointer_event_on_path(
                 self.root_mut_for_input(),
@@ -701,8 +727,8 @@ impl UiScene {
                 &mut cancelled,
             );
         }
-        self.pointer_hover_path.clear();
-        self.last_pointer_position = None;
+        self.pointer_state.hover_path.clear();
+        self.pointer_state.last_position = None;
         self.reset_clipboard_session();
         self.dirty = true;
         self.last_size = None;
@@ -760,11 +786,11 @@ impl UiScene {
             return false;
         }
         let changed = self.font.borrow_mut().set_scale_factor(scale_factor);
-        let icon_changed = self.icon_dpr != scale_factor;
+        let icon_changed = self.icon_state.dpr != scale_factor;
         if !changed && !icon_changed {
             return false;
         }
-        self.icon_dpr = scale_factor;
+        self.icon_state.dpr = scale_factor;
         self.dirty = true;
         // 非整数 DPI 变化可能影响依赖字体的固有几何。
         self.last_size = None;
@@ -773,19 +799,19 @@ impl UiScene {
 
     /// 读取图标准备和字体使用的设备像素倍率。
     pub fn scale_factor(&self) -> f32 {
-        self.icon_dpr
+        self.icon_state.dpr
     }
     /// 安装共享图标资源上下文，标记场景脏并退役基础网格检查点，下次绘制前重新准备图标。
     pub fn set_icon_resources(&mut self, icons: crate::SharedIconResources) {
-        self.icons = Some(icons);
-        self.prepared_icons_once = false;
+        self.icon_state.resources = Some(icons);
+        self.icon_state.prepared_once = false;
         self.paint_resource_revision = self.paint_resource_revision.wrapping_add(1);
         self.dirty = true;
         self.cached_base_checkpoint = None;
     }
     /// 克隆当前可选图标资源上下文句柄。
     pub fn icon_resources(&self) -> Option<crate::SharedIconResources> {
-        self.icons.clone()
+        self.icon_state.resources.clone()
     }
 
     /// 返回共享的图片图集。

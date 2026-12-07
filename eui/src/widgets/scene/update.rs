@@ -127,7 +127,7 @@ impl UiScene {
                 && transaction.semantic.as_ref().is_none_or(Vec::is_empty)
                 && input_is_idle(
                     &transaction.input,
-                    self.last_pointer_position,
+                    self.pointer_state.last_position,
                     self.window_focused,
                 )
         });
@@ -245,7 +245,7 @@ impl UiScene {
                     .semantic
                     .as_ref()
                     .is_some_and(|events| !events.is_empty())
-                || !input_is_idle(input, self.last_pointer_position, self.window_focused);
+                || !input_is_idle(input, self.pointer_state.last_position, self.window_focused);
             // A continued resize only reaches the already captured surface.
             // The settled geometry and normal preparation gate are required
             // for every other transaction.
@@ -492,15 +492,15 @@ impl UiScene {
                 let hover_path = if deferred_capture_surface.is_some() {
                     // The previous transaction verified that this position
                     // still hits the same captured surface after its resize.
-                    self.pointer_hover_path.clone()
+                    self.pointer_state.hover_path.clone()
                 } else if frame.blocking_overlay_path.is_empty() {
                     pointer_event_path(self.root(), pointer.position)
                 } else {
                     frame.blocking_overlay_path.clone()
                 };
-                let previous_hover_path = std::mem::take(&mut self.pointer_hover_path);
+                let previous_hover_path = std::mem::take(&mut self.pointer_state.hover_path);
                 let moved = self
-                    .last_pointer_position
+                    .pointer_state.last_position
                     .map(|last| last.x != pointer.position.x || last.y != pointer.position.y)
                     .unwrap_or(true);
                 // `None` 表示保留当前平台光标。只有真实指针事务从 Default 开始，
@@ -515,9 +515,9 @@ impl UiScene {
                     frame.cursor_icon = Some(CursorIcon::Default);
                 }
                 frame.boundary_release_owner = self
-                    .pointer_capture
+                    .pointer_state.capture
                     .as_ref()
-                    .filter(|_| self.pointer_capture_button == PointerButton::Primary)
+                    .filter(|_| self.pointer_state.capture_button == PointerButton::Primary)
                     .and_then(|path| path.last().copied());
                 let index_was_dirty = self.widget_index_dirty;
                 dispatch_pointer_boundary_events(
@@ -528,14 +528,14 @@ impl UiScene {
                     input.modifiers,
                     &mut frame,
                 );
-                self.pointer_hover_path = hover_path.clone();
+                self.pointer_state.hover_path = hover_path.clone();
 
                 if input.pointer_pressed {
                     // 旧拥有者清理状态后才移交手势。
-                    if self.pointer_capture_button != PointerButton::Primary
-                        && let Some(path) = self.pointer_capture.take()
+                    if self.pointer_state.capture_button != PointerButton::Primary
+                        && let Some(path) = self.pointer_state.capture.take()
                     {
-                        let button = self.pointer_capture_button;
+                        let button = self.pointer_state.capture_button;
                         dispatch_pointer_event_on_path(
                             self.root_mut_for_input(),
                             pointer,
@@ -558,18 +558,18 @@ impl UiScene {
                         input.modifiers,
                         &mut frame,
                     );
-                    self.pointer_capture = match frame.pointer_capture_request.take() {
+                    self.pointer_state.capture = match frame.pointer_capture_request.take() {
                         Some(request) => pointer_capture_path(&path, request),
                         None => None,
                     };
-                    self.pointer_capture_button = PointerButton::Primary;
+                    self.pointer_state.capture_button = PointerButton::Primary;
                 }
                 if pointer.released
-                    && (self.pointer_capture.is_none()
-                        || self.pointer_capture_button == PointerButton::Primary)
+                    && (self.pointer_state.capture.is_none()
+                        || self.pointer_state.capture_button == PointerButton::Primary)
                 {
                     let path = self
-                        .pointer_capture
+                        .pointer_state.capture
                         .take()
                         .unwrap_or_else(|| hover_path.clone());
                     dispatch_pointer_event_on_path(
@@ -583,7 +583,7 @@ impl UiScene {
                     );
                     // 匹配的指针释放结束后不得保留指针捕获。
                     frame.pointer_capture_request = None;
-                    self.pointer_capture = None;
+                    self.pointer_state.capture = None;
                 }
 
                 // Down/Up 已携带当前指针位置，
@@ -595,11 +595,11 @@ impl UiScene {
                     && !input.secondary_pointer_released
                 {
                     let path = self
-                        .pointer_capture
+                        .pointer_state.capture
                         .clone()
                         .unwrap_or_else(|| hover_path.clone());
-                    let button = if self.pointer_capture.is_some() {
-                        self.pointer_capture_button
+                    let button = if self.pointer_state.capture.is_some() {
+                        self.pointer_state.capture_button
                     } else {
                         PointerButton::Primary
                     };
@@ -620,15 +620,15 @@ impl UiScene {
                         self.widget_index_dirty = index_was_dirty;
                     }
                     if let Some(request) = frame.pointer_capture_request.take() {
-                        self.pointer_capture = pointer_capture_path(&path, request);
+                        self.pointer_state.capture = pointer_capture_path(&path, request);
                     }
                 }
                 if input.secondary_pointer_pressed {
                     // 旧拥有者清理状态后才移交手势。
-                    if self.pointer_capture_button != PointerButton::Secondary
-                        && let Some(path) = self.pointer_capture.take()
+                    if self.pointer_state.capture_button != PointerButton::Secondary
+                        && let Some(path) = self.pointer_state.capture.take()
                     {
-                        let button = self.pointer_capture_button;
+                        let button = self.pointer_state.capture_button;
                         dispatch_pointer_event_on_path(
                             self.root_mut_for_input(),
                             pointer,
@@ -649,18 +649,18 @@ impl UiScene {
                         input.modifiers,
                         &mut frame,
                     );
-                    self.pointer_capture = match frame.pointer_capture_request.take() {
+                    self.pointer_state.capture = match frame.pointer_capture_request.take() {
                         Some(request) => pointer_capture_path(&hover_path, request),
                         None => None,
                     };
-                    self.pointer_capture_button = PointerButton::Secondary;
+                    self.pointer_state.capture_button = PointerButton::Secondary;
                 }
                 if input.secondary_pointer_released
-                    && (self.pointer_capture.is_none()
-                        || self.pointer_capture_button == PointerButton::Secondary)
+                    && (self.pointer_state.capture.is_none()
+                        || self.pointer_state.capture_button == PointerButton::Secondary)
                 {
                     let path = self
-                        .pointer_capture
+                        .pointer_state.capture
                         .take()
                         .unwrap_or_else(|| hover_path.clone());
                     dispatch_pointer_event_on_path(
@@ -673,18 +673,18 @@ impl UiScene {
                         &mut frame,
                     );
                     frame.pointer_capture_request = None;
-                    self.pointer_capture = None;
+                    self.pointer_state.capture = None;
                 }
-                self.last_pointer_position = Some(pointer.position);
+                self.pointer_state.last_position = Some(pointer.position);
             } else {
-                if self.last_pointer_position.is_some() {
+                if self.pointer_state.last_position.is_some() {
                     frame.cursor_icon = Some(CursorIcon::Default);
                 }
                 if !input.pointer_pressed
-                    && let Some(path) = self.pointer_capture.take()
+                    && let Some(path) = self.pointer_state.capture.take()
                 {
-                    let position = self.last_pointer_position.unwrap_or(Vec2::ZERO);
-                    let button = self.pointer_capture_button;
+                    let position = self.pointer_state.last_position.unwrap_or(Vec2::ZERO);
+                    let button = self.pointer_state.capture_button;
                     dispatch_pointer_event_on_path(
                         self.root_mut_for_input(),
                         PointerState {
@@ -700,10 +700,10 @@ impl UiScene {
                     );
                     frame.pointer_capture_request = None;
                 }
-                let previous_hover_path = std::mem::take(&mut self.pointer_hover_path);
+                let previous_hover_path = std::mem::take(&mut self.pointer_state.hover_path);
                 if !previous_hover_path.is_empty() {
                     let pointer = PointerState {
-                        position: self.last_pointer_position.unwrap_or(Vec2::ZERO),
+                        position: self.pointer_state.last_position.unwrap_or(Vec2::ZERO),
                         pressed: false,
                         released: false,
                     };
@@ -717,14 +717,14 @@ impl UiScene {
                         &mut frame,
                     );
                 }
-                self.last_pointer_position = None;
+                self.pointer_state.last_position = None;
             }
 
             if input.scroll_delta.length_squared() > f32::EPSILON {
                 let position = input
                     .pointer
                     .map(|pointer| pointer.position)
-                    .or(self.last_pointer_position);
+                    .or(self.pointer_state.last_position);
                 if let Some(position) = position {
                     let path = if frame.blocking_overlay_path.is_empty() {
                         pointer_event_path(self.root(), position)
@@ -883,10 +883,10 @@ impl UiScene {
                     && !frame.event_paint_requested
                     && !self.widget_index_dirty
                     && self.overlays.entries().is_empty()
-                    && self.pointer_capture_button == PointerButton::Primary
+                    && self.pointer_state.capture_button == PointerButton::Primary
                     && frame.pointer_capture_request.is_none()
-                    && self.pointer_capture.as_deref() == Some(self.pointer_hover_path.as_slice())
-                    && self.pointer_hover_path.last() == Some(&surface.0)
+                    && self.pointer_state.capture.as_deref() == Some(self.pointer_state.hover_path.as_slice())
+                    && self.pointer_state.hover_path.last() == Some(&surface.0)
                     && inputs.get(transaction_index + 1).is_some_and(|next| {
                         next.pointer_move
                             && next.input.pointer.is_some_and(|pointer| {
@@ -895,7 +895,7 @@ impl UiScene {
                                         self.root(),
                                         pointer.position,
                                         *surface,
-                                        &self.pointer_hover_path,
+                                        &self.pointer_state.hover_path,
                                     )
                             })
                     })
@@ -951,7 +951,7 @@ impl UiScene {
                 frame.pointer_capture_request.take(),
                 Some(PointerCaptureRequest::Release)
             ) {
-                self.pointer_capture = None;
+                self.pointer_state.capture = None;
             }
             frame.focused_widget = settled;
             frame.focus_visible = self.is_focus_visible();
@@ -1024,7 +1024,7 @@ impl UiScene {
             && observe_embedded_resize
             && !frame.post_interaction_layout
             && !frame.event_paint_requested
-            && self.pointer_capture.is_none()
+            && self.pointer_state.capture.is_none()
             && self.widget_index.duplicates.is_empty();
         if overlay_state_changed {
             if !frame.post_interaction_layout {

@@ -289,7 +289,7 @@ impl UiScene {
         modifiers: UiModifiers,
         frame: &mut UiFrame,
     ) {
-        if self.pointer_capture.as_ref().is_none_or(|path| {
+        if self.pointer_state.capture.as_ref().is_none_or(|path| {
             self.window_focused
                 && self.focus.accepts_path(path)
                 && path.last().is_some_and(|id| {
@@ -301,15 +301,15 @@ impl UiScene {
         }) {
             return;
         }
-        let path = self.pointer_capture.take().expect("capture was checked");
+        let path = self.pointer_state.capture.take().expect("capture was checked");
         dispatch_pointer_event_on_path(
             self.root.as_mut(),
             PointerState {
-                position: self.last_pointer_position.unwrap_or(Vec2::ZERO),
+                position: self.pointer_state.last_position.unwrap_or(Vec2::ZERO),
                 pressed: false,
                 released: false,
             },
-            self.pointer_capture_button,
+            self.pointer_state.capture_button,
             PointerEventKind::Cancel,
             &path,
             modifiers,

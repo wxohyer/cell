@@ -442,7 +442,7 @@ mod font_measurement_input_gate_tests {
         );
         assert!(frame.actions.is_empty());
         assert!(frame.ui_events.is_empty());
-        assert!(scene.pointer_capture.is_none());
+        assert!(scene.pointer_state.capture.is_none());
         assert_eq!(
             scene.font_atlas().borrow().last_error(),
             Some(crate::FontLoadError::AtlasCapacity)
@@ -551,7 +551,7 @@ mod font_measurement_input_gate_tests {
         assert!(frame.mesh.glyphs.is_empty());
         assert!(scene.is_window_focused());
         assert!(scene.focus_generation() > generation);
-        assert!(scene.pointer_capture.is_none());
+        assert!(scene.pointer_state.capture.is_none());
     }
 }
 

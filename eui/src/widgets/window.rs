@@ -74,6 +74,93 @@ impl ResizeEdges {
     }
 }
 
+/// 当前窗口激活的拖拽或缩放手势状态（互斥枚举，避免布尔标志组合非法状态）。
+#[derive(Clone, Copy, Debug, Default)]
+enum WindowGesture {
+    #[default]
+    Idle,
+    Dragging {
+        offset: Vec2,
+    },
+    Resizing {
+        edges: ResizeEdges,
+        start_pointer: Vec2,
+        start_position: Vec2,
+        start_size: Vec2,
+    },
+}
+
+impl WindowGesture {
+    fn is_active(self) -> bool {
+        !matches!(self, Self::Idle)
+    }
+
+    fn is_resizing(self) -> bool {
+        matches!(self, Self::Resizing { .. })
+    }
+
+    fn resize_edges(self) -> Option<ResizeEdges> {
+        match self {
+            Self::Resizing { edges, .. } => Some(edges),
+            _ => None,
+        }
+    }
+}
+
+/// 窗口装饰按钮与交互热区的悬停/按压状态。
+#[derive(Clone, Copy, Debug, Default)]
+struct WindowChromeInteraction {
+    collapse_hovered: bool,
+    collapse_pressed: bool,
+    close_hovered: bool,
+    close_pressed: bool,
+    maximize_hovered: bool,
+    maximize_pressed: bool,
+    resize_hovered: bool,
+    hover_edges: ResizeEdges,
+}
+
+impl WindowChromeInteraction {
+    fn any_button_pressed(self) -> bool {
+        self.chrome_interaction.close_pressed || self.chrome_interaction.collapse_pressed || self.chrome_interaction.maximize_pressed
+    }
+
+    fn clear_all(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// 窗口内部标题栏、按钮、内容区与父容器几何边界。
+#[derive(Clone, Copy, Debug)]
+struct WindowChromeBounds {
+    title_bar: Rect,
+    collapse_button: Rect,
+    close_button: Rect,
+    maximize_button: Rect,
+    resize_handle: Rect,
+    content: Rect,
+    title_text: Rect,
+    title_icon: Rect,
+    parent: Rect,
+}
+
+impl Default for WindowChromeBounds {
+    fn default() -> Self {
+        let zero = Rect::from_min_max(Vec2::ZERO, Vec2::ZERO);
+        Self {
+            title_bar: zero,
+            collapse_button: zero,
+            close_button: zero,
+            maximize_button: zero,
+            resize_handle: zero,
+            content: zero,
+            title_text: zero,
+            title_icon: zero,
+            parent: zero,
+        }
+    }
+}
+
 /// 拥有标题装饰、内容 Panel 及移动／缩放／折叠／最大化状态的浮动窗口；保留内容身份并向宿主报告操作结果。
 pub struct Window {
     id: WidgetId,
@@ -100,33 +187,12 @@ pub struct Window {
     allow_hscroll: bool,
     allow_vscroll: bool,
     bounds: Rect,
-    title_bar_bounds: Rect,
-    collapse_button_bounds: Rect,
-    close_button_bounds: Rect,
-    maximize_button_bounds: Rect,
+    chrome_bounds: WindowChromeBounds,
     maximize_button_id: WidgetId,
     close_button_id: WidgetId,
-    resize_handle_bounds: Rect,
-    content_bounds: Rect,
-    title_text_bounds: Rect,
-    title_icon_bounds: Rect,
     parent_origin: Vec2,
-    parent_bounds: Rect,
-    collapse_hovered: bool,
-    collapse_pressed: bool,
-    close_hovered: bool,
-    close_pressed: bool,
-    maximize_hovered: bool,
-    maximize_pressed: bool,
-    resize_hovered: bool,
-    hover_edges: ResizeEdges,
-    dragging: bool,
-    drag_offset: Vec2,
-    resizing: bool,
-    resize_edges: ResizeEdges,
-    resize_start_pointer: Vec2,
-    resize_start_position: Vec2,
-    resize_start_size: Vec2,
+    chrome_interaction: WindowChromeInteraction,
+    gesture: WindowGesture,
     pointer_down: bool,
     theme_managed: bool,
     dirty: bool,
@@ -177,33 +243,12 @@ impl Window {
             allow_hscroll: false,
             allow_vscroll: true,
             bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            title_bar_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            collapse_button_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            close_button_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            maximize_button_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
+            chrome_bounds: WindowChromeBounds::default(),
             maximize_button_id: Uuid::new_v4(),
             close_button_id: Uuid::new_v4(),
-            resize_handle_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            content_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            title_text_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            title_icon_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
             parent_origin: Vec2::ZERO,
-            parent_bounds: Rect::from_min_max(Vec2::ZERO, Vec2::ZERO),
-            collapse_hovered: false,
-            collapse_pressed: false,
-            close_hovered: false,
-            close_pressed: false,
-            maximize_hovered: false,
-            maximize_pressed: false,
-            resize_hovered: false,
-            hover_edges: ResizeEdges::default(),
-            dragging: false,
-            drag_offset: Vec2::ZERO,
-            resizing: false,
-            resize_edges: ResizeEdges::default(),
-            resize_start_pointer: Vec2::ZERO,
-            resize_start_position: Vec2::ZERO,
-            resize_start_size: Vec2::ZERO,
+            chrome_interaction: WindowChromeInteraction::default(),
+            gesture: WindowGesture::Idle,
             pointer_down: false,
             theme_managed,
             dirty: true,
@@ -260,8 +305,8 @@ impl Window {
                 self.set_maximized(false);
             }
             self.maximizable = enabled;
-            self.maximize_pressed = false;
-            self.maximize_hovered = false;
+            self.chrome_interaction.maximize_pressed = false;
+            self.chrome_interaction.maximize_hovered = false;
             self.recalculate_bounds();
             self.dirty = true;
         }
@@ -279,17 +324,15 @@ impl Window {
             return;
         }
         self.maximized = maximized;
-        self.dragging = false;
-        self.resizing = false;
-        self.resize_edges = ResizeEdges::default();
-        self.hover_edges = ResizeEdges::default();
-        self.resize_hovered = false;
+        self.gesture = WindowGesture::Idle;
+        self.chrome_interaction.hover_edges = ResizeEdges::default();
+        self.chrome_interaction.resize_hovered = false;
         if maximized {
             self.normal_geometry = Some((self.position, self.size));
             self.collapsed = false;
             if self.has_parent_layout {
                 self.position = Vec2::ZERO;
-                self.size = nonnegative_size(self.parent_bounds.size());
+                self.size = nonnegative_size(self.chrome_bounds.parent.size());
             }
         } else if let Some((position, size)) = self.normal_geometry.take() {
             self.position = position;
@@ -304,11 +347,11 @@ impl Window {
 
     /// 返回最大化／还原按钮的布局边界。
     pub fn maximize_button_bounds(&self) -> Rect {
-        self.maximize_button_bounds
+        self.chrome_bounds.maximize_button
     }
 
     fn clamp_geometry_to_parent(&mut self) {
-        let available = nonnegative_size(self.parent_bounds.size());
+        let available = nonnegative_size(self.chrome_bounds.parent.size());
         self.size = Vec2::new(
             self.size.x.min(available.x).max(0.),
             self.size.y.min(available.y).max(0.),
@@ -369,7 +412,7 @@ impl Window {
         let mut new_size = Vec2::new(size.x.max(self.min_size.x), size.y.max(self.min_size.y));
         if (self.size - new_size).length_squared() > f32::EPSILON {
             if self.constrain_to_parent {
-                let available = self.parent_bounds.max - self.world_position;
+                let available = self.chrome_bounds.parent.max - self.world_position;
                 new_size.x = new_size.x.min(available.x.max(self.min_size.x));
                 new_size.y = new_size.y.min(available.y.max(self.min_size.y));
             }
@@ -425,7 +468,9 @@ impl Window {
         if self.title_bar != enabled {
             self.title_bar = enabled;
             if !enabled {
-                self.dragging = false;
+                if matches!(self.gesture, WindowGesture::Dragging { .. }) {
+                    self.gesture = WindowGesture::Idle;
+                }
             }
             self.recalculate_bounds();
             self.dirty = true;
@@ -436,7 +481,7 @@ impl Window {
     pub fn set_closable(&mut self, closable: bool) {
         if self.closable != closable {
             self.closable = closable;
-            self.close_pressed = false;
+            self.chrome_interaction.close_pressed = false;
             self.recalculate_bounds();
             self.dirty = true;
         }
@@ -459,8 +504,9 @@ impl Window {
         if self.resizable != resizable {
             self.resizable = resizable;
             if !resizable {
-                self.resizing = false;
-                self.resize_edges = ResizeEdges::default();
+                if self.gesture.is_resizing() {
+                    self.gesture = WindowGesture::Idle;
+                }
             }
             self.recalculate_bounds();
             self.dirty = true;
@@ -502,27 +548,27 @@ impl Window {
 
     /// 返回当前标题栏边界。
     pub fn title_bar_bounds(&self) -> Rect {
-        self.title_bar_bounds
+        self.chrome_bounds.title_bar
     }
 
     /// 返回当前折叠按钮边界。
     pub fn collapse_button_bounds(&self) -> Rect {
-        self.collapse_button_bounds
+        self.chrome_bounds.collapse_button
     }
 
     /// 返回当前关闭按钮边界。
     pub fn close_button_bounds(&self) -> Rect {
-        self.close_button_bounds
+        self.chrome_bounds.close_button
     }
 
     /// 返回已排列内容区域。
     pub fn content_bounds(&self) -> Rect {
-        self.content_bounds
+        self.chrome_bounds.content
     }
 
     /// 返回当前右下缩放手柄边界。
     pub fn resize_handle_bounds(&self) -> Rect {
-        self.resize_handle_bounds
+        self.chrome_bounds.resize_handle
     }
 
     fn hit_test_resize(&self, position: Vec2) -> ResizeEdges {
@@ -534,7 +580,7 @@ impl Window {
         }
 
         // 优先使用右下角的尺寸拖拽手柄。
-        if rect_contains(self.resize_handle_bounds, position) {
+        if rect_contains(self.chrome_bounds.resize_handle, position) {
             return ResizeEdges {
                 right: true,
                 bottom: true,
@@ -581,61 +627,70 @@ impl Window {
     }
 
     fn perform_resize(&mut self, pointer: Vec2) -> (bool, bool) {
-        if !self.resizing || !self.resize_edges.any() {
+        let WindowGesture::Resizing {
+            edges,
+            start_pointer,
+            start_position,
+            start_size,
+        } = self.gesture
+        else {
+            return (false, false);
+        };
+        if !edges.any() {
             return (false, false);
         }
 
-        let mut left = self.resize_start_position.x;
-        let mut right = self.resize_start_position.x + self.resize_start_size.x;
-        let mut top = self.resize_start_position.y;
-        let mut bottom = self.resize_start_position.y + self.resize_start_size.y;
+        let mut left = start_position.x;
+        let mut right = start_position.x + start_size.x;
+        let mut top = start_position.y;
+        let mut bottom = start_position.y + start_size.y;
 
-        let delta = pointer - self.resize_start_pointer;
+        let delta = pointer - start_pointer;
 
-        if self.resize_edges.left {
+        if edges.left {
             left += delta.x;
         }
-        if self.resize_edges.right {
+        if edges.right {
             right += delta.x;
         }
-        if self.resize_edges.top {
+        if edges.top {
             top += delta.y;
         }
-        if self.resize_edges.bottom {
+        if edges.bottom {
             bottom += delta.y;
         }
 
         if self.constrain_to_parent {
-            let parent_min = self.parent_bounds.min;
-            let parent_max = self.parent_bounds.max;
-            if self.resize_edges.left {
+            let parent_min = self.chrome_bounds.parent.min;
+            let parent_max = self.chrome_bounds.parent.max;
+            if edges.left {
                 left = left.max(parent_min.x);
             }
-            if self.resize_edges.right {
+            if edges.right {
                 right = right.min(parent_max.x);
             }
-            if self.resize_edges.top {
+            if edges.top {
                 top = top.max(parent_min.y);
             }
-            if self.resize_edges.bottom {
+            if edges.bottom {
                 bottom = bottom.min(parent_max.y);
             }
         }
 
         let mut width = right - left;
         if width < self.min_size.x {
-            if self.resize_edges.left && !self.resize_edges.right {
+            if edges.left && !edges.right {
                 left = right - self.min_size.x;
                 if self.constrain_to_parent {
-                    left = left.max(self.parent_bounds.min.x);
+                    left = left.max(self.chrome_bounds.parent.min.x);
                     right = left + self.min_size.x;
-                    right = right.min(self.parent_bounds.max.x);
+                    right = right.min(self.chrome_bounds.parent.max.x);
                     left = right - self.min_size.x;
                 }
             } else {
                 right = left + self.min_size.x;
-                if self.constrain_to_parent && self.resize_edges.right && !self.resize_edges.left {
-                    right = right.min(self.parent_bounds.max.x);
+                if self.constrain_to_parent && edges.right && !edges.left {
+                    right = right.min(self.chrome_bounds.parent.max.x);
                     left = right - self.min_size.x;
                 }
             }
@@ -644,18 +699,18 @@ impl Window {
 
         let mut height = bottom - top;
         if height < self.min_size.y {
-            if self.resize_edges.top && !self.resize_edges.bottom {
+            if edges.top && !edges.bottom {
                 top = bottom - self.min_size.y;
                 if self.constrain_to_parent {
-                    top = top.max(self.parent_bounds.min.y);
+                    top = top.max(self.chrome_bounds.parent.min.y);
                     bottom = top + self.min_size.y;
-                    bottom = bottom.min(self.parent_bounds.max.y);
+                    bottom = bottom.min(self.chrome_bounds.parent.max.y);
                     top = bottom - self.min_size.y;
                 }
             } else {
                 bottom = top + self.min_size.y;
-                if self.constrain_to_parent && self.resize_edges.bottom && !self.resize_edges.top {
-                    bottom = bottom.min(self.parent_bounds.max.y);
+                if self.constrain_to_parent && edges.bottom && !edges.top {
+                    bottom = bottom.min(self.chrome_bounds.parent.max.y);
                     top = bottom - self.min_size.y;
                 }
             }
@@ -696,7 +751,7 @@ impl Window {
         );
 
         if self.title_bar {
-            self.title_bar_bounds = Rect::from_min_max(
+            self.chrome_bounds.title_bar = Rect::from_min_max(
                 self.bounds.min,
                 Vec2::new(
                     self.bounds.max.x,
@@ -704,124 +759,123 @@ impl Window {
                 ),
             );
         } else {
-            self.title_bar_bounds = Rect::from_min_max(self.bounds.min, self.bounds.min);
+            self.chrome_bounds.title_bar = Rect::from_min_max(self.bounds.min, self.bounds.min);
         }
 
         if self.title_bar && self.collapsible {
             let size = self.style.button_size;
             let top_left = Vec2::new(
-                self.title_bar_bounds.min.x + self.style.padding.x,
-                self.title_bar_bounds.min.y + (self.style.title_bar_height - size.y).max(0.0) * 0.5,
+                self.chrome_bounds.title_bar.min.x + self.style.padding.x,
+                self.chrome_bounds.title_bar.min.y + (self.style.title_bar_height - size.y).max(0.0) * 0.5,
             );
-            self.collapse_button_bounds = Rect::from_min_max(top_left, top_left + size);
+            self.chrome_bounds.collapse_button = Rect::from_min_max(top_left, top_left + size);
         } else {
-            self.collapse_button_bounds =
-                Rect::from_min_max(self.title_bar_bounds.min, self.title_bar_bounds.min);
+            self.chrome_bounds.collapse_button =
+                Rect::from_min_max(self.chrome_bounds.title_bar.min, self.chrome_bounds.title_bar.min);
         }
 
         if self.title_bar && self.closable {
             let size = self.style.button_size;
             let top_left = Vec2::new(
-                self.title_bar_bounds.max.x - self.style.padding.x - size.x,
-                self.title_bar_bounds.min.y + (self.style.title_bar_height - size.y).max(0.0) * 0.5,
+                self.chrome_bounds.title_bar.max.x - self.style.padding.x - size.x,
+                self.chrome_bounds.title_bar.min.y + (self.style.title_bar_height - size.y).max(0.0) * 0.5,
             );
-            self.close_button_bounds = Rect::from_min_max(top_left, top_left + size);
+            self.chrome_bounds.close_button = Rect::from_min_max(top_left, top_left + size);
         } else {
-            self.close_button_bounds =
-                Rect::from_min_max(self.title_bar_bounds.max, self.title_bar_bounds.max);
+            self.chrome_bounds.close_button =
+                Rect::from_min_max(self.chrome_bounds.title_bar.max, self.chrome_bounds.title_bar.max);
         }
 
         if self.resizable && !self.collapsed && !self.maximized {
             let size = Vec2::splat(self.style.resize_handle_size);
-            self.resize_handle_bounds = Rect::from_min_max(self.bounds.max - size, self.bounds.max);
+            self.chrome_bounds.resize_handle = Rect::from_min_max(self.bounds.max - size, self.bounds.max);
         } else {
-            self.resize_handle_bounds = Rect::from_min_max(self.bounds.max, self.bounds.max);
+            self.chrome_bounds.resize_handle = Rect::from_min_max(self.bounds.max, self.bounds.max);
         }
 
         if self.title_bar && self.maximizable {
             let size = self.style.button_size;
             let right = if self.closable {
-                self.close_button_bounds.min.x - self.style.button_spacing
+                self.chrome_bounds.close_button.min.x - self.style.button_spacing
             } else {
-                self.title_bar_bounds.max.x - self.style.padding.x
+                self.chrome_bounds.title_bar.max.x - self.style.padding.x
             };
             let min = Vec2::new(
                 right - size.x,
-                self.title_bar_bounds.min.y + (self.style.title_bar_height - size.y).max(0.) * 0.5,
+                self.chrome_bounds.title_bar.min.y + (self.style.title_bar_height - size.y).max(0.) * 0.5,
             );
-            self.maximize_button_bounds = Rect::from_min_max(min, min + size);
+            self.chrome_bounds.maximize_button = Rect::from_min_max(min, min + size);
         } else {
-            self.maximize_button_bounds =
-                Rect::from_min_max(self.title_bar_bounds.max, self.title_bar_bounds.max);
+            self.chrome_bounds.maximize_button =
+                Rect::from_min_max(self.chrome_bounds.title_bar.max, self.chrome_bounds.title_bar.max);
         }
 
         let mut text_left = if self.title_bar && self.collapsible {
-            self.collapse_button_bounds.max.x + self.style.button_spacing
+            self.chrome_bounds.collapse_button.max.x + self.style.button_spacing
         } else {
-            self.title_bar_bounds.min.x + self.style.padding.x
+            self.chrome_bounds.title_bar.min.x + self.style.padding.x
         };
         let text_right = if self.title_bar && self.maximizable {
-            self.maximize_button_bounds.min.x - self.style.button_spacing
+            self.chrome_bounds.maximize_button.min.x - self.style.button_spacing
         } else if self.title_bar && self.closable {
-            self.close_button_bounds.min.x - self.style.button_spacing
+            self.chrome_bounds.close_button.min.x - self.style.button_spacing
         } else {
-            self.title_bar_bounds.max.x - self.style.padding.x
+            self.chrome_bounds.title_bar.max.x - self.style.padding.x
         };
         if self.title_icon.is_some() {
             let min = Vec2::new(
                 text_left,
-                self.title_bar_bounds.min.y + (self.style.title_bar_height - 16.) * 0.5,
+                self.chrome_bounds.title_bar.min.y + (self.style.title_bar_height - 16.) * 0.5,
             );
-            self.title_icon_bounds = if min.x + 16. <= text_right {
+            self.chrome_bounds.title_icon = if min.x + 16. <= text_right {
                 Rect::from_min_max(min, min + Vec2::splat(16.))
             } else {
                 Rect::from_min_max(min, min)
             };
             text_left += 24.;
         } else {
-            self.title_icon_bounds =
-                Rect::from_min_max(self.title_bar_bounds.min, self.title_bar_bounds.min);
+            self.chrome_bounds.title_icon =
+                Rect::from_min_max(self.chrome_bounds.title_bar.min, self.chrome_bounds.title_bar.min);
         }
-        self.title_text_bounds = Rect::from_min_max(
-            Vec2::new(text_left, self.title_bar_bounds.min.y),
-            Vec2::new(text_right.max(text_left), self.title_bar_bounds.max.y),
+        self.chrome_bounds.title_text = Rect::from_min_max(
+            Vec2::new(text_left, self.chrome_bounds.title_bar.min.y),
+            Vec2::new(text_right.max(text_left), self.chrome_bounds.title_bar.max.y),
         );
 
         if self.open && !self.collapsed {
             let padding = self.style.content_padding.unwrap_or(self.style.padding);
             let top = if self.title_bar {
-                self.title_bar_bounds.max.y
+                self.chrome_bounds.title_bar.max.y
             } else {
                 self.bounds.min.y
             };
             let min = Vec2::new(self.bounds.min.x + padding.x, top + padding.y);
             let max = Vec2::new(self.bounds.max.x - padding.x, self.bounds.max.y - padding.y);
-            self.content_bounds =
+            self.chrome_bounds.content =
                 Rect::from_min_max(min, Vec2::new(max.x.max(min.x), max.y.max(min.y)));
         } else {
-            self.content_bounds = Rect::from_min_max(self.bounds.min, self.bounds.min);
+            self.chrome_bounds.content = Rect::from_min_max(self.bounds.min, self.bounds.min);
         }
     }
 
     pub fn update_interaction(&mut self, interaction: EventState) -> WindowEvent {
         let mut event = WindowEvent::default();
         let previous_hover = (
-            self.collapse_hovered,
-            self.close_hovered,
-            self.maximize_hovered,
+            self.chrome_interaction.collapse_hovered,
+            self.chrome_interaction.close_hovered,
+            self.chrome_interaction.maximize_hovered,
         );
         if !self.open {
-            self.dragging = false;
-            self.resizing = false;
+            self.gesture = WindowGesture::Idle;
             self.pointer_down = false;
-            self.collapse_pressed = false;
-            self.close_pressed = false;
-            self.maximize_pressed = false;
-            self.maximize_hovered = false;
-            self.collapse_hovered = false;
-            self.close_hovered = false;
-            self.resize_hovered = false;
-            self.hover_edges = ResizeEdges::default();
+            self.chrome_interaction.collapse_pressed = false;
+            self.chrome_interaction.close_pressed = false;
+            self.chrome_interaction.maximize_pressed = false;
+            self.chrome_interaction.maximize_hovered = false;
+            self.chrome_interaction.collapse_hovered = false;
+            self.chrome_interaction.close_hovered = false;
+            self.chrome_interaction.resize_hovered = false;
+            self.chrome_interaction.hover_edges = ResizeEdges::default();
             return event;
         }
 
@@ -842,35 +896,33 @@ impl Window {
             self.pointer_down = pointer_pressed;
         }
 
-        self.collapse_hovered = false;
-        self.close_hovered = false;
-        self.maximize_hovered = false;
-        if !self.resizing {
-            self.resize_hovered = false;
-            self.hover_edges = ResizeEdges::default();
+        self.chrome_interaction.collapse_hovered = false;
+        self.chrome_interaction.close_hovered = false;
+        self.chrome_interaction.maximize_hovered = false;
+        if !self.gesture.is_resizing() {
+            self.chrome_interaction.resize_hovered = false;
+            self.chrome_interaction.hover_edges = ResizeEdges::default();
         }
 
         if let Some(position) = pointer_position {
             let in_bounds = rect_contains(self.bounds, position);
             if !in_bounds && !pointer_pressed {
-                self.dragging = false;
-                self.resizing = false;
-                self.resize_edges = ResizeEdges::default();
-                if !self.resizing {
-                    self.hover_edges = ResizeEdges::default();
+                self.gesture = WindowGesture::Idle;
+                if !self.gesture.is_resizing() {
+                    self.chrome_interaction.hover_edges = ResizeEdges::default();
                 }
             }
 
-            let in_title_bar = self.title_bar && rect_contains(self.title_bar_bounds, position);
+            let in_title_bar = self.title_bar && rect_contains(self.chrome_bounds.title_bar, position);
             let in_collapse = self.title_bar
                 && self.collapsible
-                && rect_contains(self.collapse_button_bounds, position);
+                && rect_contains(self.chrome_bounds.collapse_button, position);
             let in_close = self.title_bar
                 && self.closable
-                && rect_contains(self.close_button_bounds, position);
+                && rect_contains(self.chrome_bounds.close_button, position);
             let in_maximize = self.title_bar
                 && self.maximizable
-                && rect_contains(self.maximize_button_bounds, position);
+                && rect_contains(self.chrome_bounds.maximize_button, position);
             let mut resize_edges = ResizeEdges::default();
             if self.resizable && !self.collapsed && !self.maximized {
                 resize_edges = self.hit_test_resize(position);
@@ -880,12 +932,12 @@ impl Window {
             }
             let in_resize = resize_edges.any();
 
-            self.collapse_hovered = in_collapse;
-            self.close_hovered = in_close;
-            self.maximize_hovered = in_maximize;
-            self.resize_hovered = in_resize;
-            if !self.resizing {
-                self.hover_edges = if in_resize {
+            self.chrome_interaction.collapse_hovered = in_collapse;
+            self.chrome_interaction.close_hovered = in_close;
+            self.chrome_interaction.maximize_hovered = in_maximize;
+            self.chrome_interaction.resize_hovered = in_resize;
+            if !self.gesture.is_resizing() {
+                self.chrome_interaction.hover_edges = if in_resize {
                     resize_edges
                 } else {
                     ResizeEdges::default()
@@ -894,26 +946,26 @@ impl Window {
 
             if self.collapsible {
                 if just_pressed && in_collapse {
-                    self.collapse_pressed = true;
+                    self.chrome_interaction.collapse_pressed = true;
                     self.dirty = true;
                 }
-                if self.collapse_pressed && just_released {
+                if self.chrome_interaction.collapse_pressed && just_released {
                     if in_collapse {
                         self.collapsed = !self.collapsed;
                         self.recalculate_bounds();
                         self.dirty = true;
                         event.collapsed = Some(self.collapsed);
                     }
-                    self.collapse_pressed = false;
+                    self.chrome_interaction.collapse_pressed = false;
                 }
             }
 
             if self.maximizable {
                 if just_pressed && in_maximize {
-                    self.maximize_pressed = true;
+                    self.chrome_interaction.maximize_pressed = true;
                     self.dirty = true;
                 }
-                if self.maximize_pressed && just_released {
+                if self.chrome_interaction.maximize_pressed && just_released {
                     if in_maximize {
                         let old_position = self.position;
                         let old_size = self.size;
@@ -922,25 +974,24 @@ impl Window {
                         event.moved = old_position != self.position;
                         event.resized = old_size != self.size;
                     }
-                    self.maximize_pressed = false;
+                    self.chrome_interaction.maximize_pressed = false;
                     self.dirty = true;
                 }
             }
 
             if self.closable {
                 if just_pressed && in_close {
-                    self.close_pressed = true;
+                    self.chrome_interaction.close_pressed = true;
                     self.dirty = true;
                 }
-                if self.close_pressed && just_released {
+                if self.chrome_interaction.close_pressed && just_released {
                     if in_close {
                         self.open = false;
-                        self.dragging = false;
-                        self.resizing = false;
+                        self.gesture = WindowGesture::Idle;
                         self.dirty = true;
                         event.closed = true;
                     }
-                    self.close_pressed = false;
+                    self.chrome_interaction.close_pressed = false;
                 }
             }
 
@@ -953,15 +1004,18 @@ impl Window {
                 && !in_maximize
                 && !in_resize
             {
-                self.dragging = true;
-                self.drag_offset = position - self.world_position;
+                self.gesture = WindowGesture::Dragging {
+                    offset: position - self.world_position,
+                };
             }
 
-            if self.dragging && pointer_pressed {
-                let mut new_position = position - self.drag_offset;
+            if let WindowGesture::Dragging { offset } = self.gesture
+                && pointer_pressed
+            {
+                let mut new_position = position - offset;
                 if self.constrain_to_parent {
-                    let parent_min = self.parent_bounds.min;
-                    let parent_max = self.parent_bounds.max;
+                    let parent_min = self.chrome_bounds.parent.min;
+                    let parent_max = self.chrome_bounds.parent.max;
                     let actual_height = if self.collapsed {
                         self.style.title_bar_height
                     } else {
@@ -983,13 +1037,14 @@ impl Window {
 
             if self.resizable && !self.maximized {
                 if just_pressed && in_resize {
-                    self.resizing = true;
-                    self.resize_edges = resize_edges;
-                    self.resize_start_pointer = position;
-                    self.resize_start_position = self.world_position;
-                    self.resize_start_size = self.size;
+                    self.gesture = WindowGesture::Resizing {
+                        edges: resize_edges,
+                        start_pointer: position,
+                        start_position: self.world_position,
+                        start_size: self.size,
+                    };
                 }
-                if self.resizing && pointer_pressed {
+                if self.gesture.is_resizing() && pointer_pressed {
                     let (resized, moved) = self.perform_resize(position);
                     if resized {
                         event.resized = true;
@@ -1002,20 +1057,18 @@ impl Window {
         }
 
         if just_released {
-            self.maximize_pressed = false;
-            self.dragging = false;
-            self.resizing = false;
-            self.resize_edges = ResizeEdges::default();
-            if self.collapse_pressed {
-                self.collapse_pressed = false;
+            self.chrome_interaction.maximize_pressed = false;
+            self.gesture = WindowGesture::Idle;
+            if self.chrome_interaction.collapse_pressed {
+                self.chrome_interaction.collapse_pressed = false;
                 self.dirty = true;
             }
-            if self.close_pressed {
-                self.close_pressed = false;
+            if self.chrome_interaction.close_pressed {
+                self.chrome_interaction.close_pressed = false;
                 self.dirty = true;
             }
-            if !self.resizing {
-                self.hover_edges = ResizeEdges::default();
+            if !self.gesture.is_resizing() {
+                self.chrome_interaction.hover_edges = ResizeEdges::default();
             }
         }
 
@@ -1024,26 +1077,24 @@ impl Window {
         }
 
         if event.closed {
-            self.dragging = false;
-            self.resizing = false;
-            self.resize_edges = ResizeEdges::default();
+            self.gesture = WindowGesture::Idle;
         }
 
         if event.closed {
-            self.collapse_hovered = false;
-            self.close_hovered = false;
-            self.resize_hovered = false;
-            self.hover_edges = ResizeEdges::default();
+            self.chrome_interaction.collapse_hovered = false;
+            self.chrome_interaction.close_hovered = false;
+            self.chrome_interaction.resize_hovered = false;
+            self.chrome_interaction.hover_edges = ResizeEdges::default();
         }
 
         if !self.collapsed && !self.open {
-            self.content_bounds = Rect::from_min_max(self.bounds.min, self.bounds.min);
+            self.chrome_bounds.content = Rect::from_min_max(self.bounds.min, self.bounds.min);
         }
         if previous_hover
             != (
-                self.collapse_hovered,
-                self.close_hovered,
-                self.maximize_hovered,
+                self.chrome_interaction.collapse_hovered,
+                self.chrome_interaction.close_hovered,
+                self.chrome_interaction.maximize_hovered,
             )
         {
             self.dirty = true;
@@ -1057,12 +1108,12 @@ impl Window {
             return None;
         }
 
-        if self.resizing {
-            return self.resize_edges.to_cursor_icon();
+        if let Some(edges) = self.gesture.resize_edges() {
+            return edges.to_cursor_icon();
         }
 
-        if self.resize_hovered {
-            return self.hover_edges.to_cursor_icon();
+        if self.chrome_interaction.resize_hovered {
+            return self.chrome_interaction.hover_edges.to_cursor_icon();
         }
 
         None
@@ -1115,18 +1166,18 @@ impl Window {
             self.style.title_bar_corner_radii
         };
         renderer.draw_rounded_rect(
-            self.title_bar_bounds,
+            self.chrome_bounds.title_bar,
             radii,
             Some(self.style.title_bar_color),
             None,
         );
 
         if self.style.transparent_idle_chrome && self.style.border_width > 0. && !self.collapsed {
-            let y = self.title_bar_bounds.max.y - self.style.border_width * 0.5;
+            let y = self.chrome_bounds.title_bar.max.y - self.style.border_width * 0.5;
             renderer.draw_polyline(
                 &[
-                    Vec2::new(self.title_bar_bounds.min.x, y),
-                    Vec2::new(self.title_bar_bounds.max.x, y),
+                    Vec2::new(self.chrome_bounds.title_bar.min.x, y),
+                    Vec2::new(self.chrome_bounds.title_bar.max.x, y),
                 ],
                 StrokeStyle::new(self.style.border_color, self.style.border_width),
                 false,
@@ -1134,9 +1185,9 @@ impl Window {
         }
 
         if self.collapsible {
-            let fill = if self.collapse_pressed {
+            let fill = if self.chrome_interaction.collapse_pressed {
                 self.style.button_pressed_color
-            } else if self.collapse_hovered {
+            } else if self.chrome_interaction.collapse_hovered {
                 self.style.button_hover_color
             } else {
                 self.style.button_idle_color
@@ -1150,7 +1201,7 @@ impl Window {
                 None
             };
             renderer.draw_rounded_rect(
-                self.collapse_button_bounds,
+                self.chrome_bounds.collapse_button,
                 self.style.button_corner_radii,
                 Some(fill),
                 border,
@@ -1160,10 +1211,10 @@ impl Window {
                 renderer.layout_text(icon, self.style.button_icon_font_size, Vec2::ZERO, None);
             let size = layout.bounds.size();
             let origin = Vec2::new(
-                self.collapse_button_bounds.min.x
-                    + (self.collapse_button_bounds.width() - size.x).max(0.0) * 0.5,
-                self.collapse_button_bounds.min.y
-                    + (self.collapse_button_bounds.height() - size.y).max(0.0) * 0.5,
+                self.chrome_bounds.collapse_button.min.x
+                    + (self.chrome_bounds.collapse_button.width() - size.x).max(0.0) * 0.5,
+                self.chrome_bounds.collapse_button.min.y
+                    + (self.chrome_bounds.collapse_button.height() - size.y).max(0.0) * 0.5,
             );
             renderer.draw_text(
                 origin,
@@ -1177,9 +1228,9 @@ impl Window {
         if self.maximizable {
             self.render_chrome_button(
                 renderer,
-                self.maximize_button_bounds,
-                self.maximize_hovered,
-                self.maximize_pressed,
+                self.chrome_bounds.maximize_button,
+                self.chrome_interaction.maximize_hovered,
+                self.chrome_interaction.maximize_pressed,
                 &if self.maximized {
                     RESTORE_ICON
                 } else {
@@ -1190,25 +1241,25 @@ impl Window {
         if self.closable {
             self.render_chrome_button(
                 renderer,
-                self.close_button_bounds,
-                self.close_hovered,
-                self.close_pressed,
+                self.chrome_bounds.close_button,
+                self.chrome_interaction.close_hovered,
+                self.chrome_interaction.close_pressed,
                 &CLOSE_ICON,
             );
         }
-        if self.title_text_bounds.width() > 0. {
-            renderer.push_clip(self.title_text_bounds);
-            let center_y = (self.title_bar_bounds.min.y + self.title_bar_bounds.max.y) * 0.5;
+        if self.chrome_bounds.title_text.width() > 0. {
+            renderer.push_clip(self.chrome_bounds.title_text);
+            let center_y = (self.chrome_bounds.title_bar.min.y + self.chrome_bounds.title_bar.max.y) * 0.5;
             let title = renderer.layout_text(
                 &self.title,
                 self.style.title_font_size,
-                Vec2::new(self.title_text_bounds.min.x, 0.),
+                Vec2::new(self.chrome_bounds.title_text.min.x, 0.),
                 None,
             );
             draw_centered_title(renderer, &title, center_y, self.style.title_text_color);
             if !self.subtitle.is_empty() {
-                let x = self.title_text_bounds.min.x + title.bounds.width() + 8.;
-                if x < self.title_text_bounds.max.x {
+                let x = self.chrome_bounds.title_text.min.x + title.bounds.width() + 8.;
+                if x < self.chrome_bounds.title_text.max.x {
                     let subtitle = renderer.layout_text(
                         &self.subtitle,
                         self.style.subtitle_font_size,
@@ -1226,8 +1277,8 @@ impl Window {
             renderer.pop_clip();
         }
         if let Some(icon) = &self.title_icon {
-            renderer.push_clip(self.title_bar_bounds);
-            renderer.draw_icon(icon, self.title_icon_bounds, self.style.button_icon_color);
+            renderer.push_clip(self.chrome_bounds.title_bar);
+            renderer.draw_icon(icon, self.chrome_bounds.title_icon, self.style.button_icon_color);
             renderer.pop_clip();
         }
     }
@@ -1305,7 +1356,7 @@ impl Widget for Window {
         for (id, bounds, label, enabled) in [
             (
                 self.maximize_button_id,
-                self.maximize_button_bounds,
+                self.chrome_bounds.maximize_button,
                 if self.maximized {
                     "还原"
                 } else {
@@ -1315,7 +1366,7 @@ impl Widget for Window {
             ),
             (
                 self.close_button_id,
-                self.close_button_bounds,
+                self.chrome_bounds.close_button,
                 "关闭",
                 self.closable,
             ),
@@ -1359,10 +1410,9 @@ impl Widget for Window {
             event.moved = self.position != before_position;
         } else if target == self.close_button_id && self.closable {
             self.set_open(false);
-            self.dragging = false;
-            self.resizing = false;
-            self.maximize_pressed = false;
-            self.close_pressed = false;
+            self.gesture = WindowGesture::Idle;
+            self.chrome_interaction.maximize_pressed = false;
+            self.chrome_interaction.close_pressed = false;
             event.closed = true;
         } else {
             return None;
@@ -1375,7 +1425,7 @@ impl Widget for Window {
             return;
         }
         if let Some(icon) = &self.title_icon {
-            collector.request(icon, self.title_icon_bounds);
+            collector.request(icon, self.chrome_bounds.title_icon);
         }
         if self.maximizable {
             let icon = if self.maximized {
@@ -1383,10 +1433,10 @@ impl Widget for Window {
             } else {
                 MAXIMIZE_ICON
             };
-            collector.request(&icon, icon_rect(self.maximize_button_bounds));
+            collector.request(&icon, icon_rect(self.chrome_bounds.maximize_button));
         }
         if self.closable && self.style.transparent_idle_chrome {
-            collector.request(&CLOSE_ICON, icon_rect(self.close_button_bounds));
+            collector.request(&CLOSE_ICON, icon_rect(self.chrome_bounds.close_button));
         }
     }
 
@@ -1402,11 +1452,7 @@ impl Widget for Window {
         }
         if let UiEventKind::Pointer(pointer) = &event.kind {
             if pointer.kind == PointerEventKind::Leave
-                && (self.dragging
-                    || self.resizing
-                    || self.close_pressed
-                    || self.collapse_pressed
-                    || self.maximize_pressed)
+                && (self.gesture.is_active() || self.chrome_interaction.any_button_pressed())
             {
                 return;
             }
@@ -1414,16 +1460,9 @@ impl Widget for Window {
                 PointerEventKind::Down => ctx.capture_pointer(),
                 PointerEventKind::Up => ctx.release_pointer(),
                 PointerEventKind::Cancel => {
-                    self.dragging = false;
-                    self.resizing = false;
+                    self.gesture = WindowGesture::Idle;
                     self.pointer_down = false;
-                    self.collapse_pressed = false;
-                    self.close_pressed = false;
-                    self.maximize_pressed = false;
-                    self.maximize_hovered = false;
-                    self.resize_hovered = false;
-                    self.hover_edges = ResizeEdges::default();
-                    self.resize_edges = ResizeEdges::default();
+                    self.chrome_interaction.clear_all();
                     self.dirty = true;
                     ctx.release_pointer();
                     return;
@@ -1473,7 +1512,7 @@ impl Widget for Window {
 
     fn layout(&mut self, origin: Vec2, max_size: Vec2) {
         self.parent_origin = origin;
-        self.parent_bounds = Rect::from_min_max(
+        self.chrome_bounds.parent = Rect::from_min_max(
             origin,
             Vec2::new(origin.x + max_size.x, origin.y + max_size.y),
         );
@@ -1491,10 +1530,10 @@ impl Widget for Window {
 
         if self.open && !self.collapsed {
             let content_size = Vec2::new(
-                (self.content_bounds.width()).max(0.0),
-                (self.content_bounds.height()).max(0.0),
+                (self.chrome_bounds.content.width()).max(0.0),
+                (self.chrome_bounds.content.height()).max(0.0),
             );
-            let origin = self.content_bounds.min;
+            let origin = self.chrome_bounds.content.min;
             self.content
                 .arrange(Rect::from_min_max(origin, origin + content_size));
         }
@@ -1530,11 +1569,11 @@ impl Widget for Window {
         }
 
         if !self.collapsed {
-            let clip_width = self.content_bounds.max.x - self.content_bounds.min.x;
-            let clip_height = self.content_bounds.max.y - self.content_bounds.min.y;
+            let clip_width = self.chrome_bounds.content.max.x - self.chrome_bounds.content.min.x;
+            let clip_height = self.chrome_bounds.content.max.y - self.chrome_bounds.content.min.y;
             let use_clip = clip_width > 0.0 && clip_height > 0.0;
             if use_clip {
-                renderer.push_clip(self.content_bounds);
+                renderer.push_clip(self.chrome_bounds.content);
             }
             renderer.render_widget(&self.content);
             if use_clip {
@@ -1619,7 +1658,7 @@ impl Widget for Window {
     }
 
     fn hit_test_children_clip(&self) -> Option<Rect> {
-        Some(self.content_bounds())
+        Some(self.chrome_bounds.content())
     }
 
     fn captures_pointer_before_children(&self, position: Vec2) -> bool {
@@ -1627,7 +1666,7 @@ impl Widget for Window {
         // 内容点击须保留正常 Target，不能启动窗口手势。
         self.open
             && (self.hit_test_resize(position).any()
-                || (self.title_bar && rect_contains(self.title_bar_bounds, position)))
+                || (self.title_bar && rect_contains(self.chrome_bounds.title_bar, position)))
     }
 
     fn apply_theme(&mut self, theme: &Theme) {
@@ -1893,7 +1932,7 @@ mod tests {
         assert!(grown.x > shrunk.x && grown.y > shrunk.y);
         scene.with_widget(id, |widget| {
             let window = widget.as_any().downcast_ref::<Window>().unwrap();
-            assert!(!window.resizing && !window.dragging && !window.pointer_down);
+            assert!(!window.gesture.is_active() && !window.pointer_down);
         });
     }
     #[test]
@@ -1964,7 +2003,7 @@ mod tests {
         );
         scene.with_widget(id, |widget| {
             let window = widget.as_any().downcast_ref::<Window>().unwrap();
-            assert!(!window.resizing && !window.dragging && !window.pointer_down);
+            assert!(!window.gesture.is_active() && !window.pointer_down);
         });
         scene.update(
             Vec2::new(800., 600.),

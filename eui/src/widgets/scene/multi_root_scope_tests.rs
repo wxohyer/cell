@@ -378,7 +378,7 @@ fn opening_scope_cancels_existing_author_capture_and_restores_prior_focus_on_clo
     f.runtime.pointer_pressed();
     f.runtime.update(SIZE);
     assert_eq!(f.runtime.scene().focused_widget(), Some(f.author));
-    assert!(f.runtime.scene().pointer_capture.is_some());
+    assert!(f.runtime.scene().pointer_state.capture.is_some());
     set_open(&mut f, true);
     f.runtime.pointer_moved(Vec2::new(150., 100.));
     let frame = f.runtime.update(SIZE);
@@ -388,7 +388,7 @@ fn opening_scope_cancels_existing_author_capture_and_restores_prior_focus_on_clo
     assert!(!frame.ui_events.iter().any(|record| record.widget == f.author
         && record.phase == UiEventPhase::Target
         && matches!(&record.event.kind, UiEventKind::Pointer(pointer) if pointer.kind == PointerEventKind::Move)));
-    assert!(f.runtime.scene().pointer_capture.is_none());
+    assert!(f.runtime.scene().pointer_state.capture.is_none());
     assert_eq!(f.runtime.scene().focused_widget(), Some(f.field));
     f.runtime.pointer_released();
     f.runtime.update(SIZE);

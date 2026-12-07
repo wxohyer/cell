@@ -1515,7 +1515,7 @@ fn assert_enter_request_preserves_capture(request: BoundaryRequest) {
         owner,
         PointerEventKind::Up
     ));
-    assert!(scene.pointer_capture.is_none());
+    assert!(scene.pointer_state.capture.is_none());
     assert!(delivered(
         &feed(&mut scene, inside, false, false, false),
         entered_id,
@@ -1563,12 +1563,12 @@ fn pointer_leave_release_by_capture_owner_still_ends_its_drag() {
     };
     scene.update(size, pointer(start, true, false));
     assert_eq!(
-        scene.pointer_capture.as_ref().and_then(|path| path.last()),
+        scene.pointer_state.capture.as_ref().and_then(|path| path.last()),
         Some(&owner)
     );
     scene.update(size, pointer(inside, false, false));
     assert!(
-        scene.pointer_capture.is_none(),
+        scene.pointer_state.capture.is_none(),
         "the owner released capture on Leave"
     );
     let up = scene.update(size, pointer(inside, false, true));
@@ -1652,7 +1652,7 @@ fn routed_event_outputs_drive_scene_services_and_pointer_capture() {
             PointerEventKind::Up,
         ]
     );
-    assert!(scene.pointer_capture.is_none());
+    assert!(scene.pointer_state.capture.is_none());
 }
 
 #[test]
@@ -1685,7 +1685,7 @@ fn missing_pointer_cancels_capture_before_clearing_the_path() {
     scene.update(Vec2::new(120.0, 80.0), UiInput::default());
 
     assert!(pointer_events.borrow().contains(&PointerEventKind::Cancel));
-    assert!(scene.pointer_capture.is_none());
+    assert!(scene.pointer_state.capture.is_none());
 }
 
 #[test]
@@ -1713,18 +1713,18 @@ fn secondary_capture_survives_other_button_release_and_escape_clears_it() {
         ..UiInput::default()
     };
     scene.update(size, input.clone());
-    assert!(scene.pointer_capture.is_some());
-    assert_eq!(scene.pointer_capture_button, PointerButton::Secondary);
+    assert!(scene.pointer_state.capture.is_some());
+    assert_eq!(scene.pointer_state.capture_button, PointerButton::Secondary);
     input.secondary_pointer_pressed = false;
     input.pointer.as_mut().unwrap().position = Vec2::new(110., 70.);
     input.pointer.as_mut().unwrap().released = true;
     scene.update(size, input.clone());
-    assert!(scene.pointer_capture.is_some());
+    assert!(scene.pointer_state.capture.is_some());
     assert!(!events.borrow().contains(&PointerEventKind::Up));
     input.pointer.as_mut().unwrap().released = false;
     input.cancel = true;
     scene.update(size, input);
-    assert!(scene.pointer_capture.is_none());
+    assert!(scene.pointer_state.capture.is_none());
     events.borrow_mut().clear();
     scene.update(
         size,
@@ -1753,7 +1753,7 @@ fn secondary_capture_survives_other_button_release_and_escape_clears_it() {
             PointerEventKind::Down
         ]
     );
-    assert_eq!(scene.pointer_capture_button, PointerButton::Secondary);
+    assert_eq!(scene.pointer_state.capture_button, PointerButton::Secondary);
 }
 
 struct CountingContainer {

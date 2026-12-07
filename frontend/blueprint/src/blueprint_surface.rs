@@ -2644,11 +2644,13 @@ fn text(r: &mut Renderer, p: Vec2, s: &str, size: f32) {
 }
 impl Widget for View {
     fn escape_cancels_pointer_capture(&self) -> bool {
-        matches!(self.gesture, Some(Gesture::Node { .. }))
-            || self
-                .deferred_drag
-                .as_ref()
-                .is_some_and(|drag| !drag.released)
+        matches!(
+            self.gesture,
+            Some(Gesture::Node { .. } | Gesture::Wire { .. })
+        ) || self
+            .deferred_drag
+            .as_ref()
+            .is_some_and(|drag| !drag.released)
     }
 
     fn apply_theme(&mut self, theme: &eui::Theme) {
@@ -4008,6 +4010,9 @@ impl Widget for View {
                 // 选择后不能立即返回：共享节点路径须立刻捕获本次按下；只有未拖动的双次释放才激活输入。
             }
             if value_target.is_none()
+                && self
+                    .hit_pin(&document, pointer.position, origin, scale)
+                    .is_none()
                 && let Some((node, pin_index)) =
                     self.hit_wire(&document, pointer.position, origin, scale)
                 && let Some(pin) = document.node(node).and_then(|node| node.pin_id(pin_index))

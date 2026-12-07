@@ -305,3 +305,82 @@ fn escape_cancels_captured_drag_before_release_in_same_input_batch() {
         assert!(views.take_edit_actions().is_empty());
     }
 }
+
+#[test]
+fn cancelling_a_connected_input_drag_preserves_its_original_wire() {
+    let (views, mut runtime, graph, original_source) = fixture(true, 1.);
+    let mut graph = (*graph).clone();
+    let target = graph.nodes[1].id;
+    let replacement = graph.add_node(blueprint_editor::NodeTemplate::Float, Vec2::new(40., 250.));
+    let incompatible = graph.add_node(
+        blueprint_editor::NodeTemplate::BeginPlay,
+        Vec2::new(40., 390.),
+    );
+    graph.connect(original_source, 0, target, 0).unwrap();
+    let graph = Arc::new(graph);
+    views.sync(Some(graph.clone()), Some(target), "wire test".into());
+    runtime.update(SIZE);
+    view(&runtime).publish_geometry();
+    let geometry = views.canvas_geometry().unwrap();
+    let pin = |node| {
+        view(&runtime).pin_position(
+            graph.node(node).unwrap(),
+            0,
+            geometry.origin,
+            geometry.scale,
+        )
+    };
+    let start = (0..=8)
+        .map(|offset| pin(target) - Vec2::new(offset as f32, 0.))
+        .find(|&point| {
+            view(&runtime).hit_pin(&graph, point, geometry.origin, geometry.scale)
+                == Some((target, 0))
+                && view(&runtime)
+                    .hit_wire(&graph, point, geometry.origin, geometry.scale)
+                    .is_some()
+        })
+        .expect("the pressed position must hit both the occupied Pin and the old wire");
+    let end = [
+        pin(replacement),
+        geometry.bounds.max - Vec2::new(20., 20.),
+        pin(incompatible),
+    ];
+    assert!(
+        view(&runtime)
+            .wire_candidate(&graph, target, 0, end[0], geometry.origin, geometry.scale)
+            .unwrap()
+            .compatible
+    );
+    assert!(
+        !view(&runtime)
+            .wire_candidate(&graph, target, 0, end[2], geometry.origin, geometry.scale)
+            .unwrap()
+            .compatible
+    );
+    let mut input = UiInputCollector::default();
+
+    for (case, destination) in end.into_iter().enumerate() {
+        input.pointer_moved(start);
+        input.primary_pressed();
+        input.pointer_moved(destination);
+        frame(&mut runtime, &mut input);
+        assert!(matches!(view(&runtime).gesture, Some(Gesture::Wire { .. })));
+        if case == 0 {
+            input.key_input(input::UiInputKey::Escape, true, false);
+            input.key_input(input::UiInputKey::Escape, false, false);
+        }
+        input.primary_released();
+        let output = runtime.update_with_input(SIZE, &input.next_frame_with_delta(None, 0.));
+        if case == 0 {
+            assert!(output.ui_events.iter().any(|record| matches!(
+                &record.event.kind,
+                UiEventKind::Pointer(pointer) if pointer.kind == eui::PointerEventKind::Cancel
+            )));
+        }
+        assert!(view(&runtime).gesture.is_none());
+        assert!(views.take_edit_actions().is_empty(), "case {case}");
+        assert_eq!(graph.connections.len(), 1);
+        assert_eq!(graph.connections[0].from_node, original_source);
+        assert!(views.state.borrow().pending_wire.is_none());
+    }
+}
